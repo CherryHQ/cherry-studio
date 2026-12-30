@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useCache } from '@data/hooks/useCache'
@@ -53,78 +53,79 @@ interface MessageSelectionController {
   >
 }
 
-export function useMessageSelectionController({
-  topicId,
-  exportMessages,
-  messages,
-  partsByMessageId,
-  deleteMessage,
-  canDeleteMessage,
-  saveTextFile,
-  copyRichContent,
-  selectAllPagination
-}: UseMessageSelectionControllerParams): MessageSelectionController {
-  const { t } = useTranslation()
-  const hasOlder = selectAllPagination?.hasOlder ?? false
-  const isLoadingAll = selectAllPagination?.isLoading ?? false
-  const startLoadAll = selectAllPagination?.start
-  const stopLoadAll = selectAllPagination?.stop
-  const [isMultiSelectMode, setIsMultiSelectMode] = useCache('chat.multi_select_mode')
-  const [selectedMessageIds, setSelectedMessageIds] = useCache('chat.selected_message_ids')
-  const latestExportDataRef = useRef({ messages, partsByMessageId, copyRichContent })
-  latestExportDataRef.current = { messages, partsByMessageId, copyRichContent }
+interface MessageSelectionDeps {
+  t: ReturnType<typeof useTranslation>['t']
+  hasOlder: boolean
+  startLoadAll?: () => void
+  stopLoadAll?: () => void
+  exportMessages?: ExportMessages
+  messages: MessageListItem[]
+  partsByMessageId: MessagePartRows
+  deleteMessage?: MessageListActions['deleteMessage']
+  canDeleteMessage?: (message: MessageListItem) => boolean
+  saveTextFile?: MessageListActions['saveTextFile']
+  copyRichContent?: MessageListActions['copyRichContent']
+  selectedIds: string[]
+  selectableIds: string[]
+  setIsMultiSelectMode: ReturnType<typeof useCache<'chat.multi_select_mode'>>[1]
+  setSelectedMessageIds: ReturnType<typeof useCache<'chat.selected_message_ids'>>[1]
+  exportSelectionEpochRef: RefObject<number>
+  selectAllPendingRef: RefObject<boolean>
+  manualDeselectedRef: RefObject<Set<string>>
+}
 
-  const latestDeleteDataRef = useRef({ messages, canDeleteMessage })
-  latestDeleteDataRef.current = { messages, canDeleteMessage }
-
-  const isDeletePlanAllowed = useCallback((ids: readonly string[]) => {
-    const { messages, canDeleteMessage } = latestDeleteDataRef.current
+function createMessageSelectionController(depsRef: RefObject<MessageSelectionDeps>) {
+  const isDeletePlanAllowed = (ids: readonly string[]) => {
+    const { messages, canDeleteMessage } = depsRef.current
     return (
       !canDeleteMessage ||
       ids.every((id) => {
-        const message = messages.find((message) => message.id === id)
+        const message = messages.find((item) => item.id === id)
         return !!message && canDeleteMessage(message)
       })
     )
-  }, [])
+  }
 
-  const selectedIds = useMemo(() => selectedMessageIds ?? [], [selectedMessageIds])
-  const exportSelectionEpochRef = useRef(0)
-
-  // Set while a select-all is waiting for load-all pagination to finish.
-  const selectAllPendingRef = useRef(false)
-  // Messages the user unticked while a select-all was deferred — excluded when
-  // it finally lands, so a late load completion cannot revert their edits.
-  const manualDeselectedRef = useRef<Set<string>>(new Set())
-
-  const toggleMultiSelectMode = useCallback(
-    (enabled: boolean) => {
-      setIsMultiSelectMode(enabled)
-      if (!enabled) {
-        setSelectedMessageIds([])
-        // Abandon any select-all still waiting for pagination and stop the
-        // in-progress paging — exiting multi-select must not let the deferred
-        // selection apply later nor keep fetching pages nobody selected.
-        selectAllPendingRef.current = false
-        stopLoadAll?.()
-      }
-    },
-    [setIsMultiSelectMode, setSelectedMessageIds, stopLoadAll]
-  )
-
-  useEffect(() => {
-    toggleMultiSelectMode(false)
-    selectAllPendingRef.current = false
-    return () => {
-      // Invalidate in-flight exports: once this controller hands off (unmount
-      // or topic switch), a late success must not clear the next selection.
-      exportSelectionEpochRef.current += 1
-      toggleMultiSelectMode(false)
+  const toggleMultiSelectMode = (enabled: boolean) => {
+    const { setIsMultiSelectMode, setSelectedMessageIds, selectAllPendingRef, stopLoadAll } = depsRef.current
+    setIsMultiSelectMode(enabled)
+    if (!enabled) {
+      setSelectedMessageIds([])
+      // Abandon any select-all still waiting for pagination and stop the
+      // in-progress paging — exiting multi-select must not let the deferred
+      // selection apply later nor keep fetching pages nobody selected.
+      selectAllPendingRef.current = false
+      stopLoadAll?.()
     }
-  }, [topicId, toggleMultiSelectMode])
+  }
 
-  const selectMessage = useCallback(
-    (messageId: string, selected: boolean) => {
+  const performSelectAll = () => {
+    const { manualDeselectedRef, exportSelectionEpochRef, setSelectedMessageIds, selectableIds } = depsRef.current
+    const deselected = manualDeselectedRef.current
+    exportSelectionEpochRef.current += 1
+    setSelectedMessageIds(selectableIds.filter((id) => !deselected.has(id)))
+  }
+
+  const resolveMessageIds = (messageIds?: readonly string[]) => {
+    return messageIds?.length ? [...messageIds] : depsRef.current.selectedIds
+  }
+
+  const ensureSelection = (messageIds?: readonly string[]) => {
+    const ids = resolveMessageIds(messageIds)
+    if (ids.length === 0) {
+      toast.warning(depsRef.current.t('chat.multiple.select.empty'))
+      return null
+    }
+    return ids
+  }
+
+  return {
+    isDeletePlanAllowed,
+    performSelectAll,
+    toggleMultiSelectMode,
+    selectMessage: (messageId: string, selected: boolean) => {
+      const { setSelectedMessageIds, exportSelectionEpochRef, selectAllPendingRef, manualDeselectedRef } =
+        depsRef.current
       setSelectedMessageIds((prev) => {
         const previous = prev ?? []
         const next = selected
@@ -144,52 +145,15 @@ export function useMessageSelectionController({
         else manualDeselectedRef.current.add(messageId)
       }
     },
-    [setSelectedMessageIds]
-  )
-
-  const selectableIds = useMemo(
-    () =>
-      messages
-        .filter(
-          (message) =>
-            // Mirrors MessageFrame's isContextBoundary early return — no checkbox is rendered there.
-            !message.isContextBoundary &&
-            message.presentation !== 'marker' &&
-            message.presentation !== 'interrupted' &&
-            // Hidden fold-layout siblings of multi-model groups; remove if multi-select ever unhides them (PRD D6).
-            !(message.role === 'assistant' && message.siblingsGroupId != null && message.isActiveBranch === false)
-        )
-        .map((message) => message.id),
-    [messages]
-  )
-  // Keep the toggle action identity stable while streaming rewrites the messages array.
-  const latestSelectableIdsRef = useRef(selectableIds)
-  latestSelectableIdsRef.current = selectableIds
-
-  const performSelectAll = useCallback(() => {
-    const deselected = manualDeselectedRef.current
-    exportSelectionEpochRef.current += 1
-    setSelectedMessageIds(latestSelectableIdsRef.current.filter((id) => !deselected.has(id)))
-  }, [setSelectedMessageIds])
-
-  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
-  const selectedSelectableCount = useMemo(
-    () => selectableIds.filter((id) => selectedIdSet.has(id)).length,
-    [selectableIds, selectedIdSet]
-  )
-  // While older pages remain unloaded, "fully selected" only covers the loaded
-  // pages — show indeterminate so the checkbox never overstates the selection.
-  const selectAllState: SelectAllState =
-    selectableIds.length > 0 && selectedSelectableCount === selectableIds.length && !hasOlder
-      ? true
-      : selectedSelectableCount > 0
-        ? 'indeterminate'
-        : false
-  const selectAllDisabled = selectableIds.length === 0
-  const isSelectAllLoading = isLoadingAll && selectAllPendingRef.current
-
-  const toggleSelectAllMessages = useCallback(
-    (checked: boolean) => {
+    toggleSelectAllMessages: (checked: boolean) => {
+      const {
+        hasOlder,
+        startLoadAll,
+        selectAllPendingRef,
+        exportSelectionEpochRef,
+        setSelectedMessageIds,
+        manualDeselectedRef
+      } = depsRef.current
       if (!checked) {
         selectAllPendingRef.current = false
         exportSelectionEpochRef.current += 1
@@ -209,63 +173,20 @@ export function useMessageSelectionController({
       }
       performSelectAll()
     },
-    [hasOlder, performSelectAll, setSelectedMessageIds, startLoadAll]
-  )
-
-  // Load-all finished (no pages left) — apply the deferred select-all.
-  useEffect(() => {
-    if (!selectAllPendingRef.current || isLoadingAll || hasOlder) return
-    selectAllPendingRef.current = false
-    performSelectAll()
-  }, [hasOlder, isLoadingAll, performSelectAll])
-
-  // Load-all abandoned mid-flight (a failed page fetch or an explicit stop):
-  // isLoadingAll falls back to false while pages remain. Drop the pending
-  // intent so a later manual page-through can't silently trigger the stale
-  // select-all.
-  const wasLoadingAllRef = useRef(false)
-  useEffect(() => {
-    if (wasLoadingAllRef.current && !isLoadingAll && hasOlder) {
-      selectAllPendingRef.current = false
-    }
-    wasLoadingAllRef.current = isLoadingAll
-  }, [hasOlder, isLoadingAll])
-
-  const resolveMessageIds = useCallback(
-    (messageIds?: readonly string[]) => {
-      return messageIds?.length ? [...messageIds] : selectedIds
-    },
-    [selectedIds]
-  )
-
-  const ensureSelection = useCallback(
-    (messageIds?: readonly string[]) => {
-      const ids = resolveMessageIds(messageIds)
-      if (ids.length === 0) {
-        toast.warning(t('chat.multiple.select.empty'))
-        return null
-      }
-      return ids
-    },
-    [resolveMessageIds, t]
-  )
-
-  const copySelectedMessages = useCallback(
-    async (messageIds?: readonly string[]) => {
+    copySelectedMessages: async (messageIds?: readonly string[]) => {
       const ids = ensureSelection(messageIds)
       if (!ids) return
 
-      const latest = latestExportDataRef.current
-      const richContent = latest.copyRichContent
-        ? getSelectedMessagesRichClipboardContent(ids, latest.messages, latest.partsByMessageId)
+      const { messages, partsByMessageId, copyRichContent, t } = depsRef.current
+      const richContent = copyRichContent
+        ? getSelectedMessagesRichClipboardContent(ids, messages, partsByMessageId)
         : null
-      const contentToCopy =
-        richContent?.plainText ?? getSelectedMessagesPlainText(ids, latest.messages, latest.partsByMessageId)
+      const contentToCopy = richContent?.plainText ?? getSelectedMessagesPlainText(ids, messages, partsByMessageId)
       if (!contentToCopy) return
 
       try {
-        if (richContent && latest.copyRichContent) {
-          await latest.copyRichContent(richContent, { successMessage: t('message.copied') })
+        if (richContent && copyRichContent) {
+          await copyRichContent(richContent, { successMessage: t('message.copied') })
         } else {
           await navigator.clipboard.writeText(contentToCopy)
           toast.success(t('message.copied'))
@@ -276,26 +197,22 @@ export function useMessageSelectionController({
         toast.error(formatErrorMessageWithPrefix(error, t('common.copy_failed')))
       }
     },
-    [ensureSelection, t, toggleMultiSelectMode]
-  )
-
-  const saveSelectedMessages = useCallback(
-    async (messageIds?: readonly string[]) => {
+    saveSelectedMessages: async (messageIds?: readonly string[]) => {
       const ids = ensureSelection(messageIds)
       if (!ids) return
 
+      const { saveTextFile, t, messages, partsByMessageId } = depsRef.current
       if (!saveTextFile) {
         toast.error(t('common.save_failed'))
         return
       }
 
-      const { messages: latestMessages, partsByMessageId: latestPartsByMessageId } = latestExportDataRef.current
-      const exportMessages = createSelectedMessageExportViews(ids, latestMessages, latestPartsByMessageId)
-      const contentToSave = exportMessages.length
+      const exportViews = createSelectedMessageExportViews(ids, messages, partsByMessageId)
+      const contentToSave = exportViews.length
         ? await import('@renderer/services/ExportService').then(({ messagesToMarkdown }) =>
-            messagesToMarkdown(exportMessages)
+            messagesToMarkdown(exportViews)
           )
-        : getSelectedMessagesPlainText(ids, latestMessages, latestPartsByMessageId)
+        : getSelectedMessagesPlainText(ids, messages, partsByMessageId)
 
       if (!contentToSave) return
 
@@ -311,16 +228,12 @@ export function useMessageSelectionController({
         toast.error(formatErrorMessageWithPrefix(error, t('common.save_failed')))
       }
     },
-    [ensureSelection, saveTextFile, t, toggleMultiSelectMode]
-  )
-
-  const exportSelectedMessages = useCallback(
-    async (messageIds: readonly string[] | undefined, target: MessageExportTarget) => {
+    exportSelectedMessages: async (messageIds: readonly string[] | undefined, target: MessageExportTarget) => {
       const ids = ensureSelection(messageIds)
       if (!ids) return
 
-      const { messages: latestMessages, partsByMessageId: latestPartsByMessageId } = latestExportDataRef.current
-      const exportViews = createSelectedMessageExportViews(ids, latestMessages, latestPartsByMessageId)
+      const { messages, partsByMessageId, exportMessages, exportSelectionEpochRef, t } = depsRef.current
+      const exportViews = createSelectedMessageExportViews(ids, messages, partsByMessageId)
       if (exportViews.length === 0) {
         toast.warning(t('chat.multiple.select.empty'))
         return
@@ -339,14 +252,11 @@ export function useMessageSelectionController({
         toast.error(formatErrorMessageWithPrefix(error, t('chat.topics.export.failed')))
       }
     },
-    [ensureSelection, exportMessages, t, toggleMultiSelectMode]
-  )
-
-  const deleteSelectedMessages = useCallback(
-    async (messageIds?: readonly string[]) => {
+    deleteSelectedMessages: async (messageIds?: readonly string[]) => {
       const requestedIds = ensureSelection(messageIds)
       if (!requestedIds) return
       const ids = [...requestedIds]
+      const { deleteMessage, t } = depsRef.current
 
       if (!deleteMessage) {
         toast.error(t('message.delete.failed'))
@@ -374,9 +284,142 @@ export function useMessageSelectionController({
       } finally {
         toggleMultiSelectMode(false)
       }
-    },
-    [deleteMessage, ensureSelection, isDeletePlanAllowed, t, toggleMultiSelectMode]
+    }
+  }
+}
+
+export function useMessageSelectionController({
+  topicId,
+  exportMessages,
+  messages,
+  partsByMessageId,
+  deleteMessage,
+  canDeleteMessage,
+  saveTextFile,
+  copyRichContent,
+  selectAllPagination
+}: UseMessageSelectionControllerParams): MessageSelectionController {
+  const { t } = useTranslation()
+  const hasOlder = selectAllPagination?.hasOlder ?? false
+  const isLoadingAll = selectAllPagination?.isLoading ?? false
+  const startLoadAll = selectAllPagination?.start
+  const stopLoadAll = selectAllPagination?.stop
+  const [isMultiSelectMode, setIsMultiSelectMode] = useCache('chat.multi_select_mode')
+  const [selectedMessageIds, setSelectedMessageIds] = useCache('chat.selected_message_ids')
+
+  const selectedIds = useMemo(() => selectedMessageIds ?? [], [selectedMessageIds])
+  const exportSelectionEpochRef = useRef(0)
+
+  // Set while a select-all is waiting for load-all pagination to finish.
+  const selectAllPendingRef = useRef(false)
+  // Messages the user unticked while a select-all was deferred — excluded when
+  // it finally lands, so a late load completion cannot revert their edits.
+  const manualDeselectedRef = useRef<Set<string>>(new Set())
+
+  const selectableIds = useMemo(
+    () =>
+      messages
+        .filter(
+          (message) =>
+            // Mirrors MessageFrame's isContextBoundary early return — no checkbox is rendered there.
+            !message.isContextBoundary &&
+            message.presentation !== 'marker' &&
+            message.presentation !== 'interrupted' &&
+            // Hidden fold-layout siblings of multi-model groups; remove if multi-select ever unhides them (PRD D6).
+            !(message.role === 'assistant' && message.siblingsGroupId != null && message.isActiveBranch === false)
+        )
+        .map((message) => message.id),
+    [messages]
   )
+
+  const depsRef = useRef<MessageSelectionDeps>({
+    t,
+    hasOlder,
+    startLoadAll,
+    stopLoadAll,
+    exportMessages,
+    messages,
+    partsByMessageId,
+    deleteMessage,
+    canDeleteMessage,
+    saveTextFile,
+    copyRichContent,
+    selectedIds,
+    selectableIds,
+    setIsMultiSelectMode,
+    setSelectedMessageIds,
+    exportSelectionEpochRef,
+    selectAllPendingRef,
+    manualDeselectedRef
+  })
+  depsRef.current = {
+    t,
+    hasOlder,
+    startLoadAll,
+    stopLoadAll,
+    exportMessages,
+    messages,
+    partsByMessageId,
+    deleteMessage,
+    canDeleteMessage,
+    saveTextFile,
+    copyRichContent,
+    selectedIds,
+    selectableIds,
+    setIsMultiSelectMode,
+    setSelectedMessageIds,
+    exportSelectionEpochRef,
+    selectAllPendingRef,
+    manualDeselectedRef
+  }
+
+  const [controller] = useState(() => createMessageSelectionController(depsRef))
+
+  useEffect(() => {
+    controller.toggleMultiSelectMode(false)
+    selectAllPendingRef.current = false
+    return () => {
+      // Invalidate in-flight exports: once this controller hands off (unmount
+      // or topic switch), a late success must not clear the next selection.
+      exportSelectionEpochRef.current += 1
+      controller.toggleMultiSelectMode(false)
+    }
+  }, [controller, topicId])
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const selectedSelectableCount = useMemo(
+    () => selectableIds.filter((id) => selectedIdSet.has(id)).length,
+    [selectableIds, selectedIdSet]
+  )
+  // While older pages remain unloaded, "fully selected" only covers the loaded
+  // pages — show indeterminate so the checkbox never overstates the selection.
+  const selectAllState: SelectAllState =
+    selectableIds.length > 0 && selectedSelectableCount === selectableIds.length && !hasOlder
+      ? true
+      : selectedSelectableCount > 0
+        ? 'indeterminate'
+        : false
+  const selectAllDisabled = selectableIds.length === 0
+  const isSelectAllLoading = isLoadingAll && selectAllPendingRef.current
+
+  // Load-all finished (no pages left) — apply the deferred select-all.
+  useEffect(() => {
+    if (!selectAllPendingRef.current || isLoadingAll || hasOlder) return
+    selectAllPendingRef.current = false
+    controller.performSelectAll()
+  }, [controller, hasOlder, isLoadingAll])
+
+  // Load-all abandoned mid-flight (a failed page fetch or an explicit stop):
+  // isLoadingAll falls back to false while pages remain. Drop the pending
+  // intent so a later manual page-through can't silently trigger the stale
+  // select-all.
+  const wasLoadingAllRef = useRef(false)
+  useEffect(() => {
+    if (wasLoadingAllRef.current && !isLoadingAll && hasOlder) {
+      selectAllPendingRef.current = false
+    }
+    wasLoadingAllRef.current = isLoadingAll
+  }, [hasOlder, isLoadingAll])
 
   const selection = useMemo<MessageListSelectionState>(
     () => ({
@@ -390,31 +433,22 @@ export function useMessageSelectionController({
     [isMultiSelectMode, isSelectAllLoading, selectAllDisabled, selectAllState, selectedIds]
   )
 
-  const canDeleteSelection = isDeletePlanAllowed(selectedIds)
+  const canDeleteSelection = controller.isDeletePlanAllowed(selectedIds)
+  const hasSaveTextFile = Boolean(saveTextFile)
+  const hasExportMessages = Boolean(exportMessages)
+  const canDeleteMessages = Boolean(deleteMessage && canDeleteSelection)
 
   const actions = useMemo<MessageSelectionController['actions']>(
     () => ({
-      selectMessage,
-      toggleSelectAllMessages,
-      toggleMultiSelectMode,
-      copySelectedMessages,
-      saveSelectedMessages: saveTextFile ? saveSelectedMessages : undefined,
-      exportSelectedMessages: exportMessages ? exportSelectedMessages : undefined,
-      deleteSelectedMessages: deleteMessage && canDeleteSelection ? deleteSelectedMessages : undefined
+      selectMessage: controller.selectMessage,
+      toggleSelectAllMessages: controller.toggleSelectAllMessages,
+      toggleMultiSelectMode: controller.toggleMultiSelectMode,
+      copySelectedMessages: controller.copySelectedMessages,
+      saveSelectedMessages: hasSaveTextFile ? controller.saveSelectedMessages : undefined,
+      exportSelectedMessages: hasExportMessages ? controller.exportSelectedMessages : undefined,
+      deleteSelectedMessages: canDeleteMessages ? controller.deleteSelectedMessages : undefined
     }),
-    [
-      canDeleteSelection,
-      copySelectedMessages,
-      deleteMessage,
-      deleteSelectedMessages,
-      exportSelectedMessages,
-      exportMessages,
-      saveSelectedMessages,
-      saveTextFile,
-      selectMessage,
-      toggleMultiSelectMode,
-      toggleSelectAllMessages
-    ]
+    [canDeleteMessages, controller, hasExportMessages, hasSaveTextFile]
   )
 
   return useMemo(() => ({ selection, actions }), [actions, selection])

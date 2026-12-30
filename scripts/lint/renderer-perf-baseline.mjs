@@ -239,24 +239,6 @@ export const rendererPerfBaseline = {
         refs: 7
       }
     },
-    'src/renderer/components/chat/messages/hooks/useMessageExportActions.ts': {
-      useMessageExportActions: {
-        callbacks: 13,
-        refs: 6
-      }
-    },
-    'src/renderer/components/chat/messages/hooks/useMessageSelectionController.ts': {
-      useMessageSelectionController: {
-        callbacks: 11,
-        refs: 11
-      }
-    },
-    'src/renderer/components/chat/messages/list/chatVirtualizerRuntime.tsx': {
-      useChatVirtualizerRuntime: {
-        callbacks: 53,
-        refs: 86
-      }
-    },
     'src/renderer/components/chat/panes/useArtifactPanePreviewNavigation.ts': {
       useArtifactPanePreviewNavigation: {
         callbacks: 9,
@@ -285,12 +267,6 @@ export const rendererPerfBaseline = {
       ComposerTokenHoverPopover: {
         callbacks: 16,
         refs: 17
-      }
-    },
-    'src/renderer/components/composer/useComposerEditorFrameSizing.ts': {
-      useComposerEditorFrameSizing: {
-        callbacks: 12,
-        refs: 11
       }
     },
     'src/renderer/components/composer/variants/AgentComposer.tsx': {
@@ -341,12 +317,6 @@ export const rendererPerfBaseline = {
         refs: 13
       }
     },
-    'src/renderer/components/layout/TabsProvider.tsx': {
-      TabsProvider: {
-        callbacks: 19,
-        refs: 24
-      }
-    },
     'src/renderer/components/plugins/versionControl/GitRefPickerPopover.tsx': {
       GitRefPickerRootInner: {
         callbacks: 8,
@@ -374,12 +344,6 @@ export const rendererPerfBaseline = {
     'src/renderer/hooks/doctor/useDoctorController.ts': {
       useDoctorController: {
         callbacks: 13,
-        refs: 5
-      }
-    },
-    'src/renderer/hooks/useAgentSessionParts.ts': {
-      useAgentSessionParts: {
-        callbacks: 16,
         refs: 5
       }
     },
@@ -465,18 +429,6 @@ export const rendererPerfBaseline = {
       Topics: {
         callbacks: 43,
         refs: 19
-      }
-    },
-    'src/renderer/pages/home/hooks/useChatWriteActions.ts': {
-      useChatWriteActions: {
-        callbacks: 14,
-        refs: 7
-      }
-    },
-    'src/renderer/pages/home/hooks/useTopicMessagesCache.ts': {
-      useTopicMessagesCache: {
-        callbacks: 12,
-        refs: 9
       }
     },
     'src/renderer/pages/home/messages/homeMessageListAdapter.tsx': {

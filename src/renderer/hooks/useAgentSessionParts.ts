@@ -10,7 +10,7 @@
  * messages. Row fields carry identity, role, status, and timestamps.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { dataApiService } from '@data/DataApiService'
 import { useSharedCacheSelector } from '@renderer/data/hooks/useCache'
@@ -157,6 +157,124 @@ export function useAgentSessionHistoryQuery(
   })
 }
 
+interface AgentSessionPartsActionDeps {
+  sessionId: string
+  enabled: boolean
+  path: `/agent-sessions/${string}/messages`
+  pages: SessionPage[]
+  error: Error | undefined
+  membership: ReturnType<typeof sessionMembership>
+  locallyRemovedIds: Set<string>
+  readCache: ReturnType<typeof useReadCache>
+  mutate: ReturnType<typeof useAgentSessionHistoryQuery>['mutate']
+  refreshPages: ReturnType<typeof useAgentSessionHistoryQuery>['refresh']
+  writeSessionMessagesCache: ReturnType<typeof useWriteInfiniteCache<'/agent-sessions/:sessionId/messages'>>
+  deleteMessageTrigger: ReturnType<
+    typeof useMutation<'/agent-sessions/:sessionId/messages/:messageId', 'DELETE'>
+  >['trigger']
+  selectBranchTrigger: ReturnType<typeof useMutation<'/agent-sessions/:sessionId/branch', 'PUT'>>['trigger']
+  refreshMembership: (ids: readonly string[], options?: { append?: boolean }) => Promise<void>
+  setLoadAllRequested: (next: boolean) => void
+  inFlightDeletePromisesRef: RefObject<Map<string, Promise<void>>>
+  deleteQueuesRef: RefObject<Map<string, Promise<void>>>
+  loadAllBaselineErrorRef: RefObject<Error | undefined>
+}
+
+function createAgentSessionPartsActions(depsRef: RefObject<AgentSessionPartsActionDeps>) {
+  const readPages = () =>
+    depsRef.current.readCache<SessionPage[]>(depsRef.current.path, HISTORY_QUERY, { limit: PAGE_SIZE })
+
+  return {
+    stopLoadAll: () => depsRef.current.setLoadAllRequested(false),
+    startLoadAll: () => {
+      const { error, loadAllBaselineErrorRef, setLoadAllRequested, mutate } = depsRef.current
+      loadAllBaselineErrorRef.current = error
+      setLoadAllRequested(true)
+      if (error) void mutate()
+    },
+    setActiveBranch: async (messageId: string) => {
+      const { selectBranchTrigger, sessionId, mutate } = depsRef.current
+      await selectBranchTrigger({ params: { sessionId }, body: { messageId } })
+      await mutate()
+    },
+    prependPages: async (
+      ids: ReadonlySet<string>,
+      canCommit: (pages: SessionPage[]) => boolean
+    ): Promise<SessionPage[] | undefined> => {
+      const cached = readPages()
+      if (!cached?.length) return
+      const { path, writeSessionMessagesCache } = depsRef.current
+      const next = await readAppendedPages(path, cached, ids)
+      return next && canCommit(cached) ? writeSessionMessagesCache(next, cached) : undefined
+    },
+    readRow: async (id: string) => {
+      const { sessionId } = depsRef.current
+      const row = await dataApiService.get(`/agent-sessions/${sessionId}/messages/${id}`, {
+        query: { deferToolOutputs: true }
+      })
+      if (!('sessionId' in row) || row.sessionId !== sessionId)
+        throw new Error('History row does not belong to the session')
+      return row
+    },
+    refreshReservedMessages: async (ids: readonly string[]) => {
+      const { enabled, refreshMembership } = depsRef.current
+      if (!enabled) return
+      const cachedPages = readPages() ?? []
+      const missing = ids.filter((id) => !cachedPages.some(({ items }) => items.some((row) => row.id === id)))
+      if (missing.length) await refreshMembership(missing, { append: true })
+    },
+    getMessageSiblings: (messageId: string) => {
+      const { membership, pages } = depsRef.current
+      const slot = membership.byId.get(messageId)
+      const ids = slot && pages[slot.page].items[slot.item].siblings
+      return ids && ids.length > 1 ? { group: ids.map((id) => ({ id })), activeIndex: ids.indexOf(messageId) } : null
+    },
+    refresh: async () => {
+      const { enabled, refreshPages } = depsRef.current
+      if (enabled) await refreshPages({ throwOnError: true })
+    },
+    revalidate: async () => {
+      await depsRef.current.mutate()
+    },
+    displayIndex: (id: string) => depsRef.current.membership.byId.get(id)?.index,
+    deleteMessage: async (messageId: string): Promise<void> => {
+      const {
+        sessionId,
+        locallyRemovedIds,
+        writeSessionMessagesCache,
+        inFlightDeletePromisesRef,
+        deleteQueuesRef,
+        pages,
+        deleteMessageTrigger
+      } = depsRef.current
+      const deleteKey = `${sessionId}:${messageId}`
+      if (locallyRemovedIds.has(messageId)) {
+        await writeSessionMessagesCache((currentPages) => dropSessionMessageFromPages(currentPages, messageId))
+        return
+      }
+      const inFlightDelete = inFlightDeletePromisesRef.current.get(deleteKey)
+      if (inFlightDelete) return inFlightDelete
+      if (!pages.some((page) => page.items.some((item) => item.id === messageId))) return
+
+      const performDelete = async () => {
+        await deleteMessageTrigger({ params: { sessionId, messageId } })
+        locallyRemovedIds.add(messageId)
+        await writeSessionMessagesCache((currentPages) => dropSessionMessageFromPages(currentPages, messageId))
+      }
+      const previousDelete = deleteQueuesRef.current.get(sessionId)
+      const deletePromise = previousDelete ? previousDelete.catch(() => undefined).then(performDelete) : performDelete()
+      deleteQueuesRef.current.set(sessionId, deletePromise)
+      inFlightDeletePromisesRef.current.set(deleteKey, deletePromise)
+      try {
+        await deletePromise
+      } finally {
+        inFlightDeletePromisesRef.current.delete(deleteKey)
+        if (deleteQueuesRef.current.get(sessionId) === deletePromise) deleteQueuesRef.current.delete(sessionId)
+      }
+    }
+  }
+}
+
 export function useAgentSessionParts(sessionId: string, options: { enabled?: boolean; fetchOnMount?: boolean } = {}) {
   const enabled = !!sessionId && options.enabled !== false
   const fetchOnMount = options.fetchOnMount ?? enabled
@@ -166,10 +284,6 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   // page fetch is detected via the query `error` and abandons load-all
   // instead of retrying on every render; the user can re-trigger select-all.
   const [loadAllRequested, setLoadAllRequested] = useState(false)
-  const stopLoadAll = useCallback(() => setLoadAllRequested(false), [])
-  useEffect(() => {
-    stopLoadAll()
-  }, [sessionId, stopLoadAll])
   const {
     pages,
     isLoading,
@@ -195,13 +309,6 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     refresh: ({ args }) => [`/agent-sessions/${args!.params.sessionId}/messages`]
   })
   const { trigger: selectBranchTrigger } = useMutation('PUT', '/agent-sessions/:sessionId/branch')
-  const setActiveBranch = useCallback(
-    async (messageId: string) => {
-      await selectBranchTrigger({ params: { sessionId }, body: { messageId } })
-      await mutate()
-    },
-    [mutate, selectBranchTrigger, sessionId]
-  )
   const writeSessionMessagesCache = useWriteInfiniteCache('/agent-sessions/:sessionId/messages', {
     params: { sessionId },
     query: HISTORY_QUERY,
@@ -209,6 +316,7 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   })
   const inFlightDeletePromisesRef = useRef(new Map<string, Promise<void>>())
   const deleteQueuesRef = useRef(new Map<string, Promise<void>>())
+  const loadAllBaselineErrorRef = useRef<Error | undefined>(undefined)
   const locallyRemovedIds = useMemo(() => ({ ids: new Set<string>(), sessionId }), [sessionId]).ids
   const writePage = useWriteInfinitePage('/agent-sessions/:sessionId/messages', {
     params: { sessionId },
@@ -217,54 +325,60 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   })
   const readCache = useReadCache()
   const path = `/agent-sessions/${sessionId}/messages` as const
-  const readPages = useCallback(
-    () => readCache<SessionPage[]>(path, HISTORY_QUERY, { limit: PAGE_SIZE }),
-    [path, readCache]
-  )
-  const prependPages = useCallback(
-    async (
-      ids: ReadonlySet<string>,
-      canCommit: (pages: SessionPage[]) => boolean
-    ): Promise<SessionPage[] | undefined> => {
-      const cached = readPages()
-      if (!cached?.length) return
-      const next = await readAppendedPages(path, cached, ids)
-      return next && canCommit(cached) ? writeSessionMessagesCache(next, cached) : undefined
-    },
-    [path, readPages, writeSessionMessagesCache]
-  )
-  const readRow = useCallback(
-    async (id: string) => {
-      const row = await dataApiService.get(`/agent-sessions/${sessionId}/messages/${id}`, {
-        query: { deferToolOutputs: true }
-      })
-      if (!('sessionId' in row) || row.sessionId !== sessionId)
-        throw new Error('History row does not belong to the session')
-      return row
-    },
-    [sessionId]
-  )
   const membership = useHistoryPageProjection(pages, sessionMembership, keepMembership)
+
+  const actionDepsRef = useRef<AgentSessionPartsActionDeps>({
+    sessionId,
+    enabled,
+    path,
+    pages,
+    error,
+    membership,
+    locallyRemovedIds,
+    readCache,
+    mutate,
+    refreshPages,
+    writeSessionMessagesCache,
+    deleteMessageTrigger,
+    selectBranchTrigger,
+    refreshMembership: async () => undefined,
+    setLoadAllRequested,
+    inFlightDeletePromisesRef,
+    deleteQueuesRef,
+    loadAllBaselineErrorRef
+  })
+  const [actions] = useState(() => createAgentSessionPartsActions(actionDepsRef))
+  actionDepsRef.current.sessionId = sessionId
+  actionDepsRef.current.enabled = enabled
+  actionDepsRef.current.path = path
+  actionDepsRef.current.pages = pages
+  actionDepsRef.current.error = error
+  actionDepsRef.current.membership = membership
+  actionDepsRef.current.locallyRemovedIds = locallyRemovedIds
+  actionDepsRef.current.readCache = readCache
+  actionDepsRef.current.mutate = mutate
+  actionDepsRef.current.refreshPages = refreshPages
+  actionDepsRef.current.writeSessionMessagesCache = writeSessionMessagesCache
+  actionDepsRef.current.deleteMessageTrigger = deleteMessageTrigger
+  actionDepsRef.current.selectBranchTrigger = selectBranchTrigger
+
   const { replyHistory, onChange, refreshMembership } = useHistoryRowUpdates(
     pages,
     membership.byId,
     sessionRows,
-    readRow,
+    actions.readRow,
     writePage,
     sessionId,
     refreshPages,
     membership.excluded,
-    prependPages
+    actions.prependPages
   )
-  const refreshReservedMessages = useCallback(
-    async (ids: readonly string[]) => {
-      if (!enabled) return
-      const pages = readPages() ?? []
-      const missing = ids.filter((id) => !pages.some(({ items }) => items.some((row) => row.id === id)))
-      if (missing.length) await refreshMembership(missing, { append: true })
-    },
-    [enabled, readPages, refreshMembership]
-  )
+  actionDepsRef.current.refreshMembership = refreshMembership
+
+  useEffect(() => {
+    actions.stopLoadAll()
+  }, [actions, sessionId])
+
   useDataChange(
     '/agent-sessions/:sessionId/messages',
     (effects) => {
@@ -273,14 +387,6 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     { routeParams: { sessionId } }
   )
 
-  const getMessageSiblings = useCallback(
-    (messageId: string) => {
-      const slot = membership.byId.get(messageId)
-      const ids = slot && pages[slot.page].items[slot.item].siblings
-      return ids && ids.length > 1 ? { group: ids.map((id) => ({ id })), activeIndex: ids.indexOf(messageId) } : null
-    },
-    [membership, pages]
-  )
   const turnOriginKeys = useMemo(
     () => (enabled ? membership.ids.map((id) => AGENT_SESSION_TURN_ORIGIN_CACHE_KEY(sessionId, id)) : []),
     [enabled, membership, sessionId]
@@ -351,24 +457,6 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   )
   const { messages, persistedPartsByMessageId, historyActions } = useHistoryPageProjection(pages, build, replace)
 
-  const refresh = useCallback(async () => {
-    if (enabled) await refreshPages({ throwOnError: true })
-  }, [enabled, refreshPages])
-
-  const revalidate = useCallback(async () => {
-    await mutate()
-  }, [mutate])
-  const displayIndex = useCallback((id: string) => membership.byId.get(id)?.index, [membership])
-
-  // Errors that predate the load-all are baseline; only a NEW error while paging
-  // abandons it. A retained error would otherwise deadlock a retried select-all
-  // behind the !error gate, so starting also revalidates it away.
-  const loadAllBaselineErrorRef = useRef<Error | undefined>(undefined)
-  const startLoadAll = useCallback(() => {
-    loadAllBaselineErrorRef.current = error
-    setLoadAllRequested(true)
-    if (error) void mutate()
-  }, [error, mutate])
   useEffect(() => {
     if (enabled && loadAllRequested && hasNext && !isLoading && !isRefreshing && !error) {
       loadNext()
@@ -376,68 +464,38 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   }, [enabled, error, hasNext, isLoading, isRefreshing, loadAllRequested, loadNext])
   // A failed page fetch (new error vs the start baseline) abandons the load-all.
   useEffect(() => {
-    if (error && loadAllRequested && error !== loadAllBaselineErrorRef.current) stopLoadAll()
-  }, [error, loadAllRequested, stopLoadAll])
+    if (error && loadAllRequested && error !== loadAllBaselineErrorRef.current) actions.stopLoadAll()
+  }, [actions, error, loadAllRequested])
   // Fully loaded — reset so first-page revalidation resumes after select-all.
   useEffect(() => {
-    if (loadAllRequested && !hasNext) stopLoadAll()
-  }, [hasNext, loadAllRequested, stopLoadAll])
-
-  const deleteMessage = useCallback(
-    async (messageId: string): Promise<void> => {
-      const deleteKey = `${sessionId}:${messageId}`
-      if (locallyRemovedIds.has(messageId)) {
-        await writeSessionMessagesCache((currentPages) => dropSessionMessageFromPages(currentPages, messageId))
-        return
-      }
-      const inFlightDelete = inFlightDeletePromisesRef.current.get(deleteKey)
-      if (inFlightDelete) return inFlightDelete
-      if (!pages.some((page) => page.items.some((item) => item.id === messageId))) return
-
-      const performDelete = async () => {
-        await deleteMessageTrigger({ params: { sessionId, messageId } })
-        locallyRemovedIds.add(messageId)
-        await writeSessionMessagesCache((currentPages) => dropSessionMessageFromPages(currentPages, messageId))
-      }
-      const previousDelete = deleteQueuesRef.current.get(sessionId)
-      const deletePromise = previousDelete ? previousDelete.catch(() => undefined).then(performDelete) : performDelete()
-      deleteQueuesRef.current.set(sessionId, deletePromise)
-      inFlightDeletePromisesRef.current.set(deleteKey, deletePromise)
-      try {
-        await deletePromise
-      } finally {
-        inFlightDeletePromisesRef.current.delete(deleteKey)
-        if (deleteQueuesRef.current.get(sessionId) === deletePromise) deleteQueuesRef.current.delete(sessionId)
-      }
-    },
-    [deleteMessageTrigger, locallyRemovedIds, pages, sessionId, writeSessionMessagesCache]
-  )
+    if (loadAllRequested && !hasNext) actions.stopLoadAll()
+  }, [actions, hasNext, loadAllRequested])
 
   const selectAllPagination = useMemo<MessageListSelectAllPagination>(
     () => ({
       hasOlder: hasNext,
       isLoading: enabled && loadAllRequested && hasNext,
-      start: startLoadAll,
-      stop: stopLoadAll
+      start: actions.startLoadAll,
+      stop: actions.stopLoadAll
     }),
-    [enabled, hasNext, loadAllRequested, startLoadAll, stopLoadAll]
+    [actions, enabled, hasNext, loadAllRequested]
   )
 
   return {
     messages,
     replyHistory,
     historyActions,
-    getMessageSiblings,
-    setActiveBranch,
+    getMessageSiblings: actions.getMessageSiblings,
+    setActiveBranch: actions.setActiveBranch,
     persistedPartsByMessageId,
     isLoading: enabled && isLoading,
     hasOlder: hasNext,
     loadOlder: loadNext,
     selectAllPagination,
-    refresh,
-    revalidate,
-    refreshReservedMessages,
-    displayIndex,
-    deleteMessage
+    refresh: actions.refresh,
+    revalidate: actions.revalidate,
+    refreshReservedMessages: actions.refreshReservedMessages,
+    displayIndex: actions.displayIndex,
+    deleteMessage: actions.deleteMessage
   }
 }

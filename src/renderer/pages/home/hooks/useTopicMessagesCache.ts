@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { type RefObject, useMemo, useRef, useState } from 'react'
 import type { SWRInfiniteKeyedMutator } from 'swr/infinite'
 
 import { useInvalidateCache, useMutation, type useWriteInfiniteCache } from '@data/hooks/useDataApi'
@@ -56,67 +56,49 @@ export function getTopicBranchCachePaths(topicId: string) {
   return [messagesCachePath, treeCachePath]
 }
 
-export function useTopicMessagesCache({ topicId, mutate, writeCache }: UseTopicMessagesCacheParams) {
-  const invalidateCache = useInvalidateCache()
-  const branchCachePaths = useMemo(() => getTopicBranchCachePaths(topicId), [topicId])
-  const updateTopicPages = useCallback(
-    async (updater: (pages: BranchMessagesResponse[] | undefined) => BranchMessagesResponse[] | undefined) => {
-      if (writeCache) {
-        await writeCache(updater)
-        return
-      }
-      await mutate(updater, { revalidate: false })
-    },
-    [mutate, writeCache]
-  )
+interface TopicMessagesCacheDeps {
+  topicId: string
+  mutate: SWRInfiniteKeyedMutator<BranchMessagesResponse[]>
+  writeCache?: ReturnType<typeof useWriteInfiniteCache<'/topics/:topicId/messages'>>
+  invalidateCache: ReturnType<typeof useInvalidateCache>
+  branchCachePaths: ReturnType<typeof getTopicBranchCachePaths>
+  rawDeleteMessageTrigger: ReturnType<typeof useMutation<'/messages/:id', 'DELETE'>>['trigger']
+  rawDeleteMessageGroupTrigger: ReturnType<typeof useMutation<'/messages/:id/reply-group', 'DELETE'>>['trigger']
+  rawPatchMessageTrigger: ReturnType<typeof useMutation<'/messages/:id', 'PATCH'>>['trigger']
+  rawCreateSiblingTrigger: ReturnType<typeof useMutation<'/messages/:id/siblings', 'POST'>>['trigger']
+  rawCreateMessageTrigger: ReturnType<typeof useMutation<'/topics/:topicId/messages', 'POST'>>['trigger']
+  rawSetActiveNodeTrigger: ReturnType<typeof useMutation<'/topics/:id/active-node', 'PUT'>>['trigger']
+}
 
-  /**
-   * Apply a transform to every page's `items` — suits delete / edit / patch
-   * operations that don't care which page a target message lives on. The
-   * transform runs once per page with that page's items and returns the new
-   * item list for that page.
-   */
-  const seedOptimisticBranch = useCallback(
-    async (transform: (items: BranchMessage[]) => BranchMessage[]) => {
+function createTopicMessagesCacheActions(depsRef: RefObject<TopicMessagesCacheDeps>) {
+  const updateTopicPages = async (
+    updater: (pages: BranchMessagesResponse[] | undefined) => BranchMessagesResponse[] | undefined
+  ) => {
+    const { writeCache, mutate } = depsRef.current
+    if (writeCache) {
+      await writeCache(updater)
+      return
+    }
+    await mutate(updater, { revalidate: false })
+  }
+
+  const refreshOriginatingTopicCache = async () => {
+    const { invalidateCache, branchCachePaths } = depsRef.current
+    await invalidateCache(branchCachePaths).catch(() => undefined)
+  }
+
+  return {
+    branchWithoutIds,
+    seedOptimisticBranch: async (transform: (items: BranchMessage[]) => BranchMessage[]) => {
       await updateTopicPages((pages) => {
         if (!pages) return pages
         return pages.map((page) => ({ ...page, items: transform(page.items) }))
       })
     },
-    [updateTopicPages]
-  )
-
-  const patchMessageInBranch = useCallback(
-    async (messageId: string, patch: Partial<SharedMessage>) => {
-      await updateTopicPages((pages) => {
-        if (!pages) return pages
-        let mutated = false
-        const next = pages.map((page) => {
-          const idx = page.items.findIndex((item) => item.message.id === messageId)
-          if (idx === -1) return page
-          mutated = true
-          const items = page.items.slice()
-          items[idx] = { ...items[idx], message: { ...items[idx].message, ...patch } }
-          return { ...page, items }
-        })
-        return mutated ? next : pages
-      })
-    },
-    [updateTopicPages]
-  )
-
-  /** Full rollback: force a revalidation against the server for the originating topic. */
-  const rollbackBranch = useCallback(async () => {
-    if (writeCache) {
-      await invalidateCache(branchCachePaths)
-      return
-    }
-    await mutate()
-  }, [branchCachePaths, invalidateCache, mutate, writeCache])
-
-  const seedReservedMessages = useCallback(
-    async (messages: CherryUIMessage[], options: { preserveActiveNode?: boolean } = {}) => {
-      const reservedItems = messages.map((message) => reservedUIMessageToBranchMessage(topicId, message))
+    seedReservedMessages: async (messages: CherryUIMessage[], options: { preserveActiveNode?: boolean } = {}) => {
+      const reservedItems = messages.map((message) =>
+        reservedUIMessageToBranchMessage(depsRef.current.topicId, message)
+      )
       if (reservedItems.length === 0) return
 
       await updateTopicPages((pages) => {
@@ -167,9 +149,65 @@ export function useTopicMessagesCache({ topicId, mutate, writeCache }: UseTopicM
         return nextPages
       })
     },
-    [topicId, updateTopicPages]
-  )
+    patchMessageInBranch: async (messageId: string, patch: Partial<SharedMessage>) => {
+      await updateTopicPages((pages) => {
+        if (!pages) return pages
+        let mutated = false
+        const next = pages.map((page) => {
+          const idx = page.items.findIndex((item) => item.message.id === messageId)
+          if (idx === -1) return page
+          mutated = true
+          const items = page.items.slice()
+          items[idx] = { ...items[idx], message: { ...items[idx].message, ...patch } }
+          return { ...page, items }
+        })
+        return mutated ? next : pages
+      })
+    },
+    rollbackBranch: async () => {
+      const { writeCache, invalidateCache, branchCachePaths, mutate } = depsRef.current
+      if (writeCache) {
+        await invalidateCache(branchCachePaths)
+        return
+      }
+      await mutate()
+    },
+    deleteMessageTrigger: (async (args) => {
+      const result = await depsRef.current.rawDeleteMessageTrigger(args)
+      await refreshOriginatingTopicCache()
+      return result
+    }) as TopicMessagesCacheDeps['rawDeleteMessageTrigger'],
+    deleteMessageGroupTrigger: (async (args) => {
+      const result = await depsRef.current.rawDeleteMessageGroupTrigger(args)
+      await refreshOriginatingTopicCache()
+      return result
+    }) as TopicMessagesCacheDeps['rawDeleteMessageGroupTrigger'],
+    patchMessageTrigger: (async (args) => {
+      const result = await depsRef.current.rawPatchMessageTrigger(args)
+      await refreshOriginatingTopicCache()
+      return result
+    }) as TopicMessagesCacheDeps['rawPatchMessageTrigger'],
+    createSiblingTrigger: (async (args) => {
+      const result = await depsRef.current.rawCreateSiblingTrigger(args)
+      await refreshOriginatingTopicCache()
+      return result
+    }) as TopicMessagesCacheDeps['rawCreateSiblingTrigger'],
+    createMessageTrigger: (async (args) => {
+      const result = await depsRef.current.rawCreateMessageTrigger(args)
+      await refreshOriginatingTopicCache()
+      return result
+    }) as TopicMessagesCacheDeps['rawCreateMessageTrigger'],
+    setActiveNodeTrigger: (async (args) => {
+      const result = await depsRef.current.rawSetActiveNodeTrigger(args)
+      await refreshOriginatingTopicCache()
+      return result
+    }) as TopicMessagesCacheDeps['rawSetActiveNodeTrigger']
+  }
+}
 
+export function useTopicMessagesCache({ topicId, mutate, writeCache }: UseTopicMessagesCacheParams) {
+  const invalidateCache = useInvalidateCache()
+  const branchCachePaths = useMemo(() => getTopicBranchCachePaths(topicId), [topicId])
   const { trigger: rawDeleteMessageTrigger } = useMutation('DELETE', '/messages/:id')
   const { trigger: rawDeleteMessageGroupTrigger } = useMutation('DELETE', '/messages/:id/reply-group')
   const { trigger: rawPatchMessageTrigger } = useMutation('PATCH', '/messages/:id')
@@ -177,69 +215,33 @@ export function useTopicMessagesCache({ topicId, mutate, writeCache }: UseTopicM
   const { trigger: rawCreateMessageTrigger } = useMutation('POST', '/topics/:topicId/messages')
   const { trigger: rawSetActiveNodeTrigger } = useMutation('PUT', '/topics/:id/active-node')
 
-  const refreshOriginatingTopicCache = useCallback(async () => {
-    await invalidateCache(branchCachePaths).catch(() => undefined)
-  }, [branchCachePaths, invalidateCache])
-
-  const deleteMessageTrigger = useCallback<typeof rawDeleteMessageTrigger>(
-    async (args) => {
-      const result = await rawDeleteMessageTrigger(args)
-      await refreshOriginatingTopicCache()
-      return result
-    },
-    [rawDeleteMessageTrigger, refreshOriginatingTopicCache]
-  )
-  const deleteMessageGroupTrigger = useCallback<typeof rawDeleteMessageGroupTrigger>(
-    async (args) => {
-      const result = await rawDeleteMessageGroupTrigger(args)
-      await refreshOriginatingTopicCache()
-      return result
-    },
-    [rawDeleteMessageGroupTrigger, refreshOriginatingTopicCache]
-  )
-  const patchMessageTrigger = useCallback<typeof rawPatchMessageTrigger>(
-    async (args) => {
-      const result = await rawPatchMessageTrigger(args)
-      await refreshOriginatingTopicCache()
-      return result
-    },
-    [rawPatchMessageTrigger, refreshOriginatingTopicCache]
-  )
-  const createSiblingTrigger = useCallback<typeof rawCreateSiblingTrigger>(
-    async (args) => {
-      const result = await rawCreateSiblingTrigger(args)
-      await refreshOriginatingTopicCache()
-      return result
-    },
-    [rawCreateSiblingTrigger, refreshOriginatingTopicCache]
-  )
-  const createMessageTrigger = useCallback<typeof rawCreateMessageTrigger>(
-    async (args) => {
-      const result = await rawCreateMessageTrigger(args)
-      await refreshOriginatingTopicCache()
-      return result
-    },
-    [rawCreateMessageTrigger, refreshOriginatingTopicCache]
-  )
-  const setActiveNodeTrigger = useCallback<typeof rawSetActiveNodeTrigger>(
-    async (args) => {
-      const result = await rawSetActiveNodeTrigger(args)
-      await refreshOriginatingTopicCache()
-      return result
-    },
-    [rawSetActiveNodeTrigger, refreshOriginatingTopicCache]
-  )
-  return {
-    branchWithoutIds,
-    seedOptimisticBranch,
-    seedReservedMessages,
-    patchMessageInBranch,
-    rollbackBranch,
-    deleteMessageTrigger,
-    deleteMessageGroupTrigger,
-    patchMessageTrigger,
-    createSiblingTrigger,
-    createMessageTrigger,
-    setActiveNodeTrigger
+  const depsRef = useRef<TopicMessagesCacheDeps>({
+    topicId,
+    mutate,
+    writeCache,
+    invalidateCache,
+    branchCachePaths,
+    rawDeleteMessageTrigger,
+    rawDeleteMessageGroupTrigger,
+    rawPatchMessageTrigger,
+    rawCreateSiblingTrigger,
+    rawCreateMessageTrigger,
+    rawSetActiveNodeTrigger
+  })
+  depsRef.current = {
+    topicId,
+    mutate,
+    writeCache,
+    invalidateCache,
+    branchCachePaths,
+    rawDeleteMessageTrigger,
+    rawDeleteMessageGroupTrigger,
+    rawPatchMessageTrigger,
+    rawCreateSiblingTrigger,
+    rawCreateMessageTrigger,
+    rawSetActiveNodeTrigger
   }
+
+  const [actions] = useState(() => createTopicMessagesCacheActions(depsRef))
+  return actions
 }
