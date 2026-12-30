@@ -18,33 +18,33 @@ Status: proposed
 
 ## Ownership and boundaries
 
-插件维护者用 `plugin.json` 提供名称和摘要，用 `README.md` 说明用法，用 `CHANGELOG.md` 记录版本历史。发布流程校验这些输入并单独签署展示资料。主进程选择兼容版本并校验对应资料。「发现」负责展示和发起用户操作。[宿主扩展](../../implemented/architecture/2026-12-28-plugin-host-extensions.md)继续负责入口与权限确认。[在线更新](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md)继续负责授权、版本准入与激活。
+维护者在源码仓库的 `plugins/marketplace/<pluginId>/` 下提供 README 和更新记录。发布流程在发布到 npm 之前检查两者。主进程根据签名目录中的 `sourceSha` 和插件 ID 读取 README 标题与摘要。「发现」展示纯文本，并提供指向 GitHub 完整文档的链接。[宿主扩展](../../implemented/architecture/2026-12-28-plugin-host-extensions.md)负责权限确认。[在线更新](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md)负责版本准入、授权和激活。
 
 ## Invariants
 
 - 发布新版本时，必须在发布到 npm 之前提供可读的使用说明以及对应版本的非空更新记录。
-- 展示资料必须匹配签名目录中的插件 ID、版本、源码提交和包完整性值。它不能增加版本、授予权限或指定下载地址。
-- 读取 Markdown 不得执行 HTML、加载远程媒体、触发安装或启用插件。
+- 只用已校验的目录数据选择源码提交和插件 ID。仓库、文件名和跳转目标由宿主确定。
+- 摘要只显示纯文本，不执行 HTML，不加载内嵌媒体，也不授予权限。仅在用户点击后打开外部文档。
 
 ## Lifecycle, failure, and recovery
 
-发布流程在构建前检查两个文件，将已签名的展示资料和目录放进同一提交，再回读比对公开内容。重试同一版本时保留目录序号。续期与撤销不依赖当前 README。
+发布流程在构建前检查两份文档。源码提交已经标识对应的文档。Markdown 不写入安装包、签名载荷或分发分支。续期与撤销不依赖工作区的文档。
 
-「发现」向主进程请求已校验的版本。资料缺失、超限、过期或损坏时，仅展示已验证的版本信息。刷新可重试。目录校验失败时不提供安装操作。取消确认会丢弃预览凭据，即使预览在取消后才返回。
+「发现」向主进程请求兼容版本。介绍缺失、超限、格式异常或无法访问时，仅显示已校验的版本信息。刷新可重试。目录校验失败时不提供安装操作。取消确认会丢弃预览凭据，即使预览在取消后才返回。
 
 ## Falsifiable assumptions and revisit conditions
 
-当前官方插件很少。如果并发受限的详情读取影响浏览速度，先测量开销再考虑拆出摘要索引。若需长篇或多语言历史，单独调整文档大小和语言选择，保持代码准入规则不变。
+当前官方插件很少。如果逐项读取 README 影响浏览速度，先测量开销再考虑增加摘要索引。若今后从其他仓库发布插件，需重新评估 GitHub 链接。
 
 ## Alternatives considered
 
-为了读取 README 提前下载压缩包会在用户选择前传输代码。默认分支的资料可能描述尚未发布的功能。将正文写入严格校验的目录会挤占撤销所需的空间，导致旧客户端无法读取目录。
+提前下载压缩包会在用户选择前传输代码。默认分支的资料可能描述尚未发布的版本。单独复制并签署文档会重复建设发布流程。源码目录不能由插件 ID 推断，例如 Git 的实现位于 `plugins/vcs`。
 
 ## Proposal
 
-在「发现」增加「插件」。用户可按名称、ID 或摘要搜索，从卡片阅读使用说明和版本历史。手动安装窗口保留网址、文件夹和文件入口。「插件」管理页保留管理功能和单项更新检查。
+在「发现」增加「插件」。用户可按名称、ID 或摘要搜索，在线打开所选版本的 README 或版本历史。手动安装窗口保留网址、文件夹和文件入口。「插件」管理页保留管理功能与单项更新检查。
 
-每次发布向分发分支写入一份有大小上限的签名文档。沿用现有签名密钥，以独立文档类型区分。文档包含清单展示字段和两份 Markdown。校验版本标题从新到旧排列，首条与清单版本一致。仅在浏览时获取资料。用户明确点击下载后，沿用现有权限确认流程。首次安装后保持禁用。
+用 `README.md` 的标题和第一段作为简短介绍。`CHANGELOG.md` 按 `## <版本号>` 从新到旧排列，首条与清单版本一致。仅在浏览时读取介绍。用户明确点击下载后，沿用原有权限确认流程。首次安装后保持禁用。
 
 ## Compatibility and migration
 
@@ -53,11 +53,11 @@ Status: proposed
 ## Acceptance criteria
 
 - AC1 — 缺少文档、更新记录为空或版本不匹配时在发布到 npm 前失败。Git 和 GitHub 自带的文档通过检查 (verification: release tests)
-- AC2 — 发布和重试都生成可验证且绑定对应版本的展示资料。续期和撤销保留原有资料 (verification: isolated distribution rehearsal)
-- AC3 — 无效资料无法冒充其他版本或改变准入结果。加载版本信息不会请求压缩包 (verification: main tests)
-- AC4 — 「发现」可搜索插件卡片，安全展示所选 README 与版本历史。已安装的插件仍可查看。安装窗口只保留手动来源 (verification: renderer tests)
+- AC2 — 安装包中没有市场文档。经过重试和续期，已发布目录仍标识准确的文档源码提交 (verification: isolated distribution rehearsal)
+- AC3 — 主进程只为选定的版本读取介绍。文档不可用不影响准入结果。浏览不会请求安装包 (verification: main tests)
+- AC4 — 「发现」可搜索插件卡片，链接指向所选提交的 README 和版本历史。已安装的插件仍可查看。安装窗口只保留手动来源 (verification: renderer tests)
 - AC5 — 用户能在新流程中取消、确认、安装、启用和更新。新增权限仍需审批 (verification: isolated Electron trial and renderer tests)
 
 ## Risks
 
-镜像可能短暂返回旧资料。通过绑定所选版本和回退到已校验的基本信息，将影响限于文案暂时不可用。即使有签名，Markdown 渲染也必须阻止外部内容自动执行或加载。
+GitHub 可能暂时不可用。此时仍显示 ID、版本和包大小。即使有介绍也要同时展示插件 ID，以免显示名称掩盖实际下载目标。
