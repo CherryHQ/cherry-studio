@@ -1,4 +1,4 @@
-import { ContactRound, Settings2, TriangleAlert } from 'lucide-react'
+import { ContactRound, TriangleAlert } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -64,7 +64,6 @@ import {
   type SessionProvisioningSnapshot
 } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/types/conversationLayout'
@@ -157,6 +156,7 @@ interface AgentChatProps {
   panePosition?: ChatPanePosition
   conversationBootstrap: AgentConversationBootstrap
   showResourceListControls?: boolean
+  minimalSessionListButton?: ReactNode
   sidebarOpen?: boolean
   onSidebarToggle?: () => void
   locateMessageId?: string
@@ -236,6 +236,7 @@ const AgentChat = ({
   panePosition,
   conversationBootstrap,
   showResourceListControls = true,
+  minimalSessionListButton,
   sidebarOpen,
   onSidebarToggle,
   locateMessageId,
@@ -647,7 +648,7 @@ const AgentChat = ({
   ])
   const browserEnabled = !!activeAgent && !activeAgent.disabledTools?.includes(BROWSER_TOOL_GROUP)
   const rightPaneTools =
-    !centerSurface && (sessionSnapshot || resourcePane) ? (
+    !minimalHome && !centerSurface && (sessionSnapshot || resourcePane) ? (
       <div className="flex items-center gap-2">
         {resourcePaneCount && <ResourcePaneCountButton {...resourcePaneCount} />}
         <AgentRightPane.Shortcuts browserEnabled={browserEnabled} />
@@ -847,7 +848,7 @@ const AgentChat = ({
     sidePanel,
     topBar: conversationToolbar ?? topBar,
     topBarCenter: conversationToolbar ? undefined : topBarCenter,
-    topRightTool: hideRightPane ? undefined : rightPaneTools
+    topRightTool: minimalHome ? minimalSessionListButton : hideRightPane ? undefined : rightPaneTools
   }
 
   return (
@@ -1047,13 +1048,11 @@ const AgentChatSessionCenter = ({
 
   const showGreeting = isEmptyConversation && !provisioning.activity
   const profileLabel =
-    showGreeting && profile && activeAgent ? t('chat.profile_pane.open', { name: activeAgent.name }) : undefined
-  const modelSettingsLabel =
-    showGreeting && minimalHome && activeAgent && !composerPending && !activeModel && activeAgent.type !== 'local'
-      ? t('library.config.prompt.open_default_model_settings')
+    !minimalHome && showGreeting && profile && activeAgent
+      ? t('chat.profile_pane.open', { name: activeAgent.name })
       : undefined
   const workspaceControls =
-    canChangeWorkspace && !provisioning.activity ? (
+    !minimalHome && canChangeWorkspace && !provisioning.activity ? (
       <WorkspaceEnvironmentComposerBar
         session={session}
         leadingControl={
@@ -1084,36 +1083,22 @@ const AgentChatSessionCenter = ({
       />
     ) : undefined
   const aboveControls =
-    profileLabel || modelSettingsLabel ? (
+    profile && profileLabel ? (
       <div className="flex min-w-0 items-center gap-1.5">
         {workspaceControls && <div className="min-w-0 flex-1">{workspaceControls}</div>}
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          {profile && profileLabel && (
-            <Tooltip content={profileLabel} asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground hover:text-foreground focus-visible:text-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
-                aria-label={profileLabel}
-                aria-pressed={profile.active}
-                onClick={profile.toggle}>
-                <ContactRound />
-              </Button>
-            </Tooltip>
-          )}
-          {modelSettingsLabel && (
-            <Tooltip content={modelSettingsLabel} asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={modelSettingsLabel}
-                onClick={() => openSettingsTab('/settings')}>
-                <Settings2 />
-              </Button>
-            </Tooltip>
-          )}
+          <Tooltip content={profileLabel} asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-foreground focus-visible:text-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
+              aria-label={profileLabel}
+              aria-pressed={profile.active}
+              onClick={profile.toggle}>
+              <ContactRound />
+            </Button>
+          </Tooltip>
         </div>
       </div>
     ) : (
@@ -1259,9 +1244,9 @@ function AgentConversationShell({
       topRightTool={maximized ? null : props.topRightTool}
       centerClassName={cn(
         props.centerClassName,
-        maximized && !showConversation && 'invisible pointer-events-none opacity-0',
+        maximized && !showConversation && 'pointer-events-none invisible opacity-0',
         showConversation &&
-          'absolute inset-x-0 top-(--navbar-height) bottom-0 z-[43] bg-chat-message-well-solid motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-left-1 motion-safe:duration-200 motion-safe:ease-out'
+          'absolute inset-x-0 top-(--navbar-height) bottom-0 z-[43] bg-chat-message-well-solid motion-safe:animate-in motion-safe:duration-200 motion-safe:ease-out motion-safe:fade-in-0 motion-safe:slide-in-from-left-1'
       )}
       center={<ConversationPanelPresentation active={Boolean(maximized)}>{props.center}</ConversationPanelPresentation>}
     />

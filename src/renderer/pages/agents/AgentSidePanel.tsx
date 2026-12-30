@@ -8,6 +8,7 @@ import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 import { MinimalAgentList } from './components/MinimalAgentList'
 import { Sessions } from './components/sessions'
 import type { CreateAgentSessionDefaults } from './types'
+import type { useMinimalAgentSessionNavigation } from './useMinimalAgentSessionNavigation'
 
 interface AgentSidePanelProps {
   activeSessionId: string | null
@@ -21,8 +22,10 @@ interface AgentSidePanelProps {
   onCreateSession?: (
     defaults: CreateAgentSessionDefaults
   ) => AgentSessionEntity | null | void | Promise<AgentSessionEntity | null | void>
-  onCreateSessionForAgent: (agentId: string) => Promise<AgentSessionEntity>
-  onActivateMinimalSession: (session: AgentSessionEntity, created: boolean) => void
+  minimalNavigation: Pick<
+    ReturnType<typeof useMinimalAgentSessionNavigation>,
+    'opening' | 'openLatestSession' | 'openSessionList'
+  >
   onShowMissingAgentSelection?: () => void | Promise<void>
   panePosition?: TopicTabPosition
   onLocalPermanentDeletePendingChange?: (id: string | null) => void
@@ -40,8 +43,7 @@ const AgentSidePanel = ({
   onOpenHistoryRecords,
   onSetPanePosition,
   onCreateSession,
-  onCreateSessionForAgent,
-  onActivateMinimalSession,
+  minimalNavigation,
   onShowMissingAgentSelection,
   onLocalPermanentDeletePendingChange,
   panePosition,
@@ -61,8 +63,9 @@ const AgentSidePanel = ({
         <MinimalAgentList
           source={agentSessionsSource}
           activeSessionId={activeSessionId}
-          onSelect={onActivateMinimalSession}
-          onCreate={onCreateSessionForAgent}
+          opening={minimalNavigation.opening}
+          onOpenLatestSession={minimalNavigation.openLatestSession}
+          onOpenSessionList={minimalNavigation.openSessionList}
           onActiveAgentDeleted={onActiveAgentDeleted}
         />
       ) : (

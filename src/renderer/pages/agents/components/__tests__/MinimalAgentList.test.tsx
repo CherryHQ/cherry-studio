@@ -14,11 +14,14 @@ import { PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
 import { RightPanel, type RightPanelCapability, RightPanelProvider } from '@renderer/components/chat/panes/Shell'
 import { PopupHost } from '@renderer/components/PopupHost'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
+import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
+import { useMinimalAgentSessionNavigation } from '../../useMinimalAgentSessionNavigation'
 import { MinimalAgentList } from '../MinimalAgentList'
+import { MinimalAgentSessionDrawer } from '../MinimalAgentSessionDrawer'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
@@ -73,21 +76,38 @@ function Harness({
   externalDestination?: string
 }) {
   const [selection, setSelection] = useState(initialSessionId)
+  const activeSessionId = selection === 'none' ? null : selection
+  const source = {
+    sessions,
+    isFullyLoaded: true,
+    error: undefined,
+    refreshError: undefined,
+    reload: async () => undefined
+  }
+  const { agents } = useAgents()
+  const navigation = useMinimalAgentSessionNavigation({
+    enabled: true,
+    activeSessionId,
+    loadLatestSession,
+    onCreate: createSession,
+    onSelect: (selected) => setSelection(selected.id)
+  })
   return (
     <>
       <MinimalAgentList
-        source={{
-          sessions,
-          loadLatestSession,
-          isFullyLoaded: true,
-          error: undefined,
-          refreshError: undefined,
-          reload: async () => {}
-        }}
-        activeSessionId={selection === 'none' ? null : selection}
-        onSelect={(selected) => setSelection(selected.id)}
-        onCreate={createSession}
+        source={source}
+        activeSessionId={activeSessionId}
+        opening={navigation.opening}
+        onOpenLatestSession={navigation.openLatestSession}
+        onOpenSessionList={navigation.openSessionList}
         onActiveAgentDeleted={() => setSelection('other')}
+      />
+      <MinimalAgentSessionDrawer
+        agent={agents.find((agent) => agent.id === navigation.drawerAgentId)}
+        source={source}
+        activeSessionId={activeSessionId}
+        onClose={navigation.closeSessionList}
+        onOpen={navigation.selectFromSessionList}
       />
       {externalDestination && (
         <button type="button" onClick={() => setSelection(externalDestination)}>
