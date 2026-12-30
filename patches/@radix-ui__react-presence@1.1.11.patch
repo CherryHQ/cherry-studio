@@ -1,0 +1,92 @@
+diff --git a/dist/index.js b/dist/index.js
+index b3cf60d..61528b0 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -93,19 +93,21 @@ function usePresence(present) {
+     const wasPresent = prevPresentRef.current;
+     const hasPresentChanged = wasPresent !== present;
+     if (hasPresentChanged) {
+-      const prevAnimationName = prevAnimationNameRef.current;
+-      const currentAnimationName = getAnimationName(styles);
+       if (present) {
+-        mountAnimationNameRef.current = currentAnimationName;
++        mountAnimationNameRef.current = void 0;
+         send("MOUNT");
+-      } else if (currentAnimationName === "none" || styles?.display === "none") {
+-        send("UNMOUNT");
+       } else {
+-        const isAnimating = prevAnimationName !== currentAnimationName;
+-        if (wasPresent && isAnimating) {
+-          send("ANIMATION_OUT");
+-        } else {
++        const prevAnimationName = prevAnimationNameRef.current;
++        const currentAnimationName = getAnimationName(styles);
++        if (currentAnimationName === "none" || styles?.display === "none") {
+           send("UNMOUNT");
++        } else {
++          const isAnimating = prevAnimationName !== currentAnimationName;
++          if (wasPresent && isAnimating) {
++            send("ANIMATION_OUT");
++          } else {
++            send("UNMOUNT");
++          }
+         }
+       }
+       prevPresentRef.current = present;
+@@ -153,9 +155,7 @@ function usePresence(present) {
+     isPresent: ["mounted", "unmountSuspended"].includes(state),
+     ref: React2.useCallback((node2) => {
+       if (node2) {
+-        const styles = getComputedStyle(node2);
+-        stylesRef.current = styles;
+-        mountAnimationNameRef.current = getAnimationName(styles);
++        stylesRef.current = getComputedStyle(node2);
+       } else {
+         stylesRef.current = null;
+       }
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 5e044d7..b22b6fe 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -58,19 +58,21 @@ function usePresence(present) {
+     const wasPresent = prevPresentRef.current;
+     const hasPresentChanged = wasPresent !== present;
+     if (hasPresentChanged) {
+-      const prevAnimationName = prevAnimationNameRef.current;
+-      const currentAnimationName = getAnimationName(styles);
+       if (present) {
+-        mountAnimationNameRef.current = currentAnimationName;
++        mountAnimationNameRef.current = void 0;
+         send("MOUNT");
+-      } else if (currentAnimationName === "none" || styles?.display === "none") {
+-        send("UNMOUNT");
+       } else {
+-        const isAnimating = prevAnimationName !== currentAnimationName;
+-        if (wasPresent && isAnimating) {
+-          send("ANIMATION_OUT");
+-        } else {
++        const prevAnimationName = prevAnimationNameRef.current;
++        const currentAnimationName = getAnimationName(styles);
++        if (currentAnimationName === "none" || styles?.display === "none") {
+           send("UNMOUNT");
++        } else {
++          const isAnimating = prevAnimationName !== currentAnimationName;
++          if (wasPresent && isAnimating) {
++            send("ANIMATION_OUT");
++          } else {
++            send("UNMOUNT");
++          }
+         }
+       }
+       prevPresentRef.current = present;
+@@ -118,9 +120,7 @@ function usePresence(present) {
+     isPresent: ["mounted", "unmountSuspended"].includes(state),
+     ref: React2.useCallback((node2) => {
+       if (node2) {
+-        const styles = getComputedStyle(node2);
+-        stylesRef.current = styles;
+-        mountAnimationNameRef.current = getAnimationName(styles);
++        stylesRef.current = getComputedStyle(node2);
+       } else {
+         stylesRef.current = null;
+       }

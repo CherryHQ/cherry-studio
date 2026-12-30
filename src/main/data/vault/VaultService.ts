@@ -47,7 +47,7 @@ const vaultDomains: Record<
   },
   mcp: {
     transformTx: mcpServerService.transformVaultCredentialsTx,
-    hasRefsSql: sql`EXISTS (SELECT 1 FROM mcp_server WHERE instr(env, ${VAULT_REF_PREFIX}) OR instr(headers, ${VAULT_REF_PREFIX}) OR instr(config_sample, ${VAULT_REF_PREFIX}) OR instr(base_url, ${VAULT_REF_PREFIX}) OR instr(args, ${VAULT_REF_PREFIX}))`
+    hasRefsSql: sql`EXISTS (SELECT 1 FROM mcp_server WHERE instr(env, ${VAULT_REF_PREFIX}) OR instr(headers, ${VAULT_REF_PREFIX}) OR instr(config_sample, ${VAULT_REF_PREFIX}) OR instr(base_url, ${VAULT_REF_PREFIX}) OR instr(oauth, ${VAULT_REF_PREFIX}) OR instr(args, ${VAULT_REF_PREFIX}))`
   },
   preferences: {
     transformTx: PreferenceService.transformVaultCredentialsTx,
@@ -66,6 +66,19 @@ const vaultDomains: Record<
 function hasBusinessVaultRefs(tx: DbOrTx): boolean {
   const conditions = Object.values(vaultDomains).map((domain) => domain.hasRefsSql)
   return tx.all(sql`SELECT 1 WHERE ${sql.join(conditions, sql` OR `)}`).length > 0
+}
+
+// Earlier vault builds did not include MCP OAuth in their completed field set.
+function hasPlaintextMcpOAuth(db: DbOrTx): boolean {
+  return (
+    db.all(sql`
+    SELECT 1 FROM mcp_server
+    WHERE CASE WHEN json_valid(oauth) THEN
+      instr(nullif(json_extract(oauth, '$.clientSecret'), ''), ${VAULT_REF_PREFIX}) <> 1
+    END
+    LIMIT 1
+  `).length > 0
+  )
 }
 
 function transformBusinessCredentialsTx(tx: DbOrTx, visit: (target: VaultTarget, value: string) => string) {
@@ -180,7 +193,7 @@ export class VaultService extends BaseService {
       try {
         this.assertRunning()
         if (!this.matchesVmk(key, meta)) return
-        if (meta.migrationV1CompletedAt === null) await this.migrateLive(key)
+        if (meta.migrationV1CompletedAt === null || hasPlaintextMcpOAuth(db)) await this.migrateLive(key)
         await this.adoptKey(key)
       } finally {
         if (key !== this.vmk) key.fill(0)
@@ -212,7 +225,17 @@ export class VaultService extends BaseService {
       sqlite.pragma('secure_delete = ON')
       this.dbService.withWriteTx((tx) => {
         if (slot) this.initializeTx(tx, key, slot)
-        else this.migrateTx(tx, key)
+        else {
+          // Retry cleanup on restart if the process stops after encryption but before VACUUM.
+          const meta = readVaultMeta(tx)!
+          if (meta.migrationV1CompletedAt !== null) {
+            tx.update(appStateTable)
+              .set({ value: { ...meta, migrationV1CompletedAt: null } })
+              .where(eq(appStateTable.key, vaultMetaKey))
+              .run()
+          }
+          this.migrateTx(tx, key)
+        }
       })
       application.getExisting('PreferenceService')?.loadStorageCache()
     } finally {
@@ -245,6 +268,10 @@ export class VaultService extends BaseService {
       if (isVaultRef(value)) {
         assertExpectedVaultRef(value, target.partition, target.secretKey)
         return value
+      }
+      if (target.schemaType === 'mcp.oauth-client-secret' && value === MASKED_VAULT_SECRET) {
+        logger.warn('Ignored a legacy MCP OAuth client secret placeholder. Re-enter the secret to use this client.')
+        return ''
       }
       if (!value && target.partition !== 'plugins') return value
       return this.writeSecretTx(tx, key, { ...target, version: 1 }, value)
@@ -377,7 +404,7 @@ export class VaultService extends BaseService {
         if (isVaultRef(previous)) assertExpectedVaultRef(previous, partition, secretKey)
         const hint = partition === 'preferences' ? null : this.getMaskedHintTx(tx, target)
         const expected =
-          partition === 'preferences'
+          partition === 'preferences' || target.schemaType === 'mcp.oauth-client-secret'
             ? MASKED_VAULT_SECRET
             : target.schemaType === 'mcp.url' && !isVaultRef(previous)
               ? maskMcpUrl(previous)

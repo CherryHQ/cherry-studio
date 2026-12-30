@@ -208,7 +208,7 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
       cell: ({ getValue }) => {
         const fileName = getValue() as string
         return (
-          <OverflowTooltip placement="top-start" content={fileName} fullWidthTrigger>
+          <OverflowTooltip placement="top-start" content={fileName} fullWidthTrigger focusableWhenOverflowing>
             <span className="block w-full min-w-0 truncate">{fileName}</span>
           </OverflowTooltip>
         )

@@ -16,6 +16,6 @@ export function assertExpectedVaultRef(
 }
 
 export function isSecretRevealable(partition: VaultPartition, schemaType: string): boolean {
-  if (schemaType === 'provider.oauth') return false
+  if (schemaType === 'provider.oauth' || schemaType === 'mcp.oauth-client-secret') return false
   return partition === 'providers' || partition === 'mcp' || partition === 'preferences' || partition === 'channels'
 }

@@ -93,8 +93,22 @@ describe('VaultService with the production SQLite schema', () => {
     const service = await open(new OsKeyStore('darwin', store))
     expect(service.canAccessSecrets).toBe(false)
     database.db.insert(userProviderTable).values({ providerId: 'ollama', name: 'Ollama', orderKey: 'a0' }).run()
+    database.db
+      .insert(mcpServerTable)
+      .values({ id: 'remote', name: 'Remote', oauth: { clientSecret: secret } })
+      .run()
+    expect(mcpServerService.getById('remote').oauth?.clientSecret).toBe('••••••••')
     for (const read of [
       () => mcpServerService.getByIdWithSecrets('missing'),
+      () => mcpServerService.getByIdWithSecrets('remote'),
+      () => mcpServerService.update('remote', { oauth: {} }),
+      () =>
+        mcpServerService.create({
+          name: 'remote',
+          type: 'sse',
+          baseUrl: 'https://example.test',
+          oauth: { clientSecret: secret }
+        }),
       () => agentChannelService.getChannelWithSecrets('missing'),
       () => pluginStorageService.getSecret('plugin', 'missing'),
       () => providerService.getByProviderIdForRuntime('ollama'),
@@ -163,6 +177,49 @@ describe('VaultService with the production SQLite schema', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+  it('skips a legacy OAuth placeholder without losing other credentials or blocking startup', async () => {
+    database.db
+      .insert(mcpServerTable)
+      .values([
+        { id: 'only-mask', name: 'Only mask', oauth: { clientSecret: '••••••••' } },
+        { id: 'placeholder', name: 'Masked', oauth: { clientId: 'client', clientSecret: '••••••••' } },
+        { id: 'actual', name: 'Actual', oauth: { clientSecret: 'test-••••••••-value' } }
+      ])
+      .run()
+    const service = await open()
+    expect(service.canAccessSecrets).toBe(true)
+    expect(database.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, 'only-mask')).get()?.oauth).toBeNull()
+    expect(mcpServerService.getByIdWithSecrets('placeholder').oauth).toEqual({ clientId: 'client' })
+    expect(mcpServerService.getByIdWithSecrets('actual').oauth?.clientSecret).toBe('test-••••••••-value')
+    expect(database.db.select().from(vaultSecretTable).all()).toHaveLength(1)
+  })
+
+  it('protects an MCP OAuth row added after the initial vault migration on restart', async () => {
+    const store = new OsKeyStore('darwin', platformStore())
+    await open(store)
+    database.db
+      .insert(mcpServerTable)
+      .values({ id: 'legacy', name: 'Legacy', oauth: { clientId: 'client', clientSecret: secret } })
+      .run()
+    const reader = new Database(database.sqlite.name)
+    try {
+      reader.exec('BEGIN; SELECT * FROM mcp_server')
+      expect((await open(store)).isLocked).toBe(true)
+      expect(
+        database.db.select().from(appStateTable).where(eq(appStateTable.key, vaultMetaKey)).get()?.value
+      ).toMatchObject({ migrationV1CompletedAt: null })
+    } finally {
+      reader.close()
+    }
+    await open(store)
+    const stored = database.db.select().from(mcpServerTable).get()?.oauth
+    expect(stored?.clientSecret).toMatch(/^__cherry_vault_v1__:/)
+    expect(mcpServerService.getById('legacy').oauth?.clientSecret).toBe('••••••••')
+    expect(mcpServerService.getByIdWithSecrets('legacy').oauth?.clientSecret).toBe(secret)
+    await open(store)
+    expect(database.db.select().from(mcpServerTable).get()?.oauth).toEqual(stored)
+  })
+
   it('unlocks on restart with the same OS key store and blocks a mismatched fingerprint', async () => {
     const keyStore = new OsKeyStore('darwin', platformStore())
     const first = await open(keyStore)
@@ -346,6 +403,7 @@ describe('VaultService with the production SQLite schema', () => {
         id: 'mcp',
         name: 'Server',
         baseUrl: 'https://example.test/?api_key=fixture-url-credential',
+        oauth: { clientId: 'client', clientSecret: 'fixture-mcp-oauth-credential' },
         env: { KEY: 'fixture-env-credential' },
         headers: { KEY: 'fixture-mcp-header-credential' },
         configSample: {
@@ -413,12 +471,15 @@ describe('VaultService with the production SQLite schema', () => {
     }
     let service = await open(store)
     expect(database.sqlite.pragma('secure_delete', { simple: true })).toBe(0)
-    for (const file of [livePath, livePath + '-wal'])
+    for (const file of [livePath, livePath + '-wal']) {
       expect(readFileSync(file).includes('fixture-provider-credential')).toBe(false)
+      expect(readFileSync(file).includes('fixture-mcp-oauth-credential')).toBe(false)
+    }
+    expect(mcpServerService.getByIdWithSecrets('mcp').oauth?.clientSecret).toBe('fixture-mcp-oauth-credential')
     expect(service.readTx(db, 'mcp', 'mcp/sample-args/1')).toBe('fixture-sample-arg-credential')
     expect(
       database.db.select().from(vaultSecretTable).orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey).all()
-    ).toHaveLength(17)
+    ).toHaveLength(18)
     expect(service.readTx(db, 'plugins', encodeVaultSecretKey(['plugin', 'a/b']))).toBe('fixture-plugin-credential')
     expect(service.readTx(db, 'mcp', encodeVaultSecretKey(['mcp', 'args', '1']))).toBe('fixture-arg-credential')
     const credentialTables = ['user_provider', 'mcp_server', 'preference', 'agent_channel', 'plugin_secret']
@@ -454,6 +515,7 @@ describe('VaultService with the production SQLite schema', () => {
         const copy = drizzle({ client: portable, casing: 'snake_case' })
         expect(copy.select().from(vaultSecretTable).all()).toEqual([])
         expect(copy.select().from(vaultKeySlotTable).all()).toEqual([])
+        expect(copy.select().from(mcpServerTable).get()?.oauth?.clientSecret).toBe('fixture-mcp-oauth-credential')
         expect(copy.select().from(userProviderTable).get()?.authConfig).toMatchObject({
           refreshToken: 'fixture-oauth-credential'
         })
@@ -463,11 +525,15 @@ describe('VaultService with the production SQLite schema', () => {
       const destinationStore = platformStore()
       const destination = await open(new OsKeyStore('darwin', destinationStore))
       expect(destination.isLocked).toBe(true)
+      expect(mcpServerService.getById('mcp').oauth?.clientSecret).toBe('••••••••')
+      expect(() => mcpServerService.getByIdWithSecrets('mcp')).toThrow()
+      expect(() => mcpServerService.update('mcp', { oauth: {} })).toThrow()
       destinationStore.encryptStringAsync.mockRejectedValueOnce(new Error('key store offline'))
       await expect(destination.prepareBackupDatabase(path, 'restore')).rejects.toThrow('key store offline')
       expect(db.select().from(vaultSecretTable).all()).toEqual(snapshot)
       await destination.prepareBackupDatabase(path, 'restore')
       const bytes = readFileSync(path)
+      expect(bytes.includes('fixture-mcp-oauth-credential')).toBe(false)
       expect(bytes.includes('fixture-backup-credential')).toBe(false)
       expect(bytes.includes('fixture-freelist-secret')).toBe(false)
       const restored = new Database(path)
@@ -556,7 +622,7 @@ describe('VaultService with the production SQLite schema', () => {
 })
 
 describe('vault schema upgrade on a populated database', () => {
-  const database = setupTestDatabase({ beforeMigration: '0070_bright_cammi' })
+  const database = setupTestDatabase({ beforeMigration: '0071_lowly_joshua_kane' })
 
   it('adds vault tables and can migrate a preference stored before the schema upgrade', async () => {
     const key = 'data.backup.webdav.pass'

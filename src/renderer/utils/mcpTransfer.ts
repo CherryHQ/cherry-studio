@@ -1,9 +1,17 @@
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { vaultMask, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
-import type { McpServer } from '@shared/data/types/mcpServer'
+import type { McpOAuthConfig, McpServer } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName } from '@shared/utils/mcp'
 
 const USER_INSTALL_SOURCES = new Set<McpServer['installSource']>(['manual', 'protocol', 'ai_assisted'])
+
+function sanitizeOAuthForExport(oauth: McpOAuthConfig | undefined): Omit<McpOAuthConfig, 'clientSecret'> | undefined {
+  if (!oauth) return undefined
+  const cleaned = Object.fromEntries(
+    Object.entries(oauth).filter(([key, value]) => key !== 'clientSecret' && value !== undefined)
+  )
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined
+}
 
 export function isExportableMcpServer(server: McpServer): boolean {
   return (
@@ -50,6 +58,7 @@ export function serializeMcpServersForExport(servers: readonly McpServer[]): str
             args: server.args,
             env: server.env,
             headers: server.headers,
+            oauth: sanitizeOAuthForExport(server.oauth),
             provider: server.provider,
             providerUrl: server.providerUrl,
             logoUrl: server.logoUrl,

@@ -38,6 +38,9 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
   'mcp.server.authorize': async ({ serverId }, { senderId }) => {
     await application.get('McpRuntimeService').authorizeServer(serverId, senderId ?? undefined)
   },
+  'mcp.server.submit_oauth_callback': async ({ serverId, callbackUrl }) => {
+    application.get('McpRuntimeService').submitOAuthCallback(serverId, callbackUrl)
+  },
   'mcp.server.cancel_authorization': async ({ serverId }) => {
     application.get('McpRuntimeService').cancelAuthorization(serverId)
   },

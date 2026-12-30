@@ -97,7 +97,7 @@ export function mapRecord(
 }
 
 type McpCredentialFields = Partial<
-  Pick<typeof mcpServerTable.$inferSelect, 'env' | 'headers' | 'configSample' | 'baseUrl' | 'args'>
+  Pick<typeof mcpServerTable.$inferSelect, 'env' | 'headers' | 'configSample' | 'baseUrl' | 'args' | 'oauth'>
 >
 
 export function mapMcpCredentials(
@@ -105,7 +105,7 @@ export function mapMcpCredentials(
   transform: (path: string[], schema: string, value: string) => string | undefined,
   isPreviousSecret: (path: string[]) => boolean = () => false
 ): McpCredentialFields {
-  const { env, headers, configSample, baseUrl, args } = fields
+  const { env, headers, configSample, baseUrl, args, oauth } = fields
   const result: McpCredentialFields = {}
   if (env !== undefined) result.env = mapRecord(env, (key, value) => transform(['env', key], 'mcp.env', value))
   if (headers !== undefined)
@@ -141,9 +141,19 @@ export function mapMcpCredentials(
       baseUrl !== null &&
       (isVaultRef(baseUrl) ||
         containsUrlCredential(baseUrl) ||
-        ((baseUrl === '' || baseUrl.includes(MASKED_VAULT_SECRET)) && isPreviousSecret(path)))
+        baseUrl.includes(MASKED_VAULT_SECRET) ||
+        (baseUrl === '' && isPreviousSecret(path)))
         ? (transform(path, 'mcp.url', baseUrl) ?? null)
         : baseUrl
+  }
+  if (oauth !== undefined) {
+    result.oauth = oauth
+    if (oauth?.clientSecret) {
+      const clientSecret = transform(['oauth', 'clientSecret'], 'mcp.oauth-client-secret', oauth.clientSecret)
+      const settings = { ...oauth, clientSecret }
+      if (!clientSecret) delete settings.clientSecret
+      result.oauth = Object.keys(settings).length ? settings : null
+    }
   }
   if (args !== undefined) result.args = mapArgs(args, 'args') ?? null
   return result

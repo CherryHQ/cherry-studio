@@ -10,7 +10,7 @@ sources:
 
 English | [中文](credential-vault.zh.md)
 
-The main process owns the vault. Migration 0070 adds the tables. After it verifies the OS slot and before it calls `adoptKey`, the service migrates the supported provider, MCP, preference, channel and plugin fields in one transaction. Immediately after commit, the service reloads the preference cache from storage. For a live database file, a worker truncates the WAL, runs `VACUUM`, and truncates the WAL again. Startup waits for the worker and prevents quit. The upgrade window appears if cleanup takes more than one second. In-memory databases and staged restores run the same cleanup synchronously. It records completion only after cleanup succeeds so startup can retry an interrupted migration. If migration or cleanup fails, the vault stays locked. Only after success does `adoptKey` set the unlocked state and notify preference subscribers. Business rows contain references scoped to their owner and field. Write the secret and its reference in the same transaction.
+The main process owns the vault. Migration 0071 adds the tables. After it verifies the OS slot and before it calls `adoptKey`, the service migrates the supported provider, MCP, preference, channel and plugin fields in one transaction. Immediately after commit, the service reloads the preference cache from storage. For a live database file, a worker truncates the WAL, runs `VACUUM`, and truncates the WAL again. Startup waits for the worker and prevents quit. The upgrade window appears if cleanup takes more than one second. In-memory databases and staged restores run the same cleanup synchronously. It records completion only after cleanup succeeds so startup can retry an interrupted migration. If migration or cleanup fails, the vault stays locked. Only after success does `adoptKey` set the unlocked state and notify preference subscribers. Business rows contain references scoped to their owner and field. Write the secret and its reference in the same transaction.
 
 ## Keys and storage
 
@@ -29,6 +29,8 @@ Electron `safeStorage` protects the device key slot. Linux rejects `basic_text` 
 Use masked metadata for settings, caches and previews. An empty edit retains a saved value. Use the field's explicit deletion operation to clear it. Never copy a reference between owners. The `vault.secret.reveal` request resolves one eligible address. It excludes plugin secrets and provider OAuth tokens. Keep revealed values out of logs and persistent renderer state.
 
 The IPC handler checks the sender's window ID. Requests without a window fail with `VAULT_WINDOW_REQUIRED`. A missing or restricted reveal target returns `VAULT_REVEAL_FORBIDDEN`. Work that requires a running vault fails with `VAULT_STOPPED` after shutdown.
+
+The MCP API and form show only a mask for `oauth.clientSecret`. If a legacy row contains only the mask in this field, migration removes the placeholder. Enter the secret again. The main process resolves the secret for runtime use. Reveal requests and MCP exports exclude it. Omit `oauth` or keep the mask to retain the secret. Clear the field in the form to submit an OAuth object without the secret. If the server URL, client ID, or authorization server metadata URL changes, clear or re-enter the secret. Remove the old OAuth storage partition only when no other server uses it. Ordinary backups include the secret. Restore encrypts it with the destination vault.
 
 ## Recovery and limits
 

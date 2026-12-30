@@ -61,10 +61,10 @@ if (mode === '--updates') {
       next = next.replace('"get_pull_request"', '"read_pull_request"')
     }
     writeFileSync(entry, next)
-    const detail = join(build, 'com.cherryai.studio/apps/detail.html')
+    const page = join(build, 'com.cherryai.studio/apps/index.html')
     writeFileSync(
-      detail,
-      readFileSync(detail, 'utf8').replace('<title>GitHub</title>', '<title>GitHub ' + version + '</title>')
+      page,
+      readFileSync(page, 'utf8').replace('<title>GitHub</title>', '<title>GitHub ' + version + '</title>')
     )
     appendFileSync(join(build, extension.workers.summary.entry), '\nglobalThis.trialVersion = "' + version + '"\n')
     cli('cli', 'pack', build, join(folder, version))

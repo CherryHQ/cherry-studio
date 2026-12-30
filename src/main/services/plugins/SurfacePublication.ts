@@ -48,18 +48,19 @@ export class SurfacePublication {
 
   constructor(
     private readonly provider: SurfaceProvider,
-    private readonly pages: ReadonlyMap<string, string> = new Map(),
+    private readonly pageHtml?: string,
     private readonly onReset: (documentsOnly?: boolean) => void = () => {}
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
     if (Boolean(this.declaration.setup) !== Boolean(provider.readStatus)) throw new Error('Missing setup provider')
     if (Boolean(this.declaration.workspace) !== Boolean(provider.workspace))
       throw new Error('Missing workspace provider')
+    if ((this.declaration.panel || this.declaration.launchpad.length) && !pageHtml?.trim())
+      throw new Error('Missing packaged page')
     if (provider.workspace)
       this.workspace = new WorkspaceChoices(provider.workspace, (signal) =>
         this.identify(AbortSignal.any([signal, this.lifetime.signal]), undefined, true)
       )
-    for (const { id } of this.declaration.routes) if (!pages.get(id)) throw new Error('Missing packaged page: ' + id)
   }
 
   get workers() {
@@ -238,7 +239,6 @@ export class SurfacePublication {
       request = { route: source.route, locale: source.locale, target: {} }
     }
     const lifetime = AbortSignal.any([this.lifetime.signal, this.accountLifetime.signal])
-    const html = this.pages.get(request.route)!
     const read = async (signal: AbortSignal, query?: string) => {
       signal = AbortSignal.any([signal, lifetime])
       await this.identify(signal)
@@ -261,7 +261,7 @@ export class SurfacePublication {
       signal.throwIfAborted()
       return action
     }
-    return { request, lifetime, html, read, prepare, revalidate }
+    return { request, lifetime, html: this.pageHtml!, read, prepare, revalidate }
   }
 
   release(owner: Owner) {
@@ -310,13 +310,7 @@ function parseSurfaceSnapshot(declaration: PublishedDeclaration, source: unknown
   }
   const bound = new Set<string>()
   for (const action of actions) {
-    if (
-      !declaration.panel ||
-      !refs.has(action.ref) ||
-      bound.has(action.ref) ||
-      !declaration.routes.some((route) => route.id === action.route)
-    )
-      throw new Error('Invalid surface action')
+    if (!declaration.panel || !refs.has(action.ref) || bound.has(action.ref)) throw new Error('Invalid surface action')
     bound.add(action.ref)
   }
   return snapshot

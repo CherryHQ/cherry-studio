@@ -6,11 +6,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
+import { vaultSecretTable } from '@data/db/schemas/vault'
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
+import { oauthStorageKey } from '@main/utils/mcpOAuthStorageKey'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import {
@@ -1104,6 +1106,120 @@ describe('McpServerService', () => {
       expect(backToRemote.cwd).toBeUndefined()
       expect(backToRemote.headers).toBeUndefined()
       expect(backToRemote.baseUrl).toBe('https://example.com/v2/mcp')
+    })
+
+    it('keeps masked OAuth credentials only for the same target and emits the original URL partition', async ({
+      onTestFinished
+    }) => {
+      const baseUrl = 'https://example.test/mcp?token=fixture-url'
+      const oauth = { clientId: 'client', clientSecret: 'fixture-client-secret' }
+      const { id } = mcpServerService.create({ name: 'remote', type: 'sse', baseUrl, oauth })
+      const response = await mcpServerHandlers['/mcp-servers/:id'].GET({
+        params: { id },
+        query: undefined,
+        body: undefined
+      })
+      const saved = 'data' in response ? response.data : response
+      expect(saved.oauth?.clientSecret).toBe('••••••••')
+      expect(mcpServerService.list({}).items.find((item) => item.id === id)?.oauth).toEqual(saved.oauth)
+      expect(dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, id)).get()?.oauth?.clientSecret).toMatch(
+        /^__cherry_vault_v1__:/
+      )
+      expect(() => application.get('VaultService').revealSecret('mcp', id + '/oauth/clientSecret')).toThrow(
+        'cannot be revealed'
+      )
+      mcpServerService.update(id, { baseUrl: saved.baseUrl, oauth: saved.oauth })
+      mcpServerService.update(id, { name: 'renamed' })
+      const otherUrl = 'https://other.test/mcp'
+      for (const patch of [
+        { baseUrl: otherUrl },
+        { baseUrl: otherUrl, oauth: saved.oauth },
+        { baseUrl: baseUrl.replace('fixture-url', 'different') },
+        { baseUrl: otherUrl + '?x=••••••••' },
+        { oauth: { ...saved.oauth, clientId: 'different' } },
+        { oauth: { ...saved.oauth, authServerMetadataUrl: 'https://other.test/meta' } },
+        { oauth: { ...saved.oauth, clientSecret: '••••••••changed' } }
+      ])
+        expect(() => mcpServerService.update(id, patch)).toThrow()
+      expect(() =>
+        application.get('DbService').withWriteTx((tx) =>
+          mcpServerService.updatePluginProjectedTx(tx, id, {
+            name: 'projected',
+            type: 'sse',
+            reference: 'plugin:sample:remote',
+            baseUrl: otherUrl,
+            isActive: false
+          })
+        )
+      ).toThrow()
+      expect(mcpServerService.getByIdWithSecrets(id)).toMatchObject({ baseUrl, oauth })
+      const changed = vi.fn()
+      const subscription = mcpServerService.onChanged(changed)
+      onTestFinished(() => subscription.dispose())
+      mcpServerService.update(id, { baseUrl: otherUrl, oauth: { ...oauth, clientSecret: 'replacement' } })
+      expect(changed).toHaveBeenCalledWith({
+        serverId: id,
+        kind: 'updated',
+        reconnect: true,
+        previousOAuthStorageKey: oauthStorageKey(baseUrl, oauth)
+      })
+      expect(mcpServerService.getByIdWithSecrets(id).oauth?.clientSecret).toBe('replacement')
+      mcpServerService.update(id, { oauth: { clientId: 'client' } })
+      expect(mcpServerService.getByIdWithSecrets(id).oauth).toEqual({ clientId: 'client' })
+      expect(
+        dbh.db
+          .select()
+          .from(vaultSecretTable)
+          .where(eq(vaultSecretTable.secretKey, id + '/oauth/clientSecret'))
+          .get()
+      ).toBeUndefined()
+      expect(() => mcpServerService.update(id, { oauth: saved.oauth })).toThrow()
+    })
+
+    it('creates, updates, compares, and clears per-server oauth configuration in SQLite', () => {
+      const created = mcpServerService.create({
+        name: 'OAuth MCP',
+        type: 'streamableHttp',
+        baseUrl: 'https://mcp.example.com/mcp',
+        oauth: {
+          clientId: 'my-client',
+          clientSecret: 'my-secret',
+          callbackPort: 8080,
+          scopes: 'read write',
+          authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
+        }
+      })
+
+      expect(created.oauth).toEqual({
+        clientId: 'my-client',
+        clientSecret: '••••••••',
+        callbackPort: 8080,
+        scopes: 'read write',
+        authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
+      })
+
+      expect(
+        mcpServerService.findByConfig({
+          name: 'OAuth MCP',
+          type: 'streamableHttp',
+          baseUrl: 'https://mcp.example.com/mcp',
+          oauth: { clientId: 'other-client' }
+        })
+      ).toBeUndefined()
+
+      expect(
+        mcpServerService.findByConfig({
+          name: 'OAuth MCP',
+          type: 'streamableHttp',
+          baseUrl: 'https://mcp.example.com/mcp',
+          oauth: { ...created.oauth, clientSecret: 'my-secret' }
+        })?.id
+      ).toBe(created.id)
+
+      const cleared = mcpServerService.update(created.id, { oauth: {} })
+      expect(cleared.oauth).toBeUndefined()
+      const row = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, created.id)).get()
+      expect(row?.oauth).toBeNull()
     })
   })
 

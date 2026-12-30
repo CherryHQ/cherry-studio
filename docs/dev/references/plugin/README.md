@@ -8,7 +8,8 @@ sources:
   - plugins/github/plugin.json
   - plugins/github/src/server/official.ts
   - plugins/github/src/server/reviewMcp.ts
-  - plugins/github/src/routes.json
+  - plugins/github/src/server/surfaces.tsx
+  - plugins/github/src/page.html
   - packages/plugin-sdk/src/server/index.ts
   - src/main/services/plugins/HostedMcpServer.ts
   - src/main/ai/mcp/hostedMount.ts
@@ -75,9 +76,11 @@ The [build](../../../../plugins/github/vite.config.ts) bundles private dependenc
 
 Verified names, descriptions and icons survive disabling. Packages declare [defaults](../../../../plugins/github/src/slots.ts) and [placements](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge). Users reselect shortcuts and badges. Repositories stay put.
 
-Server TSX composes the badge, Overview header and summary from one snapshot. Cherry applies the theme and validates `actionRef`. The build and Server share [page IDs](../../../../plugins/github/src/routes.json). Declare `launchpad` placements separately. A fixed shortcut requires `panel` and a declared `header.route`. Otherwise return `SurfaceSnapshot.header`. Use `summaryCount` for counts.
+Server TSX composes the badge, Overview header and summary from one snapshot. Cherry applies the theme and validates `actionRef`. Use `summaryCount` for counts. A fixed shortcut requires `panel` and `header.route`. For a dynamic header, return `SurfaceSnapshot.header`.
 
-Isolated WebViews load HTML with local CSS from `com.cherryai.studio/apps/`. Official manifests reject `native.ui`, renderer stylesheets and `contributes.mcpServers`.
+A plugin with a `panel` or `launchpad` entry ships one `com.cherryai.studio/apps/index.html` with local CSS. The [Server](../../../../plugins/github/src/server/surfaces.tsx) supplies a `route` through a launcher, a fixed header or a bound action. The host checks the placement and opens the verified HTML in an isolated WebView. The [page](../../../../plugins/github/src/page.html) uses `route` from `/model` to select the view. Adding a view requires no new file or route table.
+
+Official manifests reject `native.ui`, renderer stylesheets and `contributes.mcpServers`.
 
 ### Mount a plugin's MCP tools
 

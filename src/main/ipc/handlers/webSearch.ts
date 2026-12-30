@@ -1,5 +1,5 @@
 import { isWebSearchError } from '@cherrystudio/web-search'
-import { webSearchService } from '@main/services/webSearch'
+import { WebSearchConfigError, webSearchService } from '@main/services/webSearch'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { vaultErrorCodes } from '@shared/ipc/errors/vault'
 import { webSearchErrorCodes } from '@shared/ipc/errors/webSearch'
@@ -33,9 +33,16 @@ export const webSearchHandlers: IpcHandlersFor<typeof webSearchRequestSchemas> =
     await webSearchService.syncDeepSeekKeys()
   },
   'web_search.search_keywords': async (request) => {
-    await webSearchService
-      .searchKeywords(request, undefined, { fallback: false })
-      .catch((error: unknown) => rethrowCheckError(error, 'searchKeywords'))
+    await webSearchService.searchKeywords(request, undefined, { fallback: false }).catch((error: unknown) => {
+      if (
+        request.providerId === 'exa-mcp' &&
+        error instanceof WebSearchConfigError &&
+        error.code === 'api_key_missing'
+      ) {
+        throw new IpcError(webSearchErrorCodes.WEB_SEARCH_EXA_MCP_KEY_REQUIRED, error.message)
+      }
+      rethrowCheckError(error, 'searchKeywords')
+    })
   },
   'web_search.fetch_urls': async (request) => {
     await webSearchService
