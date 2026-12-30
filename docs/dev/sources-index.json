@@ -543,7 +543,7 @@
     },
     {
       "path": "docs/dev/references/plugin/publishing.md",
-      "sources": [".github/workflows/plugin-release.yml",".github/workflows/plugin-schemas.yml","scripts/official-plugins/publish.sh","scripts/official-plugins/publish.test.sh","scripts/official-plugins/release.ts","scripts/official-plugins/reproduce.ts","scripts/official-plugins/trialCatalog.mjs","scripts/official-plugins/trialCheck.mjs","src/main/features/plugins/package/official/OfficialActivation.ts","src/main/features/plugins/package/official/OfficialInstaller.ts","src/main/features/plugins/package/official/distribution.json","src/main/features/plugins/package/official/trust.ts","src/renderer/pages/extensions/plugins/OfficialPluginSettings.tsx"]
+      "sources": [".github/workflows/plugin-release.yml",".github/workflows/plugin-schemas.yml","scripts/official-plugins/publish.sh","scripts/official-plugins/publish.test.sh","scripts/official-plugins/release.ts","scripts/official-plugins/reproduce.ts","scripts/official-plugins/trialCatalog.mjs","scripts/official-plugins/trialCheck.mjs","src/main/features/plugins/package/official/OfficialActivation.ts","src/main/features/plugins/package/official/OfficialInstaller.ts","src/main/features/plugins/package/official/distribution.json","src/main/features/plugins/package/official/trust.ts","src/renderer/pages/extensions/plugins/OfficialPluginSettings.tsx","src/renderer/pages/marketplace/MarketplacePlugins.tsx"]
     },
     {
       "path": "docs/dev/references/plugin/README.md",

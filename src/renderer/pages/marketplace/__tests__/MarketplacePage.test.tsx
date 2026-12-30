@@ -1,18 +1,22 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { Dialog } from '@cherrystudio/ui'
 import { Route as MarketplaceRoute } from '@renderer/routes/app/marketplace.index'
 import * as fileUtils from '@renderer/utils/file'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 
-const marketplaceState = vi.hoisted(() => ({ data: [] as MarketplaceSkill[] }))
+import { MarketplacePluginDetails } from '../MarketplacePluginDetails'
 
+const marketplaceState = vi.hoisted(() => ({ request: vi.fn(), data: [] as MarketplaceSkill[] }))
+
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: marketplaceState.request }, useIpcOn: vi.fn() }))
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@renderer/hooks/useBuiltinMcpCatalog', () => ({
   useBuiltinMcpCatalog: () => ({ presets: [], mcpServers: [], adding: new Set(), isLoading: false })
@@ -34,6 +38,7 @@ vi.mock('../useMarketplace', () => ({
 
 beforeEach(async () => {
   await i18next.changeLanguage('en-us')
+  marketplaceState.request.mockReset().mockResolvedValue(undefined)
   marketplaceState.data = []
   MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [])
   vi.stubGlobal('scrollTo', vi.fn())
@@ -67,6 +72,119 @@ async function renderMarketplace() {
   )
   return router
 }
+
+it('shows a standalone plugin manifest without an official badge, download action or catalog access', async () => {
+  const user = userEvent.setup()
+  const repository = 'https://github.com/example/reader'
+  render(
+    <Dialog open>
+      <MarketplacePluginDetails
+        manifest={{
+          name: 'someone.reader',
+          version: '3.2.0',
+          display: { displayName: 'Reader', shortDescription: 'Read documents', repository, developerName: 'A reader' }
+        }}
+      />
+    </Dialog>
+  )
+  const dialog = within(await screen.findByRole('dialog', { name: 'Reader' }))
+  expect(dialog.getByText('3.2.0')).toBeVisible()
+  expect(dialog.getByText('A reader')).toBeVisible()
+  expect(dialog.queryByText('Official')).toBeNull()
+  expect(dialog.queryByRole('button', { name: 'Download' })).toBeNull()
+  expect(marketplaceState.request).not.toHaveBeenCalled()
+  await user.click(dialog.getByRole('button', { name: 'View repository' }))
+  expect(marketplaceState.request.mock.calls).toEqual([['system.shell.open_external_website', repository]])
+})
+
+it('browses localized plugin guides on demand and filters them locally without downloading a package', async () => {
+  const user = userEvent.setup()
+  const router = await renderMarketplace()
+  const nav = within(await screen.findByRole('navigation'))
+  const { request } = marketplaceState
+  const path = 'https://github.com/CherryHQ/cherry-studio/blob/' + 'b'.repeat(40) + '/plugins/vcs/'
+  const introduction = {
+    title: 'Git guide',
+    summary: '在本地查看分支和工作树。',
+    readme: path + 'README.zh.md',
+    changelog: path + 'CHANGELOG.zh.md'
+  }
+  const logoDataUrl = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" />')
+  const target = {
+    pluginId: 'cherry.git',
+    version: '1.1.0',
+    tarballLength: 2048,
+    managed: true,
+    introduction,
+    manifest: {
+      name: 'cherry.git',
+      version: '1.1.0',
+      display: { displayName: 'Git', developerName: 'CherryHQ', license: 'MIT', keywords: ['branches'] },
+      engines: { cherry: '>=2.2.12 <3', sdk: '^1.0.0' },
+      hostAccess: ['agent.context.provide', 'unsupported.example']
+    },
+    logoDataUrl
+  }
+  expect(request).not.toHaveBeenCalledWith('plugin.official.list', expect.anything())
+  await act(async () => {
+    await i18next.changeLanguage('zh-cn')
+  })
+  request.mockResolvedValueOnce([target, { pluginId: 'cherry.other', version: '1.0.0', tarballLength: 128 }])
+  await user.click(nav.getByRole('button', { name: '插件' }))
+  const git = within(await screen.findByRole('article', { name: 'Git' }))
+  expect(git.getByRole('img', { name: 'Git' })).toHaveAttribute('src', logoDataUrl)
+  fireEvent.error(git.getByRole('img', { name: 'Git' }))
+  expect(git.queryByRole('img')).toBeNull()
+  expect(git.getByText('官方')).toBeVisible()
+  expect(screen.queryByRole('heading', { name: '官方目录' })).toBeNull()
+  expect(screen.queryByText(target.pluginId)).toBeNull()
+  await user.click(git.getByRole('button', { name: 'Git' }))
+  const detail = await screen.findByRole('dialog', { name: 'Git' })
+  const dialog = within(detail)
+  for (const field of [
+    'CherryHQ',
+    'MIT',
+    'branches',
+    '>=2.2.12 <3',
+    '^1.0.0',
+    '向智能体提供上下文',
+    'unsupported.example'
+  ]) {
+    expect(dialog.getByText(field)).toBeVisible()
+  }
+  expect(detail).toHaveAccessibleDescription(introduction.summary)
+  expect(request).toHaveBeenCalledTimes(1)
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.queryByText('cherry.other')).toBeNull()
+  expect(router.state.location.search).toMatchObject({ type: 'plugin' })
+  expect(git.getByText('Git')).toBeVisible()
+  expect(git.getByText(introduction.summary)).toBeVisible()
+  expect(git.getByRole('button', { name: '管理' })).toBeEnabled()
+  expect(git.queryByRole('button', { name: '下载' })).toBeNull()
+  expect(screen.getByText('other')).toBeVisible()
+  const search = screen.getByPlaceholderText(i18next.t('marketplace.search_placeholder'))
+  await user.type(search, '工作树')
+  await waitFor(() => expect(screen.queryByText('other')).toBeNull())
+  expect(git.getByText('Git')).toBeVisible()
+  await user.click(git.getByRole('button', { name: '使用说明' }))
+  await user.click(git.getByRole('button', { name: '版本历史' }))
+  expect(request.mock.calls).toEqual([
+    ['plugin.official.list', { language: 'zh' }],
+    ['system.shell.open_external_website', introduction.readme],
+    ['system.shell.open_external_website', introduction.changelog]
+  ])
+  await user.clear(search)
+  expect(await screen.findByText('other')).toBeVisible()
+  await user.type(search, 'cherry.git')
+  await waitFor(() => expect(screen.queryByText('other')).toBeNull())
+  expect(git.getByText('Git')).toBeVisible()
+  await user.clear(search)
+  request.mockResolvedValueOnce([target])
+  await user.click(screen.getByRole('button', { name: '刷新' }))
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(4))
+  expect(request).toHaveBeenLastCalledWith('plugin.official.list', { language: 'zh' })
+})
 
 it('defers both catalogs and keeps resource labels count-free while switching tabs', async () => {
   const user = userEvent.setup()
