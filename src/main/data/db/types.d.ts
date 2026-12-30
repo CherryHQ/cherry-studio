@@ -21,6 +21,9 @@ export interface ISeeder {
    * (not even for seeders added in later releases).
    */
   readonly executionPolicy?: SeedExecutionPolicy
-  /** Execute the seed operation (called within a synchronous transaction by SeedRunner) */
-  run(db: DbType): void
+  /**
+   * Execute the seed operation (called within a synchronous transaction by SeedRunner).
+   * `appliedVersion` is the version the journal recorded before this run, absent if it never ran.
+   */
+  run(db: DbType, appliedVersion?: string): void
 }
