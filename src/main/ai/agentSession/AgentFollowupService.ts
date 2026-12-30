@@ -428,6 +428,24 @@ export class AgentFollowupService {
     if (!hasActiveExecution) return false
     const runtime = application.get('AgentSessionRuntimeService') as {
       canSteerFollowups?: (id: string) => boolean
+      canAcceptNativeSteer?: (
+        id: string,
+        candidate: {
+          reasoningEffort?: ReasoningEffortOption
+          serviceTier?: ServiceTierSelection
+          fastMode?: boolean
+          knowledgeBaseIds?: readonly string[]
+        }
+      ) => boolean
+    }
+    const steerConfig = this.activeSteerableTurnConfig(sessionId)
+    if (steerConfig && typeof runtime.canAcceptNativeSteer === 'function') {
+      return runtime.canAcceptNativeSteer(sessionId, {
+        reasoningEffort: steerConfig.reasoningEffort,
+        serviceTier: steerConfig.serviceTier,
+        fastMode: steerConfig.fastMode,
+        knowledgeBaseIds: []
+      })
     }
     return typeof runtime.canSteerFollowups === 'function' ? runtime.canSteerFollowups(sessionId) : false
   }
@@ -748,11 +766,19 @@ export class AgentFollowupService {
     if ((item.revision ?? 0) !== expectedRevision) {
       throw new AgentFollowupError('CONFLICT', 'Follow-up revision changed')
     }
-    const expectedTurnId = this.activeSteerableTurnId(sessionId)
+    const steerConfig = this.activeSteerableTurnConfig(sessionId)
+    const expectedTurnId = steerConfig?.turnId ?? this.activeSteerableTurnId(sessionId)
     const sent = await application.get('ComposerFollowupQueueService').send(topicId, input.followupId, {
       expectedRevision,
       requireBusy: true,
       requireNativeSteer: true,
+      ...(steerConfig
+        ? {
+            reasoningEffort: steerConfig.reasoningEffort,
+            serviceTier: steerConfig.serviceTier,
+            fastMode: steerConfig.fastMode
+          }
+        : {}),
       ...(expectedTurnId !== undefined ? { expectedTurnId } : {}),
       ...(input.verifyExecution ? { verifyExecution: input.verifyExecution } : {})
     })

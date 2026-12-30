@@ -1,5 +1,5 @@
-import * as SliderPrimitive from '@radix-ui/react-slider'
 import { cva, type VariantProps } from 'class-variance-authority'
+import * as SliderPrimitive from 'radix-ui/slider'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -65,7 +65,7 @@ const sliderValueLabelVariants = cva(
   cn(
     'pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-full',
     'rounded bg-primary px-1.5 py-0.5 text-primary-foreground',
-    'scale-0 opacity-0 transition-all group-hover:scale-100 group-hover:opacity-100'
+    'scale-0 opacity-0 transition-[transform,opacity] group-hover:scale-100 group-hover:opacity-100'
   ),
   {
     variants: {

@@ -1079,4 +1079,54 @@ describe('ComposerFollowupQueueService', () => {
     )
     expect(edited.payload.attachments?.[0]?.prePublishedPart).toEqual(trustedPart)
   })
+
+  it('forwards explicit steer config overrides and re-kicks auto-drain after a failed fenced steer races turn completion', async () => {
+    let resolveBlockedSteer!: (response: { mode: 'blocked' }) => void
+    dispatch
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ mode: 'blocked' }>((resolve) => {
+            resolveBlockedSteer = resolve
+          })
+      )
+      .mockResolvedValueOnce({ mode: 'started' })
+
+    const item = service.enqueue({
+      topicId,
+      draft: { text: 'steer me', tokens: [] },
+      payload: payload({ text: 'steer me', reasoningEffort: 'low', serviceTier: 'standard' })
+    })
+
+    const steerPromise = service.send(topicId, item.id, {
+      expectedRevision: 0,
+      requireBusy: true,
+      requireNativeSteer: true,
+      expectedTurnId: 'turn-1',
+      reasoningEffort: 'high',
+      serviceTier: 'flex',
+      fastMode: true
+    })
+
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
+    expect(dispatch.mock.calls[0][1]).toMatchObject({
+      requireBusy: true,
+      requireNativeSteer: true,
+      expectedTurnId: 'turn-1',
+      reasoningEffort: 'high',
+      serviceTier: 'flex',
+      fastMode: true
+    })
+
+    // Turn finishes while strict steer is still in flight; maybeDrain is blocked by sendingIds.
+    completeTurn()
+    await Promise.resolve()
+    expect(dispatch).toHaveBeenCalledTimes(1)
+
+    // Strict steer fails because the turn ended; finally clears sendingIds and re-kicks maybeDrain.
+    resolveBlockedSteer({ mode: 'blocked' })
+    await expect(steerPromise).resolves.toBe(false)
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(2))
+    expect(dispatch.mock.calls[1][1]).not.toHaveProperty('requireBusy')
+    expect(service.getSnapshot(topicId).items).toEqual([])
+  })
 })

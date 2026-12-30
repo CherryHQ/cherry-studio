@@ -76,6 +76,7 @@ const communityExtension = z
     }
   })
 
+export const officialPagePath = `${namespace}/apps/index.html`
 export const workerEntries = mapWorkerSlots((slot) => `./${namespace}/workers/${slot}.mjs` as const)
 export const maxWorkerBytes = 512 * 1024
 const contributionId = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)

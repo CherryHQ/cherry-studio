@@ -20,7 +20,7 @@ const [theme, setTheme] = usePreference('ui.theme_mode')
 await setTheme('dark')
 ```
 
-Updates are optimistic by default. Request pessimistic behavior when the UI
+Updates are optimistic by default. Sensitive keys keep their masked projection until Main confirms the write. A failed write cannot overwrite a newer projection. Request pessimistic behavior when the UI
 must wait for persistence confirmation:
 
 ```typescript
@@ -101,7 +101,7 @@ const { language, fontSize } = preferences.getMultiple({
 await preferences.set('ui.theme_mode', 'dark')
 ```
 
-Main `get()`/`getMultiple()` are synchronous cached reads. Writes return a
+Main `get()`/`getMultiple()` read the storage cache synchronously. For encrypted preferences, the cache holds references. Main decrypts them on demand and never caches the decrypted result. Writes return a
 Promise because the service publishes cross-window notifications after the
 synchronous storage operation.
 
@@ -121,7 +121,7 @@ this.registerDisposable(
 - Optimistic renderer writes update immediately and roll back if Main rejects
   the write.
 - Pessimistic writes leave the old cache value visible until Main confirms.
-- Batch optimistic rollback restores the original value for every affected key.
+- Batch optimistic rollback restores the original value only for keys that received an optimistic value.
 - Hook setters rethrow failures; the caller decides how to notify the user.
 
 ## Adding a Key

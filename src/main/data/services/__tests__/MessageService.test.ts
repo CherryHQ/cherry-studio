@@ -1346,6 +1346,56 @@ describe('MessageService', () => {
       ])
     })
 
+    it('finds code in a quoted fenced example by component name', async () => {
+      const message = messageService.create('topic-quoted-code', {
+        parentId: await seedTopicWithRoot('topic-quoted-code'),
+        role: 'user',
+        data: partsText('> ```jsx\n> <MCV_QuotedCheckout />\n> ```'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'MCV_QuotedCheckout' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<MCV_QuotedCheckout />') }
+      ])
+    })
+
+    it('finds code in a fenced example with a longer closing fence', async () => {
+      const message = messageService.create('topic-long-fence-code', {
+        parentId: await seedTopicWithRoot('topic-long-fence-code'),
+        role: 'user',
+        data: partsText('```jsx\n<MCV_LongFenceCheckout />\n````'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'MCV_LongFenceCheckout' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<MCV_LongFenceCheckout />') }
+      ])
+    })
+
+    it.each([
+      {
+        label: 'bare JSX tag via search_regexp path',
+        topicId: 'topic-raw-bare-underscore',
+        text: 'Render <MCV_RawCheckout /> here.',
+        q: 'MCV_RawCheckout'
+      },
+      {
+        label: 'bare JSX tag via FTS MATCH path',
+        topicId: 'topic-raw-bare-tag',
+        text: 'Render <RawCheckoutTag /> here.',
+        q: 'RawCheckoutTag'
+      }
+    ])('retains raw-only matches for $label', async ({ topicId, text, q }) => {
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id }])
+    })
+
     it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
       const topicId = 'topic-unicode'
       const text = 'Москва — столица России.'

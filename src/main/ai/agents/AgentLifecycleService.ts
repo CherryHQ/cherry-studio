@@ -356,7 +356,11 @@ export class AgentLifecycleService extends BaseService {
     return { status: 'unavailable' }
   }
 
-  createUserTerminal(input: { sessionId: string; shell: 'default' | 'bash' | 'powershell'; operationId: string }) {
+  createUserTerminal(input: {
+    sessionId: string
+    shell: 'default' | 'posix' | 'bash' | 'powershell'
+    operationId: string
+  }) {
     return this.runOperation('create-user-terminal:' + input.sessionId, async () => {
       const session = agentSessionService.getById(input.sessionId)
       const terminal = application.get('TerminalService')

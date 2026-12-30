@@ -86,7 +86,7 @@ export interface PiDurableResolvedModelContext {
 }
 
 export function resolvePiDurableMediaPolicy(
-  provider: Pick<Provider, 'id' | 'presetProviderId'>,
+  provider: Pick<Provider, 'id' | 'presetProviderId' | 'endpointConfigs'>,
   model: Model
 ): PiDurableMediaPolicy {
   const hardBodyLimit = declaredUpstreamBodyLimit(provider)

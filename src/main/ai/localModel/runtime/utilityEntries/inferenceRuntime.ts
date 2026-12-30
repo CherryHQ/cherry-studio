@@ -23,6 +23,7 @@ type DisposableResource = { dispose?: () => unknown; destroy?: () => unknown }
 let appPath: string | undefined
 let runtimeProfile: LocalInferenceRuntimeProfile = CPU_LOCAL_INFERENCE_PROFILE
 let transformers: any = null
+let ort: any = null
 let ppu: any = null
 let sherpa: any = null
 let mlxAsr: typeof MlxAsrRuntime | undefined
@@ -82,6 +83,11 @@ function projectRequire(): NodeRequire {
 export function getTransformers(): any {
   transformers ??= projectRequire()('@huggingface/transformers')
   return transformers
+}
+
+export function getOnnxRuntime(): any {
+  ort ??= projectRequire()('onnxruntime-node')
+  return ort
 }
 
 export async function getPpu(): Promise<any> {

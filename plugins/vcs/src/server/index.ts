@@ -32,10 +32,6 @@ import { createWorktreeProvisioner, resolveWorktreeDefaultBase } from './worktre
 export default defineServerPlugin({
   id: manifest.name,
   version: manifest.version,
-  hooks: [agentContextProviderHook, agentTurnBeforeHook, agentTurnAfterHook].map(({ id }) => ({
-    id,
-    onError: 'pass'
-  })),
   setup(ctx) {
     const getSettings = () => readVcsSettings(ctx.storage)
     const git = createGit(ctx.system, process.platform, {
@@ -253,8 +249,16 @@ export default defineServerPlugin({
           fileDiff: osContract.changes.fileDiff.handler(({ input, context }) =>
             provider.getFileDiff(input.workspacePath, input.scope, input.filePath, {
               signal: context.signal,
-              full: input.full
+              full: input.full,
+              ...(input.kind !== undefined || input.previousPath !== undefined
+                ? { hint: { kind: input.kind, previousPath: input.previousPath } }
+                : undefined)
             })
+          ),
+          checkIgnored: osContract.changes.checkIgnored.handler(async ({ input, context }) =>
+            provider.checkIgnored
+              ? [...(await provider.checkIgnored(input.workspacePath, input.paths, { signal: context.signal }))]
+              : []
           ),
           stage: osContract.changes.stage.handler(async ({ input, context }) => {
             await provider.stage(input.workspacePath, input.paths, { signal: context.signal })

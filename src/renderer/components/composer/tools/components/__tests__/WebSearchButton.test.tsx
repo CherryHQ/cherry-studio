@@ -328,7 +328,7 @@ describe('WebSearchButton', () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'zhipu')
     MockUseDataApiUtils.mockQueryData('/providers/:providerId/api-keys', {
-      keys: [{ id: 'zhipu-key', key: 'sk-zhipu', isEnabled: true }]
+      keys: [{ id: 'zhipu-key', hasKey: true, maskedKey: 'sk-zhipu', isEnabled: true }]
     })
     mocks.model = {
       ...mocks.model!,

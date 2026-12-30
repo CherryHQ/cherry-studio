@@ -523,7 +523,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
           return result
         }
       )
-      this.notifyReservedMessages(persisted)
+      this.notifyReservedMessages(persisted, { historyReplaced: true })
       return this.activateDispatch(persisted, subscriber)
     }
 
@@ -641,17 +641,27 @@ export class AgentChatContextProvider implements ChatContextProvider {
     return this.activateDispatch(persisted, subscriber)
   }
 
-  private notifyReservedMessages({
-    validated,
-    savedMessages
-  }: Pick<PersistedAgentDispatch, 'validated' | 'savedMessages'>): void {
+  private notifyReservedMessages(
+    { validated, savedMessages }: Pick<PersistedAgentDispatch, 'validated' | 'savedMessages'>,
+    options?: { historyReplaced?: boolean }
+  ): void {
     notifyDataApiDataChange([
       {
         endpoint: '/agent-sessions/:sessionId/messages',
         kind: 'membership',
         routeParams: { sessionId: validated.sessionId },
         ...(validated.resendUnsent ? {} : { entityIds: savedMessages.map(({ id }) => id) })
-      }
+      },
+      ...(options?.historyReplaced
+        ? [
+            { endpoint: '/agent-sessions/:sessionId' as const, entityIds: [validated.sessionId] },
+            {
+              endpoint: '/agent-sessions/:sessionId/context-usage' as const,
+              routeParams: { sessionId: validated.sessionId }
+            },
+            { endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId: validated.sessionId } }
+          ]
+        : [])
     ])
   }
 }

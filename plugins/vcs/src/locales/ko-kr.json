@@ -45,6 +45,7 @@
   "changes.scope.branch": "변경 사항",
   "changes.scope.commit": "커밋",
   "changes.scope.commits": "커밋",
+  "changes.scope.compare_branch": "브랜치 비교",
   "changes.scope.latest_turn": "최근 턴",
   "changes.scope.no_commits": "커밋을 찾을 수 없습니다",
   "changes.scope.no_turns": "아직 턴 기록이 없습니다",

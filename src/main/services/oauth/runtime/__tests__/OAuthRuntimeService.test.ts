@@ -30,7 +30,7 @@ const h = vi.hoisted(() => {
       close: vi.fn()
     },
     providerServiceMock: {
-      getAuthConfig: vi.fn((id: string) => providerStore.get(id)?.authConfig ?? null),
+      getAuthConfigForRuntime: vi.fn((id: string) => providerStore.get(id)?.authConfig ?? null),
       update: vi.fn((id: string, patch: Record<string, unknown>) => {
         providerStore.set(id, { ...providerStore.get(id), ...patch })
       })

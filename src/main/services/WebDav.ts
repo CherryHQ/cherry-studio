@@ -1,11 +1,10 @@
 import https from 'https'
+import { Readable } from 'node:stream'
 import path from 'path'
-import type Stream from 'stream'
 
 import type {
   BufferLike,
   CreateDirectoryOptions,
-  CreateReadStreamOptions,
   GetFileContentsOptions,
   PutFileContentsOptions,
   WebDAVClient
@@ -48,7 +47,7 @@ export default class WebDav {
 
   public putFileContents = async (
     filename: string,
-    data: string | BufferLike | Stream.Readable,
+    data: string | BufferLike | Readable,
     options?: PutFileContentsOptions
   ) => {
     if (!this.instance) {
@@ -117,12 +116,16 @@ export default class WebDav {
     }
   }
 
-  public createReadStream = (filename: string, options?: CreateReadStreamOptions) => {
+  public createReadStream = async (filename: string): Promise<Readable> => {
     if (!this.instance) {
       throw new Error('WebDAV client not initialized')
     }
 
-    return this.instance.createReadStream(path.posix.join(this.webdavPath, filename), options)
+    // webdav 5.x pipes into a PassThrough without forwarding response body errors.
+    // Give the restore pipeline the original stream so a disconnect releases the backup lock.
+    const response = await this.instance.customRequest(path.posix.join(this.webdavPath, filename), { method: 'GET' })
+    if (!(response.body instanceof Readable)) throw new Error('Missing WebDAV response stream')
+    return response.body
   }
 
   public getDirectoryContents = async (signal?: AbortSignal) => {

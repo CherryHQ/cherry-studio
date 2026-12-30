@@ -12,3 +12,9 @@ Zero-runtime leaf package holding public value types and enums shared by Cherry 
 1. **Zero runtime code and zero runtime dependencies**: every exported subpath contains pure TypeScript types only (`dependencies`, `peerDependencies`, and `optionalDependencies` remain empty; mechanically enforced by `tests/boundary/dependencies.test.ts` and `.oxlintrc.json`).
 2. **Public projections only**: add a type here only when both host code and `@cherrystudio/plugin-sdk` actively consume it. Never put Drizzle/SQLite schemas, internal host state, React components, Node APIs, or concrete plugin/domain SPIs here.
 3. **Opaque to plugins**: packages under `plugins/*` import `@cherrystudio/plugin-sdk` public exports rather than importing `@cherrystudio/protocol` directly.
+
+## MCP
+
+[The MCP domain](src/domain/mcp.ts) owns the public Cherry server identity, Agent and session IDs, catalog entries, progress, logs, event subscriptions and task details. The plugin SDK exports those types. Main and Renderer use the same definitions alongside host validation. Keep credentials, executable paths, grants and connection objects in the host.
+
+This domain file derives wire fields from type-only imports of `@modelcontextprotocol/core` and its `ext/events`, `ext/skills` and `ext/tasks` schemas. Main and the plugin server SDK take `McpServerFactory` directly from `@modelcontextprotocol/server`. The official plugin linker supplies the runtime modules.

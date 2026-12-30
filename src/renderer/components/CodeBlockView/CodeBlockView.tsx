@@ -24,6 +24,7 @@ import {
   useDialogTool,
   useDownloadTool,
   useExpandTool,
+  useRunInTerminalTool,
   useRunTool,
   useSaveTool,
   useSplitViewTool,
@@ -36,10 +37,11 @@ import ImageViewer from '@renderer/components/ImageViewer'
 import { LazyCodeEditor } from '@renderer/components/LazyCodeEditor'
 import type { BasicPreviewHandles } from '@renderer/components/Preview/types'
 import { usePreviewImageReady } from '@renderer/components/Preview/usePreviewImageReady'
+import { useOptionalTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { pyodideService } from '@renderer/services/PyodideService'
 import { toast } from '@renderer/services/toast'
-import { getExtensionByLanguage } from '@renderer/utils/codeLanguage'
+import { getExtensionByLanguage, isTerminalRunnableLanguage } from '@renderer/utils/codeLanguage'
 import { extractHtmlTitle, getFileNameFromHtmlTitle } from '@renderer/utils/formats'
 import { cn } from '@renderer/utils/style'
 
@@ -177,8 +179,10 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
   }, [])
 
   const [isRunning, setIsRunning] = useState(false)
+  const [isRunningInTerminal, setIsRunningInTerminal] = useState(false)
   const [executionResult, setExecutionResult] = useState<{ text: string; image?: string } | null>(null)
   const [tools, setTools] = useState<ActionTool[]>([])
+  const terminal = useOptionalTerminalResources()
 
   const isExecutable = useMemo(() => {
     return allowExecution && codeExecutionEnabled && language === 'python'
@@ -196,6 +200,18 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
     return hasSpecialView && viewMode === 'special'
   }, [hasSpecialView, viewMode])
   const isEditing = canEdit && (viewMode === 'edit' || (viewMode === 'split' && viewState.previousMode === 'edit'))
+  const canRunInTerminal = useMemo(
+    () =>
+      Boolean(
+        allowExecution &&
+        !isStreaming &&
+        !isInSpecialView &&
+        terminal?.canRunCommand &&
+        isTerminalRunnableLanguage(language) &&
+        source.trim().length > 0
+      ),
+    [allowExecution, isStreaming, isInSpecialView, terminal?.canRunCommand, language, source]
+  )
 
   const [expandOverride, setExpandOverride] = useState(!codeCollapsible)
   const [wrapOverride, setWrapOverride] = useState(codeWrappable)
@@ -295,6 +311,19 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
       })
   }, [codeExecutionTimeoutMinutes])
 
+  const handleRunInTerminal = useCallback(() => {
+    if (!terminal?.canRunCommand) return
+    const content =
+      sourceViewRef.current?.getContent?.() ??
+      latestActionContextRef.current.stateRef.current?.sliceDoc() ??
+      latestActionContextRef.current.source
+    if (!content.trim()) return
+    setIsRunningInTerminal(true)
+    void terminal.runCommand(content, { language: latestActionContextRef.current.language }).finally(() => {
+      setIsRunningInTerminal(false)
+    })
+  }, [terminal])
+
   const showPreviewTools =
     Boolean(specialViewDefinition?.supportsImageActions) && (viewMode === 'special' || viewMode === 'split')
 
@@ -348,6 +377,13 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
     enabled: isExecutable,
     isRunning,
     onRun: handleRunScript,
+    setTools
+  })
+
+  useRunInTerminalTool({
+    enabled: canRunInTerminal,
+    isRunning: isRunningInTerminal,
+    onRun: handleRunInTerminal,
     setTools
   })
 
@@ -495,7 +531,7 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
       className={cn(
         'code-block relative w-full min-w-0 overflow-clip rounded-lg',
         isInSpecialView ? 'bg-transparent' : 'border-[0.5px] border-border bg-background-subtle',
-        '[&_.code-toolbar]:transform-gpu [&_.code-toolbar]:opacity-0 [&_.code-toolbar]:transition-opacity [&_.code-toolbar]:duration-200 [&_.code-toolbar]:ease-in-out [&_.code-toolbar]:will-change-[opacity]',
+        '[&_.code-toolbar]:opacity-0 [&_.code-toolbar]:transition-opacity [&_.code-toolbar]:duration-200 [&_.code-toolbar]:ease-in-out',
         '[&_.code-toolbar.show]:opacity-100 [&:hover_.code-toolbar]:opacity-100 [&_.code-toolbar:focus-within]:opacity-100',
         isInSpecialView
           ? '[&_.code-toolbar]:rounded-none [&_.code-toolbar]:bg-transparent'

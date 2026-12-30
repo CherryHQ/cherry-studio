@@ -45,6 +45,7 @@
   "changes.scope.branch": "變更",
   "changes.scope.commit": "提交",
   "changes.scope.commits": "提交記錄",
+  "changes.scope.compare_branch": "對比分支",
   "changes.scope.latest_turn": "最近一輪",
   "changes.scope.no_commits": "尚無提交記錄",
   "changes.scope.no_turns": "尚無輪次紀錄",

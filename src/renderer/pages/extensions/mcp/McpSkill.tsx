@@ -17,7 +17,7 @@ export default function McpSkillsSection({
   updateMcpServer: ReturnType<typeof useMcpServer>['updateMcpServer']
 }) {
   const { t } = useTranslation()
-  const catalog = useMcpSkills([server.id], true, true)[0]
+  const catalog = useMcpSkills([server.id], true, { includeDisabled: true })[0]
   const [saving, setSaving] = useState(false)
   const changePermission = async (uri: string, permission: McpSkillPermission) => {
     setSaving(true)

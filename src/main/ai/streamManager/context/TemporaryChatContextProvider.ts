@@ -22,6 +22,7 @@ import { TemporaryChatBackend } from '../persistence/backends/TemporaryChatBacke
 import type { CherryUIMessage, StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
+import { omitEmptyPausedTurns } from './emptyPausedTurns'
 import { resolveAssistantModelId, resolveModels } from './modelResolution'
 
 const logger = loggerService.withContext('TemporaryChatContextProvider')
@@ -109,13 +110,13 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       globals: resolveGlobalContextSettings(),
       assistant: assistant?.settings?.contextSettings
     })
-    const history: CherryUIMessage[] = temporaryChatService
-      .listMessages(req.topicId, contextSettings.maxMessages)
-      .map((m) => ({
-        id: m.id,
-        role: toContentRole(m.role),
-        parts: m.data.parts ?? []
-      }))
+    const history: CherryUIMessage[] = omitEmptyPausedTurns(
+      temporaryChatService.listMessages(req.topicId, contextSettings.maxMessages)
+    ).map((m) => ({
+      id: m.id,
+      role: toContentRole(m.role),
+      parts: m.data.parts ?? []
+    }))
 
     const messageId = uuidv7()
     const listeners: StreamListener[] = [

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-28-pi-git-bash-nul-redirects.md
+2026-12-28-pi-git-bash-nul-redirects.md: 974552faf120110ccef685b2f0b7aa06d5f132bf
+2026-12-28-pi-git-bash-nul-redirects.zh.md: d0d29dbe9f756b5ac62664f69cf14b08ccadaaf2

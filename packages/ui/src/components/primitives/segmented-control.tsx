@@ -1,4 +1,4 @@
-import * as RadioGroupPrimitive from '@radix-ui/react-radio-group'
+import * as RadioGroupPrimitive from 'radix-ui/radio-group'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -77,7 +77,7 @@ function SegmentedControl<TValue extends string = string>({
           aria-hidden="true"
           data-slot="segmented-control-indicator"
           className={cn(
-            'pointer-events-none absolute top-0.5 bottom-0.5 left-0 z-0 rounded-[6px] bg-background shadow-xs will-change-transform dark:bg-foreground/[0.12] dark:shadow-none',
+            'pointer-events-none absolute top-0.5 bottom-0.5 left-0 z-0 rounded-[6px] bg-background shadow-xs dark:bg-foreground/[0.12] dark:shadow-none',
             animate
               ? 'transition-[transform,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'
               : 'transition-none'

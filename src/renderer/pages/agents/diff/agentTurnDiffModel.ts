@@ -1,4 +1,5 @@
 import { isToolUIPart } from 'ai'
+import ignore from 'ignore'
 import { Map as PersistentMap, OrderedMap, Set as PersistentSet } from 'immutable'
 
 import type {
@@ -136,6 +137,7 @@ interface MutableFileAccumulator {
   hunks: DiffFileHunk[]
   additions: number
   deletions: number
+  deferredTokens: string[]
 }
 
 function appendFileEdit(
@@ -144,7 +146,8 @@ function appendFileEdit(
   changeKind: DiffFileChangeKind,
   hunks: readonly DiffFileHunk[],
   stats: { additions: number; deletions: number } | null,
-  visible: boolean
+  visible: boolean,
+  deferredTokens?: readonly string[]
 ): void {
   const additions = stats?.additions ?? 0
   const deletions = stats?.deletions ?? 0
@@ -157,7 +160,8 @@ function appendFileEdit(
       kind: changeKind,
       hunks: [...hunks],
       additions,
-      deletions
+      deletions,
+      deferredTokens: deferredTokens ? [...deferredTokens] : []
     })
     return
   }
@@ -172,6 +176,47 @@ function appendFileEdit(
   existing.hunks.push(...hunks)
   existing.additions += additions
   existing.deletions += deletions
+  if (deferredTokens?.length) existing.deferredTokens.push(...deferredTokens)
+}
+
+function fnv1aHash(seed: number, text: string): number {
+  let hash = seed >>> 0
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 16777619) >>> 0
+  }
+  return hash
+}
+
+function computeHunksContentDigest(
+  kind: DiffFileChangeKind,
+  hunks: readonly DiffFileHunk[],
+  partial: boolean,
+  additions: number,
+  deletions: number,
+  deferredTokens: readonly string[]
+): string {
+  // Dual 32-bit FNV-1a hashes over inline hunks and deferred edit tokens keep digests pure and sensitive to all edits.
+  let h1 = fnv1aHash(
+    0x811c9dc5,
+    `${kind}:${partial ? '1' : '0'}:${hunks.length}:${additions}:${deletions}:${deferredTokens.length}`
+  )
+  let h2 = fnv1aHash(0x01000193, `${hunks.length}:${deferredTokens.length}:${kind}:${additions}:${deletions}`)
+  for (const hunk of hunks) {
+    const oldPart = hunk.oldString ?? ''
+    const newPart = hunk.newString ?? ''
+    const meta = `${hunk.oldStartLine ?? ''}:${hunk.newStartLine ?? ''}:${oldPart.length}:${newPart.length}`
+    h1 = fnv1aHash(h1, meta)
+    h1 = fnv1aHash(h1, oldPart)
+    h1 = fnv1aHash(h1, newPart)
+    h2 = fnv1aHash(h2, newPart)
+    h2 = fnv1aHash(h2, oldPart)
+  }
+  for (const token of deferredTokens) {
+    h1 = fnv1aHash(h1, token)
+    h2 = fnv1aHash(h2, token)
+  }
+  return `turn:${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`
 }
 
 function finalizeFileMap(map: Map<string, MutableFileAccumulator>): {
@@ -190,7 +235,15 @@ function finalizeFileMap(map: Map<string, MutableFileAccumulator>): {
   for (const entry of map.values()) {
     partial ||= entry.partial
     if (!entry.visible) continue
-    const fingerprint = `${entry.path}:${entry.kind}:${entry.additions}:${entry.deletions}:${entry.hunks.length}:${entry.partial}`
+    const fingerprint = `${entry.path}:${entry.kind}:${entry.additions}:${entry.deletions}:${entry.hunks.length}:${entry.deferredTokens.length}:${entry.partial}`
+    const contentDigest = computeHunksContentDigest(
+      entry.kind,
+      entry.hunks,
+      entry.partial,
+      entry.additions,
+      entry.deletions,
+      entry.deferredTokens
+    )
     files.push({
       path: entry.path,
       ...(entry.partial && { partial: true }),
@@ -199,7 +252,8 @@ function finalizeFileMap(map: Map<string, MutableFileAccumulator>): {
       additions: entry.additions,
       deletions: entry.deletions,
       binary: false,
-      fingerprint
+      fingerprint,
+      contentDigest
     })
     fileHunks.set(entry.path, entry.hunks)
     totalAdditions += entry.additions
@@ -230,11 +284,19 @@ function projectTurn(turnId: string, parts: readonly CherryMessagePart[], worksp
     if (payloads.length === 0) continue
 
     const toolMap = new Map<string, MutableFileAccumulator>()
-    for (const payload of payloads) {
+    for (let payloadIdx = 0; payloadIdx < payloads.length; payloadIdx++) {
+      const payload = payloads[payloadIdx]
       const displayPath = normalizeDiffDisplayPath(payload.filePath, workspacePath)
       const visible = Boolean(payload.hunks.length || payload.partial || payload.inOutput)
+      const deferredTokens = payload.inOutput
+        ? [
+            `${turnId}:${view.id}:${payloadIdx}:${payload.changeKind}:${
+              payload.stats ? `${payload.stats.additions}:${payload.stats.deletions}` : 'partial'
+            }`
+          ]
+        : undefined
       for (const map of [toolMap, turnMap]) {
-        appendFileEdit(map, displayPath, payload.changeKind, payload.hunks, payload.stats, visible)
+        appendFileEdit(map, displayPath, payload.changeKind, payload.hunks, payload.stats, visible, deferredTokens)
       }
       const list = fileTimeline.get(displayPath) ?? []
       const output = payload.inOutput ? getToolCallRawOutput(view) : undefined
@@ -330,6 +392,7 @@ export class SessionChangeIndex {
   }
   private readonly pending = new Set<ProjectedTurn>()
   private hasOlder = false
+  private generation = 0
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -340,14 +403,31 @@ export class SessionChangeIndex {
   readonly getSnapshot = () => this.snapshot
   readonly getToolChanges = (id: string) => this.snapshot?.toolDiffById.get(id)?.changes
 
+  /** Releases retained messages, parts, and derived diff structures on session change or unmount. */
+  dispose(): void {
+    this.generation += 1
+    this.rows.clear()
+    this.owners.clear()
+    this.partialPaths.clear()
+    this.files = OrderedMap<string, DiffFileSummary>()
+    this.order.clear()
+    this.pending.clear()
+    this.turnIds = PersistentSet<string>()
+    this.messages = undefined
+    this.parts = undefined
+    this.snapshot = undefined
+    this.hasOlder = false
+  }
+
   private resolveCounts(row: ProjectedTurn) {
     const tasks = [...row.toolDiffById.values()].flatMap((entry) =>
       entry.changes.flatMap((change) => (change.resolveStats ? [change.resolveStats()] : []))
     )
     if (!tasks.length) return
+    const generation = this.generation
     void Promise.all(tasks).then(() => {
       turnCache.delete(row.parts)
-      if (this.rows.get(row.turnId) !== row || !this.messages || !this.parts) return
+      if (this.generation !== generation || this.rows.get(row.turnId) !== row || !this.messages || !this.parts) return
       this.pending.add(row)
       this.reconcile(this.messages, this.parts, this.hasOlder)
     })
@@ -501,7 +581,7 @@ export class SessionChangeIndex {
       for (const id of owners) {
         const row = this.rows.get(id)!
         const entry = row.turnMap.get(path)!
-        appendFileEdit(map, path, entry.kind, entry.hunks, entry, entry.visible)
+        appendFileEdit(map, path, entry.kind, entry.hunks, entry, entry.visible, entry.deferredTokens)
         if (entry.partial) map.get(path)!.partial = true
         steps.push(...row.fileTimeline.get(path)!)
       }
@@ -781,6 +861,37 @@ export function createBuiltInSessionDiffSource(
     order: 100,
     ...(readWorkspaceFile
       ? {
+          classifyIgnoredPaths: async (ctx: AgentDiffSourceContext, paths: readonly string[]) => {
+            if (paths.length === 0) return new Set<string>()
+            const [rootGitignore, infoExclude] = await Promise.all([
+              readWorkspaceFile('.gitignore').catch(() => null),
+              readWorkspaceFile('.git/info/exclude').catch(() => null)
+            ])
+            ctx.signal?.throwIfAborted()
+            // Match gitignore(5) precedence: repo `.gitignore` overrides `.git/info/exclude` (last rule wins in `ignore`).
+            const rules = [infoExclude, rootGitignore].filter((text): text is string => Boolean(text?.trim()))
+            if (rules.length === 0) return new Set<string>()
+            const matcher = ignore()
+            for (const ruleSet of rules) matcher.add(ruleSet)
+            const ignored = new Set<string>()
+            for (const rawPath of paths) {
+              const normalized = rawPath.replace(/\\/g, '/').replace(/^\.\//, '')
+              if (
+                !normalized ||
+                normalized.startsWith('/') ||
+                normalized.startsWith('../') ||
+                /^[A-Za-z]:\//.test(normalized)
+              ) {
+                continue
+              }
+              try {
+                if (matcher.ignores(normalized)) ignored.add(rawPath)
+              } catch {
+                /* skip non-relative paths rejected by ignore */
+              }
+            }
+            return ignored
+          },
           loadFileContents: async (ctx: AgentDiffSourceContext, scopeId: string, file: DiffFileSummary) => {
             if (file.binary || file.kind === 'deleted') return null
             const replay = await replayFromWrite(model.fileTimeline.get(file.path) ?? [], scopeId, ctx.signal)

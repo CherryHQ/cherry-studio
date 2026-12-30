@@ -87,6 +87,10 @@ it.each(cases.flatMap((entry) => [false, true].map((supportsStreaming) => ({ ...
         providerId: id,
         presetProviderId: preset ?? null,
         name: 'Relay',
+        apiKeys: [
+          { id: 'first', key: 'other-key', isEnabled: true },
+          { id: 'selected', key: 'fixture', isEnabled: true }
+        ],
         orderKey: 'a0',
         defaultChatEndpoint: explicitEndpoint ? endpoint : null,
         endpointConfigs: { [endpoint]: { baseUrl: 'https://provider.test/v1' } }
@@ -123,6 +127,7 @@ it.each(cases.flatMap((entry) => [false, true].map((supportsStreaming) => ({ ...
     const service = new (AiService as any)() as AiService
     let body: Record<string, unknown> | undefined
     const generateProbe: typeof service.generateText = async (request) => {
+      expect(request.apiKeyOverride).toBe('fixture')
       const params = await buildAgentParams({
         request: {
           conversation: request.conversation,
@@ -162,7 +167,9 @@ it.each(cases.flatMap((entry) => [false, true].map((supportsStreaming) => ({ ...
     } else {
       vi.spyOn(service, 'generateText').mockImplementation(generateProbe)
     }
-    await service.checkModel({ uniqueModelId: `${id}::${modelId}`, apiKeyOverride: 'fixture' })
+    const selected = providerService.listApiKeyMetadata(id, { enabled: true }).find((item) => item.id === 'selected')!
+    expect(selected.maskedKey).not.toBe('fixture')
+    await service.checkModel({ uniqueModelId: `${id}::${modelId}`, keyId: selected.id })
     if (preset) {
       expect(body).toHaveProperty(wireEffortPath ?? 'reasoning_effort', 'none')
     } else {

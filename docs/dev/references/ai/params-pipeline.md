@@ -2,10 +2,13 @@
 description: buildAgentParams and the RequestFeature model composing plugins, tools, hooks, and provider quirks per request
 sources:
   - src/main/ai/utils/modelParameters.ts
+  - src/main/ai/contextBuild/resolveCompressionModel.ts
+  - src/main/ai/tools/adapters/aiSdk/repair.ts
   - src/main/ai/replay
   - src/main/ai/runtime/aiSdk/params/buildAgentParams.ts
   - src/main/ai/runtime/aiSdk/params/feature.ts
   - src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts
+  - src/main/ai/runtime/aiSdk/params/features/privacyRedaction.ts
   - src/main/ai/runtime/aiSdk/params/features/conversationStateReplay.ts
   - src/main/ai/runtime/aiSdk/params/features/geminiHistorySignatureReplay.ts
   - src/main/ai/runtime/aiSdk/params/features/anthropicThinkingBinding.ts
@@ -134,29 +137,17 @@ interface RequestFeature {
 (default `true`), then collects its model adapters and hook parts. The
 result feeds `plugins` and `hookParts` in `BuiltAgentParams`.
 
-Order matters because AI SDK plugin order is significant. The list lives
-in `src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts`:
+The [internal feature list](../../../../src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts)
+defines the order of model adapters. Reasoning extraction runs before simulated streaming.
+After `contextBuildFeature` prepares the prompt, `privacyRedactionFeature` masks readable
+content before cache markers and text flattening. See [Privacy Redaction](./privacy-redaction.md)
+for exemptions, failure handling and response restoration.
 
-```ts
-export const INTERNAL_FEATURES = [
-  devtoolsFeature,
-  gatewayUsageNormalizeFeature,
-  deepseekDsmlParserFeature,
-  reasoningExtractionFeature,     // must run before simulateStreamingFeature
-  simulateStreamingFeature,
-  anthropicCacheFeature,
-  anthropicHeadersFeature,
-  openrouterReasoningFeature,
-  noThinkFeature,
-  qwenThinkingFeature,
-  skipGeminiThoughtSignatureFeature,
-  providerWebSearchFeature,
-  providerUrlContextFeature,
-  qwenAnthropicWebToolsFeature,
-  terminalToolFailureFeature,
-  steerYieldFeature
-]
-```
+Compression and tool argument repair create separate executors. Both use
+`maybeCreatePrivacyRedactionPlugin` to check the destination provider and
+model. The compression resolver uses the executor's plugin chain for a
+protected request. Repair sends the original arguments as the user message
+through that chain and omits validation text that could repeat a secret.
 
 Callers can append per-request `extraFeatures`; those run after the
 internal set. (AiService's analytics is *not* one of these — it is injected

@@ -14,7 +14,13 @@ import { findExecutableInEnv, autoDiscoverGitBash } from '@main/utils/commandRes
 import { getRawShellEnv } from '@main/utils/shellEnv'
 import type { terminalViewAction } from '@shared/ipc/schemas/terminal'
 import type { WindowId } from '@shared/ipc/types'
-import type { TerminalViewFrame, GhosttyTheme, TerminalResourceView, TerminalViewLayout } from '@shared/types/terminal'
+import {
+  isIdleUserTerminal,
+  type TerminalViewFrame,
+  type GhosttyTheme,
+  type TerminalResourceView,
+  type TerminalViewLayout
+} from '@shared/types/terminal'
 
 import {
   terminalConversationId,
@@ -359,7 +365,7 @@ export class TerminalService extends BaseService {
   async createUserTerminal(
     conversationId: string,
     cwd: string,
-    shell: 'default' | 'bash' | 'powershell',
+    shell: 'default' | 'posix' | 'bash' | 'powershell',
     replayKey: string,
     workspaceRevision: number,
     prepare: () => Promise<void>
@@ -388,12 +394,22 @@ export class TerminalService extends BaseService {
       })
       lease.workspaceRevision = workspaceRevision
       const env = await getRawShellEnv()
+      const defaultShell =
+        env.SHELL ||
+        process.env.SHELL ||
+        (process.platform === 'win32' ? 'powershell' : process.platform === 'darwin' ? 'zsh' : 'bash')
+      const defaultShellName = path
+        .basename(defaultShell)
+        .replace(/\.exe$/i, '')
+        .toLowerCase()
       const requested =
         shell === 'default'
-          ? env.SHELL ||
-            process.env.SHELL ||
-            (process.platform === 'win32' ? 'powershell' : process.platform === 'darwin' ? 'zsh' : 'bash')
-          : shell
+          ? defaultShell
+          : shell === 'posix'
+            ? defaultShellName === 'bash' || defaultShellName === 'zsh'
+              ? defaultShell
+              : 'bash'
+            : shell
       const file =
         requested === 'bash'
           ? process.platform === 'win32'
@@ -1174,6 +1190,101 @@ export class TerminalService extends BaseService {
         reason: 'user'
       })
     return this.viewCommand(viewId, owner, { ...action, ...common })
+  }
+
+  async runUserCommand(
+    ref: TerminalResourceRef,
+    owner: WindowId,
+    input: { command: string; operationId: string; waitForPromptMs?: number }
+  ): Promise<TerminalReceipt> {
+    if (!input.command || input.command.includes('\0') || Buffer.byteLength(input.command) > 32 * 1024) {
+      return { kind: 'rejected', reason: 'unsupported' }
+    }
+    const deadline = Date.now() + (input.waitForPromptMs ?? 0)
+    const tracked = this.conversations.get(ref.host.conversationId)?.executions.get(ref.id)
+    const counted = tracked?.ref.host.generation === ref.host.generation ? tracked : undefined
+    if (counted) counted.activeWaits++
+    let attempt = 0
+    try {
+      while (true) {
+        const controller = this.controllingViews.get(ref.id)
+        if (controller && this.views.get(controller)?.owner !== owner) {
+          return { kind: 'rejected', reason: 'busy' }
+        }
+        const conversation = this.conversations.get(ref.host.conversationId)
+        const execution = conversation?.executions.get(ref.id)
+        if (!conversation || !execution?.state || execution.ref.host.generation !== ref.host.generation) {
+          return { kind: 'rejected', reason: 'stale_generation' }
+        }
+        if (!this.liveHost(ref)) {
+          return { kind: 'rejected', reason: 'stale_generation' }
+        }
+        const state = snapshotTerminalResource(execution.state)
+        if (state.kind !== 'pty' || state.shell === 'other') {
+          return { kind: 'rejected', reason: 'unsupported' }
+        }
+        if (state.cleanup !== 'none' || (state.process.kind !== 'starting' && state.process.kind !== 'running')) {
+          return { kind: 'rejected', reason: 'closing' }
+        }
+        if (state.control.kind !== 'user') {
+          return { kind: 'rejected', reason: 'stale_control' }
+        }
+        if (state.editor?.kind === 'dirty') {
+          return { kind: 'rejected', reason: 'busy' }
+        }
+        let retriedOnSameRevision = false
+        if (isIdleUserTerminal(state) && state.shellFacts?.kind === 'prompt' && state.editor?.kind === 'empty') {
+          const attemptedRevision = state.revision
+          const receipt = await this.mutate(
+            ref,
+            {
+              kind: 'shell-command',
+              id: ref.id,
+              actor: { kind: 'user' },
+              controlRevision: state.controlRevision,
+              promptRevision: state.shellFacts.revision,
+              draftRevision: state.editor.revision,
+              commandId: `user:${input.operationId}`,
+              data: input.command
+            },
+            attempt === 0 ? `run-user:${input.operationId}` : `run-user:${input.operationId}:${attempt}`
+          )
+          if (receipt.kind === 'resource') return receipt
+          if (
+            receipt.kind !== 'rejected' ||
+            (receipt.reason !== 'stale_control' && receipt.reason !== 'busy') ||
+            Date.now() >= deadline
+          ) {
+            return receipt
+          }
+          attempt++
+          // Re-check immediately if state already moved while the mutation was in flight.
+          if (execution.state && execution.state.revision !== attemptedRevision) continue
+          retriedOnSameRevision = true
+        }
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) {
+          return { kind: 'rejected', reason: 'busy' }
+        }
+        const waitMs = retriedOnSameRevision ? Math.min(remaining, 100) : remaining
+        await new Promise<void>((resolve) => {
+          let settled = false
+          const finish = () => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            subscription.dispose()
+            resolve()
+          }
+          const timer = setTimeout(finish, waitMs)
+          const subscription = this.onDidChange((id) => {
+            if (id === ref.host.conversationId) finish()
+          })
+        })
+      }
+    } finally {
+      if (counted) counted.activeWaits--
+    }
   }
 
   private liveHost(ref: TerminalResourceRef): Host | null {
