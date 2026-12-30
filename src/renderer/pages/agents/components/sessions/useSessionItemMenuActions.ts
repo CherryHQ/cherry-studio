@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
@@ -31,6 +31,220 @@ interface UseSessionItemMenuActionsOptions {
   updateSession: ReturnType<typeof useUpdateSession>['updateSession']
 }
 
+interface SessionItemMenuActionDeps extends UseSessionItemMenuActionsOptions {
+  readonly notesPath: string
+  readonly t: ReturnType<typeof useTranslation>['t']
+}
+
+function createSessionItemMenuActions(depsRef: { readonly current: SessionItemMenuActionDeps }) {
+  const handleAutoRenameSession = async (session: AgentSessionEntity) => {
+    const { getAgentSessionMessagesForExport } = await import('@renderer/services/agentSessionExport')
+    const messages = await getAgentSessionMessagesForExport(session)
+    if (messages.length < 2) return
+
+    const topicId = buildAgentSessionTopicId(session.id)
+    startTopicRenaming(topicId)
+    try {
+      const { text: summaryText, error: summaryError } = await fetchMessagesSummary({ messages })
+      const { t, updateSession } = depsRef.current
+      if (summaryText) {
+        await updateSession(
+          { id: session.id, name: summaryText, isNameManuallyEdited: false },
+          { showSuccessToast: false }
+        )
+      } else if (summaryError) {
+        const title = t('message.error.fetchTopicName')
+        if (typeof summaryError === 'string') toast.error(`${title}: ${summaryError}`)
+        else toast.errorFromException(summaryError, { title })
+      }
+    } finally {
+      finishTopicRenaming(topicId)
+    }
+  }
+
+  const handleSessionImageAction = (type: AgentSessionImageActionType, session: AgentSessionEntity) => {
+    const { queueImageCaptureTarget, t } = depsRef.current
+    const request = requestAgentSessionImageAction(type, session)
+    showImageActionFeedback(type, request, 'agent-session-image-export', t)
+    queueImageCaptureTarget(request, session)
+  }
+
+  const handleSaveSessionToNotes = async (session: AgentSessionEntity) => {
+    const [{ agentSessionToMarkdown, getAgentSessionExportTitle }, { exportContentToNotes }] = await Promise.all([
+      import('@renderer/services/agentSessionExport'),
+      import('@renderer/services/ExportService')
+    ])
+    const { getSessionExportOptions, notesPath } = depsRef.current
+    const title = getAgentSessionExportTitle(session)
+    const markdown = await agentSessionToMarkdown(session, undefined, undefined, getSessionExportOptions(session))
+    await exportContentToNotes(title, markdown, notesPath)
+  }
+
+  const handleSaveSessionToKnowledge = async (session: AgentSessionEntity) => {
+    try {
+      const [{ getAgentSessionExportTitle, getAgentSessionMessagesForExport }, { default: SaveToKnowledgePopup }] =
+        await Promise.all([
+          import('@renderer/services/agentSessionExport'),
+          import('@renderer/components/SaveToKnowledgePopup')
+        ])
+      const { getSessionExportOptions, t } = depsRef.current
+      const title = getAgentSessionExportTitle(session)
+      const messages = await getAgentSessionMessagesForExport(session, getSessionExportOptions(session))
+      const result = await SaveToKnowledgePopup.showForMessages(messages, title)
+      if (result?.success) {
+        toast.success(t('chat.save.topic.knowledge.success', { count: result.savedCount }))
+      }
+    } catch (err) {
+      logger.error('Failed to save agent session to knowledge base', { err, sessionId: session.id })
+      toast.error(depsRef.current.t('chat.save.topic.knowledge.error.save_failed'))
+    }
+  }
+
+  const handleCopySessionMarkdown = async (session: AgentSessionEntity) => {
+    const { copyAgentSessionAsMarkdown } = await import('@renderer/services/agentSessionExport')
+    return copyAgentSessionAsMarkdown(session, depsRef.current.getSessionExportOptions(session))
+  }
+
+  const handleCopySessionPlainText = async (session: AgentSessionEntity) => {
+    const { copyAgentSessionAsPlainText } = await import('@renderer/services/agentSessionExport')
+    return copyAgentSessionAsPlainText(session, depsRef.current.getSessionExportOptions(session))
+  }
+
+  const copySessionText = async (text: string, field: 'title' | 'id' | 'workspacePath', sessionId: string) => {
+    const { t } = depsRef.current
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success(t('message.copy.success'))
+    } catch (error) {
+      logger.error('Failed to copy agent session metadata', error as Error, { field, sessionId })
+      toast.error(t('common.copy_failed'))
+    }
+  }
+
+  const handleCopySessionTitle = async (session: AgentSessionEntity) => {
+    const title = session.name.trim() || depsRef.current.t('agent.session.new')
+    await copySessionText(title, 'title', session.id)
+  }
+
+  const handleCopySessionId = async (session: AgentSessionEntity) => {
+    await copySessionText(session.id, 'id', session.id)
+  }
+
+  const handleCopySessionWorkspacePath = async (session: AgentSessionEntity) => {
+    const workspacePath = getPrimarySessionWorkdir(session)
+    if (!workspacePath) return
+    await copySessionText(workspacePath, 'workspacePath', session.id)
+  }
+
+  const handleExportSessionMarkdown = async (session: AgentSessionEntity) => {
+    const { exportAgentSessionAsMarkdown } = await import('@renderer/services/agentSessionExport')
+    return exportAgentSessionAsMarkdown(session, undefined, undefined, depsRef.current.getSessionExportOptions(session))
+  }
+
+  const handleExportSessionMarkdownReason = async (session: AgentSessionEntity) => {
+    const { exportAgentSessionAsMarkdown } = await import('@renderer/services/agentSessionExport')
+    return exportAgentSessionAsMarkdown(session, true, undefined, depsRef.current.getSessionExportOptions(session))
+  }
+
+  const handleExportSessionWord = async (session: AgentSessionEntity) => {
+    const { agentSessionToMarkdown, getAgentSessionExportTitle } = await import('@renderer/services/agentSessionExport')
+    const title = getAgentSessionExportTitle(session)
+    const markdown = await agentSessionToMarkdown(
+      session,
+      undefined,
+      undefined,
+      depsRef.current.getSessionExportOptions(session)
+    )
+    await ipcApi.request('export.word.from_markdown', {
+      markdown,
+      fileName: removeSpecialCharactersForFileName(title)
+    })
+  }
+
+  const handleExportSessionNotion = async (session: AgentSessionEntity) => {
+    const [{ getAgentSessionExportTitle, getAgentSessionMessagesForExport }, { exportMessagesToNotion }] =
+      await Promise.all([import('@renderer/services/agentSessionExport'), import('@renderer/services/ExportService')])
+    const title = getAgentSessionExportTitle(session)
+    const messages = await getAgentSessionMessagesForExport(session, depsRef.current.getSessionExportOptions(session))
+    await exportMessagesToNotion(title, messages)
+  }
+
+  const handleExportSessionYuque = async (session: AgentSessionEntity) => {
+    const [{ agentSessionToMarkdown, getAgentSessionExportTitle }, { exportMarkdownToYuque }] = await Promise.all([
+      import('@renderer/services/agentSessionExport'),
+      import('@renderer/services/ExportService')
+    ])
+    const title = getAgentSessionExportTitle(session)
+    const markdown = await agentSessionToMarkdown(
+      session,
+      undefined,
+      undefined,
+      depsRef.current.getSessionExportOptions(session)
+    )
+    await exportMarkdownToYuque(title, markdown)
+  }
+
+  const handleExportSessionObsidian = async (session: AgentSessionEntity) => {
+    const [{ getAgentSessionExportTitle, getAgentSessionMessagesForExport }, { default: ObsidianExportPopup }] =
+      await Promise.all([
+        import('@renderer/services/agentSessionExport'),
+        import('@renderer/components/ObsidianExportPopup')
+      ])
+    const title = getAgentSessionExportTitle(session)
+    const messages = await getAgentSessionMessagesForExport(session, depsRef.current.getSessionExportOptions(session))
+    await ObsidianExportPopup.show({ title: title.replace(/\\/g, '_'), messages, processingMethod: '3' })
+  }
+
+  const handleExportSessionJoplin = async (session: AgentSessionEntity) => {
+    const [{ getAgentSessionExportTitle, getAgentSessionMessagesForExport }, { exportMarkdownToJoplin }] =
+      await Promise.all([import('@renderer/services/agentSessionExport'), import('@renderer/services/ExportService')])
+    const title = getAgentSessionExportTitle(session)
+    const messages = await getAgentSessionMessagesForExport(session, depsRef.current.getSessionExportOptions(session))
+    await exportMarkdownToJoplin(title, messages)
+  }
+
+  const handleExportSessionSiyuan = async (session: AgentSessionEntity) => {
+    const [{ agentSessionToMarkdown, getAgentSessionExportTitle }, { exportMarkdownToSiyuan }] = await Promise.all([
+      import('@renderer/services/agentSessionExport'),
+      import('@renderer/services/ExportService')
+    ])
+    const title = getAgentSessionExportTitle(session)
+    const markdown = await agentSessionToMarkdown(
+      session,
+      undefined,
+      undefined,
+      depsRef.current.getSessionExportOptions(session)
+    )
+    await exportMarkdownToSiyuan(title, markdown)
+  }
+
+  const handlers: Record<string, (session: AgentSessionEntity) => void | Promise<void>> = {
+    'session.auto-rename': handleAutoRenameSession,
+    'session.save-notes': handleSaveSessionToNotes,
+    'session.save-knowledge': handleSaveSessionToKnowledge,
+    'session.export.image': (session) => handleSessionImageAction('export', session),
+    'session.export.markdown': handleExportSessionMarkdown,
+    'session.export.markdown-reason': handleExportSessionMarkdownReason,
+    'session.export.word': handleExportSessionWord,
+    'session.export.notion': handleExportSessionNotion,
+    'session.export.yuque': handleExportSessionYuque,
+    'session.export.obsidian': handleExportSessionObsidian,
+    'session.export.joplin': handleExportSessionJoplin,
+    'session.export.siyuan': handleExportSessionSiyuan,
+    'session.copy.image': (session) => handleSessionImageAction('copy', session),
+    'session.copy.markdown': handleCopySessionMarkdown,
+    'session.copy.plain-text': handleCopySessionPlainText,
+    'session.copy.title': handleCopySessionTitle,
+    'session.copy.id': handleCopySessionId,
+    'session.copy.workspace-path': handleCopySessionWorkspacePath
+  }
+
+  return {
+    supported: new Set(Object.keys(handlers)),
+    execute: (command: string, session: AgentSessionEntity) => handlers[command]?.(session)
+  }
+}
+
 export function useSessionItemMenuActions({
   getSessionExportOptions,
   queueImageCaptureTarget,
@@ -40,281 +254,20 @@ export function useSessionItemMenuActions({
   const { notesPath } = useNotesSettings()
   const exportMenuOptions = useConversationExportMenuOptions()
 
-  const handleAutoRenameSession = useCallback(
-    async (session: AgentSessionEntity) => {
-      const { getAgentSessionMessagesForExport } = await import('@renderer/services/agentSessionExport')
-      const messages = await getAgentSessionMessagesForExport(session)
-      if (messages.length < 2) return
+  const [depsRef] = useState<{ current: SessionItemMenuActionDeps }>(() => ({
+    current: { getSessionExportOptions, notesPath, queueImageCaptureTarget, t, updateSession }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = { getSessionExportOptions, notesPath, queueImageCaptureTarget, t, updateSession }
+  }, [depsRef, getSessionExportOptions, notesPath, queueImageCaptureTarget, t, updateSession])
+  const [actions] = useState(() => createSessionItemMenuActions(depsRef))
 
-      const topicId = buildAgentSessionTopicId(session.id)
-      startTopicRenaming(topicId)
-      try {
-        const { text: summaryText, error: summaryError } = await fetchMessagesSummary({ messages })
-        if (summaryText) {
-          await updateSession(
-            { id: session.id, name: summaryText, isNameManuallyEdited: false },
-            { showSuccessToast: false }
-          )
-        } else if (summaryError) {
-          const title = t('message.error.fetchTopicName')
-          if (typeof summaryError === 'string') toast.error(`${title}: ${summaryError}`)
-          else toast.errorFromException(summaryError, { title })
-        }
-      } finally {
-        finishTopicRenaming(topicId)
-      }
-    },
-    [t, updateSession]
-  )
-
-  const handleSessionImageAction = useCallback(
-    (type: AgentSessionImageActionType, session: AgentSessionEntity) => {
-      const request = requestAgentSessionImageAction(type, session)
-      showImageActionFeedback(type, request, 'agent-session-image-export', t)
-      queueImageCaptureTarget(request, session)
-    },
-    [queueImageCaptureTarget, t]
-  )
-
-  const handleSaveSessionToNotes = useCallback(
-    async (session: AgentSessionEntity) => {
-      const [{ agentSessionToMarkdown, getAgentSessionExportTitle }, { exportContentToNotes }] = await Promise.all([
-        import('@renderer/services/agentSessionExport'),
-        import('@renderer/services/ExportService')
-      ])
-      const title = getAgentSessionExportTitle(session)
-      const markdown = await agentSessionToMarkdown(session, undefined, undefined, getSessionExportOptions(session))
-      await exportContentToNotes(title, markdown, notesPath)
-    },
-    [getSessionExportOptions, notesPath]
-  )
-
-  const handleSaveSessionToKnowledge = useCallback(
-    async (session: AgentSessionEntity) => {
-      try {
-        const [{ getAgentSessionExportTitle, getAgentSessionMessagesForExport }, { default: SaveToKnowledgePopup }] =
-          await Promise.all([
-            import('@renderer/services/agentSessionExport'),
-            import('@renderer/components/SaveToKnowledgePopup')
-          ])
-        const title = getAgentSessionExportTitle(session)
-        const messages = await getAgentSessionMessagesForExport(session, getSessionExportOptions(session))
-        const result = await SaveToKnowledgePopup.showForMessages(messages, title)
-        if (result?.success) {
-          toast.success(t('chat.save.topic.knowledge.success', { count: result.savedCount }))
-        }
-      } catch (err) {
-        logger.error('Failed to save agent session to knowledge base', { err, sessionId: session.id })
-        toast.error(t('chat.save.topic.knowledge.error.save_failed'))
-      }
-    },
-    [getSessionExportOptions, t]
-  )
-
-  const handleCopySessionMarkdown = useCallback(
-    async (session: AgentSessionEntity) => {
-      const { copyAgentSessionAsMarkdown } = await import('@renderer/services/agentSessionExport')
-      return copyAgentSessionAsMarkdown(session, getSessionExportOptions(session))
-    },
-    [getSessionExportOptions]
-  )
-
-  const handleCopySessionPlainText = useCallback(
-    async (session: AgentSessionEntity) => {
-      const { copyAgentSessionAsPlainText } = await import('@renderer/services/agentSessionExport')
-      return copyAgentSessionAsPlainText(session, getSessionExportOptions(session))
-    },
-    [getSessionExportOptions]
-  )
-
-  const copySessionText = useCallback(
-    async (text: string, field: 'title' | 'id' | 'workspacePath', sessionId: string) => {
-      try {
-        await navigator.clipboard.writeText(text)
-        toast.success(t('message.copy.success'))
-      } catch (error) {
-        logger.error('Failed to copy agent session metadata', error as Error, { field, sessionId })
-        toast.error(t('common.copy_failed'))
-      }
-    },
-    [t]
-  )
-
-  const handleCopySessionTitle = useCallback(
-    async (session: AgentSessionEntity) => {
-      const title = session.name.trim() || t('agent.session.new')
-      await copySessionText(title, 'title', session.id)
-    },
-    [copySessionText, t]
-  )
-
-  const handleCopySessionId = useCallback(
-    async (session: AgentSessionEntity) => {
-      await copySessionText(session.id, 'id', session.id)
-    },
-    [copySessionText]
-  )
-
-  const handleCopySessionWorkspacePath = useCallback(
-    async (session: AgentSessionEntity) => {
-      const workspacePath = getPrimarySessionWorkdir(session)
-      if (!workspacePath) return
-      await copySessionText(workspacePath, 'workspacePath', session.id)
-    },
-    [copySessionText]
-  )
-
-  const handleExportSessionMarkdown = useCallback(
-    async (session: AgentSessionEntity) => {
-      const { exportAgentSessionAsMarkdown } = await import('@renderer/services/agentSessionExport')
-      return exportAgentSessionAsMarkdown(session, undefined, undefined, getSessionExportOptions(session))
-    },
-    [getSessionExportOptions]
-  )
-
-  const handleExportSessionMarkdownReason = useCallback(
-    async (session: AgentSessionEntity) => {
-      const { exportAgentSessionAsMarkdown } = await import('@renderer/services/agentSessionExport')
-      return exportAgentSessionAsMarkdown(session, true, undefined, getSessionExportOptions(session))
-    },
-    [getSessionExportOptions]
-  )
-
-  const handleExportSessionWord = useCallback(
-    async (session: AgentSessionEntity) => {
-      const { agentSessionToMarkdown, getAgentSessionExportTitle } =
-        await import('@renderer/services/agentSessionExport')
-      const title = getAgentSessionExportTitle(session)
-      const markdown = await agentSessionToMarkdown(session, undefined, undefined, getSessionExportOptions(session))
-      await ipcApi.request('export.word.from_markdown', {
-        markdown,
-        fileName: removeSpecialCharactersForFileName(title)
-      })
-    },
-    [getSessionExportOptions]
-  )
-
-  const handleExportSessionNotion = useCallback(
-    async (session: AgentSessionEntity) => {
-      const [{ getAgentSessionExportTitle, getAgentSessionMessagesForExport }, { exportMessagesToNotion }] =
-        await Promise.all([import('@renderer/services/agentSessionExport'), import('@renderer/services/ExportService')])
-      const title = getAgentSessionExportTitle(session)
-      const messages = await getAgentSessionMessagesForExport(session, getSessionExportOptions(session))
-      await exportMessagesToNotion(title, messages)
-    },
-    [getSessionExportOptions]
-  )
-
-  const handleExportSessionYuque = useCallback(
-    async (session: AgentSessionEntity) => {
-      const [{ agentSessionToMarkdown, getAgentSessionExportTitle }, { exportMarkdownToYuque }] = await Promise.all([
-        import('@renderer/services/agentSessionExport'),
-        import('@renderer/services/ExportService')
-      ])
-      const title = getAgentSessionExportTitle(session)
-      const markdown = await agentSessionToMarkdown(session, undefined, undefined, getSessionExportOptions(session))
-      await exportMarkdownToYuque(title, markdown)
-    },
-    [getSessionExportOptions]
-  )
-
-  const handleExportSessionObsidian = useCallback(
-    async (session: AgentSessionEntity) => {
-      const [{ getAgentSessionExportTitle, getAgentSessionMessagesForExport }, { default: ObsidianExportPopup }] =
-        await Promise.all([
-          import('@renderer/services/agentSessionExport'),
-          import('@renderer/components/ObsidianExportPopup')
-        ])
-      const title = getAgentSessionExportTitle(session)
-      const messages = await getAgentSessionMessagesForExport(session, getSessionExportOptions(session))
-      await ObsidianExportPopup.show({ title: title.replace(/\\/g, '_'), messages, processingMethod: '3' })
-    },
-    [getSessionExportOptions]
-  )
-
-  const handleExportSessionJoplin = useCallback(
-    async (session: AgentSessionEntity) => {
-      const [{ getAgentSessionExportTitle, getAgentSessionMessagesForExport }, { exportMarkdownToJoplin }] =
-        await Promise.all([import('@renderer/services/agentSessionExport'), import('@renderer/services/ExportService')])
-      const title = getAgentSessionExportTitle(session)
-      const messages = await getAgentSessionMessagesForExport(session, getSessionExportOptions(session))
-      await exportMarkdownToJoplin(title, messages)
-    },
-    [getSessionExportOptions]
-  )
-
-  const handleExportSessionSiyuan = useCallback(
-    async (session: AgentSessionEntity) => {
-      const [{ agentSessionToMarkdown, getAgentSessionExportTitle }, { exportMarkdownToSiyuan }] = await Promise.all([
-        import('@renderer/services/agentSessionExport'),
-        import('@renderer/services/ExportService')
-      ])
-      const title = getAgentSessionExportTitle(session)
-      const markdown = await agentSessionToMarkdown(session, undefined, undefined, getSessionExportOptions(session))
-      await exportMarkdownToSiyuan(title, markdown)
-    },
-    [getSessionExportOptions]
-  )
-
-  const handleCopySessionImage = useCallback(
-    (session: AgentSessionEntity) => {
-      handleSessionImageAction('copy', session)
-    },
-    [handleSessionImageAction]
-  )
-
-  const handleExportSessionImage = useCallback(
-    (session: AgentSessionEntity) => {
-      handleSessionImageAction('export', session)
-    },
-    [handleSessionImageAction]
-  )
-
-  return useMemo<SessionItemMenuActions>(() => {
-    const handlers: Record<string, (session: AgentSessionEntity) => void | Promise<void>> = {
-      'session.auto-rename': handleAutoRenameSession,
-      'session.save-notes': handleSaveSessionToNotes,
-      'session.save-knowledge': handleSaveSessionToKnowledge,
-      'session.export.image': handleExportSessionImage,
-      'session.export.markdown': handleExportSessionMarkdown,
-      'session.export.markdown-reason': handleExportSessionMarkdownReason,
-      'session.export.word': handleExportSessionWord,
-      'session.export.notion': handleExportSessionNotion,
-      'session.export.yuque': handleExportSessionYuque,
-      'session.export.obsidian': handleExportSessionObsidian,
-      'session.export.joplin': handleExportSessionJoplin,
-      'session.export.siyuan': handleExportSessionSiyuan,
-      'session.copy.image': handleCopySessionImage,
-      'session.copy.markdown': handleCopySessionMarkdown,
-      'session.copy.plain-text': handleCopySessionPlainText,
-      'session.copy.title': handleCopySessionTitle,
-      'session.copy.id': handleCopySessionId,
-      'session.copy.workspace-path': handleCopySessionWorkspacePath
-    }
-    return {
+  return useMemo<SessionItemMenuActions>(
+    () => ({
       exportMenuOptions,
-      supported: new Set(Object.keys(handlers)),
-      execute: (command, session) => handlers[command]?.(session)
-    }
-  }, [
-    exportMenuOptions,
-    handleAutoRenameSession,
-    handleCopySessionId,
-    handleCopySessionImage,
-    handleCopySessionMarkdown,
-    handleCopySessionPlainText,
-    handleCopySessionTitle,
-    handleCopySessionWorkspacePath,
-    handleExportSessionImage,
-    handleExportSessionJoplin,
-    handleExportSessionMarkdown,
-    handleExportSessionMarkdownReason,
-    handleExportSessionNotion,
-    handleExportSessionObsidian,
-    handleExportSessionSiyuan,
-    handleExportSessionWord,
-    handleExportSessionYuque,
-    handleSaveSessionToKnowledge,
-    handleSaveSessionToNotes
-  ])
+      supported: actions.supported,
+      execute: actions.execute
+    }),
+    [actions, exportMenuOptions]
+  )
 }

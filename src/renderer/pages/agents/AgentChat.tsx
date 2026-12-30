@@ -1,6 +1,6 @@
 import { ContactRound, Settings2, TriangleAlert } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
@@ -227,6 +227,238 @@ interface AgentChatLayoutProps {
   topRightTool?: ReactNode
 }
 
+interface AgentChatActionDeps {
+  readonly activeAgent: GetAgentResponse | undefined
+  readonly activeModelId: Model['id'] | undefined
+  readonly activeUserWorkspaceId: string | null
+  readonly canChangeWorkspace: boolean
+  readonly currentSessionId: string | undefined
+  readonly environmentBusy: boolean
+  readonly getPageContext: AgentChatProps['getPageContext']
+  readonly isEmptyConversation: boolean
+  readonly onCreateEmptySession: AgentChatProps['onCreateEmptySession']
+  readonly onEnvironmentSessionUpdated: AgentChatProps['onEnvironmentSessionUpdated']
+  readonly onSessionWorkspaceChange: AgentChatProps['onSessionWorkspaceChange']
+  readonly reassignSessionAgent: ReturnType<typeof useUpdateSession>['reassignSessionAgent']
+  readonly requestFileNavigation: AgentChatProps['requestFileNavigation']
+  readonly runtimeEditing: AgentChatRuntimeState['editing']
+  readonly runtimeSendMessage: AgentChatRuntimeState['sendMessage']
+  readonly runtimeSessionId: string
+  readonly sessionAgentChanging: boolean
+  readonly sessionSnapshot: AgentSessionEntity | null
+  readonly setCitationPanelState: React.Dispatch<React.SetStateAction<CitationPanelState | null>>
+  readonly setSessionAgentChanging: React.Dispatch<React.SetStateAction<boolean>>
+  readonly setShouldMountCitationsPanel: React.Dispatch<React.SetStateAction<boolean>>
+  readonly t: ReturnType<typeof useTranslation>['t']
+  readonly updateAgent: ReturnType<typeof useUpdateAgent>['updateAgent']
+  readonly updateSession: ReturnType<typeof useUpdateSession>['updateSession']
+}
+
+function createAgentChatActions(depsRef: { readonly current: AgentChatActionDeps }) {
+  const handleOpenCitationsPanel = ({ citations }: { citations: Citation[] }) => {
+    const { currentSessionId, setCitationPanelState, setShouldMountCitationsPanel } = depsRef.current
+    if (!currentSessionId) return
+    setShouldMountCitationsPanel(true)
+    setCitationPanelState({ sessionId: currentSessionId, citations })
+  }
+
+  const openDiagnosticReport = (description = '') => {
+    if (!depsRef.current.currentSessionId) return
+    void DoctorPopup.show({ initialPanel: 'report', initialDescription: description })
+  }
+
+  const runAfterFileNavigation = (transition: () => void) => {
+    const { requestFileNavigation } = depsRef.current
+    if (requestFileNavigation) {
+      requestFileNavigation(transition)
+      return
+    }
+    transition()
+  }
+
+  const handleSessionAgentChange = async (nextAgentId: string | null) => {
+    const { reassignSessionAgent, sessionAgentChanging, sessionSnapshot, setSessionAgentChanging } = depsRef.current
+    if (sessionAgentChanging || !sessionSnapshot || !nextAgentId || nextAgentId === sessionSnapshot.agentId) return
+    setSessionAgentChanging(true)
+    try {
+      await reassignSessionAgent(sessionSnapshot.id, nextAgentId)
+    } finally {
+      setSessionAgentChanging(false)
+    }
+  }
+
+  const applyModelSwitch = ({ sessionId, agentId, model, updateAgentDefault }: ModelSwitchTarget) =>
+    updateAgentDefault
+      ? depsRef.current.updateAgent(
+          { id: agentId, model: model.id, modelSessionId: sessionId },
+          { showSuccessToast: false }
+        )
+      : depsRef.current.updateSession({ id: sessionId, model: model.id }, { showSuccessToast: false })
+
+  const handleAgentModelChange = async (nextModel?: Model, updateAgentDefault = false) => {
+    const { activeAgent, activeModelId, sessionSnapshot } = depsRef.current
+    if (!sessionSnapshot || !activeAgent || !nextModel || nextModel.id === activeModelId) return
+    await applyModelSwitch({
+      sessionId: sessionSnapshot.id,
+      agentId: activeAgent.id,
+      model: nextModel,
+      updateAgentDefault
+    })
+  }
+
+  const handleAgentModelSelect = (nextModel?: Model) => handleAgentModelChange(nextModel, true)
+
+  const handleSessionModelSelect = (nextModel?: Model) => {
+    if (depsRef.current.runtimeEditing) return
+    return handleAgentModelChange(nextModel, false)
+  }
+
+  const handleSessionWorkspaceChange = (workspaceId: string | null) => {
+    if (depsRef.current.environmentBusy) return
+    runAfterFileNavigation(() => {
+      void depsRef.current.onSessionWorkspaceChange?.(workspaceId)
+    })
+  }
+
+  const handleCreateEmptySession = () => {
+    const { activeUserWorkspaceId, onCreateEmptySession, sessionSnapshot } = depsRef.current
+    if (!sessionSnapshot || !onCreateEmptySession) return
+    const transition = () => {
+      void onCreateEmptySession({
+        agentId: sessionSnapshot.agentId,
+        workspace: activeUserWorkspaceId ? { type: 'user', workspaceId: activeUserWorkspaceId } : { type: 'system' }
+      })
+    }
+    if (activeUserWorkspaceId) {
+      transition()
+      return
+    }
+    runAfterFileNavigation(transition)
+  }
+
+  const handleRestoreComposerFocus = () => {
+    const { runtimeSessionId } = depsRef.current
+    if (!runtimeSessionId) return
+    void EventEmitter.emit(EVENT_NAMES.FOCUS_CHAT_COMPOSER, {
+      topicId: buildAgentSessionTopicId(runtimeSessionId)
+    })
+  }
+
+  const runTurnWithProvision = async (
+    dispatch: () => Promise<boolean>,
+    preview?: Pick<ProvisioningActivity, 'text' | 'files' | 'images'>
+  ): Promise<boolean> => {
+    const live = depsRef.current
+    const targetSession = live.sessionSnapshot
+    if (!targetSession) return false
+    return agentWorkspaceProvisioningService.sendWithProvision({
+      preview,
+      session: targetSession,
+      isEmptyConversation: live.isEmptyConversation,
+      onSessionUpdated: (updated) => depsRef.current.onEnvironmentSessionUpdated?.(updated),
+      onProvisionError: () => {
+        toast.error({ title: depsRef.current.t('agent.session.derived_workspace.create_failed') })
+      },
+      dispatch
+    })
+  }
+
+  const sendMessageWithProvision: AgentChatRuntimeState['sendMessage'] = async (message, options) => {
+    const targetSession = depsRef.current.sessionSnapshot
+    if (!targetSession) return false
+    const previewParts = options?.body?.userMessageParts ?? []
+    const preview = {
+      text: message?.text ?? '',
+      files: previewParts.flatMap((part) =>
+        part.type === 'file' && !part.mediaType.startsWith('image/') ? [part.filename ?? part.mediaType] : []
+      ),
+      images: previewParts.flatMap((part) => {
+        if (part.type !== 'file' || !part.mediaType.startsWith('image/') || !part.url) return []
+        const handle = fileHandleFromPart(part)
+        return [{ url: part.url, ...(handle ? { handle } : {}) }]
+      })
+    }
+    const page = depsRef.current.getPageContext?.()
+    if (page?.length && !options?.body?.resendUnsentMessageId) {
+      if (options?.body)
+        options = {
+          ...options,
+          body: { ...options.body, userMessageParts: withPageContext(options.body.userMessageParts, page) }
+        }
+      else message = { text: (message?.text ?? '') + pageContextText(page) }
+    }
+    return runTurnWithProvision(
+      () =>
+        depsRef.current.runtimeSessionId === targetSession.id
+          ? depsRef.current.runtimeSendMessage(message, options)
+          : dispatchAgentSessionTurnInBackground(targetSession.id, message, options),
+      preview
+    )
+  }
+
+  const handleSelectEnvironment = async (environmentId: string | null) => {
+    const { canChangeWorkspace, sessionSnapshot } = depsRef.current
+    if (!canChangeWorkspace || !sessionSnapshot) return
+    await agentWorkspaceProvisioningService.selectEnvironment({
+      sessionId: sessionSnapshot.id,
+      environmentId,
+      onSessionUpdated: (updated) => depsRef.current.onEnvironmentSessionUpdated?.(updated),
+      onError: () => {
+        toast.error({ title: depsRef.current.t('agent.session.derived_workspace.create_failed') })
+      }
+    })
+  }
+
+  const handlePendingProvisionChange = (next: PendingEnvironmentProvision | null) => {
+    const { activeUserWorkspaceId, sessionSnapshot } = depsRef.current
+    if (!sessionSnapshot) return
+    agentWorkspaceProvisioningService.setPendingProvision(sessionSnapshot.id, activeUserWorkspaceId, next)
+  }
+
+  const handleWorkspaceModeChange = (next: PendingEnvironmentProvision | null) => {
+    const { activeUserWorkspaceId } = depsRef.current
+    if (!activeUserWorkspaceId) return
+    const selection = next
+      ? {
+          kind: 'provision' as const,
+          pluginId: next.pluginId,
+          provisionerId: next.provisionerId,
+          options: next.options as never
+        }
+      : { kind: 'current' as const }
+    void ipcApi
+      .request('agent.workspace.environment.set_project_default', {
+        workspaceId: activeUserWorkspaceId,
+        selection
+      })
+      .catch((error) => logger.warn('Failed to remember workspace mode', { error }))
+  }
+
+  const handleCancelProvision = () => {
+    const { sessionSnapshot } = depsRef.current
+    if (!sessionSnapshot) return
+    agentWorkspaceProvisioningService.cancel(sessionSnapshot.id)
+  }
+
+  return {
+    handleAgentModelChange,
+    handleAgentModelSelect,
+    handleCancelProvision,
+    handleCreateEmptySession,
+    handleOpenCitationsPanel,
+    handlePendingProvisionChange,
+    handleRestoreComposerFocus,
+    handleSelectEnvironment,
+    handleSessionAgentChange,
+    handleSessionModelSelect,
+    handleSessionWorkspaceChange,
+    handleWorkspaceModeChange,
+    openDiagnosticReport,
+    runTurnWithProvision,
+    sendMessageWithProvision
+  }
+}
+
 const AgentChat = ({
   getPageContext,
   conversationToolbar,
@@ -326,15 +558,6 @@ const AgentChat = ({
     setCitationPanelState(null)
   }, [currentSessionId])
 
-  const handleOpenCitationsPanel = useCallback(
-    ({ citations }: { citations: Citation[] }) => {
-      if (!currentSessionId) return
-      setShouldMountCitationsPanel(true)
-      setCitationPanelState({ sessionId: currentSessionId, citations })
-    },
-    [currentSessionId]
-  )
-
   const isInitializing = !sessionSnapshot && conversationBootstrap.sessionLoading
   const activeSessionId = sessionSnapshot?.id ?? null
   const activeUserWorkspaceId = sessionSnapshot ? getUserWorkspaceId(sessionSnapshot) : null
@@ -373,13 +596,6 @@ const AgentChat = ({
     sessionId: runtimeSessionId,
     uiMessages: runtimeUiMessages
   } = runtime
-  const openDiagnosticReport = useCallback(
-    (description = '') => {
-      if (!currentSessionId) return
-      void DoctorPopup.show({ initialPanel: 'report', initialDescription: description })
-    },
-    [currentSessionId]
-  )
   const isEmptyConversation = Boolean(
     sessionSnapshot &&
     sessionMessagesEnabled &&
@@ -391,87 +607,6 @@ const AgentChat = ({
   const canChangeWorkspace = Boolean(onSessionWorkspaceChange && isEmptyConversation)
   const visibleAgentTriggerMode = !sessionSnapshot?.deletedAt && !onStartNewTaskConversation ? 'selector' : 'edit'
   const agentTriggerMode = sidebarOpen && sessionDisplayMode === 'agent' ? 'hidden' : visibleAgentTriggerMode
-  const runAfterFileNavigation = useCallback(
-    (transition: () => void) => {
-      if (requestFileNavigation) {
-        requestFileNavigation(transition)
-        return
-      }
-      transition()
-    },
-    [requestFileNavigation]
-  )
-  const handleSessionAgentChange = useCallback(
-    async (nextAgentId: string | null) => {
-      if (sessionAgentChanging || !sessionSnapshot || !nextAgentId || nextAgentId === sessionSnapshot.agentId) return
-      setSessionAgentChanging(true)
-      try {
-        await reassignSessionAgent(sessionSnapshot.id, nextAgentId)
-      } finally {
-        setSessionAgentChanging(false)
-      }
-    },
-    [reassignSessionAgent, sessionAgentChanging, sessionSnapshot]
-  )
-  const applyModelSwitch = useCallback(
-    ({ sessionId, agentId, model, updateAgentDefault }: ModelSwitchTarget) =>
-      updateAgentDefault
-        ? updateAgent({ id: agentId, model: model.id, modelSessionId: sessionId }, { showSuccessToast: false })
-        : updateSession({ id: sessionId, model: model.id }, { showSuccessToast: false }),
-    [updateAgent, updateSession]
-  )
-  const handleAgentModelChange = useCallback(
-    async (nextModel?: Model, updateAgentDefault = false) => {
-      if (!sessionSnapshot || !activeAgent || !nextModel || nextModel.id === activeModel?.id) return
-      await applyModelSwitch({
-        sessionId: sessionSnapshot.id,
-        agentId: activeAgent.id,
-        model: nextModel,
-        updateAgentDefault
-      })
-    },
-    [activeAgent, activeModel?.id, applyModelSwitch, sessionSnapshot]
-  )
-  const handleAgentModelSelect = useCallback(
-    (nextModel?: Model) => handleAgentModelChange(nextModel, true),
-    [handleAgentModelChange]
-  )
-  const handleSessionModelSelect = useCallback(
-    (nextModel?: Model) => {
-      if (runtime.editing) return
-      return handleAgentModelChange(nextModel, false)
-    },
-    [handleAgentModelChange, runtime.editing]
-  )
-  const handleSessionWorkspaceChange = useCallback(
-    (workspaceId: string | null) => {
-      if (environmentBusy) return
-      runAfterFileNavigation(() => {
-        void onSessionWorkspaceChange?.(workspaceId)
-      })
-    },
-    [environmentBusy, onSessionWorkspaceChange, runAfterFileNavigation]
-  )
-  const handleCreateEmptySession = useCallback(() => {
-    if (!sessionSnapshot || !onCreateEmptySession) return
-    const transition = () => {
-      void onCreateEmptySession({
-        agentId: sessionSnapshot.agentId,
-        workspace: activeUserWorkspaceId ? { type: 'user', workspaceId: activeUserWorkspaceId } : { type: 'system' }
-      })
-    }
-    if (activeUserWorkspaceId) {
-      transition()
-      return
-    }
-    runAfterFileNavigation(transition)
-  }, [activeUserWorkspaceId, onCreateEmptySession, runAfterFileNavigation, sessionSnapshot])
-  const handleRestoreComposerFocus = useCallback(() => {
-    if (!runtime.sessionId) return
-    void EventEmitter.emit(EVENT_NAMES.FOCUS_CHAT_COMPOSER, {
-      topicId: buildAgentSessionTopicId(runtime.sessionId)
-    })
-  }, [runtime.sessionId])
   const firstMessageId =
     !runtime.hasOlder && runtime.uiMessages[0]?.role === 'user' ? runtime.uiMessages[0].id : undefined
   const locateLoadRequestRef = useRef<string | undefined>(undefined)
@@ -487,128 +622,103 @@ const AgentChat = ({
     )
   }, [activeUserWorkspaceId, firstMessageId, isEmptyConversation, provisioning.activity?.status, sessionSnapshot])
 
-  const liveSessionRef = useRef({
-    session: sessionSnapshot ?? null,
-    runtimeSessionId: runtime.sessionId,
+  const [depsRef] = useState<{ current: AgentChatActionDeps }>(() => ({
+    current: {
+      activeAgent,
+      activeModelId: activeModel?.id,
+      activeUserWorkspaceId,
+      canChangeWorkspace,
+      currentSessionId,
+      environmentBusy,
+      getPageContext,
+      isEmptyConversation,
+      onCreateEmptySession,
+      onEnvironmentSessionUpdated,
+      onSessionWorkspaceChange,
+      reassignSessionAgent,
+      requestFileNavigation,
+      runtimeEditing: runtime.editing,
+      runtimeSendMessage: runtime.sendMessage,
+      runtimeSessionId: runtime.sessionId,
+      sessionAgentChanging,
+      sessionSnapshot,
+      setCitationPanelState,
+      setSessionAgentChanging,
+      setShouldMountCitationsPanel,
+      t,
+      updateAgent,
+      updateSession
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      activeAgent,
+      activeModelId: activeModel?.id,
+      activeUserWorkspaceId,
+      canChangeWorkspace,
+      currentSessionId,
+      environmentBusy,
+      getPageContext,
+      isEmptyConversation,
+      onCreateEmptySession,
+      onEnvironmentSessionUpdated,
+      onSessionWorkspaceChange,
+      reassignSessionAgent,
+      requestFileNavigation,
+      runtimeEditing: runtime.editing,
+      runtimeSendMessage: runtime.sendMessage,
+      runtimeSessionId: runtime.sessionId,
+      sessionAgentChanging,
+      sessionSnapshot,
+      setCitationPanelState,
+      setSessionAgentChanging,
+      setShouldMountCitationsPanel,
+      t,
+      updateAgent,
+      updateSession
+    }
+  }, [
+    depsRef,
+    activeAgent,
+    activeModel?.id,
+    activeUserWorkspaceId,
+    canChangeWorkspace,
+    currentSessionId,
+    environmentBusy,
+    getPageContext,
     isEmptyConversation,
-    sendMessage: runtime.sendMessage,
-    onEnvironmentSessionUpdated
-  })
-  liveSessionRef.current = {
-    session: sessionSnapshot ?? null,
-    runtimeSessionId: runtime.sessionId,
-    isEmptyConversation,
-    sendMessage: runtime.sendMessage,
-    onEnvironmentSessionUpdated
-  }
-
-  const runTurnWithProvision = useCallback(
-    async (
-      dispatch: () => Promise<boolean>,
-      preview?: Pick<ProvisioningActivity, 'text' | 'files' | 'images'>
-    ): Promise<boolean> => {
-      const live = liveSessionRef.current
-      const targetSession = live.session
-      if (!targetSession) return false
-      return agentWorkspaceProvisioningService.sendWithProvision({
-        preview,
-        session: targetSession,
-        isEmptyConversation: live.isEmptyConversation,
-        onSessionUpdated: (updated) => liveSessionRef.current.onEnvironmentSessionUpdated?.(updated),
-        onProvisionError: () => {
-          toast.error({ title: t('agent.session.derived_workspace.create_failed') })
-        },
-        dispatch
-      })
-    },
-    [t]
-  )
-
-  const sendMessageWithProvision = useCallback<AgentChatRuntimeState['sendMessage']>(
-    async (message, options) => {
-      const targetSession = liveSessionRef.current.session
-      if (!targetSession) return false
-      const previewParts = options?.body?.userMessageParts ?? []
-      const preview = {
-        text: message?.text ?? '',
-        files: previewParts.flatMap((part) =>
-          part.type === 'file' && !part.mediaType.startsWith('image/') ? [part.filename ?? part.mediaType] : []
-        ),
-        images: previewParts.flatMap((part) => {
-          if (part.type !== 'file' || !part.mediaType.startsWith('image/') || !part.url) return []
-          const handle = fileHandleFromPart(part)
-          return [{ url: part.url, ...(handle ? { handle } : {}) }]
-        })
-      }
-      const page = getPageContext?.()
-      if (page?.length && !options?.body?.resendUnsentMessageId) {
-        if (options?.body)
-          options = {
-            ...options,
-            body: { ...options.body, userMessageParts: withPageContext(options.body.userMessageParts, page) }
-          }
-        else message = { text: (message?.text ?? '') + pageContextText(page) }
-      }
-      return runTurnWithProvision(
-        () =>
-          liveSessionRef.current.runtimeSessionId === targetSession.id
-            ? liveSessionRef.current.sendMessage(message, options)
-            : dispatchAgentSessionTurnInBackground(targetSession.id, message, options),
-        preview
-      )
-    },
-    [getPageContext, runTurnWithProvision]
-  )
-
-  const handleSelectEnvironment = useCallback(
-    async (environmentId: string | null) => {
-      const targetSession = liveSessionRef.current.session
-      if (!canChangeWorkspace || !targetSession) return
-      await agentWorkspaceProvisioningService.selectEnvironment({
-        sessionId: targetSession.id,
-        environmentId,
-        onSessionUpdated: (updated) => liveSessionRef.current.onEnvironmentSessionUpdated?.(updated),
-        onError: () => {
-          toast.error({ title: t('agent.session.derived_workspace.create_failed') })
-        }
-      })
-    },
-    [canChangeWorkspace, t]
-  )
-
-  const handlePendingProvisionChange = useCallback(
-    (next: PendingEnvironmentProvision | null) => {
-      if (!sessionSnapshot) return
-      agentWorkspaceProvisioningService.setPendingProvision(sessionSnapshot.id, activeUserWorkspaceId, next)
-    },
-    [activeUserWorkspaceId, sessionSnapshot]
-  )
-
-  const handleWorkspaceModeChange = useCallback(
-    (next: PendingEnvironmentProvision | null) => {
-      if (!activeUserWorkspaceId) return
-      const selection = next
-        ? {
-            kind: 'provision' as const,
-            pluginId: next.pluginId,
-            provisionerId: next.provisionerId,
-            options: next.options as never
-          }
-        : { kind: 'current' as const }
-      void ipcApi
-        .request('agent.workspace.environment.set_project_default', {
-          workspaceId: activeUserWorkspaceId,
-          selection
-        })
-        .catch((error) => logger.warn('Failed to remember workspace mode', { error }))
-    },
-    [activeUserWorkspaceId]
-  )
-
-  const handleCancelProvision = useCallback(() => {
-    if (!sessionSnapshot) return
-    agentWorkspaceProvisioningService.cancel(sessionSnapshot.id)
-  }, [sessionSnapshot])
+    onCreateEmptySession,
+    onEnvironmentSessionUpdated,
+    onSessionWorkspaceChange,
+    reassignSessionAgent,
+    requestFileNavigation,
+    runtime.editing,
+    runtime.sendMessage,
+    runtime.sessionId,
+    sessionAgentChanging,
+    sessionSnapshot,
+    t,
+    updateAgent,
+    updateSession
+  ])
+  const [actions] = useState(() => createAgentChatActions(depsRef))
+  const {
+    handleAgentModelChange,
+    handleAgentModelSelect,
+    handleCancelProvision,
+    handleCreateEmptySession,
+    handleOpenCitationsPanel,
+    handlePendingProvisionChange,
+    handleRestoreComposerFocus,
+    handleSelectEnvironment,
+    handleSessionAgentChange,
+    handleSessionModelSelect,
+    handleSessionWorkspaceChange,
+    handleWorkspaceModeChange,
+    openDiagnosticReport,
+    runTurnWithProvision,
+    sendMessageWithProvision
+  } = actions
 
   useEffect(() => {
     if (centerSurface || !runtimeSessionId || (!locateMessageId && !locateToEnd)) {
@@ -1259,9 +1369,9 @@ function AgentConversationShell({
       topRightTool={maximized ? null : props.topRightTool}
       centerClassName={cn(
         props.centerClassName,
-        maximized && !showConversation && 'invisible pointer-events-none opacity-0',
+        maximized && !showConversation && 'pointer-events-none invisible opacity-0',
         showConversation &&
-          'absolute inset-x-0 top-(--navbar-height) bottom-0 z-[43] bg-chat-message-well-solid motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-left-1 motion-safe:duration-200 motion-safe:ease-out'
+          'absolute inset-x-0 top-(--navbar-height) bottom-0 z-[43] bg-chat-message-well-solid motion-safe:animate-in motion-safe:duration-200 motion-safe:ease-out motion-safe:fade-in-0 motion-safe:slide-in-from-left-1'
       )}
       center={<ConversationPanelPresentation active={Boolean(maximized)}>{props.center}</ConversationPanelPresentation>}
     />

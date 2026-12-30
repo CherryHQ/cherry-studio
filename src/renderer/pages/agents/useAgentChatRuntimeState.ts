@@ -34,7 +34,6 @@ import { useChatWithHistory } from '@renderer/hooks/useChatWithHistory'
 import { useConversationErrorToasts } from '@renderer/hooks/useConversationErrorToasts'
 import { useConversationTurnController } from '@renderer/hooks/useConversationTurnController'
 import { useHistoryReplies } from '@renderer/hooks/useHistoryReplies'
-import { useLatest } from '@renderer/hooks/useLatest'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import { useTopicSpeech } from '@renderer/hooks/useTopicSpeech'
@@ -310,6 +309,347 @@ interface UseAgentChatRuntimeStateParams {
   reservedMessages: CherryUIMessage[]
 }
 
+function buildAgentStreamRequest(input: AgentTurnInput, conversation: { topicId: string }): AiStreamOpenRequest {
+  return buildAgentSubmitStreamRequest(conversation.topicId, input)
+}
+
+function reportAgentEditError(
+  error: unknown,
+  messageId: string,
+  sessionId: string,
+  t: ReturnType<typeof useTranslation>['t']
+): void {
+  const forkReason = agentSessionForkFailureReason(error)
+  const reason =
+    error instanceof IpcError && error.data && typeof error.data === 'object' && 'reason' in error.data
+      ? error.data.reason
+      : undefined
+  const editReason =
+    error instanceof IpcError && error.code === aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED
+      ? agentSessionEditFailureReasons.find((candidate) => candidate === reason)
+      : undefined
+  const originalError = formatErrorMessage(error)
+  const description = editReason
+    ? t(editFailureKeys[editReason])
+    : forkReason
+      ? agentSessionForkReasonLabel(t, forkReason)
+      : originalError
+  const details = [
+    description,
+    error instanceof IpcError ? `code: ${error.code}` : undefined,
+    reason !== undefined ? `reason: ${String(reason)}` : undefined,
+    originalError,
+    `sessionId: ${sessionId}`,
+    `messageId: ${messageId}`
+  ]
+    .filter(Boolean)
+    .join('\n')
+  const notification: ToastConfig = {
+    title: t('agent.edit_resend.label'),
+    description,
+    details,
+    timeout: 0,
+    action: {
+      label: t('common.copy'),
+      onClick: async () => {
+        try {
+          await navigator.clipboard.writeText(details)
+        } catch {
+          toast.error(notification)
+          toast.error(t('common.copy_failed'))
+        }
+      }
+    }
+  }
+  toast.error(notification)
+}
+
+interface AgentChatRuntimeActionDeps {
+  readonly autoReadEnabled: boolean
+  readonly currentSessionRef: React.RefObject<string>
+  readonly deleteSessionMessage: (messageId: string) => Promise<void>
+  readonly editActivationRef: React.RefObject<number>
+  readonly editBusy: boolean
+  readonly editing: (AgentSessionEditDraft & { sessionId: string }) | undefined
+  readonly editRequestRef: React.RefObject<boolean>
+  readonly getMessageSiblings: ReturnType<typeof useAgentSessionParts>['getMessageSiblings']
+  readonly latestUiMessagesRef: React.RefObject<CherryUIMessage[]>
+  readonly refresh: () => Promise<void>
+  readonly send: (input: AgentTurnInput) => Promise<boolean>
+  readonly sessionId: string
+  readonly setEditDraft: React.Dispatch<
+    React.SetStateAction<(AgentSessionEditDraft & { sessionId: string }) | undefined>
+  >
+  readonly setEditPending: React.Dispatch<React.SetStateAction<boolean>>
+  readonly setOptimisticAskUserQuestionInputsByToolCallId: React.Dispatch<React.SetStateAction<Record<string, unknown>>>
+  readonly setResendingHistory: React.Dispatch<
+    React.SetStateAction<{ sessionId: string; messages: CherryUIMessage[] } | undefined>
+  >
+  readonly streamTopicId: string
+  readonly t: ReturnType<typeof useTranslation>['t']
+}
+
+function createAgentChatRuntimeActions(depsRef: { readonly current: AgentChatRuntimeActionDeps }) {
+  const sendMessage = async (message?: { text: string }, options?: AgentSendOptions) => {
+    return depsRef.current.send({ text: message?.text ?? '', options })
+  }
+
+  const deleteMessage = async (messageId: string) => {
+    await depsRef.current.deleteSessionMessage(messageId)
+    invalidateCachedMessageUiStates([messageId])
+  }
+
+  const handleExecutionFinish = (_executionId: string, event: ExecutionFinishEvent) => {
+    const { autoReadEnabled, latestUiMessagesRef, sessionId } = depsRef.current
+    const projectedMessage = latestUiMessagesRef.current.find((message) => message.id === event.message.id)
+    const turnOrigin =
+      cacheService.getShared(AGENT_SESSION_TURN_ORIGIN_CACHE_KEY(sessionId, event.message.id)) ??
+      projectedMessage?.metadata?.turnOrigin ??
+      event.message.metadata?.turnOrigin
+    void autoReadService.consume({
+      enabled: autoReadEnabled,
+      message: event.message,
+      attemptId: event.attemptId,
+      isAbort: event.isAbort,
+      isError: event.isError,
+      eligible: !turnOrigin
+    })
+  }
+
+  const removeOptimisticAskUserQuestionInput = (toolCallId: string) => {
+    depsRef.current.setOptimisticAskUserQuestionInputsByToolCallId((current) => {
+      if (!(toolCallId in current)) return current
+      const next = { ...current }
+      delete next[toolCallId]
+      return next
+    })
+  }
+
+  const respondToolApproval = async (input: MessageToolApprovalInput) => {
+    const { refresh, sessionId, setOptimisticAskUserQuestionInputsByToolCallId, streamTopicId } = depsRef.current
+    const { match, approved, reason, updatedInput } = input
+    const approvalId = match.approvalId
+    const optimisticToolCallId = isAskUserQuestionApprovalResponse(input) ? match.toolCallId : undefined
+
+    if (optimisticToolCallId) {
+      setOptimisticAskUserQuestionInputsByToolCallId((current) => ({
+        ...current,
+        [optimisticToolCallId]: input.updatedInput
+      }))
+    }
+
+    const approvalTurnId =
+      input.denialDelivery === 'followUp'
+        ? cacheService.getShared(`topic.stream.statuses.${streamTopicId}`)?.turnId
+        : undefined
+    let result: AiToolApprovalRespondResponse
+    try {
+      result = await ipcApi.request('ai.tool.respond_approval', {
+        approvalId,
+        approved,
+        reason,
+        updatedInput,
+        topicId: streamTopicId,
+        anchorId: match.messageId
+      })
+    } catch (error) {
+      if (optimisticToolCallId) removeOptimisticAskUserQuestionInput(optimisticToolCallId)
+      throw error
+    }
+
+    if (!result.ok) {
+      if (optimisticToolCallId) removeOptimisticAskUserQuestionInput(optimisticToolCallId)
+      if (result.reason !== 'undelivered') throw new Error('Tool approval response was not accepted')
+    }
+    const instruction = result.ok && !approved && input.denialDelivery ? reason?.trim() : undefined
+    const text =
+      !result.ok && isAskUserQuestionApprovalResponse(input)
+        ? formatAskUserQuestionAnswerMessage(input.updatedInput)
+        : instruction
+    if (text) {
+      try {
+        if (instruction && input.denialDelivery === 'followUp')
+          await waitForApprovalTurnEnd(streamTopicId, approvalTurnId)
+        if (!(await sendMessage({ text }))) throw new Error('Answer message was not accepted')
+      } catch (error) {
+        handOffAgentDraft(sessionId, { text, tokens: [], files: [], knowledgeBaseIds: [] })
+        throw error
+      }
+    }
+    await refresh()
+  }
+
+  const cancelEditing = () => {
+    if (!depsRef.current.editRequestRef.current) depsRef.current.setEditDraft(undefined)
+  }
+
+  const startEditing = async (messageId: string) => {
+    const { currentSessionRef, editBusy, editing, editRequestRef, sessionId, setEditDraft, setEditPending, t } =
+      depsRef.current
+    if (editBusy || editRequestRef.current || editing) return
+    editRequestRef.current = true
+    setEditPending(true)
+    try {
+      const draft = await ipcApi.request('ai.agent.session.edit_target', { sessionId, messageId })
+      if (currentSessionRef.current === sessionId && !depsRef.current.editing) {
+        setEditDraft({ ...draft, parts: stripEditDraftMetadata(stripContextHandoffPart(draft.parts)), sessionId })
+      }
+    } catch (error) {
+      if (currentSessionRef.current === sessionId) reportAgentEditError(error, messageId, sessionId, t)
+    } finally {
+      editRequestRef.current = false
+      setEditPending(false)
+    }
+  }
+
+  const resendEditedMessage: AgentChatRuntimeState['sendMessage'] = async (message, options) => {
+    const {
+      currentSessionRef,
+      editActivationRef,
+      editBusy,
+      editing,
+      editRequestRef,
+      latestUiMessagesRef,
+      send,
+      sessionId,
+      setEditDraft,
+      setEditPending,
+      setResendingHistory,
+      t
+    } = depsRef.current
+    if (!editing || editBusy || editRequestRef.current) return false
+    editRequestRef.current = true
+    setEditPending(true)
+    const input = { text: message?.text ?? '', options, editTarget: editing }
+    const activation = editActivationRef.current
+    try {
+      const confirmed = await popup.confirm({
+        title: t('agent.edit_resend.save'),
+        content: t('agent.edit_resend.warning'),
+        okText: t('agent.edit_resend.save'),
+        cancelText: t('common.cancel'),
+        okButtonProps: { danger: true }
+      })
+      if (!confirmed || editActivationRef.current !== activation || currentSessionRef.current !== sessionId)
+        return false
+      const historyMessages = latestUiMessagesRef.current
+      const index = historyMessages.findIndex((item) => item.id === editing.messageId)
+      if (index >= 0) {
+        setResendingHistory({
+          sessionId,
+          messages: [...historyMessages.slice(0, index), { ...historyMessages[index], parts: getAgentTurnParts(input) }]
+        })
+      }
+      const sent = await send(input)
+      if (sent && currentSessionRef.current === sessionId) setEditDraft(undefined)
+      return sent
+    } catch (error) {
+      if (currentSessionRef.current === sessionId) reportAgentEditError(error, editing.messageId, sessionId, t)
+      return false
+    } finally {
+      setResendingHistory(undefined)
+      editRequestRef.current = false
+      setEditPending(false)
+    }
+  }
+
+  const retryMessage = async (messageId: string, failedAssistantMessageId?: string) => {
+    const {
+      currentSessionRef,
+      editActivationRef,
+      editBusy,
+      editing,
+      editRequestRef,
+      latestUiMessagesRef,
+      send,
+      sessionId,
+      setEditPending,
+      setResendingHistory,
+      t
+    } = depsRef.current
+    if (editBusy || editRequestRef.current || editing) return false
+    editRequestRef.current = true
+    setEditPending(true)
+    const activation = editActivationRef.current
+    try {
+      const draft = await ipcApi.request('ai.agent.session.edit_target', { sessionId, messageId })
+      if (
+        editActivationRef.current !== activation ||
+        currentSessionRef.current !== sessionId ||
+        depsRef.current.editing
+      )
+        return false
+      const historyMessages = latestUiMessagesRef.current
+      const index = historyMessages.findIndex((item) => item.id === draft.messageId)
+      const targetMessage = index >= 0 ? historyMessages[index] : undefined
+      const laterMessages = index >= 0 ? historyMessages.slice(index + 1) : []
+      const onlyLater = laterMessages.length === 1 ? laterMessages[0] : undefined
+      const replacementScope = draft.replacementScope
+      const dbAllowsSkipConfirm =
+        replacementScope?.kind === 'none' ||
+        (replacementScope?.kind === 'failed_reply' &&
+          (!failedAssistantMessageId || replacementScope.messageId === failedAssistantMessageId))
+      const isOnlyCurrentFailedReply =
+        dbAllowsSkipConfirm &&
+        index >= 0 &&
+        (laterMessages.length === 0 ||
+          (onlyLater !== undefined &&
+            onlyLater.role === 'assistant' &&
+            onlyLater.metadata?.status === 'error' &&
+            (!failedAssistantMessageId || onlyLater.id === failedAssistantMessageId) &&
+            (!targetMessage?.timeline?.replyId || onlyLater.id === targetMessage.timeline.replyId) &&
+            (!onlyLater.metadata?.parentId || onlyLater.metadata.parentId === draft.messageId) &&
+            !depsRef.current.getMessageSiblings?.(onlyLater.id)))
+      if (!isOnlyCurrentFailedReply) {
+        const confirmed = await popup.confirm({
+          title: t('agent.edit_resend.save'),
+          content: t('agent.edit_resend.warning'),
+          okText: t('agent.edit_resend.save'),
+          cancelText: t('common.cancel'),
+          okButtonProps: { danger: true }
+        })
+        if (
+          !confirmed ||
+          editActivationRef.current !== activation ||
+          currentSessionRef.current !== sessionId ||
+          depsRef.current.editing
+        )
+          return false
+      }
+      const retryParts = stripContextHandoffPart(draft.parts)
+      if (index >= 0) {
+        setResendingHistory({
+          sessionId,
+          messages: [...historyMessages.slice(0, index), { ...historyMessages[index], parts: retryParts }]
+        })
+      }
+      return await send({
+        text: '',
+        parts: retryParts,
+        editTarget: { messageId: draft.messageId, version: draft.version }
+      })
+    } catch (error) {
+      if (currentSessionRef.current === sessionId) reportAgentEditError(error, messageId, sessionId, t)
+      return false
+    } finally {
+      setResendingHistory(undefined)
+      editRequestRef.current = false
+      setEditPending(false)
+    }
+  }
+
+  return {
+    cancelEditing,
+    deleteMessage,
+    handleExecutionFinish,
+    resendEditedMessage,
+    respondToolApproval,
+    retryMessage,
+    sendMessage,
+    startEditing
+  }
+}
+
 export function useAgentChatRuntimeState({
   sessionId,
   modelId,
@@ -342,54 +682,6 @@ export function useAgentChatRuntimeState({
   )
   const currentSessionRef = useRef(sessionId)
   currentSessionRef.current = sessionId
-  const reportEditError = useCallback(
-    (error: unknown, messageId: string) => {
-      const forkReason = agentSessionForkFailureReason(error)
-      const reason =
-        error instanceof IpcError && error.data && typeof error.data === 'object' && 'reason' in error.data
-          ? error.data.reason
-          : undefined
-      const editReason =
-        error instanceof IpcError && error.code === aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED
-          ? agentSessionEditFailureReasons.find((candidate) => candidate === reason)
-          : undefined
-      const originalError = formatErrorMessage(error)
-      const description = editReason
-        ? t(editFailureKeys[editReason])
-        : forkReason
-          ? agentSessionForkReasonLabel(t, forkReason)
-          : originalError
-      const details = [
-        description,
-        error instanceof IpcError ? `code: ${error.code}` : undefined,
-        reason !== undefined ? `reason: ${String(reason)}` : undefined,
-        originalError,
-        `sessionId: ${sessionId}`,
-        `messageId: ${messageId}`
-      ]
-        .filter(Boolean)
-        .join('\n')
-      const notification: ToastConfig = {
-        title: t('agent.edit_resend.label'),
-        description,
-        details,
-        timeout: 0,
-        action: {
-          label: t('common.copy'),
-          onClick: async () => {
-            try {
-              await navigator.clipboard.writeText(details)
-            } catch {
-              toast.error(notification)
-              toast.error(t('common.copy_failed'))
-            }
-          }
-        }
-      }
-      toast.error(notification)
-    },
-    [sessionId, t]
-  )
   const sessionTopicId = useMemo(() => (sessionId ? buildAgentSessionTopicId(sessionId) : ''), [sessionId])
   const streamTopicId = useAgentSessionStreamTopic(sessionId)
   const {
@@ -424,16 +716,11 @@ export function useAgentChatRuntimeState({
 
   const { activeExecutions, stop, projection } = useChatWithHistory(streamTopicId, refresh)
   const ensureConversation = useCallback(() => ({ topicId: sessionTopicId }), [sessionTopicId])
-  const buildStreamRequest = useCallback(
-    (input: AgentTurnInput, conversation: { topicId: string }): AiStreamOpenRequest =>
-      buildAgentSubmitStreamRequest(conversation.topicId, input),
-    []
-  )
   const { send } = useConversationTurnController<AgentTurnInput, { topicId: string }>({
     scopeKey: sessionTopicId,
     onRollback: refresh,
     ensureConversation,
-    buildStreamRequest,
+    buildStreamRequest: buildAgentStreamRequest,
     onAccepted: async (ack, input) => {
       errorToastsRef.current?.track(ack.activeExecutions, ack.reservedMessages)
       if (input.editTarget || input.options?.body?.resendUnsentMessageId) await revalidate()
@@ -459,7 +746,7 @@ export function useAgentChatRuntimeState({
         })
         return
       }
-      if (input.editTarget) reportEditError(error, input.editTarget.messageId)
+      if (input.editTarget) reportAgentEditError(error, input.editTarget.messageId, sessionId, t)
       else void errorToastsRef.current?.report(error, modelId)
     },
     openStream: async (request, input) => {
@@ -474,38 +761,7 @@ export function useAgentChatRuntimeState({
       })
     }
   })
-  const sendMessage = useCallback(
-    async (message?: { text: string }, options?: AgentSendOptions) => {
-      return send({ text: message?.text ?? '', options })
-    },
-    [send]
-  )
-  const deleteMessage = useCallback(
-    async (messageId: string) => {
-      await deleteSessionMessage(messageId)
-      invalidateCachedMessageUiStates([messageId])
-    },
-    [deleteSessionMessage]
-  )
 
-  const handleExecutionFinish = useCallback(
-    (_executionId: string, event: ExecutionFinishEvent) => {
-      const projectedMessage = latestUiMessagesRef.current.find((message) => message.id === event.message.id)
-      const turnOrigin =
-        cacheService.getShared(AGENT_SESSION_TURN_ORIGIN_CACHE_KEY(sessionId, event.message.id)) ??
-        projectedMessage?.metadata?.turnOrigin ??
-        event.message.metadata?.turnOrigin
-      void autoReadService.consume({
-        enabled: autoReadEnabled,
-        message: event.message,
-        attemptId: event.attemptId,
-        isAbort: event.isAbort,
-        isError: event.isError,
-        eligible: !turnOrigin
-      })
-    },
-    [autoReadEnabled, sessionId]
-  )
   const { status, isPending } = useTopicStreamStatus(streamTopicId)
   const liveAssistants = useHistoryReplies(
     projection,
@@ -519,10 +775,6 @@ export function useAgentChatRuntimeState({
       cacheService.getShared(AGENT_SESSION_TURN_ORIGIN_CACHE_KEY(sessionId, messageId)) ??
       (event.type === 'snapshot' ? event.message.metadata?.turnOrigin : event.turnOrigin)
     autoReadService.update({ ...event, enabled: autoReadEnabled, scope: streamTopicId, eligible: !turnOrigin })
-  })
-  useTopicCompletion(streamTopicId, activeExecutions, (executionId, event) => {
-    errorToastsRef.current?.onFinish(executionId, event)
-    handleExecutionFinish(executionId, event)
   })
   const historyPartsByMessageId = useMemo(
     () => (optimisticMessages ? createPartsByMessageId(optimisticMessages) : persistedPartsByMessageId),
@@ -573,81 +825,46 @@ export function useAgentChatRuntimeState({
     })
   }, [approvalParts])
 
-  const removeOptimisticAskUserQuestionInput = useCallback((toolCallId: string) => {
-    setOptimisticAskUserQuestionInputsByToolCallId((current) => {
-      if (!(toolCallId in current)) return current
-      const next = { ...current }
-      delete next[toolCallId]
-      return next
-    })
-  }, [])
-
   const displayMessages = useMemo(
     () => optimisticMessages ?? mergeLiveReplies(uiMessages, liveAssistants, displayIndex, 'omit'),
     [displayIndex, liveAssistants, optimisticMessages, uiMessages]
   )
 
-  const respondToolApproval = useCallback(
-    async (input: MessageToolApprovalInput) => {
-      const { match, approved, reason, updatedInput } = input
-      const approvalId = match.approvalId
-      const optimisticToolCallId = isAskUserQuestionApprovalResponse(input) ? match.toolCallId : undefined
+  const [depsRef] = useState<{ current: AgentChatRuntimeActionDeps }>(() => ({
+    current: {
+      autoReadEnabled,
+      currentSessionRef,
+      deleteSessionMessage,
+      editActivationRef,
+      editBusy: false,
+      editing,
+      editRequestRef,
+      getMessageSiblings,
+      latestUiMessagesRef,
+      refresh,
+      send,
+      sessionId,
+      setEditDraft,
+      setEditPending,
+      setOptimisticAskUserQuestionInputsByToolCallId,
+      setResendingHistory,
+      streamTopicId,
+      t
+    }
+  }))
+  const [actions] = useState(() => createAgentChatRuntimeActions(depsRef))
 
-      if (optimisticToolCallId) {
-        setOptimisticAskUserQuestionInputsByToolCallId((current) => ({
-          ...current,
-          [optimisticToolCallId]: input.updatedInput
-        }))
-      }
+  useTopicCompletion(streamTopicId, activeExecutions, (executionId, event) => {
+    errorToastsRef.current?.onFinish(executionId, event)
+    actions.handleExecutionFinish(executionId, event)
+  })
 
-      const approvalTurnId =
-        input.denialDelivery === 'followUp'
-          ? cacheService.getShared(`topic.stream.statuses.${streamTopicId}`)?.turnId
-          : undefined
-      let result: AiToolApprovalRespondResponse
-      try {
-        result = await ipcApi.request('ai.tool.respond_approval', {
-          approvalId,
-          approved,
-          reason,
-          updatedInput,
-          topicId: streamTopicId,
-          anchorId: match.messageId
-        })
-      } catch (error) {
-        if (optimisticToolCallId) removeOptimisticAskUserQuestionInput(optimisticToolCallId)
-        throw error
-      }
-
-      if (!result.ok) {
-        if (optimisticToolCallId) removeOptimisticAskUserQuestionInput(optimisticToolCallId)
-        if (result.reason !== 'undelivered') throw new Error('Tool approval response was not accepted')
-      }
-      const instruction = result.ok && !approved && input.denialDelivery ? reason?.trim() : undefined
-      const text =
-        !result.ok && isAskUserQuestionApprovalResponse(input)
-          ? formatAskUserQuestionAnswerMessage(input.updatedInput)
-          : instruction
-      if (text) {
-        try {
-          if (instruction && input.denialDelivery === 'followUp')
-            await waitForApprovalTurnEnd(streamTopicId, approvalTurnId)
-          if (!(await sendMessage({ text }))) throw new Error('Answer message was not accepted')
-        } catch (error) {
-          handOffAgentDraft(sessionId, { text, tokens: [], files: [], knowledgeBaseIds: [] })
-          throw error
-        }
-      }
-      await refresh()
-    },
-    [refresh, removeOptimisticAskUserQuestionInput, sendMessage, sessionId, streamTopicId]
-  )
   const toolApprovalComposerOverrides = useToolApprovalComposerOverrides({
     topicId: streamTopicId,
     partsByMessageId,
     persistedPartsByMessageId,
     streamingLayers,
-    onRespond: respondToolApproval,
+    onRespond: actions.respondToolApproval,
     agentName,
     localPresetId,
     permissionRequestComponent
@@ -666,144 +883,51 @@ export function useAgentChatRuntimeState({
     editPending ||
     toolApprovalComposerOverrides.length > 0 ||
     isAgentSessionReadinessBlockingScope(readiness, 'runtime')
-  const editBusyRef = useLatest(editBusy)
-  const editingRef = useLatest(editing)
-  const getMessageSiblingsRef = useLatest(getMessageSiblings)
-  const cancelEditing = useCallback(() => {
-    if (!editRequestRef.current) setEditDraft(undefined)
-  }, [])
-  const startEditing = useCallback(
-    async (messageId: string) => {
-      if (editBusyRef.current || editRequestRef.current || editingRef.current) return
-      editRequestRef.current = true
-      setEditPending(true)
-      try {
-        const draft = await ipcApi.request('ai.agent.session.edit_target', { sessionId, messageId })
-        if (currentSessionRef.current === sessionId && !editingRef.current) {
-          setEditDraft({ ...draft, parts: stripEditDraftMetadata(stripContextHandoffPart(draft.parts)), sessionId })
-        }
-      } catch (error) {
-        if (currentSessionRef.current === sessionId) reportEditError(error, messageId)
-      } finally {
-        editRequestRef.current = false
-        setEditPending(false)
-      }
-    },
-    [editBusyRef, editingRef, reportEditError, sessionId]
-  )
-  const resendEditedMessage = useCallback<AgentChatRuntimeState['sendMessage']>(
-    async (message, options) => {
-      if (!editing || editBusy || editRequestRef.current) return false
-      editRequestRef.current = true
-      setEditPending(true)
-      const input = { text: message?.text ?? '', options, editTarget: editing }
-      const activation = editActivationRef.current
-      try {
-        const confirmed = await popup.confirm({
-          title: t('agent.edit_resend.save'),
-          content: t('agent.edit_resend.warning'),
-          okText: t('agent.edit_resend.save'),
-          cancelText: t('common.cancel'),
-          okButtonProps: { danger: true }
-        })
-        if (!confirmed || editActivationRef.current !== activation || currentSessionRef.current !== sessionId)
-          return false
-        const historyMessages = latestUiMessagesRef.current
-        const index = historyMessages.findIndex((item) => item.id === editing.messageId)
-        if (index >= 0) {
-          setResendingHistory({
-            sessionId,
-            messages: [
-              ...historyMessages.slice(0, index),
-              { ...historyMessages[index], parts: getAgentTurnParts(input) }
-            ]
-          })
-        }
-        const sent = await send(input)
-        if (sent && currentSessionRef.current === sessionId) setEditDraft(undefined)
-        return sent
-      } catch (error) {
-        if (currentSessionRef.current === sessionId) reportEditError(error, editing.messageId)
-        return false
-      } finally {
-        setResendingHistory(undefined)
-        editRequestRef.current = false
-        setEditPending(false)
-      }
-    },
-    [editBusy, editing, reportEditError, send, sessionId, t]
-  )
 
-  const retryMessage = useCallback(
-    async (messageId: string, failedAssistantMessageId?: string) => {
-      if (editBusyRef.current || editRequestRef.current || editingRef.current) return false
-      editRequestRef.current = true
-      setEditPending(true)
-      const activation = editActivationRef.current
-      try {
-        const draft = await ipcApi.request('ai.agent.session.edit_target', { sessionId, messageId })
-        if (editActivationRef.current !== activation || currentSessionRef.current !== sessionId || editingRef.current)
-          return false
-        const historyMessages = latestUiMessagesRef.current
-        const index = historyMessages.findIndex((item) => item.id === draft.messageId)
-        const targetMessage = index >= 0 ? historyMessages[index] : undefined
-        const laterMessages = index >= 0 ? historyMessages.slice(index + 1) : []
-        const onlyLater = laterMessages.length === 1 ? laterMessages[0] : undefined
-        const replacementScope = draft.replacementScope
-        const dbAllowsSkipConfirm =
-          replacementScope?.kind === 'none' ||
-          (replacementScope?.kind === 'failed_reply' &&
-            (!failedAssistantMessageId || replacementScope.messageId === failedAssistantMessageId))
-        const isOnlyCurrentFailedReply =
-          dbAllowsSkipConfirm &&
-          index >= 0 &&
-          (laterMessages.length === 0 ||
-            (onlyLater !== undefined &&
-              onlyLater.role === 'assistant' &&
-              onlyLater.metadata?.status === 'error' &&
-              (!failedAssistantMessageId || onlyLater.id === failedAssistantMessageId) &&
-              (!targetMessage?.timeline?.replyId || onlyLater.id === targetMessage.timeline.replyId) &&
-              (!onlyLater.metadata?.parentId || onlyLater.metadata.parentId === draft.messageId) &&
-              !getMessageSiblingsRef.current?.(onlyLater.id)))
-        if (!isOnlyCurrentFailedReply) {
-          const confirmed = await popup.confirm({
-            title: t('agent.edit_resend.save'),
-            content: t('agent.edit_resend.warning'),
-            okText: t('agent.edit_resend.save'),
-            cancelText: t('common.cancel'),
-            okButtonProps: { danger: true }
-          })
-          if (
-            !confirmed ||
-            editActivationRef.current !== activation ||
-            currentSessionRef.current !== sessionId ||
-            editingRef.current
-          )
-            return false
-        }
-        const retryParts = stripContextHandoffPart(draft.parts)
-        if (index >= 0) {
-          setResendingHistory({
-            sessionId,
-            messages: [...historyMessages.slice(0, index), { ...historyMessages[index], parts: retryParts }]
-          })
-        }
-        return await send({
-          text: '',
-          parts: retryParts,
-          editTarget: { messageId: draft.messageId, version: draft.version }
-        })
-      } catch (error) {
-        if (currentSessionRef.current === sessionId) reportEditError(error, messageId)
-        return false
-      } finally {
-        setResendingHistory(undefined)
-        editRequestRef.current = false
-        setEditPending(false)
-      }
-    },
-    [editBusyRef, editingRef, getMessageSiblingsRef, reportEditError, send, sessionId, t]
-  )
+  useLayoutEffect(() => {
+    depsRef.current = {
+      autoReadEnabled,
+      currentSessionRef,
+      deleteSessionMessage,
+      editActivationRef,
+      editBusy,
+      editing,
+      editRequestRef,
+      getMessageSiblings,
+      latestUiMessagesRef,
+      refresh,
+      send,
+      sessionId,
+      setEditDraft,
+      setEditPending,
+      setOptimisticAskUserQuestionInputsByToolCallId,
+      setResendingHistory,
+      streamTopicId,
+      t
+    }
+  }, [
+    depsRef,
+    autoReadEnabled,
+    deleteSessionMessage,
+    editBusy,
+    editing,
+    getMessageSiblings,
+    refresh,
+    send,
+    sessionId,
+    streamTopicId,
+    t
+  ])
+
+  const {
+    cancelEditing,
+    deleteMessage,
+    resendEditedMessage,
+    respondToolApproval,
+    retryMessage,
+    sendMessage,
+    startEditing
+  } = actions
 
   const composerContext = useMemo<ComposerContextValue>(
     () => ({

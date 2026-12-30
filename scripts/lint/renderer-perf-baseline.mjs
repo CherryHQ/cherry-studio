@@ -257,12 +257,6 @@ export const rendererPerfBaseline = {
         refs: 86
       }
     },
-    'src/renderer/components/chat/panes/useArtifactPanePreviewNavigation.ts': {
-      useArtifactPanePreviewNavigation: {
-        callbacks: 9,
-        refs: 7
-      }
-    },
     'src/renderer/components/chat/resourceList/AgentResourceList.tsx': {
       AgentResourceList: {
         callbacks: 14,
@@ -317,12 +311,6 @@ export const rendererPerfBaseline = {
         refs: 9
       }
     },
-    'src/renderer/components/diff/DiffReviewPanel.tsx': {
-      SessionDiffReviewPanel: {
-        callbacks: 16,
-        refs: 7
-      }
-    },
     'src/renderer/components/extensions/InstallExtensionDialog.tsx': {
       InstallExtensionDialog: {
         callbacks: 9,
@@ -347,12 +335,6 @@ export const rendererPerfBaseline = {
         refs: 24
       }
     },
-    'src/renderer/components/plugins/versionControl/GitRefPickerPopover.tsx': {
-      GitRefPickerRootInner: {
-        callbacks: 8,
-        refs: 4
-      }
-    },
     'src/renderer/components/quickAssistant/home/QuickAssistantView.tsx': {
       QuickAssistantView: {
         callbacks: 13,
@@ -362,12 +344,6 @@ export const rendererPerfBaseline = {
     'src/renderer/components/resourceCatalog/selectors/ResourceSelectorShell.tsx': {
       ResourceSelectorShell: {
         callbacks: 13,
-        refs: 8
-      }
-    },
-    'src/renderer/components/terminal/useTerminalView.ts': {
-      useTerminalView: {
-        callbacks: 14,
         refs: 8
       }
     },
@@ -399,42 +375,6 @@ export const rendererPerfBaseline = {
       useMiniApps: {
         callbacks: 13,
         refs: 7
-      }
-    },
-    'src/renderer/pages/agents/AgentChat.tsx': {
-      AgentChat: {
-        callbacks: 17,
-        refs: 6
-      }
-    },
-    'src/renderer/pages/agents/AgentPage.tsx': {
-      AgentPage: {
-        callbacks: 27,
-        refs: 24
-      }
-    },
-    'src/renderer/pages/agents/components/AgentRightPane/AgentWorkbenchContext.tsx': {
-      AgentWorkbenchProvider: {
-        callbacks: 39,
-        refs: 57
-      }
-    },
-    'src/renderer/pages/agents/components/sessions/Sessions.tsx': {
-      Sessions: {
-        callbacks: 46,
-        refs: 32
-      }
-    },
-    'src/renderer/pages/agents/components/sessions/useSessionItemMenuActions.ts': {
-      useSessionItemMenuActions: {
-        callbacks: 20,
-        refs: 5
-      }
-    },
-    'src/renderer/pages/agents/useAgentChatRuntimeState.ts': {
-      useAgentChatRuntimeState: {
-        callbacks: 12,
-        refs: 5
       }
     },
     'src/renderer/pages/extensions/mcp/McpServerCard.tsx': {
@@ -495,12 +435,6 @@ export const rendererPerfBaseline = {
       AddKnowledgeItemDialog: {
         callbacks: 14,
         refs: 7
-      }
-    },
-    'src/renderer/pages/localAgents/components/configEditPanel/useConfigDraftController.ts': {
-      useConfigDraftController: {
-        callbacks: 11,
-        refs: 13
       }
     },
     'src/renderer/pages/marketplace/MarketplaceSkills.tsx': {
