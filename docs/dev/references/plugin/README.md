@@ -85,7 +85,7 @@ Declare build dependencies in `package.json` and entry points and permissions in
 
 Git and GitHub install separately from the [signed catalog](publishing.md) with the official installer and host SDK `^1.0.0`. Remote PR pages work without Git. Enable Git for branches, changes, worktrees and diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) preserves paths and sessions, transferring unambiguous worktree ownership to `cherry.git`. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) retries pending rollbacks with the same checks when Git activates. Reconfigure Git after installation.
 
-The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) offers compatible packages under **Plugins → Install Plugin → Official** and **Check for updates**. Review permissions before confirming. Installations start disabled. See [update recovery](publishing.md#verify-an-update).
+**Discover → Plugins** lists [compatible releases](../../../../src/main/features/plugins/PluginManagerService.ts). Select a plugin for its author, license, permission summary, **README** and **Release history**. Unknown permissions stay visible. Expand **Technical details** for version requirements and permission IDs. Verify the downloaded plugin’s ID and permissions before installation. New installations start disabled. In settings, select **Check for updates**. See [update recovery](publishing.md#verify-an-update).
 
 The [build](../../../../plugins/github/vite.config.ts) bundles private dependencies. Cherry supplies the SDK and GenUI JSX runtime. GitHub's sole [Server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and summaries.
 

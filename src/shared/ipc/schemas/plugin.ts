@@ -58,6 +58,25 @@ export const pluginDisplayMetadataSchema = z.object({
   keywords: z.array(z.string()).optional()
 })
 
+export const pluginManifestPreviewSchema = z.object({
+  name: z.string().min(1).max(128),
+  version: z.string().optional(),
+  display: pluginDisplayMetadataSchema.pick({
+    displayName: true,
+    shortDescription: true,
+    developerName: true,
+    license: true,
+    keywords: true,
+    websiteUrl: true,
+    repository: true,
+    privacyPolicyUrl: true,
+    termsOfServiceUrl: true
+  }),
+  engines: z.object({ cherry: z.string().optional(), sdk: z.string().optional() }).optional(),
+  hostAccess: z.array(z.string()).optional()
+})
+export type PluginManifestPreview = z.infer<typeof pluginManifestPreviewSchema>
+
 export const pluginSkillSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -144,7 +163,23 @@ const officialTarget = z.strictObject({
   version: z.string().min(1).max(256)
 })
 const officialBase = z.strictObject({ version: officialTarget.shape.version, digest: officialPackageDigestSchema })
-const officialRelease = officialTarget.extend({ tarballLength: z.int().positive(), base: officialBase.optional() })
+const officialBrowse = z.strictObject({ language: z.enum(['en', 'zh']) })
+export type OfficialPluginBrowse = z.infer<typeof officialBrowse>
+const officialRelease = officialTarget.extend({
+  tarballLength: z.int().positive(),
+  base: officialBase.optional(),
+  managed: z.literal(true).optional(),
+  logoDataUrl: pluginDisplayMetadataSchema.shape.logoDataUrl,
+  manifest: pluginManifestPreviewSchema.optional(),
+  introduction: z
+    .strictObject({
+      title: z.string().min(1).max(80),
+      summary: z.string().min(1).max(280),
+      readme: z.url(),
+      changelog: z.url()
+    })
+    .optional()
+})
 export type OfficialUpdateBase = z.infer<typeof officialBase>
 const officialConsent = z.strictObject({ previewId: z.uuid(), capabilityDigest: z.string().regex(/^[a-f0-9]{64}$/) })
 const officialPreview = officialConsent.extend({
@@ -361,7 +396,7 @@ export const pluginRequestSchemas = {
       .strict(),
     output: pluginClearResultSchema
   }),
-  'plugin.official.list': defineRoute({ input: z.void(), output: z.array(officialRelease) }),
+  'plugin.official.list': defineRoute({ input: officialBrowse.optional(), output: z.array(officialRelease) }),
   'plugin.official.preview': defineRoute({ input: officialTarget, output: officialPreview }),
   'plugin.official.preview_update': defineRoute({
     input: officialTarget.extend({ base: officialBase }),

@@ -50,8 +50,9 @@ function packageRelease(path: string, sourceSha: string): Release {
   const bytes = readRegularFile(path, maxTarballBytes)
   const archive = inspectReleaseArchive(bytes)
   const { manifest, integrity } = archive
-  if (process.env.PLUGIN_ID !== undefined) releaseTarget(required('PLUGIN_ID')).check(archive.inventory)
-  if (!isDeepStrictEqual(archive.metadata, npmMetadata(manifest, sourceSha)))
+  const target = process.env.PLUGIN_ID !== undefined ? releaseTarget(required('PLUGIN_ID')) : undefined
+  target?.check(archive.inventory)
+  if (!isDeepStrictEqual(archive.metadata, npmMetadata(manifest, sourceSha, target?.directory)))
     throw new Error('Unexpected npm package identity')
   return {
     pluginId: manifest.pluginId,

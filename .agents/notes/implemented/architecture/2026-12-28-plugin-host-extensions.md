@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
+The [plugin discovery decision](../feature/2026-12-30-official-plugin-discovery.md) moves browsing to Discover and supplies release information before download. This note retains the consent and activation boundary.
+
 The [first-release decision](../simplification/2026-12-29-plugin-contribution-declarations.md) removes the unused GitHub UI entry and gives the Worker ID one source. The [page decision](../simplification/2026-12-30-official-plugin-page-entry.md) gives destinations to the plugin. Explicit placements, verified artwork and user preferences remain required.
 
 The [online update decision](2026-12-29-official-plugin-online-updates.md) adds offers for installed plugins while preserving the first-install flow, explicit placement and user preferences.
@@ -122,9 +124,9 @@ Pins, badge choices and overview layout stay scoped to their original plugin and
 
 ### Install by explicit choice
 
-Opening the [official catalog](../../../../src/renderer/components/extensions/OfficialPluginInstaller.tsx) asks main to verify the signed index against the host pin. It lists unrevoked releases compatible with the desktop, SDK, platform and channel. An unavailable index blocks new installations. An enabled package may resume offline after local verification. Startup and ordinary settings visits never fetch a package.
+Opening the [official catalog](../../../../src/renderer/pages/marketplace/MarketplacePlugins.tsx) asks main to verify the signed index against the host pin. It lists unrevoked releases compatible with the desktop, SDK, platform and channel. An unavailable index blocks new installations. An enabled package may resume offline after local verification. Startup and ordinary settings visits never fetch a package.
 
-Users see the ID, version and size before authorizing the download. Main chooses the source, verifies the bytes and returns a short-lived permission preview bound to the requesting window. Cancellation drops that preview. Installation requires a second confirmation of the same release and capabilities. The installed plugin starts disabled. The user's Enable switch starts the server for the first time. Normal startup recovery applies thereafter. Workers need separate approval. The renderer cannot select a key, an arbitrary URL or an executable.
+Users see an Official badge, version and size before downloading. The permission review shows the verified plugin ID before installation. Main chooses the source, verifies the bytes and returns a short-lived permission preview bound to the requesting window. Cancellation drops that preview. Installation requires a second confirmation of the same release and capabilities. The installed plugin starts disabled. The user's Enable switch starts the server for the first time. Normal startup recovery applies thereafter. Workers need separate approval. The renderer cannot select a key, an arbitrary URL or an executable.
 
 ## Consequences
 
