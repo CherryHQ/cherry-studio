@@ -1403,6 +1403,7 @@ export default function ComposerSurfaceRuntime({
             pendingRootSuggestionExit.generation === lastActiveGenForThisPluginKey - 1
           if (isRestartingExitedRootSource) {
             pendingRootSuggestionExitRef.current = null
+            rootPanelOpenRefreshRequestedRef.current = false
           }
 
           lastActiveRootSuggestionSessionGenByPluginKeyRef.current[pluginKey] = lastActiveGenForThisPluginKey
@@ -1417,11 +1418,6 @@ export default function ComposerSurfaceRuntime({
             position: queryAnchor,
             originalText: triggerText
           } as const
-
-          if (!rootPanelOpenRefreshRequestedRef.current || isRestartingExitedRootSource) {
-            rootPanelOpenRefreshRequestedRef.current = true
-            if (onRootPanelOpen) startTransition(onRootPanelOpen)
-          }
 
           const isCommandQuery = agentSlashCommands && char === ComposerPanelSymbol.Root && !textBeforeTrigger.trim()
           if (isCommandQuery) {
@@ -1447,8 +1443,7 @@ export default function ComposerSurfaceRuntime({
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
           // QuickPanel rejects root queries inside a word. Close any stale completion without reopening the root.
-          const invalidRootQuery =
-            isCommandQuery && !completion && /\S/.test(getComposerInputText(editor).charAt(cursorOffset))
+          const invalidRootQuery = !completion && /\S/.test(getComposerInputText(editor).charAt(cursorOffset))
           if (completion || /\s/.test(query) || query.includes(char) || invalidRootQuery) {
             if (!completion?.items.length) {
               if (
@@ -1500,6 +1495,11 @@ export default function ComposerSurfaceRuntime({
               onClose
             })
             return
+          }
+
+          if (!rootPanelOpenRefreshRequestedRef.current) {
+            rootPanelOpenRefreshRequestedRef.current = true
+            if (onRootPanelOpen) startTransition(onRootPanelOpen)
           }
 
           // The open root already refreshes its list in place. Reopening the same query resets keyboard selection.
