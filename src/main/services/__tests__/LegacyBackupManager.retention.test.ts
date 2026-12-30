@@ -12,6 +12,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import type { Readable } from 'node:stream'
 
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BackupManager } from '../LegacyBackupManager'
@@ -90,10 +91,12 @@ describe('BackupManager retention order', () => {
   }
 
   beforeEach(() => {
+    MockApplicationUtils.setService('VaultService', { assertWritable: vi.fn() })
     backupManager = new BackupManager()
   })
 
   afterEach(() => {
+    MockApplicationUtils.resetServices()
     vi.restoreAllMocks()
     shapeListing = (names) => names
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })

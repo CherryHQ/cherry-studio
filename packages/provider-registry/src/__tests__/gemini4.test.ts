@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { matchWireDialect } from '../patterns/reasoning-families'
 import { REASONING_FAMILY_RULES } from '../patterns/reasoning-families.gen'
 import { inferReasoningControls, inferReasoningMembership } from '../patterns/reasoning-heuristics'
+import { isServerToolModelEligible } from '../patterns/serverToolModelEligibility'
 import { ModelListSchema } from '../schemas/model'
 
 const catalog = ModelListSchema.parse(JSON.parse(readFileSync(join(__dirname, '../../data/models.json'), 'utf8')))
@@ -163,12 +164,30 @@ describe('Gemini Helium', () => {
     })
   })
 
-  it.each(['gemini-helium', 'google/gemini-helium', 'models/gemini-helium'])(
-    'recognizes %s on custom providers without inferring a thinking budget',
-    (id) => {
-      expect(inferReasoningMembership(id)).toBe(true)
-      expect(inferReasoningControls(id)).toEqual([{ kind: 'effort', values: ['minimal', 'low', 'medium', 'high'] }])
-      expect(matchWireDialect(id, REASONING_FAMILY_RULES)).toBe('effort')
-    }
-  )
+  it.each([
+    'gemini-helium',
+    'google/gemini-helium',
+    'models/gemini-helium',
+    'gemini-4-helium',
+    'google/gemini-4-helium',
+    'models/gemini-4-helium'
+  ])('recognizes %s on custom providers without inferring a thinking budget', (id) => {
+    expect(inferReasoningMembership(id)).toBe(true)
+    expect(inferReasoningControls(id)).toEqual([{ kind: 'effort', values: ['minimal', 'low', 'medium', 'high'] }])
+    expect(matchWireDialect(id, REASONING_FAMILY_RULES)).toBe('effort')
+  })
+})
+
+describe('Gemini 4 native search eligibility', () => {
+  it.each([
+    'gemini-4-argon',
+    'gemini-4-hydrogen',
+    'gemini-4-neon',
+    'gemini-4-carbon',
+    'gemini-helium',
+    'gemini-4-helium'
+  ])('enables web search and URL context for %s on the Gemini provider', (id) => {
+    expect(isServerToolModelEligible(id, 'gemini', 'web-search')).toBe(true)
+    expect(isServerToolModelEligible(id, 'gemini', 'url-context')).toBe(true)
+  })
 })

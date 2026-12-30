@@ -318,7 +318,7 @@ const MessageHeader: FC<Props> = memo(
               )}
               {actionsSlot && (
                 <div
-                  className={`message-header-actions pointer-events-none ml-auto flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100 ${hiddenActionsHoverClass}`}>
+                  className={`message-header-actions pointer-events-none ml-auto flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100 empty:hidden ${hiddenActionsHoverClass}`}>
                   {actionsSlot}
                 </div>
               )}

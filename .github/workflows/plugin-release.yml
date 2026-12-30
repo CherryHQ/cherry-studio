@@ -18,6 +18,9 @@ on:
       value:
         type: string
         description: npm SHA-512 integrity for revoke or published version for floor
+      approvals:
+        type: string
+        description: On renew only, replace all reviewed archive approvals with this JSON array (blank preserves, [] clears)
 
 permissions:
   contents: read
@@ -39,6 +42,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-validation
+      - name: Verify public schemas and catalog state before publishing to npm
+        env:
+          ACTION: ${{ inputs.operation }}
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: |
+          pnpm plugin:schemas "$RUNNER_TEMP/schemas"
+          bash scripts/official-plugins/publish.sh verify-schemas
+          bash scripts/official-plugins/publish.sh prepare
       - name: Build from the dispatched commit and compare independent archives
         run: node --import tsx scripts/official-plugins/reproduce.ts "$PLUGIN_ID" "$RUNNER_TEMP/unsigned"
       - uses: actions/upload-artifact@v7
@@ -63,13 +74,20 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
       - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build GenUI protocol for the release CLI
+        run: pnpm --filter @cherrystudio/gen-ui-protocol build
       - uses: actions/download-artifact@v8
         with:
           name: unsigned-plugin
           path: ${{ runner.temp }}/package
-      - name: Publish the verified archive through npm trusted publishing
+      - name: Check the catalog key against the host pin
+        run: node --import tsx scripts/official-plugins/release.ts verify-pin
+      - name: Publish the verified archive to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/package.tgz"
 
   publish:
@@ -94,6 +112,10 @@ jobs:
           node-version-file: .node-version
       - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build GenUI protocol for the release CLI
+        run: pnpm --filter @cherrystudio/gen-ui-protocol build
+      - name: Check the catalog key against the host pin
+        run: node --import tsx scripts/official-plugins/release.ts verify-pin
       - name: Read the current public catalog at a fixed commit
         run: bash scripts/official-plugins/publish.sh prepare
       - uses: actions/download-artifact@v8
@@ -108,6 +130,7 @@ jobs:
         env:
           PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_CATALOG_SIGNING_KEY }}
           VALUE: ${{ inputs.value }}
+          PLUGIN_APPROVALS: ${{ inputs.approvals }}
         run: bash scripts/official-plugins/publish.sh sign
       - name: Fast-forward catalog and verify the public snapshot
         env:

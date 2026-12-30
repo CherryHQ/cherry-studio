@@ -1,5 +1,7 @@
-import type { EventDescriptor as SdkDescriptor } from '@modelcontextprotocol/core/ext/events'
+import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker'
 import * as z from 'zod'
+
+import type { McpEventDescriptor, McpEventDeliveryMode } from '@cherrystudio/protocol/domain/mcp'
 
 export { EVENTS_EXTENSION_ID, type EventOccurrence } from '@modelcontextprotocol/core/ext/events'
 export const EVENT_LIST_CHANGED_NOTIFICATION_METHOD = 'notifications/events/list_changed'
@@ -7,15 +9,10 @@ export const EVENT_LIST_CHANGED_NOTIFICATION_METHOD = 'notifications/events/list
 const MIN_EVENT_POLL_INTERVAL_MS = 1_000
 const DEFAULT_EVENT_POLL_INTERVAL_MS = 5_000
 
-export type EventDescriptor = Partial<SdkDescriptor> & {
-  name: string
-  title?: string
-  defaultPollIntervalMs?: number
-}
 export const EventListChangedParamsSchema = z.looseObject({})
 
 export type DesktopEventSupport =
-  | { supported: true; preferredMode: 'push' | 'poll'; supportedModes: Array<'push' | 'poll'> }
+  | { supported: true; preferredMode: McpEventDeliveryMode; supportedModes: McpEventDeliveryMode[] }
   | { supported: false; preferredMode: null; supportedModes: []; unsupportedReason: string }
 
 function isPlainSchemaRecord(value: unknown): value is Record<string, unknown> {
@@ -31,7 +28,7 @@ export function validateEventArgumentsAgainstSchema(
   if (!inputSchema) return
   if (Array.isArray(inputSchema.required)) {
     const missing = inputSchema.required.filter(
-      (key): key is string => typeof key === 'string' && (!args || args[key] === undefined)
+      (key): key is string => typeof key === 'string' && (!args || !Object.hasOwn(args, key) || args[key] === undefined)
     )
     if (missing.length > 0) {
       throw new Error(`Event "${eventName}" requires argument(s): ${missing.join(', ')}`)
@@ -39,11 +36,13 @@ export function validateEventArgumentsAgainstSchema(
   }
   if (inputSchema.additionalProperties === false && isPlainSchemaRecord(inputSchema.properties) && args) {
     const allowed = inputSchema.properties
-    const unknown = Object.keys(args).filter((key) => !(key in allowed))
+    const unknown = Object.keys(args).filter((key) => !Object.hasOwn(allowed, key))
     if (unknown.length > 0) {
       throw new Error(`Event "${eventName}" does not accept unknown argument(s): ${unknown.join(', ')}`)
     }
   }
+  const checked = new CfWorkerJsonSchemaValidator().getValidator(inputSchema)(args ?? {})
+  if (!checked.valid) throw new Error(checked.errorMessage || `Invalid arguments for event "${eventName}"`)
 }
 
 export function normalizeEventPollMs(pollMs?: number): number {
@@ -52,7 +51,7 @@ export function normalizeEventPollMs(pollMs?: number): number {
 }
 
 /** Desktop clients have no public webhook ingress; classify push/poll support cleanly. */
-export function classifyDesktopEventSupport(descriptor: Pick<EventDescriptor, 'delivery'>): DesktopEventSupport {
+export function classifyDesktopEventSupport(descriptor: Pick<McpEventDescriptor, 'delivery'>): DesktopEventSupport {
   const delivery = descriptor.delivery
   if (!delivery || delivery.length === 0) {
     return { supported: true, preferredMode: 'push', supportedModes: ['push'] }

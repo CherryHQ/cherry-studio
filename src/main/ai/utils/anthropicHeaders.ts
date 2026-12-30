@@ -13,7 +13,7 @@
 
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { isClaude4SeriesModel, isClaude45ReasoningModel } from '@shared/utils/model'
+import { isClaude4SeriesModel, isClaude45ReasoningModel, isClaude5SeriesModel } from '@shared/utils/model'
 import { isAwsBedrockProvider, isVertexProvider } from '@shared/utils/provider'
 
 const INTERLEAVED_THINKING_HEADER = 'interleaved-thinking-2025-05-14'
@@ -32,8 +32,8 @@ export function addAnthropicHeaders(model: Model, provider?: Provider, serverWeb
     headers.push(INTERLEAVED_THINKING_HEADER)
   }
 
-  // Claude 4 series on Vertex when the request actually routes web search to the server side.
-  if (isClaude4SeriesModel(model)) {
+  // Claude 4/5 series on Vertex when the request actually routes web search to the server side.
+  if (isClaude4SeriesModel(model) || isClaude5SeriesModel(model)) {
     if (provider && isVertexProvider(provider) && serverWebSearch) {
       headers.push(WEBSEARCH_HEADER)
     }

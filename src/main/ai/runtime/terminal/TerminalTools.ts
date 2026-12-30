@@ -562,17 +562,25 @@ export class TerminalTools {
     try {
       let argv: string[]
       let stdin = ''
+      let commandEnv: Record<string, string> | undefined
       if (typeof command === 'string') {
-        const config = (await loadPiSdk()).getShellConfig(
+        const sdk = await loadPiSdk()
+        const config = sdk.getShellConfig(
           process.platform === 'win32' ? (autoDiscoverGitBash() ?? undefined) : undefined
         )
         argv =
-          config.commandTransport === 'stdin' ? [config.shell, ...config.args] : [config.shell, ...config.args, command]
+          config.commandTransport === 'stdin' || config.commandTransport === 'env'
+            ? [config.shell, ...config.args]
+            : [config.shell, ...config.args, command]
         if (config.commandTransport === 'stdin') stdin = command
+        if (config.commandTransport === 'env') commandEnv = { [sdk.SHELL_COMMAND_ENV_VAR]: command }
       } else argv = [...command]
       const program = argv[0]
       if (!program) throw new Error('Shell command is empty')
-      const env = options?.inheritEnv === false ? (options.env ?? {}) : { ...process.env, ...this.env, ...options?.env }
+      const env = {
+        ...(options?.inheritEnv === false ? (options.env ?? {}) : { ...process.env, ...this.env, ...options?.env }),
+        ...commandEnv
+      }
       const result = await this.pipe(
         call,
         argv.slice(1),

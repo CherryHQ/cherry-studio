@@ -2,9 +2,10 @@ import type { TFunction } from 'i18next'
 import { ChevronDown, X } from 'lucide-react'
 import {
   Fragment,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  useLayoutEffect,
+  useEffect,
   useRef,
   useState
 } from 'react'
@@ -101,6 +102,13 @@ interface RightPaneTabsProps {
 const TAB_SLOT_PX = 116
 const OVERFLOW_BUTTON_PX = 32
 
+function preventTabMiddleClickDefault(event: ReactMouseEvent<HTMLDivElement>): boolean {
+  // Portaled tooltips bubble through React even though they are outside the tab.
+  if (event.button !== 1 || !event.nativeEvent.composedPath().includes(event.currentTarget)) return false
+  event.preventDefault()
+  return true
+}
+
 /** Keeps the active tab visible and moves overflow tabs into the menu; narrow strips may shrink the visible tab. */
 export function fitPaneTabs<T extends { key: string }>(
   tabs: T[],
@@ -138,7 +146,7 @@ export function RightPaneTabs({
 }: RightPaneTabsProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
-  useLayoutEffect(() => {
+  useEffect(() => {
     const root = rootRef.current
     if (!root) return
     setWidth(root.getBoundingClientRect().width)
@@ -155,7 +163,7 @@ export function RightPaneTabs({
       value={activeKey ?? ''}
       onValueChange={onActivate}
       className="min-w-0 flex-1 flex-row items-center gap-1">
-      <TabsList aria-label={label} className="min-w-0 flex-1 gap-1">
+      <TabsList aria-label={label} className="min-w-0 flex-1 gap-1 overflow-hidden">
         {visible.map((tab) => {
           const active = tab.key === activeKey
           const tooltipContent = tabTooltip?.(tab)
@@ -193,8 +201,16 @@ export function RightPaneTabs({
                 if (event.target instanceof Element && event.target.closest('[data-tab-close]')) return
                 onTabPointerDown?.(tab.key, event)
               }}
+              onMouseDown={preventTabMiddleClickDefault}
+              onMouseUp={preventTabMiddleClickDefault}
+              onAuxClick={(event) => {
+                if (!preventTabMiddleClickDefault(event)) return
+                event.stopPropagation()
+                onClose(tab.key, false)
+              }}
               className={cn(
-                'flex h-7 max-w-48 min-w-0 flex-1 basis-28 items-center gap-1 rounded-md pr-1 pl-2 text-sm transition-[color,background-color] [-webkit-app-region:no-drag]',
+                'flex h-7 min-w-0 items-center gap-1 rounded-md pr-1 pl-2 text-sm transition-[color,background-color] [-webkit-app-region:no-drag]',
+                visible.length === 1 ? 'max-w-60 flex-initial' : 'max-w-48 flex-1 basis-28',
                 active
                   ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
                   : 'text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground'

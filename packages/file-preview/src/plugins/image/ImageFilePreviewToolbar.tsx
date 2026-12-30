@@ -4,6 +4,7 @@ import {
   RefreshCcw,
   RotateCcwSquare,
   RotateCwSquare,
+  Scan,
   ZoomIn,
   ZoomOut
 } from 'lucide-react'
@@ -16,10 +17,11 @@ import { FilePreviewToolbarButton } from '../../FilePreviewToolbarButton'
 
 interface ImageFilePreviewToolbarProps {
   disabled: boolean
+  onOpenDialog?: () => void
   transformControls: ImagePreviewTransformControls
 }
 
-export function ImageFilePreviewToolbar({ disabled, transformControls }: ImageFilePreviewToolbarProps) {
+export function ImageFilePreviewToolbar({ disabled, onOpenDialog, transformControls }: ImageFilePreviewToolbarProps) {
   const { t } = useTranslation()
 
   return (
@@ -65,6 +67,11 @@ export function ImageFilePreviewToolbar({ disabled, transformControls }: ImageFi
       <FilePreviewToolbarButton label={t('preview.reset')} disabled={disabled} onClick={transformControls.reset}>
         <RefreshCcw aria-hidden />
       </FilePreviewToolbarButton>
+      {onOpenDialog ? (
+        <FilePreviewToolbarButton label={t('preview.dialog')} disabled={disabled} onClick={onOpenDialog}>
+          <Scan aria-hidden />
+        </FilePreviewToolbarButton>
+      ) : null}
     </FilePreviewToolbar>
   )
 }

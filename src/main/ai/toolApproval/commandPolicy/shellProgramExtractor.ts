@@ -1,4 +1,5 @@
 import type { ShellCommandProgram } from '@shared/ipc/schemas/toolResult'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   type CommandDialect,
@@ -73,7 +74,7 @@ const resultCache = new Map<string, ShellCommandProgram | null>()
 function truncateDetail(value: string): string {
   const trimmed = value.trim()
   if (trimmed.length <= MAX_DETAIL_LENGTH) return trimmed
-  return `${trimmed.slice(0, MAX_DETAIL_LENGTH - 1)}…`
+  return `${trimmed.slice(0, clampSurrogateBoundary(trimmed, MAX_DETAIL_LENGTH - 1))}…`
 }
 
 function pathBasename(value: string): string {

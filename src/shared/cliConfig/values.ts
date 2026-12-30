@@ -1,7 +1,7 @@
 import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import type { ApiKeyEntry } from '@shared/data/types/provider'
-import { CLI_API_GATEWAY_PROVIDER_NAME, isApiGatewayProviderId } from '@shared/types/codeCli'
-import { sanitizeProviderName } from '@shared/utils/provider'
+import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
+import { CodeCli, CLI_API_GATEWAY_PROVIDER_NAME, isApiGatewayProviderId } from '@shared/types/codeCli'
+import { isOllamaProvider, OLLAMA_PLACEHOLDER_AUTH_TOKEN, sanitizeProviderName } from '@shared/utils/provider'
 
 import { CHERRY_PROVIDER_PREFIX } from './constants'
 
@@ -84,4 +84,22 @@ export function numberValue(value: unknown): number | undefined {
 
 export function normalizeUrl(value: string | undefined): string {
   return value ? value.trim().replace(/\/+$/, '') : ''
+}
+
+/**
+ * File-configured tools Ollama can actually be selected for — it only exposes
+ * an anthropic-messages endpoint (see modelSupport / descriptor `modelSupport`), so Codex/Gemini
+ * CLI/Qwen Code/Kimi CLI never offer it as a provider option.
+ */
+const OLLAMA_FALLBACK_TOOLS: string[] = [
+  CodeCli.CLAUDE_CODE,
+  CodeCli.OPEN_CODE,
+  CodeCli.PI,
+  CodeCli.OMP,
+  CodeCli.MINIMAX_CODE
+]
+
+export function cliFallbackToken(provider: Provider, cliTool: string) {
+  if (provider.authOptional) return provider.presetProviderId ?? provider.id
+  return OLLAMA_FALLBACK_TOOLS.includes(cliTool) && isOllamaProvider(provider) ? OLLAMA_PLACEHOLDER_AUTH_TOKEN : ''
 }

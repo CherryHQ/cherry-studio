@@ -24,6 +24,7 @@ import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import { DEFAULT_MCP_MODE, type McpMode } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
 export const MCP_STATUS_LAUNCHER_ID = 'mcp-status'
 
@@ -32,6 +33,7 @@ const logger = loggerService.withContext('mcpStatusTool')
 type McpStatusToolContext = ToolRenderContext<readonly [], readonly []>
 type McpStatusAgent = { mcps?: string[] } | undefined
 const MCP_RUNTIME_STATUS_LABEL_KEYS: Record<McpRuntimeStatus['state'], string> = {
+  ready: 'common.enabled',
   connected: 'settings.mcp.runtimeStatus.connected',
   connecting: 'settings.mcp.runtimeStatus.connecting',
   disabled: 'settings.mcp.runtimeStatus.disabled',
@@ -190,18 +192,19 @@ export function buildMcpStatusItems({
     return [createEmptyMcpStatusItem(t('settings.quickPanel.mcp.disabled', 'MCP is disabled'))]
   }
 
+  const chatServers = mcpServers.filter((server) => !isHostedMcpServer(server))
   if (mode === 'auto') {
-    const activeServers = mcpServers.filter((server) => server.isActive)
+    const activeServers = chatServers.filter((server) => server.isActive)
     if (activeServers.length === 0) {
       return [createEmptyMcpStatusItem(t('settings.quickPanel.mcp.autoEmpty', 'No enabled MCP servers'))]
     }
     return activeServers.map((server) => createMcpStatusItem(server, mcpStatuses[server.id], t))
   }
 
-  if (mcpServers.length === 0) {
+  if (chatServers.length === 0) {
     return [createEmptyMcpStatusItem(t('settings.quickPanel.mcp.assistantEmpty', 'No MCP servers configured'))]
   }
-  return buildBindingServerItems(mcpServers, new Set(assistant?.mcpServerIds ?? []), mcpStatuses, t, {
+  return buildBindingServerItems(chatServers, new Set(assistant?.mcpServerIds ?? []), mcpStatuses, t, {
     canEditBindings,
     onToggleBinding,
     pendingServerId

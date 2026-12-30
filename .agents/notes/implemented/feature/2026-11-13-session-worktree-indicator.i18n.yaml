@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-13-session-worktree-indicator.md
+2026-11-13-session-worktree-indicator.md: 81515a5725ed96ebd5438a7fdaa84154f2aa398b
+2026-11-13-session-worktree-indicator.zh.md: 4e7a6a15e9ac6335ed4b68fd1c1485a477e42526

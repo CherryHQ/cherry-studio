@@ -3,7 +3,7 @@ import type { MessageExportView } from '@renderer/types/messageExport'
 import { buildCitationPartsRegistry, getPriorCitationParts } from '@renderer/utils/message/citations'
 import type { ComposerRichClipboardContent } from '@renderer/utils/message/composerClipboard'
 import { createComposerRichClipboardContentFromPartGroups } from '@renderer/utils/message/composerClipboard'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
+import { getAnswerPartsForCopy, getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { isNonExportablePartsOnly } from '@shared/data/types/uiParts'
 
@@ -60,7 +60,9 @@ export function getSelectedMessagesPlainText(
 ): string {
   return getOrderedSelectedMessageIds(messageIds, orderedMessages)
     .map((messageId) =>
-      getComposerTextFromParts(messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? []))
+      getComposerTextFromParts(
+        getAnswerPartsForCopy(messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? []))
+      )
     )
     .filter(Boolean)
     .join('\n\n---\n\n')
@@ -72,7 +74,7 @@ export function getSelectedMessagesRichClipboardContent(
   partsByMessageId: MessagePartRows
 ): ComposerRichClipboardContent | null {
   const partGroups = getOrderedSelectedMessageIds(messageIds, orderedMessages).map((messageId) =>
-    messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? [])
+    getAnswerPartsForCopy(messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? []))
   )
 
   return createComposerRichClipboardContentFromPartGroups(partGroups, '\n\n---\n\n')

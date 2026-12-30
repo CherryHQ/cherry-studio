@@ -48,7 +48,7 @@ vi.mock('@application', async () => {
   })
   const originalGetPath = result.application.getPath.getMockImplementation()!
   result.application.getPath.mockImplementation((key: string, filename?: string) => {
-    if (key === 'feature.onnxruntime.binary' || key === 'feature.llama_cpp.binary')
+    if (key === 'feature.onnxruntime.binary' || key === 'feature.llama_server.binary')
       return filename ? path.join(toolchainDir, filename) : toolchainDir
     return originalGetPath(key, filename)
   })
@@ -64,20 +64,25 @@ vi.mock('../runtimeArtifacts', async (importOriginal) => {
   return {
     ...actual,
     getSharedArtifact: (id: ArtifactModule.SharedArtifactId) =>
-      id === 'node-llama-cpp' ? actual.getSharedArtifact(id) : fixture
+      id === 'llama-server' ? actual.getSharedArtifact(id) : fixture
   }
 })
 
 const { SHARED_ARTIFACTS, isArtifactSupported, getRuntimeRelease } = await import('../runtimeArtifacts')
 const { runtimeArtifactManager } = await import('../../installation/RuntimeArtifactManager')
 const {
+  llamaServerCudaPaths,
   artifactEntryPath,
+  hasDriftedRuntimeReceipt,
+  installedArtifactVersion,
   installExtractedFiles,
   artifactStagingDir,
   platformFilesInstalled,
   removeArtifact,
+  restoreRuntimeFiles,
   sweepArtifactStaging
 } = await import('../runtimeStorage')
+const { loggerService } = await import('@logger')
 const { artifactRegistryOrder, installRuntimeArchive } = await import('../tarballArtifact')
 
 /** A `net.fetch` Response shell streaming `content`. */
@@ -242,7 +247,8 @@ describe('shared artifact acquisition', () => {
     expect(fs.readFileSync(path.join(toolchainDir, 'zip', 'mtmd.dll'), 'utf8')).toBe('projector library')
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    await removeArtifact(fixture)
     Object.defineProperty(process, 'platform', { value: originalPlatform })
     Object.defineProperty(process, 'arch', { value: originalArch })
     rmSync(toolchainDir, { recursive: true, force: true })
@@ -369,11 +375,168 @@ describe('shared artifact acquisition', () => {
     fs.copyFileSync(entry, copy)
     fs.renameSync(copy, entry)
     expect(isReady()).toBe(false)
-    await runtimeArtifactManager.sweep(fixture.id)
+    expect(hasDriftedRuntimeReceipt(fixture)).toBe(true)
+    expect(await restoreRuntimeFiles(fixture)).toBe(true)
     expect(isReady()).toBe(true)
+    expect(hasDriftedRuntimeReceipt(fixture)).toBe(false)
+    expect(await restoreRuntimeFiles(fixture)).toBe(false)
     fs.writeFileSync(entry, 'changed')
-    await runtimeArtifactManager.sweep(fixture.id)
+    expect(hasDriftedRuntimeReceipt(fixture)).toBe(true)
+    expect(await restoreRuntimeFiles(fixture)).toBe(false)
     expect(isReady()).toBe(false)
+  })
+
+  it('ignores metadata-only ctimeMs changes for new and legacy 4-part receipts', async () => {
+    await ensure()
+    const entry = artifactEntryPath(fixture)
+    const dir = path.dirname(entry)
+    const receiptPath = path.join(dir, '.runtime.json')
+    const statBefore = fs.statSync(entry)
+
+    const initialReceipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'))
+    const initialIdentity = initialReceipt.files[path.basename(entry)].identity
+    expect(initialIdentity.split(':')).toHaveLength(3)
+
+    // Metadata-only chmod toggles the writable bit (cross-platform on POSIX and Windows)
+    // to update ctimeMs while leaving size, inode, and mtimeMs intact.
+    fs.chmodSync(entry, statBefore.mode ^ 0o200)
+    try {
+      expect(isReady()).toBe(true)
+      expect(installedArtifactVersion(fixture)).toBe(fixture.version)
+      expect(hasDriftedRuntimeReceipt(fixture)).toBe(false)
+
+      // Legacy 4-part receipts (size:ino:ctimeMs:mtimeMs) remain compatible when only ctimeMs drifted.
+      const [size, ino, mtimeMs] = initialIdentity.split(':')
+      initialReceipt.files[path.basename(entry)].identity = `${size}:${ino}:1:${mtimeMs}`
+      fs.writeFileSync(receiptPath, JSON.stringify(initialReceipt))
+
+      expect(isReady()).toBe(true)
+      expect(installedArtifactVersion(fixture)).toBe(fixture.version)
+      expect(hasDriftedRuntimeReceipt(fixture)).toBe(false)
+    } finally {
+      fs.chmodSync(entry, statBefore.mode)
+    }
+
+    // Missing or truncated files cannot be restored by rehashing and must not trigger drifted recovery.
+    fs.truncateSync(entry)
+    expect(isReady()).toBe(false)
+    expect(hasDriftedRuntimeReceipt(fixture)).toBe(false)
+  })
+
+  it('emits deduped diagnostics only when an existing runtime is unready and isolates restore phase warnings', async () => {
+    const warn = vi.spyOn(loggerService.withContext('runtimeStorage'), 'warn')
+    try {
+      warn.mockClear()
+
+      // Genuinely uninstalled runtimes must not log a warning.
+      expect(isReady()).toBe(false)
+      expect(warn).not.toHaveBeenCalled()
+
+      await ensure()
+      const entry = artifactEntryPath(fixture)
+      const dir = path.dirname(entry)
+      const receiptPath = path.join(dir, '.runtime.json')
+      const validReceipt = fs.readFileSync(receiptPath, 'utf8')
+      const supportName = FIXTURE_ARTIFACT.platforms['linux-x64'].supportFiles[0]
+      const support = path.join(dir, supportName)
+
+      // Missing receipt with entryFile present.
+      warn.mockClear()
+      fs.rmSync(receiptPath)
+      expect(isReady()).toBe(false)
+      expect(isReady()).toBe(false)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ artifact: fixture.id, reason: 'receipt_missing' })
+      )
+
+      // Corrupted JSON receipt.
+      warn.mockClear()
+      fs.writeFileSync(receiptPath, '{bad json')
+      expect(isReady()).toBe(false)
+      expect(isReady()).toBe(false)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ artifact: fixture.id, reason: 'receipt_invalid' })
+      )
+
+      // Release mismatch receipt.
+      warn.mockClear()
+      const mismatched = JSON.parse(validReceipt)
+      mismatched.release = 'other-release'
+      fs.writeFileSync(receiptPath, JSON.stringify(mismatched))
+      expect(isReady()).toBe(false)
+      expect(isReady()).toBe(false)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ artifact: fixture.id, reason: 'release_mismatch' })
+      )
+
+      // Restore valid receipt and verify missing file warning + reinstall clearing.
+      fs.writeFileSync(receiptPath, validReceipt)
+      warn.mockClear()
+      fs.rmSync(support)
+      expect(isReady()).toBe(false)
+      expect(isReady()).toBe(false)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          artifact: fixture.id,
+          reason: 'file_missing',
+          file: supportName
+        })
+      )
+
+      // Reinstalling clears the dedupe entry so a subsequent failure is logged again.
+      await ensure()
+      warn.mockClear()
+      fs.rmSync(support)
+      expect(isReady()).toBe(false)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          artifact: fixture.id,
+          reason: 'file_missing',
+          file: supportName
+        })
+      )
+
+      // Restore-phase failure logs separately and must not evict the check-phase dedupe entry.
+      warn.mockClear()
+      fs.writeFileSync(support, 'corrupted')
+      expect(isReady()).toBe(false)
+      expect(isReady()).toBe(false)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          artifact: fixture.id,
+          reason: 'identity_mismatch',
+          file: supportName
+        })
+      )
+
+      expect(await restoreRuntimeFiles(fixture)).toBe(false)
+      expect(warn).toHaveBeenCalledTimes(2)
+      expect(warn).toHaveBeenLastCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          artifact: fixture.id,
+          reason: 'restore_hash_mismatch',
+          file: supportName
+        })
+      )
+
+      expect(isReady()).toBe(false)
+      expect(warn).toHaveBeenCalledTimes(2)
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('propagates optional archive extraction failures', async () => {
@@ -415,9 +578,17 @@ describe('shared artifact acquisition', () => {
     const meta = (sha256: string) =>
       fs.writeFileSync(part + '.json', JSON.stringify({ sha256, total, chunkBytes, completed: [0] }))
     meta('0'.repeat(64))
-    expect(runtimeArtifactManager.downloadSize(plans)).toEqual({ archives: total, extracted: 123 })
+    expect(runtimeArtifactManager.downloadSize(plans)).toEqual({
+      archives: total,
+      extracted: 123,
+      breakdown: { runtime: total, decoder: 0, accelerator: 0 }
+    })
     meta(archive.tarballSha256)
-    expect(runtimeArtifactManager.downloadSize(plans)).toEqual({ archives: chunkBytes, extracted: 123 })
+    expect(runtimeArtifactManager.downloadSize(plans)).toEqual({
+      archives: chunkBytes,
+      extracted: 123,
+      breakdown: { runtime: chunkBytes, decoder: 0, accelerator: 0 }
+    })
     const space = vi.spyOn(fs.promises, 'statfs').mockResolvedValue({ bavail: chunkBytes, bsize: 1 } as fs.StatsFs)
     try {
       await expect(ensure()).rejects.toMatchObject({ code: 'ENOSPC' })
@@ -446,7 +617,7 @@ describe('shared artifact acquisition', () => {
 
   it('requires the CUDA binding and its companion library together', async () => {
     const { getSharedArtifact } = await import('../runtimeArtifacts')
-    const id = 'node-llama-cpp'
+    const id = 'llama-server'
     const release = getRuntimeRelease(getSharedArtifact(id))!
     const [library, binding] = release.accelerators!.cuda!
     const writeArchive = async (archive: ArtifactModule.RuntimeArchive) => {
@@ -459,17 +630,17 @@ describe('shared artifact acquisition', () => {
     expect(runtimeArtifactManager.isReady(id)).toBe(true)
     expect(runtimeArtifactManager.plan([id], 'cuda')).toHaveLength(1)
     await writeArchive(binding)
-    expect(runtimeArtifactManager.hasAccelerator(id, 'cuda')).toBe(false)
+    expect(llamaServerCudaPaths()).toBeUndefined()
     expect(runtimeArtifactManager.isReady(id)).toBe(true)
     expect(runtimeArtifactManager.plan([id], 'cuda')).toHaveLength(1)
     expect(runtimeArtifactManager.downloadSize(runtimeArtifactManager.plan([id], 'cuda'))).toEqual({
       archives: library.downloadBytes,
-      extracted: library.installedBytes
+      extracted: library.installedBytes,
+      breakdown: { runtime: 0, decoder: 0, accelerator: library.downloadBytes }
     })
     await writeArchive(library)
     expect(runtimeArtifactManager.plan([id], 'cuda')).toHaveLength(0)
-    expect(runtimeArtifactManager.hasAccelerator(id, 'cuda')).toBe(true)
-    expect(runtimeArtifactManager.hasAccelerator(id, 'vulkan')).toBe(false)
+    expect(llamaServerCudaPaths()?.plugin).toContain(binding.entryFile)
   })
 
   it('preserves resumable accelerator archives outside the selected backend when the base is installed', async () => {

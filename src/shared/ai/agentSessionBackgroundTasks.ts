@@ -25,6 +25,17 @@ export type AgentSessionBackgroundTasks = AgentSessionBackgroundTask[]
 
 export type AgentBackgroundActivity = 'attention' | 'working' | 'monitoring'
 
+export type AgentTaskFlowKind = 'subagent' | 'shell' | 'workflow'
+
+/** Authoritative mapping from runtime task type strings to the inspector's closed kind union. */
+export function resolveAgentTaskFlowKind(taskType: string | undefined): AgentTaskFlowKind | undefined {
+  if (!taskType) return undefined
+  if (taskType === 'local_workflow') return 'workflow'
+  if (taskType.includes('bash') || taskType.includes('shell')) return 'shell'
+  if (taskType === 'subagent' || taskType === 'local_agent') return 'subagent'
+  return undefined
+}
+
 export function getAgentBackgroundActivity(
   tasks?: readonly AgentSessionBackgroundTask[]
 ): AgentBackgroundActivity | undefined {

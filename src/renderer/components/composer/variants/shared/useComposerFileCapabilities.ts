@@ -4,7 +4,9 @@ import { useProviders } from '@renderer/hooks/useProvider'
 import { anyFileExt } from '@renderer/utils/file'
 import {
   acceptsOpenAIResponsesAudioFile,
+  OPENAI_CHAT_AUDIO_EXTENSIONS,
   OPENAI_RESPONSES_AUDIO_EXTENSIONS,
+  usesOpenAIChatAudio,
   usesOpenAIResponsesAudio
 } from '@shared/ai/nativeAudio'
 import type { Model } from '@shared/data/types/model'
@@ -12,6 +14,7 @@ import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } 
 import { isAudioModel, isVideoModel } from '@shared/utils/model'
 
 export interface ComposerFileCapabilities {
+  openAIChatAudio?: boolean
   canAddImageFile: boolean
   canAddTextFile: boolean
   supportedExts: string[]
@@ -65,13 +68,18 @@ export function useComposerFileCapabilities(
   const { models, fallbackModel } = isChatSurface ? input : { models: EMPTY_MODELS, fallbackModel: input }
 
   const selectedModels = models.length ? models : fallbackModel ? [fallbackModel] : []
-  const astraProviders = selectedModels.flatMap((model) => {
+  let openAIChatAudio = false
+  let restrictedAudio = false
+  let restrictedVideo = false
+  for (const model of selectedModels) {
     const provider = providers.find((candidate) => candidate.id === model.providerId)
-    return usesOpenAIResponsesAudio(model, provider) ? [provider?.presetProviderId ?? model.providerId] : []
-  })
-  const restrictedAudio = astraProviders.length > 0
-  // AiHubMix accepts Astra audio, but its Files API cannot host Responses video.
-  const restrictedVideo = astraProviders.includes('aihubmix')
+    if (usesOpenAIChatAudio(model, provider)) openAIChatAudio = true
+    if (usesOpenAIResponsesAudio(model, provider)) {
+      restrictedAudio = true
+      // AiHubMix accepts Astra audio, but its Files API cannot host Responses video.
+      if ((provider?.presetProviderId ?? model.providerId) === 'aihubmix') restrictedVideo = true
+    }
+  }
 
   return useMemo(() => {
     // Agent reads attachments from disk by path → all file types, any active model.
@@ -90,22 +98,30 @@ export function useComposerFileCapabilities(
     const supports = (predicate: (model: Model) => boolean) =>
       models.length > 0 ? models.every(predicate) : fallbackModel ? predicate(fallbackModel) : false
     const audio = supports(MEDIA_INPUT_PREDICATES.audio)
+    const audioExtensions: readonly string[] = openAIChatAudio
+      ? OPENAI_CHAT_AUDIO_EXTENSIONS
+      : restrictedAudio
+        ? OPENAI_RESPONSES_AUDIO_EXTENSIONS
+        : audioExts
     const video = !restrictedVideo && supports(MEDIA_INPUT_PREDICATES.video)
     return {
-      acceptsFile: (file) =>
-        !(restrictedVideo && videoExts.includes(file.ext.toLowerCase())) &&
-        (!restrictedAudio ||
-          !audioExts.includes(file.ext.toLowerCase()) ||
-          acceptsOpenAIResponsesAudioFile(file.ext, file.size)),
+      openAIChatAudio,
+      acceptsFile: (file) => {
+        if (!file.ext) return true
+        const ext = file.ext.toLowerCase()
+        if (restrictedVideo && videoExts.includes(ext)) return false
+        if (!audioExts.includes(ext)) return true
+        return audioExtensions.includes(ext) && (!restrictedAudio || acceptsOpenAIResponsesAudioFile(ext, file.size))
+      },
       canAddImageFile: true,
       canAddTextFile: true,
       supportedExts: [
         ...imageExts,
-        ...(audio ? (restrictedAudio ? OPENAI_RESPONSES_AUDIO_EXTENSIONS : audioExts) : []),
+        ...(audio ? audioExtensions : []),
         ...(video ? videoExts : []),
         ...documentExts,
         ...textExts
       ]
     }
-  }, [isChatSurface, models, fallbackModel, restrictedAudio, restrictedVideo])
+  }, [isChatSurface, models, fallbackModel, openAIChatAudio, restrictedAudio, restrictedVideo])
 }

@@ -17,6 +17,7 @@ import {
 import { formatPlaceholderElapsed, usePlaceholderElapsedMs } from './PlaceholderBlock'
 import { PlaceholderShimmerText } from './PlaceholderShimmerText'
 import { classifyToolActivity, digestToolItems, isStreamingThinkingPart, type ToolGroupDigest } from './toolGroupDigest'
+import { RetryProgressBar, useRetryCountdown } from './useRetryCountdown'
 import { useScrollAnchor } from './useScrollAnchor'
 
 type ActiveRetryData = Extract<RetryPartData, { state: 'retrying' }>
@@ -113,6 +114,10 @@ function ProcessHeader({
   const paused = message.status === 'paused'
   const unknown = running && (!active || running.turnEnded || running.canonical?.turnEnded)
   const retrying = active && !!retry && !waiting && !props.waitingForInput && !paused
+  const { remainingSeconds: retrySeconds } = useRetryCountdown(
+    retrying ? retry.retryFrom : undefined,
+    retrying ? retry.retryAt : undefined
+  )
   const working =
     !unknown && active && (showElapsed || !!running || retrying) && !waiting && !props.waitingForInput && !paused
   const timing = message.stats?.runtimeTiming
@@ -130,7 +135,11 @@ function ProcessHeader({
         digest.waitingCount > 1
           ? t('message.tools.digest.waitingApprovalCount', { count: digest.waitingCount })
           : t('message.tools.digest.waitingApproval')
-  } else if (retrying) label = t('message.retry.status', { model: retry.modelId, attempt: retry.attempt })
+  } else if (retrying)
+    label =
+      retrySeconds !== undefined && retrySeconds > 0
+        ? t('message.retry.status_in', { model: retry.modelId, attempt: retry.attempt, seconds: retrySeconds })
+        : t('message.retry.status', { model: retry.modelId, attempt: retry.attempt })
   else if (working)
     label = thinking && !running ? t('stream.thinking') : t('message.processing').replace(/(?:\.{3}|…)\s*$/u, '')
   else if (unknown) label = t('local_agents.tool_result_unknown')
@@ -169,7 +178,7 @@ function ProcessHeader({
       className="flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-muted-foreground">
       {retrying && <RefreshCw aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />}
       {working ? (
-        <PlaceholderShimmerText className="shrink-0">{label}</PlaceholderShimmerText>
+        <PlaceholderShimmerText className="shrink-0 tabular-nums">{label}</PlaceholderShimmerText>
       ) : (
         <span className="truncate">{label}</span>
       )}
@@ -189,12 +198,23 @@ function ProcessHeader({
 
 /** Keep the same trigger, timer and disclosure identity as steps arrive and settle. */
 const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props) {
+  const { t } = useTranslation()
   const { children, digest, groupId, toolItems, message, retry } = props
   const active = props.phase === 'active'
   const effectiveDigest = useMemo(() => digest ?? digestToolItems(toolItems), [digest, toolItems])
   const disclosureKey = groupId === undefined ? 'completed-process' : `completed-process:${groupId}`
   const failure = active && message.status !== 'paused' && props.outcome === 'error'
   const retryReason = active && retry?.reason?.trim() ? retry.reason.trim() : undefined
+  const { remainingSeconds: retrySeconds, progress: retryProgress } = useRetryCountdown(
+    active && retry ? retry.retryFrom : undefined,
+    active && retry ? retry.retryAt : undefined
+  )
+  const retryLabel =
+    active && retry
+      ? retrySeconds !== undefined && retrySeconds > 0
+        ? t('message.retry.status_in', { model: retry.modelId, attempt: retry.attempt, seconds: retrySeconds })
+        : t('message.retry.status', { model: retry.modelId, attempt: retry.attempt })
+      : undefined
   const hasLivePreview = active && Boolean(props.collapsedContent)
   return (
     <ProcessDisclosure
@@ -208,12 +228,19 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
         <ProcessHeader props={props} digest={effectiveDigest} expanded={expanded} hasLivePreview={hasLivePreview} />
       )}
       statusNote={
-        retryReason ? (
-          <div
-            data-testid="process-retry-reason"
-            title={retryReason}
-            className="truncate pl-5 text-xs leading-5 text-foreground-tertiary">
-            {retryReason}
+        retryReason || retryProgress !== undefined ? (
+          <div className="flex flex-col gap-1">
+            {retryProgress !== undefined && retryLabel && (
+              <RetryProgressBar progress={retryProgress} label={retryLabel} testId="process-retry-progress" />
+            )}
+            {retryReason && (
+              <div
+                data-testid="process-retry-reason"
+                title={retryReason}
+                className="truncate pl-5 text-xs leading-5 text-foreground-tertiary">
+                {retryReason}
+              </div>
+            )}
           </div>
         ) : null
       }
@@ -239,7 +266,7 @@ export function ProcessDisclosure({
   disclosureKey: string
   messageId?: string
   active?: boolean
-  variant?: 'group' | 'subfold'
+  variant?: 'group' | 'subfold' | 'stretch'
   syncReasoning?: boolean
   defaultExpanded?: boolean
   containsChild?: (leafKey: string) => boolean
@@ -295,6 +322,8 @@ export function ProcessDisclosure({
   }, [active, anchorRef, isExpanded])
 
   const isSubfold = variant === 'subfold'
+  const isStretch = variant === 'stretch'
+  const isCompact = isSubfold || isStretch
 
   return (
     <div
@@ -304,9 +333,9 @@ export function ProcessDisclosure({
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
       }}
-      data-testid={isSubfold ? 'tool-subfold' : active ? 'live-tool-group' : undefined}
+      data-testid={isStretch ? 'tool-stretch' : isSubfold ? 'tool-subfold' : active ? 'live-tool-group' : undefined}
       className={
-        isSubfold ? 'w-full max-w-full' : `message-process w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`
+        isCompact ? 'w-full max-w-full' : `message-process w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`
       }>
       <Accordion
         type="single"
@@ -316,18 +345,30 @@ export function ProcessDisclosure({
         <AccordionItem value="history" className="border-0 first:border-t-0">
           <AccordionTrigger
             data-testid={
-              isSubfold ? 'tool-subfold-trigger' : active ? 'live-tool-group-header' : 'completed-process-trigger'
+              isStretch
+                ? 'tool-stretch-trigger'
+                : isSubfold
+                  ? 'tool-subfold-trigger'
+                  : active
+                    ? 'live-tool-group-header'
+                    : 'completed-process-trigger'
             }
-            className={`${PROCESS_TRIGGER_BASE_CLASS_NAME} ${isSubfold ? 'min-h-6' : 'min-h-7'}`}>
+            className={`${PROCESS_TRIGGER_BASE_CLASS_NAME} ${isCompact ? 'min-h-6' : 'min-h-7'}`}>
             {header(isExpanded)}
           </AccordionTrigger>
           {statusNote}
           <AccordionContent
             data-testid={
-              isSubfold ? 'tool-subfold-content' : active ? 'live-tool-group-content' : 'tool-history-content'
+              isStretch
+                ? 'tool-stretch-content'
+                : isSubfold
+                  ? 'tool-subfold-content'
+                  : active
+                    ? 'live-tool-group-content'
+                    : 'tool-history-content'
             }
             className={
-              isSubfold
+              isCompact
                 ? 'ml-[6.5px] flex min-w-0 flex-col gap-2 border-l border-border/60 pl-3.5 pt-1.5 pb-0.5 text-inherit'
                 : `${PROCESS_CONTENT_CLASS_NAME} px-0 pt-2 pb-0 text-inherit`
             }

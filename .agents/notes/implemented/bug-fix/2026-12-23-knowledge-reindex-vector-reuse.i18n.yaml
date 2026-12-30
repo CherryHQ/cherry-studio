@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-knowledge-reindex-vector-reuse.md
-2026-12-23-knowledge-reindex-vector-reuse.md: 66b137b651c9b0a651e4a8a601ba9c13889f600e
-2026-12-23-knowledge-reindex-vector-reuse.zh.md: 752e109eb0c18fd510e490361344b7d0bb087716

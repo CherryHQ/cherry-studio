@@ -4,7 +4,12 @@ import type { ProtocolContext, WebSearchHttpRequest, WebSearchHttpResponse } fro
 import { WebSearchError } from '../WebSearchError'
 
 export function apiUrl(apiHost: string, path: string): string {
-  return new URL(path.replace(/^\//, ''), `${apiHost.replace(/\/+$/, '')}/`).toString()
+  const base = new URL(`${apiHost.replace(/\/+$/, '')}/`)
+  const versionPrefix = path.match(/^\/(?:api\/)?v\d+\//)?.[0]
+  if (versionPrefix && base.pathname.endsWith(versionPrefix)) {
+    return new URL(path.slice(versionPrefix.length), base).toString()
+  }
+  return new URL(path.replace(/^\//, ''), base).toString()
 }
 
 export function bearer(context: ProtocolContext): Record<string, string> {
@@ -64,6 +69,16 @@ export async function requestText(
   })
   if (context.call.signal?.aborted) throw context.call.signal.reason
   if (response.status < 200 || response.status >= 300) {
+    if (context.call.providerId === 'serpapi') {
+      // The upstream may echo the authenticated URL in its body or headers.
+      throw new WebSearchError({
+        ...context.call,
+        kind: 'http',
+        code: 'http_error',
+        status: response.status,
+        message: `SerpApi request failed: HTTP ${response.status}`
+      })
+    }
     let decoded: z.infer<typeof errorSchema> | undefined
     try {
       const parsed = errorSchema.safeParse(JSON.parse(response.bodyText))

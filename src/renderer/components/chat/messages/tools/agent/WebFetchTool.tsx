@@ -25,7 +25,9 @@ function pageResult(requestUrl: string, result: unknown) {
     record?.content ??
     (typeof result === 'string' ? result : textBlocks.length ? textBlocks : '')
   const code = typeof record?.code === 'number' ? record.code : undefined
-  return { requestUrl, source, title, code, text: toOutputText(body).slice(0, 2000) }
+  const codeText = typeof record?.codeText === 'string' ? record.codeText.trim() : undefined
+  const text = toOutputText(body).slice(0, 2000)
+  return { requestUrl, source, title, code, codeText, text, hasDetails: Boolean(codeText || text) }
 }
 
 const MAX_VISIBLE_FETCH_SOURCES = 2
@@ -49,7 +51,8 @@ function PageExtract({ page }: { page: ReturnType<typeof pageResult> }) {
   const { t } = useTranslation()
   return (
     <p className="m-0 whitespace-pre-wrap break-words text-[13px] text-muted-foreground">
-      {page.text || t('local_agents.tool_result_unknown')}
+      {page.codeText && <span className="block">{page.codeText}</span>}
+      {page.text || (!page.codeText && t('local_agents.tool_result_unknown'))}
       {page.text.length === 2000 && '…'}
     </p>
   )
@@ -84,16 +87,16 @@ export function WebFetchTool({ input, output }: { input?: unknown; output?: unkn
     ),
     headerLink: single ? <PageLink page={pages[0]} /> : undefined,
     renderBody: single
-      ? pages[0].text
+      ? pages[0].hasDetails
         ? () => <PageExtract page={pages[0]} />
         : undefined
       : () => (
           <div className="space-y-2">
-            {batch?.text && <PageExtract page={batch} />}
+            {batch?.hasDetails && <PageExtract page={batch} />}
             {pages.map((page) => (
               <div key={page.requestUrl}>
                 <PageLink page={page} />
-                {!batch?.text && !empty && <PageExtract page={page} />}
+                {!batch?.hasDetails && !empty && <PageExtract page={page} />}
               </div>
             ))}
           </div>

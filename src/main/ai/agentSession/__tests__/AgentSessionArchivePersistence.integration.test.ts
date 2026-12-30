@@ -26,6 +26,10 @@ vi.mock('@application', async () => {
     AgentSessionRuntimeService: {
       cancelSessionForks: vi.fn().mockResolvedValue(undefined),
       recoverSessionForks: vi.fn().mockResolvedValue(undefined),
+      getSessionBusyState: (sessionId: string) =>
+        mocks.isSessionBusy(sessionId)
+          ? { busy: true as const, reason: 'foreground_busy' as const }
+          : { busy: false as const },
       isSessionBusy: mocks.isSessionBusy,
       isSessionBusyForArchive: mocks.isSessionBusy,
       closeSession: mocks.closeSession

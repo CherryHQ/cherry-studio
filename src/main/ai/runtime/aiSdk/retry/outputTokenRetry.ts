@@ -8,11 +8,12 @@ import { getTerminalModelError } from '../../../utils/retryError'
 
 const MAX_ERROR_LENGTH = 16 * 1024
 const OUTPUT_TOKEN_KEYS = ['max_tokens', 'max_completion_tokens', 'max_output_tokens', 'maxOutputTokens']
-const OUTPUT_TOKEN_NAME = /\b(?:max_(?:completion_|output_)?tokens|MaxTokens|maxOutputTokens|max output tokens)\b/i
+const OUTPUT_TOKEN_NAME = /\b(?:max_(?:completion_|output_)?tokens|MaxTokens|maxOutputTokens|max output tokens)\b/gi
 const CEILING_PATTERNS = [
   /^(?:value,\s*the valid range of max_tokens is|invalid,\s*should be in|should be|参数非法：限制数值范围)\s*\[\s*\d+\s*,\s*(\d+)\s*\]/i,
   /^must be between \d+ and (\d+)/i,
   /^(?:must be at most|is too large:\s*\d+\.\s*This model supports at most)\s+(\d+)/i,
+  /^\(\s*at most\s+(\d+)(?:\s+tokens)?(?:\s+here)?\s*\)/i,
   /^(?:must be less than or equal to|\(\d+\):\s*Input should be less than or equal to|is limited to|\d+ exceeds this model's maximum output of|specified in the request are not valid:\s*integer above maximum value,\s*expected a value\s*<=)\s*[\x60'"]?(\d+)/i,
   /^=\s*\d+\s+cannot be greater than (?:max_model_len=max_total_tokens=)?(\d+)/i,
   /^:\s*\d+\s*>\s*(\d+),\s*which is the maximum allowed number of output tokens/i
@@ -28,26 +29,63 @@ function parseJson(value: string): unknown {
   }
 }
 
-function lowerBudget(errorBody: string, current: number, fallbackMessage: string): number | undefined {
-  const json = parseJson(errorBody)
-  const error = isPlainObject(json) ? (json.error ?? json) : (json ?? errorBody)
-  const messages = isPlainObject(error) ? [error.message, error.param, fallbackMessage] : [error, fallbackMessage]
+function isJsonContainer(value: string): boolean {
+  const first = value.trimStart()
+  if (first.startsWith('{')) return first.slice(1).trimStart().startsWith('"')
+  if (!first.startsWith('[')) return false
+  const element = first.slice(1).trimStart()
+  return (
+    element.startsWith('{') ||
+    element.startsWith('[') ||
+    element.startsWith('"') ||
+    /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*,/.test(element)
+  )
+}
+
+function errorSegments(value: string): string[] {
+  if (value.length <= MAX_ERROR_LENGTH) return [value]
+  // Drop partial tokens/numbers cut by the window boundary so regexes never parse a digit prefix.
+  const head = /^(?:\w|\.\d)/.test(value.slice(MAX_ERROR_LENGTH, MAX_ERROR_LENGTH + 2))
+    ? value.slice(0, MAX_ERROR_LENGTH).replace(/\w+$/, '')
+    : value.slice(0, MAX_ERROR_LENGTH)
+  const tailStart = value.length - MAX_ERROR_LENGTH
+  const tail = /(?:\w|\d\.)$/.test(value.slice(Math.max(0, tailStart - 2), tailStart))
+    ? value.slice(tailStart).replace(/^\w+/, '')
+    : value.slice(tailStart)
+  return [head, tail]
+}
+
+function lowerBudget(
+  errorBody: string,
+  current: number,
+  fallbackMessage: string,
+  errorData?: unknown
+): number | undefined {
+  const json = (errorBody.length <= MAX_ERROR_LENGTH ? parseJson(errorBody) : undefined) ?? errorData
+  const error = isPlainObject(json) ? (json.error ?? json) : json
+  const messages = isPlainObject(error)
+    ? [error.message, error.param, fallbackMessage]
+    : json !== undefined || (errorBody.length > MAX_ERROR_LENGTH && isJsonContainer(errorBody))
+      ? [error, fallbackMessage]
+      : [errorBody, fallbackMessage]
   let explicitOverflow = false
   for (const message of messages) {
     if (typeof message !== 'string') continue
-    const field = OUTPUT_TOKEN_NAME.exec(message)
-    if (!field) continue
-    const detail = message
-      .slice(field.index + field[0].length)
-      .replace(/^[\x60'"]/, '')
-      .trimStart()
-    const exclusive = EXCLUSIVE_RANGE.exec(detail)
-    const inclusive = CEILING_PATTERNS.map((pattern) => pattern.exec(detail)).find(Boolean)
-    if (exclusive || inclusive) {
-      const ceiling = exclusive ? Number(exclusive[1]) - 1 : Number(inclusive?.[1])
-      return Number.isSafeInteger(ceiling) && ceiling > 0 && ceiling < current ? ceiling : undefined
+    for (const text of errorSegments(message)) {
+      for (const field of text.matchAll(OUTPUT_TOKEN_NAME)) {
+        const detail = text
+          .slice(field.index + field[0].length)
+          .replace(/^[\x60'"]/, '')
+          .trimStart()
+        const exclusive = EXCLUSIVE_RANGE.exec(detail)
+        const inclusive = CEILING_PATTERNS.map((pattern) => pattern.exec(detail)).find(Boolean)
+        if (exclusive || inclusive) {
+          const ceiling = exclusive ? Number(exclusive[1]) - 1 : Number(inclusive?.[1])
+          return Number.isSafeInteger(ceiling) && ceiling > 0 && ceiling < current ? ceiling : undefined
+        }
+        explicitOverflow ||= TOO_LARGE.test(detail)
+      }
     }
-    explicitOverflow ||= TOO_LARGE.test(detail)
   }
   return explicitOverflow && current > 1 ? Math.floor(current / 2) : undefined
 }
@@ -86,10 +124,12 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
     )
       return
 
-    const errorBody = (error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH)
+    const rawErrorBody = error.responseBody ?? ''
     const providerCeiling =
-      body.max_tokens === budget ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, errorBody) : undefined
-    const next = providerCeiling ?? lowerBudget(errorBody, wireBudget, error.message)
+      body.max_tokens === budget
+        ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, rawErrorBody.slice(0, MAX_ERROR_LENGTH))
+        : undefined
+    const next = providerCeiling ?? lowerBudget(rawErrorBody, wireBudget, error.message, error.data)
     if (next === undefined || next <= thinkingBudget) return
     return {
       model: current.model,

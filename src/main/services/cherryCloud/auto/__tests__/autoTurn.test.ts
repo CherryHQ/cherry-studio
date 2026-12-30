@@ -221,6 +221,26 @@ describe('routeCherryCloudAutoTurn', () => {
     expect((await routeCherryCloudAutoTurn(turn())).uniqueModelId).toBe(id('text-only'))
   })
 
+  it('routes the same inline image to a larger vision model when CSV text exceeds the small window', async () => {
+    const capabilities = ['image-recognition']
+    const candidates = [
+      candidate('small', { contextWindow: 1024, maxOutputTokens: 512, capabilities }),
+      candidate('large', { capabilities })
+    ]
+    mocks.syncEntitledModelsIfStale.mockResolvedValue(
+      sync(policy({ profiles: { chat: { candidates, fallbackModelIds: [] } } }), ['small', 'large'])
+    )
+
+    const image = { type: 'image_url', image_url: { url: 'DaTa:IMAGE/PNG;BASE64,' + 'a'.repeat(12000) } }
+    const route = (text: string) => {
+      const content = measureTurnBody({ messages: [{ role: 'user', content: [{ type: 'text', text }, image] }] })
+      return routeCherryCloudAutoTurn(turn({ agent: true, content, maxOutputTokens: 512 }))
+    }
+
+    expect((await route('Describe this image.')).uniqueModelId).toBe(id('small'))
+    expect((await route('Data: name,score\n' + 'Alice,42\n'.repeat(1000))).uniqueModelId).toBe(id('large'))
+  })
+
   it('counts the system prompt toward the context a model must hold', async () => {
     const system = 'Answer in the voice of a careful reviewer. '.repeat(400)
     const systemTokens = tokenxTokenizer.count(system)

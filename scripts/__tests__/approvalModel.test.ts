@@ -42,7 +42,7 @@ function run(name: string, file: string, mutation?: [string, string, string]) {
 }
 
 it.each([
-  ['decision.tla.ts', 2880],
+  ['decision.tla.ts', 5760],
   ['nativeDecision.tla.ts', 12000],
   ['Approval.tla', 957]
 ] as const)(
@@ -61,6 +61,16 @@ it('detects a disabled tool granted access even under Full Access', () => {
     'src/main/ai/toolApproval/toolDecision.ts',
     'if (!access.enabled) return {',
     "if (!access.enabled && mode !== 'bypassPermissions') return {"
+  ])
+  expect(result.code, result.log).toBe(12)
+  expect(result.log).toContain('Invariant consent is violated')
+}, 30000)
+
+it('detects a mandatory approval skipped in Full Access', () => {
+  const result = run('always-ask', 'decision.tla.ts', [
+    'src/main/ai/toolApproval/toolDecision.ts',
+    '!access.alwaysAsk &&',
+    '(!access.alwaysAsk || mode === "bypassPermissions") &&'
   ])
   expect(result.code, result.log).toBe(12)
   expect(result.log).toContain('Invariant consent is violated')

@@ -1155,7 +1155,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         const responses = [
           await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt` }),
           await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt`, line: 2, limit: 1 }),
-          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/huge.txt`, line: 1, limit: 1 })
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/huge.txt`, line: 1, limit: 1 }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/gbk.txt` }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/gbk.txt`, line: 1, limit: 1 }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/utf8.txt` })
         ]
         text(JSON.stringify(responses.map((response) => response.error ?? response.result)))
         finish()
@@ -2137,6 +2140,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           emit({ method: 'elicitation/complete', params: { elicitationId } })
         }, 30)
       }
+      return
+    }
+    if (scenario === 'elicitation-paired-other') {
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: 'native-session',
+          message: 'The agent has 2 questions.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              q0: { type: 'string', title: 'Link style?', enum: ['Relative', 'Absolute'] },
+              q0_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Link style?' },
+              q1: { type: 'string', title: 'Confirm?', enum: ['Yes', 'No'] }
+            }
+          }
+        }
+      })
       return
     }
     if (scenario.startsWith('elicitation')) {

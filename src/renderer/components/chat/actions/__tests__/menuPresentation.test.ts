@@ -44,4 +44,41 @@ describe('domain menu presentation', () => {
     expect(findEnabledAction(projectMenu(actions, ['abc']), 'abc')?.commandId).toBe('move.to')
     expect(projectMenu(actions, [])).toEqual([])
   })
+  it('collapses single-child submenus while keeping the child presentation and parent group/order', () => {
+    const actions: ActionDescriptor<{ second: boolean }>[] = [
+      {
+        id: 'open',
+        label: 'Open in',
+        group: 'share',
+        order: 50,
+        collapseSingle: true,
+        children: [
+          { id: 'open.tab', commandId: 'open.tab', label: 'New tab', order: 10 },
+          {
+            id: 'open.window',
+            commandId: 'open.window',
+            label: 'New window',
+            order: 20,
+            availability: ({ second }) => ({ visible: second })
+          }
+        ]
+      }
+    ]
+
+    const collapsed = projectMenu(actions, { second: false })
+    expect(collapsed).toMatchObject([
+      { id: 'open.tab', commandId: 'open.tab', label: 'New tab', group: 'share', order: 50, children: [] }
+    ])
+
+    const expanded = projectMenu(actions, { second: true })
+    expect(expanded).toMatchObject([
+      {
+        id: 'open',
+        label: 'Open in',
+        group: 'share',
+        order: 50,
+        children: [{ id: 'open.tab' }, { id: 'open.window' }]
+      }
+    ])
+  })
 })

@@ -2,8 +2,6 @@ import { Check, ChevronDown, Copy, Folder, X } from 'lucide-react'
 import { type ReactNode, useId, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
   Checkbox,
@@ -15,6 +13,7 @@ import {
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { SlotOutlet } from '@renderer/components/plugins/SlotOutlet'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import { useWorkspaceEnvironmentCatalog } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import type { ProvisionerInfo } from '@renderer/services/agents'
 import {
@@ -28,6 +27,7 @@ import {
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@renderer/utils/agentPluginSlots'
 import { cn } from '@renderer/utils/style'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
@@ -203,7 +203,7 @@ export function WorkspaceEnvironmentComposerBar({
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-      <div className="flex min-w-0 max-w-full items-center gap-1.5 [&>button]:min-w-0 [&>button]:shrink">
+      <div className="flex max-w-full min-w-0 items-center gap-1.5 [&>button]:min-w-0 [&>button]:shrink">
         {leadingControl}
         {leadingControl && workspaceId !== null && hasModeChoices ? (
           <span aria-hidden className="h-3.5 w-px shrink-0 bg-border/70" />
@@ -256,8 +256,10 @@ export function WorkspaceEnvironmentComposerBar({
         ) : null}
       </div>
 
+      {/* The selector below only reaches direct children; a slot control rendered behind display:contents must
+          carry its own min-w-0 shrink, or it overflows onto the worktree toggle in a narrow composer. */}
       {workspaceId !== null ? (
-        <div className="flex min-w-0 basis-20 grow items-center justify-end gap-1.5 empty:hidden [&>*]:min-w-0 [&>*]:shrink">
+        <div className="flex min-w-0 grow basis-20 items-center justify-end gap-1.5 empty:hidden [&>*]:min-w-0 [&>*]:shrink">
           {operationId !== null ? (
             <span className="flex items-center gap-1 text-xs text-muted-foreground">
               {progress ? (
@@ -279,6 +281,7 @@ export function WorkspaceEnvironmentComposerBar({
               <SlotOutlet
                 entry={optionsEntry}
                 intent="create"
+                workspaceId={workspaceId}
                 parentPath={resolvedParentPath}
                 value={pendingProvision.options}
                 onChange={(options: unknown) => onPendingProvisionChange({ ...pendingProvision, options })}

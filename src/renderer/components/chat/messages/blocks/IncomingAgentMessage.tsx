@@ -7,6 +7,7 @@ import { extractMessagePreview } from '@renderer/utils/message/messagePreview'
 import { cn } from '@renderer/utils/style'
 import type { CherrySubagentMessageMeta } from '@shared/data/types/uiParts'
 
+import type { OpenAgentToolFlowInput } from '../types'
 import { useIsMessageCaptureMode } from './MessageCaptureModeContext'
 import { MessageDisclosure, useMessageDisclosure } from './MessageDisclosure'
 import { useSubagentLink } from './SubagentStatusContext'
@@ -163,7 +164,7 @@ export function SubagentSessionMessage({
   partId: string
   meta: CherrySubagentMessageMeta
   previewText?: string
-  openAgentToolFlow?: (input: { toolCallId: string; title?: string }) => void
+  openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void
   children: React.ReactNode
 }) {
   const { t } = useTranslation()
@@ -209,7 +210,13 @@ export function SubagentSessionMessage({
         openAgentToolFlow && linkedSubagent
           ? {
               label: t('message.tools.subagentControl.openSubagent'),
-              onClick: () => openAgentToolFlow({ toolCallId: linkedSubagent.toolCallId, title: linkedSubagent.title })
+              onClick: () =>
+                openAgentToolFlow({
+                  toolCallId: linkedSubagent.toolCallId,
+                  title: linkedSubagent.title,
+                  ...(linkedSubagent.agentId ? { agentId: linkedSubagent.agentId } : {}),
+                  ...(linkedSubagent.role ? { role: linkedSubagent.role } : {})
+                })
             }
           : undefined
       }>

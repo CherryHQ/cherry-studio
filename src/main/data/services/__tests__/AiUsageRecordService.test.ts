@@ -1,9 +1,13 @@
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { setupTestDatabase, withRoot } from '@test-helpers/db'
 import type { LanguageModelMiddleware } from 'ai'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { messageTable } from '@data/db/schemas/message'
@@ -1109,5 +1113,338 @@ describe('AiUsageRecordService', () => {
 
     expect(filtered.total).toBe(1)
     expect(filtered.items.map((item) => item.requestId)).toEqual(['openai-gpt4-day1'])
+  })
+
+  it('falls back to null when cost_breakdown or pricing_snapshot contains malformed JSON', () => {
+    aiUsageRecordService.recordInvocations([
+      invocation({
+        requestId: 'local-healthy',
+        context: context({ providerId: 'local-agent:claude', modelId: 'claude-3', messageRef: null }),
+        completedAt: 1_000
+      }),
+      invocation({
+        requestId: 'local-corrupt',
+        context: context({ providerId: 'local-agent:claude', modelId: 'claude-3', messageRef: null }),
+        completedAt: 2_000
+      })
+    ])
+
+    dbh.db.run(
+      sql`UPDATE ${aiUsageRecordTable} SET cost_breakdown = '{malformed', pricing_snapshot = 'not-json' WHERE request_id = 'local-corrupt'`
+    )
+
+    const result = aiUsageRecordService.list({
+      scope: 'local-agent',
+      limit: 25
+    })
+
+    expect(result.total).toBe(2)
+    expect(result.items.map((item) => item.requestId)).toEqual(['local-corrupt', 'local-healthy'])
+
+    const corrupt = result.items.find((item) => item.requestId === 'local-corrupt')
+    const healthy = result.items.find((item) => item.requestId === 'local-healthy')
+    expect(corrupt?.costBreakdown).toBeNull()
+    expect(corrupt?.pricingSnapshot).toBeNull()
+    expect(healthy?.costBreakdown).not.toBeNull()
+    expect(healthy?.pricingSnapshot).not.toBeNull()
+  })
+
+  it('falls back to null for provider scope when cost_breakdown or pricing_snapshot is malformed or empty', () => {
+    aiUsageRecordService.recordInvocations([
+      invocation({
+        requestId: 'provider-healthy',
+        context: context({ providerId: 'openai', modelId: 'gpt-4o', messageRef: null }),
+        completedAt: 1_000
+      }),
+      invocation({
+        requestId: 'provider-corrupt',
+        context: context({ providerId: 'openai', modelId: 'gpt-4o', messageRef: null }),
+        completedAt: 2_000
+      }),
+      invocation({
+        requestId: 'provider-empty',
+        context: context({ providerId: 'openai', modelId: 'gpt-4o', messageRef: null }),
+        completedAt: 3_000
+      })
+    ])
+
+    dbh.db.run(
+      sql`UPDATE ${aiUsageRecordTable} SET cost_breakdown = '{malformed', pricing_snapshot = 'not-json' WHERE request_id = 'provider-corrupt'`
+    )
+    dbh.db.run(
+      sql`UPDATE ${aiUsageRecordTable} SET cost_breakdown = '', pricing_snapshot = '' WHERE request_id = 'provider-empty'`
+    )
+
+    const result = aiUsageRecordService.list({
+      limit: 25
+    })
+
+    expect(result.total).toBe(3)
+    expect(result.items.map((item) => item.requestId)).toEqual([
+      'provider-empty',
+      'provider-corrupt',
+      'provider-healthy'
+    ])
+
+    const corrupt = result.items.find((item) => item.requestId === 'provider-corrupt')
+    const empty = result.items.find((item) => item.requestId === 'provider-empty')
+    const healthy = result.items.find((item) => item.requestId === 'provider-healthy')
+    expect(corrupt?.costBreakdown).toBeNull()
+    expect(corrupt?.pricingSnapshot).toBeNull()
+    expect(empty?.costBreakdown).toBeNull()
+    expect(empty?.pricingSnapshot).toBeNull()
+    expect(healthy?.costBreakdown).not.toBeNull()
+    expect(healthy?.pricingSnapshot).not.toBeNull()
+  })
+
+  it('aggregates agent session cache hit rate, TPS, and TTFT across provider and non-gateway local turns', () => {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({
+        id: 'ws-stats-1',
+        type: 'user',
+        name: 'Stats Workspace',
+        path: '/tmp/ws-stats-1',
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'agent-stats-1',
+        type: 'pi-durable',
+        name: 'Stats Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values([
+        {
+          id: 'session-stats-1',
+          agentId: 'agent-stats-1',
+          name: 'Session 1',
+          workspaceId: 'ws-stats-1',
+          orderKey: 'a0'
+        },
+        {
+          id: 'session-stats-2',
+          agentId: 'agent-stats-1',
+          name: 'Session 2',
+          workspaceId: 'ws-stats-1',
+          orderKey: 'a1'
+        }
+      ])
+      .run()
+
+    const root1 = '11111111-1111-4111-8111-111111111110'
+    const msg1 = '11111111-1111-4111-8111-111111111111'
+    const msg2 = '11111111-1111-4111-8111-111111111112'
+    const msgGateway = '11111111-1111-4111-8111-111111111113'
+    const root2 = '22222222-2222-4222-8222-222222222220'
+    const otherMsg = '22222222-2222-4222-8222-222222222221'
+
+    dbh.db
+      .insert(agentSessionMessageTable)
+      .values([
+        { id: root1, sessionId: 'session-stats-1', role: 'root', parentId: null, data: {}, status: 'success' },
+        { id: msg1, sessionId: 'session-stats-1', role: 'assistant', parentId: root1, data: {}, status: 'success' },
+        {
+          id: msg2,
+          sessionId: 'session-stats-1',
+          role: 'assistant',
+          parentId: msg1,
+          status: 'success',
+          data: {
+            localTurnUsage: {
+              nativeSessionId: 'native-1',
+              model: 'claude-sonnet',
+              reportedAt: 5_000,
+              correlation: 'unknown',
+              usage: {
+                inputTokens: 1_000,
+                outputTokens: 200,
+                totalTokens: 1_200,
+                noCacheTokens: 100,
+                cacheReadTokens: 800,
+                cacheWriteTokens: 100
+              }
+            }
+          }
+        },
+        {
+          id: msgGateway,
+          sessionId: 'session-stats-1',
+          role: 'assistant',
+          parentId: msg2,
+          status: 'success',
+          data: {
+            localTurnUsage: {
+              nativeSessionId: 'native-1',
+              model: 'claude-sonnet',
+              reportedAt: 6_000,
+              correlation: 'gateway',
+              usage: {
+                inputTokens: 9_999,
+                outputTokens: 999,
+                totalTokens: 10_998,
+                noCacheTokens: 9_999,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0
+              }
+            }
+          }
+        },
+        { id: root2, sessionId: 'session-stats-2', role: 'root', parentId: null, data: {}, status: 'success' },
+        { id: otherMsg, sessionId: 'session-stats-2', role: 'assistant', parentId: root2, data: {}, status: 'success' }
+      ])
+      .run()
+
+    // Empty before any invocations in session-stats-2.
+    expect(aiUsageRecordService.getAgentSessionStats('session-stats-2')).toMatchObject({
+      invocationCount: 0,
+      cacheHitRate: null,
+      tokensPerSecond: null,
+      avgTimeFirstTokenMs: null,
+      latestTimeFirstTokenMs: null,
+      ttftInvocationCount: 0
+    })
+
+    notifyDataApiDataChangeMock.mockClear()
+    aiUsageRecordService.recordInvocations([
+      // Session 1, invocation 1: cacheRead=700, noCache=200, cacheWrite=100; output=100, ttft=400ms, completion=2400ms (gen=2000ms)
+      invocation({
+        requestId: 'sess-req-1',
+        context: context({ messageRef: { kind: 'agent-session', id: msg1 } }),
+        usage: {
+          inputTokens: 1_000,
+          outputTokens: 100,
+          totalTokens: 1_100,
+          noCacheTokens: 200,
+          cacheReadTokens: 700,
+          cacheWriteTokens: 100
+        },
+        metrics: { timeFirstTokenMs: 400, timeCompletionMs: 2_400 },
+        completedAt: 1_000
+      }),
+      // Session 1, invocation 2: cacheRead=900, noCache=100, cacheWrite=0; output=200, ttft=200ms, completion=2200ms (gen=2000ms)
+      invocation({
+        requestId: 'sess-req-2',
+        context: context({ messageRef: { kind: 'agent-session', id: msg1 } }),
+        usage: {
+          inputTokens: 1_000,
+          outputTokens: 200,
+          totalTokens: 1_200,
+          noCacheTokens: 100,
+          cacheReadTokens: 900,
+          cacheWriteTokens: 0
+        },
+        metrics: { timeFirstTokenMs: 200, timeCompletionMs: 2_200 },
+        completedAt: 2_000
+      }),
+      // Session 2, invocation: 0% cache hit rate (explicit noCacheTokens=500, cacheRead=0)
+      invocation({
+        requestId: 'other-sess-req',
+        context: context({ messageRef: { kind: 'agent-session', id: otherMsg } }),
+        usage: {
+          inputTokens: 500,
+          outputTokens: 50,
+          totalTokens: 550,
+          noCacheTokens: 500,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0
+        },
+        metrics: { timeFirstTokenMs: 1_000, timeCompletionMs: 2_000 },
+        completedAt: 3_000
+      })
+    ])
+
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { endpoint: '/agent-sessions/:sessionId/stats', routeParams: { sessionId: 'session-stats-1' } },
+        { endpoint: '/agent-sessions/:sessionId/stats', routeParams: { sessionId: 'session-stats-2' } }
+      ])
+    )
+
+    // Session 1:
+    // - 2 provider invocations + 1 non-gateway local turn (gateway-correlated turn excluded!) = 3
+    // - cacheRead = 700 + 900 + 800 = 2400; cacheWrite = 100 + 0 + 100 = 200; noCache = 200 + 100 + 100 = 400
+    // - cacheHitRate = 2400 / 3000 = 0.8
+    // - TPS = (100 + 200) / ((2000 + 2000) / 1000) = 300 / 4 = 75
+    // - avgTTFT = (400 + 200) / 2 = 300ms, latestTTFT = 200ms, ttftCount = 2
+    const stats1 = aiUsageRecordService.getAgentSessionStats('session-stats-1')
+    expect(stats1).toEqual({
+      invocationCount: 3,
+      cacheHitRate: 0.8,
+      cacheReadTokens: 2_400,
+      cacheWriteTokens: 200,
+      noCacheTokens: 400,
+      tokensPerSecond: 75,
+      measuredOutputTokens: 300,
+      generationDurationMs: 4_000,
+      avgTimeFirstTokenMs: 300,
+      latestTimeFirstTokenMs: 200,
+      ttftInvocationCount: 2
+    })
+
+    // Session 2 keeps explicit 0% cache hit rate isolated from session 1.
+    const stats2 = aiUsageRecordService.getAgentSessionStats('session-stats-2')
+    expect(stats2).toEqual({
+      invocationCount: 1,
+      cacheHitRate: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      noCacheTokens: 500,
+      tokensPerSecond: 50,
+      measuredOutputTokens: 50,
+      generationDurationMs: 1_000,
+      avgTimeFirstTokenMs: 1_000,
+      latestTimeFirstTokenMs: 1_000,
+      ttftInvocationCount: 1
+    })
+  })
+
+  it('scopes getAgentSessionStats queries to session indexes without scanning all agent-session usage records', () => {
+    const plans: string[][] = []
+    const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+    const spy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+      const statement = prepare(source)
+      const get = statement.get.bind(statement)
+      statement.get = (...params: unknown[]) => {
+        const rows = prepare('EXPLAIN QUERY PLAN ' + source).all(...params) as Array<{ detail: string }>
+        plans.push(rows.map((row) => row.detail))
+        return get(...params)
+      }
+      return statement
+    })
+
+    try {
+      aiUsageRecordService.getAgentSessionStats('session-plan-check')
+    } finally {
+      spy.mockRestore()
+    }
+
+    expect(plans).toHaveLength(3)
+    const [providerPlan, latestTtftPlan, localPlan] = plans
+
+    // Both provider queries must drive from agent_session_message (session_id=?) before probing ai_usage_record.
+    for (const plan of [providerPlan, latestTtftPlan]) {
+      expect(plan[0]).toMatch(/^SEARCH m USING COVERING INDEX .* \(session_id=\?\)/)
+      expect(plan[1]).toMatch(
+        /^SEARCH r USING INDEX ai_usage_record_message_created_idx \(message_kind=\? AND message_id=\?\)/
+      )
+      expect(plan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
+    }
+
+    // Local turn usage query must use the partial index scoped to session_id + localTurnUsage object.
+    expect(localPlan[0]).toBe('SEARCH m USING INDEX agent_session_message_session_local_turn_usage_idx (session_id=?)')
+    expect(
+      localPlan.some((detail) =>
+        detail.includes('ai_usage_record_message_created_idx (message_kind=? AND message_id=?)')
+      )
+    ).toBe(true)
+    expect(localPlan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
   })
 })

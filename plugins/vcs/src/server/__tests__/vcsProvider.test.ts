@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -9,11 +9,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { PluginStorageHandle } from '@cherrystudio/plugin-sdk/server'
 
 import type { VcsChangedFile, VcsProvider } from '../../contract'
+import { executeAction } from '../actions'
 import { createGit } from '../git'
 import { createGitVcsProvider } from '../vcsProvider'
 
 const env = {
   ...process.env,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
   GIT_AUTHOR_NAME: 't',
   GIT_AUTHOR_EMAIL: 't@t',
   GIT_COMMITTER_NAME: 't',
@@ -263,10 +266,10 @@ describe('createGitVcsProvider', () => {
     await writeFile(path.join(repo, 'b.txt'), 'b1\nb2\n')
     await writeFile(path.join(repo, 'new.txt'), 'n1\nn2\n')
 
-    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toMatchObject([
       { path: 'a.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false }
     ])
-    expect(byPath(await provider.getDiffSummary(repo, { kind: 'unstaged' }))).toEqual([
+    expect(byPath(await provider.getDiffSummary(repo, { kind: 'unstaged' }))).toMatchObject([
       { path: 'b.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false },
       { path: 'new.txt', previousPath: null, kind: 'untracked', additions: 2, deletions: 0, binary: false }
     ])
@@ -280,7 +283,7 @@ describe('createGitVcsProvider', () => {
   it('reports renames with their original path and diffs a single file', async () => {
     sh(repo, 'mv', 'b.txt', 'c.txt')
 
-    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toMatchObject([
       { path: 'c.txt', previousPath: 'b.txt', kind: 'renamed', additions: 0, deletions: 0, binary: false }
     ])
 
@@ -295,9 +298,37 @@ describe('createGitVcsProvider', () => {
     expect(diff.patch).toContain('rename from b.txt')
 
     const { sha } = await provider.commit(repo, { message: 'refactor: rename b to c' })
-    expect(await provider.getDiffSummary(repo, { kind: 'commit', sha })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'commit', sha })).toMatchObject([
       { path: 'c.txt', previousPath: 'b.txt', kind: 'renamed', additions: 0, deletions: 0, binary: false }
     ])
+  })
+
+  it('shows what a merge brought into the current branch in both the summary and file patch', async () => {
+    sh(repo, 'checkout', '-b', 'feature')
+    await writeFile(path.join(repo, 'a.txt'), 'a1\na2\na3\n')
+    sh(repo, 'commit', '-am', 'extend a')
+    sh(repo, 'checkout', 'main')
+    await writeFile(path.join(repo, 'b.txt'), 'b1\nb2\n')
+    sh(repo, 'commit', '-am', 'extend b')
+    sh(repo, 'merge', '--no-ff', 'feature', '-m', 'merge feature')
+
+    const [merge] = await provider.listCommits(repo, { limit: 1 })
+    const scope = { kind: 'commit', sha: merge.sha } as const
+    expect(await provider.getDiffSummary(repo, scope)).toMatchObject([
+      { path: 'a.txt', kind: 'modified', additions: 1, deletions: 0 }
+    ])
+    expect((await provider.getFileDiff(repo, scope, 'a.txt')).patch).toContain('+a3')
+  })
+
+  it('keeps patch lines parseable with forced Git color for tracked, recreated and untracked files', async () => {
+    sh(repo, 'config', 'color.diff', 'always')
+    sh(repo, 'rm', '--cached', 'b.txt')
+
+    for (const file of ['a.txt', 'b.txt', 'new.txt']) {
+      await writeFile(path.join(repo, file), 'revised\n')
+      const { patch } = await provider.getFileDiff(repo, { kind: 'working' }, file)
+      expect.soft(patch, file).toContain('\n+revised\n')
+    }
   })
 
   it('diffs an untracked file only in scopes that include untracked paths', async () => {
@@ -321,9 +352,31 @@ describe('createGitVcsProvider', () => {
     sh(repo, 'commit', '-am', 'main: extend b')
     sh(repo, 'checkout', 'feat/target')
 
-    expect(await provider.getDiffSummary(repo, { kind: 'target', targetBranch: 'main' })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'target', targetBranch: 'main' })).toMatchObject([
       { path: 'a.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false }
     ])
+  })
+
+  it('produces content-sensitive contentDigest that changes even when line counts stay equal, supports hint-based getFileDiff, and classifies ignored paths', async () => {
+    await writeFile(path.join(repo, '.gitignore'), '.context/\n*.tmp\n')
+    await writeFile(path.join(repo, 'a.txt'), 'a1\nalpha\n')
+    const [first] = (await provider.getDiffSummary(repo, { kind: 'working' })).filter((f) => f.path === 'a.txt')
+    expect(first?.contentDigest).toBeTruthy()
+
+    await writeFile(path.join(repo, 'a.txt'), 'a1\nbeta1\n')
+    const [second] = (await provider.getDiffSummary(repo, { kind: 'working' })).filter((f) => f.path === 'a.txt')
+    expect(second?.additions).toBe(first?.additions)
+    expect(second?.deletions).toBe(first?.deletions)
+    expect(second?.contentDigest).toBeTruthy()
+    expect(second?.contentDigest).not.toBe(first?.contentDigest)
+
+    const hintDiff = await provider.getFileDiff(repo, { kind: 'working' }, 'a.txt', {
+      hint: { kind: 'modified', previousPath: null }
+    })
+    expect(hintDiff.patch).toContain('+beta1')
+
+    const ignored = await provider.checkIgnored?.(repo, ['.context/cherry-electron-dev/step2.mjs', 'a.txt', 'foo.tmp'])
+    expect(ignored).toEqual(['.context/cherry-electron-dev/step2.mjs', 'foo.tmp'])
   })
 
   it('lists branches, resolves the target branch, and checks out a new branch', async () => {
@@ -390,6 +443,75 @@ describe('createGitVcsProvider', () => {
     sh(repo, 'tag', 'origin/main')
 
     expect((await provider.getStatus(repo)).upstream).toBe('origin/main')
+  })
+
+  function setupUnpublishedTopic() {
+    const fork = path.join(tmp, 'fork.git')
+    sh(tmp, 'init', '--bare', '-b', 'main', fork)
+    sh(repo, 'remote', 'add', 'fork', fork)
+    sh(repo, 'checkout', '--no-track', '-b', 'topic')
+    return fork
+  }
+
+  it.each(['remote.pushDefault', 'branch.topic.pushRemote'])(
+    'publishes a new branch to %s instead of origin',
+    async (key) => {
+      const fork = setupUnpublishedTopic()
+      sh(repo, 'config', 'remote.pushDefault', 'origin')
+      sh(repo, 'config', key, 'fork')
+
+      await provider.push(repo, { branch: 'topic', setUpstream: true })
+
+      expect(sh(remote, 'branch', '--list', 'topic')).toBe('')
+      expect(sh(fork, 'rev-parse', 'refs/heads/topic')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+      expect(sh(repo, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('fork/topic')
+    }
+  )
+
+  it.each(['configured', 'explicit'])('rejects the %s local publish target without falling back', async (source) => {
+    const fork = setupUnpublishedTopic()
+    sh(repo, 'config', 'remote.pushDefault', 'fork')
+    if (source === 'configured') sh(repo, 'config', 'branch.topic.pushRemote', '.')
+
+    await expect(
+      provider.push(repo, { branch: 'topic', setUpstream: true, remote: source === 'explicit' ? '.' : undefined })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', data: { reason: 'local_publish_target' } })
+
+    expect(sh(repo, 'for-each-ref', '--format=%(upstream)', 'refs/heads/topic')).toBe('')
+    expect(sh(remote, 'branch', '--list', 'topic')).toBe('')
+    expect(sh(fork, 'branch', '--list', 'topic')).toBe('')
+  })
+
+  it('publishes to the only remote when it is not named origin', async () => {
+    sh(repo, 'remote', 'rename', 'origin', 'team')
+    sh(repo, 'checkout', '--no-track', '-b', 'topic')
+    await provider.push(repo, { branch: 'topic', setUpstream: true })
+    expect(sh(repo, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('team/topic')
+  })
+
+  it('publishes the branch and sets its upstream when a tag shares its name', async () => {
+    sh(repo, 'tag', 'release')
+    sh(repo, 'checkout', '--no-track', '-b', 'release')
+    await writeFile(path.join(repo, 'a.txt'), 'release\n')
+    await provider.stage(repo, [])
+    await provider.commit(repo, { message: 'prepare release' })
+
+    await provider.push(repo, { branch: 'release', setUpstream: true })
+
+    expect(sh(remote, 'rev-parse', 'refs/heads/release')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+    expect(sh(remote, 'tag', '--list', 'release')).toBe('')
+    expect(sh(repo, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/release')
+  })
+
+  it('honors the configured push destination when publishing without an explicit destination', async () => {
+    sh(repo, 'checkout', '--no-track', '-b', 'topic')
+    sh(repo, 'config', 'remote.origin.push', 'refs/heads/topic:refs/heads/published')
+
+    await provider.push(repo, { branch: 'topic', setUpstream: true })
+
+    expect(sh(remote, 'branch', '--list', 'topic')).toBe('')
+    expect(sh(remote, 'rev-parse', 'refs/heads/published')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+    expect(sh(repo, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/published')
   })
 
   it('pushes a new branch with upstream, then fetches and pulls a peer commit', async () => {
@@ -465,7 +587,9 @@ describe('createGitVcsProvider', () => {
         beforeTreeOid: before.treeOid,
         afterTreeOid: after.treeOid
       })
-    ).toEqual([{ path: 'turn.txt', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false }])
+    ).toMatchObject([
+      { path: 'turn.txt', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false }
+    ])
 
     // The snapshot wrote to a throwaway index, so the real one must still be clean.
     expect(await provider.getStatus(repo)).toMatchObject({ dirtyCount: 1, stagedCount: 0, untrackedCount: 1 })
@@ -496,6 +620,14 @@ describe('createGitVcsProvider', () => {
     const diff = await provider.getFileDiff(repo, { kind: 'working' }, 'huge.txt')
     expect(diff).toMatchObject({ path: 'huge.txt', kind: 'untracked', binary: false, truncated: true })
     expect(diff.patch.length).toBeLessThanOrEqual(512 * 1024)
+  })
+
+  it('caps patches by UTF-8 byte length without splitting multibyte characters', async () => {
+    await writeFile(path.join(repo, 'multibyte.txt'), `${'😀'.repeat(300 * 1024)}\n`)
+    const diff = await provider.getFileDiff(repo, { kind: 'working' }, 'multibyte.txt')
+    expect(diff).toMatchObject({ path: 'multibyte.txt', kind: 'untracked', binary: false, truncated: true })
+    expect(Buffer.byteLength(diff.patch, 'utf8')).toBeLessThanOrEqual(512 * 1024)
+    expect(diff.patch.isWellFormed()).toBe(true)
   })
 
   it('validates createWorktree refs and matches canonical paths across symlinks', async () => {
@@ -597,7 +729,7 @@ describe('createGitVcsProvider', () => {
     await writeFile(path.join(unborn, 'draft.ts'), 'newer-working-line\n')
 
     const workingSummary = await provider.getDiffSummary(unborn, { kind: 'working' })
-    expect(workingSummary).toEqual([
+    expect(workingSummary).toMatchObject([
       { path: 'draft.ts', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false }
     ])
 
@@ -616,7 +748,7 @@ describe('createGitVcsProvider', () => {
     await writeFile(path.join(repo, 'b.txt'), 'b1\n')
 
     const workingSummary = await provider.getDiffSummary(repo, { kind: 'working' })
-    expect(workingSummary).toEqual([
+    expect(workingSummary).toMatchObject([
       { path: 'a.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false }
     ])
 
@@ -633,6 +765,39 @@ describe('createGitVcsProvider', () => {
       'a.txt',
       'b.txt'
     ])
+  })
+
+  it.each(['commit', 'commit-push'])(
+    'includes the unstaged source deletion of a selected working rename on %s',
+    async (actionId) => {
+      await rename(path.join(repo, 'a.txt'), path.join(repo, 'renamed a.txt'))
+      await writeFile(path.join(repo, 'b.txt'), 'staged separately\n')
+      await provider.stage(repo, ['renamed a.txt', 'b.txt'])
+      const files = await provider.getDiffSummary(repo, { kind: 'working' })
+      expect(files).toContainEqual(
+        expect.objectContaining({ kind: 'renamed', previousPath: 'a.txt', path: 'renamed a.txt' })
+      )
+      const result = await executeAction(
+        provider,
+        { workspacePath: repo, actionId, target: 'main', message: 'move a', paths: ['renamed a.txt'] },
+        new AbortController().signal
+      )
+      expect(result.kind).toBe('success')
+      expect(sh(repo, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n')).toEqual(['b.txt', 'renamed a.txt'])
+      expect(sh(repo, 'show', 'HEAD:renamed a.txt')).toBe('a1\na2')
+      expect(sh(repo, 'show', 'HEAD:b.txt')).toBe('b1')
+      expect(sh(repo, 'show', ':b.txt')).toBe('staged separately')
+      if (actionId === 'commit-push') expect(sh(remote, 'rev-parse', 'main')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+    }
+  )
+
+  it('does not include the new contents of a separately recreated rename source', async () => {
+    sh(repo, 'mv', 'a.txt', 'moved.txt')
+    await writeFile(path.join(repo, 'a.txt'), 'not selected\n')
+    await provider.commit(repo, { message: 'move only', paths: ['moved.txt'] })
+    expect(sh(repo, 'show', 'HEAD:moved.txt')).toBe('a1\na2')
+    expect(sh(repo, 'show', 'HEAD:a.txt')).toBe('a1\na2')
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('not selected\n')
   })
 
   it('allows stage and selective commit for already-staged renames and deletions', async () => {
@@ -859,5 +1024,95 @@ describe('createGitVcsProvider', () => {
     const binaryModeTextDiff = await binaryPatchProvider.getFileDiff(repo, { kind: 'working' }, 'a.txt')
     expect(binaryModeTextDiff.binary).toBe(false)
     expect(binaryModeTextDiff.patch).toContain('+GIT binary patch')
+  })
+
+  it('reconciles git rm --cached plus worktree edits as a modification even with a modified hint', async () => {
+    sh(repo, 'rm', '--cached', 'a.txt')
+    await writeFile(path.join(repo, 'a.txt'), 'a1\na2-edited\n')
+
+    const summary = await provider.getDiffSummary(repo, { kind: 'working' })
+    const entry = summary.find((item) => item.path === 'a.txt')
+    expect(entry?.kind).toBe('modified')
+
+    // Production vcsDiffSource passes the reconciled `modified` hint; fast path must not return a deletion patch.
+    const diff = await provider.getFileDiff(repo, { kind: 'working' }, 'a.txt', {
+      hint: { kind: entry!.kind, previousPath: entry!.previousPath }
+    })
+    expect(diff.kind).toBe('modified')
+    expect(diff.patch).not.toContain('deleted file mode')
+    expect(diff.patch).toContain('+a2-edited')
+  })
+
+  it('evaluates checkIgnored relative to a subdirectory workspace rather than the repo root', async () => {
+    await writeFile(path.join(repo, '.gitignore'), '/ignored.txt\n*.log\n')
+    const subDir = path.join(repo, 'packages', 'app')
+    await mkdir(subDir, { recursive: true })
+    await writeFile(path.join(subDir, 'ignored.txt'), 'not root ignored\n')
+    await writeFile(path.join(subDir, 'debug.log'), 'ignored by glob\n')
+
+    const ignored = await provider.checkIgnored?.(subDir, ['ignored.txt', 'debug.log'])
+    expect(ignored).toEqual(['debug.log'])
+  })
+
+  it('changes contentDigest when a tracked or untracked symlink is retargeted between equal-content files', async () => {
+    await writeFile(path.join(repo, 'two.txt'), 'same content\n')
+    await writeFile(path.join(repo, 'three.txt'), 'same content\n')
+    await symlink('two.txt', path.join(repo, 'tracked-link'))
+    sh(repo, 'add', 'two.txt', 'three.txt', 'tracked-link')
+    sh(repo, 'commit', '-m', 'add symlink fixture')
+
+    // Retarget tracked symlink to three.txt (same target file contents, different symlink target).
+    await rm(path.join(repo, 'tracked-link'))
+    await symlink('three.txt', path.join(repo, 'tracked-link'))
+    await symlink('two.txt', path.join(repo, 'untracked-link'))
+
+    const summary1 = await provider.getDiffSummary(repo, { kind: 'working' })
+    const trackedDigest1 = summary1.find((f) => f.path === 'tracked-link')?.contentDigest
+    const untrackedDigest1 = summary1.find((f) => f.path === 'untracked-link')?.contentDigest
+    expect(trackedDigest1).toBeTruthy()
+    expect(untrackedDigest1).toBeTruthy()
+
+    // Retarget both symlinks to a third equal-content file.
+    await writeFile(path.join(repo, 'four.txt'), 'same content\n')
+    await rm(path.join(repo, 'tracked-link'))
+    await symlink('four.txt', path.join(repo, 'tracked-link'))
+    await rm(path.join(repo, 'untracked-link'))
+    await symlink('three.txt', path.join(repo, 'untracked-link'))
+
+    const summary2 = await provider.getDiffSummary(repo, { kind: 'working' })
+    expect(summary2.find((f) => f.path === 'tracked-link')?.contentDigest).not.toBe(trackedDigest1)
+    expect(summary2.find((f) => f.path === 'untracked-link')?.contentDigest).not.toBe(untrackedDigest1)
+  })
+
+  it('rejects stale untracked hints after git add or .gitignore addition while keeping live untracked fast path', async () => {
+    await writeFile(path.join(repo, 'staged-later.txt'), 'staged content\n')
+    await writeFile(path.join(repo, 'ignored-later.txt'), 'ignored content\n')
+    await writeFile(path.join(repo, 'still-untracked.txt'), 'live untracked\n')
+
+    const summary = await provider.getDiffSummary(repo, { kind: 'unstaged' })
+    expect(summary.map((f) => f.path)).toEqual(
+      expect.arrayContaining(['staged-later.txt', 'ignored-later.txt', 'still-untracked.txt'])
+    )
+
+    // Mutate repository state after summary capture: stage one file and gitignore another.
+    sh(repo, 'add', 'staged-later.txt')
+    await writeFile(path.join(repo, '.gitignore'), 'ignored-later.txt\n')
+
+    const staleHint = { hint: { kind: 'untracked' as const, previousPath: null } }
+    await expect(provider.getFileDiff(repo, { kind: 'unstaged' }, 'staged-later.txt', staleHint)).rejects.toMatchObject(
+      { code: 'NOT_FOUND' }
+    )
+    await expect(provider.getFileDiff(repo, { kind: 'working' }, 'ignored-later.txt', staleHint)).rejects.toMatchObject(
+      { code: 'NOT_FOUND' }
+    )
+    // In working scope, the newly staged file falls back to tracked `added` diff instead of `untracked`.
+    const workingStaged = await provider.getFileDiff(repo, { kind: 'working' }, 'staged-later.txt', staleHint)
+    expect(workingStaged).toMatchObject({ path: 'staged-later.txt', kind: 'added', binary: false })
+    expect(workingStaged.patch).toContain('+staged content')
+
+    // Genuinely untracked file still succeeds on the fast path.
+    const liveUntracked = await provider.getFileDiff(repo, { kind: 'working' }, 'still-untracked.txt', staleHint)
+    expect(liveUntracked).toMatchObject({ path: 'still-untracked.txt', kind: 'untracked', binary: false })
+    expect(liveUntracked.patch).toContain('+live untracked')
   })
 })

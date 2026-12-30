@@ -74,6 +74,26 @@ describe('messageSelection', () => {
     expect(getSelectedMessagesPlainText(['b', 'a'], messages, partsByMessageId)).toBe('first\n\n---\n\nsecond')
   })
 
+  it('copies final answers without commentary and keeps commentary-only replies', () => {
+    const messages = [createMessage('a'), createMessage('b')]
+    const partsByMessageId: Record<string, CherryMessagePart[]> = {
+      a: [{ type: 'text', text: 'Still checking.', providerMetadata: { codex: { phase: 'commentary' } } }],
+      b: [
+        { type: 'text', text: 'Looking up the domain.', providerMetadata: { codex: { phase: 'commentary' } } },
+        { type: 'text', text: 'Reading the sources.', providerMetadata: { codex: { phase: 'commentary' } } },
+        {
+          type: 'text',
+          text: 'Example domains are for documentation.',
+          providerMetadata: { codex: { phase: 'final_answer' } }
+        }
+      ]
+    }
+
+    expect(getSelectedMessagesPlainText(['b', 'a'], messages, partsByMessageId)).toBe(
+      'Still checking.\n\n---\n\nExample domains are for documentation.'
+    )
+  })
+
   it('copies composer skill tokens as pasteable markers instead of hidden prompt text', () => {
     const messages = [createMessage('a', 'user')]
     const partsByMessageId: Record<string, CherryMessagePart[]> = {
@@ -168,8 +188,41 @@ describe('messageSelection', () => {
     expect(getSelectedMessagesPlainText(['a'], messages, partsByMessageId)).toBe(`${quotedPromptText} Reply`)
   })
 
-  it('creates rich clipboard content for selected composer token messages in visible order', () => {
-    const messages = [createMessage('a', 'user'), createMessage('b', 'user')]
+  it('copies reply token messages with the expanded quote and reply text intact', () => {
+    const messages = [createMessage('a', 'user')]
+    const replyPromptText = '<blockquote>\n\nSelected message text\n</blockquote>\nReply text'
+    const partsByMessageId: Record<string, CherryMessagePart[]> = {
+      a: [
+        {
+          type: 'text',
+          text: replyPromptText,
+          providerMetadata: {
+            cherry: {
+              composer: {
+                version: 1,
+                tokens: [
+                  {
+                    id: 'reply-1',
+                    kind: 'reply',
+                    label: 'Reply',
+                    description: 'Selected message text',
+                    index: 0,
+                    textOffset: 0,
+                    promptText: replyPromptText
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+
+    expect(getSelectedMessagesPlainText(['a'], messages, partsByMessageId)).toBe(replyPromptText)
+  })
+
+  it('copies composer tokens and final answers without commentary in rich clipboard content', () => {
+    const messages = [createMessage('a', 'user'), createMessage('b')]
     const partsByMessageId: Record<string, CherryMessagePart[]> = {
       a: [
         {
@@ -194,7 +247,10 @@ describe('messageSelection', () => {
           }
         }
       ],
-      b: [{ type: 'text', text: 'second' }]
+      b: [
+        { type: 'text', text: 'Checking first.', providerMetadata: { codex: { phase: 'commentary' } } },
+        { type: 'text', text: 'second', providerMetadata: { codex: { phase: 'final_answer' } } }
+      ]
     }
 
     const content = getSelectedMessagesRichClipboardContent(['b', 'a'], messages, partsByMessageId)

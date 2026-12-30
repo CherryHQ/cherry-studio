@@ -1,7 +1,8 @@
 import type { TFunction } from 'i18next'
-import { AlarmClock, Clock3, LoaderCircle, Pause, Radio } from 'lucide-react'
+import { AlarmClock, CircleDot, Clock3, Pause, Radio } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpEventSubscriptionReasonCode, McpEventSubscriptionSummary } from '@cherrystudio/protocol/domain/mcp'
 import { Button } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import {
@@ -10,11 +11,7 @@ import {
 } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { isTaskRunQueued, isTaskRunRunning, type TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { cn } from '@renderer/utils/style'
-import {
-  MCP_EVENTS_CIRCUIT_BREAKER_LIMIT,
-  type McpEventSubscriptionReasonCode,
-  type McpEventSubscriptionSummary
-} from '@shared/types/mcpEvents'
+import { MCP_EVENTS_CIRCUIT_BREAKER_LIMIT } from '@shared/utils/mcp'
 
 import { useMinuteTick } from '../ScheduledTaskRuns'
 import { WATCH_STATUS_LABEL_KEYS } from './SessionMcpConnectorsSection'
@@ -63,8 +60,7 @@ function scheduledTaskSubtitle(
 }
 
 function renderScheduledTaskIcon({ task, run }: TaskConversation) {
-  if (isTaskRunRunning(run))
-    return <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 text-info motion-safe:animate-spin" />
+  if (isTaskRunRunning(run)) return <CircleDot aria-hidden="true" className="size-3.5 shrink-0 text-info" />
   if (isTaskRunQueued(run)) return <Clock3 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
   if (task.status === 'missed') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
   if (task.status === 'paused') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />

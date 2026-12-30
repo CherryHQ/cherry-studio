@@ -1,10 +1,12 @@
-import { createContext, use } from 'react'
+import { createContext, type RefObject, use } from 'react'
 
-import type { GenUiFormState } from '@cherrystudio/gen-ui-protocol'
+import type { GenUiDocument, GenUiFormState, GenUiSort } from '@cherrystudio/gen-ui-protocol'
 
 import type { GenUiImageComponent } from './image'
 
 export interface GenUiContextValue {
+  document?: GenUiDocument
+  root?: RefObject<HTMLDivElement | null>
   /** False while the UI streams, a reply is generating, or the surface cannot send messages. */
   interactive: boolean
   /** Whether this `render_ui` input is still streaming. */
@@ -19,7 +21,12 @@ export interface GenUiContextValue {
   /** Field values as shown and each Button's state. */
   state: GenUiFormState
   setValue: (name: string, value: unknown) => void
-  send: (message: string) => void
+  send?: (message: string) => void
+  actions?: ReadonlyMap<string, () => void>
+  localFields: ReadonlySet<string>
+  selected: ReadonlyMap<string, string>
+  select: (id: string, tab: string) => void
+  sort: (id: string, sort: GenUiSort | undefined) => void
 }
 
 export const GenUiContext = createContext<GenUiContextValue>({
@@ -27,7 +34,10 @@ export const GenUiContext = createContext<GenUiContextValue>({
   streaming: false,
   state: { values: new Map(), buttons: new Map() },
   setValue: () => {},
-  send: () => {}
+  localFields: new Set(),
+  selected: new Map(),
+  select: () => {},
+  sort: () => {}
 })
 
 export function useGenUi(): GenUiContextValue {

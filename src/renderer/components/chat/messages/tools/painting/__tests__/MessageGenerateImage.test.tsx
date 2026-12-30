@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { CherryMessagePart } from '@shared/data/types/message'
 import type * as SharedFileUtils from '@shared/utils/file'
 
+import { projectToolCall } from '../../model/projectToolCall'
 import type { ToolCallView, ToolExecutionState } from '../../model/toolCallView'
+import { isGeneratedImageResultPart } from '../generateImageTool'
 import { MessageGenerateImageToolTitle } from '../MessageGenerateImage'
 
 const mocks = vi.hoisted(() => ({
@@ -92,8 +95,11 @@ describe('MessageGenerateImageToolTitle', () => {
     }
   })
 
-  it('renders the generated images resolved to file URLs', async () => {
-    render(<MessageGenerateImageToolTitle view={createImageView({ rawOutput: [{ id: 'f1', name: 'a.png' }] })} />)
+  it.each([
+    { id: 'f1', name: 'a.png' },
+    { id: 'f1', name: 'a.png', metadata: { format: 'png', frameCount: 1 }, warning: 'GIF request not met' }
+  ])('renders historical and inspected generated images resolved to file URLs: %j', async (file) => {
+    render(<MessageGenerateImageToolTitle view={createImageView({ rawOutput: [file] })} />)
     await waitFor(() => expect(screen.getByTestId('image-viewer')).toHaveTextContent('file:///data/f1.png'))
     expect(mocks.getPhysicalPath).toHaveBeenCalledWith({ id: 'f1' })
   })
@@ -245,5 +251,75 @@ describe('MessageGenerateImageToolTitle', () => {
     expect(screen.getByText('agent.toolPermission.decisionDenied')).toBeInTheDocument()
     expect(screen.getByText('Use the approved image provider instead')).toBeInTheDocument()
     expect(screen.queryByTestId('spinner')).not.toBeInTheDocument()
+  })
+
+  it.each(['mcp__image_generation__generate_image', 'mcp__cherry_tools__generate_image'])(
+    'renders Pi nested %s GenerateImageOutput via file.get_physical_path without failure copy',
+    async (toolName) => {
+      const part: CherryMessagePart = {
+        type: 'dynamic-tool',
+        toolCallId: 'script-1/1',
+        toolName,
+        state: 'output-available',
+        input: { prompt: 'a red square' },
+        output: [{ id: 'f1', name: 'red-square.png' }],
+        callProviderMetadata: {
+          pi: { parentToolCallId: 'script-1', nested: true, resultOmitted: false },
+          cherry: {
+            transport: 'pi-durable',
+            tool: { type: 'mcp', serverId: 'image-generation', serverName: 'image-generation', name: 'generate_image' }
+          }
+        }
+      }
+      expect(isGeneratedImageResultPart(part)).toBe(true)
+      render(<MessageGenerateImageToolTitle view={projectToolCall(part)!} />)
+      await waitFor(() => expect(screen.getByTestId('image-viewer')).toHaveTextContent('file:///data/f1.png'))
+      expect(mocks.getPhysicalPath).toHaveBeenCalledWith({ id: 'f1' })
+      expect(screen.queryByText('chat.input.tools.generate_image.failed')).not.toBeInTheDocument()
+    }
+  )
+
+  it.each([
+    {
+      label: 'plain text failure note',
+      part: {
+        type: 'dynamic-tool' as const,
+        toolCallId: 'script-1/2',
+        toolName: 'mcp__image_generation__generate_image',
+        state: 'output-available' as const,
+        input: { prompt: 'a red square' },
+        output: 'No painting model is configured',
+        callProviderMetadata: {
+          pi: { parentToolCallId: 'script-1', nested: true, resultOmitted: false },
+          cherry: {
+            transport: 'pi-durable',
+            tool: { type: 'mcp', serverId: 'image-generation', serverName: 'image-generation', name: 'generate_image' }
+          }
+        }
+      }
+    },
+    {
+      label: 'output-error state',
+      part: {
+        type: 'dynamic-tool' as const,
+        toolCallId: 'script-1/3',
+        toolName: 'mcp__cherry_tools__generate_image',
+        state: 'output-error' as const,
+        input: { prompt: 'a blue circle' },
+        errorText: 'Image generation failed',
+        callProviderMetadata: {
+          pi: { parentToolCallId: 'script-1', nested: true, resultOmitted: false },
+          cherry: {
+            transport: 'pi-durable',
+            tool: { type: 'mcp', serverId: 'image-generation', serverName: 'image-generation', name: 'generate_image' }
+          }
+        }
+      }
+    }
+  ])('renders failure copy for Pi nested generate_image with $label', ({ part }) => {
+    expect(isGeneratedImageResultPart(part)).toBe(false)
+    render(<MessageGenerateImageToolTitle view={projectToolCall(part)!} />)
+    expect(screen.getByText('chat.input.tools.generate_image.failed')).toBeInTheDocument()
+    expect(screen.queryByTestId('image-viewer')).not.toBeInTheDocument()
   })
 })

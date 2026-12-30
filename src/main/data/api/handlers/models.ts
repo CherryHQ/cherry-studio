@@ -157,20 +157,18 @@ export const modelHandlers: HandlersFor<ModelSchemas> = {
           })
         }
       }
-      for (const uniqueModelId of parsed.toRemove) {
-        const { providerId } = parseOrValidationError(uniqueModelId)
-        if (providerId !== params.providerId) {
-          throw DataApiErrorFactory.validation({
-            toRemove: [`'${uniqueModelId}' providerId does not match URL providerId '${params.providerId}'`]
-          })
+      for (const field of ['toRemove', 'ollamaVisionIds'] as const) {
+        for (const uniqueModelId of parsed[field] ?? []) {
+          const { providerId } = parseOrValidationError(uniqueModelId)
+          if (providerId !== params.providerId) {
+            throw DataApiErrorFactory.validation({
+              [field]: [`'${uniqueModelId}' providerId does not match URL providerId '${params.providerId}'`]
+            })
+          }
         }
       }
-
       const items = await enrichCreateItems(parsed.toAdd)
-      const models = modelService.reconcileForProvider(params.providerId, {
-        toAdd: items,
-        toRemove: parsed.toRemove
-      })
+      const models = modelService.reconcileForProvider(params.providerId, { ...parsed, toAdd: items })
       // Override the default POST → 201: the response is the resulting
       // collection state for the provider, not a newly-created single resource.
       return { data: models, status: SuccessStatus.OK }
