@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { mkdir, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import { AgentEntitySchema } from '../../../src/shared/data/api/schemas/agents'
 import { AgentSessionMessageEntitySchema } from '../../../src/shared/data/api/schemas/agentSessionMessages'
 import { AgentSessionEntitySchema, type AgentSessionEntity } from '../../../src/shared/data/api/schemas/agentSessions'
+import { AgentWorkspaceEntitySchema } from '../../../src/shared/data/api/schemas/agentWorkspaces'
 import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { startMockChatServer } from '../../helpers/http/mockChatServer'
 import { selectSidebarApp } from '../regression/helpers/navigation'
@@ -23,6 +26,12 @@ test('Fork from a user message rebuilds a child ending at that input and links b
   const childName = `${sessionName} (1)`
   const prompt = `Fork boundary request ${suffix}`
   const replyMarker = `FORK_BOUNDARY_REPLY_${suffix}`
+  // The app copies a system workspace before forking, and its copy scan rejects any path whose real
+  // path differs from the resolved path (the smoke temp root is /tmp -> /private/tmp on macOS).
+  // A user workspace is shared with the child without a copy, so the fork path stays testable.
+  const profileRoot = await realpath(process.env.CS_DEV_PROFILE_ROOT!)
+  const forkWorkspacePath = join(profileRoot, `fork-boundary-workspace-${suffix}`)
+  await mkdir(forkWorkspacePath, { recursive: true })
   let agentId: string | undefined
   let previous: { naming: boolean; suggestions: boolean } | undefined
   const consoleProblems: string[] = []
@@ -158,15 +167,21 @@ test('Fork from a user message rebuilds a child ending at that input and links b
     expect(created).toMatchObject({ ok: true })
     const agent = AgentEntitySchema.parse((created as { data: unknown }).data)
     agentId = agent.id
+    const registeredWorkspace = await page.evaluate(
+      ({ path, name }) => window.api.ipcApi.request('ai.agent.workspace.register', { path, name }),
+      { path: forkWorkspacePath, name: `Fork boundary workspace ${suffix}` }
+    )
+    expect(registeredWorkspace).toMatchObject({ ok: true })
+    const workspace = AgentWorkspaceEntitySchema.parse((registeredWorkspace as { data: unknown }).data)
     const sessionResponse = await page.evaluate(
-      ({ agentId, name }) =>
+      ({ agentId, name, workspaceId }) =>
         window.api.dataApi.request({
           id: `fork-boundary-session-${name}`,
           method: 'POST',
           path: '/agent-sessions',
-          body: { agentId, name, workspace: { type: 'system' } }
+          body: { agentId, name, workspace: { type: 'user', workspaceId } }
         }),
-      { agentId, name: sessionName }
+      { agentId, name: sessionName, workspaceId: workspace.id }
     )
     expect(sessionResponse.status).toBe(201)
     const session = AgentSessionEntitySchema.parse(sessionResponse.data)
@@ -238,7 +253,7 @@ test('Fork from a user message rebuilds a child ending at that input and links b
     const forkDeadline = Date.now() + 30_000
     while (Date.now() < forkDeadline) {
       if (await continueInSource.isVisible()) break
-      const toast = (await notifications.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+      const toast = (await notifications.allInnerTexts().catch(() => [])).join(' ').replace(/\s+/g, ' ').trim()
       if (toast && !observed.includes(`toast: ${toast}`)) observed.push(`toast: ${toast}`)
       if (!createdChild) {
         createdChild = (await listAgentSessions(agent.id)).find((item) => item.name === childName)
