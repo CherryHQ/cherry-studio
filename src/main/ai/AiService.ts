@@ -198,6 +198,13 @@ const PROBE_INPUT_IMAGE_BASE64 = PROBE_INPUT_IMAGE_DATA_URL.slice('data:image/pn
 const EDIT_ONLY_PROBE_FALLBACK_MODES: readonly ImageGenerationMode[] = ['edit', 'remix', 'upscale', 'merge']
 type MutableNativeFileSupport = { -readonly [K in keyof RequiredNativeFileSupport]: RequiredNativeFileSupport[K] }
 
+function audioDataUrlBytes(mediaType: string, data: unknown): number {
+  if (typeof data === 'string' && /^data:/i.test(data)) return data.length
+  if (typeof data !== 'string' && !(data instanceof Uint8Array) && !(data instanceof ArrayBuffer)) return 0
+  const encodedBytes = typeof data === 'string' ? data.length : 4 * Math.ceil(data.byteLength / 3)
+  return `data:${mediaType};base64,`.length + encodedBytes
+}
+
 /** Native attachment shapes preserved for the primary and therefore replayed unchanged to a fallback. */
 export function resolveRequiredNativeFileSupport(
   messages: ReadonlyArray<unknown> | undefined,
@@ -209,15 +216,18 @@ export function resolveRequiredNativeFileSupport(
     const m = message as { parts?: unknown[]; content?: unknown }
     const parts = Array.isArray(m.parts) ? m.parts : Array.isArray(m.content) ? m.content : []
     for (const part of parts) {
-      const p = part as { type?: string; mediaType?: string }
+      const p = part as { type?: string; mediaType?: string; url?: string; data?: unknown }
       if (p.type === 'image' && primarySupport.image) required.image = true
       if (p.type !== 'file' || typeof p.mediaType !== 'string') continue
       if (p.mediaType.startsWith('image/') && primarySupport.image) required.image = true
       else if (p.mediaType.startsWith('video/') && primarySupport.video) required.video = true
       else if (p.mediaType.startsWith('audio/') && primarySupport.audio) {
         required.audio = true
-        required.audioMediaTypes ??= []
-        required.audioMediaTypes.push(p.mediaType)
+        required.audioInputs ??= []
+        required.audioInputs.push({
+          mediaType: p.mediaType,
+          encodedBytes: audioDataUrlBytes(p.mediaType, p.data ?? p.url)
+        })
       } else if (p.mediaType === 'application/pdf' && primarySupport.pdf) required.pdf = true
     }
   }
@@ -1478,7 +1488,7 @@ export class AiService extends BaseService {
     let sdkMaxRetries = wrapModel ? 0 : options.maxRetries
     if (request.contextOwner !== 'caller' && request.requestOptions?.maxRetries !== 0) {
       const apiKeyFallbacks = buildApiKeyFallbackModels({
-        request,
+        request: parameterRequest,
         provider,
         model,
         assistant,
@@ -1509,7 +1519,7 @@ export class AiService extends BaseService {
         hasPersistedOutputs: () => Boolean((options.context as RequestContext | undefined)?.persistedOutputPaths?.size),
         diagnosticContext: { assistantId: request.assistantId },
         fallbacks: buildFallbackModels({
-          request,
+          request: parameterRequest,
           assistant,
           signal,
           primaryUniqueModelId: model.id,

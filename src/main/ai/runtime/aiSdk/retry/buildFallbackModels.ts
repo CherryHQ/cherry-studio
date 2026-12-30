@@ -26,7 +26,7 @@ import { modelRouterRegistry } from '@main/ai/routing'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { isAbortError } from '@main/utils/error'
-import { unsupportedOpenAIChatAudio } from '@shared/ai/nativeAudio'
+import { openAIResponsesAudioRejection, unsupportedOpenAIChatAudio } from '@shared/ai/nativeAudio'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { Assistant } from '@shared/data/types/assistant'
 import {
@@ -223,10 +223,14 @@ async function resolveFallback(
 
   // A fallback reuses the primary's native parts without running attachment routing again.
   if (
-    nativeFileSupport.audioInputPolicy === 'openai-chat' &&
-    required.audioMediaTypes?.some(unsupportedOpenAIChatAudio)
+    required.audioInputs?.some(({ mediaType, encodedBytes }) => {
+      if (nativeFileSupport.audioInputPolicy === 'openai-chat') return unsupportedOpenAIChatAudio(mediaType)
+      if (nativeFileSupport.audioInputPolicy === 'openai-responses')
+        return openAIResponsesAudioRejection(mediaType, encodedBytes)
+      return false
+    })
   ) {
-    logger.info('skipping Chat Completions fallback with unsupported audio', { uniqueModelId })
+    logger.info('skipping fallback with unsupported audio', { uniqueModelId })
     return null
   }
 

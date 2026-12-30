@@ -1308,13 +1308,20 @@ describe('AiService', () => {
       {
         [field]: [
           { type: 'text', text: '[audio attachment "old.ogg" omitted]' },
-          { type: 'file', mediaType: 'audio/wav' }
+          {
+            type: 'file',
+            mediaType: 'audio/wav',
+            ...(field === 'parts' ? { url: 'data:audio/wav;base64,YQ==' } : { data: new Uint8Array([97]) })
+          }
         ]
       }
     ]
     expect(
       resolveRequiredNativeFileSupport(messages, { image: false, pdf: false, audio: true, video: false })
-    ).toMatchObject({ audio: true, audioMediaTypes: ['audio/wav'] })
+    ).toMatchObject({
+      audio: true,
+      audioInputs: [{ mediaType: 'audio/wav', encodedBytes: 'data:audio/wav;base64,YQ=='.length }]
+    })
   })
 
   it('detects only native attachment shapes that the primary model preserves', () => {

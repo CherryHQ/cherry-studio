@@ -403,19 +403,23 @@ describe('buildFallbackModels', () => {
   })
 
   it.each([
-    ['audio/ogg', false],
-    ['audio/wav', true]
-  ] as const)('checks replayed %s before choosing a Chat Completions fallback', async (mediaType, supported) => {
+    ['openai-chat', 'audio/ogg', 512, false],
+    ['openai-chat', 'audio/wav', 512, true],
+    ['openai-responses', 'audio/ogg', 512, true],
+    ['openai-responses', 'audio/x-flac', 512, false],
+    ['openai-responses', 'audio/aac', 512, false],
+    ['openai-responses', 'audio/wav', 50 * 1024 * 1024 + 1, false]
+  ] as const)('checks %s support for replayed %s', async (audioInputPolicy, mediaType, encodedBytes, supported) => {
     getByKey.mockReturnValue(makeModel({ capabilities: [AUDIO] }))
     stubBuildAgentParams('gpt-audio')
     buildAgentParams.mockResolvedValue({
       ...(await buildAgentParams()),
-      nativeFileSupport: { ...ALL_NATIVE_SUPPORT, audioInputPolicy: 'openai-chat' }
+      nativeFileSupport: { ...ALL_NATIVE_SUPPORT, audioInputPolicy }
     })
     const [resolve] = buildFallbackModels({
       ...baseArgs,
       primaryUniqueModelId: 'google::gemini',
-      requiredNativeFileSupport: { ...NO_NATIVE_SUPPORT, audio: true, audioMediaTypes: [mediaType] },
+      requiredNativeFileSupport: { ...NO_NATIVE_SUPPORT, audio: true, audioInputs: [{ mediaType, encodedBytes }] },
       retryPolicy: policy(['openai::gpt-audio'])
     })
     expect((await resolve()) !== null).toBe(supported)
