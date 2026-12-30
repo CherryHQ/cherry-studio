@@ -386,6 +386,19 @@ describe('export', () => {
       expect(readTextMock).toHaveBeenCalledWith('/tmp/pasted_text.txt')
     })
 
+    it.each(['<add key="Region" value="east" />', '  # Setup\n**literal** [cite:3f2a1b9c-1]\n'])(
+      'keeps pasted text literal when stripping Markdown from the surrounding message: %s',
+      async (pasted) => {
+        const actual = await vi.importActual<typeof MarkdownUtils>('@renderer/utils/markdown')
+        vi.mocked(markdownToPlainText).mockImplementation(actual.markdownToPlainText)
+        readTextMock.mockResolvedValue(pasted)
+        const message = createPastedTextExportView('config', 'file:///tmp/config.txt', { preface: '**Check**: ' })
+
+        expect.soft(await messageToPlainText(message)).toBe(`Check: ${pasted}`)
+        expect.soft(await messagesToPlainText([message])).toBe(`User:\nCheck: ${pasted}`)
+      }
+    )
+
     it('should keep the token label when the pasted text file is unreadable', async () => {
       readTextMock.mockRejectedValue(new Error('ENOENT'))
       const testMessage = createExportView(
