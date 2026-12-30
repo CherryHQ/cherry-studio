@@ -13,19 +13,18 @@ import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
+import en from '../../../../src/renderer/i18n/locales/en-us.json'
 import { failResponse } from '../fixtures/responseError'
 import { revealVirtualized } from '../helpers/virtualList'
 import type { RegressionApp } from '../RegressionApp'
 import { prepareScenario } from '../setup'
 
-/** en-US `error.diagnosis.content`: the content-filter heading that replaces the HTTP 400 one. */
-const CONTENT_DIAGNOSIS = 'Content blocked by safety system, please modify and retry'
-/** en-US `error.diagnosis.bad_request`: the generic HTTP 400 heading. */
-const BAD_REQUEST_DIAGNOSIS = 'Provider request failed (HTTP 400)'
-/** en-US `error.http.400`: the request-parameter advice shown next to the HTTP 400 diagnosis. */
-const HTTP_400_ADVICE = 'Request failed. Please check if the request parameters are correct.'
-/** en-US `error.diagnosis.go_to_settings`: provider-settings recovery, offered for request failures only. */
-const GO_TO_SETTINGS = 'Go to Settings'
+const CONTENT_DIAGNOSIS = en['error.diagnosis.content']
+const BAD_REQUEST_DIAGNOSIS = en['error.diagnosis.bad_request']
+const HTTP_400_ADVICE = en['error.http.400']
+const GO_TO_SETTINGS = en['error.diagnosis.go_to_settings']
+// Catch either instruction if the generic advice is split or rephrased.
+const HTTP_400_INSTRUCTIONS = /\b(?:parameters?|reset(?:ting)?)\b/i
 /** DashScope's recorded input-moderation sentence and structured code. */
 const MODERATION_SENTENCE = 'Input text data may contain inappropriate content.'
 const MODERATION_CODE = 'data_inspection_failed'
@@ -88,15 +87,18 @@ const REJECTIONS: readonly Rejection[] = [DASHSCOPE_REJECTION, GATEWAY_REJECTION
 async function expectDiagnosis(card: Locator, rejection: Rejection): Promise<void> {
   await expect(card).toContainText(rejection.diagnosis, { timeout: 60_000 })
   await expect(card).toContainText(rejection.explanation)
+  // Match the full localized name so only the settings recovery button is selected.
+  const settingsRecovery = card.getByRole('button', { name: GO_TO_SETTINGS, exact: true })
   if (rejection.category === 'content') {
     await expect(card).not.toContainText(BAD_REQUEST_DIAGNOSIS)
     await expect(card).not.toContainText(HTTP_400_ADVICE)
-    await expect(card.getByRole('button', { name: GO_TO_SETTINGS, exact: true })).toHaveCount(0)
+    await expect(card).not.toContainText(HTTP_400_INSTRUCTIONS)
+    await expect(settingsRecovery).toHaveCount(0)
     return
   }
   await expect(card).not.toContainText(CONTENT_DIAGNOSIS)
   await expect(card).toContainText(HTTP_400_ADVICE)
-  await expect(card.getByRole('button', { name: GO_TO_SETTINGS, exact: true })).toBeVisible()
+  await expect(settingsRecovery).toBeVisible()
 }
 
 const CHAT_ROUTE = '/v1/chat/completions'
