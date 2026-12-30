@@ -292,10 +292,8 @@ export abstract class ClaudeSdkConnection<
       }
       return
     }
-    if (result.status !== 'acknowledged') {
-      undoActivity?.()
-      throw new Error(result.error?.message ?? result.status)
-    }
+    undoActivity?.()
+    throw new Error(result.error?.message ?? result.status)
   }
 
   private async prepareSdkUserMessage({
