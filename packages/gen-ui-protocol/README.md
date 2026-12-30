@@ -69,7 +69,9 @@ The [button fixture](fixtures/button-content.json) shows a compact action. The [
 groups Text, Icon and Badge inside a Button with auto-height Stacks and Grids. Use a `content` track
 for the icon and a `fill` track for the title and metadata. Keep the full accessible name in `label`
 and a base Icon `name` when specifying a newer `symbol`. Choose `truncate` for a single line or
-`lineClamp` for one to three lines. Text export keeps the original strings.
+`lineClamp` for one to three lines. In a definite-width horizontal container `basis: "fill"` shares or fills
+available width (`basis-0`); in an auto-height vertical or content-sized container it preserves content
+height (`basis-auto`) and grows only into spare space. Text export keeps the original strings.
 
 Put fields, other actions, scrolling and overlays outside the Button. Scroll bounds the height of
 a vertical region. Popover reveals its children. Menu takes one or more direct Button children.

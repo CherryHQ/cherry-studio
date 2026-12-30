@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import layout from '@cherrystudio/gen-ui-protocol/fixtures/layout.json'
 
 import { GenUiRenderer } from '..'
+import { itemClasses } from '../layout'
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -31,6 +32,14 @@ it('renders an entire multi-line row as one button with a full name and one send
   expect(row.querySelector('p,div,button,[tabindex]')).toBeNull()
   const title = within(row).getByText('Restore the widget label')
   expect(title.title).toBe('Restore the widget label')
+  // Regression #31268: basis-0 with overflow:hidden (line-clamp) collapses height to 0 in auto-height vertical flex.
+  const titleClasses = title.className.split(/\s+/)
+  expect(titleClasses).toContain('line-clamp-2')
+  expect(titleClasses).toContain('grow')
+  expect(titleClasses).toContain('basis-auto')
+  expect(titleClasses).not.toContain('basis-0')
+  expect(row.querySelector('svg')).not.toBeNull()
+  expect(within(row).getByText('#42')).toBeTruthy()
   await user.click(within(row).getByText('Checks failed'))
   await user.keyboard('{Enter} ')
   expect(send.mock.calls).toEqual(Array(3).fill(['Open the review for #42']))
@@ -127,4 +136,87 @@ it('restores focus by trigger ID when a new frame moves the menu to a different 
   )
   expect(previous.isConnected).toBe(false)
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Actions' })))
+})
+
+it('maps basis=fill to basis-auto on vertical flex axes and basis-0 only on horizontal axes', () => {
+  // Regression #31268: vertical and default axes must preserve content height when basis=fill.
+  const classes = (value: string) => value.split(/\s+/)
+  expect(classes(itemClasses({ basis: 'fill', grow: true }, 'vertical'))).toEqual(
+    expect.arrayContaining(['grow', 'basis-auto'])
+  )
+  expect(classes(itemClasses({ basis: 'fill', grow: true }, 'vertical'))).not.toContain('basis-0')
+  expect(classes(itemClasses({ basis: 'fill' }))).toEqual(expect.arrayContaining(['grow', 'basis-auto']))
+  expect(classes(itemClasses({ basis: 'fill' }))).not.toContain('basis-0')
+  expect(classes(itemClasses({ basis: 'fill' }, 'horizontal'))).toEqual(expect.arrayContaining(['grow', 'basis-0']))
+  expect(classes(itemClasses({ basis: 'fill' }, 'horizontal'))).not.toContain('basis-auto')
+  expect(classes(itemClasses({ basis: 'fill', grow: false }, 'vertical'))).toEqual(
+    expect.arrayContaining(['grow-0', 'basis-auto'])
+  )
+  expect(classes(itemClasses({ basis: 'fill', grow: false }, 'vertical'))).not.toContain('grow')
+  expect(classes(itemClasses({ basis: 'fill', grow: false }, 'vertical'))).not.toContain('basis-0')
+  expect(classes(itemClasses({ basis: 'fill', grow: false }, 'horizontal'))).toEqual(
+    expect.arrayContaining(['grow-0', 'basis-0'])
+  )
+  expect(classes(itemClasses({ basis: 'fill', grow: false }, 'horizontal'))).not.toContain('grow')
+  expect(classes(itemClasses({ basis: 'fill', grow: false }, 'horizontal'))).not.toContain('basis-auto')
+})
+
+it('keeps horizontal axis propagation scoped and resets it inside content-sized, Grid, and hinted Button wrappers', () => {
+  const axisInput = {
+    elements: [
+      { id: 'root', type: 'Stack', props: {}, children: ['horiz', 'fit-horiz', 'grid-host', 'hint-host'] },
+      {
+        id: 'horiz',
+        type: 'Stack',
+        props: { direction: 'horizontal', width: 'fill' },
+        children: ['horiz-item']
+      },
+      { id: 'horiz-item', type: 'Text', props: { text: 'Horizontal fill', basis: 'fill' } },
+      {
+        id: 'fit-horiz',
+        type: 'Stack',
+        props: { direction: 'horizontal', width: 'content' },
+        children: ['fit-item']
+      },
+      { id: 'fit-item', type: 'Text', props: { text: 'Content horizontal fill', basis: 'fill', lineClamp: 2 } },
+      {
+        id: 'grid-host',
+        type: 'Stack',
+        props: { direction: 'horizontal', width: 'fill' },
+        children: ['nested-grid']
+      },
+      { id: 'nested-grid', type: 'Grid', props: { columns: 1 }, children: ['grid-item'] },
+      { id: 'grid-item', type: 'Text', props: { text: 'Grid nested fill', basis: 'fill', lineClamp: 2 } },
+      {
+        id: 'hint-host',
+        type: 'Stack',
+        props: { direction: 'horizontal', width: 'fill' },
+        children: ['hint-button']
+      },
+      {
+        id: 'hint-button',
+        type: 'Button',
+        props: { label: 'Hinted', message: 'Send {missing}', width: 'fill', basis: 'fill' }
+      }
+    ]
+  }
+  render(<GenUiRenderer input={axisInput} interactive onSend={vi.fn()} />)
+  const classesOf = (el: HTMLElement) => el.className.split(/\s+/)
+
+  const horizItem = classesOf(screen.getByText('Horizontal fill'))
+  expect(horizItem).toContain('grow')
+  expect(horizItem).toContain('basis-0')
+  expect(horizItem).not.toContain('basis-auto')
+
+  const fitItem = classesOf(screen.getByText('Content horizontal fill'))
+  expect(fitItem).toContain('basis-auto')
+  expect(fitItem).not.toContain('basis-0')
+
+  const gridItem = classesOf(screen.getByText('Grid nested fill'))
+  expect(gridItem).toContain('basis-auto')
+  expect(gridItem).not.toContain('basis-0')
+
+  const hintedButton = classesOf(screen.getByRole('button', { name: 'Hinted' }))
+  expect(hintedButton).toContain('basis-auto')
+  expect(hintedButton).not.toContain('basis-0')
 })

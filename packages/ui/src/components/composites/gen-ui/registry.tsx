@@ -51,7 +51,7 @@ import { useGenUi } from './context'
 import { GenUiIcon } from './gen-ui-icon'
 import { genUiIcons } from './icons'
 import { GenUiImage } from './image'
-import { boxClasses, itemClasses, SCROLL_LIMIT } from './layout'
+import { boxClasses, type FlexAxis, itemClasses, SCROLL_LIMIT } from './layout'
 import { MenuContext, Overlay } from './overlay'
 
 const DEFAULT_MISSING_FIELD_HINT =
@@ -155,6 +155,7 @@ export function toRenderSpec(
 
 const ButtonContentContext = createContext(false)
 const TableColumnsContext = createContext<GenUiNodeProps<'Table'>['columns']>([])
+const FlexAxisContext = createContext<FlexAxis>('vertical')
 
 function Cells({ columns, cells }: { columns: GenUiNodeProps<'Table'>['columns']; cells: ReactNode[] }) {
   return (
@@ -262,25 +263,29 @@ function FieldShell({ label, required, htmlFor, labelId, children }: FieldShellP
 export const { registry: genUiRegistry } = defineRegistry(catalog, {
   components: {
     Stack: ({ props, children }) => {
+      const axis = use(FlexAxisContext)
       const Tag = use(ButtonContentContext) ? 'span' : 'div'
+      const childAxis: FlexAxis =
+        props.direction === 'horizontal' && props.width !== 'content' ? 'horizontal' : 'vertical'
       return (
         <Tag
           className={cn(
             'flex',
-            boxClasses(props),
+            boxClasses(props, axis),
             props.direction === 'horizontal' ? 'flex-row' : 'flex-col',
             props.justify && JUSTIFY[props.justify],
             props.wrap && 'flex-wrap'
           )}>
-          {children}
+          <FlexAxisContext value={childAxis}>{children}</FlexAxisContext>
         </Tag>
       )
     },
     Grid: ({ props, children }) => {
+      const axis = use(FlexAxisContext)
       const Tag = use(ButtonContentContext) ? 'span' : 'div'
       return (
         <Tag
-          className={cn('grid', COLUMNS[props.columns as keyof typeof COLUMNS], boxClasses(props))}
+          className={cn('grid', COLUMNS[props.columns as keyof typeof COLUMNS], boxClasses(props, axis))}
           style={
             props.widths?.length === props.columns
               ? {
@@ -290,7 +295,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
                 }
               : undefined
           }>
-          {children}
+          <FlexAxisContext value="vertical">{children}</FlexAxisContext>
           {props.placeholders.map((cell) => (
             <Skeleton key={cell} className="min-h-16 rounded-lg" />
           ))}
@@ -302,17 +307,17 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         className={SCROLL_LIMIT[props.maxHeight]}
         viewportProps={{ className: 'overscroll-contain' }}
         contentProps={{ className: 'flex min-w-0 flex-col gap-2 p-[3px]' }}>
-        {children}
+        <FlexAxisContext value="vertical">{children}</FlexAxisContext>
       </ScrollArea>
     ),
     Popover: ({ props, children }) => (
       <Overlay id={props.id} label={props.label}>
-        {children}
+        <FlexAxisContext value="vertical">{children}</FlexAxisContext>
       </Overlay>
     ),
     Menu: ({ props, children }) => (
       <Overlay id={props.id} label={props.label} menu>
-        {children}
+        <FlexAxisContext value="vertical">{children}</FlexAxisContext>
       </Overlay>
     ),
     Card: ({ props, children }) => (
@@ -327,7 +332,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             {props.description && <p className="text-xs text-muted-foreground">{props.description}</p>}
           </header>
         )}
-        {children}
+        <FlexAxisContext value="vertical">{children}</FlexAxisContext>
       </section>
     ),
     Tabs: ({ props, children }) => {
@@ -356,8 +361,13 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         </Tabs>
       )
     },
-    Tab: ({ children }) => <div className="flex min-w-0 flex-col gap-3">{children}</div>,
+    Tab: ({ children }) => (
+      <div className="flex min-w-0 flex-col gap-3">
+        <FlexAxisContext value="vertical">{children}</FlexAxisContext>
+      </div>
+    ),
     Text: ({ props }) => {
+      const axis = use(FlexAxisContext)
       const Tag = use(ButtonContentContext) ? 'span' : 'p'
       return (
         <Tag
@@ -370,7 +380,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             props.weight && WEIGHT[props.weight],
             props.align && TEXT_ALIGN[props.align],
             !props.truncate && props.lineClamp && CLAMP[props.lineClamp],
-            itemClasses(props)
+            itemClasses(props, axis)
           )}>
           {props.text}
         </Tag>
@@ -489,7 +499,11 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         </div>
       )
     },
-    TableRow: ({ children }) => <Cells columns={use(TableColumnsContext)} cells={Children.toArray(children)} />,
+    TableRow: ({ children }) => (
+      <FlexAxisContext value="vertical">
+        <Cells columns={use(TableColumnsContext)} cells={Children.toArray(children)} />
+      </FlexAxisContext>
+    ),
     List: ({ props, children }) => {
       const [expanded, setExpanded] = useState(false)
       const ListTag = props.ordered ? 'ol' : 'ul'
@@ -502,9 +516,11 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             'flex min-w-0 flex-col text-sm wrap-anywhere',
             props.plain ? 'list-none gap-0.5' : ['gap-1 pl-5', props.ordered ? 'list-decimal!' : 'list-disc!']
           )}>
-          {visible.map((item, index) => (
-            <li key={props.ids[index] ?? index}>{item}</li>
-          ))}
+          <FlexAxisContext value="vertical">
+            {visible.map((item, index) => (
+              <li key={props.ids[index] ?? index}>{item}</li>
+            ))}
+          </FlexAxisContext>
         </ListTag>
       )
       if (!preview) return list
@@ -668,6 +684,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       )
     },
     Button: ({ props, children }) => {
+      const axis = use(FlexAxisContext)
       const hintId = useId()
       const form = useGenUi()
       const state = form.state.buttons.get(props.id)
@@ -679,7 +696,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
           : undefined
       const showMissingFieldHint = !form.streaming && state?.missingField === true
       const content = props.composed ? (
-        <ButtonContentContext value={true}>{children}</ButtonContentContext>
+        <ButtonContentContext value={true}>
+          <FlexAxisContext value={props.width === 'fill' ? 'horizontal' : 'vertical'}>{children}</FlexAxisContext>
+        </ButtonContentContext>
       ) : (
         props.label
       )
@@ -703,7 +722,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             props.width === 'fill' ? 'w-full' : 'w-fit',
             props.width !== 'content' && 'shrink',
             props.align === 'start' && 'justify-start text-start',
-            itemClasses(props),
+            itemClasses(props, showMissingFieldHint ? 'vertical' : axis),
             props.variant === 'ghost' &&
               props.size === 'sm' &&
               'min-h-6 px-0 py-1 hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover'
