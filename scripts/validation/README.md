@@ -69,7 +69,8 @@ and commit. The CI plan uses Linux runners for every event.
 To preview eligibility for the renderer translation fast path, run
 `pnpm check --preview-locale-fast-path --base HEAD^1`. The preview prints `candidate`
 only when the committed diff changes existing string values in renderer locale catalogs
-without changing their keys or touching other files. It does not alter CI selection.
+without changing their keys, interpolation variables, markup tags, or nested translation
+references, or touching other files. It does not alter CI selection.
 Concurrency groups are isolated by event and PR number or full ref. New PR runs
 replace earlier runs for that PR. New manual runs replace earlier manual runs for
 the same ref. Pushes run independently so each pushed range is checked.

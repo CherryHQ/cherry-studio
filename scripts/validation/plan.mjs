@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 
+import { translationMarkerMismatch } from './translationMarkers.mjs'
+
 const acpAdapters = [
   'amp',
   'antigravity',
@@ -332,6 +334,7 @@ export function isRendererTranslationValueOnly(cwd, base, head) {
       const keys = Object.keys(before)
       if (keys.length !== Object.keys(after).length || keys.some((key) => !Object.hasOwn(after, key))) return false
       if (!keys.some((key) => before[key] !== after[key])) return false
+      if (keys.some((key) => translationMarkerMismatch(before[key], after[key]))) return false
     }
     return true
   } catch {
