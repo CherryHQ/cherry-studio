@@ -18,7 +18,6 @@ import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { getWebSearchProviderIconRef } from '@renderer/utils/webSearchProviderMeta'
-import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import type { Model } from '@shared/data/types/model'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
 import { resolveWebToolRoutes, type WebToolUnavailableReason } from '@shared/utils/provider'
@@ -101,9 +100,11 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
           clientSearchAvailable,
           clientFetchAvailable,
           modelToolsPreferred,
-          endpointType:
-            model.endpointTypes?.[0] ??
-            (modelProvider ? resolveGatewayChatRoute(modelProvider, model)?.endpointType : undefined),
+          // Left undefined so the shared resolver applies the same
+          // supported/configured-default precedence as request routing
+          // (resolveEffectiveEndpoint), instead of pinning the model's first
+          // declared endpoint, which the request may not actually use.
+          endpointType: undefined,
           hasFunctionToolSignals: getEffectiveMcpMode(assistant) !== 'disabled',
           reasoningEffort: assistant.settings.reasoning_effort
         })
