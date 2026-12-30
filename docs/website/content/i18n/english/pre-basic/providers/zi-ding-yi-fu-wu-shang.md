@@ -142,6 +142,19 @@ Providers that need no key can be used even after you add keys. Some free tiers 
     *   **Endpoint settings → OpenAI:** `https://api.router.dog/v1`
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `gpt-6.2-sol`, `claude-sonnet-5.6`, or `deepseek-v4.1-flash`. See the full model list and prices at [https://router.dog/pricing](https://router.dog/pricing).
 
+## Using PopNow as a Custom AI Service Provider
+
+[PopNow](https://popnow.ai/) supports OpenAI and Anthropic chat APIs with the same key. Usage is billed per token in USD.
+
+1.  **Create a key and add funds.** Sign in and create a key under [API keys](https://popnow.ai/api/console/keys). New accounts start at $0. Add funds in [API billing](https://popnow.ai/api/console/billing) before your first chat.
+2.  **Add PopNow in Cherry Studio:**
+    *   **Provider Name:** `PopNow`
+    *   **API Key:** Paste your PopNow API key.
+    *   **Endpoint settings → OpenAI:** `https://api.popnow.ai/v1`
+    *   **Endpoint settings → Anthropic:** `https://api.popnow.ai` (Cherry Studio appends `/v1/messages` automatically).
+3.  **Choose a chat model.** Click **Sync models**. The list from `/v1/models` also includes image, video and audio models. For chat, select an ID ending in `/chat`, or add one manually, such as `anthropic/claude-sonnet-5.6/chat` or `google/gemini-3.8-flash/chat`. See [chat models and prices](https://popnow.ai/docs/chat).
+4.  **Limit the output.** In the assistant settings, enable **Max tokens** and start with a modest limit, such as `1024` for short replies. PopNow reserves funds for the input and potential output. If `max_tokens` is omitted, the hold uses the model's maximum output. Even a funded account can get HTTP 402 if the hold exceeds the available balance or the key's spending limit.
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
