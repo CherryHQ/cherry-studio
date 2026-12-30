@@ -17,11 +17,11 @@ export const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly',
 export type LocalAgentBrowserControlMode = z.infer<typeof LocalAgentBrowserControlModeSchema>
 
 export {
-  LocalForkCapabilitiesSchema,
-  LocalForkSupportSchema,
-  type LocalForkCapabilities,
-  type LocalForkSupport
-} from './localForkCapability'
+  RuntimeForkCapabilitiesSchema,
+  RuntimeForkSupportSchema,
+  type RuntimeForkCapabilities,
+  type RuntimeForkSupport
+} from '@cherrystudio/agent-runtime'
 export {
   getLocalAgentCliToolId,
   getLocalAgentPreset,

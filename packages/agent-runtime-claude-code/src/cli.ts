@@ -73,6 +73,7 @@ export const claudeCli = {
   name: 'Claude Code',
   protocol: 'claude',
   subscriptionUsage: true,
+  forkCapabilities: { fork: 'available', forkTurn: 'available' },
   defaultMode: CLAUDE_PERMISSION_MODES,
   executable: 'claude',
   npmPackage: '@anthropic-ai/claude-code',

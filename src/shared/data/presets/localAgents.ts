@@ -38,12 +38,13 @@ import {
   type CliPreset,
   type CliPresetOptions,
   parseBooleanLoginStatus,
+  type RuntimeForkCapabilities,
+  RuntimeForkSupportSchema,
   type RuntimePreset
 } from '@cherrystudio/agent-runtime/cli'
 import type { CompactionSummaryCapability } from '@shared/ai/compaction'
 import type { PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 
-import { type LocalForkCapabilities, LocalForkSupportSchema } from '../../ai/localForkCapability'
 import { CodeCli } from '../../types/codeCli'
 
 export type LocalAgentProtocol = 'acp' | 'claude' | 'codex' | 'cursor'
@@ -57,8 +58,8 @@ export const LocalRuntimeCapabilitiesSchema = z.strictObject({
   supportsSessionRestoreCheck: z.boolean(),
   requiresActiveModelForSubscriptionUsage: z.boolean().optional(),
   modelPicker: LocalRuntimeModelPickerCapabilitiesSchema.optional(),
-  fork: LocalForkSupportSchema,
-  forkTurn: LocalForkSupportSchema
+  fork: RuntimeForkSupportSchema,
+  forkTurn: RuntimeForkSupportSchema
 })
 export type LocalRuntimeCapabilities = z.infer<typeof LocalRuntimeCapabilitiesSchema>
 
@@ -78,26 +79,21 @@ export type LocalAgentPreset = (LocalCliAgentPreset | CursorPreset) & {
   skillCommands: LocalAgentSkillCommands
   compactionSummary: CompactionSummaryCapability
   promptSuggestion: PromptSuggestionCapability
-  forkCapabilities: LocalForkCapabilities
+  forkCapabilities: RuntimeForkCapabilities
   supportsSessionRestoreCheck?: boolean
   requiresActiveModelForSubscriptionUsage?: boolean
   modelPicker?: z.infer<typeof LocalRuntimeModelPickerCapabilitiesSchema>
 }
 
-const NATIVE_TURN_FORK_CAPABILITIES = {
-  fork: 'available',
-  forkTurn: 'available'
-} as const satisfies LocalForkCapabilities
-
 const ACP_FORK_CAPABILITIES = {
   fork: 'if-advertised',
   forkTurn: 'if-advertised'
-} as const satisfies LocalForkCapabilities
+} as const satisfies RuntimeForkCapabilities
 
 const FORK_UNAVAILABLE_CAPABILITIES = {
   fork: 'unavailable',
   forkTurn: 'unavailable'
-} as const satisfies LocalForkCapabilities
+} as const satisfies RuntimeForkCapabilities
 
 const ACP_PROMPT_SUGGESTION_UNAVAILABLE = {
   source: 'unavailable',
@@ -115,7 +111,6 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     compactionSummary: 'available',
     skillCommands: { source: 'sdk', invocation: 'slash' },
     promptSuggestion: { source: 'sdk' },
-    forkCapabilities: NATIVE_TURN_FORK_CAPABILITIES,
     supportsSessionRestoreCheck: false
   },
   {
@@ -126,7 +121,6 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
       source: 'unavailable',
       reason: 'Codex App Server exposes no native prompt suggestion protocol'
     },
-    forkCapabilities: NATIVE_TURN_FORK_CAPABILITIES,
     supportsSessionRestoreCheck: false
   },
   {
@@ -149,7 +143,6 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     compactionSummary: 'available',
     skillCommands: { source: 'workspace', invocation: 'namespaced' },
     promptSuggestion: { source: 'unavailable', reason: 'Cursor SDK exposes no native prompt suggestion API' },
-    forkCapabilities: FORK_UNAVAILABLE_CAPABILITIES,
     supportsSessionRestoreCheck: true
   },
   {

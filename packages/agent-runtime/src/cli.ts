@@ -1,6 +1,8 @@
 import type { RuntimeAccountResult, RuntimeLoginRequest } from './account'
+import type { RuntimeForkCapabilities } from './capabilities'
 import type { PermissionModeCatalog } from './permissionMode'
 
+export { RuntimeForkCapabilitiesSchema, RuntimeForkSupportSchema } from './capabilities'
 export type {
   McpResumeBehavior,
   McpToolsListChanged,
@@ -9,6 +11,8 @@ export type {
   ResumedRuntimeOptions,
   ResumeOptionSemantics,
   RuntimeCapabilities,
+  RuntimeForkCapabilities,
+  RuntimeForkSupport,
   RuntimeSessionOptionKey
 } from './capabilities'
 
@@ -105,6 +109,7 @@ export interface CliPresetInfo {
   credentialScope?: 'provider'
   retired?: true
   subscriptionUsage?: true
+  forkCapabilities?: RuntimeForkCapabilities
   defaultMode?: PermissionModeCatalog
   modeForLaunch?: (env: Readonly<Record<string, string>>) => PermissionModeCatalog
 }

@@ -1,4 +1,28 @@
+import * as z from 'zod'
+
 import type { RuntimeError } from './contracts'
+
+/**
+ * Declarative native fork support level of a runtime or harness preset.
+ *
+ * - `'available'`: natively supported by the runtime protocol/SDK.
+ * - `'if-advertised'`: discovered dynamically at handshake or turn time
+ *   (e.g. ACP `sessionCapabilities.fork`, `cursor_update`, or harness extensions).
+ * - `'unavailable'`: runtime protocol/SDK exposes no native fork API.
+ */
+export const RuntimeForkSupportSchema = z.enum(['available', 'if-advertised', 'unavailable'])
+export type RuntimeForkSupport = z.infer<typeof RuntimeForkSupportSchema>
+
+/**
+ * Declarative split between session-head native cloning (`fork`) and
+ * turn-bounded truncation (`forkTurn`, enabling arbitrary historical forks and
+ * native in-place edit-and-resend).
+ */
+export const RuntimeForkCapabilitiesSchema = z.strictObject({
+  fork: RuntimeForkSupportSchema,
+  forkTurn: RuntimeForkSupportSchema
+})
+export type RuntimeForkCapabilities = z.infer<typeof RuntimeForkCapabilitiesSchema>
 
 export type RuntimeSessionOptionKey =
   | 'cwd'

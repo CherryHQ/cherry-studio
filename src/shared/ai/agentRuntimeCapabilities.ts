@@ -1,4 +1,4 @@
-import type { RuntimeCommand } from '@cherrystudio/agent-runtime'
+import type { RuntimeCommand, RuntimeForkSupport } from '@cherrystudio/agent-runtime'
 import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/commands'
 import { piBuiltinCommands } from '@cherrystudio/agent-runtime-pi-durable/commands'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
@@ -10,7 +10,6 @@ import { parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
 
-import type { LocalForkSupport } from './localForkCapability'
 import type { SlashCommand } from './slashCommands'
 
 export interface AgentRuntimeCapabilities {
@@ -36,9 +35,9 @@ export interface AgentRuntimeCapabilities {
   /** providerMetadata.cherry.transport tag stamped by the runtime's stream adapter. */
   transport: string
   /** Native session-head cloning capability (`available`, `if-advertised`, or `unavailable`). */
-  fork: LocalForkSupport
+  fork: RuntimeForkSupport
   /** Native turn-bounded truncation capability for arbitrary historical forks and edit-and-resend. */
-  forkTurn: LocalForkSupport
+  forkTurn: RuntimeForkSupport
 }
 
 const ALL_PERMISSION_MODES = [

@@ -41,6 +41,7 @@ export const cursorPreset = {
   protocol: 'cursor',
   account: { methods: cursorLoginMethods, canReadAccount: true },
   subscriptionUsage: true,
+  forkCapabilities: { fork: 'unavailable', forkTurn: 'unavailable' },
   defaultMode: CURSOR_PERMISSION_MODES,
   helpUrl: 'https://cursor.com/docs/api/sdk/typescript'
 } as const satisfies RuntimePreset<'cursor'>

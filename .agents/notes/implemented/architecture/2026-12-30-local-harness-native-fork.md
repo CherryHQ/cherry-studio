@@ -123,7 +123,7 @@ Native fork across local harnesses is implemented in four layered parts:
    - `packages/agent-runtime-acp` inspects raw `initialize` and `cursor_update` frames in `TransformStream`, advertises `clientCapabilities.session.cursors: {}`, exposes capability-gated `fork` and standard `forkCapabilities` (with opaque `meta`) on both `AcpManagementAgent` and live `buildAcpRuntime` connections, and delegates vendor `_meta` validation/turn-fork capability checks to `AcpHarnessAdapter` (`supportsTurnFork` / `validateForkRequest`).
    - `packages/agent-runtime-kiro-acp` owns Kiro v3 `_meta.kiro.messageId` checks and `user_message_id_assigned` turn metadata tracking.
    - `patches/pi-acp@0.0.34.patch` adds standard ACP `session/fork` + post-turn `cursor_update` over Pi v3 JSONL session branching.
-2. **Declarative capabilities & ACP cache (`src/shared/ai/localForkCapability.ts`, `agentRuntimeCapabilities.ts`, `localAgents.ts`, `localAgent.ts`, `AcpCapabilityCache.ts`):**
+2. **Declarative capabilities & ACP cache (`packages/agent-runtime/src/capabilities.ts`, `cli.ts`, `agentRuntimeCapabilities.ts`, `localAgents.ts`, `localAgent.ts`, `AcpCapabilityCache.ts`):**
    - Declares `fork` and `forkTurn` (`'available' | 'if-advertised' | 'unavailable'`) across `AGENT_RUNTIME_CAPABILITIES`, every `LocalAgentPreset`, and `LocalRuntimeCapabilitiesSchema`.
    - Surfaces live `fork` / `forkTurn` on `LocalAgentSessionInfo`, persists them in `CachedAcpCapabilities`, and short-circuits offline forks via `hasCachedAcpForkUnsupported`.
 3. **Local fork checkpoint & driver contract (`src/main/ai/runtime/localFork.ts`, `LocalRuntimeDriver.ts`, `AgentSessionForkOperations.ts`, `AgentSessionForkService.ts`, `localContext.ts`, `AgentChatContextProvider.ts`):**

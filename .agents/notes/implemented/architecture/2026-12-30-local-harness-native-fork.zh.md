@@ -123,7 +123,7 @@ AgentSessionForkService.commitTx (atomic DB publication + strictContextTail guar
    - `packages/agent-runtime-acp` 通过 `TransformStream` 检查原始 `initialize` 与 `cursor_update` 帧，广播 `clientCapabilities.session.cursors: {}`，在 `AcpManagementAgent` 与活跃 `buildAcpRuntime` 连接上暴露按能力门控的 `fork` 与标准 `forkCapabilities`（含不透明 `meta`），并通过 `AcpHarnessAdapter` 钩子（`supportsTurnFork` / `validateForkRequest`）委托厂商专有校验。
    - `packages/agent-runtime-kiro-acp` 独占 Kiro v3 `_meta.kiro.messageId` 校验与 `user_message_id_assigned` 回合元数据捕获。
    - `patches/pi-acp@0.0.34.patch` 在 Pi v3 JSONL 分支克隆上实现标准 ACP `session/fork` 与回合后 `cursor_update`。
-2. **声明式能力矩阵与 ACP 缓存（`src/shared/ai/localForkCapability.ts`、`agentRuntimeCapabilities.ts`、`localAgents.ts`、`localAgent.ts`、`AcpCapabilityCache.ts`）：**
+2. **声明式能力矩阵与 ACP 缓存（`packages/agent-runtime/src/capabilities.ts`、`cli.ts`、`agentRuntimeCapabilities.ts`、`localAgents.ts`、`localAgent.ts`、`AcpCapabilityCache.ts`）：**
    - 在 `AGENT_RUNTIME_CAPABILITIES`、每个 `LocalAgentPreset` 及 `LocalRuntimeCapabilitiesSchema` 声明 `fork` 与 `forkTurn`（`'available' | 'if-advertised' | 'unavailable'`）。
    - 在 `LocalAgentSessionInfo` 透出实时 `fork` / `forkTurn`，持久化到 `CachedAcpCapabilities`，并通过 `hasCachedAcpForkUnsupported` 离线短路。
 3. **本地 Fork checkpoint 与驱动契约（`src/main/ai/runtime/localFork.ts`、`LocalRuntimeDriver.ts`、`AgentSessionForkOperations.ts`、`AgentSessionForkService.ts`、`localContext.ts`、`AgentChatContextProvider.ts`）：**

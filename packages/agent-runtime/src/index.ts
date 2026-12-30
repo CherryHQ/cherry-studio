@@ -11,7 +11,9 @@ export {
   canReuseProcessOnResume,
   compareMcpServerSets,
   findRefusedRuntimeOption,
-  hasMcpServerCredentials
+  hasMcpServerCredentials,
+  RuntimeForkCapabilitiesSchema,
+  RuntimeForkSupportSchema
 } from './capabilities'
 export type {
   McpResumeBehavior,
@@ -22,6 +24,8 @@ export type {
   ResumedRuntimeOptions,
   ResumeOptionSemantics,
   RuntimeCapabilities,
+  RuntimeForkCapabilities,
+  RuntimeForkSupport,
   RuntimeMcpServerLike,
   RuntimeSessionOptionKey
 } from './capabilities'
