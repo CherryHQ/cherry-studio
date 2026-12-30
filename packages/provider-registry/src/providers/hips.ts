@@ -2,19 +2,23 @@ import { defineProvider } from './types'
 
 const usd = (perMillionTokens: number) => ({ currency: 'USD', perMillionTokens }) as const
 
-// HIPS Certified list prices, USD per million tokens: https://hips.com/api/models
-const price = (input: number, cacheRead: number, output: number) => ({
+// HIPS list prices in USD (tokens per million): https://hips.com/api/models
+// An open-weight model shows its Certified pool's price.
+const price = (input: number, cacheRead: number, output: number, cacheWrite?: number) => ({
   input: usd(input),
   output: usd(output),
-  cacheRead: usd(cacheRead)
+  cacheRead: usd(cacheRead),
+  ...(cacheWrite !== undefined && { cacheWrite: usd(cacheWrite) })
 })
+// Set only where an image model has one price; one priced by size or by input image has none.
+const perImage = (amount: number) => ({ perImage: { currency: 'USD', price: amount, unit: 'image' } }) as const
 
 export default defineProvider({
   id: 'hips',
   name: 'HIPS',
   availableInEditions: ['global'],
   defaultChatEndpoint: 'openai-chat-completions',
-  // The open-weight chat models listed below, with the limits and prices HIPS serves them at.
+  // The models listed below, with the limits and prices HIPS serves them at.
   modelListSource: 'registry',
   endpointConfigs: {
     'openai-chat-completions': {
@@ -63,7 +67,7 @@ export default defineProvider({
       capabilities: { force: ['function-call', 'reasoning', 'structured-output'] },
       inputModalities: ['text'],
       limits: { contextWindow: 1048576, maxOutputTokens: 393216 },
-      pricing: price(1.3, 0.100001, 2.8)
+      pricing: price(1.82, 0.140002, 3.64)
     },
     {
       modelId: 'deepseek-v4-pro',
@@ -144,7 +148,7 @@ export default defineProvider({
       name: 'Granite 4.2 8B',
       family: 'granite',
       ownedBy: 'ibm',
-      capabilities: { force: ['function-call'] },
+      capabilities: { force: ['function-call', 'reasoning'] },
       inputModalities: ['text'],
       outputModalities: ['text'],
       limits: { contextWindow: 131072, maxOutputTokens: 32768 },
@@ -193,7 +197,7 @@ export default defineProvider({
     {
       modelId: 'north-mini-code-1-0',
       apiModelId: 'north-mini-code-1.0-30b',
-      capabilities: { force: ['function-call'] },
+      capabilities: { force: ['function-call', 'reasoning'] },
       inputModalities: ['text'],
       limits: { contextWindow: 500000, maxOutputTokens: 32768 },
       pricing: price(0.147, 0.0147, 0.588)
@@ -245,6 +249,532 @@ export default defineProvider({
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 262144, maxOutputTokens: 32768 },
       pricing: price(0.03822, 0.003822, 1.225)
+    },
+    {
+      modelId: 'claude-opus-5-5',
+      apiModelId: 'claude-opus-5-5',
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
+      inputModalities: ['text', 'image'],
+      limits: { contextWindow: 1000000, maxOutputTokens: 128000 },
+      pricing: price(5.6, 0.28, 28, 7)
+    },
+    {
+      modelId: 'claude-sonnet-5-5',
+      apiModelId: 'claude-sonnet-5-5',
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
+      inputModalities: ['text', 'image'],
+      limits: { contextWindow: 1000000, maxOutputTokens: 128000 },
+      pricing: price(2.8, 2.8, 14)
+    },
+    {
+      modelId: 'gemini-carbon-latest',
+      apiModelId: 'gemini-carbon-latest',
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
+      inputModalities: ['text', 'image'],
+      limits: { contextWindow: 1048576, maxOutputTokens: 65536 },
+      pricing: price(5.6, 0.28, 28)
+    },
+    {
+      modelId: 'gemini-helium',
+      apiModelId: 'gemini-helium',
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
+      inputModalities: ['text', 'image'],
+      limits: { contextWindow: 1048576, maxOutputTokens: 65536 },
+      pricing: price(2.1, 0.105, 10.5)
+    },
+    {
+      modelId: 'gemini-neon-latest',
+      apiModelId: 'gemini-neon-latest',
+      capabilities: { force: ['function-call', 'image-recognition', 'structured-output'] },
+      inputModalities: ['text', 'image'],
+      limits: { contextWindow: 1048576, maxOutputTokens: 65536 },
+      pricing: price(4.2, 0.21, 21)
+    },
+    {
+      modelId: 'gemini-nano-banana-3',
+      apiModelId: 'gemini-nano-banana-3',
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      limits: { contextWindow: 131072, maxOutputTokens: 65536 },
+      pricing: price(2.1, 2.1, 10.5)
+    },
+    {
+      modelId: 'deepseek-v4-1-flash-1214-uncensored',
+      apiModelId: 'deepseek-v4.1-flash-1214-uncensored',
+      name: 'DeepSeek V4.1 Flash 1214 Uncensored',
+      family: 'deepseek',
+      capabilities: { force: ['function-call', 'reasoning', 'structured-output'] },
+      inputModalities: ['text'],
+      limits: { contextWindow: 1048576, maxOutputTokens: 393216 },
+      pricing: price(0.315, 0.0315, 1.26)
+    },
+    {
+      modelId: 'huihui-qwen3-8-27b-abliterated',
+      apiModelId: 'huihui-qwen3.8-27b-abliterated',
+      name: 'Huihui Qwen3.8 27B abliterated',
+      family: 'qwen',
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      limits: { contextWindow: 262144, maxOutputTokens: 32768 },
+      pricing: price(0.09114, 0.009114, 0.64974)
+    },
+    {
+      modelId: 'qwen3-embedding-8b',
+      apiModelId: 'qwen3-embedding-8b',
+      endpointTypes: ['openai-embeddings'],
+      capabilities: { force: ['embedding'] },
+      inputModalities: ['text'],
+      limits: { contextWindow: 32768 },
+      pricing: { input: usd(0.014) }
+    },
+    {
+      modelId: 'bria-3-2',
+      apiModelId: 'bria-3.2',
+      name: 'Bria 3.2',
+      capabilities: { force: ['image-generation'] },
+      inputModalities: ['text'],
+      outputModalities: ['image'],
+      pricing: perImage(0.056),
+      imageGeneration: {
+        modes: {
+          generate: { supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } } }
+        }
+      }
+    },
+    {
+      modelId: 'flux-1-1-pro',
+      apiModelId: 'flux-1.1-pro',
+      name: 'FLUX 1.1 Pro',
+      capabilities: { force: ['image-generation'] },
+      inputModalities: ['text'],
+      outputModalities: ['image'],
+      pricing: perImage(0.056),
+      imageGeneration: {
+        modes: {
+          generate: { supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } } }
+        }
+      }
+    },
+    {
+      modelId: 'flux-2-max',
+      apiModelId: 'flux-2-max',
+      capabilities: { force: ['image-generation'] },
+      inputModalities: ['text'],
+      outputModalities: ['image'],
+      pricing: perImage(0.14),
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K'], default: '1K', render: 'chips' },
+              seed: { type: 'text' }
+            }
+          }
+        }
+      }
+    },
+    {
+      modelId: 'flux-2-pro',
+      apiModelId: 'flux-2-pro',
+      capabilities: { force: ['image-generation'] },
+      inputModalities: ['text'],
+      outputModalities: ['image'],
+      pricing: perImage(0.042),
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K'], default: '1K', render: 'chips' },
+              seed: { type: 'text' }
+            }
+          }
+        }
+      }
+    },
+    {
+      modelId: 'nano-banana-2-lite',
+      apiModelId: 'nano-banana-2-lite',
+      name: 'Nano Banana 2 Lite',
+      capabilities: { force: ['image-generation'] },
+      inputModalities: ['text'],
+      outputModalities: ['image'],
+      pricing: perImage(0.0476),
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K'], default: '1K', render: 'chips' },
+              seed: { type: 'text' }
+            }
+          }
+        }
+      }
+    },
+    {
+      modelId: 'p-image',
+      apiModelId: 'p-image',
+      name: 'P-Image',
+      capabilities: { force: ['image-generation'] },
+      inputModalities: ['text'],
+      outputModalities: ['image'],
+      pricing: perImage(0.007),
+      imageGeneration: {
+        modes: {
+          generate: { supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } } }
+        }
+      }
+    },
+    {
+      modelId: 'fibo-2-0',
+      apiModelId: 'fibo-2.0',
+      name: 'FIBO 2.0',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: perImage(0.056),
+      imageGeneration: {
+        modes: {
+          generate: { supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } } },
+          edit: {
+            supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } },
+            maxInputImages: 1
+          }
+        }
+      }
+    },
+    {
+      modelId: 'ming-image-0-2-design',
+      apiModelId: 'ming-image-0.2-design',
+      name: 'Ming Image 0.2 Design',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              size: {
+                type: 'enum',
+                options: ['1024x1024', '1024x1536', '1536x1024'],
+                default: '1024x1024',
+                render: 'chips'
+              },
+              seed: { type: 'text' }
+            }
+          },
+          edit: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              size: {
+                type: 'enum',
+                options: ['1024x1024', '1024x1536', '1536x1024'],
+                default: '1024x1024',
+                render: 'chips'
+              },
+              seed: { type: 'text' }
+            },
+            maxInputImages: 1
+          }
+        }
+      }
+    },
+    {
+      modelId: 'nano-banana-2',
+      apiModelId: 'nano-banana-2',
+      name: 'Nano Banana 2',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K'], default: '1K', render: 'chips' },
+              seed: { type: 'text' }
+            }
+          },
+          edit: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K'], default: '1K', render: 'chips' },
+              seed: { type: 'text' }
+            },
+            maxInputImages: 1
+          }
+        }
+      }
+    },
+    {
+      modelId: 'nano-banana-pro',
+      apiModelId: 'nano-banana-pro',
+      name: 'Nano Banana Pro',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K'], default: '1K', render: 'chips' },
+              seed: { type: 'text' }
+            }
+          },
+          edit: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K'], default: '1K', render: 'chips' },
+              seed: { type: 'text' }
+            },
+            maxInputImages: 1
+          }
+        }
+      }
+    },
+    {
+      modelId: 'p-image-2',
+      apiModelId: 'p-image-2',
+      name: 'P-Image-2',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' },
+              seed: { type: 'text' }
+            }
+          },
+          edit: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' },
+              seed: { type: 'text' }
+            },
+            maxInputImages: 1
+          }
+        }
+      }
+    },
+    {
+      modelId: 'qwen-image-3-0-pro',
+      apiModelId: 'qwen-image-3.0-pro',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' },
+              seed: { type: 'text' }
+            }
+          },
+          edit: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' },
+              seed: { type: 'text' }
+            },
+            maxInputImages: 3
+          }
+        }
+      }
+    },
+    {
+      modelId: 'seedream-4',
+      apiModelId: 'seedream-4',
+      name: 'Seedream 4',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: perImage(0.056),
+      imageGeneration: {
+        modes: {
+          generate: { supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } } },
+          edit: {
+            supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } },
+            maxInputImages: 1
+          }
+        }
+      }
+    },
+    {
+      modelId: 'seedream-4-5',
+      apiModelId: 'seedream-4.5',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: perImage(0.056),
+      imageGeneration: {
+        modes: {
+          generate: { supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } } },
+          edit: {
+            supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } },
+            maxInputImages: 1
+          }
+        }
+      }
+    },
+    {
+      modelId: 'seedream-5-0-pro',
+      apiModelId: 'seedream-5.0-pro',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' }
+            }
+          },
+          edit: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' }
+            },
+            maxInputImages: 4
+          }
+        }
+      }
+    },
+    {
+      modelId: 'seedream-5-5',
+      apiModelId: 'seedream-5.5',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' }
+            }
+          },
+          edit: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              resolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' }
+            },
+            maxInputImages: 10
+          }
+        }
+      }
+    },
+    {
+      modelId: 'wan2-7-image-edit',
+      apiModelId: 'wan2.7-image-edit',
+      name: 'Wan 2.7 Image Edit',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: perImage(0.042),
+      imageGeneration: {
+        modes: {
+          generate: { supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } } },
+          edit: {
+            supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } },
+            maxInputImages: 9
+          }
+        }
+      }
+    },
+    {
+      modelId: 'p-image-edit',
+      apiModelId: 'p-image-edit',
+      name: 'P-Image-Edit',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: perImage(0.014),
+      imageGeneration: {
+        modes: {
+          edit: {
+            supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } },
+            maxInputImages: 1
+          }
+        }
+      }
+    },
+    {
+      modelId: 'bria-remove-background-guided',
+      apiModelId: 'bria-remove-background-guided',
+      name: 'Bria Remove Background Guided',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: perImage(0.042),
+      imageGeneration: {
+        modes: { edit: { supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 } }, maxInputImages: 1 } }
+      }
+    },
+    {
+      modelId: 'clarity-creative',
+      apiModelId: 'clarity-creative',
+      name: 'Clarity Creative',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: perImage(0.07),
+      imageGeneration: {
+        modes: { edit: { supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 } }, maxInputImages: 1 } }
+      }
+    },
+    {
+      modelId: 'clarity-flux',
+      apiModelId: 'clarity-flux',
+      name: 'Clarity Flux',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: perImage(0.28),
+      imageGeneration: {
+        modes: { edit: { supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 } }, maxInputImages: 1 } }
+      }
+    },
+    {
+      modelId: 'fibo-edit',
+      apiModelId: 'fibo-edit',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: perImage(0.056),
+      imageGeneration: {
+        modes: {
+          edit: {
+            supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } },
+            maxInputImages: 1
+          }
+        }
+      }
+    },
+    {
+      modelId: 'fibo-edit-1-5',
+      apiModelId: 'fibo-edit-1.5',
+      name: 'FIBO Edit 1.5',
+      capabilities: { force: ['image-generation', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      pricing: perImage(0.056),
+      imageGeneration: {
+        modes: {
+          edit: {
+            supports: { numImages: { type: 'range', min: 1, max: 4, default: 1 }, seed: { type: 'text' } },
+            maxInputImages: 1
+          }
+        }
+      }
     }
   ]
 })

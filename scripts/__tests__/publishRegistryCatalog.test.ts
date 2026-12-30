@@ -174,10 +174,11 @@ describe('publishRegistryCatalog', () => {
         fs.readFileSync(path.join(destinationDirectory, stream, 'provider-models.json'), 'utf8')
       )
       const heliumOffers = overrides.filter((offer: { modelId: string }) => offer.modelId === 'gemini-helium')
-      expect(heliumOffers).toHaveLength(2)
+      expect(heliumOffers).toHaveLength(3)
       expect(heliumOffers).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ providerId: 'gemini' }),
+          expect.objectContaining({ providerId: 'hips', apiModelId: 'gemini-helium' }),
           expect.objectContaining({
             providerId: 'openrouter',
             apiModelId: 'google/gemini-helium',

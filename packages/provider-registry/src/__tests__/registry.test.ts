@@ -98,7 +98,7 @@ describe('portable registry', () => {
     })
   })
 
-  it('ships HIPS as an OpenAI-compatible provider with a curated open-weight model list', () => {
+  it('ships HIPS as an OpenAI-compatible provider with chat, embedding and image models', () => {
     const registry = createRegistry(bundledCatalog)
 
     expect(registry.findProvider('hips')).toMatchObject({
@@ -120,18 +120,39 @@ describe('portable registry', () => {
     })
 
     const overrides = registry.getOverridesForProvider('hips')
-    expect(overrides).toHaveLength(25)
-    expect(new Set(overrides.map((o) => o.apiModelId)).size).toBe(25)
-    for (const override of overrides) {
+    expect(overrides).toHaveLength(57)
+    expect(new Set(overrides.map((o) => o.apiModelId)).size).toBe(57)
+
+    const images = overrides.filter((o) => o.capabilities?.force?.includes('image-generation'))
+    const embeddings = overrides.filter((o) => o.capabilities?.force?.includes('embedding'))
+    const chat = overrides.filter((o) => !images.includes(o) && !embeddings.includes(o))
+    expect([chat.length, embeddings.length, images.length]).toEqual([33, 1, 23])
+
+    for (const override of chat) {
       expect(override.pricing?.input?.perMillionTokens).toBeGreaterThan(0)
       expect(override.pricing?.output?.perMillionTokens).toBeGreaterThan(0)
       expect(override.limits?.contextWindow).toBeGreaterThan(0)
       expect(override.capabilities?.force).toContain('function-call')
     }
+    expect(embeddings[0].endpointTypes).toEqual(['openai-embeddings'])
+    for (const override of images) {
+      const modes = override.imageGeneration?.modes ?? {}
+      expect(Object.keys(modes).length).toBeGreaterThan(0)
+      // Editing is offered only where the model takes an image, and then with a limit on how many.
+      expect(Boolean(modes.edit)).toBe(Boolean(override.inputModalities?.includes('image')))
+      if (modes.edit) expect(modes.edit.maxInputImages).toBeGreaterThan(0)
+    }
+
     expect(registry.findOverride('hips', 'deepseek-v4-1-flash')).toMatchObject({
       apiModelId: 'deepseek-v4.1-flash',
       limits: { contextWindow: 1048576, maxOutputTokens: 393216 }
     })
+    expect(registry.findOverride('hips', 'claude-opus-5-5')).toMatchObject({
+      apiModelId: 'claude-opus-5-5',
+      pricing: { input: { perMillionTokens: 5.6 }, cacheWrite: { perMillionTokens: 7 } }
+    })
+    // Priced by size, so no single per-image price is claimed.
+    expect(registry.findOverride('hips', 'seedream-5-5')?.pricing).toBeUndefined()
   })
 
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
