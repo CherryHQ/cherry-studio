@@ -136,6 +136,54 @@ export const speechStreamFrameSchema = z.union([
   })
 ])
 
+export interface NativeTranscriptionStreamRequest {
+  operation: 'transcribe_stream'
+  locale: string
+  sampleRate: number
+}
+
+export const transcriptionStreamFrameSchema = z.union([
+  z.strictObject({ type: z.literal('ready') }),
+  z.strictObject({
+    type: z.literal('revision'),
+    revision: z.number().int().positive(),
+    text: z.string().min(1),
+    provisionalStart: z.number().int().nonnegative(),
+    final: z.boolean()
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    value: z.strictObject({
+      operation: z.literal('transcribe_stream'),
+      result: z.strictObject({ locale: z.string().min(1), text: z.string() })
+    })
+  }),
+  z.strictObject({
+    ok: z.literal(false),
+    error: z.strictObject({ code: z.enum(systemSpeechErrorCodes), message: z.string() })
+  })
+])
+
+export interface NativeTranscriptRevision {
+  revision: number
+  text: string
+  /** UTF-16 offset where the text that may still change begins. */
+  provisionalStart: number
+  final: boolean
+}
+
+export interface NativeTranscriptionStream {
+  /** Settles once the helper accepts audio; rejects when it cannot start. */
+  readonly ready: Promise<void>
+  /** Each revision is the whole transcript, so a slow consumer only sees the newest one. */
+  readonly revisions: AsyncIterable<NativeTranscriptRevision>
+  readonly completed: Promise<{ locale: string; text: string }>
+  readonly closed: Promise<void>
+  write(chunk: { startFrame: number; samples: Float32Array }): Promise<void>
+  finish(): Promise<void>
+  cancel(): Promise<void>
+}
+
 export interface NativeSpeechStream {
   readonly output: Promise<{
     format: { sampleRate: number; channels: 1 | 2 }
