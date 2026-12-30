@@ -511,6 +511,13 @@
       "when": 1798610563833,
       "tag": "0072_redaction_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1798617220935,
+      "tag": "0073_paired_device_custom_name",
+      "breakpoints": true
     }
   ],
   "version": "7"

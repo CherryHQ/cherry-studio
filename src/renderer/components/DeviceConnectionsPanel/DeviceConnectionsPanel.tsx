@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Trash2, Unlink } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, Pencil, QrCode, RefreshCw, Trash2, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
@@ -16,11 +16,13 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
   Field,
   FieldLabel,
+  Input,
   SegmentedControl,
   Select,
   SelectContent,
@@ -54,6 +56,7 @@ import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
+import type { ApiGatewayPairedDevice } from '@shared/data/types/apiGatewayPairedDevice'
 import type { OutputFor } from '@shared/ipc/types'
 import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
 
@@ -154,6 +157,30 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
   const { trigger: deleteDevice, isLoading: isRevoking } = useMutation('DELETE', '/api-gateway/paired-devices/:id', {
     refresh: ['/api-gateway/paired-devices']
   })
+
+  const { trigger: renameDevice, isLoading: isRenaming } = useMutation('PATCH', '/api-gateway/paired-devices/:id', {
+    refresh: ['/api-gateway/paired-devices']
+  })
+  const [renamingDevice, setRenamingDevice] = useState<ApiGatewayPairedDevice>()
+  const [customName, setCustomName] = useState('')
+  const renameSession = useRef(0)
+
+  const closeRename = () => {
+    renameSession.current += 1
+    setRenamingDevice(undefined)
+    setCustomName('')
+  }
+  const saveRename = async (name: string | null) => {
+    if (!renamingDevice || isRenaming) return
+    const session = renameSession.current
+    try {
+      await renameDevice({ params: { id: renamingDevice.id }, body: { customName: name?.trim() || null } })
+      toast.success(t('deviceConnections.devices.renamed'))
+      if (renameSession.current === session) closeRename()
+    } catch {
+      toast.error(t('common.save_failed'))
+    }
+  }
 
   const relayPreferences = useRelayPreferences()
   const { enabled: isRelayEnabled, origin, mode } = relayPreferences.values
@@ -735,6 +762,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
     return (
       <div role="list">
         {entries.map((device) => {
+          const displayName = device.customName ?? device.name
           const details = [
             device.platform,
             ...(retired
@@ -748,17 +776,33 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
               role="listitem"
               className="flex-nowrap gap-3 border-b border-border/70 py-2 last:border-b-0">
               <div className="min-w-0">
-                <div className="truncate text-sm font-medium">{device.name}</div>
+                <div className="truncate text-sm font-medium">{displayName}</div>
                 <div className="text-xs leading-4 text-muted-foreground">{details}</div>
               </div>
+              {!retired && (
+                <Tooltip content={t('deviceConnections.devices.rename')} asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="ml-auto size-8 shrink-0 text-muted-foreground"
+                    aria-label={t('deviceConnections.devices.rename')}
+                    onClick={() => {
+                      renameSession.current += 1
+                      setRenamingDevice(device)
+                      setCustomName(displayName)
+                    }}>
+                    <Pencil />
+                  </Button>
+                </Tooltip>
+              )}
               <Tooltip content={label} asChild>
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="ml-auto size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                  className={cn('size-8 shrink-0 text-muted-foreground hover:text-destructive', retired && 'ml-auto')}
                   disabled={isRevoking}
                   aria-label={label}
-                  onClick={() => setRevokeTarget({ id: device.id, name: device.name, retired })}>
+                  onClick={() => setRevokeTarget({ id: device.id, name: displayName, retired })}>
                   {retired ? <Trash2 /> : <Unlink />}
                 </Button>
               </Tooltip>
@@ -1039,6 +1083,44 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
           <SettingDivider className={settingsFlatDividerClassName} />
         </SettingGroup>
       )}
+      <Dialog
+        open={!!renamingDevice}
+        onOpenChange={(open) => {
+          if (!open) closeRename()
+        }}>
+        <DialogContent closeLabel={t('common.close')}>
+          <DialogHeader>
+            <DialogTitle>{t('deviceConnections.devices.renameTitle')}</DialogTitle>
+            <DialogDescription>
+              {t('deviceConnections.devices.renameHint', { name: renamingDevice?.name })}
+            </DialogDescription>
+          </DialogHeader>
+          <Field>
+            <FieldLabel htmlFor="paired-device-name">{t('deviceConnections.devices.renameLabel')}</FieldLabel>
+            <Input
+              id="paired-device-name"
+              maxLength={64}
+              value={customName}
+              onChange={(event) => setCustomName(event.target.value)}
+              autoFocus
+            />
+          </Field>
+          <DialogFooter>
+            {renamingDevice?.customName && (
+              <Button variant="ghost" loading={isRenaming} onClick={() => void saveRename(null)}>
+                {t('deviceConnections.devices.renameReset')}
+              </Button>
+            )}
+            <Button variant="outline" onClick={closeRename}>
+              {t('common.cancel')}
+            </Button>
+            <Button disabled={!customName.trim()} loading={isRenaming} onClick={() => void saveRename(customName)}>
+              {t('common.save')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <ConfirmDialog
         open={!!revokeTarget}
         onOpenChange={(open) => !open && setRevokeTarget(undefined)}
