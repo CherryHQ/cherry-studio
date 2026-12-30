@@ -165,7 +165,7 @@ const WindowFooter: FC<FooterProps> = ({ children, content = '', loading = false
       onMouseEnter={() => setIsContainerHovered(true)}
       onMouseLeave={() => setIsContainerHovered(false)}
       className={cn(
-        'absolute bottom-0 left-1/2 flex h-8 w-[calc(100%-16px)] max-w-[480px] -translate-x-1/2 flex-row items-center justify-center rounded-lg px-2 py-1.5 backdrop-blur-sm transition-all duration-300 focus-within:opacity-100',
+        'absolute bottom-0 left-1/2 flex h-8 w-[calc(100%-16px)] max-w-[480px] -translate-x-1/2 flex-row items-center justify-center rounded-lg px-2 py-1.5 backdrop-blur-sm transition-opacity duration-300 focus-within:opacity-100',
         isShowMe || isContainerHovered ? 'opacity-100' : 'opacity-0'
       )}>
       <div className="flex max-w-full min-w-0 flex-row items-center justify-center gap-1.5 text-xs text-muted-foreground">

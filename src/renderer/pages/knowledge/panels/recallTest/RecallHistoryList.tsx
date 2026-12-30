@@ -38,7 +38,7 @@ const RecallHistoryList = ({ onSelect }: { onSelect: (item: RecallHistoryItem) =
           <button
             type="button"
             aria-label={t('knowledge.recall.history_remove')}
-            className="shrink-0 cursor-default rounded text-muted-foreground opacity-0 transition-all group-hover/hist:opacity-100 hover:text-destructive focus-visible:opacity-100"
+            className="shrink-0 cursor-default rounded text-muted-foreground opacity-0 transition-[color,opacity] group-hover/hist:opacity-100 hover:text-destructive focus-visible:opacity-100"
             onClick={(event) => {
               event.stopPropagation()
               removeHistory(item.id)
