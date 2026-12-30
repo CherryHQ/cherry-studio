@@ -9,7 +9,7 @@ vi.mock('@application', () => ({
     getPath: () => '/dsh/home'
   }
 }))
-vi.mock('@main/services/localRuntime/hermesHome', () => ({ getHermesHome: async () => '/hermes/home' }))
+vi.mock('@main/services/localRuntime', () => ({ getHermesHome: async () => '/hermes/home' }))
 
 import { getRuntimeProvenance } from '../runtimeProvenance'
 

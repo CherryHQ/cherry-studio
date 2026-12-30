@@ -1,7 +1,7 @@
 import path from 'node:path'
 
 import { application } from '@application'
-import { getHermesHome } from '@main/services/localRuntime/hermesHome'
+import { getHermesHome } from '@main/services/localRuntime'
 import type { RuntimeProvenance, RuntimeProvenanceTool } from '@shared/types/runtimeProvenance'
 
 const BINARY_NAMES: Record<RuntimeProvenanceTool, string> = {
