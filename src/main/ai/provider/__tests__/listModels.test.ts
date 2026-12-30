@@ -1,3 +1,4 @@
+import { APICallError } from '@ai-sdk/provider'
 import type * as AiSdkProviderUtils from '@ai-sdk/provider-utils'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,13 +15,14 @@ vi.mock('@main/data/services/utils/registryDataPaths', () => ({
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
 import type * as ProviderRegistryModule from '@main/data/services/ProviderRegistryService'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { isNonChatModel } from '@shared/utils/model'
 
 import lmStudioModels from '../../__tests__/fixtures/lmstudio-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
-import { AIHubMixModelsResponseSchema } from '../listModelsSchemas'
+import { AIHubMixModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
 
 // The fetchers resolve the rotated API key (and, for Vertex, the iam-gcp auth
 // config + signed auth headers) off main-process singletons, then perform the
@@ -55,6 +57,7 @@ vi.mock('@main/data/services/ProviderService', () => ({
 vi.mock('@main/data/services/ProviderRegistryService', async (importOriginal) => {
   const actual = await importOriginal<typeof ProviderRegistryModule>()
   return {
+    projectRuntimeReasoning: actual.projectRuntimeReasoning,
     providerRegistryService: {
       resolveModel: actual.providerRegistryService.resolveModel.bind(actual.providerRegistryService),
       isRegistryProvider: isRegistryProviderMock,
@@ -140,11 +143,6 @@ describe('listModels — default grouping', () => {
     aiSdkGetFromApiMock.mockRejectedValueOnce(new Error(`Unauthorized for ${apiKey}`))
 
     await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toThrow(`Unauthorized for ${apiKey}`)
-
-    expect(mockMainLoggerService.error).toHaveBeenCalledWith('Error listing models', {
-      providerId: 'openai',
-      errorType: 'Error'
-    })
     expect(JSON.stringify(mockMainLoggerService.error.mock.calls)).not.toContain(apiKey)
   })
 
@@ -195,10 +193,11 @@ describe('listModels — malformed OpenAI-compatible rows', () => {
       responses: [
         { data: [{ id: 'openrouter-chat' }], skippedModelCount: 1 },
         { data: [{ id: 'openrouter-embedding' }], skippedModelCount: 2 },
-        { data: [{ id: 'openrouter-image' }], skippedModelCount: 3 }
+        { data: [{ id: 'openrouter-image' }], skippedModelCount: 3 },
+        { data: [{ id: 'openrouter-reranker' }], skippedModelCount: 4 }
       ],
-      expectedModelIds: ['openrouter-chat', 'openrouter-embedding', 'openrouter-image'],
-      expectedSkippedModelCount: 6
+      expectedModelIds: ['openrouter-chat', 'openrouter-embedding', 'openrouter-image', 'openrouter-reranker'],
+      expectedSkippedModelCount: 10
     },
     {
       name: 'PPIO',
@@ -581,15 +580,28 @@ describe('listModels — Ollama capabilities', () => {
     })
   })
 
-  it('still lists a model whose /api/show call fails', async () => {
+  it('keeps vision from /api/show alongside tools from /api/tags without enabling it for text models', async () => {
     aiSdkGetFromApiMock.mockResolvedValueOnce({
-      value: { models: [{ name: 'qwen3:32b', capabilities: ['completion'] }] }
+      value: { models: [{ name: 'photo-review:latest', capabilities: ['tools'] }, { name: 'writer:latest' }] }
+    })
+    aiSdkPostJsonToApiMock.mockResolvedValueOnce({ value: { capabilities: ['completion', 'vision'] } })
+
+    const { models } = await listModels(makeOllamaProvider())
+
+    expect(models[0].capabilities).toEqual([MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION])
+    expect(models[1].capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+  })
+
+  it('keeps vision from /api/tags when /api/show fails', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: { models: [{ name: 'gemma4:latest', capabilities: ['completion', 'vision'] }] }
     })
     aiSdkPostJsonToApiMock.mockRejectedValueOnce(new Error('connection refused'))
 
     const { models } = await listModels(makeOllamaProvider())
 
     expect(models).toHaveLength(1)
+    expect(models[0].capabilities).toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
     expect(models[0].contextWindow).toBeUndefined()
   })
 
@@ -608,6 +620,14 @@ describe('listModels — Ollama capabilities', () => {
 })
 
 describe('listModels — geminiFetcher API key transport', () => {
+  it('rejects a repeated page token instead of treating a partial catalog as complete', async () => {
+    const page = { value: { models: [], nextPageToken: 'same-page' } }
+    aiSdkGetFromApiMock.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+    await expect(listModels(makeGeminiProvider(), undefined, { throwOnError: true })).rejects.toThrow(
+      'repeated page token'
+    )
+  })
+
   it('passes the API key via the x-goog-api-key header, never the ?key= query (REGRESSION)', async () => {
     const provider = makeGeminiProvider()
 
@@ -858,6 +878,30 @@ describe('listModels — openAIFetcher (official OpenAI provider, audio/video fi
 
     expect(models.map((m) => m.apiModelId)).toEqual(['gpt-4o'])
   })
+
+  it('excludes models the live catalog declares decision-only when the OpenAI preset points at a compatible host', async () => {
+    const compatibleOpenAIProvider = makeProvider({
+      id: 'f0a4d1c2-7b0e-4b64-9d8a-71c5f3d6e902',
+      presetProviderId: 'openai',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://127.0.0.1:8040/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: OpenAIModelsResponseSchema.parse({
+        data: [
+          { id: 'mcv-chat', architecture: { output_modalities: ['text'] } },
+          { id: 'mcv-classifier', architecture: { output_modalities: ['decision'] } },
+          { id: 'mcv-router', output: [' Decision '] }
+        ]
+      })
+    })
+
+    const { models } = await listModels(compatibleOpenAIProvider)
+
+    expect(models.map((m) => m.apiModelId)).toEqual(['mcv-chat'])
+  })
 })
 
 describe('listModels — anthropicFetcher (x-api-key + anthropic-version transport)', () => {
@@ -881,7 +925,7 @@ describe('listModels — anthropicFetcher (x-api-key + anthropic-version transpo
 
     expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
     const call = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string; headers: Record<string, string> }
-    expect(call.url).toBe('https://api.anthropic.com/v1/models?limit=1000')
+    expect(new URL(call.url).pathname).toBe('/v1/models')
     expect(call.headers['x-api-key']).toBe('sk-ant-secret')
     expect(call.headers['anthropic-version']).toBe('2023-06-01')
     expect(call.headers.Authorization).toBeUndefined()
@@ -978,7 +1022,134 @@ describe('listModels — ppioFetcher capability mapping', () => {
     expect(rerankerModel?.name).toBe('ppio-reranker')
     expect(rerankerModel?.description).toBeUndefined()
     expect(rerankerModel?.group).toBe('ppio')
+
+    const copy = await listModels({ ...provider, id: 'ppio-copy', presetProviderId: 'ppio' })
+    expect(copy.models.map((m) => m.apiModelId)).toEqual(models.map((m) => m.apiModelId))
+    expect(copy.models.find((m) => m.apiModelId === 'ppio-reranker')?.capabilities).toContain(MODEL_CAPABILITY.RERANK)
   })
+
+  function makeCopiedPpioProvider(baseUrl = 'https://gateway.example/v1') {
+    return makeProvider({
+      id: 'b8c9d0e1-f2a3-4b5c-8d9e-0f1a2b3c4d5e',
+      presetProviderId: 'ppio',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl }
+      }
+    })
+  }
+
+  function makeApiCallError(statusCode: number, url: string, secret = '') {
+    const detail = secret ? ` for ${secret}` : ''
+    return new APICallError({
+      message: `HTTP ${statusCode}${detail}`,
+      url: secret ? `${url}?token=${secret}` : url,
+      requestBodyValues: undefined,
+      statusCode,
+      responseBody: JSON.stringify({ error: { message: `status ${statusCode}${detail}` } })
+    })
+  }
+
+  it('keeps primary models in strict mode when optional catalogs return 404 on a copied PPIO instance', async () => {
+    const apiKey = 'sk-ppio-secret-must-not-log'
+    const provider = makeCopiedPpioProvider()
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/models?model_type=embedding') || url.endsWith('/models?model_type=reranker')) {
+        return Promise.reject(makeApiCallError(404, url, apiKey))
+      }
+      return Promise.resolve({ value: { data: [{ id: 'gpt-4o-mini', owned_by: 'gateway' }] } })
+    })
+
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(models.map((m) => m.apiModelId)).toEqual(['gpt-4o-mini'])
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-embedding-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-reranker-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+    expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(apiKey)
+  })
+
+  it('keeps primary models and logs statusCode 404 in non-strict mode when optional catalogs return 404', async () => {
+    const provider = makeCopiedPpioProvider()
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/models?model_type=embedding') || url.endsWith('/models?model_type=reranker')) {
+        return Promise.reject(makeApiCallError(404, url))
+      }
+      return Promise.resolve({ value: { data: [{ id: 'gpt-4o-mini' }] } })
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models.map((m) => m.apiModelId)).toEqual(['gpt-4o-mini'])
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-embedding-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-reranker-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+  })
+
+  it.each([
+    { label: '401', createError: (url: string) => makeApiCallError(401, url) },
+    { label: '403', createError: (url: string) => makeApiCallError(403, url) },
+    { label: '500', createError: (url: string) => makeApiCallError(500, url) },
+    { label: 'network error', createError: () => new Error('ECONNRESET') }
+  ])('rethrows optional catalog $label in strict mode on a copied PPIO instance', async ({ createError }) => {
+    const provider = makeCopiedPpioProvider()
+    let thrownError: unknown
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/models?model_type=embedding')) {
+        thrownError = createError(url)
+        return Promise.reject(thrownError)
+      }
+      return Promise.resolve({ value: { data: [{ id: 'gpt-4o-mini' }] } })
+    })
+
+    await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toBe(thrownError)
+  })
+
+  it.each([401, 404, 500])(
+    'rethrows primary /models %i in strict mode on a copied PPIO instance',
+    async (statusCode) => {
+      const provider = makeCopiedPpioProvider()
+      const primaryError = makeApiCallError(statusCode, 'https://gateway.example/v1/models')
+      aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+        if (url.endsWith('/models')) {
+          return Promise.reject(primaryError)
+        }
+        return Promise.resolve({ value: { data: [] } })
+      })
+
+      await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toBe(primaryError)
+    }
+  )
 })
 
 describe('listModels — openRouterFetcher image models', () => {
@@ -993,7 +1164,8 @@ describe('listModels — openRouterFetcher image models', () => {
           modelsApiUrls: {
             default: 'https://openrouter.example/models',
             embedding: 'https://openrouter.example/embeddings/models',
-            image: 'https://openrouter.example/images/models'
+            image: 'https://openrouter.example/images/models',
+            reranker: 'https://openrouter.example/rerank/models'
           }
         },
         [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: {
@@ -1004,9 +1176,32 @@ describe('listModels — openRouterFetcher image models', () => {
     })
   }
 
+  it('uses the extra catalogs on a copied OpenRouter provider until its base URL changes', async () => {
+    const provider = { ...makeOpenRouterProvider(), id: 'openrouter-copy', presetProviderId: 'openrouter' }
+    const config = provider.endpointConfigs![ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]!
+    config.baseUrl = 'https://openrouter.example/v1/'
+    config.modelsApiUrls = {
+      default: 'https://openrouter.example/v1/models',
+      embedding: 'https://openrouter.example/v1/embeddings/models',
+      image: 'https://openrouter.example/v1/images/models',
+      reranker: 'https://openrouter.example/v1/models?output_modalities=rerank'
+    }
+    aiSdkGetFromApiMock.mockResolvedValue({ value: { data: [] } })
+    await listModels(provider)
+    expect(aiSdkGetFromApiMock.mock.calls.map(([request]) => request.url)).toEqual(Object.values(config.modelsApiUrls))
+
+    aiSdkGetFromApiMock.mockClear()
+    config.baseUrl = 'https://relay.example/v1'
+    await listModels(provider)
+    expect(aiSdkGetFromApiMock.mock.calls.map(([request]) => request.url)).toEqual(['https://relay.example/v1/models'])
+  })
+
   it('unions the dedicated image catalog and marks duplicate image models for image routing', async () => {
     const provider = makeOpenRouterProvider()
     aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/rerank/models')) {
+        return Promise.resolve({ value: { data: [] } })
+      }
       if (url.endsWith('/embeddings/models')) {
         return Promise.resolve({ value: { data: [{ id: 'openai/text-embedding-3-small' }] } })
       }
@@ -1028,7 +1223,8 @@ describe('listModels — openRouterFetcher image models', () => {
     expect(aiSdkGetFromApiMock.mock.calls.map(([call]) => call.url)).toEqual([
       'https://openrouter.example/models',
       'https://openrouter.example/embeddings/models',
-      'https://openrouter.example/images/models'
+      'https://openrouter.example/images/models',
+      'https://openrouter.example/rerank/models'
     ])
     expect(models.map((model) => model.apiModelId)).toEqual([
       'anthropic/claude-sonnet-4',
@@ -1047,10 +1243,96 @@ describe('listModels — openRouterFetcher image models', () => {
     })
   })
 
+  it('keeps the declared effort vocabulary and reasoning capability of an unregistered OpenRouter model', async () => {
+    const provider = makeOpenRouterProvider()
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/rerank/models') || url.endsWith('/embeddings/models') || url.endsWith('/images/models')) {
+        return Promise.resolve({ value: { data: [] } })
+      }
+      return Promise.resolve({
+        value: {
+          data: [
+            {
+              id: 'stealth/crouton-alpha',
+              supported_parameters: ['reasoning', 'reasoning_effort'],
+              reasoning: {
+                mandatory: true,
+                supported_efforts: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'],
+                default_effort: 'max'
+              }
+            },
+            {
+              id: 'liquid/lfm-3-1.7b',
+              supported_parameters: ['reasoning'],
+              reasoning: { mandatory: true }
+            }
+          ]
+        }
+      })
+    })
+
+    const { models } = await listModels(provider)
+    const model = models.find((candidate) => candidate.apiModelId === 'stealth/crouton-alpha')
+    const fixedReasoner = models.find((candidate) => candidate.apiModelId === 'liquid/lfm-3-1.7b')
+
+    expect(model?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
+    expect(model?.reasoning).toMatchObject({
+      controls: [{ kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }],
+      selectableEfforts: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'],
+      defaultEffort: 'max'
+    })
+    expect(fixedReasoner?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
+    expect(fixedReasoner?.reasoning).toBeUndefined()
+  })
+
+  it('parses reasoning metadata on cloned OpenRouter preset instances without dropping non-OpenRouter gateways with boolean reasoning', async () => {
+    const clonedOpenRouter = {
+      ...makeOpenRouterProvider(),
+      id: 'openrouter-custom',
+      presetProviderId: 'openrouter'
+    }
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: OpenAIModelsResponseSchema.parse({
+        data: [
+          {
+            id: 'stealth/crouton-alpha',
+            reasoning: { mandatory: false, supported_efforts: ['high', 'low'], default_effort: 'high' }
+          }
+        ]
+      })
+    })
+
+    const { models: clonedModels } = await listModels(clonedOpenRouter)
+    expect(clonedModels[0]).toMatchObject({
+      apiModelId: 'stealth/crouton-alpha',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: expect.objectContaining({
+        controls: [{ kind: 'effort', values: ['high', 'low'], default: 'high' }, { kind: 'toggle' }]
+      })
+    })
+
+    // A non-OpenRouter gateway returning boolean `reasoning` or object `supported_parameters` must stay parseable.
+    const genericGateway = {
+      ...makeOpenRouterProvider(),
+      id: 'custom-gateway',
+      presetProviderId: undefined
+    }
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: OpenAIModelsResponseSchema.parse({
+        data: [{ id: 'vendor/model-x', reasoning: true, supported_parameters: { reasoning: true } }]
+      })
+    })
+    const { models: genericModels } = await listModels(genericGateway)
+    expect(genericModels.map((m) => m.apiModelId)).toEqual(['vendor/model-x'])
+  })
+
   it('keeps the primary and embedding catalogs when the image catalog fails in strict sync mode', async () => {
     const apiKey = 'sk-should-not-reach-logs'
     const provider = makeOpenRouterProvider()
     aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/rerank/models')) {
+        return Promise.resolve({ value: { data: [] } })
+      }
       if (url.endsWith('/images/models')) {
         return Promise.reject(new Error(`image catalog unavailable for ${apiKey}`))
       }
@@ -1067,6 +1349,372 @@ describe('listModels — openRouterFetcher image models', () => {
       ]
     })
     expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(apiKey)
+  })
+
+  it('excludes newly declared decision-only models alongside known Jev models', async () => {
+    const data = [
+      { id: 'vendor/new', architecture: { output_modalities: ['decision'] } },
+      { id: 'typesafe/jev-1.13' },
+      { id: '~typesafe/jev-latest' },
+      { id: 'typesafe/jev-router', architecture: { output_modalities: ['text'] } }
+    ]
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({ value: OpenAIModelsResponseSchema.parse({ data }) })
+      .mockResolvedValue({ value: { data: [] } })
+
+    const { models } = await listModels(makeOpenRouterProvider())
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['typesafe/jev-router'])
+  })
+
+  it('reports OpenRouter exclusions once unless another endpoint retains the ID', async () => {
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({
+        value: {
+          data: [
+            { id: 'vendor/new', output: ['decision'] },
+            { id: 'shared', output: ['decision'] }
+          ]
+        }
+      })
+      .mockResolvedValue({
+        value: {
+          data: [
+            { id: 'vendor/new', output: ['decision'] },
+            { id: 'shared', output: ['text'] }
+          ]
+        }
+      })
+
+    const result = await listModels(makeOpenRouterProvider())
+
+    expect(result.models.map((model) => model.apiModelId)).toEqual(['shared'])
+    expect(result.excludedModelIds).toEqual(['vendor/new'])
+    expect(result.skippedModels).toBeUndefined()
+  })
+
+  it('preserves chat-capable Jev Router without filtering unrelated model names', async () => {
+    const provider = makeOpenRouterProvider()
+    const chatIds = ['typesafe/jev-router', 'other/jev-chat', 'vendor/jevil', 'TYPESAFE/JEV-ROUTER']
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/embeddings/models') || url.endsWith('/images/models')) {
+        return Promise.resolve({ value: { data: [] } })
+      }
+      return Promise.resolve({
+        value: {
+          data: [
+            ...chatIds,
+            'typesafe/jev-1.13',
+            '~typesafe/jev-latest',
+            'TYPESAFE/JEV-1.13',
+            '~TYPESAFE/JEV-LATEST'
+          ].map((id) => ({ id }))
+        }
+      })
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models.map((model) => model.apiModelId)).toEqual(chatIds)
+  })
+
+  it('excludes Jev decision-only models from the chat listing', async () => {
+    const provider = makeOpenRouterProvider()
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/embeddings/models')) {
+        return Promise.resolve({ value: { data: [] } })
+      }
+      if (url.endsWith('/images/models')) {
+        return Promise.resolve({ value: { data: [] } })
+      }
+      return Promise.resolve({
+        value: {
+          data: [{ id: 'anthropic/claude-sonnet-4' }, { id: 'typesafe/jev-1.13' }, { id: '~typesafe/jev-latest' }]
+        }
+      })
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['anthropic/claude-sonnet-4'])
+  })
+
+  it.each(['openrouter', undefined])(
+    'applies the Decisions-only filter to compatible listings only for the OpenRouter preset (%s)',
+    async (presetProviderId) => {
+      const baseUrl = 'http://127.0.0.1:8040/v1'
+      const provider = makeProvider({
+        id: 'openrouter-copy',
+        presetProviderId,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl } }
+      })
+      const textModelIds = ['typesafe/jev-router', 'other/jev-chat']
+      const decisionsModelIds = ['typesafe/jev-1.13', '~typesafe/jev-latest']
+      aiSdkGetFromApiMock.mockResolvedValue({
+        value: { data: [...textModelIds, ...decisionsModelIds].map((id) => ({ id })) }
+      })
+
+      const { models } = await listModels(provider)
+
+      expect(models.map(({ apiModelId }) => apiModelId)).toEqual(
+        presetProviderId === 'openrouter' ? textModelIds : [...textModelIds, ...decisionsModelIds]
+      )
+      expect(aiSdkGetFromApiMock.mock.calls.map(([request]) => request.url)).toEqual([`${baseUrl}/models`])
+    }
+  )
+
+  it('unions the rerank catalog and marks rerank-only models', async () => {
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({ value: { data: [] } })
+      .mockResolvedValueOnce({ value: { data: [] } })
+      .mockResolvedValueOnce({ value: { data: [] } })
+      .mockResolvedValueOnce({
+        value: { data: [{ id: 'voyageai/rerank-3', name: 'Voyage Rerank 3', owned_by: 'voyageai' }] }
+      })
+
+    const { models } = await listModels(makeOpenRouterProvider())
+
+    expect(models).toHaveLength(1)
+    expect(models[0]).toMatchObject({
+      apiModelId: 'voyageai/rerank-3',
+      name: 'Voyage Rerank 3',
+      ownedBy: 'voyageai',
+      capabilities: [MODEL_CAPABILITY.RERANK]
+    })
+    expect(models[0].endpointTypes).toBeUndefined()
+  })
+
+  it('adds rerank to a model that is already in the chat catalog without replacing its fields', async () => {
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({
+        value: {
+          data: [
+            { id: 'anthropic/claude-sonnet-4', name: 'Claude' },
+            { id: ' voyageai/rerank-3 ', name: 'Chat Name', owned_by: 'chat-owner' },
+            { id: 'openai/gpt-4o', name: 'GPT' }
+          ]
+        }
+      })
+      .mockResolvedValueOnce({ value: { data: [] } })
+      .mockResolvedValueOnce({ value: { data: [] } })
+      .mockResolvedValueOnce({
+        value: { data: [{ id: 'voyageai/rerank-3', name: 'Rerank Name', owned_by: 'rerank-owner' }] }
+      })
+
+    const { models } = await listModels(makeOpenRouterProvider())
+
+    expect(models.map((model) => model.apiModelId)).toEqual([
+      'anthropic/claude-sonnet-4',
+      ' voyageai/rerank-3 ',
+      'openai/gpt-4o'
+    ])
+    expect(models[1]).toMatchObject({
+      name: 'Chat Name',
+      ownedBy: 'chat-owner',
+      capabilities: [MODEL_CAPABILITY.RERANK]
+    })
+    expect(models[1].endpointTypes).toBeUndefined()
+  })
+
+  it('preserves image projection when the same model is also a rerank model', async () => {
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({ value: { data: [{ id: 'openai/gpt-image-2', name: 'Chat Name' }] } })
+      .mockResolvedValueOnce({ value: { data: [] } })
+      .mockResolvedValueOnce({ value: { data: [{ id: 'openai/gpt-image-2', name: 'Image Name' }] } })
+      .mockResolvedValueOnce({ value: { data: [{ id: ' openai/gpt-image-2 ', name: 'Rerank Name' }] } })
+
+    const { models } = await listModels(makeOpenRouterProvider())
+
+    expect(models).toHaveLength(1)
+    expect(models[0]).toMatchObject({
+      apiModelId: 'openai/gpt-image-2',
+      name: 'Image Name',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION, MODEL_CAPABILITY.RERANK]
+    })
+  })
+
+  it.each([false, true])(
+    'keeps the other catalogs when the rerank catalog fails (strict: %s)',
+    async (throwOnError) => {
+      const apiKey = 'sk-should-not-reach-logs'
+      aiSdkGetFromApiMock
+        .mockResolvedValueOnce({ value: { data: [{ id: 'anthropic/claude-sonnet-4' }] } })
+        .mockResolvedValueOnce({ value: { data: [{ id: 'openai/text-embedding-3-small' }] } })
+        .mockResolvedValueOnce({ value: { data: [{ id: 'openai/gpt-image-2' }] } })
+        .mockRejectedValueOnce(new Error(`rerank catalog unavailable for ${apiKey}`))
+
+      const { models } = await listModels(makeOpenRouterProvider(), undefined, { throwOnError })
+
+      expect(models.map((model) => model.apiModelId)).toEqual([
+        'anthropic/claude-sonnet-4',
+        'openai/text-embedding-3-small',
+        'openai/gpt-image-2'
+      ])
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        'Optional model list endpoint failed; continuing with primary models',
+        { providerId: 'openrouter', endpoint: 'openrouter-reranker-models', errorType: 'Error' }
+      )
+      expect(JSON.stringify(mockMainLoggerService.warn.mock.calls).includes(apiKey)).toBe(false)
+    }
+  )
+
+  it('uses the standard OpenRouter rerank models URL when the provider omits it', async () => {
+    const provider = makeOpenRouterProvider()
+    delete provider.endpointConfigs![ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]!.modelsApiUrls!.reranker
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) =>
+      Promise.resolve({
+        value: {
+          data:
+            url === 'https://openrouter.ai/api/v1/models?output_modalities=rerank' ? [{ id: 'voyageai/rerank-3' }] : []
+        }
+      })
+    )
+
+    const { models } = await listModels(provider)
+
+    expect(aiSdkGetFromApiMock.mock.calls.map(([call]) => call.url)).toEqual([
+      'https://openrouter.example/models',
+      'https://openrouter.example/embeddings/models',
+      'https://openrouter.example/images/models',
+      'https://openrouter.ai/api/v1/models?output_modalities=rerank'
+    ])
+    expect(models).toHaveLength(1)
+    expect(models[0]).toMatchObject({ apiModelId: 'voyageai/rerank-3', capabilities: [MODEL_CAPABILITY.RERANK] })
+  })
+
+  it('preserves the chat, embedding, and image projections when adding the rerank catalog', async () => {
+    aiSdkGetFromApiMock
+      .mockResolvedValueOnce({ value: { data: [{ id: 'chat-model', name: 'Chat', owned_by: 'chat-owner' }] } })
+      .mockResolvedValueOnce({
+        value: { data: [{ id: 'embedding-model', name: 'Embedding', owned_by: 'embed-owner' }] }
+      })
+      .mockResolvedValueOnce({ value: { data: [{ id: 'image-model', name: 'Image', owned_by: 'image-owner' }] } })
+      .mockResolvedValueOnce({ value: { data: [] } })
+
+    const { models } = await listModels(makeOpenRouterProvider())
+
+    expect(models).toStrictEqual([
+      {
+        id: 'openrouter::chat-model',
+        providerId: 'openrouter',
+        apiModelId: 'chat-model',
+        name: 'Chat',
+        group: 'chat',
+        ownedBy: 'chat-owner',
+        description: undefined,
+        capabilities: [],
+        supportsStreaming: true,
+        isEnabled: true,
+        isHidden: false
+      },
+      {
+        id: 'openrouter::embedding-model',
+        providerId: 'openrouter',
+        apiModelId: 'embedding-model',
+        name: 'Embedding',
+        group: 'embedding',
+        ownedBy: 'embed-owner',
+        description: undefined,
+        capabilities: [],
+        supportsStreaming: true,
+        isEnabled: true,
+        isHidden: false
+      },
+      {
+        id: 'openrouter::image-model',
+        providerId: 'openrouter',
+        apiModelId: 'image-model',
+        name: 'Image',
+        group: 'image',
+        ownedBy: 'image-owner',
+        description: undefined,
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        supportsStreaming: true,
+        isEnabled: true,
+        isHidden: false
+      }
+    ])
+  })
+})
+
+describe('listModels — OpenAI-compatible output modalities', () => {
+  async function listCatalog(data: unknown[], id = 'custom-compatible') {
+    const value = OpenAIModelsResponseSchema.parse({ data })
+    expect(value.skippedModelCount).toBe(0)
+    aiSdkGetFromApiMock.mockResolvedValue({ value })
+    return listModels(
+      makeProvider({
+        id,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://example.com/v1' } }
+      })
+    )
+  }
+
+  it('keeps Radeon Cloud text, vision and embedding models without reporting decision models as skipped', async () => {
+    const supported = [
+      { id: 'DeepSeek-V4-Flash', name: 'DeepSeek V4 Flash', architecture: { output_modalities: ['text'] } },
+      {
+        id: 'Gemma-4-31B-IT',
+        name: 'Gemma 4',
+        architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] }
+      },
+      { id: 'embedding-model', name: 'Embedding', architecture: { output_modalities: ['embeddings'] } }
+    ]
+    const decisions = ['Clef', 'd3', 'd3-flash'].map((id) => ({
+      id,
+      output: ['decision'],
+      architecture: { input_modalities: ['text', 'image'], output_modalities: ['decision'] },
+      providers: [{ streaming: false, vision: true, tools: false, reasoning: false }],
+      context_length: 0
+    }))
+
+    const { models, skippedModels, excludedModelIds } = await listCatalog([...supported, ...decisions], 'radeon-cloud')
+
+    expect(models).toMatchObject(supported.map(({ id, name }) => ({ apiModelId: id, name, isEnabled: true })))
+    expect(excludedModelIds).toEqual(['Clef', 'd3', 'd3-flash'])
+    expect(skippedModels).toBeUndefined()
+  })
+
+  it('prefers declared architecture outputs and falls back to non-empty output strings', async () => {
+    const { models } = await listCatalog([
+      { id: 'top', output: ['decision'] },
+      { id: 'plural', output: [' Decisions '] },
+      { id: 'empty', architecture: { output_modalities: [null, ' '] }, output: ['Decision'] },
+      { id: 'nested', architecture: { output_modalities: [' Decision ', 'decisions'] }, output: ['text'] },
+      { id: 'chat', architecture: { output_modalities: ['text'] }, output: ['decision'] }
+    ])
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['chat'])
+  })
+
+  it('retains mixed and non-decision outputs and tolerates unrelated metadata shapes', async () => {
+    const data = [
+      ...[
+        ['text', 'decision'],
+        ['text', 'image'],
+        ['image'],
+        ['audio'],
+        ['vector'],
+        ['embeddings'],
+        ['rerank'],
+        []
+      ].map((outputs) => ({ id: outputs.join('-') || 'empty', architecture: { output_modalities: outputs } })),
+      { id: 'numeric', architecture: { output_modalities: ['text'] }, output: 4096 },
+      { id: 'price', architecture: { output_modalities: ['text'] }, output: { price: 1 } },
+      { id: 'string', architecture: 'llama', output: 'decision' },
+      { id: 'null', architecture: null, output: null },
+      { id: 'missing', architecture: { output_modalities: null }, output: [] },
+      { id: 'unknown', output: [null, 42, ' '] }
+    ]
+
+    const { models, excludedModelIds } = await listCatalog(data)
+    expect(excludedModelIds).toBeUndefined()
+
+    expect(models.map((model) => model.apiModelId)).toEqual(data.map((model) => model.id))
   })
 })
 
@@ -1100,6 +1748,14 @@ describe('listModels — Radeon Cloud source header', () => {
 })
 
 describe('listModels — newApiFetcher endpoint types', () => {
+  it.each(['cherryin', 'aionly'])('keeps declared endpoints for a copied %s provider', async (presetProviderId) => {
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: { data: [{ id: 'gemini-4-neon', supported_endpoint_types: ['gemini'] }] }
+    })
+    const { models } = await listModels(makeProvider({ id: 'provider-copy', presetProviderId }))
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT])
+  })
+
   it('maps supported_endpoint_types from NewAPI model responses', async () => {
     const provider = makeProvider({
       id: 'new-api',
@@ -1170,6 +1826,30 @@ describe('listModels — newApiFetcher endpoint types', () => {
 
     expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
   })
+
+  it('ignores prototype-named endpoint routing metadata', async () => {
+    const provider = makeProvider({
+      id: 'new-api',
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://newapi.example.com/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          {
+            id: 'prototype-endpoint-model',
+            supported_endpoint_types: ['constructor', '__proto__', 'openai']
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models).toHaveLength(1)
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+  })
 })
 
 describe('listModels — gatewayFetcher (Vercel AI Gateway /v3/ai/config)', () => {
@@ -1219,9 +1899,10 @@ describe('listModels — gatewayFetcher (Vercel AI Gateway /v3/ai/config)', () =
 })
 
 describe('listModels — aiHubMixFetcher (configured base URL)', () => {
-  it('builds the models URL from the configured base URL, stripping a trailing /v1', async () => {
+  it.each(['aihubmix', 'aihubmix-copy'])('uses the configured AiHubMix catalog for %s', async (id) => {
     const provider = makeProvider({
-      id: 'aihubmix',
+      id,
+      presetProviderId: 'aihubmix',
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       endpointConfigs: {
         [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://custom.example.com/v1' }
@@ -1543,7 +2224,7 @@ describe('listModels — ovmsFetcher config endpoint', () => {
 
   // All models registered in OVMS config are listed regardless of their server-side
   // loading state, so users see every downloaded model in the model manager.
-  it('lists all configured servables regardless of loading state', async () => {
+  it.each(['ovms', 'ovms-copy'])('lists all configured servables for %s regardless of loading state', async (id) => {
     aiSdkGetFromApiMock.mockResolvedValue({
       value: {
         'Qwen3-4B-int4-ov': { model_version_status: [{ state: 'AVAILABLE' }] },
@@ -1554,7 +2235,11 @@ describe('listModels — ovmsFetcher config endpoint', () => {
       }
     })
 
-    const { models } = await listModels(makeOvmsProvider('http://localhost:8000/v3/'))
+    const { models } = await listModels({
+      ...makeOvmsProvider('http://localhost:8000/v3/'),
+      id,
+      presetProviderId: 'ovms'
+    })
 
     expect(models.map((m) => m.apiModelId)).toEqual([
       'Qwen3-4B-int4-ov',
@@ -1609,6 +2294,36 @@ describe('listModels — openAICompatibleFetcher display names', () => {
     expect(headers.has('http-referer')).toBe(false)
     expect(headers.has('x-title')).toBe(false)
   })
+})
+
+describe('listModels — Rapid-MLX', () => {
+  it.each(['http://localhost:8000', 'http://localhost:8009'])(
+    'discovers local models without credentials at %s/v1/models',
+    async (baseUrl) => {
+      getRotatedApiKeyMock.mockReturnValue('')
+      aiSdkGetFromApiMock.mockResolvedValue({
+        value: { data: [{ id: 'mlx-community/Qwen3-8B-4bit', object: 'model', owned_by: 'rapid-mlx' }] }
+      })
+      const provider = makeProvider({
+        id: 'rapid-mlx',
+        apiKeys: [],
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' }
+        }
+      })
+
+      const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+      expect(models).toHaveLength(1)
+      expect(models[0]).toMatchObject({ apiModelId: 'mlx-community/Qwen3-8B-4bit', providerId: 'rapid-mlx' })
+      const request = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string; headers: HeadersInit }
+      expect(request.url).toBe(`${baseUrl}/v1/models`)
+      const headers = new Headers(request.headers)
+      expect(headers.has('authorization')).toBe(false)
+      expect(headers.has('x-api-key')).toBe(false)
+    }
+  )
 })
 
 describe('listModels — oMLX', () => {
@@ -1881,7 +2596,7 @@ describe('listModels — Poe declared chat endpoints', () => {
     ['claude-sonnet-5.5', ['/v1/chat/completions'], [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]],
     ['claude-opus-4.8', ['/v1/responses', '/v1/chat/completions', '/v1/messages'], claudeEndpoints],
     ['nano-banana-2', ['/v1/responses'], [ENDPOINT_TYPE.OPENAI_RESPONSES]],
-    ['veo-3.1', ['/v1/videos'], undefined],
+    ['opaque-video-bot-23521', ['/v1/videos'], [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION]],
     ['unknown-path', ['/future/path'], undefined],
     ['claude-opus-4.8', [], claudeEndpoints],
     ['claude-opus-4.8', undefined, claudeEndpoints],
@@ -1905,7 +2620,11 @@ describe('listModels — Poe declared chat endpoints', () => {
       expect(models).toHaveLength(1)
       expect(models[0]).toMatchObject({ apiModelId: id, name: id, ownedBy: 'Example owner' })
       expect(models[0].endpointTypes).toEqual(endpointTypes)
-      expect(models[0].capabilities).toEqual([])
+      if (id === 'opaque-video-bot-23521') {
+        expect(isNonChatModel(makeModel(models[0]))).toBe(true)
+      } else {
+        expect(models[0].capabilities).toEqual([])
+      }
     }
   )
 
@@ -1964,5 +2683,109 @@ describe('listModels — Poe declared chat endpoints', () => {
     aiSdkGetFromApiMock.mockRejectedValue(new Error('listing failed'))
     expect(await listModels(provider)).toEqual({ models: [] })
     await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toThrow('listing failed')
+  })
+})
+
+describe('listModels — Command Code advertised routes', () => {
+  const provider = makeProvider({
+    id: 'commandcode',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://api.commandcode.ai/provider/v1',
+        modelsApiUrls: { default: 'https://api.commandcode.ai/provider/v1/models' }
+      },
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.commandcode.ai/provider/v1' },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.commandcode.ai/provider/v1' }
+    }
+  })
+
+  it.each([
+    ['claude-sonnet-4-6', ['/messages'], [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]],
+    [
+      'gpt-5.5',
+      ['/chat/completions', '/responses'],
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES]
+    ],
+    [
+      'deepseek/deepseek-v4-flash',
+      ['/chat/completions', '/responses', '/messages'],
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    ],
+    [
+      'z-ai/glm-5.3-flash',
+      ['/chat/completions', '/messages'],
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    ],
+    ['legacy-bot', ['/v1/messages'], [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]],
+    ['empty-bot', [], [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]],
+    ['unknown-bot', ['/future/path'], undefined]
+  ] satisfies [string, string[] | undefined, EndpointType[] | undefined][])(
+    'maps %s declaring %j to %j',
+    async (id, supported_endpoints, endpointTypes) => {
+      aiSdkGetFromApiMock.mockResolvedValueOnce({
+        value: {
+          data: [{ id, name: id, owned_by: 'command-code', context_length: 1000000, supported_endpoints }]
+        }
+      })
+      const { models } = await listModels(provider, undefined, { throwOnError: true })
+      expect(models).toHaveLength(1)
+      expect(models[0]).toMatchObject({ apiModelId: id, ownedBy: 'command-code', contextWindow: 1000000 })
+      expect(models[0].endpointTypes).toEqual(endpointTypes)
+    }
+  )
+
+  it('routes a Messages-only model to the Anthropic endpoint instead of the chat default', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'claude-sonnet-4-6',
+            name: 'Claude Sonnet 4.6',
+            owned_by: 'command-code',
+            context_length: 1000000,
+            supported_endpoints: ['/messages']
+          },
+          {
+            id: 'gpt-5.5',
+            name: 'GPT-5.5',
+            owned_by: 'command-code',
+            context_length: 400000,
+            supported_endpoints: ['/chat/completions', '/responses']
+          }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models).toHaveLength(2)
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+    expect(resolveEffectiveEndpoint(provider, makeModel({ ...models[0] }))).toMatchObject({
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      baseUrl: 'https://api.commandcode.ai/provider/v1'
+    })
+    expect(models[1].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES])
+    expect(resolveEffectiveEndpoint(provider, makeModel({ ...models[1] }))).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    })
+  })
+
+  it('uses the configured models URL, credentials and abort signal', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'bot', supported_endpoints: [] }] } })
+    const signal = new AbortController().signal
+    const { models } = await listModels(
+      makeProvider({
+        ...provider,
+        id: 'commandcode-copy',
+        presetProviderId: 'commandcode',
+        settings: { extraHeaders: { 'X-Custom': 'keep' } }
+      }),
+      signal
+    )
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+    const request = aiSdkGetFromApiMock.mock.calls[0][0]
+    expect(request.url).toBe('https://api.commandcode.ai/provider/v1/models')
+    expect(request.abortSignal).toBe(signal)
+    expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+    expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })

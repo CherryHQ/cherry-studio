@@ -4,14 +4,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-sdk/provider'
-import { type AssistantMessage, InMemoryCredentialStore, type Message } from '@earendil-works/pi-ai'
-import {
-  type AgentSession,
-  type SessionEntry,
-  ModelRuntime,
-  type ProviderModelConfig,
-  SessionManager
-} from '@earendil-works/pi-coding-agent'
+import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
+import { ModelRuntime, type ProviderModelConfig } from '@earendil-works/pi-coding-agent'
+import { createRegistry, defineExtension, type ToolRegistration } from '@earendil-works/pi-durable'
+import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import {
   convertToModelMessages,
   type LanguageModel,
@@ -23,16 +19,15 @@ import {
 import { MockLanguageModelV3 } from 'ai/test'
 import { onTestFinished } from 'vitest'
 
-import {
-  type AgentRuntimeSessionOptions,
-  type AgentRuntimeEvent,
-  createAgentRuntimeSession
-} from '@cherrystudio/agent-runtime-pi'
-import { loadPiApiStreamSimple } from '@main/ai/runtime/pi/piSdk'
+import { runtimeId, type InputState } from '@cherrystudio/agent-runtime'
+import { createPiDurableRuntime, type PiDurableSessionOptions } from '@cherrystudio/agent-runtime-pi-durable'
+import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
 import { type InputParamsMap, MessageConverterFactory, StreamAdapterFactory } from '@main/features/apiGateway/adapters'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
-export type TestModel = Omit<Extract<ProviderModelConfig, { reasoning: boolean }>, 'id'> & { id: UniqueModelId }
+import { createTestBehavior } from './piTestSupport'
+
+export type TestModel = Omit<Extract<ProviderModelConfig, { type?: 'chat' }>, 'id'> & { id: UniqueModelId }
 
 export const MODEL: TestModel = {
   id: 'cherry::bridged-model',
@@ -154,42 +149,71 @@ export function tempDir(label: string): string {
   return dir
 }
 
-type Defaulted = 'cwd' | 'agentDir' | 'model' | 'modelRuntime' | 'systemPrompt'
-export type TestSessionOptions = Omit<AgentRuntimeSessionOptions, Defaulted> &
-  Partial<Pick<AgentRuntimeSessionOptions, 'cwd' | 'agentDir' | 'systemPrompt'>> & {
-    entries?: SessionEntry[]
-    sessionId?: string
-    history?: Message[]
-    model?: TestModel
-    port: GatewayFixture
-  }
+export type TestSessionOptions = {
+  cwd?: string
+  systemPrompt?: string
+  tools?: ToolRegistration[]
+  model?: TestModel
+  port: GatewayFixture
+}
 
 export async function createTestSession(options: TestSessionOptions) {
-  const { port, model, history, entries, sessionId, ...sessionOptions } = options
+  const { port, model, tools = [], systemPrompt = 'You are Cherry.' } = options
   const binding = await createTestBinding({ port, model })
   const cwd = options.cwd ?? tempDir('cwd')
-  const sessionManager = options.sessionManager ?? SessionManager.inMemory(cwd, { id: sessionId }, entries)
-  for (const message of history ?? []) sessionManager.appendMessage(message)
-  const runtime = await createAgentRuntimeSession({
-    cwd,
-    sessionManager,
-    agentDir: options.agentDir ?? tempDir('agent'),
-    systemPrompt: 'You are Cherry.',
-    ...sessionOptions,
-    settings: { retry: { enabled: false }, ...sessionOptions.settings },
-    ...binding
+  const registry = createRegistry()
+  if (tools.length > 0) registry.install(defineExtension({ name: 'test-tools', tools }))
+  const created = await createPiDurableRuntime({
+    backendId: runtimeId('gateway-fixture'),
+    openStorage: async () => new MemoryStorage(),
+    harness: {
+      models: binding.modelRuntime,
+      registry,
+      settings: { retry: { enabled: false } },
+      onReport: () => {}
+    },
+    behavior: createTestBehavior(binding.model)
   })
-  onTestFinished(() => runtime.dispose())
-  return runtime
+  if (created.status !== 'confirmed') throw new Error(created.error.message)
+  const runtime = created.value
+  onTestFinished(async () => {
+    await runtime.shutdown()
+  })
+  const agentConfig: PiDurableSessionOptions['agent'] = {
+    model: { provider: binding.model.provider, modelId: binding.model.id },
+    instructions: systemPrompt,
+    cwd
+  }
+  const opened = await runtime.create({
+    ownership: { kind: 'ownerless' },
+    agent: agentConfig
+  })
+  if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+  const handle = opened.value
+  const inputs = new Map<string, InputState>()
+  const observed = await handle.observe((event) => {
+    if (event.type === 'snapshot') {
+      for (const input of event.inputs) if (input.inputId) inputs.set(input.inputId, input)
+    } else if (event.type === 'input.changed' && event.input.inputId) inputs.set(event.input.inputId, event.input)
+  })
+  if (observed.status !== 'confirmed') throw new Error(observed.error.message)
+  return {
+    handle,
+    async archive() {
+      const res = await handle.archive()
+      if (res.status !== 'confirmed') throw new Error(res.error.message)
+      return res.value
+    },
+    async prompt(text: string) {
+      const inputId = runtimeId<'input'>(text)
+      const result = await handle.input.submit!({ inputId, text })
+      if (result.status !== 'acknowledged') throw new Error(result.error.message)
+      await runtime.settled()
+      await observed.value.drain()
+      return inputs.get(inputId)
+    }
+  }
 }
-
-export function lastAssistant(session: AgentSession): AssistantMessage {
-  const message = session.messages.filter((m) => m.role === 'assistant').at(-1)
-  if (!message) throw new Error('no assistant message')
-  return message
-}
-
-export const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 
 export const finish = (
   unified: 'stop' | 'tool-calls' | 'length' | 'other',
@@ -221,15 +245,4 @@ export function scriptedModel(scripts: LanguageModelV3StreamPart[][], chunkDelay
     }
   })
   return { model, calls }
-}
-
-/** Records copied observations for assertions; native SessionManager owns persistence. */
-export function hostStore() {
-  const entries: SessionEntry[] = []
-  const events: AgentRuntimeEvent[] = []
-  const onEvent = (event: AgentRuntimeEvent) => {
-    events.push(event)
-    if (event.type === 'session-append') entries.push(...plain(event.entries))
-  }
-  return { entries, events, onEvent }
 }

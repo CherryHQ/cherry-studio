@@ -7,7 +7,7 @@ import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { application } from '@application'
 import { loggerService } from '@logger'
 
-import type { AppliedMigration } from './appliedChain'
+import { isMigrationChainPrefix } from './appliedChain'
 import { checkpointTruncateAssert } from './checkpoint'
 import {
   entryNeedsChromiumStorageQuiesce,
@@ -34,11 +34,6 @@ type FileResource = RestoreJournal['fileResources'][number]
  * PROMOTION_STEP_ORDER.indexOf — see the warning on that constant.
  */
 const COMMIT_STEP: PromotionStep = 'work-promoted'
-
-const TRANSIENT_FS_LOCK_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
-const FS_RETRY_MAX_ATTEMPTS = 8
-const FS_RETRY_BASE_DELAY_MS = 100
-const FS_RETRY_MAX_DELAY_MS = 1500
 
 interface PromotionContext {
   readonly journal: StagedJournal | PromotingJournal
@@ -219,7 +214,8 @@ async function promoteStaged(journal: StagedJournal): Promise<void> {
         'live fingerprint mismatch — the DB changed after staging (write-gate leak or external writer)'
       )
     }
-    if (!chainIsBundledPrefix(journal.db.chain)) {
+    const bundled = readMigrationFiles({ migrationsFolder: application.getPath('app.database.migrations') })
+    if (!isMigrationChainPrefix(journal.db.chain, bundled)) {
       return expire(ctx, 'journal chain is not a prefix of the bundled migration chain (fork or ahead-of-code DB)')
     }
   } catch (error) {
@@ -283,23 +279,6 @@ async function fingerprintMatches(livePath: string, expected: string): Promise<b
     sqlite.close()
   }
   return (await hashDbFile(livePath)) === expected
-}
-
-/**
- * The journal chain (work's actual applied sequence) must be a prefix of the
- * app's bundled sequence. Item-wise comparison — tip membership alone cannot
- * catch a fork (A B′ C vs A B C share the tip but B′ never gets applied).
- * A strict prefix is VALID: the app being ahead by a patch migration simply
- * means DbService.onInit will migrate the promoted DB forward.
- */
-function chainIsBundledPrefix(chain: readonly AppliedMigration[]): boolean {
-  const bundled = readMigrationFiles({ migrationsFolder: application.getPath('app.database.migrations') })
-  if (chain.length > bundled.length) {
-    return false
-  }
-  return chain.every(
-    (item, index) => item.folderMillis === bundled[index].folderMillis && item.hash === bundled[index].hash
-  )
 }
 
 function expire(ctx: PromotionContext, reason: string): void {
@@ -658,17 +637,35 @@ function finalize(ctx: PromotionContext, state: 'completed' | 'failed' | 'expire
 }
 
 function quarantineCorruptJournal(error: string): void {
+  const epoch = Date.now()
   const journalPath = application.getPath('feature.backup.restore.file')
-  const quarantined = `${journalPath}.corrupt-${Date.now()}`
-  logger.error('Corrupt restore journal — quarantining and clearing staging', { quarantined, error })
+  const journalQuarantine = `${journalPath}.corrupt-${epoch}`
+  const stagingRoot = application.getPath('feature.backup.restore.staging')
+  const hasStaging = fs.existsSync(stagingRoot)
+  logger.error(
+    hasStaging
+      ? 'Corrupt restore journal — quarantining journal and staging'
+      : 'Corrupt restore journal — quarantining journal',
+    { journalQuarantine, error }
+  )
   try {
-    fs.renameSync(journalPath, quarantined)
+    fs.renameSync(journalPath, journalQuarantine)
   } catch (renameError) {
     logger.error('Failed to quarantine corrupt journal', renameError as Error)
     fs.rmSync(journalPath, { force: true })
   }
-  // No trustworthy restoreId — clear the whole staging root.
-  fs.rmSync(application.getPath('feature.backup.restore.staging'), { recursive: true, force: true })
+  if (!hasStaging) return
+  // No trustworthy restoreId — clear the whole staging root. Quarantine, not remove: a
+  // crash can leave the aside (the only copy of the live DB) inside this tree.
+  const stagingQuarantine = `${stagingRoot}.corrupt-${epoch}`
+  try {
+    renameDurable(stagingRoot, stagingQuarantine)
+    logger.error('Restore staging root quarantined', { stagingQuarantine })
+  } catch (stagingError) {
+    // Leaving the canonical root behind is safe: the journal is gone, so nothing reports a
+    // pending restore, and the next restore (or a data reset) removes the root before staging.
+    logger.error('Failed to quarantine restore staging root — leaving it in place', stagingError as Error)
+  }
 }
 
 // ─── filesystem primitives ───
@@ -718,9 +715,7 @@ function renameOnceIdempotent(source: string, target: string): void {
  */
 function renameDurable(source: string, target: string): void {
   fs.mkdirSync(path.dirname(target), { recursive: true })
-  retrySyncOnTransientFsLock(() => {
-    fs.renameSync(source, target)
-  })
+  renameWithTransientRetry(source, target)
   fsyncDir(path.dirname(target))
   const sourceDir = path.dirname(source)
   if (sourceDir !== path.dirname(target)) {
@@ -728,31 +723,37 @@ function renameDurable(source: string, target: string): void {
   }
 }
 
-function retrySyncOnTransientFsLock(operation: () => void): void {
-  for (let attempt = 1; ; attempt++) {
+/**
+ * The restore relaunches the app right after flushing resource directories
+ * (Local Storage, IndexedDB, ...), so at preboot those dirs are the freshest
+ * writes on disk — exactly what Windows real-time scanners grab. One open
+ * scanner handle without FILE_SHARE_DELETE fails a same-volume directory
+ * rename with EPERM/EBUSY, and such locks clear in seconds once the scan
+ * ends. POSIX rename errors are permanent (permissions, cross-device), so
+ * the retry is Windows-only and bounded; running out rethrows and the step
+ * failure machinery rolls back as before.
+ */
+const RENAME_RETRY_DELAYS_MS = [250, 500, 1000, 2000]
+
+function renameWithTransientRetry(source: string, target: string): void {
+  if (process.platform !== 'win32') {
+    fs.renameSync(source, target)
+    return
+  }
+  for (let attempt = 0; ; attempt++) {
     try {
-      operation()
+      fs.renameSync(source, target)
       return
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | null)?.code
-      const retriable =
-        process.platform === 'win32' &&
-        code !== undefined &&
-        TRANSIENT_FS_LOCK_CODES.has(code) &&
-        attempt < FS_RETRY_MAX_ATTEMPTS
-      if (!retriable) {
+      if (attempt >= RENAME_RETRY_DELAYS_MS.length || (code !== 'EPERM' && code !== 'EBUSY')) {
         throw error
       }
-      sleepSync(Math.min(FS_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1), FS_RETRY_MAX_DELAY_MS))
+      const delay = RENAME_RETRY_DELAYS_MS[attempt]
+      logger.warn('Rename hit a transient Windows handle lock — retrying', { source, target, delay, code })
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay)
     }
   }
-}
-
-function sleepSync(ms: number): void {
-  if (ms <= 0) {
-    return
-  }
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
 function fsyncDir(dir: string): void {

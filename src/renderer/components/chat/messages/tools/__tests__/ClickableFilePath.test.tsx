@@ -13,6 +13,7 @@ import { findBareFilePathMatches } from '../../markdown/plugins/rehypeBareFilePa
 import { MessageListProvider } from '../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListProviderValue } from '../../types'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
+import { FilePath } from '../shared/FilePathAction'
 
 // Use the real menu to verify right-click activation, selection and dismissal.
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
@@ -126,15 +127,19 @@ describe('ClickableFilePath', () => {
     mockPlatform.value = 'darwin'
     setInlineFilePathHomePath(undefined)
     metadata = { kind: 'file', type: 'text', mime: 'text/plain', size: 4, createdAt: 0, modifiedAt: 0 }
-    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => ({
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => ({
       ok: true,
-      data: route === 'file.get_metadata' ? metadata : { content: bytes }
+      data:
+        route === 'file.read_text'
+          ? await mockReadText((input as { path: string }).path)
+          : route === 'file.get_metadata'
+            ? metadata
+            : { content: bytes }
     }))
     mockReadText.mockResolvedValue('  original text\n')
     mockSave.mockResolvedValue('/tmp/saved.ts')
     vi.stubGlobal('api', {
       ...window.api,
-      fs: { readText: mockReadText },
       file: { ...window.api.file, save: mockSave }
     })
   })
@@ -153,6 +158,17 @@ describe('ClickableFilePath', () => {
     await user.hover(screen.getByRole('link', { name: 'report.ts' }))
 
     expect(await screen.findByRole('tooltip')).toHaveTextContent(expectedPath)
+  })
+
+  it('opens a structured source location without putting the line number into the file path', async () => {
+    renderWithProvider(<ClickableFilePath path="/tmp/中文 项目/report.ts" line={42} />, {
+      openArtifactFile: mockOpenArtifactFile
+    })
+    const link = screen.getByRole('link', { name: /report\.ts\s*:42/ })
+    await userEvent.click(link)
+    expect(mockOpenArtifactFile).toHaveBeenLastCalledWith('/tmp/中文 项目/report.ts', { line: 42 })
+    await userEvent.keyboard('{Enter}')
+    expect(mockOpenArtifactFile).toHaveBeenCalledTimes(2)
   })
 
   it('should open relative paths directly', async () => {
@@ -232,7 +248,7 @@ describe('ClickableFilePath', () => {
     })
   })
 
-  it('should strip line suffixes before opening', async () => {
+  it('separates line and column from the filesystem path', async () => {
     renderWithProvider(<ClickableFilePath path="src/renderer/src/index.tsx:42:5" />, {
       openArtifactFile: mockOpenArtifactFile
     })
@@ -240,7 +256,7 @@ describe('ClickableFilePath', () => {
     fireEvent.click(screen.getByRole('link', { name: 'src/renderer/src/index.tsx' }))
 
     await waitFor(() => {
-      expect(mockOpenArtifactFile).toHaveBeenCalledWith('src/renderer/src/index.tsx')
+      expect(mockOpenArtifactFile).toHaveBeenCalledWith('src/renderer/src/index.tsx', { line: 42, column: 5 })
     })
   })
 
@@ -254,7 +270,7 @@ describe('ClickableFilePath', () => {
     fireEvent.click(screen.getByRole('link', { name: path }))
 
     await waitFor(() => {
-      expect(mockOpenArtifactFile).toHaveBeenCalledWith('/tmp/report(final)[v2].ts')
+      expect(mockOpenArtifactFile).toHaveBeenCalledWith('/tmp/report(final)[v2].ts', { line: 42, column: 5 })
     })
   })
 
@@ -411,6 +427,26 @@ describe('ClickableFilePath', () => {
     expect(screen.queryByRole('link', { name: '/tmp/test.ts' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
     fireEvent.contextMenu(screen.getByText('/tmp/test.ts'))
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('supports composing FilePath compound primitives without a context menu or location suffix', async () => {
+    const user = userEvent.setup()
+    renderWithProvider(
+      <FilePath.Root path="/tmp/report.ts" location={{ line: 12, endLine: 18 }}>
+        <FilePath.Trigger>
+          <FilePath.Icon />
+          Custom Label
+        </FilePath.Trigger>
+      </FilePath.Root>,
+      { openArtifactFile: mockOpenArtifactFile }
+    )
+
+    const link = screen.getByRole('link', { name: 'Custom Label' })
+    await user.click(link)
+    expect(mockOpenArtifactFile).toHaveBeenCalledExactlyOnceWith('/tmp/report.ts', { line: 12, endLine: 18 })
+
+    await user.pointer({ keys: '[MouseRight]', target: link })
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 

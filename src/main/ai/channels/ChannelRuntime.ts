@@ -1,9 +1,12 @@
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
 
-import type { ChannelAdapter, ChannelCommandEvent, ChannelMessageEvent } from './ChannelAdapter'
+import type { ChannelAdapter, ChannelCommandEvent, ChannelMessageEvent, ChannelQrLoginEvent } from './ChannelAdapter'
 import type { ChannelAdapterLoader } from './channelAdapterLoader'
 import type { ChannelLogEntry, ChannelStatusEvent } from './types'
+
+const CONNECT_RETRY_INITIAL_DELAY_MS = 1_000
+const CONNECT_RETRY_MAX_DELAY_MS = 60_000
 
 export type ChannelRuntimeDesired =
   | { kind: 'disconnected' }
@@ -17,6 +20,7 @@ export interface ChannelRuntimeHooks {
   onMessage: (adapter: ChannelAdapter, event: ChannelMessageEvent) => void
   onCommand: (adapter: ChannelAdapter, event: ChannelCommandEvent) => void
   onCredentials: (agentId: string, channelId: string, credentials: { appId: string; appSecret: string }) => void
+  onQrLogin: (event: ChannelQrLoginEvent) => void
   onDynamicChatId: (channelId: string, chatId: string) => void
   onLog: (entry: ChannelLogEntry) => void
   onStatus: (status: ChannelStatusEvent) => void
@@ -44,6 +48,9 @@ export class ChannelRuntime {
   private ownership?: AdapterOwnership
   private qrWaiter?: QrWaiter
   private lastAgentId?: string
+  private connectRetryTimer: ReturnType<typeof setTimeout> | null = null
+  private connectRetryDelayMs = CONNECT_RETRY_INITIAL_DELAY_MS
+  private disposePromise?: Promise<void>
 
   constructor(
     readonly channelId: string,
@@ -71,6 +78,9 @@ export class ChannelRuntime {
   }
 
   requestReconcile(): void {
+    if (this.reconciler.isDisposed) return
+    this.clearConnectRetry()
+    this.connectRetryDelayMs = CONNECT_RETRY_INITIAL_DELAY_MS
     this.requestedRevision++
     if (this.ownership && !this.ownership.quarantined) {
       this.ownership.quarantined = true
@@ -93,6 +103,7 @@ export class ChannelRuntime {
 
   waitForQrUrl(agentId: string, timeoutMs: number): Promise<string> {
     this.cancelQrWaiter(new Error('QR wait superseded'))
+    if (this.reconciler.isDisposed) return Promise.reject(new Error('Channel runtime disposed'))
     return new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.qrWaiter?.timer === timer) this.qrWaiter = undefined
@@ -109,13 +120,24 @@ export class ChannelRuntime {
     this.trackChatId(ownership, chatId)
   }
 
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
+    this.disposePromise ??= this.performDispose()
+    return this.disposePromise
+  }
+
+  private async performDispose(): Promise<void> {
+    this.clearConnectRetry()
     this.cancelQrWaiter(new Error('Channel runtime disposed'))
+    this.requestedRevision++
     this.reconciler.dispose()
+    if (this.ownership) {
+      this.ownership.quarantined = true
+      this.ownership.adapter.abortConnect()
+    }
+    await this.reconciler.flush()
+    this.clearConnectRetry()
     const ownership = this.ownership
     if (ownership) {
-      ownership.quarantined = true
-      ownership.adapter.abortConnect()
       await this.disconnectOwnership(ownership, true)
     }
   }
@@ -126,9 +148,14 @@ export class ChannelRuntime {
     return this.ownership?.revision === target.revision && !this.ownership.quarantined
   }
 
+  private isStaleAttempt(revision: number, ownership?: AdapterOwnership): boolean {
+    if (this.reconciler.isDisposed || revision !== this.requestedRevision) return true
+    return ownership !== undefined && (ownership.quarantined || this.ownership !== ownership)
+  }
+
   private async apply(target: ChannelRuntimeTarget): Promise<void> {
     await this.disconnectCurrent()
-    if (target.revision !== this.requestedRevision) return
+    if (this.isStaleAttempt(target.revision)) return
 
     if (target.kind === 'disconnected') {
       this.appliedRevision = target.revision
@@ -136,7 +163,7 @@ export class ChannelRuntime {
     }
 
     const adapter = await this.hooks.loadAdapter(target.channel, target.agentId)
-    if (target.revision !== this.requestedRevision) {
+    if (this.isStaleAttempt(target.revision)) {
       adapter.abortConnect()
       await adapter.disconnect().catch(() => undefined)
       return
@@ -152,28 +179,55 @@ export class ChannelRuntime {
     this.bindAdapterEvents(ownership)
     this.ownership = ownership
     this.hooks.onStatus({ channelId: this.channelId, connected: adapter.connected })
+    if (this.isStaleAttempt(target.revision, ownership)) {
+      await this.disconnectOwnership(ownership, this.reconciler.isDisposed)
+      return
+    }
 
     try {
       await adapter.connect()
     } catch (error) {
-      if (ownership.quarantined || this.ownership !== ownership) {
-        await this.disconnectOwnership(ownership)
+      if (this.isStaleAttempt(target.revision, ownership)) {
+        await this.disconnectOwnership(ownership, this.reconciler.isDisposed)
         return
       }
       await this.disconnectOwnership(ownership)
+      if (this.isStaleAttempt(target.revision)) return
       this.hooks.onStatus({
         channelId: this.channelId,
         connected: false,
         error: error instanceof Error ? error.message : String(error)
       })
+      this.scheduleConnectRetry(target.revision)
       throw error
     }
 
-    if (ownership.quarantined || this.ownership !== ownership || target.revision !== this.requestedRevision) {
-      await this.disconnectOwnership(ownership)
+    if (this.isStaleAttempt(target.revision, ownership)) {
+      await this.disconnectOwnership(ownership, this.reconciler.isDisposed)
       return
     }
     this.appliedRevision = target.revision
+    this.connectRetryDelayMs = CONNECT_RETRY_INITIAL_DELAY_MS
+  }
+
+  private scheduleConnectRetry(revision: number): void {
+    if (this.isStaleAttempt(revision) || this.connectRetryTimer) return
+
+    const delayMs = this.connectRetryDelayMs
+    this.connectRetryDelayMs = Math.min(delayMs * 2, CONNECT_RETRY_MAX_DELAY_MS)
+    this.connectRetryTimer = setTimeout(() => {
+      this.connectRetryTimer = null
+      if (this.isStaleAttempt(revision)) return
+      this.requestedRevision++
+      this.reconciler.request()
+    }, delayMs)
+    this.connectRetryTimer.unref?.()
+  }
+
+  private clearConnectRetry(): void {
+    if (!this.connectRetryTimer) return
+    clearTimeout(this.connectRetryTimer)
+    this.connectRetryTimer = null
   }
 
   private bindAdapterEvents(ownership: AdapterOwnership): void {
@@ -197,6 +251,9 @@ export class ChannelRuntime {
     adapter.on('credentials', (credentials) => {
       if (!this.isCurrent(ownership)) return
       this.hooks.onCredentials(adapter.agentId, this.channelId, credentials)
+    })
+    adapter.on('qrLogin', (event: ChannelQrLoginEvent) => {
+      if (this.isCurrent(ownership)) this.hooks.onQrLogin(event)
     })
     adapter.on('log', (entry) => {
       if (this.isCurrent(ownership)) this.hooks.onLog(entry)
@@ -231,9 +288,9 @@ export class ChannelRuntime {
       disconnected = true
     } catch (error) {
       this.hooks.onError(this.channelId, error)
-      if (!suppressErrors) throw error
+      if (!suppressErrors && !this.reconciler.isDisposed) throw error
     } finally {
-      if (disconnected || suppressErrors) {
+      if (disconnected || suppressErrors || this.reconciler.isDisposed) {
         if (this.ownership === ownership) this.ownership = undefined
         ownership.adapter.removeAllListeners()
       }

@@ -4,11 +4,11 @@ import type { HandlersFor } from '@shared/data/api/types'
 
 export const apiGatewayPairedDeviceHandlers: HandlersFor<ApiGatewayPairedDeviceSchemas> = {
   '/api-gateway/paired-devices': {
-    GET: async () => apiGatewayPairedDeviceService.list()
+    GET: async ({ query }) => apiGatewayPairedDeviceService.list(query)
   },
   '/api-gateway/paired-devices/:id': {
-    DELETE: async ({ params }) => {
-      apiGatewayPairedDeviceService.delete(params.id)
+    DELETE: async ({ params, query }) => {
+      apiGatewayPairedDeviceService.delete(params.id, query)
       return undefined
     }
   }

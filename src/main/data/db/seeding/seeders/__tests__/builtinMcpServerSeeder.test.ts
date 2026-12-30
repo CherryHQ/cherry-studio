@@ -3,9 +3,7 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
-import { hashObject } from '@data/db/seeding/hashObject'
 import { BuiltinMcpServerSeeder } from '@data/db/seeding/seeders/builtinMcpServerSeeder'
-import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 describe('BuiltinMcpServerSeeder', () => {
@@ -126,12 +124,47 @@ describe('BuiltinMcpServerSeeder', () => {
     expect(await dbh.db.select().from(mcpServerTable)).toEqual([])
   })
 
-  it('derives its version from the preset transports, so a change reruns the migration', () => {
-    const repointed = PRESET_MCP_SERVERS.map((preset) =>
-      preset.name === BuiltinMcpServerNames.flomo ? { ...preset, baseUrl: 'https://flomoapp.com/mcp/v2' } : preset
-    )
+  it('does not claim ownership of a legacy mcp-auto-install row with malformed non-null headers or env', async () => {
+    await insert({
+      id: 'legacy-bad-headers',
+      name: BuiltinMcpServerNames.mcpAutoInstall,
+      type: 'inMemory',
+      reference: 'https://docs.cherry-ai.com/advanced-basic/mcp/auto-install',
+      command: 'npx',
+      args: ['-y', '@mcpmarket/mcp-auto-install', 'connect', '--json'],
+      provider: 'CherryAI'
+    })
+    dbh.sqlite.prepare(`UPDATE mcp_server SET headers = '{malformed' WHERE id = ?`).run('legacy-bad-headers')
 
-    expect(new BuiltinMcpServerSeeder().version).toBe(hashObject(PRESET_MCP_SERVERS))
-    expect(hashObject(repointed)).not.toBe(hashObject(PRESET_MCP_SERVERS))
+    new BuiltinMcpServerSeeder().run(dbh.db)
+
+    const row = await rowFor(BuiltinMcpServerNames.mcpAutoInstall)
+    expect(row.installSource).toBeNull()
+    expect(row.type).toBe('inMemory')
+    const raw = dbh.sqlite.prepare('SELECT headers FROM mcp_server WHERE id = ?').get('legacy-bad-headers') as {
+      headers: string | null
+    }
+    expect(raw.headers).toBe('{malformed')
+
+    await insert({
+      id: 'legacy-bad-env',
+      name: BuiltinMcpServerNames.mcpAutoInstall,
+      type: 'inMemory',
+      reference: 'https://docs.cherry-ai.com/advanced-basic/mcp/auto-install',
+      command: 'npx',
+      args: ['-y', '@mcpmarket/mcp-auto-install', 'connect', '--json'],
+      provider: 'CherryAI'
+    })
+    dbh.sqlite.prepare(`UPDATE mcp_server SET env = '{malformed' WHERE id = ?`).run('legacy-bad-env')
+
+    new BuiltinMcpServerSeeder().run(dbh.db)
+
+    const [envRow] = await dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, 'legacy-bad-env'))
+    expect(envRow.installSource).toBeNull()
+    expect(envRow.type).toBe('inMemory')
+    const rawEnv = dbh.sqlite.prepare('SELECT env FROM mcp_server WHERE id = ?').get('legacy-bad-env') as {
+      env: string | null
+    }
+    expect(rawEnv.env).toBe('{malformed')
   })
 })

@@ -206,6 +206,17 @@ const controller = () => {
 }
 
 describe('MCP browser on shared sessions', () => {
+  it('keeps code samples in Markdown and leaves scripts and styles in raw HTML', async () => {
+    const c = controller()
+    const url = 'https://example.com/'
+    const html =
+      '<main><style>code { color: blue }</style><script>init()</script><p>Use <code>&lt;script&gt;</code> here.</p></main>'
+    vi.spyOn(c, 'execute').mockResolvedValue(html)
+
+    expect((await c.fetch(url, 'markdown')).content).toBe('Use `<script>` here.')
+    expect((await c.fetch(url, 'html')).content).toBe(html)
+  })
+
   it('does not create a replacement page when execute cannot resolve its explicit target', async () => {
     const c = controller()
     const { tabId } = await c.createTab()
@@ -325,8 +336,10 @@ describe('MCP browser on shared sessions', () => {
     const result = await (kind === 'console' ? handleConsoleMessages : handleNetworkRequests)(c, { tabId })
     const data = JSON.parse((result.content as Array<{ text: string }>)[0].text)
     expect(data, JSON.stringify(data)).toMatchObject({ ok: true })
-    if (kind === 'console') expect(data.messages).toContainEqual(expect.objectContaining({ text: 'Fresh page output' }))
-    else expect(data.requests).toContainEqual(expect.objectContaining({ url: 'https://example.com/data' }))
+    if (kind === 'console') {
+      expect(data.messages).toContainEqual(expect.objectContaining({ text: 'Fresh page output' }))
+      expect(data.recordingStarted).toBe(true)
+    } else expect(data.requests).toContainEqual(expect.objectContaining({ url: 'https://example.com/data' }))
   })
 
   it.each([false, true])(

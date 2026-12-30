@@ -6,6 +6,7 @@ import { useInPlaceEdit } from '@renderer/hooks/useInPlaceEdit'
 import { toast } from '@renderer/services/toast'
 import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
 import { fetchNoteSummary } from '@renderer/utils/aiGeneration'
+import { readTextFile } from '@renderer/utils/file'
 
 const logger = loggerService.withContext('UseNotesEditing')
 
@@ -50,7 +51,7 @@ export const useNotesEditing = ({ onRenameNode }: UseNotesEditingProps) => {
       setRenamingNodeIds((prev) => new Set(prev).add(note.id))
       let renamed = false
       try {
-        const content = await window.api.file.readExternal(note.externalPath)
+        const content = await readTextFile(note.externalPath)
         if (!content || content.trim().length === 0) {
           toast.warning(t('notes.auto_rename.empty_note'))
           return

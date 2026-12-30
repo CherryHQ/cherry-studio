@@ -8,6 +8,8 @@ export type QuickPanelTriggerInfo = {
 }
 
 export interface QuickPanelInsertTextOptions {
+  /** Default cursor; start inserts before the existing draft without replacing its tokens. */
+  position?: 'cursor' | 'start'
   /** Default true — turn `${name}` in the inserted text into prompt-variable chips. */
   tokenizeVariables?: boolean
 }
@@ -30,8 +32,8 @@ export interface QuickPanelInputAdapter {
   /** Replaces a range from this adapter's `captureReplaceRange`; coordinates are not portable between adapters. */
   replaceRange?: (range: { from: number; to: number }, text: string) => boolean
   /**
-   * Inserts at the cursor. By default `${name}` markers in the text become editable prompt-variable
-   * chips (quick phrases rely on it). Pass `tokenizeVariables: false` for text from a source that
+   * Inserts at the cursor unless `position` is `start`. By default `${name}` markers become editable
+   * prompt-variable chips (quick phrases rely on it). Pass `tokenizeVariables: false` for text from a source that
    * did not author those markers as fields — a rendered MCP prompt whose body may contain a shell
    * `${HOME}` — so it stays literal.
    */
@@ -84,10 +86,14 @@ export type QuickPanelFilterFn = (
 export type QuickPanelSortFn = (items: QuickPanelListItem[], searchText: string) => QuickPanelListItem[]
 
 export type QuickPanelOpenOptions = {
-  /** Displayed at the bottom left, similar to a placeholder. */
+  /** Displayed in the header of read-only panels and the footer of other panels. */
   title?: string
+  /** Optional title next to the footer actions. */
+  footerTitle?: string
   /** default: [] */
   list: QuickPanelListItem[]
+  /** More search results may arrive with the next list update. */
+  isLoading?: boolean
   /** Compact actions rendered in the panel footer, outside search and result scrolling. */
   footerActions?: QuickPanelFooterAction[]
   /** default: 0 */
@@ -130,6 +136,7 @@ export type QuickPanelListItem = {
   /** Stable identity for selection updates and DOM keys. */
   id?: string
   label: React.ReactNode | string
+  shortcut?: string
   description?: React.ReactNode | string
   tooltip?: React.ReactNode | string
   /** In-row element used as the controlled Tooltip trigger. */
@@ -177,13 +184,15 @@ export interface QuickPanelContextType {
   readonly open: (options: QuickPanelOpenOptions) => void
   readonly close: (action?: QuickPanelCloseAction, searchText?: string) => void
   readonly updateItemSelection: (targetItem: QuickPanelListItem, isSelected: boolean) => void
-  readonly updateList: (newList: QuickPanelListItem[]) => void
+  readonly updateList: (newList: QuickPanelListItem[], options?: { isLoading?: boolean }) => void
   readonly updateFooterActions: (actions: QuickPanelFooterAction[]) => void
   readonly isVisible: boolean
+  readonly isLoading: boolean
   readonly symbol: string
   readonly list: QuickPanelListItem[]
   readonly footerActions?: QuickPanelFooterAction[]
   readonly title?: string
+  readonly footerTitle?: string
   readonly defaultIndex: number
   readonly pageSize: number
   readonly multiple: boolean

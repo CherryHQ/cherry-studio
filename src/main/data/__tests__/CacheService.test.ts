@@ -1,6 +1,3 @@
-import type { IpcMainEvent } from 'electron'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
 /**
  * Tests for CacheService subscription APIs and value-equality semantics.
  *
@@ -12,6 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  *  - Re-entrance, error isolation, Set-iteration safety
  *  - Lifecycle cleanup on onStop
  */
+import { pathToFileURL } from 'node:url'
+
+import type { IpcMainEvent } from 'electron'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { IpcChannel } from '@shared/IpcChannel'
 
 // Undo the global mock from main.setup.ts — we want the REAL CacheService
@@ -48,20 +50,6 @@ vi.mock('@main/core/lifecycle', () => ({
   Phase: { BeforeReady: 'BeforeReady', WhenReady: 'WhenReady' }
 }))
 
-// Override electron BrowserWindow with a test-controllable mock.
-// The global electron mock already makes BrowserWindow a vi.fn — we just need
-// getAllWindows/fromWebContents as static helpers.
-vi.mock('electron', async () => {
-  const actual = await vi.importActual<any>('electron')
-  const fakeBrowserWindow: any = vi.fn()
-  fakeBrowserWindow.getAllWindows = vi.fn(() => [] as any[])
-  fakeBrowserWindow.fromWebContents = vi.fn(() => null)
-  return {
-    ...actual,
-    BrowserWindow: fakeBrowserWindow
-  }
-})
-
 const SHARED_EXACT = 'web_search.provider.last_used_key.google' as const
 const SHARED_OTHER = 'web_search.provider.last_used_key.openrouter' as const
 const SHARED_TEMPLATE = 'web_search.provider.last_used_key.${providerId}' as const
@@ -70,11 +58,11 @@ const SHARED_TEMPLATE = 'web_search.provider.last_used_key.${providerId}' as con
 // global application mock resolves getPath('app.root') to '/mock/app.root'.
 const trustedEvent = {
   sender: { getType: () => 'window' },
-  senderFrame: { url: 'file:///mock/app.root/index.html', parent: null }
+  senderFrame: { url: pathToFileURL('/mock/app.root/index.html').href, parent: null }
 } as unknown as IpcMainEvent
 const untrustedEvent = {
   sender: { getType: () => 'webview' },
-  senderFrame: { url: 'file:///mock/app.root/index.html', parent: null }
+  senderFrame: { url: pathToFileURL('/mock/app.root/index.html').href, parent: null }
 } as unknown as IpcMainEvent
 
 describe('CacheService subscription', () => {
@@ -84,6 +72,10 @@ describe('CacheService subscription', () => {
     vi.clearAllMocks()
     ipcListeners.clear()
     ipcHandlers.clear()
+
+    const { BrowserWindow } = (await import('electron')) as any
+    BrowserWindow.getAllWindows = vi.fn(() => [])
+    BrowserWindow.fromWebContents = vi.fn(() => null)
 
     const { CacheService } = await import('../CacheService')
     service = new CacheService()
@@ -271,6 +263,81 @@ describe('CacheService subscription', () => {
       service.setShared(SHARED_EXACT, 'fresh')
 
       expect(cb).toHaveBeenCalledWith('fresh', undefined, SHARED_EXACT)
+      nowSpy.mockRestore()
+    })
+
+    it('reconciles a rejected shared-cache write back to only the sending renderer with Main authoritative state', async () => {
+      const { BrowserWindow } = (await import('electron')) as any
+      const otherWindow = { isDestroyed: () => false, id: 2, webContents: { send: vi.fn() } }
+      const senderSend = vi.fn()
+      const senderEvent = {
+        sender: {
+          getType: () => 'window',
+          isDestroyed: () => false,
+          send: senderSend
+        },
+        senderFrame: trustedEvent.senderFrame
+      } as unknown as IpcMainEvent
+      BrowserWindow.getAllWindows.mockReturnValue([
+        { isDestroyed: () => false, id: 1, webContents: senderEvent.sender },
+        otherWindow
+      ])
+      BrowserWindow.fromWebContents.mockReturnValue({ id: 1 })
+
+      const cb = vi.fn()
+      service.subscribeSharedChange(SHARED_EXACT, cb)
+      service.setSharedWriteValidator((_key: string, value: unknown) => {
+        return typeof value === 'object' && value !== null && (value as { epoch?: number }).epoch === 1
+      })
+
+      const listener = ipcListeners.get(IpcChannel.Cache_Sync)!
+
+      // 1. Key is absent in Main -> rejected write must NOT mutate Main or broadcast to other windows,
+      //    and must unicast deletion (`value: undefined`) back to the sending renderer to roll back its optimistic write.
+      listener(senderEvent, { type: 'shared', key: SHARED_EXACT, value: { epoch: 0, text: 'stale-absent' } })
+      expect(service.getShared(SHARED_EXACT)).toBeUndefined()
+      expect(cb).not.toHaveBeenCalled()
+      expect(otherWindow.webContents.send).not.toHaveBeenCalled()
+      expect(senderSend).toHaveBeenCalledWith(IpcChannel.Cache_Sync, {
+        type: 'shared',
+        key: SHARED_EXACT,
+        value: undefined
+      })
+
+      // 2. Main holds an authoritative epoch-1 entry with TTL -> rejected stale write reconciles sender to Main's value + expireAt.
+      senderSend.mockClear()
+      otherWindow.webContents.send.mockClear()
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+      service.setShared(SHARED_EXACT, { epoch: 1, text: 'authoritative' } as any, 5_000)
+      senderSend.mockClear()
+      otherWindow.webContents.send.mockClear()
+      cb.mockClear()
+
+      listener(senderEvent, { type: 'shared', key: SHARED_EXACT, value: { epoch: 0, text: 'stale-overwrite' } })
+      expect(service.getShared(SHARED_EXACT)).toEqual({ epoch: 1, text: 'authoritative' })
+      expect(cb).not.toHaveBeenCalled()
+      expect(otherWindow.webContents.send).not.toHaveBeenCalled()
+      expect(senderSend).toHaveBeenCalledWith(IpcChannel.Cache_Sync, {
+        type: 'shared',
+        key: SHARED_EXACT,
+        value: { epoch: 1, text: 'authoritative' },
+        expireAt: 6_000
+      })
+
+      // 3. Destroyed sender does not throw when a write is rejected.
+      const destroyedSend = vi.fn()
+      const destroyedEvent = {
+        sender: {
+          getType: () => 'window',
+          isDestroyed: () => true,
+          send: destroyedSend
+        },
+        senderFrame: trustedEvent.senderFrame
+      } as unknown as IpcMainEvent
+      expect(() =>
+        listener(destroyedEvent, { type: 'shared', key: SHARED_EXACT, value: { epoch: 0, text: 'stale' } })
+      ).not.toThrow()
+      expect(destroyedSend).not.toHaveBeenCalled()
       nowSpy.mockRestore()
     })
   })

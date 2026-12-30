@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { Activity, createElement, type PropsWithChildren } from 'react'
+import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const bundledCatalogMocks = vi.hoisted(() => ({
@@ -44,6 +45,13 @@ function createDeferred<T>() {
   return { promise, reject, resolve }
 }
 
+function createSwrWrapper() {
+  const cache = new Map()
+  return function SwrWrapper({ children }: PropsWithChildren) {
+    return createElement(SWRConfig, { value: { provider: () => cache, dedupingInterval: 0 } }, children)
+  }
+}
+
 describe('useBundledCatalog', () => {
   beforeEach(() => {
     bundledCatalogMocks.error.mockReset()
@@ -56,28 +64,43 @@ describe('useBundledCatalog', () => {
     const deferred = createDeferred<string[]>()
     const load = vi.fn(() => deferred.promise)
     let enabled = false
-    const { result, rerender } = renderHook(() =>
-      useBundledCatalog({
-        catalog: 'test catalog',
-        enabled,
-        load
-      })
+    const { result, rerender } = renderHook(
+      () =>
+        useBundledCatalog({
+          catalog: 'test catalog',
+          enabled,
+          load
+        }),
+      { wrapper: createSwrWrapper() }
     )
 
-    expect(result.current).toEqual({ isLoading: false, items: [] })
+    expect(result.current).toEqual({
+      error: null,
+      retry: expect.any(Function),
+      isLoading: false,
+      isLoaded: false,
+      items: []
+    })
     expect(load).not.toHaveBeenCalled()
 
     enabled = true
     rerender()
 
     await waitFor(() => expect(result.current.isLoading).toBe(true))
+    expect(result.current.isLoaded).toBe(false)
     expect(load).toHaveBeenCalledWith('/resources', 'en-US')
 
     await act(async () => {
       deferred.resolve(['preset'])
     })
 
-    expect(result.current).toEqual({ isLoading: false, items: ['preset'] })
+    expect(result.current).toEqual({
+      error: null,
+      retry: expect.any(Function),
+      isLoading: false,
+      isLoaded: true,
+      items: ['preset']
+    })
   })
 
   it('ignores a stale request after the catalog language changes', async () => {
@@ -86,11 +109,13 @@ describe('useBundledCatalog', () => {
     const load = vi.fn((_resourcesPath: string, language: string) =>
       language === 'zh-CN' ? chinese.promise : english.promise
     )
-    const { result, rerender } = renderHook(() =>
-      useBundledCatalog({
-        catalog: 'test catalog',
-        load
-      })
+    const { result, rerender } = renderHook(
+      () =>
+        useBundledCatalog({
+          catalog: 'test catalog',
+          load
+        }),
+      { wrapper: createSwrWrapper() }
     )
 
     await waitFor(() => expect(load).toHaveBeenCalledWith('/resources', 'en-US'))
@@ -102,18 +127,36 @@ describe('useBundledCatalog', () => {
     await act(async () => {
       english.resolve(['stale'])
     })
-    expect(result.current).toEqual({ isLoading: true, items: [] })
+    expect(result.current).toEqual({
+      error: null,
+      retry: expect.any(Function),
+      isLoading: true,
+      isLoaded: false,
+      items: []
+    })
 
     await act(async () => {
       chinese.resolve(['最新'])
     })
-    expect(result.current).toEqual({ isLoading: false, items: ['最新'] })
+    expect(result.current).toEqual({
+      error: null,
+      retry: expect.any(Function),
+      isLoading: false,
+      isLoaded: true,
+      items: ['最新']
+    })
   })
 
   it('keeps a loaded catalog stable across an Activity hide and show cycle', async () => {
     const load = vi.fn().mockResolvedValue(['preset'])
     let mode: 'hidden' | 'visible' = 'visible'
-    const wrapper = ({ children }: PropsWithChildren) => createElement(Activity, { children, mode })
+    const cache = new Map()
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        SWRConfig,
+        { value: { provider: () => cache, dedupingInterval: 0 } },
+        createElement(Activity, { children, mode })
+      )
     const { result, rerender } = renderHook(
       () =>
         useBundledCatalog({
@@ -131,17 +174,29 @@ describe('useBundledCatalog', () => {
     rerender()
 
     expect(load).toHaveBeenCalledTimes(1)
-    expect(result.current).toEqual({ isLoading: false, items: ['preset'] })
+    expect(result.current).toEqual({
+      error: null,
+      retry: expect.any(Function),
+      isLoading: false,
+      isLoaded: true,
+      items: ['preset']
+    })
   })
 
-  it('degrades a failed reload to an empty catalog', async () => {
+  it('exposes a failed reload and recovers on retry', async () => {
     const loadError = new Error('broken catalog')
-    const load = vi.fn().mockResolvedValueOnce(['preset']).mockRejectedValueOnce(loadError)
-    const { result, rerender } = renderHook(() =>
-      useBundledCatalog<string>({
-        catalog: 'test catalog',
-        load
-      })
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(['preset'])
+      .mockRejectedValueOnce(loadError)
+      .mockResolvedValueOnce(['recovered'])
+    const { result, rerender } = renderHook(
+      () =>
+        useBundledCatalog<string>({
+          catalog: 'test catalog',
+          load
+        }),
+      { wrapper: createSwrWrapper() }
     )
 
     await waitFor(() => expect(result.current.items).toEqual(['preset']))
@@ -154,23 +209,120 @@ describe('useBundledCatalog', () => {
       catalog: 'test catalog',
       error: loadError
     })
-    expect(result.current).toEqual({ isLoading: false, items: [] })
+    expect(result.current).toEqual({
+      error: loadError,
+      retry: expect.any(Function),
+      isLoading: false,
+      isLoaded: false,
+      items: []
+    })
+
+    act(() => result.current.retry())
+    await waitFor(() => expect(result.current.items).toEqual(['recovered']))
+    expect(result.current.error).toBeNull()
+    expect(result.current.isLoading).toBe(false)
   })
 
-  it('waits for the resources path without invoking the domain loader', () => {
+  it('waits for the resources path and loads once it becomes available', async () => {
     bundledCatalogMocks.resourcesPath = ''
-    const load = vi.fn()
-    const { result } = renderHook(() =>
-      useBundledCatalog({
-        catalog: 'test catalog',
-        load
-      })
+    const load = vi.fn().mockResolvedValue(['preset'])
+    const { result, rerender } = renderHook(
+      () =>
+        useBundledCatalog({
+          catalog: 'test catalog',
+          load
+        }),
+      { wrapper: createSwrWrapper() }
     )
 
     expect(load).not.toHaveBeenCalled()
     expect(bundledCatalogMocks.warn).toHaveBeenCalledWith('Bundled catalog resources path is not ready', {
       catalog: 'test catalog'
     })
-    expect(result.current).toEqual({ isLoading: false, items: [] })
+    expect(result.current).toEqual({
+      error: null,
+      retry: expect.any(Function),
+      isLoading: true,
+      isLoaded: false,
+      items: []
+    })
+
+    bundledCatalogMocks.resourcesPath = '/resources'
+    rerender()
+    await waitFor(() => expect(result.current.items).toEqual(['preset']))
+    expect(result.current.isLoading).toBe(false)
+  })
+
+  it('reuses cached items across unmount and remount under a shared SWR cache', async () => {
+    const load = vi.fn().mockResolvedValue(['cached-preset'])
+    const wrapper = createSwrWrapper()
+
+    const first = renderHook(
+      () =>
+        useBundledCatalog({
+          catalog: 'test catalog',
+          load
+        }),
+      { wrapper }
+    )
+    await waitFor(() => expect(first.result.current.items).toEqual(['cached-preset']))
+    first.unmount()
+
+    const second = renderHook(
+      () =>
+        useBundledCatalog({
+          catalog: 'test catalog',
+          load
+        }),
+      { wrapper }
+    )
+    expect(second.result.current.items).toEqual(['cached-preset'])
+    expect(second.result.current.isLoading).toBe(false)
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves cached items when enabled toggles from true to false', async () => {
+    const load = vi.fn().mockResolvedValue(['cached-preset'])
+    let enabled = true
+    const { result, rerender } = renderHook(
+      () =>
+        useBundledCatalog({
+          catalog: 'test catalog',
+          enabled,
+          load
+        }),
+      { wrapper: createSwrWrapper() }
+    )
+
+    await waitFor(() => expect(result.current.items).toEqual(['cached-preset']))
+
+    enabled = false
+    rerender()
+
+    expect(result.current.items).toEqual(['cached-preset'])
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.isLoaded).toBe(true)
+    expect(load).toHaveBeenCalledTimes(1)
+
+    bundledCatalogMocks.language = 'zh-CN'
+    rerender()
+
+    expect(result.current.isLoaded).toBe(false)
+    expect(result.current.items).toEqual([])
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats a resolved empty catalog as loaded even when disabled again', async () => {
+    const load = vi.fn().mockResolvedValue([])
+    const { result, rerender } = renderHook(
+      (enabled) => useBundledCatalog({ catalog: 'empty catalog', enabled, load }),
+      { initialProps: true, wrapper: createSwrWrapper() }
+    )
+
+    await waitFor(() => expect(result.current.isLoaded).toBe(true))
+    expect(result.current.items).toEqual([])
+    rerender(false)
+    expect(result.current.isLoaded).toBe(true)
+    expect(result.current.items).toEqual([])
   })
 })

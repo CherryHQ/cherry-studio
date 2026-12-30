@@ -1,12 +1,15 @@
-import { FilePlus, FileText, Folder, FolderUp, Loader2, Upload, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, FilePlus, Folder, FolderUp, Loader2, Upload, X } from 'lucide-react'
 import type { FC } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { Button } from '@cherrystudio/ui'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { FileTree, type FileTreeNode } from '@renderer/components/FileTree'
+import HighlightText from '@renderer/components/HighlightText'
 import { useActiveNode } from '@renderer/hooks/useNotesQuery'
 import NotesSidebarHeader from '@renderer/pages/notes/NotesSidebarHeader'
+import type { SearchMatch } from '@renderer/services/NotesSearchService'
 import { findNode } from '@renderer/services/NotesTreeService'
 import type { NotesSortType, NotesTreeNode, RenameNote } from '@renderer/types/note'
 
@@ -26,13 +29,15 @@ interface NotesSidebarProps {
   onMoveNode: (sourceNodeId: string, targetNodeId: string, position: 'before' | 'after' | 'inside') => void
   onSortNodes: (sortType: NotesSortType) => void
   onUploadFiles: (files: File[]) => void
+  onLocateNoteLine: (noteId: string, match: SearchMatch) => void
   notesTree: NotesTreeNode[]
+  searchTree: NotesTreeNode[] | null
   activeFilePath?: string
   sortType: NotesSortType
   selectedFolderId?: string | null
 }
 
-const renderNoteFileIcon = () => <FileText size={16} className="shrink-0" />
+const COLLAPSED_MATCH_COUNT = 3
 
 const collectExpandedIds = (nodes: NotesTreeNode[], result: Set<string>): Set<string> => {
   for (const node of nodes) {
@@ -82,7 +87,9 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
   onMoveNode,
   onSortNodes,
   onUploadFiles,
+  onLocateNoteLine,
   notesTree,
+  searchTree,
   activeFilePath,
   sortType,
   selectedFolderId
@@ -93,6 +100,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
   const [isShowSearch, setIsShowSearch] = useState(false)
   const [searchKeyword, setSearchKeyword] = useState('')
   const [isDragOverSidebar, setIsDragOverSidebar] = useState(false)
+  const [expandedMatchIds, setExpandedMatchIds] = useState<ReadonlySet<string>>(new Set())
 
   const notesTreeRef = useRef<NotesTreeNode[]>(notesTree)
   const trimmedSearchKeyword = useMemo(() => searchKeyword.trim(), [searchKeyword])
@@ -146,17 +154,15 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
     notesTreeRef.current = notesTree
   }, [notesTree])
 
+  const activeSearchTree = isShowSearch && hasSearchKeyword ? searchTree : null
   useEffect(() => {
-    if (!isShowSearch) {
+    if (!activeSearchTree) {
       reset()
       return
     }
-    if (hasSearchKeyword) {
-      search(notesTreeRef.current, trimmedSearchKeyword)
-    } else {
-      reset()
-    }
-  }, [isShowSearch, hasSearchKeyword, trimmedSearchKeyword, search, reset])
+    search(activeSearchTree, trimmedSearchKeyword)
+    return cancel
+  }, [activeSearchTree, trimmedSearchKeyword, search, reset, cancel])
 
   const handleCreateFolder = useCallback(() => {
     onCreateFolder(t('notes.untitled_folder'))
@@ -191,6 +197,12 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
     }
     return notesTree.map((n) => toFileTreeNode(n, false))
   }, [isShowSearch, hasSearchKeyword, searchResults, isShowStarred, notesTree])
+  // Search stays quiet until a keyword has been searched; the other views always explain an empty tree.
+  const emptyTreeText = isShowSearch
+    ? hasSearchKeyword && !isSearching
+      ? t('common.no_results')
+      : null
+    : t(isShowStarred ? 'notes.favorites_empty' : 'notes.empty')
 
   const expandedIds = useMemo<ReadonlySet<string>>(() => {
     if (isShowSearch || isShowStarred) return new Set<string>()
@@ -273,8 +285,54 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
     [isShowSearch, searchResults, t]
   )
 
+  const toggleMatchesExpanded = useCallback((nodeId: string) => {
+    setExpandedMatchIds((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(nodeId)) next.add(nodeId)
+      return next
+    })
+  }, [])
+
+  const renderRowDetail = useCallback(
+    (node: FileTreeNode) => {
+      if (!isShowSearch) return null
+      const matches = searchResults.find((r) => r.id === node.id)?.matches
+      if (!matches?.length) return null
+      const isExpanded = expandedMatchIds.has(node.id)
+      const visibleMatches = isExpanded ? matches : matches.slice(0, COLLAPSED_MATCH_COUNT)
+      return (
+        <div className="mb-1 ml-6 flex flex-col border-border border-l pl-1">
+          {visibleMatches.map((match, index) => (
+            <button
+              key={`${match.lineNumber}:${index}`}
+              type="button"
+              onClick={() => onLocateNoteLine(node.id, match)}
+              className="flex min-w-0 gap-2 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
+              <span className="w-7 shrink-0 text-foreground-tertiary tabular-nums">{match.lineNumber}</span>
+              <span className="min-w-0 flex-1 truncate">
+                <HighlightText text={match.context} keyword={trimmedSearchKeyword} />
+              </span>
+            </button>
+          ))}
+          {matches.length > COLLAPSED_MATCH_COUNT && (
+            <button
+              type="button"
+              onClick={() => toggleMatchesExpanded(node.id)}
+              className="flex items-center gap-1 rounded-sm px-1.5 py-1 text-left text-muted-foreground text-xs hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover">
+              {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              {isExpanded
+                ? t('notes.search.show_less')
+                : t('notes.search.more_matches', { count: matches.length - COLLAPSED_MATCH_COUNT })}
+            </button>
+          )}
+        </div>
+      )
+    },
+    [isShowSearch, searchResults, expandedMatchIds, trimmedSearchKeyword, onLocateNoteLine, toggleMatchesExpanded, t]
+  )
+
   const getTreeNodeMenuItems = useCallback(
-    (node: FileTreeNode): readonly CommandContextMenuExtraItem[] => {
+    (node: FileTreeNode): readonly MenuAction[] => {
       const treeNode = findNode(notesTreeRef.current, node.id)
       if (!treeNode) return []
       return getMenuItems(treeNode)
@@ -289,36 +347,36 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
     [onMoveNode]
   )
 
-  const emptyAreaMenuItems = useMemo<CommandContextMenuExtraItem[]>(
+  const emptyAreaMenuItems = useMemo<MenuAction[]>(
     () => [
       {
-        type: 'item',
+        type: 'command',
         id: 'notes.new-note',
         label: t('notes.new_note'),
         icon: <FilePlus size={14} />,
-        onSelect: handleCreateNote
+        run: handleCreateNote
       },
       {
-        type: 'item',
+        type: 'command',
         id: 'notes.new-folder',
         label: t('notes.new_folder'),
         icon: <Folder size={14} />,
-        onSelect: handleCreateFolder
+        run: handleCreateFolder
       },
       { type: 'separator' },
       {
-        type: 'item',
+        type: 'command',
         id: 'notes.upload-files',
         label: t('notes.upload_files'),
         icon: <Upload size={14} />,
-        onSelect: handleSelectFiles
+        run: handleSelectFiles
       },
       {
-        type: 'item',
+        type: 'command',
         id: 'notes.upload-folder',
         label: t('notes.upload_folder'),
         icon: <FolderUp size={14} />,
-        onSelect: handleSelectFolder
+        run: handleSelectFolder
       }
     ],
     [t, handleCreateNote, handleCreateFolder, handleSelectFiles, handleSelectFolder]
@@ -327,7 +385,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
   return (
     <div
       data-ui="notes.navigation"
-      className="relative isolate flex h-full min-h-0 w-62.5 min-w-62.5 flex-col rounded-tl-lg border-border border-r bg-background"
+      className="relative isolate flex h-full min-h-0 w-(--settings-width) flex-col rounded-tl-lg border-border border-r-[0.5px]"
       onDragOver={(e) => {
         e.preventDefault()
         setIsDragOverSidebar(true)
@@ -351,7 +409,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {isShowSearch && isSearching && (
-          <div className="flex items-center gap-2 border-border border-b bg-muted px-3 py-2 text-muted-foreground text-xs">
+          <div className="flex items-center gap-2 border-border border-b-[0.5px] bg-muted px-3 py-2 text-muted-foreground text-xs">
             <Loader2 size={14} className="animate-spin" />
             <span>{t('notes.search.searching')}</span>
             <button
@@ -364,44 +422,56 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
           </div>
         )}
         {isShowSearch && !isSearching && hasSearchKeyword && searchStats.total > 0 && (
-          <div className="flex items-center gap-2 border-border border-b bg-muted px-3 py-2 text-muted-foreground text-xs">
+          <div className="flex items-center gap-2 border-border border-b-[0.5px] bg-muted px-3 py-2 text-muted-foreground text-xs">
             <span>
               {t('notes.search.found_results', {
                 count: searchStats.total,
-                nameCount: searchStats.fileNameMatches,
+                nameCount: searchStats.fileNameMatches + searchStats.bothMatches,
                 contentCount: searchStats.contentMatches + searchStats.bothMatches
               })}
             </span>
           </div>
         )}
 
-        <div className="min-h-0 flex-1 px-2 pt-2">
-          <CommandContextMenu location="webcontents.context" extraItems={emptyAreaMenuItems}>
+        <div className="min-h-0 flex-1">
+          <CommandContextMenu location="resource.context" contributions={emptyAreaMenuItems}>
             <div className="h-full min-h-0">
               <FileTree
+                contentProps={{ className: 'px-1.5 pt-1.5' }}
                 nodes={fileTreeNodes}
+                showFolderIcons={false}
                 expandedIds={expandedIds}
                 onExpandedChange={handleFileTreeExpandedChange}
                 selectedId={selectedId}
                 onSelectedChange={handleFileTreeSelectedChange}
                 onMove={handleMove}
-                fileIcon={renderNoteFileIcon}
                 renameSlot={renameSlot}
                 animationSlot={animationSlot}
                 renderRowExtras={renderRowExtras}
+                renderRowDetail={renderRowDetail}
                 getMenuItems={getTreeNodeMenuItems}
+                emptyState={
+                  emptyTreeText && (
+                    <div className="text-muted-foreground flex h-full items-center justify-center px-5 py-10 text-center text-xs break-words">
+                      {emptyTreeText}
+                    </div>
+                  )
+                }
               />
             </div>
           </CommandContextMenu>
         </div>
 
         {!isShowStarred && !isShowSearch && (
-          <div
-            className="mt-1.5 mb-3 flex cursor-pointer items-center gap-2 px-3.5 py-1 text-muted-foreground text-xs italic hover:text-foreground"
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="mx-1.5 my-2 h-auto justify-start gap-1.5 rounded-lg px-0.5 py-1.5 text-left text-xs whitespace-normal text-muted-foreground hover:text-foreground focus-visible:text-foreground"
             onClick={handleSelectFiles}>
-            <FilePlus size={14} className="shrink-0" />
-            <span>{t('notes.drop_markdown_hint')}</span>
-          </div>
+            <FilePlus className="size-3.5" />
+            <span className="min-w-0 text-balance">{t('notes.drop_markdown_hint')}</span>
+          </Button>
         )}
       </div>
 

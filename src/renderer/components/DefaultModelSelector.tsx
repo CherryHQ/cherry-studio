@@ -2,9 +2,9 @@ import { ChevronDown } from 'lucide-react'
 import type { ComponentProps, FC } from 'react'
 
 import { Avatar, AvatarFallback, Button } from '@cherrystudio/ui'
-import { useIcon } from '@cherrystudio/ui/icons'
-import { getProviderDisplayName, ModelSelector, type ModelSelectorFilter } from '@renderer/components/ModelSelector'
-import { getModelLogoRef } from '@renderer/utils/model'
+import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
+import { useModelLogo } from '@renderer/components/icons/useModelLogo'
+import { getProviderDisplayName, type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { cn } from '@renderer/utils/style'
 import { type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -20,6 +20,8 @@ export interface DefaultModelSelectorProps extends ModelSelectorTriggerProps {
   filter: ModelSelectorFilter
   isModelDisabled?: ModelSelectorFilter
   includeAgentOnlyModels?: boolean
+  showSubscriptionOffers?: boolean
+  forUtilityTask?: boolean
   noneOptionLabel?: string
   onSelect: (model: Model | undefined) => void
 }
@@ -36,7 +38,7 @@ export const ModelSelectorTriggerButton: FC<ModelSelectorTriggerProps> = ({
 }) => {
   const provider = model ? providers.find((item) => item.id === model.providerId) : undefined
   const providerName = provider ? getProviderDisplayName(provider) : undefined
-  const icon = useIcon(model ? getModelLogoRef(model) : undefined)
+  const icon = useModelLogo(model)
 
   return (
     <Button
@@ -70,10 +72,13 @@ export const DefaultModelSelector: FC<DefaultModelSelectorProps> = ({
   providers,
   placeholder,
   compact,
+  className,
   filter,
   isModelDisabled,
   includeAgentOnlyModels,
   noneOptionLabel,
+  showSubscriptionOffers,
+  forUtilityTask,
   onSelect
 }) => (
   <ModelSelector
@@ -84,8 +89,16 @@ export const DefaultModelSelector: FC<DefaultModelSelectorProps> = ({
     isModelDisabled={isModelDisabled}
     includeAgentOnlyModels={includeAgentOnlyModels}
     noneOptionLabel={noneOptionLabel}
+    showSubscriptionOffers={showSubscriptionOffers}
+    forUtilityTask={forUtilityTask}
     trigger={
-      <ModelSelectorTriggerButton model={model} providers={providers} placeholder={placeholder} compact={compact} />
+      <ModelSelectorTriggerButton
+        model={model}
+        providers={providers}
+        placeholder={placeholder}
+        compact={compact}
+        className={className}
+      />
     }
   />
 )

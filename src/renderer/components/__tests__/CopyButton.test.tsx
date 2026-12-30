@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -8,9 +8,6 @@ import CopyButton from '../CopyButton'
 
 // Mock navigator.clipboard
 const mockWriteText = vi.fn()
-const mockClipboard = {
-  writeText: mockWriteText
-}
 
 // Mock useTranslation
 vi.mock('react-i18next', () => ({
@@ -26,19 +23,11 @@ vi.mock('react-i18next', () => ({
 }))
 
 describe('CopyButton', () => {
+  let user: ReturnType<typeof userEvent.setup>
   beforeEach(() => {
-    // Setup mocks
-    Object.assign(navigator, { clipboard: mockClipboard })
-
-    // Clear all mocks
     vi.clearAllMocks()
-  })
-
-  it('should render label when provided', () => {
-    const labelText = 'Copy to clipboard'
-    render(<CopyButton textToCopy="test text" label={labelText} />)
-
-    expect(screen.getByText(labelText)).toBeInTheDocument()
+    user = userEvent.setup()
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(mockWriteText)
   })
 
   it('should copy text to the clipboard and show a success message', async () => {
@@ -47,22 +36,11 @@ describe('CopyButton', () => {
 
     render(<CopyButton textToCopy={textToCopy} />)
 
-    await userEvent.click(screen.getByRole('button'))
+    await user.click(screen.getByRole('button'))
 
     expect(mockWriteText).toHaveBeenCalledWith(textToCopy)
     expect(toast.success).toHaveBeenCalledWith('复制成功')
     expect(toast.error).not.toHaveBeenCalled()
-  })
-
-  it('should show a check icon without a success toast in icon feedback mode', async () => {
-    mockWriteText.mockResolvedValue(undefined)
-
-    render(<CopyButton textToCopy="test text" successFeedback="icon" />)
-
-    await userEvent.click(screen.getByRole('button'))
-
-    expect(document.querySelector('.lucide-check')).toBeInTheDocument()
-    expect(toast.success).not.toHaveBeenCalled()
   })
 
   it('should forward native button props for composition', () => {
@@ -79,7 +57,6 @@ describe('CopyButton', () => {
     const button = screen.getByRole('button', { name: 'Copy test text' })
     expect(button.tagName).toBe('BUTTON')
     expect(button).toBeDisabled()
-    expect(button).toHaveClass('size-6')
   })
 
   it('should show error message when copy fails', async () => {
@@ -87,27 +64,41 @@ describe('CopyButton', () => {
 
     render(<CopyButton textToCopy="test text" />)
 
-    const copyIcon = document.querySelector('.copy-icon')
-    const clickableElement = copyIcon?.parentElement
-    await userEvent.click(clickableElement!)
+    await user.click(screen.getByRole('button'))
 
     expect(toast.error).toHaveBeenCalledWith('复制失败')
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('should apply custom size to icon and label', () => {
-    const customSize = 20
-    const labelText = 'Copy'
+  it('reads content on click and reports success only after the clipboard write completes', async () => {
+    const content = Promise.withResolvers<string>()
+    const written = Promise.withResolvers<void>()
+    mockWriteText.mockReturnValue(written.promise)
+    render(<CopyButton textToCopy={() => content.promise} />)
 
-    render(<CopyButton textToCopy="test text" size={customSize} label={labelText} />)
+    expect(mockWriteText).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button'))
+    expect(mockWriteText).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+    await act(async () => content.resolve('Fresh command output'))
+    expect(mockWriteText).toHaveBeenCalledWith('Fresh command output')
+    expect(toast.success).not.toHaveBeenCalled()
+    await act(async () => written.resolve())
+    expect(toast.success).toHaveBeenCalledWith('复制成功')
+  })
 
-    // Should apply custom size to icon
-    const copyIcon = document.querySelector('.copy-icon')
-    expect(copyIcon).toHaveAttribute('width', customSize.toString())
-    expect(copyIcon).toHaveAttribute('height', customSize.toString())
+  it('reports content-read failure without copying or reporting success', async () => {
+    render(
+      <CopyButton
+        textToCopy={async () => {
+          throw new Error('Output unavailable')
+        }}
+      />
+    )
 
-    // Should apply custom size to label
-    const label = screen.getByText(labelText)
-    expect(label).toHaveStyle({ fontSize: `${customSize}px` })
+    await user.click(screen.getByRole('button'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('复制失败'))
+    expect(mockWriteText).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })

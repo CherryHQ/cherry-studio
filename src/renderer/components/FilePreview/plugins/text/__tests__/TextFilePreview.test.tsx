@@ -1,6 +1,6 @@
+import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, render, screen, waitFor } from '@testing-library/react'
-import type { ComponentPropsWithoutRef } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -22,7 +22,7 @@ vi.mock('@cherrystudio/ui', () => ({
       <span>{description}</span>
     </div>
   ),
-  Scrollbar: ({ children, ...props }: ComponentPropsWithoutRef<'div'>) => <div {...props}>{children}</div>
+  ScrollArea: MockCherrystudioUI.ScrollArea
 }))
 
 vi.mock('react-i18next', () => ({
@@ -49,7 +49,12 @@ describe('TextFilePreview', () => {
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
-        fs: { readText: mocks.readText }
+        ipcApi: {
+          request: async (route: string, input: { path: string; detectEncoding?: boolean }) => {
+            if (route !== 'file.read_text' || !input.detectEncoding) throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await mocks.readText(input.path) }
+          }
+        }
       }
     })
   })

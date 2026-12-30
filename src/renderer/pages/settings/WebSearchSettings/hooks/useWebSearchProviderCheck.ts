@@ -33,6 +33,9 @@ export function useWebSearchProviderCheck({ provider, capability }: UseWebSearch
 
     const probeUrl =
       provider.id === 'querit' && capability === 'fetchUrls' ? QUERIT_FETCH_CHECK_URL : WEB_SEARCH_CHECK_URL
+    // No image-search probe route exists yet (`web_search` IPC exposes keyword and
+    // fetch only), so the image section's Check probes KEYWORD connectivity — the
+    // same credentials and host family — and the success toast says exactly that.
     const runCheck = async () => {
       if (capability === 'fetchUrls') {
         await ipcApi.request('web_search.fetch_urls', { providerId: provider.id, urls: [probeUrl] })
@@ -47,16 +50,32 @@ export function useWebSearchProviderCheck({ provider, capability }: UseWebSearch
     return runCheck().then(
       () => {
         setChecking(false)
-        toast.success(t('settings.tool.websearch.check_success'))
+        toast.success(
+          t(
+            capability === 'searchImages'
+              ? 'settings.tool.websearch.check_success_keyword_probe'
+              : 'settings.tool.websearch.check_success'
+          )
+        )
       },
       (error) => {
         setChecking(false)
         logger.error('Web search provider check failed', error as Error)
         const errorMessage = error instanceof Error ? error.message : String(error)
-        if (error instanceof IpcError && error.code === webSearchErrorCodes.WEB_SEARCH_PAGE_FETCH_FAILED) {
+        if (error instanceof IpcError && error.code === webSearchErrorCodes.WEB_SEARCH_EXA_MCP_KEY_REQUIRED) {
+          toast.error({
+            title: t('settings.tool.websearch.check_failed'),
+            description: t('settings.tool.websearch.check_exa_mcp_key_required')
+          })
+        } else if (error instanceof IpcError && error.code === webSearchErrorCodes.WEB_SEARCH_PAGE_FETCH_FAILED) {
           toast.error({
             title: t('settings.tool.websearch.check_failed'),
             description: t('settings.tool.websearch.check_page_fetch_failed', { url: probeUrl })
+          })
+        } else if (error instanceof IpcError && error.code === webSearchErrorCodes.WEB_SEARCH_QUERIT_INVALID_RESPONSE) {
+          toast.error({
+            title: t('settings.tool.websearch.check_failed'),
+            description: t('settings.tool.websearch.check_querit_invalid_response')
           })
         } else {
           toast.error(`${t('settings.tool.websearch.check_failed')}: ${errorMessage}`)

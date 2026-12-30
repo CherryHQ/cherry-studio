@@ -1,10 +1,15 @@
+import { EventEmitter } from 'node:events'
+
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
+import type { BrowserWindow } from 'electron'
+import type { HttpError as GrammyHttpError } from 'grammy'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
 import { BaseService, Injectable, ServiceContainer } from '@main/core/lifecycle'
+import { WindowType } from '@main/core/window/types'
 
 import { ChannelAdapter, type ChannelAdapterConfig } from '../ChannelAdapter'
 import { loadChannelAdapter } from '../channelAdapterLoader'
@@ -38,9 +43,17 @@ class TestFileManager {
 @Injectable('PowerService')
 class TestPowerService {}
 
+const loggerMocks = vi.hoisted(() => ({
+  info: vi.fn(),
+  error: vi.fn(),
+  warn: vi.fn(),
+  debug: vi.fn(),
+  silly: vi.fn()
+}))
+
 vi.mock('@logger', () => ({
   loggerService: {
-    withContext: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), silly: vi.fn() })
+    withContext: () => loggerMocks
   }
 }))
 
@@ -157,6 +170,69 @@ describe('ChannelManager', () => {
     ServiceContainer.reset()
   })
 
+  it('routes each QR attempt to its sole owner and ignores other windows and stale cancellations', async () => {
+    const window = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    vi.mocked(application.get('WindowManager').getWindow).mockReturnValueOnce(window as unknown as BrowserWindow)
+    rows = [makeChannel({ type: 'wechat', config: { token_path: '', allowed_chat_ids: [] }, isActive: false })]
+    vi.mocked(channelService.updateChannel).mockImplementation((_id, updates) => {
+      rows[0] = { ...rows[0], ...updates }
+      return rows[0]
+    })
+    await manager.start()
+    const send = application.get('IpcApiService').send
+    const showCode = (adapter: MockAdapter, status: 'pending' | 'confirmed') => {
+      adapter.emit('qrLogin', { type: 'wechat', data: { channelId: 'ch-1', url: 'qr', status } })
+    }
+
+    expect(manager.beginQrLogin('first-window', 'ch-1', 'first-attempt')).toBe(true)
+    expect(manager.beginQrLogin('second-window', 'ch-1', 'another-attempt')).toBe(false)
+    manager.cancelQrLogin('second-window', 'ch-1', 'first-attempt')
+    expect(rows[0].isActive).toBe(true)
+    await vi.waitFor(() => expect(manager.getAdapter('ch-1')).toBeDefined())
+    showCode(adapters[0], 'pending')
+    expect(send).toHaveBeenCalledExactlyOnceWith('first-window', 'channel.qr_login.status', {
+      channelId: 'ch-1',
+      requestId: 'first-attempt',
+      url: 'qr',
+      status: 'pending'
+    })
+
+    window.emit('closed')
+    expect(rows[0].isActive).toBe(false)
+    vi.mocked(application.get('WindowManager').getWindow).mockReturnValueOnce(window as unknown as BrowserWindow)
+    expect(manager.beginQrLogin('second-window', 'ch-1', 'second-attempt')).toBe(true)
+    manager.cancelQrLogin('second-window', 'ch-1', 'first-attempt')
+    showCode(adapters[0], 'confirmed')
+    expect(rows[0].isActive).toBe(true)
+    expect(send).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(adapters).toHaveLength(2))
+    showCode(adapters[1], 'confirmed')
+    expect(send).toHaveBeenLastCalledWith('second-window', 'channel.qr_login.status', {
+      channelId: 'ch-1',
+      requestId: 'second-attempt',
+      url: 'qr',
+      status: 'confirmed'
+    })
+    manager.cancelQrLogin('second-window', 'ch-1', 'second-attempt')
+    expect(rows[0].isActive).toBe(true)
+    expect(window.listenerCount('closed')).toBe(0)
+  })
+
+  it('publishes unclaimed Feishu QR confirmations to Settings with the legacy credentials payload', async () => {
+    rows = [makeChannel({ type: 'feishu', config: {} })]
+    await manager.start()
+    await vi.waitFor(() => expect(manager.getAdapter('ch-1')).toBeDefined())
+
+    const data = { channelId: 'ch-1', status: 'confirmed', url: '', appId: 'app-id', appSecret: 'app-secret' } as const
+    adapters[0].emit('qrLogin', { type: 'feishu', data })
+
+    expect(application.get('IpcApiService').broadcastToType).toHaveBeenCalledWith(
+      WindowType.Main,
+      'channel.feishu.qr_login',
+      data
+    )
+  })
+
   it('connects only when both channel intent and Agent lifecycle are active', async () => {
     rows = [makeChannel(), makeChannel({ id: 'ch-paused', isActive: false })]
     mocks.getLifecycleState.mockImplementation((agentId) => (agentId === 'agent-1' ? 'active' : 'trashed'))
@@ -237,5 +313,43 @@ describe('ChannelManager', () => {
 
     qrOnConnect = 'https://example.com/qr'
     await expect(manager.waitForQrAndReconcile('agent-1', 'ch-1')).resolves.toBe('https://example.com/qr')
+  })
+
+  it('logs structured error code, errno, syscall, and redacted cause when runtime reconciliation fails', async () => {
+    const { HttpError } = await vi.importActual<{ HttpError: typeof GrammyHttpError }>('grammy')
+    const socketErr = Object.assign(
+      new Error('request to https://api.telegram.org/bot123456:SECRET_TOKEN/setMyCommands failed'),
+      { code: 'ECONNRESET', errno: -54, syscall: 'read' }
+    )
+    const httpError = new HttpError("Network request for 'setMyCommands' failed!", socketErr)
+
+    await manager.start()
+    rows = [makeChannel()]
+    vi.mocked(loadChannelAdapter).mockImplementationOnce(async (channel, agentId) => {
+      const adapter = new MockAdapter({
+        channelId: channel.id,
+        channelType: channel.type,
+        agentId,
+        channelConfig: channel.config
+      })
+      adapter.connect.mockRejectedValueOnce(httpError)
+      adapters.push(adapter)
+      return adapter
+    })
+
+    await expect(manager.reconcileChannel('ch-1')).rejects.toBe(httpError)
+
+    const call = loggerMocks.error.mock.calls.find(([msg]) => msg === 'Channel runtime reconciliation failed')
+    expect(call).toBeDefined()
+    const meta = call![1] as Record<string, unknown>
+    expect(meta.channelId).toBe('ch-1')
+    expect(meta.errorCode).toBe('ECONNRESET')
+    expect(meta.errno).toBe(-54)
+    expect(meta.syscall).toBe('read')
+    expect(meta.cause).toBeDefined()
+
+    const serialized = JSON.stringify(meta)
+    expect(serialized).toContain('/bot<redacted>')
+    expect(serialized).not.toContain('SECRET_TOKEN')
   })
 })

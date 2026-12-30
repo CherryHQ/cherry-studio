@@ -38,7 +38,7 @@
  *   performed, so a canonicalized path keeps the exact bytes the OS handed us
  *   and still reaches the real file on normalization-sensitive filesystems
  *   (Linux ext4/btrfs), where an NFC-rewritten path would not exist on disk.
- *   See `docs/references/file/file-manager-architecture.md §1.2 "Rejected:
+ *   See `docs/dev/references/file/file-manager-architecture.md §1.2 "Rejected:
  *   Unicode (NFC) normalization of externalPath"`.
  *
  * The input **must already be absolute**. POSIX absolute (`/…`) and Windows
@@ -64,7 +64,7 @@
  * re-canonicalizes every `origin='external'` row in the same PR. The only
  * current exemption is that v2 has not shipped, so no such rows exist yet; it
  * expires with the first release. See
- * `docs/references/file/file-manager-architecture.md §1.2 "Rule-evolution
+ * `docs/dev/references/file/file-manager-architecture.md §1.2 "Rule-evolution
  * discipline"` for the full procedure (row merging, atomicity, cache
  * invalidation).
  */
@@ -80,9 +80,10 @@ function canonicalizeAbsolutePath(raw: string): string {
   // UNC is a valid `AbsoluteFilePath` (see `AbsoluteFilePathSchema`) but has no
   // defined canonical form here: `\\server\share` is an indivisible root that
   // `..` must not escape, which neither branch below models. Reject explicitly
-  // — otherwise UNC falls through to `canonicalizePosix` and dies on the
-  // misleading "path must be absolute".
-  if (raw.startsWith('\\\\')) {
+  // in both spellings — Win32 also accepts `//server/share`, while `///…` stays
+  // collapsible per POSIX — otherwise UNC falls through to `canonicalizePosix`
+  // and dies on the misleading "path must be absolute".
+  if (raw.startsWith('\\\\') || /^\/\/[^/]/.test(raw)) {
     throw new Error('canonicalizeAbsolutePath: UNC paths are not supported as canonical keys')
   }
   const isWindows = /^[A-Za-z]:[/\\]/.test(raw)
@@ -143,7 +144,7 @@ export const CanonicalFilePathSchema = AbsoluteFilePathSchema.refine(
  * already typed `AbsoluteFilePath` can still throw. Code that must stay total
  * has to handle that — see `accessiblePath.ts`, where containment degrades to
  * "not contained" rather than propagating. See
- * `docs/references/file/file-manager-architecture.md §1.2 "UNC paths"`.
+ * `docs/dev/references/file/file-manager-architecture.md §1.2 "UNC paths"`.
  */
 export type CanonicalFilePath = z.infer<typeof CanonicalFilePathSchema>
 
@@ -188,7 +189,7 @@ function canonicalizeWindows(raw: string): string {
   // same string at the byte layer — case folding the path itself is
   // deliberately deferred: case-insensitive dedup is handled by the DB
   // `lower(externalPath)` unique index plus an `fs.realpath` collision probe
-  // (see docs/references/file/file-manager-architecture.md §1.2
+  // (see docs/dev/references/file/file-manager-architecture.md §1.2
   // "Duplicate-entry detection on insert"), so no per-segment case-fold is
   // needed here.
   const drive = raw.slice(0, 2).toUpperCase()

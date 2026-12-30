@@ -32,23 +32,30 @@ export function cleanMarkdownContent(text: string): string {
   return cleaned
 }
 
+/** Title text is RCDATA: character references are decoded, tags stay literal. */
+function decodeTitleText(rawTitle: string): string {
+  if (!rawTitle.includes('&')) return rawTitle.trim()
+  const doc = new DOMParser().parseFromString(`<title>${rawTitle}</title>`, 'text/html')
+  return (doc.querySelector('title')?.textContent ?? rawTitle).trim()
+}
+
 export function extractHtmlTitle(html: string): string {
   if (!html) return ''
 
   // 处理标准闭合的标题标签
-  const titleRegex = /<title>(.*?)<\/title>/i
+  const titleRegex = /<title>(.*?)<\/title>/is
   const match = html.match(titleRegex)
 
   if (match) {
-    return match[1] ? match[1].trim() : ''
+    return match[1] ? decodeTitleText(match[1]) : ''
   }
 
   // 处理未闭合的标题标签
-  const malformedTitleRegex = /<title>(.*?)($|<(?!\/title))/i
+  const malformedTitleRegex = /<title>(.*?)($|<(?!\/title))/is
   const malformedMatch = html.match(malformedTitleRegex)
 
   if (malformedMatch) {
-    return malformedMatch[1] ? malformedMatch[1].trim() : ''
+    return malformedMatch[1] ? decodeTitleText(malformedMatch[1]) : ''
   }
 
   return ''

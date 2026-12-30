@@ -15,12 +15,44 @@ import { sanitizeFilename } from '@shared/utils/file'
 import {
   ChannelAdapter,
   type ChannelAdapterConfig,
-  type ChannelStreamErrorOptions,
   type ChannelStreamOutcome,
   type SendMessageOptions
 } from '../../ChannelAdapter'
 import { FlushController } from '../../FlushController'
+import { findMessageSplitIndex } from '../../utils'
 import { DINGTALK_FILE_BYTES, DingTalkApi, type DingTalkWebhook } from './DingTalkApi'
+
+const DINGTALK_TEXT_CHUNK_BYTES = 1800
+
+function splitDingTalkText(text: string): string[] {
+  if (!text) return []
+
+  let remainingBytes = Buffer.byteLength(text)
+  if (remainingBytes <= DINGTALK_TEXT_CHUNK_BYTES) return [text]
+
+  // Each chunk contains at least one byte of source text, bounding the digits in [i/n].
+  const labelBytes = 2 * String(remainingBytes).length + 4
+  const contentLimit = DINGTALK_TEXT_CHUNK_BYTES - labelBytes
+  const chunks: string[] = []
+  let remaining = text
+  while (remainingBytes > contentLimit) {
+    let bytes = 0
+    let end = 0
+    for (const character of remaining) {
+      bytes += Buffer.byteLength(character)
+      if (bytes > contentLimit) break
+      end += character.length
+    }
+
+    const splitAt = findMessageSplitIndex(remaining.slice(0, end))
+    const chunk = remaining.slice(0, splitAt)
+    chunks.push(chunk)
+    remaining = remaining.slice(splitAt)
+    remainingBytes -= Buffer.byteLength(chunk)
+  }
+  if (remaining) chunks.push(remaining)
+  return chunks.map((chunk, index) => `[${index + 1}/${chunks.length}] ${chunk}`)
+}
 
 const TextContentSchema = z.object({ content: z.string() }) satisfies z.ZodType<RobotTextMessage['text']>
 
@@ -227,8 +259,7 @@ export class DingTalkAdapter extends ChannelAdapter {
     this.pending++
     ack()
     const signal = this.lifetime.signal
-    void this.downloads
-      .add(() => this.receive(chatId, message, signal), { signal })
+    void this.receive(chatId, message, signal)
       .catch(() => {
         if (!signal.aborted) this.log.warn('DingTalk inbound message failed')
       })
@@ -237,7 +268,7 @@ export class DingTalkAdapter extends ChannelAdapter {
       })
   }
 
-  private async receive(chatId: string, message: IncomingMessage, signal: AbortSignal): Promise<void> {
+  private async prepareMessage(chatId: string, message: IncomingMessage, signal: AbortSignal) {
     const options = { replyToMessageId: message.msgId }
     let text = ''
     const images: ImageAttachment[] = []
@@ -321,8 +352,16 @@ export class DingTalkAdapter extends ChannelAdapter {
       if (!signal.aborted) await this.sendMessage(chatId, t('common.dingtalk_attachment_failed'), options)
       return
     }
+    return { text: text.trim(), images, files }
+  }
+
+  private async receive(chatId: string, message: IncomingMessage, signal: AbortSignal): Promise<void> {
+    using delivery = this.reserveInbound(chatId)
+    const prepared = await this.downloads.add(() => this.prepareMessage(chatId, message, signal), { signal })
+    if (!prepared) return
+    if (delivery.previous) await delivery.previous
     if (signal.aborted || !this.alive) return
-    text = text.trim()
+    const { text, images, files } = prepared
     const identity = {
       chatId,
       conversationId: chatId,
@@ -331,7 +370,7 @@ export class DingTalkAdapter extends ChannelAdapter {
       messageId: message.msgId
     }
     const command = /^\/(new|compact|help|whoami)(?:\s+(.*))?$/s.exec(text)
-    if (command && message.msgtype !== 'audio' && !media.length) {
+    if (command && message.msgtype !== 'audio' && !images.length && !files.length) {
       const context = this.replies.get(this.key(chatId, message.msgId))
       if (context) this.closeContext(context)
       this.emit('command', {
@@ -339,7 +378,7 @@ export class DingTalkAdapter extends ChannelAdapter {
         command: command[1] as 'new' | 'compact' | 'help' | 'whoami',
         args: command[2]
       })
-    } else if (text || media.length) this.emit('message', { ...identity, text, images, files })
+    } else if (text || images.length || files.length) this.emit('message', { ...identity, text, images, files })
   }
 
   private requireSend(chatId: string): void {
@@ -349,16 +388,9 @@ export class DingTalkAdapter extends ChannelAdapter {
   async sendMessage(chatId: string, text: string, opts?: SendMessageOptions): Promise<void> {
     this.requireSend(chatId)
     const context = this.replies.get(this.key(chatId, opts?.replyToMessageId))
-    // Keep UTF-8 code points intact; 1800 bytes leaves room under the text API's 2 KB limit.
-    let chunk = ''
-    for (const character of text) {
-      if (Buffer.byteLength(chunk + character) > 1800) {
-        await this.api.sendText(chatId, chunk, context?.webhook)
-        chunk = ''
-      }
-      chunk += character
+    for (const chunk of splitDingTalkText(text)) {
+      await this.api.sendText(chatId, chunk, context?.webhook)
     }
-    if (chunk) await this.api.sendText(chatId, chunk, context?.webhook)
   }
 
   override async sendFile(chatId: string, file: FileAttachment): Promise<void> {
@@ -423,17 +455,16 @@ export class DingTalkAdapter extends ChannelAdapter {
     chatId: string,
     text: string,
     opts: SendMessageOptions | undefined,
-    error: boolean,
-    suppress = false
+    error: boolean
   ): Promise<boolean> {
     const context = this.replies.get(this.key(chatId, opts?.replyToMessageId))
-    if (!context) return suppress
+    if (!context) return false
     this.closeContext(context)
     await context.cardPromise
     await context.flusher?.waitForFlush()
     context.active = false
     context.expiresAt = Date.now() + 10 * 60_000
-    if (suppress || !this.alive) return true
+    if (!this.alive) return true
     if (context.cardState === 'uncertain') throw new Error(t('common.dingtalk_delivery_failed'))
     if (context.cardState !== 'delivered') return false
     await this.api.updateCard(context.cardId!, text, true, error)
@@ -454,13 +485,8 @@ export class DingTalkAdapter extends ChannelAdapter {
     return true
   }
 
-  override async onStreamError(
-    chatId: string,
-    error: string,
-    opts?: SendMessageOptions,
-    options?: ChannelStreamErrorOptions
-  ): Promise<boolean> {
-    return this.finish(chatId, error, opts, true, options?.suppressDelivery)
+  override async onStreamError(chatId: string, error: string, opts?: SendMessageOptions): Promise<boolean> {
+    return this.finish(chatId, error, opts, true)
   }
 }
 

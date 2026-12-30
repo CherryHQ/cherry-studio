@@ -46,7 +46,7 @@ export const fileEntryTable = sqliteTable(
 
     // ─── Cleanup policy ───
     /**
-     * Cleanup intent stored as data (docs/references/file/file-entry-cleanup.md §4).
+     * Cleanup intent stored as data (docs/dev/references/file/file-entry-cleanup.md §4).
      * 'manual' = keep at zero refs; 'delete_when_unreferenced' = the cleanup
      * pass may reclaim once zero persistent refs + past grace.
      * DB default 'manual' is the safe backstop; TS creation surfaces require
@@ -66,7 +66,14 @@ export const fileEntryTable = sqliteTable(
   },
   (t) => [
     index('fe_deleted_at_idx').on(t.deletedAt),
+    index('fe_deleted_created_id_idx').on(t.deletedAt, t.createdAt, t.id),
     index('fe_created_at_idx').on(t.createdAt),
+    index('fe_cleanup_policy_created_idx')
+      .on(t.createdAt)
+      .where(sql`${t.cleanupPolicy} = 'delete_when_unreferenced'`),
+    index('fe_internal_missing_hash_idx')
+      .on(t.id)
+      .where(sql`${t.origin} = 'internal' AND ${t.contentHash} IS NULL`),
     // Content hashes are deliberately non-unique: duplicate content may have
     // multiple logical entries, and callers choose whether to reuse one.
     index('fe_content_hash_idx').on(t.contentHash),

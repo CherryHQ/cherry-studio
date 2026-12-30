@@ -10,8 +10,15 @@ import { readFileSync } from 'node:fs'
 
 import semver from 'semver'
 
-import { type CatalogManifest, REGISTRY_SCHEMA_VERSION } from './catalog'
+import { type CatalogManifest, type RegistryFileName, REGISTRY_SCHEMA_VERSION } from './catalog'
+import type { RegistryCatalog } from './registry'
 import { ModelIndex, ProviderModelIndex } from './registry-index'
+import {
+  LocalRuntimeListSchema,
+  localModelListSchema,
+  type LocalRuntimeCatalog,
+  type LocalModelCatalog
+} from './schemas/local-model'
 import type { ModelConfig } from './schemas/model'
 import { ModelListSchema } from './schemas/model'
 import type { ProviderConfig } from './schemas/provider'
@@ -22,6 +29,8 @@ import { ProviderModelListSchema } from './schemas/provider-models'
 // Re-export the top-level list schemas so Node-side consumers (e.g. the remote
 // registry updater) can validate a downloaded payload in memory before writing
 // it to disk — the same schemas this loader validates with on read.
+export { LocalRuntimeListSchema, LocalModelListSchema, LocalModelReleaseSchema } from './schemas/local-model'
+export type { LocalModelCatalog, LocalModelRelease } from './schemas/local-model'
 export { ModelListSchema } from './schemas/model'
 export { ProviderListSchema } from './schemas/provider'
 export { ProviderModelListSchema } from './schemas/provider-models'
@@ -73,6 +82,15 @@ export interface RegistryPaths {
   models: string
   providers: string
   providerModels: string
+  localRuntimes?: string
+  localModels?: string
+}
+
+export interface RegistryLoaderOptions {
+  idleTtlMs?: number
+  fallbacks?: Partial<RegistryCatalog>
+  onFallback?: (event: { file: RegistryFileName; path: string; error: unknown }) => void
+  onDiskLoad?: (event: { file: RegistryFileName; path: string }) => void
 }
 
 /** Default idle TTL in milliseconds (30 seconds). */
@@ -85,6 +103,8 @@ const DEFAULT_IDLE_TTL_MS = 30_000
  * and everything is released after {@link idleTtlMs} of no access.
  */
 export class RegistryLoader {
+  private localRuntimes: LocalRuntimeCatalog | null = null
+  private localModels: LocalModelCatalog | null = null
   private models: ModelConfig[] | null = null
   private providers: ProviderConfig[] | null = null
   private providerModels: ProviderModelOverride[] | null = null
@@ -96,13 +116,36 @@ export class RegistryLoader {
   private overrideIndex: ProviderModelIndex | null = null
 
   private idleTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly fallbackRetryAt = new Map<RegistryFileName, number>()
   private readonly idleTtlMs: number
+  private readonly options: RegistryLoaderOptions
 
   constructor(
     private readonly paths: RegistryPaths,
-    idleTtlMs?: number
+    options?: number | RegistryLoaderOptions
   ) {
-    this.idleTtlMs = idleTtlMs ?? DEFAULT_IDLE_TTL_MS
+    this.options = typeof options === 'number' ? { idleTtlMs: options } : (options ?? {})
+    this.idleTtlMs = this.options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS
+  }
+
+  private read<T>(file: RegistryFileName, path: string, fallback: T | undefined, read: (path: string) => T): T {
+    let data: T
+    try {
+      data = read(path)
+    } catch (error) {
+      if (fallback === undefined) throw error
+      this.fallbackRetryAt.set(file, Date.now() + this.idleTtlMs)
+      this.options.onFallback?.({ file, path, error })
+      return fallback
+    }
+    this.fallbackRetryAt.delete(file)
+    this.options.onDiskLoad?.({ file, path })
+    return data
+  }
+
+  private canUseCache(file: RegistryFileName): boolean {
+    const retryAt = this.fallbackRetryAt.get(file)
+    return retryAt === undefined || Date.now() < retryAt
   }
 
   /** Reset the idle timer. Called on every public access. */
@@ -111,12 +154,40 @@ export class RegistryLoader {
     this.idleTimer = setTimeout(() => this.invalidate(), this.idleTtlMs)
   }
 
+  loadLocalRuntimes(): LocalRuntimeCatalog | undefined {
+    if (!this.paths.localRuntimes) return this.options.fallbacks?.localRuntimes
+    this.touch()
+    if (this.localRuntimes && this.canUseCache('local-runtimes.json')) return this.localRuntimes
+    this.localRuntimes = this.read(
+      'local-runtimes.json',
+      this.paths.localRuntimes,
+      this.options.fallbacks?.localRuntimes,
+      (path) => readAndParse(path, LocalRuntimeListSchema)
+    )
+    this.localModels = null
+    return this.localRuntimes
+  }
+  loadLocalModels(): LocalModelCatalog | undefined {
+    if (!this.paths.localModels) return this.options.fallbacks?.localModels
+    this.touch()
+    const archives = this.loadLocalRuntimes()?.engineRuntimes
+    if (this.localModels && this.canUseCache('local-models.json')) return this.localModels
+    this.localModels = this.read(
+      'local-models.json',
+      this.paths.localModels,
+      this.options.fallbacks?.localModels,
+      (path) => readAndParse(path, localModelListSchema(archives))
+    )
+    return this.localModels
+  }
+
   /** Load and cache models.json. Returns models array. */
   loadModels(): ModelConfig[] {
     this.touch()
-    if (this.models) return this.models
-    const data = readModelRegistry(this.paths.models)
-    this.models = data.models ?? []
+    if (this.models && this.canUseCache('models.json')) return this.models
+    const data = this.read('models.json', this.paths.models, this.options.fallbacks?.models, readModelRegistry)
+    // Copy loaded arrays so callers cannot mutate the shared in-bundle arrays.
+    this.models = data.models?.slice() ?? []
     this.modelsVersion = data.version
     this.modelIndex = new ModelIndex(this.models)
     return this.models
@@ -125,9 +196,14 @@ export class RegistryLoader {
   /** Load and cache providers.json. Returns providers array. */
   loadProviders(): ProviderConfig[] {
     this.touch()
-    if (this.providers) return this.providers
-    const data = readProviderRegistry(this.paths.providers)
-    this.providers = data.providers ?? []
+    if (this.providers && this.canUseCache('providers.json')) return this.providers
+    const data = this.read(
+      'providers.json',
+      this.paths.providers,
+      this.options.fallbacks?.providers,
+      readProviderRegistry
+    )
+    this.providers = data.providers?.slice() ?? []
     this.providersVersion = data.version
     return this.providers
   }
@@ -135,9 +211,14 @@ export class RegistryLoader {
   /** Load and cache provider-models.json. Returns overrides array. */
   loadProviderModels(): ProviderModelOverride[] {
     this.touch()
-    if (this.providerModels) return this.providerModels
-    const data = readProviderModelRegistry(this.paths.providerModels)
-    this.providerModels = data.overrides ?? []
+    if (this.providerModels && this.canUseCache('provider-models.json')) return this.providerModels
+    const data = this.read(
+      'provider-models.json',
+      this.paths.providerModels,
+      this.options.fallbacks?.providerModels,
+      readProviderModelRegistry
+    )
+    this.providerModels = data.overrides?.slice() ?? []
     this.providerModelsVersion = data.version
     this.overrideIndex = new ProviderModelIndex(this.providerModels)
     return this.providerModels
@@ -183,6 +264,9 @@ export class RegistryLoader {
 
   /** Release all cached data and indexes. Next access triggers a fresh load. */
   invalidate(): void {
+    this.fallbackRetryAt.clear()
+    this.localRuntimes = null
+    this.localModels = null
     this.models = null
     this.providers = null
     this.providerModels = null

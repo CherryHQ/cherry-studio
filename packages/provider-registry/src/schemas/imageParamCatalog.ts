@@ -62,9 +62,12 @@ export const IMAGE_PARAM_CATALOG = {
   background: { schema: optString },
   bottomScale: { schema: optNumber },
   cfg: { schema: optNumber },
+  complexity: { schema: optString },
   customSize: { schema: optString },
   detail: { schema: optNumber },
   enableInterleave: { schema: optBool },
+  frameCount: { schema: optInt },
+  frameDurationMs: { schema: optInt },
   function: { schema: optString },
   guidanceScale: { schema: optNumber },
   imageResolution: { schema: optString, wire: 'size' },
@@ -105,6 +108,7 @@ export const IMAGE_PARAM_CATALOG = {
 
 /** Parse one dynamic form value through its canonical catalog schema. */
 export function parseImageParamValue(key: string, value: unknown): unknown {
+  if (!Object.hasOwn(IMAGE_PARAM_CATALOG, key)) return undefined
   const entry = (IMAGE_PARAM_CATALOG as Record<string, ImageParamCatalogEntry>)[key]
   if (!entry) return undefined
   const parsed = entry.schema.safeParse(value)

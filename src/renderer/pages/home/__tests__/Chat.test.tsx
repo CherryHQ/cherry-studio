@@ -1,4 +1,5 @@
-import { act, render, screen } from '@testing-library/react'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as ChatLayoutModeContextModule from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type * as PaneShellModule from '@renderer/components/chat/panes/Shell'
 import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
 import type { Topic } from '@renderer/types/topic'
 
 import Chat from '../Chat'
@@ -23,11 +25,13 @@ const assistantContextMock = vi.hoisted(() => ({
 const commandHandlers = vi.hoisted(() => new Map<string, () => void | Promise<void>>())
 const eventEmitMock = vi.hoisted(() => vi.fn())
 const clearTopicMessagesMock = vi.hoisted(() => vi.fn(async () => undefined))
+const updateTopicMock = vi.hoisted(() => vi.fn(async () => undefined))
+const openResourceEditDialogMock = vi.hoisted(() => vi.fn())
 const activeTabMock = vi.hoisted(() => ({ current: true }))
-const citationBrowserMocks = vi.hoisted(() => ({ ensure: vi.fn(), tryOpen: vi.fn() }))
+const citationBrowserMocks = vi.hoisted(() => ({ openPage: vi.fn(), tryOpen: vi.fn() }))
 
 vi.mock('@renderer/services/AgentBrowserRuntimeService', () => ({
-  topicBrowserRuntimeService: { ensure: citationBrowserMocks.ensure }
+  topicBrowserRuntimeService: { openPage: citationBrowserMocks.openPage }
 }))
 
 vi.mock('@renderer/components/chat/panes/Shell', async (importOriginal) => ({
@@ -47,10 +51,6 @@ const topic: Topic = {
   isNameManuallyEdited: false
 }
 
-vi.mock('@data/hooks/usePreference', () => ({
-  usePreference: () => ['message-style', vi.fn()]
-}))
-
 vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({
@@ -65,6 +65,7 @@ vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
     return (
       <div data-testid="conversation-shell">
         <div data-testid="conversation-top-bar">{props.topBar}</div>
+        <div data-testid="conversation-top-bar-center">{props.topBarCenter}</div>
         {props.topRightTool}
         {props.center}
         {props.centerOverlay}
@@ -100,8 +101,12 @@ vi.mock('@renderer/hooks/useTimer', () => ({
 
 vi.mock('@renderer/hooks/useTopic', () => ({
   useTopicMutations: () => ({
-    updateTopic: vi.fn()
+    updateTopic: updateTopicMock
   })
+}))
+
+vi.mock('@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost', () => ({
+  openResourceEditDialog: openResourceEditDialogMock
 }))
 
 vi.mock('@renderer/hooks/useAssistant', () => ({
@@ -118,6 +123,7 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
       id: 'provider::model',
       providerId: 'provider',
       apiModelId: 'model',
+      capabilities: [],
       name: 'Model'
     },
     isModelPending: assistantContextMock.isModelPending,
@@ -128,6 +134,7 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
 }))
 
 vi.mock('@renderer/hooks/useProvider', () => ({
+  getProviderDisplayName: (provider?: { name: string }) => provider?.name,
   useProviders: (_query?: unknown, options?: { enabled?: boolean }) => ({
     providers: options?.enabled === false ? [] : [{ id: 'provider', name: 'Provider' }]
   })
@@ -157,29 +164,34 @@ vi.mock('@renderer/services/EventService', () => ({
   }
 }))
 
-vi.mock('@renderer/components/composer/variants/chat/ChatConversationControls', () => ({
-  ChatConversationControls: ({ assistantName, model, providers }: any) => {
-    const provider = providers.find((currentProvider: any) => currentProvider.id === model?.providerId)
-    return (
-      <div data-testid="chat-conversation-controls">
-        {assistantName}
-        {model && provider ? `${model.name} | ${provider.name}` : null}
-      </div>
-    )
-  }
+vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', () => ({
+  CherryCloudModelSelector: ({ trigger }: { trigger: ReactNode }) => trigger
+}))
+
+vi.mock('@renderer/components/resourceCatalog/selectors', () => ({
+  AssistantSelector: ({ trigger }: { trigger: ReactNode }) => trigger
 }))
 
 vi.mock('react-hotkeys-hook', () => ({
   useHotkeys: vi.fn()
 }))
 
+const mockChatContentLifecycle = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }))
+
 vi.mock('../ChatContent', async () => {
+  const { useEffect } = await import('react')
   const { useChatLayoutMode } = await vi.importActual<typeof ChatLayoutModeContextModule>(
     '@renderer/components/chat/layout/ChatLayoutModeContext'
   )
 
   function MockChatContent(props: any) {
     chatContentProps.current = props
+    useEffect(() => {
+      mockChatContentLifecycle.mounts += 1
+      return () => {
+        mockChatContentLifecycle.unmounts += 1
+      }
+    }, [])
     const { railGutterPx, setRailGutterPx } = useChatLayoutMode()
 
     return (
@@ -224,15 +236,171 @@ vi.mock('../components/TopicRightPane', () => {
   }
 })
 
+const identityCapsule = () => document.querySelector<HTMLElement>('[data-ui="chat.identity-capsule"]')!
+
 describe('Chat', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockUsePreferenceUtils.resetMocks()
     conversationShellProps.current = null
     chatContentProps.current = null
     assistantContextMock.isLoading = false
     assistantContextMock.isModelPending = false
     commandHandlers.clear()
     activeTabMock.current = true
+    updateTopicMock.mockResolvedValue(undefined)
+  })
+
+  it('keeps the assistant edit trigger visible while sidebar is open and deduplicates the topic title', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    const view = render(<Chat activeTopic={topic} sidebarOpen />)
+    const bar = within(screen.getByTestId('chat-navbar'))
+    const assistantButton = bar.getByRole('button', { name: /(?:Edit Assistant|编辑助手): Assistant/i })
+    expect(assistantButton).toBeEnabled()
+    expect(assistantButton).toHaveTextContent('😀')
+    expect(bar.queryByText(topic.name)).not.toBeInTheDocument()
+    expect(bar.queryByText('Model | Provider')).not.toBeInTheDocument()
+
+    view.rerender(<Chat activeTopic={topic} sidebarOpen={false} />)
+    expect(bar.getByRole('button', { name: /(?:Edit Assistant|编辑助手): Assistant/i })).toHaveTextContent('😀')
+    expect(bar.getByRole('button', { name: new RegExp(topic.name) })).toBeEnabled()
+
+    const nextTopic = { ...topic, id: 'topic-2', name: 'Second conversation' }
+    view.rerender(<Chat activeTopic={nextTopic} sidebarOpen={false} />)
+    expect(bar.getByRole('button', { name: new RegExp(nextTopic.name) })).toBeVisible()
+    expect(bar.queryByText(topic.name)).not.toBeInTheDocument()
+  })
+
+  it('opens the assistant edit dialog from the top bar when the sidebar is open', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    render(<Chat activeTopic={topic} sidebarOpen />)
+
+    const bar = within(screen.getByTestId('chat-navbar'))
+    await user.click(bar.getByRole('button', { name: /(?:Edit Assistant|编辑助手): Assistant/i }))
+
+    expect(openResourceEditDialogMock).toHaveBeenCalledExactlyOnceWith({ kind: 'assistant', id: 'assistant-1' })
+  })
+
+  it.each([true, false])(
+    'renames or cancels from the collapsed top bar with message headers %s',
+    async (showHeader) => {
+      const user = userEvent.setup()
+      MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+      MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+      MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', showHeader)
+      const view = render(<Chat activeTopic={topic} sidebarOpen={false} />)
+      const renameTitle = () => screen.getByRole('button', { name: /(?:Edit conversation name|编辑对话名): Topic/i })
+      await user.click(renameTitle())
+
+      let dialog = screen.getByRole('dialog')
+      let input = within(dialog).getByRole('textbox')
+      expect(input).toHaveValue('Topic')
+      await user.clear(input)
+      await user.type(input, 'Cancelled Topic')
+      await user.click(within(dialog).getByRole('button', { name: /^(?:cancel|取消)$/i }))
+      expect(updateTopicMock).not.toHaveBeenCalled()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(renameTitle()).toHaveTextContent('Topic')
+
+      await user.click(renameTitle())
+      dialog = screen.getByRole('dialog')
+      input = within(dialog).getByRole('textbox')
+      expect(input).toHaveValue('Topic')
+      await user.clear(input)
+      await user.type(input, 'Renamed Topic')
+      await user.click(within(dialog).getByRole('button', { name: /^(?:save|保存)$/i }))
+
+      expect(updateTopicMock).toHaveBeenCalledExactlyOnceWith('topic-1', {
+        name: 'Renamed Topic',
+        isNameManuallyEdited: true
+      })
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      view.rerender(<Chat activeTopic={{ ...topic, name: 'Renamed Topic' }} sidebarOpen={false} />)
+      expect(screen.getByRole('button', { name: /: Renamed Topic$/i })).toHaveTextContent('Renamed Topic')
+    }
+  )
+
+  it('keeps the hidden-header title keyboard accessible after remounting', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    const view = render(<Chat activeTopic={topic} sidebarOpen={false} />)
+    view.unmount()
+    render(<Chat activeTopic={topic} sidebarOpen={false} />)
+
+    await user.tab()
+    await user.tab()
+    expect(screen.getByRole('button', { name: /(?:Edit conversation name|编辑对话名): Topic/i })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(within(screen.getByRole('dialog')).getByRole('textbox')).toHaveValue('Topic')
+  })
+
+  it('keeps the rename dialog open on failure and closes it when the active topic changes', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    updateTopicMock.mockRejectedValueOnce(new Error('disk full'))
+    const view = render(<Chat activeTopic={topic} sidebarOpen={false} />)
+
+    const bar = within(screen.getByTestId('chat-navbar'))
+    await user.click(bar.getByRole('button', { name: /(?:Edit conversation name|编辑对话名): Topic/i }))
+
+    const dialog = screen.getByRole('dialog')
+    const input = within(dialog).getByRole('textbox')
+    await user.clear(input)
+    await user.type(input, 'Failed Name')
+    await user.click(within(dialog).getByRole('button', { name: /^(?:save|保存)$/i }))
+
+    expect(toast.error).toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(within(screen.getByRole('dialog')).getByRole('textbox')).toHaveValue('Failed Name')
+
+    view.rerender(<Chat activeTopic={{ ...topic, id: 'topic-2', name: 'Other Topic' }} sidebarOpen={false} />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('keeps the assistant switcher beside the time list', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'time')
+    render(<Chat activeTopic={topic} sidebarOpen />)
+    expect(screen.getByRole('button', { name: /Assistant/ })).toBeEnabled()
+    expect(within(screen.getByTestId('chat-navbar')).queryByText(topic.name)).not.toBeInTheDocument()
+  })
+
+  it('names the assistant and topic in the middle while bubble messages hide their headers', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    const { unmount } = render(<Chat activeTopic={topic} sidebarOpen />)
+    expect(within(identityCapsule()).getByRole('button', { name: /Assistant/ })).toBeEnabled()
+    expect(within(identityCapsule()).getByText(topic.name)).toBeVisible()
+    expect(within(screen.getByTestId('chat-navbar')).queryByText(topic.name)).not.toBeInTheDocument()
+    unmount()
+
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'plain')
+    render(<Chat activeTopic={topic} sidebarOpen />)
+    expect(screen.getByTestId('conversation-top-bar-center')).toBeEmptyDOMElement()
+    const bar = within(screen.getByTestId('chat-navbar'))
+    expect(bar.getByRole('button', { name: /(?:Edit Assistant|编辑助手): Assistant/i })).toBeEnabled()
+    expect(bar.queryByText(topic.name)).not.toBeInTheDocument()
+  })
+
+  it('names only the assistant until the conversation has a name', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    render(<Chat activeTopic={{ ...topic, name: '' }} sidebarOpen />)
+    const assistant = within(identityCapsule()).getByRole('button', { name: /Assistant/ })
+    expect(identityCapsule().textContent).toBe(assistant.textContent)
+  })
+
+  it('leaves the topic out of the middle beside the time list, which shows the switcher', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'time')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    render(<Chat activeTopic={topic} sidebarOpen />)
+    expect(within(identityCapsule()).getByRole('button', { name: /Assistant/ })).toBeEnabled()
+    expect(within(identityCapsule()).queryByText(topic.name)).not.toBeInTheDocument()
   })
 
   it('clears the active topic once the confirmation is accepted', async () => {
@@ -258,7 +426,7 @@ describe('Chat', () => {
       panel.props.openBrowserUrl('https://example.com/reference')
     })
 
-    expect(citationBrowserMocks.ensure).toHaveBeenCalledExactlyOnceWith(topic.id, 'https://example.com/reference')
+    expect(citationBrowserMocks.openPage).toHaveBeenCalledExactlyOnceWith(topic.id, 'https://example.com/reference')
     expect(citationBrowserMocks.tryOpen).toHaveBeenCalledExactlyOnceWith('browser', { userInitiated: true })
     expect(conversationShellProps.current.sidePanel.props.children.props.open).toBe(false)
   })
@@ -283,65 +451,16 @@ describe('Chat', () => {
     expect(commandHandlers.has('topic.clear_messages')).toBe(false)
   })
 
-  it('renders the navbar and right pane shortcuts in the shared conversation shell', () => {
-    render(<Chat activeTopic={topic} showResourceListControls />)
+  it('keeps ChatContent mounted in-place when activeTopic switches', () => {
+    mockChatContentLifecycle.mounts = 0
+    mockChatContentLifecycle.unmounts = 0
 
-    expect(screen.getByTestId('chat-navbar')).toHaveAttribute('data-show-sidebar-controls', 'true')
-    expect(conversationShellProps.current?.topBar).toBeTruthy()
-    expect(conversationShellProps.current?.topRightTool).toBeTruthy()
-    expect(screen.getByTestId('topic-right-shortcuts')).toBeInTheDocument()
-    expect(screen.getByTestId('chat-conversation-controls')).toHaveTextContent('Assistant')
-    expect(chatContentProps.current?.assistantContext?.assistant?.id).toBe('assistant-1')
-  })
-
-  it('keeps the navbar mounted while disabling sidebar controls', () => {
-    render(<Chat activeTopic={topic} showResourceListControls={false} />)
-
-    expect(screen.getByTestId('chat-navbar')).toHaveAttribute('data-show-sidebar-controls', 'false')
-    expect(conversationShellProps.current?.topBar).toBeTruthy()
-    expect(conversationShellProps.current?.topRightTool).toBeTruthy()
-  })
-
-  it('keeps the composer context available while the assistant and model are resolving', () => {
-    assistantContextMock.isLoading = true
-    assistantContextMock.isModelPending = true
-
-    render(<Chat activeTopic={topic} />)
-
-    expect(chatContentProps.current?.assistantContext?.isLoading).toBe(true)
-    expect(chatContentProps.current?.assistantContext?.isModelPending).toBe(true)
-  })
-
-  it('loads provider metadata for the single-model trigger', () => {
-    render(<Chat activeTopic={topic} />)
-
-    expect(screen.getByTestId('chat-conversation-controls')).toHaveTextContent('Model | Provider')
-  })
-
-  it('preserves the rail gutter while switching topics', async () => {
-    const user = userEvent.setup()
     const view = render(<Chat activeTopic={topic} />)
-
-    await user.click(screen.getByRole('button', { name: 'reserve rail gutter' }))
-    expect(screen.getByRole('status', { name: 'rail gutter' })).toHaveTextContent('24')
+    expect(mockChatContentLifecycle).toEqual({ mounts: 1, unmounts: 0 })
+    expect(chatContentProps.current.topic.id).toBe('topic-1')
 
     view.rerender(<Chat activeTopic={{ ...topic, id: 'topic-2' }} />)
-
-    expect(screen.getByRole('status', { name: 'rail gutter' })).toHaveTextContent('24')
-  })
-
-  it('renders the navbar while the active topic is still resolving', () => {
-    render(<Chat showResourceListControls topicPending />)
-
-    expect(screen.getByTestId('chat-navbar')).toBeInTheDocument()
-    expect(conversationShellProps.current?.topBar).toBeTruthy()
-    expect(conversationShellProps.current?.topRightTool).toBeFalsy()
-    expect(screen.getByTestId('conversation-center-state')).toHaveTextContent('loading')
-  })
-
-  it('settles on the empty center once the entry resolved no topic', () => {
-    render(<Chat showResourceListControls />)
-
-    expect(screen.getByTestId('conversation-center-state')).toHaveTextContent('empty')
+    expect(mockChatContentLifecycle).toEqual({ mounts: 1, unmounts: 0 })
+    expect(chatContentProps.current.topic.id).toBe('topic-2')
   })
 })

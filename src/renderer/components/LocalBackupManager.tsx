@@ -14,20 +14,15 @@ import {
   DialogHeader,
   DialogTitle,
   Flex,
-  Spinner,
-  Tooltip
+  Spinner
 } from '@cherrystudio/ui'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
+import { type BackupFile, useBackupFiles } from '@renderer/hooks/useBackupFiles'
 import { restoreFromLocal } from '@renderer/services/BackupService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import { formatFileSize } from '@renderer/utils/file'
-
-interface BackupFile {
-  fileName: string
-  modifiedTime: string
-  size: number
-}
 
 interface LocalBackupManagerProps {
   visible: boolean
@@ -40,43 +35,26 @@ const PAGE_SIZE = 5
 
 export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMethod }: LocalBackupManagerProps) {
   const { t } = useTranslation()
-  const [backupFiles, setBackupFiles] = useState<BackupFile[]>([])
-  const [loading, setLoading] = useState(false)
-  const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([])
   const [deleting, setDeleting] = useState(false)
   const [restoring, setRestoring] = useState(false)
-  const [currentPage, setCurrentPage] = useState(1)
 
-  const fetchBackupFiles = useCallback(async () => {
+  const listFiles = useCallback(async () => {
     if (!localBackupDir) {
-      return
+      return []
     }
 
-    setLoading(true)
-    try {
-      const files = await window.api.backup.listLocalBackupFiles(localBackupDir)
-      setBackupFiles(files)
-    } catch {
-      toast.error(t('settings.data.local.backup.manager.fetch.error'))
-    } finally {
-      setLoading(false)
-    }
-  }, [localBackupDir, t])
+    return window.api.backup.listLocalBackupFiles(localBackupDir)
+  }, [localBackupDir])
 
-  useEffect(() => {
-    if (visible) {
-      void fetchBackupFiles()
-      setSelectedRowKeys([])
-      setCurrentPage(1)
-    }
-  }, [visible, fetchBackupFiles])
+  const { backupFiles, loading, selectedRowKeys, setSelectedRowKeys, currentPage, setCurrentPage, fetchBackupFiles } =
+    useBackupFiles(visible, listFiles, () => toast.error(t('settings.data.local.backup.manager.fetch.error')))
 
   const totalPages = Math.max(1, Math.ceil(backupFiles.length / PAGE_SIZE))
   const safeCurrentPage = Math.min(currentPage, totalPages)
 
   useEffect(() => {
     setCurrentPage((page) => Math.min(page, totalPages))
-  }, [totalPages])
+  }, [totalPages, setCurrentPage])
 
   const paginatedBackupFiles = useMemo(() => {
     const start = (safeCurrentPage - 1) * PAGE_SIZE
@@ -95,7 +73,7 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
         return Array.from(new Set([...preservedKeys, ...nextSelectedRowKeys]))
       })
     },
-    [currentPageKeys]
+    [currentPageKeys, setSelectedRowKeys]
   )
 
   const handleDeleteSelected = async () => {
@@ -126,10 +104,10 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
       }
       toast.success(t('settings.data.local.backup.manager.delete.success.multiple', { count: selectedRowKeys.length }))
       setSelectedRowKeys([])
-      await fetchBackupFiles()
     } catch {
       toast.error(t('settings.data.local.backup.manager.delete.error'))
     } finally {
+      await fetchBackupFiles()
       setDeleting(false)
     }
   }
@@ -182,7 +160,12 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
       toast.success(t('settings.data.local.backup.manager.restore.success'))
       onClose() // Close the modal
     } catch (error) {
-      toast.error(getLocalizedBackupErrorMessage(error, 'settings.data.local.backup.manager.restore.error'))
+      void popup.error({
+        title: t('settings.data.local.backup.manager.restore.error'),
+        content: getLocalizedBackupErrorMessage(error, 'settings.data.local.backup.manager.restore.error'),
+        centered: true,
+        maskClosable: false
+      })
     } finally {
       setRestoring(false)
     }
@@ -196,9 +179,9 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
       cell: ({ getValue }) => {
         const fileName = getValue() as string
         return (
-          <Tooltip content={fileName} placement="top-start" fullWidthTrigger>
+          <OverflowTooltip content={fileName} placement="top-start" fullWidthTrigger focusableWhenOverflowing>
             <span className="block w-full min-w-0 truncate">{fileName}</span>
-          </Tooltip>
+          </OverflowTooltip>
         )
       }
     },

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { getExtensionByLanguage, getLanguageByExtension, getLanguageByFilePath } from '../codeLanguage'
+import {
+  getExtensionByLanguage,
+  getLanguageByExtension,
+  getLanguageByFilePath,
+  isTerminalRunnableLanguage,
+  resolveTerminalShellForLanguage
+} from '../codeLanguage'
 
 describe('codeLanguage', () => {
   describe('getLanguageByExtension', () => {
@@ -35,6 +41,10 @@ describe('codeLanguage', () => {
       expect(getLanguageByFilePath('README.md')).toBe('Markdown')
       expect(getLanguageByFilePath('config.yml')).toBe('YAML')
       expect(getLanguageByFilePath('src/index.ts')).toBe('TypeScript')
+    })
+
+    it.each(['constructor', '__proto__'])('returns the unknown suffix %s as a language string', (suffix) => {
+      expect(getLanguageByFilePath(`notes/example.${suffix}`)).toBe(suffix)
     })
 
     it('does not read a dot that belongs to a directory name', () => {
@@ -118,6 +128,41 @@ describe('codeLanguage', () => {
     it('should handle empty string input', () => {
       testLanguageExtensions({
         '': '.'
+      })
+    })
+  })
+
+  describe('terminal runnable languages', () => {
+    it.each(['bash', 'BASH', 'sh', 'shell', 'zsh', 'powershell', 'PowerShell', 'pwsh', 'cmd', 'bat', ' bash '])(
+      'recognizes %s as runnable in terminal',
+      (language) => {
+        expect(isTerminalRunnableLanguage(language)).toBe(true)
+      }
+    )
+
+    it.each(['', 'text', 'python', 'javascript', 'typescript', 'json', 'yaml', 'dockerfile'])(
+      'rejects non-terminal language %s',
+      (language) => {
+        expect(isTerminalRunnableLanguage(language)).toBe(false)
+      }
+    )
+
+    it('resolves createShell and compatible shells per language family', () => {
+      expect(resolveTerminalShellForLanguage('bash')).toEqual({
+        createShell: 'posix',
+        compatibleShells: ['bash', 'zsh']
+      })
+      expect(resolveTerminalShellForLanguage('ZSH')).toEqual({
+        createShell: 'posix',
+        compatibleShells: ['bash', 'zsh']
+      })
+      expect(resolveTerminalShellForLanguage('pwsh')).toEqual({
+        createShell: 'powershell',
+        compatibleShells: ['powershell']
+      })
+      expect(resolveTerminalShellForLanguage('cmd')).toEqual({
+        createShell: 'default',
+        compatibleShells: ['powershell', 'bash', 'zsh']
       })
     })
   })

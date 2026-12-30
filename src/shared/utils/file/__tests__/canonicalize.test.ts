@@ -101,7 +101,7 @@ describe('canonicalizeFilePath — UNC', () => {
   // but has no canonical form here: `\\server\share` is an indivisible root
   // that `..` must not escape, which neither branch models. Rejecting loudly
   // beats persisting a corrupted dedup key. See
-  // `docs/references/file/file-manager-architecture.md §1.2 "UNC paths"`.
+  // `docs/dev/references/file/file-manager-architecture.md §1.2 "UNC paths"`.
   it('rejects a UNC path with a UNC-specific message, not "must be absolute"', () => {
     expect(() => canonicalizeFilePath('\\\\server\\share\\doc.pdf')).toThrow(/UNC/i)
   })
@@ -112,6 +112,15 @@ describe('canonicalizeFilePath — UNC', () => {
 
   it('does not let `..` escape the share root by silently canonicalizing', () => {
     expect(() => canonicalizeFilePath('\\\\server\\share\\..\\..\\secret')).toThrow(/UNC/i)
+  })
+
+  it('rejects the forward-slash UNC spelling produced by fileUrlToPath', () => {
+    expect(() => canonicalizeFilePath('//server/share/doc.pdf')).toThrow(/UNC/i)
+    expect(() => canonicalizeFilePath('//server/share/..')).toThrow(/UNC/i)
+  })
+
+  it('still collapses three or more leading slashes per POSIX', () => {
+    expect(canonicalizeFilePath('///server/share/doc.pdf')).toBe('/server/share/doc.pdf')
   })
 })
 
@@ -184,6 +193,7 @@ describe('AbsoluteFilePathSchema ↔ canonicalizeFilePath alignment', () => {
     // The one intended divergence: a valid path for `fs`, not a valid dedup key.
     { input: '\\\\server\\share\\doc.pdf', branded: true, canonicalizable: false },
     { input: '\\\\server\\share', branded: true, canonicalizable: false },
+    { input: '//server/share/doc.pdf', branded: true, canonicalizable: false },
     // Rejected by both — the brand still filters these out first.
     { input: 'relative/doc.pdf', branded: false, canonicalizable: false },
     { input: '\\\\server', branded: false, canonicalizable: false },

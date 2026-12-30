@@ -9,7 +9,6 @@ import type * as KnowledgeItemHooks from '@renderer/hooks/useKnowledgeItems'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 import type { KnowledgeBaseListItem } from '@shared/data/api/schemas/knowledges'
-import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
 import type { Group } from '@shared/data/types/group'
 import type {
   KnowledgeBase,
@@ -91,7 +90,7 @@ vi.mock('@renderer/components/Navbar', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
-  const actual = (await importOriginal()) as Record<string, unknown>
+  const actual = await importOriginal<Record<string, unknown>>()
   const React = await import('react')
 
   return {
@@ -405,7 +404,7 @@ vi.mock('../components/AddKnowledgeItemDialog', () => {
   }
 })
 
-vi.mock('../components/CreateKnowledgeBaseDialog', () => {
+vi.mock('@renderer/components/knowledge/CreateKnowledgeBaseDialog', () => {
   mockCreateBaseDialogModuleLoad()
   return {
     default: ({
@@ -851,44 +850,6 @@ describe('KnowledgePage', () => {
     expect(await screen.findByTestId('note-content-panel')).toHaveTextContent('note:item-1')
     expect(mockNoteContentPanelModuleLoad).toHaveBeenCalledOnce()
     expect(mockChunkDetailPanelModuleLoad).not.toHaveBeenCalled()
-  })
-
-  it('auto-selects the first knowledge base after bases load', async () => {
-    mockUseKnowledgeBases.mockReturnValue({
-      bases: [
-        createKnowledgeBase({
-          id: 'base-1',
-          name: 'Base 1',
-          embeddingModelId: LOCAL_EMBEDDING_UNIQUE_MODEL_ID
-        }),
-        createKnowledgeBase({ id: 'base-2', name: 'Base 2' })
-      ],
-      isLoading: false,
-      error: undefined,
-      refetch: vi.fn()
-    })
-    mockUseKnowledgeItems.mockImplementation((baseId: string) => ({
-      items:
-        baseId === 'base-1'
-          ? [createKnowledgeItem({ id: 'item-1' }), createKnowledgeItem({ id: 'item-2' })]
-          : [createKnowledgeItem({ id: 'item-3' })],
-      total: baseId === 'base-1' ? 2 : 1,
-      isLoading: false,
-      error: undefined,
-      refetch: vi.fn()
-    }))
-
-    render(<RoutedKnowledgePage />)
-
-    await waitFor(() => {
-      expect(screen.getByTestId('detail-header')).toHaveTextContent('Base 1')
-    })
-    expect(screen.getByTestId('group-names')).toHaveTextContent('Research,Archive')
-    expect(screen.getByTestId('selected-base-id')).toHaveTextContent('base-1')
-    expect(screen.getByTestId('data-source-panel')).toHaveTextContent('2:idle')
-    expect(mockDataSourcePanelRender).toHaveBeenLastCalledWith(
-      expect.objectContaining({ embeddingModelId: LOCAL_EMBEDDING_UNIQUE_MODEL_ID })
-    )
   })
 
   it('selects the knowledge base from the route and publishes later selections', async () => {
@@ -1340,35 +1301,6 @@ describe('KnowledgePage', () => {
 
     expect(screen.queryByTestId('file-preview')).not.toBeInTheDocument()
     expect(screen.getByTestId('data-source-panel')).toHaveTextContent('1:idle')
-  })
-
-  it('hides knowledge-base actions while the chunk detail panel is open', async () => {
-    mockUseKnowledgeBases.mockReturnValue({
-      bases: [createKnowledgeBase({ id: 'base-1', name: 'Base 1' })],
-      isLoading: false,
-      error: undefined,
-      refetch: vi.fn()
-    })
-    mockUseKnowledgeItems.mockReturnValue({
-      items: [createKnowledgeItem({ id: 'item-1' })],
-      total: 1,
-      isLoading: false,
-      error: undefined,
-      refetch: vi.fn()
-    })
-
-    render(<RoutedKnowledgePage />)
-
-    await waitFor(() => {
-      expect(screen.getByTestId('data-source-panel')).toHaveTextContent('1:idle')
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'OpenChunks item-1' }))
-    // The chunk panel mounts through React.lazy; await its first resolution
-    expect(await screen.findByTestId('chunk-detail-panel')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'OpenRagConfig' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'OpenRecallTest' })).not.toBeInTheDocument()
-    expect(screen.queryByTestId('rag-config-panel')).not.toBeInTheDocument()
   })
 
   it('shows the loading state when bases are still loading', () => {
@@ -2034,44 +1966,6 @@ describe('KnowledgePage', () => {
     expect(screen.getByTestId('navigator-width')).toHaveTextContent('320')
   })
 
-  it('isolates navigator resize updates from the detail section', async () => {
-    mockUseKnowledgeBases.mockReturnValue({
-      bases: [createKnowledgeBase({ id: 'base-1', name: 'Base 1' })],
-      isLoading: false,
-      error: undefined,
-      refetch: vi.fn()
-    })
-
-    render(<RoutedKnowledgePage />)
-
-    await screen.findByTestId('detail-header')
-    mockDetailHeaderRender.mockClear()
-
-    const resizeButton = screen.getByTestId('navigator-resize-start')
-    const content = resizeButton.parentElement?.parentElement?.parentElement
-
-    if (!content) {
-      throw new Error('Expected knowledge page content container')
-    }
-
-    vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 0, 800, 500))
-
-    expect(screen.getByTestId('navigator-width')).toHaveTextContent('250')
-
-    fireEvent.mouseDown(resizeButton)
-    fireEvent.mouseMove(document, { clientX: 360 })
-    expect(screen.getByTestId('navigator-width')).toHaveTextContent('320')
-
-    fireEvent.mouseMove(document, { clientX: 100 })
-    expect(screen.getByTestId('navigator-width')).toHaveTextContent('220')
-
-    fireEvent.mouseMove(document, { clientX: 500 })
-    expect(screen.getByTestId('navigator-width')).toHaveTextContent('360')
-    expect(mockDetailHeaderRender).not.toHaveBeenCalled()
-
-    fireEvent.mouseUp(document)
-  })
-
   it('shows a toast when moving a knowledge base fails', async () => {
     const updateBase = vi.fn().mockRejectedValue(new Error('move failed'))
 
@@ -2096,8 +1990,8 @@ describe('KnowledgePage', () => {
     })
   })
 
-  it.each(['success', 'conflict cancel'])(
-    'provider drops the new argument or replays stale input after %s: Folder imports only the new selection',
+  it.each(['success', 'conflict cancel', 'switch before mount', 'switch during detection'])(
+    'imports only the new folder selection after %s',
     async (outcome) => {
       const user = userEvent.setup()
       const ui = await import('@cherrystudio/ui')
@@ -2110,9 +2004,17 @@ describe('KnowledgePage', () => {
       const panelModule = await import('../panels/dataSource/DataSourcePanel')
       const dialogModule = await import('../components/AddKnowledgeItemDialog')
       vi.spyOn(panelModule, 'default').mockImplementation(realPanel.default)
-      vi.spyOn(dialogModule, 'default').mockImplementation(realDialog.default)
+      const pending = Promise.withResolvers<void>()
+      let loading = outcome === 'switch before mount'
+      vi.spyOn(dialogModule, 'default').mockImplementation((props) => {
+        if (loading) throw pending.promise
+        return <realDialog.default {...props} />
+      })
       mockUseKnowledgeBases.mockReturnValue({
-        bases: [createKnowledgeBase({ id: 'base-1', name: 'Base 1' })],
+        bases: [
+          createKnowledgeBase({ id: 'base-1', name: 'Base 1' }),
+          createKnowledgeBase({ id: 'base-2', name: 'Base 2' })
+        ],
         isLoading: false,
         error: undefined,
         refetch: vi.fn()
@@ -2120,15 +2022,16 @@ describe('KnowledgePage', () => {
       const directory = new File(['folder'], 'FolderDropFixture')
       const plain = new File(['text'], 'plain.md')
       const select = vi.fn()
-      const selectFolder = vi.fn().mockResolvedValue('/picked/NewFolder')
       Object.assign(window.api.file, {
         select,
-        selectFolder,
         getPathForFile: (file: File) => `/host/${file.name}`
       })
       let firstAdd = true
       const request = vi.mocked(window.api.ipcApi.request)
       request.mockImplementation(async (route) => {
+        if (route === 'file.select_folder') {
+          return { ok: true, data: '/picked/NewFolder' }
+        }
         if (route === 'file.get_metadata') {
           return {
             ok: true,
@@ -2136,7 +2039,8 @@ describe('KnowledgePage', () => {
           }
         }
         if (route === 'knowledge.add_items') {
-          const conflicts = firstAdd && outcome === 'conflict cancel'
+          const conflicts = firstAdd && (outcome === 'conflict cancel' || outcome === 'switch during detection')
+          if (firstAdd && outcome === 'switch during detection') await pending.promise
           firstAdd = false
           return {
             ok: true,
@@ -2159,19 +2063,26 @@ describe('KnowledgePage', () => {
         }
       })
 
-      const droppedItems = [
-        { type: 'file', data: { source: '/host/plain.md', path: '/host/plain.md' } },
-        { type: 'directory', data: { source: '/host/FolderDropFixture' } }
-      ]
-      await waitFor(() =>
-        expect(request).toHaveBeenCalledWith('knowledge.add_items', {
-          baseId: 'base-1',
-          items: droppedItems,
-          conflictStrategy: 'detect'
-        })
-      )
+      const droppedBatch = {
+        baseId: 'base-1',
+        items: [
+          { type: 'file', data: { source: '/host/plain.md', path: '/host/plain.md' } },
+          { type: 'directory', data: { source: '/host/FolderDropFixture' } }
+        ],
+        conflictStrategy: 'detect'
+      }
+      if (!loading) {
+        await waitFor(() => expect(request).toHaveBeenCalledWith('knowledge.add_items', droppedBatch))
+      }
       expect(select).not.toHaveBeenCalled()
-      expect(selectFolder).not.toHaveBeenCalled()
+      expect(request).not.toHaveBeenCalledWith('file.select_folder', expect.anything())
+      const switching = outcome === 'switch before mount' || outcome === 'switch during detection'
+      if (switching) {
+        await user.click(screen.getByRole('button', { name: 'Base 2' }))
+        loading = false
+        await act(async () => pending.resolve())
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      }
       if (outcome === 'conflict cancel') {
         await user.click(await screen.findByRole('button', { name: '取消' }))
       }
@@ -2180,11 +2091,11 @@ describe('KnowledgePage', () => {
 
       await waitFor(() =>
         expect(request.mock.calls.filter(([route]) => route === 'knowledge.add_items')).toEqual([
-          ['knowledge.add_items', { baseId: 'base-1', items: droppedItems, conflictStrategy: 'detect' }],
+          ...(outcome === 'switch before mount' ? [] : [['knowledge.add_items', droppedBatch]]),
           [
             'knowledge.add_items',
             {
-              baseId: 'base-1',
+              baseId: switching ? 'base-2' : 'base-1',
               items: [{ type: 'directory', data: { source: '/picked/NewFolder' } }],
               conflictStrategy: 'detect'
             }

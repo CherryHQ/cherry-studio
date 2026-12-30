@@ -1,6 +1,6 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import type { FC, HTMLAttributes } from 'react'
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { use, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cacheService } from '@data/CacheService'
@@ -9,7 +9,7 @@ import { loggerService } from '@logger'
 import type { ResourcePaneConfig, ResourcePaneCountButtonProps } from '@renderer/components/chat/panes/Shell'
 import { AssistantResourceList } from '@renderer/components/chat/resourceList/AssistantResourceList'
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
-import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell/ConversationSidebarToggleButton'
+import { ConversationBackButton } from '@renderer/components/chat/shell/ConversationBackButton'
 import type { ChatPanePosition } from '@renderer/components/chat/shell/paneLayout'
 import {
   createRecentTopicEntryFromTopic,
@@ -25,7 +25,7 @@ import { ConversationResourceView } from '@renderer/components/resourceCatalog/c
 import { usePersistCache } from '@renderer/data/hooks/useCache'
 import { useCommandHandler } from '@renderer/hooks/command'
 import { useAssistantTopicsSource } from '@renderer/hooks/resourceViewSources'
-import { useCurrentTabId } from '@renderer/hooks/tab'
+import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { useAssistants } from '@renderer/hooks/useAssistant'
 import { toCreateAssistantDtoFromCatalogPreset } from '@renderer/hooks/useAssistantCatalogPresets'
 import { useClassicLayoutRightPaneOpen } from '@renderer/hooks/useClassicLayoutRightPaneOpen'
@@ -33,6 +33,7 @@ import { useComposerFocusRequest } from '@renderer/hooks/useComposerFocusRequest
 import { useConversationCenterSurface } from '@renderer/hooks/useConversationCenterSurface'
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { useModelById } from '@renderer/hooks/useModel'
 import { mapApiTopicToRendererTopic, useActiveTopic, useTopicMutations } from '@renderer/hooks/useTopic'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -53,7 +54,7 @@ import {
 } from './components/AssistantConversationPickerDialog'
 import { HomeTabRuntime } from './components/HomeTabRuntime'
 import { TopicRightPane } from './components/TopicRightPane'
-import { Topics } from './Tabs/components/Topics'
+import { Topics } from './Tabs/components/topics'
 import HomeTabs from './Tabs/HomeTabs'
 import type { AddNewTopicPayload } from './types'
 
@@ -73,6 +74,7 @@ type NewTopicAssistantTargetOptions = {
 }
 
 const HomePage: FC = () => {
+  const minimalContext = use(MinimalModeContext)
   const { t } = useTranslation()
   const [topicRevealRequest, setTopicRevealRequest] = useState<ResourceListRevealRequest>()
   const topicRevealRequestIdRef = useRef(0)
@@ -92,11 +94,6 @@ const HomePage: FC = () => {
   const navigate = useNavigate()
   const routeTopicId = routeSearch.topicId
   const routeAssistantId = routeSearch.assistantId
-  const handleManualPaneOpen = useCallback(() => {
-    requestAnimationFrame(() => {
-      void EventEmitter.emit(EVENT_NAMES.SHOW_ASSISTANTS)
-    })
-  }, [])
   const {
     isWindowFrame,
     shellPaneOpen,
@@ -107,8 +104,7 @@ const HomePage: FC = () => {
     handlePaneAutoCollapseChange
   } = useConversationShellPaneState({
     persistedPaneOpen: showSidebar,
-    setPersistedPaneOpen: setShowSidebar,
-    onManualPaneOpen: handleManualPaneOpen
+    setPersistedPaneOpen: setShowSidebar
   })
   const topicListPosition: ChatPanePosition =
     !isWindowFrame && isClassicTopicLayout && panePosition === 'right' ? 'right' : 'left'
@@ -118,7 +114,7 @@ const HomePage: FC = () => {
   })
   // Shared full-topics list source plus exact latest/reusable lookups.
   const assistantTopicsSource = useAssistantTopicsSource()
-  const { topics: allTopics, loadLatestTopic, reuseOrCreateTopic } = assistantTopicsSource
+  const { topics: allTopics, rendererTopics, loadLatestTopic, reuseOrCreateTopic } = assistantTopicsSource
 
   const { createTopic, refreshTopics } = useTopicMutations()
   const {
@@ -208,6 +204,12 @@ const HomePage: FC = () => {
     clearActiveTopic()
     void navigate({ to: '/app/chat', search: {}, replace: true })
   }, [activeTopicId, routeTopicId, clearActiveTopic, navigate])
+  const pendingLocalPermanentDeleteIdRef = useRef<string | null>(null)
+  const [pendingLocalPermanentDeleteId, setPendingLocalPermanentDeleteId] = useState<string | null>(null)
+  const onLocalPermanentDeletePendingChange = useCallback((id: string | null) => {
+    pendingLocalPermanentDeleteIdRef.current = id
+    setPendingLocalPermanentDeleteId(id)
+  }, [])
   // The URL-bound topic no longer exists: its by-id query settled with NOT_FOUND (deleted while
   // this tab was dormant, or a rotted deep link). Recovery is a plain replace-navigation back
   // through the entry interceptor, which resolves the next target — no in-page state surgery.
@@ -215,8 +217,17 @@ const HomePage: FC = () => {
     if (!routeTopicId || activeTopicId !== routeTopicId) return
     if (activeTopic || isActiveTopicLoading) return
     if (!isDataApiNotFoundError(activeTopicError)) return
+    if (pendingLocalPermanentDeleteIdRef.current === routeTopicId) return
     reenterChatRoute()
-  }, [activeTopic, activeTopicError, activeTopicId, isActiveTopicLoading, reenterChatRoute, routeTopicId])
+  }, [
+    activeTopic,
+    activeTopicError,
+    activeTopicId,
+    isActiveTopicLoading,
+    pendingLocalPermanentDeleteId,
+    reenterChatRoute,
+    routeTopicId
+  ])
   const lastVisibleTopicRef = useRef<Topic | undefined>(undefined)
   const visibleTopic =
     activeTopic ??
@@ -292,7 +303,6 @@ const HomePage: FC = () => {
     })
 
     return unsubscribe
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `useEffectEvent` reads the latest topic without resubscribing.
   }, [currentTabId])
 
   const visibleAssistantId = visibleTopic?.assistantId
@@ -308,13 +318,18 @@ const HomePage: FC = () => {
     }
   }, [allTopics, isClassicTopicLayout, topicListPosition, t, visibleAssistantId])
   const targetTopicId = activeTopicId ?? undefined
-  const { locateMessageId, requestLocate, clearLocate } = useConversationLocateRequest({
+  const { locateMessageId, locateToEnd, requestLocate, clearLocate } = useConversationLocateRequest({
+    navigationTabId: currentTabId ?? undefined,
     activeConversationId: targetTopicId,
     visibleConversationId: visibleTopic?.id
   })
   // Label this tab with its assistant emoji + topic name so multiple chat tabs are distinguishable.
   const preserveTabVisuals = !!targetTopicId && visibleTopic?.id !== targetTopicId
   const tabTitle = visibleTopic?.name?.trim() || visibleAssistant?.name?.trim() || getDefaultRouteTitle('/app/chat')
+
+  useEffect(() => {
+    if (locateMessageId || locateToEnd) closeSurface()
+  }, [closeSurface, locateMessageId, locateToEnd])
 
   useEffect(() => {
     if (activeTopic) lastVisibleTopicRef.current = activeTopic
@@ -340,6 +355,19 @@ const HomePage: FC = () => {
       return true
     },
     [clearLocate, closeSurface, setActiveTopic]
+  )
+  const openProfileTopic = useCallback(
+    (topicId: string) => {
+      const topic = rendererTopics.find((item) => item.id === topicId)
+      if (topic) {
+        setActiveTopicAndCloseResourceView(topic)
+      } else {
+        closeSurface()
+        clearLocate()
+        setActiveTopicId(topicId)
+      }
+    },
+    [clearLocate, closeSurface, rendererTopics, setActiveTopicAndCloseResourceView, setActiveTopicId]
   )
   const clearActiveTopicAndCloseResourceView = useCallback(() => {
     closeSurface()
@@ -440,6 +468,38 @@ const HomePage: FC = () => {
     },
     [activateCreatedTopic, resolveEmptyTopic, t]
   )
+
+  const isActiveTab = useIsActiveTab()
+  const cycleTopic = useCallback(
+    (step: 1 | -1) => {
+      // Cycle the renderer topics the list actually shows: the visible assistant's topics, or
+      // only unlinked topics when no assistant is visible (matches `matchesAssistantFilter`).
+      const scopedTopics = visibleAssistantId
+        ? rendererTopics.filter((topic) => topic.assistantId === visibleAssistantId)
+        : rendererTopics.filter((topic) => !topic.assistantId)
+      if (scopedTopics.length === 0) return
+      const currentIndex = scopedTopics.findIndex((topic) => topic.id === activeTopicId)
+      const nextIndex = currentIndex === -1 ? 0 : (currentIndex + step + scopedTopics.length) % scopedTopics.length
+      const nextTopic = scopedTopics[nextIndex]
+      if (nextTopic.id !== activeTopicId) setActiveTopicAndCloseResourceView(nextTopic)
+    },
+    [activeTopicId, rendererTopics, setActiveTopicAndCloseResourceView, visibleAssistantId]
+  )
+  const cycleAssistant = useCallback(
+    (step: 1 | -1) => {
+      if (assistants.length === 0) return
+      const currentIndex = assistants.findIndex((assistant) => assistant.id === visibleAssistantId)
+      const nextIndex = currentIndex === -1 ? 0 : (currentIndex + step + assistants.length) % assistants.length
+      const nextAssistant = assistants[nextIndex]
+      if (nextAssistant.id === visibleAssistantId) return
+      void handleAssistantConversationSelect({ type: 'assistant', assistantId: nextAssistant.id })
+    },
+    [assistants, handleAssistantConversationSelect, visibleAssistantId]
+  )
+  useCommandHandler('topic.next', () => cycleTopic(1), { enabled: isActiveTab })
+  useCommandHandler('topic.prev', () => cycleTopic(-1), { enabled: isActiveTab })
+  useCommandHandler('assistant.next', () => cycleAssistant(1), { enabled: isActiveTab })
+  useCommandHandler('assistant.prev', () => cycleAssistant(-1), { enabled: isActiveTab })
 
   const handleCreateEmptyTopic = useCallback(
     async (payload?: AddNewTopicPayload) => {
@@ -555,7 +615,6 @@ const HomePage: FC = () => {
       unsubscribe()
       unsubscribeMessage()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `useEffectEvent` reads latest tab/topic state without resubscribing.
   }, [currentTabId])
 
   const handleLocateMessageHandled = clearLocate
@@ -563,29 +622,23 @@ const HomePage: FC = () => {
     () =>
       activeResourceKind
         ? {
-            className: 'relative',
+            className: 'relative bg-transparent',
+            hideLeftPane: true,
             content: (
               <ConversationResourceView
                 kind={activeResourceKind}
                 onOpenAssistantChat={handleOpenAssistantChatFromLibrary}
-                toolbarLeading={
-                  !isWindowFrame ? (
-                    <ConversationSidebarToggleButton
-                      sidebarOpen={shellPaneOpen}
-                      onSidebarToggle={toggleShellPane}
-                      tooltipPlacement="bottom"
-                    />
-                  ) : undefined
-                }
+                toolbarLeading={<ConversationBackButton onClick={closeSurface} />}
               />
             )
           }
         : null,
-    [activeResourceKind, shellPaneOpen, handleOpenAssistantChatFromLibrary, isWindowFrame, toggleShellPane]
+    [activeResourceKind, closeSurface, handleOpenAssistantChatFromLibrary]
   )
   const historyRecordsCenter = historyRecordsActive
     ? {
-        className: 'relative',
+        className: 'relative bg-transparent',
+        hideLeftPane: true,
         content: (
           <HistoryRecordsView
             mode="assistant"
@@ -594,15 +647,8 @@ const HomePage: FC = () => {
             onClose={closeHistoryRecords}
             onRecordSelect={handleHistoryRecordsTopicSelect}
             onActiveRecordChange={handleHistoryActiveTopicChange}
-            toolbarLeading={
-              !isWindowFrame ? (
-                <ConversationSidebarToggleButton
-                  sidebarOpen={shellPaneOpen}
-                  onSidebarToggle={toggleShellPane}
-                  tooltipPlacement="bottom"
-                />
-              ) : undefined
-            }
+            onLocalPermanentDeletePendingChange={onLocalPermanentDeletePendingChange}
+            toolbarLeading={<ConversationBackButton onClick={closeSurface} />}
           />
         )
       }
@@ -668,6 +714,7 @@ const HomePage: FC = () => {
         onNewTopic={handleCreateEmptyTopic}
         historyRecordsActive={historyRecordsActive}
         onOpenHistoryRecords={isWindowFrame ? undefined : openHistoryRecords}
+        onLocalPermanentDeletePendingChange={onLocalPermanentDeletePendingChange}
         revealRequest={topicRevealRequest}
         manageAssistantsActive={manageAssistantsActive}
         onManageAssistants={onManageAssistants}
@@ -692,6 +739,7 @@ const HomePage: FC = () => {
               clearActiveTopic={clearActiveTopicAndCloseResourceView}
               setActiveTopic={setActiveTopicAndCloseResourceView}
               onNewTopic={handleCreateEmptyTopic}
+              onLocalPermanentDeletePendingChange={onLocalPermanentDeletePendingChange}
               onSetPanePosition={setTopicListPosition}
               panePosition="right"
               revealRequest={topicRevealRequest}
@@ -716,6 +764,8 @@ const HomePage: FC = () => {
   // decides whether a visited right-panel subtree survives.
   return (
     <TopicRightPane.Scope
+      assistantId={visibleAssistantId}
+      onOpenTopic={openProfileTopic}
       resourcePane={resourcePane}
       topicId={visibleTopic?.id}
       topicName={visibleTopic?.name}
@@ -728,12 +778,13 @@ const HomePage: FC = () => {
       <HomeTabRuntime
         title={tabTitle}
         emoji={visibleAssistant?.emoji}
+        icon={visibleAssistant?.avatarSrc}
         preserveVisuals={preserveTabVisuals}
         activeTopicId={activeTopic?.id}
         activeTopicSource={activeTopicSource}
       />
       <Container id="home-page">
-        <ContentContainer $detached={isWindowFrame}>
+        <ContentContainer $detached={isWindowFrame} className={minimalContext?.enabled ? 'max-w-full' : undefined}>
           <Chat
             activeTopic={visibleTopic}
             topicPending={isActiveTopicLoading}
@@ -746,10 +797,10 @@ const HomePage: FC = () => {
             paneManualToggle={paneManualToggle}
             onNewTopic={handleCreateEmptyTopic}
             onCreateEmptyTopic={handleCreateEmptyTopic}
-            showResourceListControls
             sidebarOpen={shellPaneOpen}
             onSidebarToggle={toggleShellPane}
             locateMessageId={locateMessageId}
+            locateToEnd={locateToEnd}
             onLocateMessageHandled={handleLocateMessageHandled}
             resourcePaneCount={topicResourcePaneCount}
           />

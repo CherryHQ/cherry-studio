@@ -4,6 +4,8 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
+import { isMainExternalModule } from '../../electron.vite.config'
+
 const projectRoot = path.resolve(import.meta.dirname, '../..')
 const require = createRequire(import.meta.url)
 const builderRequire = createRequire(require.resolve('electron-builder'))
@@ -21,6 +23,26 @@ function packageRequire(name: string, from: NodeJS.Require): NodeJS.Require {
     ?.find((directory) => existsSync(path.join(directory, name, 'package.json')))
   if (!directory) throw new Error(`Missing dependency: ${name}`)
   return createRequire(realpathSync(path.join(directory, name, 'package.json')))
+}
+
+async function collectProductionModules(): Promise<CollectedModule[]> {
+  const temporaryDirectory = new TmpDir()
+  try {
+    const { nodeModules } = await new PnpmNodeModulesCollector(projectRoot, temporaryDirectory).getNodeModules({
+      packageName: 'CherryStudio'
+    })
+    const modules: CollectedModule[] = []
+    const visit = (nodes: CollectedModule[]) => {
+      for (const node of nodes) {
+        modules.push(node)
+        visit(node.dependencies ?? [])
+      }
+    }
+    visit(nodeModules)
+    return modules
+  } finally {
+    await temporaryDirectory.cleanup()
+  }
 }
 
 const piRequire = packageRequire('@earendil-works/pi-ai', require)
@@ -57,33 +79,18 @@ describe('packaged Smithy dependencies', () => {
   })
 
   it('collects one compatible Smithy core for all production consumers', async () => {
-    const temporaryDirectory = new TmpDir()
-    try {
-      const { nodeModules } = await new PnpmNodeModulesCollector(projectRoot, temporaryDirectory).getNodeModules({
-        packageName: 'CherryStudio'
-      })
-      const modules: CollectedModule[] = []
-      const visit = (nodes: CollectedModule[]) => {
-        for (const node of nodes) {
-          modules.push(node)
-          visit(node.dependencies ?? [])
-        }
-      }
-      visit(nodeModules)
-      const cores = modules.filter((node) => node.name === '@smithy/core')
-      expect(cores).toHaveLength(1)
-      let consumers = 0
-      for (const node of modules) {
-        const manifest = JSON.parse(readFileSync(path.join(node.dir, 'package.json'), 'utf8'))
-        const range = manifest.dependencies?.['@smithy/core']
-        if (!range) continue
-        consumers++
-        expect(satisfies(cores[0].version, range), `${node.name}: ${range}`).toBe(true)
-      }
-      expect(consumers).toBeGreaterThan(0)
-    } finally {
-      await temporaryDirectory.cleanup()
+    const modules = await collectProductionModules()
+    const cores = modules.filter((node) => node.name === '@smithy/core')
+    expect(cores).toHaveLength(1)
+    let consumers = 0
+    for (const node of modules) {
+      const manifest = JSON.parse(readFileSync(path.join(node.dir, 'package.json'), 'utf8'))
+      const range = manifest.dependencies?.['@smithy/core']
+      if (!range) continue
+      consumers++
+      expect(satisfies(cores[0].version, range), `${node.name}: ${range}`).toBe(true)
     }
+    expect(consumers).toBeGreaterThan(0)
   }, 60_000)
 
   it.each([['Pi', piRequire]] as const)(
@@ -128,4 +135,62 @@ describe('packaged Smithy dependencies', () => {
       }
     }
   )
+})
+
+describe('packaged Anthropic SDK', () => {
+  // Main must load the copy pi-ai already ships; a version drift ships two full copies instead.
+  it('externalizes it from main and ships a single copy', async () => {
+    expect(isMainExternalModule('@anthropic-ai/sdk')).toBe(true)
+    const modules = await collectProductionModules()
+    const copies = modules.filter((node) => node.name === '@anthropic-ai/sdk').map((node) => node.version)
+    expect(copies).toHaveLength(1)
+  }, 60_000)
+})
+
+describe('main-bundled workspace packages', () => {
+  // Main externalizes root `dependencies`, so a bundled workspace package loads the root copy at
+  // runtime; resolving another version locally means its tests and types check code that never ships.
+  it('resolve every externalized dependency to the copy main loads', () => {
+    const root = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
+    const drift: string[] = []
+    let checked = 0
+    for (const [name, spec] of Object.entries<string>({ ...root.dependencies, ...root.devDependencies })) {
+      if (!spec.startsWith('workspace:') || isMainExternalModule(name)) continue
+      const workspace = packageRequire(name, require)
+      for (const dependency of Object.keys(workspace('./package.json').dependencies ?? {})) {
+        if (!isMainExternalModule(dependency)) continue
+        checked++
+        const local = packageRequire(dependency, workspace)('./package.json').version
+        const shipped = packageRequire(dependency, require)('./package.json').version
+        if (local !== shipped) drift.push(`${name} -> ${dependency}@${local} (main loads ${shipped})`)
+      }
+    }
+    expect(checked).toBeGreaterThan(0)
+    expect(drift).toEqual([])
+  })
+})
+
+describe('packaged production dependency closure', () => {
+  // Moving a package to devDependencies can drop the only production source of another package's
+  // peer; dev and tests still resolve it from the workspace, so only the packaged app fails to load.
+  it('ships every required peer of every packaged module', async () => {
+    const modules = await collectProductionModules()
+    const versions = new Map<string, string[]>()
+    for (const node of modules) versions.set(node.name, [...(versions.get(node.name) ?? []), node.version])
+    const unmet: string[] = []
+    let checked = 0
+    for (const node of modules) {
+      const manifest = JSON.parse(readFileSync(path.join(node.dir, 'package.json'), 'utf8'))
+      for (const [peer, range] of Object.entries<string>(manifest.peerDependencies ?? {})) {
+        if (manifest.peerDependenciesMeta?.[peer]?.optional) continue
+        checked++
+        const shipped = versions.get(peer) ?? []
+        if (!shipped.some((version) => satisfies(version, range))) {
+          unmet.push(`${node.name} -> ${peer}@${range} (shipped: ${shipped.join(', ') || 'none'})`)
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(0)
+    expect(unmet).toEqual([])
+  }, 60_000)
 })

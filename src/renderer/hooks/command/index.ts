@@ -1,5 +1,7 @@
-export type { RegisterContextKey, RendererCommandContextKey } from './useCommandContext'
+export type { PluginCommandContextKey, RegisterContextKey, RendererCommandContextKey } from './useCommandContext'
 export {
+  ContextKeyStoreContext,
+  useCommandContextStore,
   ContextKeyRegisterContext,
   ContextKeySnapshotContext,
   rendererPlatform,
@@ -9,16 +11,21 @@ export {
 } from './useCommandContext'
 export type {
   CommandHandler,
+  CommandHandlerSource,
   CommandHandlerOptions,
   CommandRuntime,
   CommandSharedPreferences
 } from './useCommandRuntime'
 export {
+  CommandMenuPresentationModeContext,
   CommandRuntimeContext,
   CommandSharedPreferencesContext,
   useCommandHandler,
   useCommandMenuPresentationMode,
   useCommandRuntime,
+  runCommandHandler,
+  useCommandOrigin,
+  useCommandKeyboardBoundary,
   useCommandShortcutPreferences
 } from './useCommandRuntime'
 export {
@@ -28,4 +35,14 @@ export {
   useCommandShortcuts
 } from './useCommandShortcuts'
 export { useResolvedCommand } from './useResolvedCommand'
-export { useResolvedCommandMenu } from './useResolvedCommandMenu'
+
+export type { FocusScopeOptions } from './commandFocusScope'
+export {
+  CommandFocusHostContext,
+  CommandFocusRegistry,
+  CommandFocusScopeContext,
+  CommandFocusScopeState,
+  findScopeHandler,
+  readScopeContext,
+  readRegisteredHandler
+} from './commandFocusScope'

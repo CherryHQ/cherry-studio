@@ -2,7 +2,7 @@
 
 This directory holds **shared utility functions used by the data-service layer**. These utilities have a well-defined responsibility boundary and are not project-wide utilities.
 
-Before using, read the [Row → Entity Mapping](../../../../../docs/references/data/data-api-in-main.md#row--entity-mapping) section of `data-api-in-main.md` to understand the service-layer paradigm and conventions (what `rowToEntity` looks like, when to use `nullsToUndefined`, etc.). The section below captures the design-decision history behind these utilities.
+Before using, read the [Row → Entity Mapping](../../../../../docs/dev/references/data/data-api-in-main.md#row--entity-mapping) section of `data-api-in-main.md` to understand the service-layer paradigm and conventions (what `rowToEntity` looks like, when to use `nullsToUndefined`, etc.). The section below captures the design-decision history behind these utilities.
 
 ## File Index
 
@@ -180,8 +180,15 @@ regex revalidation, bounded offset scanning, and next-cursor assembly.
 - The caller's SQL must join its FTS5 virtual table aliased as `fts`.
 - The FTS table must be created with `tokenize='trigram'` and expose a
   `searchable_text` column.
-- The utility builds `fts.searchable_text LIKE ...` conditions and the caller
-  inserts those conditions into its own SQL shape.
+- The utility uses a quoted trigram `MATCH` for a contiguous fragment of at
+  least three code points whose case SQLite can match. For other terms, or
+  when the fragment covers only part of a term, SQL prefiltering
+  (`search_regexp` in `src/main/data/db/sqliteFunctions.ts`) checks each term
+  against the union of raw `searchable_text` and Markdown-stripped text
+  (`stripMarkdownFormatting(searchable_text)`) with the same Unicode-aware
+  regex used for snippets. Terms containing `%` or `_` still require that
+  literal character in `searchable_text` before running `search_regexp`.
+  Callers combine the conditions with `AND`.
 
 **Design boundaries:**
 
@@ -190,11 +197,20 @@ regex revalidation, bounded offset scanning, and next-cursor assembly.
   query and row mapper because each domain joins different tables.
 - **Read-only search only**: this utility never writes, opens transactions, or
   applies domain ownership rules.
+- **Union candidate revalidation (raw or stripped text)**: JS candidate
+  revalidation in `searchWithCursor` and SQL-side `search_regexp` apply the
+  same per-term union rule — a candidate is kept when every term matches either
+  raw `searchable_text` or `stripMarkdownFormatting(searchable_text)` (lazily
+  stripping only when raw text does not match). This preserves candidates that
+  literally contain all terms in `searchable_text` even when Markdown stripping
+  removes markup, while keeping terms split by inline Markdown (such as
+  `` 50`%` `` for `50%`) searchable. Snippet rendering remains delegated to
+  `buildSnippet` (`buildSearchSnippet`), which formats stripped text.
 - **Snippet construction is injected**: callers decide how to build display
   snippets from matched text and terms.
 - **Cursor sort keys are caller-owned**: `mapRow` returns the public item plus
   the `(createdAt, id)` boundary used to assemble `nextCursor`.
-- **Candidate scans are bounded**: LIKE candidates that fail regex
+- **Candidate scans are bounded**: candidates that fail regex
   revalidation stop at the configured ceiling and log a warning instead of
   scanning an entire FTS table for one page.
 - **Role coercion is caller-owned**: role subsets live with the message domain

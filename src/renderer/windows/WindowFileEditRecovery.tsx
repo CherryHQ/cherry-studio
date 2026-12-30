@@ -5,15 +5,15 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 export function WindowFileEditRecovery() {
   const [, setActiveFilePath] = useCache('notes.active_file_path')
-  const { openTab } = useTabs()
+  const { openTab, replaceActiveRoute } = useTabs()
 
   return (
     <FileEditRecovery
       getReopenAction={(session) => {
-        if (session.ownerId !== 'notes' || session.readError) return undefined
+        if (session.ownerId !== 'notes') return undefined
         return () => {
           setActiveFilePath(AbsoluteFilePathSchema.parse(session.locator))
-          openTab('/app/notes')
+          if (!replaceActiveRoute('/app/notes')) openTab('/app/notes')
         }
       }}
     />

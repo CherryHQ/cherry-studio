@@ -8,7 +8,6 @@ import { agentChannelService as channelService } from '@data/services/AgentChann
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
-import { buildAgentSessionTopicId } from '@main/ai/agentSession/topic'
 import {
   isAgentSessionWorkspaceError,
   prepareAgentSessionWorkspaceDirectory
@@ -17,8 +16,7 @@ import { ChannelAdapterListener, startAgentSessionRun, type StreamListener } fro
 import type { Disposable } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import type { FileAttachment, ImageAttachment } from '@main/utils/downloadAsBase64'
-import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
-import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
@@ -91,7 +89,7 @@ function streamResponseOptionsFor(
 }
 
 export class ChannelMessageHandler {
-  // TODO: in v2 use cacheService
+  // Track sessions for agent teardown only. Reassignment can deactivate a binding between messages.
   private readonly sessionTracker = new Map<string, string>() // `${agentId}:${channelId}:${conversationId}` -> sessionId
   private readonly pendingResolutions = new Map<string, Promise<AgentSessionEntity | null>>()
   /** Per-chat debounce buffer — accumulates rapid messages before flushing */
@@ -400,10 +398,6 @@ export class ChannelMessageHandler {
         return
       }
 
-      // TODO(channel-perm-override): channel-level permission_mode used to mutate
-      // session.configuration in-place; with config now living on agent, this
-      // override needs to flow as a per-dispatch option instead. Tracked separately.
-
       const workDir = session.workspace?.path
       const hasAttachments = !!(message.images?.length || message.files?.length)
       if (hasAttachments) {
@@ -452,10 +446,13 @@ export class ChannelMessageHandler {
       }
     } catch (error) {
       if (!streamStarted) {
+        // Workspace errors carry the owner's local paths; remote IM users get a path-free notice.
         const messageText =
-          isAgentSessionWorkspaceError(error) || error instanceof AgentSessionRunNotStartedError
+          error instanceof AgentSessionRunNotStartedError
             ? error.message
-            : t('common.channel_message_processing_error')
+            : isAgentSessionWorkspaceError(error)
+              ? t('common.channel_workspace_unavailable')
+              : t('common.channel_message_processing_error')
         await adapter.sendMessage(message.chatId, messageText, responseOptionsFor(message)).catch(() => {})
       }
       const context = {
@@ -536,8 +533,6 @@ export class ChannelMessageHandler {
     try {
       switch (command.command) {
         case 'new': {
-          // TODO(channel-perm-override): channel.permissionMode no longer
-          // applied here — config lives on agent now. Tracked separately.
           const newSession = this.createSessionForConversation(agentId, adapter.channelId, conversationIdOf(command))
           const trackerKey = conversationKey(agentId, adapter.channelId, conversationIdOf(command))
           this.sessionTracker.set(trackerKey, newSession.id)
@@ -712,37 +707,22 @@ export class ChannelMessageHandler {
       name: cmd.name,
       description: cmd.description
     }))
-    const sessionId = this.peekSessionId(agentId, channelId, conversationId)
+    const sessionId = this.findBoundSession(agentId, channelId, conversationId)?.id
     if (!sessionId) return merged
 
-    const sessionCommands =
-      application.get('CacheService').getShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId)) ?? []
+    const sessionCommands = await application
+      .get('AgentSessionRuntimeService')
+      .listSessionCommands(sessionId)
+      .catch((error) => {
+        logger.warn('Could not load channel session commands', { sessionId, error })
+        return []
+      })
     const controlNames = new Set(merged.map((cmd) => cmd.name))
     for (const cmd of sessionCommands) {
       if (controlNames.has(cmd.name)) continue
       merged.push({ name: cmd.name, description: cmd.description })
     }
     return merged
-  }
-
-  /** Read-only lookup of the session currently bound to a conversation — tracker first, then the persisted
-   *  conversation binding. Mirrors {@link doResolveSession}'s ownership guard (`session.agentId === agentId`)
-   *  so a stale/reassigned channel link can't surface another agent's commands; returns null when no
-   *  session is bound to this agent yet (unlike {@link resolveSession}, never creates one). */
-  private peekSessionId(agentId: string, channelId: string, conversationId: string): string | null {
-    const trackerKey = conversationKey(agentId, channelId, conversationId)
-    const trackedId = this.sessionTracker.get(trackerKey)
-    if (trackedId) {
-      const session = this.findSessionOwnedByAgent(trackedId, agentId)
-      if (session) return session.id
-    }
-
-    const persistedId = channelService.getActiveSessionId(channelId, conversationId)
-    if (persistedId) {
-      const session = this.findSessionOwnedByAgent(persistedId, agentId)
-      if (session) return session.id
-    }
-    return null
   }
 
   private async resolveSession(
@@ -771,26 +751,11 @@ export class ChannelMessageHandler {
     conversationId: string,
     trackerKey: string
   ): Promise<AgentSessionEntity | null> {
-    const channelRow = channelService.getChannel(channelId)
-
-    // Check tracker first
-    const trackedId = this.sessionTracker.get(trackerKey)
-    if (trackedId) {
-      const session = this.findSessionOwnedByAgent(trackedId, agentId)
-      if (session) {
-        return session
-      }
-      this.sessionTracker.delete(trackerKey)
-    }
-
-    const persistedId = channelService.getActiveSessionId(channelId, conversationId)
-    if (persistedId) {
-      const existingSession = this.findSessionOwnedByAgent(persistedId, agentId)
-      if (existingSession) {
-        this.sessionTracker.set(trackerKey, existingSession.id)
-        this.evictSessionTracker()
-        return existingSession
-      }
+    const existingSession = this.findBoundSession(agentId, channelId, conversationId)
+    if (existingSession) {
+      this.sessionTracker.set(trackerKey, existingSession.id)
+      this.evictSessionTracker()
+      return existingSession
     }
 
     // No existing session found — create a new one
@@ -801,21 +766,20 @@ export class ChannelMessageHandler {
       trackerKey
     })
 
-    const newSession = this.createSessionForConversation(agentId, channelId, conversationId, channelRow ?? undefined)
+    const newSession = this.createSessionForConversation(agentId, channelId, conversationId)
     this.sessionTracker.set(trackerKey, newSession.id)
     this.evictSessionTracker()
     return newSession
   }
 
-  private createSessionForConversation(
-    agentId: string,
-    channelId: string,
-    conversationId: string,
-    channel?: AgentChannelEntity
-  ): AgentSessionEntity {
-    const channelRow = channel ?? channelService.getChannel(channelId)
+  private createSessionForConversation(agentId: string, channelId: string, conversationId: string): AgentSessionEntity {
+    const channelRow = channelService.getChannel(channelId)
     if (!channelRow) {
       throw new Error(`Channel not found: ${channelId}`)
+    }
+    // A queued message or command from a replaced adapter must not overwrite the current binding.
+    if (channelRow.agentId !== agentId) {
+      throw new Error(`Channel agent changed: ${channelId}`)
     }
     const sessionId = randomUUID()
     application.get('DbService').withWriteTx((tx) => {
@@ -834,7 +798,9 @@ export class ChannelMessageHandler {
     return agentSessionService.getById(sessionId)
   }
 
-  private findSessionOwnedByAgent(sessionId: string, agentId: string): AgentSessionEntity | null {
+  private findBoundSession(agentId: string, channelId: string, conversationId: string): AgentSessionEntity | null {
+    const sessionId = channelService.getActiveSessionId(channelId, conversationId)
+    if (!sessionId) return null
     try {
       const session = agentSessionService.getById(sessionId)
       return session?.agentId === agentId ? session : null
@@ -874,18 +840,22 @@ export class ChannelMessageHandler {
       resolveExecution = resolve
       rejectExecution = reject
     })
-    let accumulatedText = ''
     const sentinel: StreamListener = {
       id: `channel-completion:${chatId}`,
-      onChunk(chunk) {
-        // `text-delta`'s field is `delta`, not `text` (AI SDK `UIMessageChunk`).
-        if (chunk.type === 'text-delta') accumulatedText += chunk.delta
+      onChunk() {},
+      onDone(result) {
+        resolveExecution(
+          (
+            result.finalMessage?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('') ?? ''
+          ).trim()
+        )
       },
-      onDone() {
-        resolveExecution(accumulatedText.trim())
-      },
-      onPaused() {
-        resolveExecution(accumulatedText.trim())
+      onPaused(result) {
+        resolveExecution(
+          (
+            result.finalMessage?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('') ?? ''
+          ).trim()
+        )
       },
       onError(result) {
         rejectExecution(new Error(result.error.message ?? 'Execution failed'))
@@ -894,11 +864,16 @@ export class ChannelMessageHandler {
     }
 
     try {
+      const channel = channelService.getChannel(adapter.channelId)
+      if (!channel?.isActive || channel.agentId !== session.agentId) {
+        throw new AgentSessionRunNotStartedError('session-invalid')
+      }
       const started = await startAgentSessionRun({
         sessionId: session.id,
         userParts,
-        listeners: [sentinel, new ChannelAdapterListener(adapter, chatId, false, responseOptions)],
+        listeners: [sentinel, new ChannelAdapterListener(adapter, chatId, responseOptions)],
         headless: true,
+        permissionModeOverride: channel.permissionMode ?? undefined,
         requireIdle: { expectedAgentId: session.agentId }
       })
       // No durable channel queue exists; fail visibly rather than retaining an in-memory waiter.

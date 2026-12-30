@@ -18,7 +18,15 @@ export const composerFileTokenId = (file: Pick<ComposerAttachment, 'fileTokenSou
 
 export const composerKnowledgeBaseTokenId = (base: Pick<KnowledgeBase, 'id'>) => `knowledge:${base.id}`
 
+// Only a live composer attachment may introduce a file. Serialized token data cannot grant path access.
+const liveAttachments = new WeakSet<object>()
+
+function isLiveAttachment(value: unknown): value is ComposerAttachment {
+  return typeof value === 'object' && value !== null && liveAttachments.has(value)
+}
+
 export function fileToComposerToken(file: ComposerAttachment): ComposerDraftToken {
+  liveAttachments.add(file)
   return {
     id: composerFileTokenId(file),
     kind: 'file',
@@ -28,11 +36,11 @@ export function fileToComposerToken(file: ComposerAttachment): ComposerDraftToke
 }
 
 /** Model-visible instruction: the scope part is dropped, while the attached base ID already identifies the search target. */
-export function knowledgeBaseToComposerToken(base: KnowledgeBase): ComposerDraftToken {
+export function knowledgeBaseToComposerToken(base: KnowledgeBase, retrievalLabel?: string): ComposerDraftToken {
   return {
     id: composerKnowledgeBaseTokenId(base),
     kind: 'knowledge',
-    label: base.name,
+    label: retrievalLabel ? `${retrievalLabel} · ${base.name}` : base.name,
     promptText: `The user attached knowledge base "${base.name}" (id: ${base.id}). Include "${base.id}" in kb_search baseIds before answering questions that may depend on this knowledge base, and cite relevant kb_search or kb_read results. Use kb_list only to browse its structure; kb_list output is not retrieved evidence.`,
     payload: base
   }
@@ -76,4 +84,20 @@ export function getComposerTokenIds(tokens: readonly ComposerSerializedToken[], 
 
 export function hasComposerToken(tokens: readonly ComposerSerializedToken[], id: string) {
   return tokens.some((token) => token.id === id)
+}
+
+export function filesForDraft(files: ComposerAttachment[], tokens: readonly ComposerSerializedToken[]) {
+  if (!files.length && !tokens.some((token) => token.kind === 'file')) return files
+  const remaining = getComposerTokenIds(tokens, 'file')
+  const attached = files.filter((file) => remaining.delete(composerFileTokenId(file)))
+  const retainedAll = attached.length === files.length
+  // Direct insertions publish from the editor before React renders the updated file picker.
+  if (remaining.size) {
+    for (const { kind, id, payload } of tokens) {
+      if (kind === 'file' && isLiveAttachment(payload) && composerFileTokenId(payload) === id && remaining.delete(id)) {
+        attached.push(payload)
+      }
+    }
+  }
+  return retainedAll && attached.length === files.length ? files : attached
 }

@@ -6,6 +6,8 @@ import { Avatar, AvatarFallback, Badge, Button, Checkbox, EmptyState, Spinner, T
 import { useIcon } from '@cherrystudio/ui/icons'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
+import { toast } from '@renderer/services/toast'
 import { getModelLogoRef } from '@renderer/utils/model'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
@@ -91,6 +93,10 @@ const ModelRowIdentity = memo(function ModelRowIdentity({
   const { t } = useTranslation()
   const apiModelId = modelIdLine(model)
   const apiModelIdId = `${model.id}-api-model-id`
+  const name = model.name || apiModelId
+  const [nameRef, nameOverflows] = useTextOverflow<HTMLParagraphElement>(name)
+  const hasDistinctId = apiModelId !== name
+  const showIdTooltip = hasDistinctId || nameOverflows
 
   return (
     <>
@@ -98,14 +104,24 @@ const ModelRowIdentity = memo(function ModelRowIdentity({
       <div className="min-w-0 flex-1">
         <div className={modelSyncClasses.manageRowTitleLine}>
           {/* Friendly names can collide, so the raw id must remain keyboard- and screen-reader-accessible. */}
-          <Tooltip content={apiModelId} placement="top" classNames={{ placeholder: 'min-w-0' }}>
-            <p tabIndex={0} aria-describedby={apiModelIdId} className={modelSyncClasses.manageRowTitle}>
-              {model.name || apiModelId}
+          <Tooltip
+            content={apiModelId}
+            placement="top"
+            isOpen={showIdTooltip ? undefined : false}
+            classNames={{ placeholder: 'min-w-0' }}>
+            <p
+              ref={nameRef}
+              tabIndex={showIdTooltip ? 0 : undefined}
+              aria-describedby={hasDistinctId ? apiModelIdId : undefined}
+              className={modelSyncClasses.manageRowTitle}>
+              {name}
             </p>
           </Tooltip>
-          <span id={apiModelIdId} className="sr-only">
-            {apiModelId}
-          </span>
+          {hasDistinctId ? (
+            <span id={apiModelIdId} className="sr-only">
+              {apiModelId}
+            </span>
+          ) : null}
           {model.description ? (
             <Tooltip content={model.description} placement="top">
               <span tabIndex={0} aria-label={model.description} className={modelSyncClasses.manageRowDescriptionHelp}>
@@ -149,11 +165,7 @@ const ManageModelRow = memo(function ManageModelRow({
   onRemoveModels: (modelIds: UniqueModelId[]) => void | Promise<void>
 }) {
   const { t } = useTranslation()
-  const actionTooltip = isAdded
-    ? isDefaultModel
-      ? t('settings.models.manage.default_model_cannot_remove')
-      : t('settings.models.manage.remove_model')
-    : t('button.add')
+  const actionTooltip = isAdded && isDefaultModel ? t('settings.models.manage.default_model_cannot_remove') : undefined
 
   return (
     <div className={modelSyncClasses.manageRow} data-added={isAdded}>
@@ -169,7 +181,11 @@ const ManageModelRow = memo(function ManageModelRow({
           onClick={() => {
             if (isAdded) {
               if (isRemovable) {
-                void onRemoveModels([model.id])
+                // Row removals have no in-dialog progress, so a failed write reports as a toast;
+                // the hook rethrows so the in-dialog bulk confirmation can offer a retry instead.
+                void Promise.resolve(onRemoveModels([model.id])).catch(() =>
+                  toast.error(t('settings.models.manage.operation_failed'))
+                )
               }
               return
             }
@@ -321,7 +337,10 @@ export default function ModelSyncPreviewPanel(props: ModelSyncPreviewPanelProps)
           onClick={(event) => {
             event.stopPropagation()
             if (isAllInProvider) {
-              void props.onRemoveModels(removableGroupModelIds)
+              // Same failure contract as row removal: toast here, retry lives in the bulk dialog.
+              void Promise.resolve(props.onRemoveModels(removableGroupModelIds)).catch(() =>
+                toast.error(t('settings.models.manage.operation_failed'))
+              )
               return
             }
             void props.onAddModels(models.filter((model) => !localModelIds.has(model.id)))
@@ -344,7 +363,6 @@ export default function ModelSyncPreviewPanel(props: ModelSyncPreviewPanelProps)
     return (
       <EmptyState
         compact
-        preset={searchActive ? 'no-result' : 'no-model'}
         title={searchActive ? t('common.no_results') : t('settings.models.empty')}
         className="min-h-52"
       />
@@ -355,11 +373,13 @@ export default function ModelSyncPreviewPanel(props: ModelSyncPreviewPanelProps)
     <DynamicVirtualList
       list={virtualRows}
       className={modelSyncClasses.manageScrollArea}
+      contentProps={{ className: 'pr-1' }}
       role="list"
       estimateSize={() => 44}
       itemContainerStyle={{ height: 44 }}
       overscan={5}
       isSticky={(index) => virtualRows[index]?.type === 'group'}
+      stickyItemBackground="var(--popover)"
       getItemKey={(index) => virtualRows[index]?.key ?? index}>
       {(row) => {
         if (row.type === 'group') {

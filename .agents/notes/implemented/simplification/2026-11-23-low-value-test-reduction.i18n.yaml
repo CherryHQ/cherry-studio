@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/simplification/2026-11-23-low-value-test-reduction.md
+2026-11-23-low-value-test-reduction.md: ce8aa4ab2b02f82bc6bc0b7908d5bb258fcd401b
+2026-11-23-low-value-test-reduction.zh.md: 557fea0e8a516c93710090e7112435e940fedec6

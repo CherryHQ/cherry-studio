@@ -10,11 +10,12 @@ repos:
         files: '\.(js|jsx|ts|tsx|cjs|mjs|cts|mts)$'
         pass_filenames: true
 
-      - id: eslint-fix
-        name: ESLint fix
+      - id: oxlint-fix
+        name: Oxlint fixes
         language: system
-        entry: pnpm eslint --fix
+        entry: pnpm exec oxlint --fix --no-error-on-unmatched-pattern
         files: '\.(js|jsx|ts|tsx|cjs|mjs|cts|mts)$'
+        exclude: '^packages/provider-registry/compat/v[0-9]+-validator\.mjs$'
         pass_filenames: true
 
       - id: oxfmt-format-other
@@ -32,7 +33,7 @@ repos:
         name: Bilingual pairing (staged content)
         language: system
         entry: pnpm docs:check-pairing --cached
-        files: '^(\.agents/notes/|CONTRIBUTING(?:\.i18n\.yaml|(?:\.zh)?\.md)$|docs/i18n/)'
+        files: '^(\.agents/notes/|CONTRIBUTING(?:\.i18n\.yaml|(?:\.zh)?\.md)$|docs/dev/i18n/)'
         stages: [pre-commit]
         always_run: true
         pass_filenames: false

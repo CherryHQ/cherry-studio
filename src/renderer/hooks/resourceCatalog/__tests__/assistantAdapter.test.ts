@@ -7,7 +7,7 @@ import { useAssistantMutationsById, useImportAssistantMutation } from '../assist
 
 const { importTriggerMock, invalidateMock, ipcRequestMock, useMutationMock } = vi.hoisted(() => ({
   importTriggerMock: vi.fn(),
-  invalidateMock: vi.fn(),
+  invalidateMock: vi.fn().mockResolvedValue(undefined),
   ipcRequestMock: vi.fn(),
   useMutationMock: vi.fn()
 }))
@@ -52,8 +52,7 @@ function createAssistant(overrides: Partial<Assistant> = {}): Assistant {
       maxToolCalls: 20,
       enableMaxToolCalls: true,
       enableWebSearch: false,
-      enableGenerateImage: false,
-      customParameters: []
+      enableGenerateImage: false
     },
     modelId: 'openai::gpt-4o',
     groupId: null,
@@ -139,6 +138,6 @@ describe('useAssistantMutationsById', () => {
       await result.current.deleteAssistant()
     })
 
-    expect(invalidateMock).toHaveBeenCalledWith(['/assistants', '/assistants/*', '/pins'])
+    expect(invalidateMock).toHaveBeenCalledWith(['/assistants', '/assistants/*', '/pins', '/topics'])
   })
 })

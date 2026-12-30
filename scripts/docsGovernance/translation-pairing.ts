@@ -90,7 +90,7 @@ export const parseRecord = (content: string, paths: PairPaths): PairRecord | und
 
 export const renderRecord = (paths: PairPaths, record: PairRecord): string =>
   [
-    '# Bilingual-pair consistency record (docs/i18n/README.md).',
+    '# Bilingual-pair consistency record (docs/dev/i18n/README.md).',
     '# After editing either side, update its counterpart and re-record with:',
     `#   pnpm docs:check-pairing --write ${paths.source}`,
     `${basename(paths.source)}: ${record.sourceHash}`,
@@ -136,8 +136,15 @@ export const parseManifest = (content: string): PairingManifest => {
 const underRoot = (file: string, root: string): boolean =>
   file === root || file.startsWith(`${root.replace(/\/$/, '')}/`)
 
+const ARCHIVED_NOTES_PREFIX = '.agents/notes/archived/'
+
+export const isArchivedAgentNote = (source: string): boolean =>
+  normalizeRepoPath(source).startsWith(ARCHIVED_NOTES_PREFIX)
+
 export const isInScope = (source: string, manifest: PairingManifest): boolean =>
-  manifest.roots.some((root) => underRoot(source, root)) && !manifest.excluded.includes(source)
+  !isArchivedAgentNote(source) &&
+  manifest.roots.some((root) => underRoot(source, root)) &&
+  !manifest.excluded.includes(source)
 
 export const isExcluded = (source: string, manifest: PairingManifest): boolean => manifest.excluded.includes(source)
 

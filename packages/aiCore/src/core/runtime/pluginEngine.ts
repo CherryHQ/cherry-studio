@@ -1,4 +1,4 @@
-/* eslint-disable @eslint-react/naming-convention/context-name */
+/* oxlint-disable @eslint-react/naming-convention-context-name */
 import type { ImageModelV3, LanguageModelV3 } from '@ai-sdk/provider'
 import type { generateImage, LanguageModel } from 'ai'
 import { wrapLanguageModel } from 'ai'
@@ -219,6 +219,7 @@ export class PluginEngine<T extends string = RegisteredProviderId> {
           throw new ModelResolutionError(modelId, this.providerId)
         }
         resolvedModel = resolved
+        context.model = resolvedModel
       }
 
       if (!resolvedModel) {
@@ -327,6 +328,7 @@ export class PluginEngine<T extends string = RegisteredProviderId> {
           throw new ModelResolutionError(modelId, this.providerId)
         }
         resolvedModel = resolved
+        context.model = resolvedModel
       }
 
       if (!resolvedModel) {

@@ -6,6 +6,7 @@ import { splitTextWithOffsets, type TextChunk } from '../splitter'
 const expectVerbatimSlices = (text: string, chunks: TextChunk[]) => {
   for (const chunk of chunks) {
     expect(text.slice(chunk.start, chunk.end)).toBe(chunk.text)
+    expect(chunk.text.isWellFormed()).toBe(true)
     expect(chunk.start).toBeGreaterThanOrEqual(0)
     expect(chunk.end).toBeLessThanOrEqual(text.length)
     expect(chunk.end).toBeGreaterThan(chunk.start)
@@ -80,6 +81,21 @@ describe('splitTextWithOffsets', () => {
     expect(chunks.length).toBeGreaterThan(1)
     expectVerbatimSlices(text, chunks)
     expect(chunks.some((c) => c.text.startsWith('## '))).toBe(true)
+  })
+
+  it('never splits a code fence that starts the document', () => {
+    const fence = '```js\nconst a = 1\nconst b = 2\n```'
+    const body = '\n\n' + Array.from({ length: 8 }, (_, i) => `## Section ${i}\nshort body ${i}.`).join('\n\n')
+    const text = fence + body
+    const chunks = splitTextWithOffsets(text, { chunkSize: 10, chunkOverlap: 0 })
+
+    expect(chunks.length).toBeGreaterThan(1)
+    expectVerbatimSlices(text, chunks)
+    for (const chunk of chunks) {
+      if (chunk.start < fence.length) {
+        expect(chunk.end).toBeGreaterThanOrEqual(fence.length)
+      }
+    }
   })
 
   it('hard-splits a single oversized unpunctuated run', () => {
@@ -164,12 +180,35 @@ describe('splitTextWithOffsets — separator and strategy', () => {
     expectVerbatimSlices(text, escaped)
   })
 
-  it('matches the structured strategy when called with default options', () => {
-    const text = '\n## Section\nbody line here for a while.'.repeat(20)
-    const withDefault = splitTextWithOffsets(text, { chunkSize: 30, chunkOverlap: 5 })
-    const withStructured = splitTextWithOffsets(text, { chunkSize: 30, chunkOverlap: 5, strategy: 'structured' })
+  it.each(['structured', 'delimiter'] as const)('cuts CRLF text at the same paragraphs as LF text (%s)', (strategy) => {
+    const lf = Array.from(
+      { length: 20 },
+      (_, i) => `Section ${i} opens here.\nIt has a second line of plain words.\nSection ${i} ends.`
+    ).join('\n\n')
+    const crlf = lf.replaceAll('\n', '\r\n')
+    const options = { chunkSize: 100, chunkOverlap: 0, separator: '\\n\\n', strategy }
 
-    expect(withDefault).toEqual(withStructured)
+    const crlfChunks = splitTextWithOffsets(crlf, options)
+    expectVerbatimSlices(crlf, crlfChunks)
+    expect(crlfChunks.length).toBeGreaterThan(1)
+    for (const chunk of crlfChunks) {
+      expect(chunk.text).toMatch(/^Section \d+ opens here\.[^]*Section \d+ ends\.$/)
+    }
+  })
+
+  it('treats regex characters in a separator literally', () => {
+    const text = Array.from({ length: 20 }, (_, i) => `Section ${i} opens and closes here`).join('.*')
+    const chunks = splitTextWithOffsets(text, {
+      chunkSize: 60,
+      chunkOverlap: 0,
+      separator: '.*',
+      strategy: 'delimiter'
+    })
+
+    expect(chunks.length).toBeGreaterThan(1)
+    for (const chunk of chunks.slice(0, -1)) {
+      expect(chunk.text.endsWith('here.*')).toBe(true)
+    }
   })
 
   // The migrated/default base runs structured mode with chunkSeparator='\n\n' (the column
@@ -178,37 +217,12 @@ describe('splitTextWithOffsets — separator and strategy', () => {
   // but shifts some interior cut offsets versus a no-separator run, while staying verbatim.
   // This is why "reproduces the previous behavior" only holds for already-indexed content
   // (chunking affects newly-added content only), not byte-for-byte under re-chunking.
-  it('treats the migrated "\\n\\n" default as an active paragraph-level break in structured mode', () => {
-    const text = [
-      '# Title',
-      'First paragraph with several words to fill up some space here for chunking.',
-      'Second paragraph that also carries a fair amount of words for the splitter.',
-      'Third paragraph continuing the document with yet more filler content inside.',
-      'Fourth and final paragraph wrapping up this example body of text quite nicely.'
-    ].join('\n\n')
-
-    const withDefaultSeparator = splitTextWithOffsets(text, {
-      chunkSize: 12,
-      chunkOverlap: 4,
-      separator: '\\n\\n',
-      strategy: 'structured'
-    })
-    const withoutSeparator = splitTextWithOffsets(text, {
-      chunkSize: 12,
-      chunkOverlap: 4,
-      strategy: 'structured'
-    })
-
-    expect(withDefaultSeparator).not.toEqual(withoutSeparator)
-    expect(withDefaultSeparator.length).toBe(withoutSeparator.length)
-    expectVerbatimSlices(text, withDefaultSeparator)
-    expectVerbatimSlices(text, withoutSeparator)
-  })
 
   it('keeps the invariant across strategies and separators (fuzz)', () => {
     const fragments = [
       'Hello world. ',
       '一段中文。',
+      '𠮷😀',
       'A question? ',
       '\n\n',
       '## Head\n',

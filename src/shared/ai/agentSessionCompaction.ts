@@ -9,15 +9,21 @@ export type AgentSessionCompactionTrigger = CompactionTrigger
  */
 export type AgentSessionCompactionAnchorData = CompactionAnchorData
 
-// Completed-run metrics use data-compaction-anchor; non-terminal failures stay visible in the cache.
-export type AgentSessionCompactionState =
+export interface AgentSessionCompactionPart {
+  type: 'data-compaction-anchor'
+  id: string
+  data: AgentSessionCompactionAnchorData
+}
+
+export type AgentSessionCompactionState = (
   | { status: 'idle' }
-  | { status: 'failed'; error: string }
+  | { status: 'failed' | 'unknown'; error: string }
   | {
       status: 'compacting'
       startedAt: string
       trigger?: AgentSessionCompactionTrigger
     }
+) & { part?: AgentSessionCompactionPart & { parentId: string } }
 
 export const AGENT_SESSION_COMPACTION_CACHE_KEY = (sessionId: string) =>
   `agent.session.compaction.${sessionId}` as const

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   blobHash,
   corpusPairAnchors,
+  isInScope,
   pairAnchor,
   pairAnchorsFromPaths,
   pairPaths,
@@ -58,14 +59,14 @@ describe('translation pairing helpers', () => {
   })
 
   it('accepts translated descriptions with identical sources and structure', () => {
-    const paths = pairPaths('docs/i18n/README.md')
+    const paths = pairPaths('docs/dev/i18n/README.md')
     const source = normalPair('Pairing rules', 'English | [中文](README.zh.md)', 'Pairing', '- One\n- Two')
     const zh = normalPair('配对规则', '[English](README.md) | 中文', '配对', '- 一\n- 二')
     expect(validatePairContent(paths, Buffer.from(source), Buffer.from(zh))).toEqual([])
   })
 
   it('rejects source and structural drift', () => {
-    const paths = pairPaths('docs/i18n/README.md')
+    const paths = pairPaths('docs/dev/i18n/README.md')
     const source = normalPair('Pairing rules', 'English | [中文](README.zh.md)', 'Pairing', '- One\n- Two')
     const zh = normalPair('配对规则', '[English](README.md) | 中文', '配对', '- 一').replace(
       'src/main/foo',
@@ -78,7 +79,7 @@ describe('translation pairing helpers', () => {
   })
 
   it('requires fenced code blocks to be byte-identical', () => {
-    const paths = pairPaths('docs/i18n/README.md')
+    const paths = pairPaths('docs/dev/i18n/README.md')
     const sourceBody = ['```ts', '// Keep this comment.', 'run()', '```'].join('\n')
     const zhBody = ['~~~ts', '// Keep this comment.', 'run()', '~~~'].join('\n')
     const source = normalPair('Pairing rules', 'English | [中文](README.zh.md)', 'Pairing', sourceBody)
@@ -90,21 +91,21 @@ describe('translation pairing helpers', () => {
   })
 
   it('rejects matching non-switcher links to Chinese documents', () => {
-    const paths = pairPaths('docs/i18n/README.md')
+    const paths = pairPaths('docs/dev/i18n/README.md')
     const body = '[Guide](../guide.zh.md)'
     const source = normalPair('Pairing rules', 'English | [中文](README.zh.md)', 'Pairing', body)
     const zh = normalPair('配对规则', '[English](README.md) | 中文', '配对', body)
 
     expect(validatePairContent(paths, Buffer.from(source), Buffer.from(zh))).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('docs/i18n/README.md: non-switcher link'),
-        expect.stringContaining('docs/i18n/README.zh.md: non-switcher link')
+        expect.stringContaining('docs/dev/i18n/README.md: non-switcher link'),
+        expect.stringContaining('docs/dev/i18n/README.zh.md: non-switcher link')
       ])
     )
   })
 
   it('rejects divergent reference-style link targets', () => {
-    const paths = pairPaths('docs/i18n/README.md')
+    const paths = pairPaths('docs/dev/i18n/README.md')
     const source = normalPair(
       'Pairing rules',
       'English | [中文](README.zh.md)',
@@ -119,15 +120,15 @@ describe('translation pairing helpers', () => {
   })
 
   it('rejects reference-style links to Chinese documents', () => {
-    const paths = pairPaths('docs/i18n/README.md')
+    const paths = pairPaths('docs/dev/i18n/README.md')
     const body = '[Guide][doc]\n\n[doc]: ../guide.zh.md'
     const source = normalPair('Pairing rules', 'English | [中文](README.zh.md)', 'Pairing', body)
     const zh = normalPair('配对规则', '[English](README.md) | 中文', '配对', body)
 
     expect(validatePairContent(paths, Buffer.from(source), Buffer.from(zh))).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('docs/i18n/README.md: non-switcher link'),
-        expect.stringContaining('docs/i18n/README.zh.md: non-switcher link')
+        expect.stringContaining('docs/dev/i18n/README.md: non-switcher link'),
+        expect.stringContaining('docs/dev/i18n/README.zh.md: non-switcher link')
       ])
     )
   })
@@ -137,5 +138,13 @@ describe('translation pairing helpers', () => {
       roots: ['.agents/notes', 'CONTRIBUTING.md'],
       excluded: []
     })
+  })
+
+  it('keeps proposed, implemented, and rejected notes in scope while exempting frozen archived notes', () => {
+    const manifest = parseManifest('{"roots":[".agents/notes"],"excluded":[".agents/notes/AGENTS.md"]}')
+    expect(isInScope('.agents/notes/proposed/architecture/2026-12-25-spec.md', manifest)).toBe(true)
+    expect(isInScope('.agents/notes/implemented/process/2026-08-18-docs.md', manifest)).toBe(true)
+    expect(isInScope('.agents/notes/rejected/feature/2026-12-01-no.md', manifest)).toBe(true)
+    expect(isInScope('.agents/notes/archived/bug-fix/2026-11-01-old.md', manifest)).toBe(false)
   })
 })

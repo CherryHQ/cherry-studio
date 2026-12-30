@@ -35,6 +35,19 @@ describe('refineChunksByTokenLimit', () => {
     expectVerbatimSlices(refined)
   })
 
+  it.each([
+    ['alpha one two\r\n\r\nbeta\r\ngamma delta', ['alpha one two', 'beta\r\ngamma delta']],
+    ['alpha one two\n\nbeta\r\n\r\ngamma delta', ['alpha one two\n\nbeta', 'gamma delta']]
+  ])('cuts at the last paragraph break that fits in %j', async (contentText, expected) => {
+    const refined = await refineChunksByTokenLimit(
+      { contentText, chunks: [{ unitIndex: 0, charStart: 0, charEnd: contentText.length, text: contentText }] },
+      { maxTokens: 26, overlapTokens: 0, countTokens: countChars }
+    )
+
+    expect(refined.chunks.map((chunk) => chunk.text)).toEqual(expected)
+    expectVerbatimSlices(refined)
+  })
+
   it('splits oversized chunks and keeps every emitted chunk under the token limit', async () => {
     const chunked: ChunkedKnowledgeContent = {
       contentText: 'abcdefghij',
@@ -75,6 +88,22 @@ describe('refineChunksByTokenLimit', () => {
 
     expect(refined.chunks[0]).toEqual({ unitIndex: 0, charStart: 0, charEnd: 10, text: 'alpha beta' })
     expectVerbatimSlices(refined)
+  })
+
+  it('counts and overlaps whole Unicode characters when refining a chunk', async () => {
+    const text = 'A𠮷😀BC𠮷D'
+    const { chunks } = await refineChunksByTokenLimit(
+      { contentText: text, chunks: [{ unitIndex: 0, charStart: 0, charEnd: text.length, text }] },
+      {
+        maxTokens: 2,
+        overlapTokens: 1,
+        countTokens: async (candidate) => {
+          expect(candidate.isWellFormed()).toBe(true)
+          return [...candidate].length
+        }
+      }
+    )
+    expect(chunks.map((chunk) => chunk.text)).toEqual(['A𠮷', '𠮷😀', '😀B', 'BC', 'C𠮷', '𠮷D'])
   })
 
   it('clamps overlap and still makes progress', async () => {

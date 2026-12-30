@@ -11,7 +11,9 @@ const mocks = vi.hoisted(() => ({
   listResourceTemplates: vi.fn(),
   getPrompt: vi.fn(),
   callTool: vi.fn(),
-  getConnectedServerInstructions: vi.fn()
+  getConnectedServerInstructions: vi.fn(),
+  onCatalogChanged: vi.fn(),
+  onCatalogChangedDispose: vi.fn()
 }))
 
 vi.mock('@logger', () => ({
@@ -37,6 +39,9 @@ const { createMcpBridgeServer } = await import('../createMcpBridgeServer')
 /** Latest listener passed to the mocked `onToolsCacheUpdated` — the test's stand-in for
  *  `McpCatalogService._onToolsCacheUpdated.fire`. */
 let cacheUpdatedListener: ((event: { serverId: string }) => void) | undefined
+let catalogChangedListener:
+  | ((event: { serverId: string; kind: 'prompts' | 'resources' | 'events' }) => void)
+  | undefined
 
 function searchTool() {
   return {
@@ -66,6 +71,7 @@ describe('createMcpBridgeServer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     cacheUpdatedListener = undefined
+    catalogChangedListener = undefined
     mocks.findByIdOrName.mockReturnValue({ id: 'server-1', name: 'Docs MCP' })
     mocks.listTools.mockReturnValue([])
     mocks.onToolsCacheUpdated.mockImplementation((listener: (event: { serverId: string }) => void) => {
@@ -91,7 +97,12 @@ describe('createMcpBridgeServer', () => {
         return {
           getPrompt: mocks.getPrompt,
           callTool: mocks.callTool,
-          onCatalogChanged: () => ({ dispose: () => undefined }),
+          onCatalogChanged: (
+            listener: (event: { serverId: string; kind: 'prompts' | 'resources' | 'events' }) => void
+          ) => {
+            catalogChangedListener = listener
+            return { dispose: mocks.onCatalogChangedDispose }
+          },
           onResourceUpdated: () => ({ dispose: () => undefined }),
           getConnectedServerInstructions: mocks.getConnectedServerInstructions
         }
@@ -108,7 +119,7 @@ describe('createMcpBridgeServer', () => {
       return { content: [{ type: 'text', text: 'done' }], structuredContent: [1, 2] }
     })
 
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
     expect((await client.listTools()).tools[0].outputSchema).toBeUndefined()
     const seen: { progress: number; total?: number }[] = []
     const result = await client.callTool(
@@ -128,7 +139,7 @@ describe('createMcpBridgeServer', () => {
 
   it('exposes upstream instructions to the real Claude-compatible client', async () => {
     mocks.getConnectedServerInstructions.mockReturnValue({ text: 'Use the document URI, not its title.' })
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
     try {
       expect(client.getInstructions()).toBe('Use the document URI, not its title.')
     } finally {
@@ -140,20 +151,12 @@ describe('createMcpBridgeServer', () => {
     mocks.listTools.mockReturnValue([searchTool()])
     mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'done' }] })
 
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
     await client.callTool({ name: 'search', arguments: {} })
 
     // No token means no address to send notifications to, so the runtime must not be
     // handed a listener at all.
     expect(mocks.callTool).toHaveBeenCalledWith(expect.objectContaining({ onProgress: undefined }))
-  })
-
-  it('uses a request-captured server snapshot without re-reading the edited database row', () => {
-    const capturedServer = { id: 'server-1', name: 'Captured MCP' }
-
-    createMcpBridgeServer('server-1', capturedServer as never)
-
-    expect(mocks.findByIdOrName).not.toHaveBeenCalled()
   })
 
   it('cancels the upstream call when the client aborts its request', async () => {
@@ -166,7 +169,7 @@ describe('createMcpBridgeServer', () => {
           signal.addEventListener('abort', () => reject(signal.reason), { once: true })
         })
     )
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
     const controller = new AbortController()
     const call = client.callTool({ name: 'search', arguments: { q: 'x' } }, { signal: controller.signal })
     await vi.waitFor(() => expect(upstreamSignal).toBeDefined())
@@ -180,7 +183,7 @@ describe('createMcpBridgeServer', () => {
   })
 
   it('proxies prompts/get through McpRuntimeService when prompts are advertised', async () => {
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
     const result = await client.getPrompt({ name: 'summarize', arguments: { topic: 'release' } })
 
     expect(mocks.getPrompt).toHaveBeenCalledWith(
@@ -195,17 +198,17 @@ describe('createMcpBridgeServer', () => {
 
   it('lists tools from the cache-only listTools without blocking, stripping bridge-internal fields', async () => {
     mocks.listTools.mockReturnValue([searchTool()])
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
 
     expect((await client.listTools()).tools).toEqual([
       { name: 'search', description: 'search desc', inputSchema: { type: 'object', properties: {}, required: [] } }
     ])
-    expect(mocks.listTools).toHaveBeenCalledWith('server-1', { includeDisabled: false })
+    expect(mocks.listTools).toHaveBeenCalledWith('server-1', { includeDisabled: false, audience: 'all' })
     await client.close()
   })
 
   it('declares tools.listChanged so the SDK client attaches its re-list handler', async () => {
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
 
     expect(client.getServerCapabilities()?.tools).toEqual({ listChanged: true })
@@ -214,7 +217,7 @@ describe('createMcpBridgeServer', () => {
   })
 
   it('does not subscribe to cache updates until the session actually initializes', () => {
-    createMcpBridgeServer('server-1')
+    createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     // A bridge whose query never starts must not leak an emitter subscription.
     expect(mocks.onToolsCacheUpdated).not.toHaveBeenCalled()
   })
@@ -225,7 +228,7 @@ describe('createMcpBridgeServer', () => {
     // the tools. The other half — the Agent SDK CLI auto-re-listing when it receives the
     // notification — is SDK behavior (verified against 0.3.185) that this test does NOT
     // cover; it stands in with a manual re-list.
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
 
     const notified = new Promise<void>((resolve) => {
@@ -251,7 +254,7 @@ describe('createMcpBridgeServer', () => {
     // The subscription lifecycle is self-managed via oninitialized/onclose, so a
     // connect → close → reconnect sequence on one instance must not end up with zero
     // or two live subscriptions. Locks the ??=-plus-reset pairing.
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
 
     const firstClient = await connectClient(bridge)
     expect(mocks.onToolsCacheUpdated).toHaveBeenCalledTimes(1)
@@ -275,7 +278,7 @@ describe('createMcpBridgeServer', () => {
   })
 
   it('ignores cache updates for other servers', async () => {
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
 
     const notificationHandler = vi.fn(async () => {})
@@ -290,7 +293,7 @@ describe('createMcpBridgeServer', () => {
   })
 
   it('disposes the cache subscription when the transport closes, and swallows late fires', async () => {
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
     expect(mocks.onToolsCacheUpdated).toHaveBeenCalledTimes(1)
 
@@ -309,12 +312,78 @@ describe('createMcpBridgeServer', () => {
     mocks.listResourceTemplates.mockResolvedValue([
       { name: 'document', uriTemplate: 'docs://documents/{id}', serverId: 'server-1', serverName: 'Docs MCP' }
     ])
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
     try {
       expect(await client.listResourceTemplates()).toEqual({
         resourceTemplates: [{ name: 'document', uriTemplate: 'docs://documents/{id}' }]
       })
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('strips non-portable regex patterns from advertised MCP tool schemas without mutating catalog entries (#24524)', async () => {
+    const cachedTool = {
+      ...searchTool(),
+      name: 'load_frida_script',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          script: { type: 'string', pattern: '^[^\\uD800-\\uDFFF]*$', description: 'Frida script source' },
+          pattern: { type: 'string', pattern: '^[a-z]+$' }
+        },
+        $defs: {
+          SafeText: { type: 'string', pattern: '^[^\uD800-\uDFFF]*$' }
+        },
+        required: ['script']
+      }
+    }
+    mocks.listTools.mockReturnValue([cachedTool])
+
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
+    const client = await connectClient(bridge)
+    try {
+      const { tools } = await client.listTools()
+      expect(tools[0].inputSchema).toEqual({
+        type: 'object',
+        properties: {
+          script: { type: 'string', description: 'Frida script source' },
+          pattern: { type: 'string', pattern: '^[a-z]+$' }
+        },
+        $defs: {
+          SafeText: { type: 'string' }
+        },
+        required: ['script']
+      })
+      // Cached catalog entry remains unmodified for local validation.
+      expect(cachedTool.inputSchema.properties.script.pattern).toBe('^[^\\uD800-\\uDFFF]*$')
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('does not forward notifications/resources/list_changed when catalog change kind is events', async () => {
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
+    const client = await connectClient(bridge)
+    const resourceNotify = vi.fn(async () => {})
+    const promptNotify = vi.fn(async () => {})
+    client.setNotificationHandler('notifications/resources/list_changed', resourceNotify)
+    client.setNotificationHandler('notifications/prompts/list_changed', promptNotify)
+
+    try {
+      catalogChangedListener!({ serverId: 'server-1', kind: 'events' })
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(resourceNotify).not.toHaveBeenCalled()
+      expect(promptNotify).not.toHaveBeenCalled()
+
+      catalogChangedListener!({ serverId: 'server-1', kind: 'resources' })
+      await vi.waitFor(() => expect(resourceNotify).toHaveBeenCalledTimes(1))
+      expect(promptNotify).not.toHaveBeenCalled()
+
+      catalogChangedListener!({ serverId: 'server-1', kind: 'prompts' })
+      await vi.waitFor(() => expect(promptNotify).toHaveBeenCalledTimes(1))
+      expect(resourceNotify).toHaveBeenCalledTimes(1)
     } finally {
       await client.close()
     }

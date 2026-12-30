@@ -34,6 +34,9 @@ const objectInfo: ObjectInfo = {
         on_true: ['COMFY_MATCHTYPE_V3', { lazy: true }]
       }
     }
+  },
+  LoadImage: {
+    input: { required: { image: [['saved.png'], {}] } }
   }
 }
 
@@ -96,6 +99,14 @@ const switchWorkflow = {
   ]
 }
 
+const imageWorkflow = {
+  nodes: [
+    { id: 1, type: 'LoadImage', title: 'Source image', widgets_values: ['saved-first.png'] },
+    { id: 2, type: 'LoadImage', title: 'Style image', widgets_values: ['saved-second.png'] }
+  ],
+  links: []
+}
+
 const submitInput = {
   modelId: 'flow',
   prompt: 'a cat',
@@ -150,6 +161,37 @@ describe('ComfyuiTransport', () => {
     // The body the server sent is the message; nothing waited on the phone-home.
     expect(String((error as Error).message)).toContain('workflow rejected')
     expect(posts.map((post) => post.url)).toContain('http://localhost:8188/queue')
+  })
+
+  it('keeps surrogate pairs intact when truncating a plain-text prompt rejection body', async () => {
+    const prefix = 'r'.repeat(299)
+    const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/object_info')) return respond(objectInfo)
+      if (url.includes('/userdata/')) return respond(workflow)
+      if (init?.method === 'POST' && url.includes('/prompt')) return new Response(`${prefix}🧪tail`, { status: 400 })
+      return respond({})
+    })
+    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
+
+    const error = await transport
+      .submit({
+        modelId: 'flow',
+        prompt: 'a cat',
+        n: 1,
+        size: undefined,
+        seed: 1,
+        files: [],
+        mask: undefined,
+        providerParams: {}
+      })
+      .catch((e) => e)
+
+    expect(error).toBeInstanceOf(PaintingGenerateError)
+    expect((error as PaintingGenerateError).code).toBe('REMOTE_ERROR')
+    const message = String((error as Error).message)
+    expect(message.isWellFormed()).toBe(true)
+    expect(message).toBe(prefix)
   })
 
   it('names the prompt it submits and dequeues it when the answer never arrives', async () => {
@@ -234,6 +276,52 @@ describe('ComfyuiTransport', () => {
     const body = JSON.parse(init?.body as string)
     expect(body.prompt['1'].inputs.text).toBe('a cat')
     expect(body.prompt['2'].inputs.seed).toBe(42)
+  })
+
+  it('uploads attached files and assigns them to LoadImage nodes in workflow order', async () => {
+    const uploads: FormData[] = []
+    const filenames: string[] = []
+    let prompt: Record<string, any> | undefined
+    const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/object_info')) return respond(objectInfo)
+      if (url.includes('/userdata/')) return respond(imageWorkflow)
+      if (url.endsWith('/upload/image')) {
+        uploads.push(init?.body as FormData)
+        return respond({
+          name: uploads.length === 1 ? 'uploaded-first.png' : 'uploaded-second.jpg',
+          subfolder: uploads.length === 1 ? 'edits' : ''
+        })
+      }
+      prompt = JSON.parse(String(init?.body)).prompt as Record<string, any>
+      return respond({ prompt_id: 'pid-1' })
+    })
+    const files = [
+      { type: 'file', mediaType: 'image/png', data: 'AQID' },
+      { type: 'file', mediaType: 'image/jpeg', data: new Uint8Array([4, 5]) }
+    ] as never[]
+    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
+
+    await transport.submit({ ...submitInput, files })
+
+    expect(uploads).toHaveLength(2)
+    for (const [index, formData] of uploads.entries()) {
+      expect(formData.get('type')).toBe('input')
+      expect(formData.get('overwrite')).toBe('true')
+      const image = formData.get('image')
+      expect(image).toBeInstanceOf(Blob)
+      expect((image as Blob).type).toBe(index === 0 ? 'image/png' : 'image/jpeg')
+      filenames.push((image as File).name)
+      expect(new Uint8Array(await (image as Blob).arrayBuffer())).toEqual(
+        index === 0 ? new Uint8Array([1, 2, 3]) : new Uint8Array([4, 5])
+      )
+    }
+    expect(new Set(filenames).size).toBe(uploads.length)
+
+    const images = Object.values(prompt ?? {})
+      .filter((node) => node.class_type === 'LoadImage')
+      .map((node) => node.inputs.image)
+    expect(images).toEqual(['edits/uploaded-first.png', 'uploaded-second.jpg'])
   })
 
   it('hands a Comfy API key to partner nodes in extra_data, and never as a header', async () => {

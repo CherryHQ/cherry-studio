@@ -51,7 +51,7 @@ All jobs run on the per-base queue `base.{baseId}`; idempotency keys prevent dou
 | `knowledge.index-documents` | Read → chunk → embed → `rebuildMaterial` in one store transaction. | `ingestion`, prepare-root, fp-check |
 | `knowledge.check-file-processing-result` | Read a settled FileProcessingService job's result; on success enqueue indexing. | `ingestion`, once the file-processing job it waits on settles |
 | `knowledge.delete-subtree` | Cancel active jobs → delete vectors → delete files → delete rows. | `ingestion` (delete), boot recovery |
-| `knowledge.reindex-subtree` | Verify source → re-acquire it → delete vectors → reset statuses → re-enqueue indexing. | `ingestion` (reindex) |
+| `knowledge.reindex-subtree` | Verify source → activate root → re-acquire bytes → clear stale index entries (containers or forced) and container children → re-schedule (artifact-dropping files clear their index entry when unpinned; unchanged leaf chunks reuse stored vectors unless forced or cleared). | `ingestion` (reindex) |
 
 Indexing jobs and `knowledge.reindex-subtree` declare `recovery: 'abandon'` — an app restart never
 silently resumes them (that would auto-spend the paid embedding API); boot recovery parks
@@ -83,6 +83,6 @@ under it, and reindex activates its roots under the lock before re-copying them 
 
 ## Related docs
 
-- Data-layer selection and patterns: [docs/references/data/README.md](../../../../docs/references/data/README.md)
+- Data-layer selection and patterns: [docs/dev/references/data/README.md](../../../../docs/dev/references/data/README.md)
 - Concept ID = material relative path (OKF §2): the addressing primitive for `kb_read`/`kb_manage`;
   resolved against the index store and re-validated against the visible `knowledge_item`.

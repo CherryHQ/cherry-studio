@@ -9,6 +9,7 @@
  * and talking to them.
  */
 
+import { APICallError } from '@ai-sdk/provider'
 import {
   createJsonErrorResponseHandler,
   createJsonResponseHandler,
@@ -24,6 +25,7 @@ import { providerRegistryService } from '@main/data/services/ProviderRegistrySer
 import { providerService } from '@main/data/services/ProviderService'
 import { copilotService } from '@main/services/CopilotService'
 import { mergeHeaders } from '@main/utils/http'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import type { EndpointType, ListedModels, Model } from '@shared/data/types/model'
 import {
   createUniqueModelId,
@@ -38,7 +40,9 @@ import { deriveModelGroupName } from '@shared/utils/model'
 import {
   isAIGatewayProvider,
   isGeminiProvider,
+  isNewApiProvider,
   isOllamaProvider,
+  isSupportedOpenRouterChatModel,
   isVertexProvider,
   matchesPreset
 } from '@shared/utils/provider'
@@ -52,9 +56,12 @@ import {
   getProviderAppHeaders,
   headersWithoutCredentials
 } from '../utils/provider'
+import { refreshCodexClientVersion } from './codexClientVersion'
+import { buildCodexFetch } from './config'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
 import { partitionListableWorkflows } from './custom/comfyui/comfyuiWorkflows'
+import { parseOpenRouterReasoningMetadata } from './listModels/openRouterReasoning'
 import {
   createVertexModelListRequest,
   DEFAULT_VERTEX_MODEL_PUBLISHERS,
@@ -65,6 +72,8 @@ import {
 import {
   AIHubMixModelsResponseSchema,
   AnthropicModelsResponseSchema,
+  CodexModelsResponseSchema,
+  CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
   LMStudioModelsResponseSchema,
@@ -80,6 +89,7 @@ import {
   VercelGatewayModelsResponseSchema,
   VertexPublisherModelsResponseSchema
 } from './listModelsSchemas'
+import { resolveLmStudioServerRoot } from './lmstudio'
 import { isVertexMaasModelId } from './vertex'
 
 const logger = loggerService.withContext('ModelListService')
@@ -102,26 +112,43 @@ const modelListFetch: FetchFunction = (input, init) => customFetch(input, { ...i
 
 // ── Types ──
 
-type ModelFetcher = {
-  match: (provider: Provider) => boolean
-  fetch: (provider: Provider, signal?: AbortSignal, options?: { throwOnError?: boolean }) => Promise<ListedModels>
+export interface ProviderModelListing extends ListedModels {
+  /** Live IDs intentionally excluded from listing must stay out of registry supplementation. */
+  excludedModelIds?: string[]
 }
 
-/** A listing in which the provider held nothing back — what most fetchers return. */
-function listing(models: Partial<Model>[]): ListedModels {
-  return { models }
+type ModelFetcher = {
+  match: (provider: Provider) => boolean
+  fetch: (
+    provider: Provider,
+    signal?: AbortSignal,
+    options?: { throwOnError?: boolean }
+  ) => Promise<ProviderModelListing>
+}
+
+function listing(models: Partial<Model>[], excluded?: ReadonlySet<string>): ProviderModelListing {
+  return excluded?.size ? { models, excludedModelIds: [...excluded] } : { models }
 }
 
 function getErrorType(error: unknown) {
   return error instanceof Error ? error.name : typeof error
 }
 
+function getApiErrorStatusCode(error: unknown): number | undefined {
+  return APICallError.isInstance(error) ? error.statusCode : undefined
+}
+
+function isOptionalEndpointNotImplemented(error: unknown): boolean {
+  return getApiErrorStatusCode(error) === 404
+}
+
 function handleOptionalModelListFailure<T>(
   error: unknown,
   options: { throwOnError?: boolean } | undefined,
-  context: Record<string, string>
+  context: Record<string, string>,
+  canRecoverInStrictMode = false
 ): { data: T[] } {
-  if (options?.throwOnError) {
+  if (options?.throwOnError && !canRecoverInStrictMode) {
     throw error
   }
 
@@ -129,9 +156,11 @@ function handleOptionalModelListFailure<T>(
 }
 
 function recoverOptionalModelListFailure<T>(error: unknown, context: Record<string, string>): { data: T[] } {
+  const statusCode = getApiErrorStatusCode(error)
   logger.warn('Optional model list endpoint failed; continuing with primary models', {
     ...context,
-    errorType: getErrorType(error)
+    errorType: getErrorType(error),
+    ...(statusCode !== undefined ? { statusCode } : {})
   })
   return { data: [] }
 }
@@ -165,12 +194,14 @@ async function getFromApi<T>({
   url,
   headers,
   responseSchema,
-  abortSignal
+  abortSignal,
+  fetch = modelListFetch
 }: {
   url: string
   headers?: Record<string, string>
   responseSchema: z.ZodType<T>
   abortSignal?: AbortSignal
+  fetch?: FetchFunction
 }): Promise<T> {
   const { value } = await aiSdkGetFromApi({
     url,
@@ -181,7 +212,7 @@ async function getFromApi<T>({
       errorToMessage: (error: ApiError) => error.error?.message || error.message || 'Unknown error'
     }),
     abortSignal,
-    fetch: modelListFetch
+    fetch
   })
 
   return value
@@ -247,12 +278,12 @@ function readOllamaContextLength(modelInfo: Record<string, unknown> | undefined)
  * alone overruns the window and Ollama truncates the conversation away (#18643). Its own guidance
  * puts agent and coding workloads at 64k+, which only the model's real window can satisfy.
  */
-async function fetchOllamaContextWindow(
+async function fetchOllamaModelDetails(
   baseUrl: string,
   provider: Provider,
   model: string,
   signal?: AbortSignal
-): Promise<number | undefined> {
+): Promise<{ contextWindow?: number; vision?: boolean }> {
   try {
     const { value } = await postJsonToApi({
       url: `${baseUrl}/api/show`,
@@ -266,11 +297,14 @@ async function fetchOllamaContextWindow(
       abortSignal: signal,
       fetch: modelListFetch
     })
-    return readOllamaContextLength(value.model_info)
+    return {
+      contextWindow: readOllamaContextLength(value.model_info),
+      vision: value.capabilities?.includes('vision')
+    }
   } catch (error) {
     // A model that cannot be inspected still belongs in the list; it falls back to the default window.
-    logger.warn('failed to read Ollama context length', { model, error })
-    return undefined
+    logger.warn('failed to read Ollama model details', { model, error })
+    return {}
   }
 }
 
@@ -287,19 +321,19 @@ const ollamaFetcher: ModelFetcher = {
       abortSignal: signal
     })
     const models = dedup(response.models, (m) => m.name)
-    const contextWindows = await Promise.all(
-      models.map((m) => fetchOllamaContextWindow(baseUrl, provider, m.name, signal))
-    )
+    const details = await Promise.all(models.map((m) => fetchOllamaModelDetails(baseUrl, provider, m.name, signal)))
     return listing(
       models.map((m, index) => {
+        const { contextWindow, vision } = details[index]
         const capabilities: Model['capabilities'] = []
         if (m.capabilities?.includes('thinking')) capabilities.push(MODEL_CAPABILITY.REASONING)
         if (m.capabilities?.includes('tools')) capabilities.push(MODEL_CAPABILITY.FUNCTION_CALL)
         if (m.capabilities?.includes('embedding')) capabilities.push(MODEL_CAPABILITY.EMBEDDING)
+        if (vision || m.capabilities?.includes('vision')) capabilities.push(MODEL_CAPABILITY.IMAGE_RECOGNITION)
         return toModel(m.name, provider, {
           ownedBy: 'ollama',
           capabilities,
-          ...(contextWindows[index] ? { contextWindow: contextWindows[index] } : {})
+          ...(contextWindow ? { contextWindow } : {})
         })
       })
     )
@@ -349,18 +383,29 @@ const geminiFetcher: ModelFetcher = {
     // Pass the key via the `x-goog-api-key` header (same as `@ai-sdk/google`'s chat path)
     // instead of the `?key=` query param: on failure `APICallError.url` is logged, which
     // would persist the key into local logs users attach to bug reports.
-    const response = await getFromApi({
-      url: `${baseUrl}/v1beta/models`,
-      headers: mergeHeaders(
-        getProviderAppHeaders(provider),
-        { 'x-goog-api-key': apiKey },
-        provider.settings?.extraHeaders
-      ),
-      responseSchema: GeminiModelsResponseSchema,
-      abortSignal: signal
-    })
+    const url = new URL(`${baseUrl}/v1beta/models`)
+    const headers = mergeHeaders(
+      getProviderAppHeaders(provider),
+      { 'x-goog-api-key': apiKey },
+      provider.settings?.extraHeaders
+    )
+    const models: z.infer<typeof GeminiModelsResponseSchema>['models'] = []
+    const seenTokens = new Set<string>()
+    while (true) {
+      const page = await getFromApi({
+        url: url.toString(),
+        headers,
+        responseSchema: GeminiModelsResponseSchema,
+        abortSignal: signal
+      })
+      models.push(...page.models)
+      if (!page.nextPageToken) break
+      if (seenTokens.has(page.nextPageToken)) throw new Error('Gemini model list returned a repeated page token')
+      seenTokens.add(page.nextPageToken)
+      url.searchParams.set('pageToken', page.nextPageToken)
+    }
     return listing(
-      dedup(response.models, (m) => m.name).flatMap((m) => {
+      dedup(models, (m) => m.name).flatMap((m) => {
         const metadata = getGeminiModelMetadata(m)
         if (!metadata) return []
         const id = m.name.startsWith('models/') ? m.name.slice(7) : m.name
@@ -478,7 +523,7 @@ const copilotFetcher: ModelFetcher = {
     // getToken exchanges the stored GitHub OAuth token for a Copilot session token.
     // It must NOT carry the provider's `Authorization: Bearer <apiKey>` (added by
     // defaultHeaders) — GitHub's token endpoint rejects the conflicting header with 401.
-    const { token } = await copilotService.getToken(null as any, copilotHeaders)
+    const { token } = await copilotService.getToken(copilotHeaders)
     const response = await getFromApi({
       url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))}/models`,
       headers: mergeHeaders(copilotHeaders, { Authorization: `Bearer ${token}` }),
@@ -499,8 +544,34 @@ const copilotFetcher: ModelFetcher = {
   }
 }
 
+const codexFetcher: ModelFetcher = {
+  match: (p) => p.id === OPENAI_CODEX_PROVIDER_ID,
+  fetch: async (provider, signal) => {
+    const clientVersion = await refreshCodexClientVersion()
+    const codexFetch = buildCodexFetch()
+    const response = await getFromApi({
+      url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_RESPONSES))}/models?client_version=${clientVersion}`,
+      headers: mergeHeaders(getProviderAppHeaders(provider), getExtraHeaders(provider)),
+      responseSchema: CodexModelsResponseSchema,
+      abortSignal: signal,
+      fetch: (input, init) => codexFetch(input, { ...init, cache: 'no-store' })
+    })
+    return listing(
+      dedup(response.models, (m) => m.slug).flatMap((m) => {
+        const inCatalog = providerRegistryService.resolveModel(provider, m.slug).registryOverride !== null
+        // Hidden models still accept requests: keep the ones the catalog offers, drop internal ones.
+        if (m.visibility !== 'list' && !inCatalog) return []
+        return toModel(m.slug, provider, {
+          ...(!inCatalog && m.display_name ? { name: m.display_name } : {}),
+          ...(m.context_window ? { contextWindow: m.context_window } : {})
+        })
+      })
+    )
+  }
+}
+
 const ovmsFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.ovms,
+  match: (p) => matchesPreset(p, SystemProviderIds.ovms),
   fetch: async (provider, signal) => {
     // The servable-status document lives at /v1/config; the provider's chat base URL points at
     // the OpenAI-compatible /v3 namespace, which has no GET /config. Strip whatever version the
@@ -558,7 +629,7 @@ const comfyuiFetcher: ModelFetcher = {
 }
 
 const togetherFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.together,
+  match: (p) => matchesPreset(p, SystemProviderIds.together),
   fetch: async (provider, signal) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
@@ -610,10 +681,8 @@ function normalizeEndpointTypes(values: string[] | undefined): EndpointType[] | 
     values
       .map((value) => {
         const normalized = value.trim().toLowerCase()
-        return (
-          ENDPOINT_TYPE_ALIASES[normalized] ??
-          (ENDPOINT_TYPE_VALUES.has(normalized) ? (normalized as EndpointType) : undefined)
-        )
+        const alias = Object.hasOwn(ENDPOINT_TYPE_ALIASES, normalized) ? ENDPOINT_TYPE_ALIASES[normalized] : undefined
+        return alias ?? (ENDPOINT_TYPE_VALUES.has(normalized) ? (normalized as EndpointType) : undefined)
       })
       .filter((value): value is EndpointType => Boolean(value)),
     (value) => value
@@ -630,11 +699,7 @@ function normalizeEndpointTypes(values: string[] | undefined): EndpointType[] | 
 }
 
 const newApiFetcher: ModelFetcher = {
-  match: (p) =>
-    p.id === SystemProviderIds['new-api'] ||
-    p.presetProviderId === 'new-api' ||
-    p.id === SystemProviderIds.cherryin ||
-    p.id === SystemProviderIds.aionly,
+  match: isNewApiProvider,
   fetch: async (provider, signal) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
@@ -693,11 +758,21 @@ const tokenDanceFetcher: ModelFetcher = {
 }
 
 const openRouterFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.openrouter,
+  match: (p) => {
+    if (p.id === SystemProviderIds.openrouter) return true
+    if (p.presetProviderId !== SystemProviderIds.openrouter) return false
+    // Copies inherit registry URLs even when the user points them at a different relay.
+    const urls = p.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls
+    const base = formatApiHost(getBaseUrl(p))
+    return (
+      urls?.default === `${base}/models` &&
+      [urls.embedding, urls.image, urls.reranker].every((url) => url?.startsWith(`${base}/`))
+    )
+  },
   fetch: async (provider, signal, options) => {
     const headers = defaultHeaders(provider)
     const modelsApiUrls = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls
-    const [modelsResponse, embedModelsResponse, imageModelsResponse] = await Promise.all([
+    const [modelsResponse, embedModelsResponse, imageModelsResponse, rerankModelsResponse] = await Promise.all([
       getFromApi({
         url: modelsApiUrls?.default ?? 'https://openrouter.ai/api/v1/models',
         headers,
@@ -725,17 +800,46 @@ const openRouterFetcher: ModelFetcher = {
           providerId: provider.id,
           endpoint: 'openrouter-image-models'
         })
+      ),
+      getFromApi({
+        url: modelsApiUrls?.reranker ?? 'https://openrouter.ai/api/v1/models?output_modalities=rerank',
+        headers,
+        responseSchema: OpenAIModelsResponseSchema,
+        abortSignal: signal
+      }).catch((error) =>
+        recoverOptionalModelListFailure<OpenAIModelResponseItem>(error, {
+          providerId: provider.id,
+          endpoint: 'openrouter-reranker-models'
+        })
       )
     ])
-    warnSkippedOpenAIModelEntries(provider.id, modelsResponse, embedModelsResponse, imageModelsResponse)
+    warnSkippedOpenAIModelEntries(
+      provider.id,
+      modelsResponse,
+      embedModelsResponse,
+      imageModelsResponse,
+      rerankModelsResponse
+    )
     const imageModelsById = new Map(imageModelsResponse.data.map((model) => [model.id, model]))
-    const all = [...modelsResponse.data, ...embedModelsResponse.data, ...imageModelsResponse.data]
+    const rerankModelIds = new Set(rerankModelsResponse.data.map((model) => model.id.trim()))
+    const { supported, excluded } = partitionOpenAIModels(provider, [
+      ...modelsResponse.data,
+      ...embedModelsResponse.data,
+      ...imageModelsResponse.data,
+      ...rerankModelsResponse.data
+    ])
     return listing(
-      dedup(all, (m) => m.id).map((m) => {
+      dedup(supported, (m) => m.id).map((m) => {
+        // A different OpenRouter endpoint may still list this ID as usable.
+        excluded.delete(m.id.trim())
         const imageModel = imageModelsById.get(m.id)
-        return toModel(m.id, provider, {
+        // Keep OpenRouter's inline reasoning declaration so registry-missed models retain controls.
+        const openRouterReasoning = imageModel ? undefined : parseOpenRouterReasoningMetadata(m)
+        const model = toModel(m.id, provider, {
           name: imageModel?.name ?? m.name,
           ownedBy: m.owned_by,
+          ...(openRouterReasoning?.isReasoning ? { capabilities: [MODEL_CAPABILITY.REASONING] } : {}),
+          ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {}),
           ...(imageModel
             ? {
                 capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
@@ -743,13 +847,18 @@ const openRouterFetcher: ModelFetcher = {
               }
             : {})
         })
-      })
+        if (rerankModelIds.has(m.id.trim())) {
+          model.capabilities = Array.from(new Set([...(model.capabilities ?? []), MODEL_CAPABILITY.RERANK]))
+        }
+        return model
+      }),
+      excluded
     )
   }
 }
 
 const ppioFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.ppio,
+  match: (p) => matchesPreset(p, SystemProviderIds.ppio),
   fetch: async (provider, signal, options) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const headers = defaultHeaders(provider)
@@ -766,10 +875,15 @@ const ppioFetcher: ModelFetcher = {
         responseSchema: OpenAIModelsResponseSchema,
         abortSignal: signal
       }).catch((error) =>
-        handleOptionalModelListFailure<OpenAIModelResponseItem>(error, options, {
-          providerId: provider.id,
-          endpoint: 'ppio-embedding-models'
-        })
+        handleOptionalModelListFailure<OpenAIModelResponseItem>(
+          error,
+          options,
+          {
+            providerId: provider.id,
+            endpoint: 'ppio-embedding-models'
+          },
+          isOptionalEndpointNotImplemented(error)
+        )
       ),
       getFromApi({
         url: `${baseUrl}/models?model_type=reranker`,
@@ -777,10 +891,15 @@ const ppioFetcher: ModelFetcher = {
         responseSchema: OpenAIModelsResponseSchema,
         abortSignal: signal
       }).catch((error) =>
-        handleOptionalModelListFailure<OpenAIModelResponseItem>(error, options, {
-          providerId: provider.id,
-          endpoint: 'ppio-reranker-models'
-        })
+        handleOptionalModelListFailure<OpenAIModelResponseItem>(
+          error,
+          options,
+          {
+            providerId: provider.id,
+            endpoint: 'ppio-reranker-models'
+          },
+          isOptionalEndpointNotImplemented(error)
+        )
       )
     ])
     warnSkippedOpenAIModelEntries(provider.id, chat, embed, reranker)
@@ -809,7 +928,7 @@ const ppioFetcher: ModelFetcher = {
 }
 
 const aiHubMixFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.aihubmix,
+  match: (p) => matchesPreset(p, SystemProviderIds.aihubmix),
   fetch: async (provider, signal) => {
     const response = await getFromApi({
       url: `${withoutTrailingSlash(getBaseUrl(provider)).replace(/\/v1$/, '')}/api/v1/models`,
@@ -953,17 +1072,53 @@ const openAIFetcher: ModelFetcher = {
     warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id)
-        .filter((m) => isSupportedOpenAIModel(m.id))
+        // The OpenAI preset can point at a compatible host, whose catalog declares outputs too.
+        .filter((m) => isSupportedOpenAIModel(m.id) && !isDecisionOnlyOpenAIModel(m))
         .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by }))
     )
   }
+}
+
+function readDeclaredOutputModalities(model: OpenAIModelResponseItem): string[] | undefined {
+  function normalize(value: unknown): string[] | undefined {
+    if (!Array.isArray(value)) return undefined
+    const modalities = value
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean)
+    return modalities.length ? modalities : undefined
+  }
+
+  const { architecture } = model
+  if (architecture && typeof architecture === 'object' && 'output_modalities' in architecture) {
+    return normalize(architecture.output_modalities) ?? normalize(model.output)
+  }
+  return normalize(model.output)
+}
+
+function isDecisionOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
+  const modalities = readDeclaredOutputModalities(model)
+  return modalities?.every((m) => m === 'decision' || m === 'decisions') ?? false
+}
+
+function partitionOpenAIModels(provider: Provider, entries: OpenAIModelResponseItem[]) {
+  const supported: OpenAIModelResponseItem[] = []
+  const excluded = new Set<string>()
+  for (const entry of entries) {
+    if (isSupportedOpenRouterChatModel(provider, entry.id) && !isDecisionOnlyOpenAIModel(entry)) {
+      supported.push(entry)
+    } else {
+      excluded.add(entry.id.trim())
+    }
+  }
+  return { supported, excluded }
 }
 
 async function listOpenAICompatibleModels(
   provider: Provider,
   baseUrl: string,
   signal?: AbortSignal
-): Promise<ListedModels> {
+): Promise<ProviderModelListing> {
   const response = await getFromApi({
     url: `${baseUrl}/models`,
     headers: defaultHeaders(provider),
@@ -971,17 +1126,26 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
+  const { supported, excluded } = partitionOpenAIModels(
+    provider,
+    dedup(response.data, (m) => m.id)
+  )
+  const isOpenRouterPreset = matchesPreset(provider, SystemProviderIds.openrouter)
   return listing(
-    dedup(response.data, (m) => m.id).map((m) =>
-      toModel(m.id, provider, {
+    supported.map((m) => {
+      const openRouterReasoning = isOpenRouterPreset ? parseOpenRouterReasoningMetadata(m) : undefined
+      return toModel(m.id, provider, {
         name: m.name || m.id,
-        ownedBy: m.owned_by
+        ownedBy: m.owned_by,
+        ...(openRouterReasoning?.isReasoning ? { capabilities: [MODEL_CAPABILITY.REASONING] } : {}),
+        ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {})
       })
-    )
+    }),
+    excluded
   )
 }
 
-function resolvePoeChatEndpointTypes(
+function resolvePoeEndpointTypes(
   supportedEndpoints: readonly string[] | undefined,
   registryEndpointTypes?: readonly EndpointType[]
 ): EndpointType[] | undefined {
@@ -995,10 +1159,79 @@ function resolvePoeChatEndpointTypes(
     ['/v1/chat/completions', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
   ] as const
   const declared = chatPaths.filter(([path]) => supportedEndpoints.includes(path)).map(([, endpoint]) => endpoint)
-  if (!declared.length) return undefined
+  if (!declared.length) {
+    return supportedEndpoints.includes('/v1/videos') ? [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION] : undefined
+  }
 
   const preferred = registryEndpointTypes?.filter((endpoint) => declared.some((type) => type === endpoint))
   return preferred?.length ? [...new Set(preferred)] : declared
+}
+
+function resolveCommandCodeChatEndpointTypes(
+  supportedEndpoints: readonly string[] | undefined,
+  registryEndpointTypes?: readonly EndpointType[]
+): EndpointType[] | undefined {
+  if (!supportedEndpoints?.length) {
+    return registryEndpointTypes?.length ? [...registryEndpointTypes] : [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+  }
+
+  const routeToEndpointType = (route: string): EndpointType | undefined => {
+    // Live catalog advertises short routes (`/messages`, `/chat/completions`,
+    // `/responses`); accept the `/v1`-prefixed and bare forms too so a
+    // catalog or proxy variant cannot silently fall back to chat.
+    const normalized = route.trim().toLowerCase().replace(/\/+$/, '')
+    if (normalized === '/messages' || normalized === '/v1/messages' || normalized === 'messages') {
+      return ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    }
+    if (normalized === '/responses' || normalized === '/v1/responses' || normalized === 'responses') {
+      return ENDPOINT_TYPE.OPENAI_RESPONSES
+    }
+    if (
+      normalized === '/chat/completions' ||
+      normalized === '/v1/chat/completions' ||
+      normalized === 'chat/completions'
+    ) {
+      return ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    }
+    return undefined
+  }
+
+  // Preserve the catalog's advertised order (chat first for multi-endpoint
+  // models) so only Messages-only models move off the provider default.
+  const declared = dedup(
+    supportedEndpoints.map(routeToEndpointType).filter((endpoint): endpoint is EndpointType => Boolean(endpoint)),
+    (endpoint) => endpoint
+  )
+  if (!declared.length) return undefined
+
+  const preferred = registryEndpointTypes?.filter((endpoint) => declared.includes(endpoint))
+  return preferred?.length ? [...new Set(preferred)] : declared
+}
+
+const commandCodeFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.commandcode),
+  fetch: async (provider, signal) => {
+    const modelsUrl =
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
+      `${formatApiHost(getBaseUrl(provider))}/models`
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: CommandCodeModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(response.data, (m) => m.id).map((m) => {
+        const { registryOverride } = providerRegistryService.resolveModel(provider, m.id)
+        return toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by,
+          ...(m.context_length ? { contextWindow: m.context_length } : {}),
+          endpointTypes: resolveCommandCodeChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
+        })
+      })
+    )
+  }
 }
 
 const poeFetcher: ModelFetcher = {
@@ -1017,7 +1250,7 @@ const poeFetcher: ModelFetcher = {
         return toModel(m.id, provider, {
           name: m.name || m.id,
           ownedBy: m.owned_by,
-          endpointTypes: resolvePoeChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
+          endpointTypes: resolvePoeEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
         })
       })
     )
@@ -1119,7 +1352,7 @@ const lmStudioFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.lmstudio),
   fetch: async (provider, signal) => {
     // Both native and OpenAI-compatible endpoints must resolve from the server root.
-    const root = withoutTrailingApiVersion(formatApiHost(getBaseUrl(provider), false).replace(/\/api\/v[01]$/, ''))
+    const root = resolveLmStudioServerRoot(getBaseUrl(provider))
     let response: z.infer<typeof LMStudioModelsResponseSchema>
     try {
       response = await getFromApi({
@@ -1201,6 +1434,7 @@ const fetchers: ModelFetcher[] = [
   geminiFetcher,
   vertexFetcher,
   copilotFetcher,
+  codexFetcher,
   ovmsFetcher,
   comfyuiFetcher,
   togetherFetcher,
@@ -1214,6 +1448,7 @@ const fetchers: ModelFetcher[] = [
   huggingFaceFetcher,
   openAIFetcher,
   poeFetcher,
+  commandCodeFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 
@@ -1223,7 +1458,7 @@ export async function listModels(
   provider: Provider,
   abortSignal?: AbortSignal,
   options?: { throwOnError?: boolean }
-): Promise<ListedModels> {
+): Promise<ProviderModelListing> {
   try {
     const fetcher = fetchers.find((f) => f.match(provider))!
     return await fetcher.fetch(provider, abortSignal, options)

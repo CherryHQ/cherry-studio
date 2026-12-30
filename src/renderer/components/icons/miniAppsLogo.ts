@@ -1,10 +1,7 @@
-// [v2] TODO: The legacy app/model/provider PNG/WebP logos were removed by the icon-system
-// overhaul (#12858). Mini-apps map to brand icon refs from @cherrystudio/ui/icons as a
-// stop-gap. A proper design should decouple mini-app icon resolution (e.g. a dedicated
-// registry) rather than hard-coding catalog keys here.
-
 import type { CompoundIcon } from '@cherrystudio/ui'
 import { type IconRef, modelIconRef, providerIconRef, useIcon } from '@cherrystudio/ui/icons'
+
+import { KlingMiniAppIcon } from './KlingMiniAppIcon'
 
 /**
  * Mini-app logo id → exact catalog ref. Keys are compile-time checked against
@@ -15,6 +12,20 @@ import { type IconRef, modelIconRef, providerIconRef, useIcon } from '@cherrystu
  */
 const MINI_APP_ICON_REFS: Record<string, IconRef> = {
   application: providerIconRef('application'),
+  jimeng: providerIconRef('jimeng'),
+  kling: providerIconRef('kling'),
+  'coze-cn': providerIconRef('coze'),
+  miaoda: providerIconRef('miaoda'),
+  tingwu: providerIconRef('tingwu'),
+  'ant-afu': providerIconRef('ant-afu'),
+  gamma: providerIconRef('gamma'),
+  canva: providerIconRef('canva'),
+  suno: providerIconRef('suno'),
+  napkin: providerIconRef('napkin'),
+  lovable: providerIconRef('lovable'),
+  v0: modelIconRef('v0'),
+  qianwen: providerIconRef('qwen'),
+  'minimax-agent-cn': providerIconRef('minimax-agent'),
   'radeon-cloud': providerIconRef('radeon-cloud'),
   openclaw: providerIconRef('openclaw'),
   nousresearch: providerIconRef('nousresearch'),
@@ -46,7 +57,8 @@ const MINI_APP_ICON_REFS: Record<string, IconRef> = {
   poe: providerIconRef('poe'),
   perplexity: providerIconRef('perplexity'),
   devv: providerIconRef('devv'),
-  tng: providerIconRef('tng'),
+  // Keep the persisted Tiangong key separate from the unrelated TNG provider.
+  tng: providerIconRef('skywork'),
   felo: providerIconRef('felo'),
   duck: providerIconRef('duck'),
   namiai: providerIconRef('nami-ai'),
@@ -89,5 +101,8 @@ export function getMiniAppsLogoRef(logoId: string | undefined): IconRef | undefi
 
 /** Async-loaded CompoundIcon for a mini-app logo id; undefined while loading or when unknown. */
 export function useMiniAppLogo(logoId: string | undefined): CompoundIcon | undefined {
-  return useIcon(getMiniAppsLogoRef(logoId))
+  const ref = getMiniAppsLogoRef(logoId)
+  const isKling = ref?.key === 'kling'
+  const icon = useIcon(isKling ? undefined : ref)
+  return isKling ? KlingMiniAppIcon : icon
 }

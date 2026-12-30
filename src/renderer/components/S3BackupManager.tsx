@@ -13,21 +13,16 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Spinner,
-  Tooltip
+  Spinner
 } from '@cherrystudio/ui'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
+import { type BackupFile, useBackupFiles } from '@renderer/hooks/useBackupFiles'
 import { restoreFromS3 } from '@renderer/services/BackupService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import { formatFileSize } from '@renderer/utils/file'
 import type { S3Config } from '@shared/types/backup'
-
-interface BackupFile {
-  fileName: string
-  modifiedTime: string
-  size: number
-}
 
 interface S3BackupManagerProps {
   visible: boolean
@@ -39,57 +34,42 @@ interface S3BackupManagerProps {
 const PAGE_SIZE = 5
 
 export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S3BackupManagerProps) {
-  const [backupFiles, setBackupFiles] = useState<BackupFile[]>([])
-  const [loading, setLoading] = useState(false)
-  const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([])
   const [deleting, setDeleting] = useState(false)
   const [restoring, setRestoring] = useState(false)
-  const [currentPage, setCurrentPage] = useState(1)
   const { t } = useTranslation()
 
-  const { endpoint, region, bucket, accessKeyId, secretAccessKey } = s3Config
+  const { endpoint, region, bucket, root, accessKeyId, secretAccessKey } = s3Config
 
-  const fetchBackupFiles = useCallback(async () => {
+  const listFiles = useCallback(async () => {
     if (!endpoint || !region || !bucket || !accessKeyId || !secretAccessKey) {
       toast.error(t('settings.data.s3.manager.config.incomplete'))
-      return
+      return []
     }
 
-    setLoading(true)
-    try {
-      const files = await window.api.backup.listS3Files({
-        ...s3Config,
-        endpoint,
-        region,
-        bucket,
-        accessKeyId,
-        secretAccessKey,
-        autoSync: false,
-        syncInterval: 0,
-        maxBackups: 0
-      })
-      setBackupFiles(files)
-    } catch {
+    return window.api.backup.listS3Files({
+      root,
+      endpoint,
+      region,
+      bucket,
+      accessKeyId,
+      secretAccessKey,
+      autoSync: false,
+      syncInterval: 0,
+      maxBackups: 0
+    })
+  }, [endpoint, region, bucket, root, accessKeyId, secretAccessKey, t])
+
+  const { backupFiles, loading, selectedRowKeys, setSelectedRowKeys, currentPage, setCurrentPage, fetchBackupFiles } =
+    useBackupFiles(visible, listFiles, () =>
       toast.error(t('settings.data.s3.manager.files.fetch.error', { message: t('error.unknown') }))
-    } finally {
-      setLoading(false)
-    }
-  }, [endpoint, region, bucket, accessKeyId, secretAccessKey, t, s3Config])
-
-  useEffect(() => {
-    if (visible) {
-      void fetchBackupFiles()
-      setSelectedRowKeys([])
-      setCurrentPage(1)
-    }
-  }, [visible, fetchBackupFiles])
+    )
 
   const totalPages = Math.max(1, Math.ceil(backupFiles.length / PAGE_SIZE))
   const safeCurrentPage = Math.min(currentPage, totalPages)
 
   useEffect(() => {
     setCurrentPage((page) => Math.min(page, totalPages))
-  }, [totalPages])
+  }, [totalPages, setCurrentPage])
 
   const paginatedBackupFiles = useMemo(() => {
     const start = (safeCurrentPage - 1) * PAGE_SIZE
@@ -108,7 +88,7 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
         return Array.from(new Set([...preservedKeys, ...nextSelectedRowKeys]))
       })
     },
-    [currentPageKeys]
+    [currentPageKeys, setSelectedRowKeys]
   )
 
   const handleDeleteSelected = async () => {
@@ -150,10 +130,10 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
       }
       toast.success(t('settings.data.s3.manager.delete.success.multiple', { count: selectedRowKeys.length }))
       setSelectedRowKeys([])
-      await fetchBackupFiles()
     } catch {
       toast.error(t('settings.data.s3.manager.delete.error', { message: t('error.unknown') }))
     } finally {
+      await fetchBackupFiles()
       setDeleting(false)
     }
   }
@@ -218,7 +198,12 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
       toast.success(t('settings.data.s3.restore.success'))
       onClose() // 关闭模态框
     } catch (error) {
-      toast.error(getLocalizedBackupErrorMessage(error, 'message.restore.failed'))
+      void popup.error({
+        title: t('message.restore.failed'),
+        content: getLocalizedBackupErrorMessage(error, 'message.restore.failed'),
+        centered: true,
+        maskClosable: false
+      })
     } finally {
       setRestoring(false)
     }
@@ -232,9 +217,9 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
       cell: ({ getValue }) => {
         const fileName = getValue() as string
         return (
-          <Tooltip placement="top-start" content={fileName} fullWidthTrigger>
+          <OverflowTooltip placement="top-start" content={fileName} fullWidthTrigger focusableWhenOverflowing>
             <span className="block w-full min-w-0 truncate">{fileName}</span>
-          </Tooltip>
+          </OverflowTooltip>
         )
       }
     },

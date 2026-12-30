@@ -1,16 +1,18 @@
 import type { FC } from 'react'
-import React, { useMemo } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import { visit } from 'unist-util-visit'
 
-import { createSlugger, extractTextFromNode, Scrollbar } from '@cherrystudio/ui'
+import { createSlugger, extractTextFromNode, ScrollArea } from '@cherrystudio/ui'
 import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/ChatViewportInsetContext'
 import { scrollIntoView } from '@renderer/utils/dom'
+import { cn } from '@renderer/utils/style'
 import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
 
 import { useMessageParts } from '../blocks/MessagePartsContext'
 import type { MessageListItem } from '../types'
+import { getMessageListPartId } from '../utils/messageListItem'
 
 interface MessageOutlineProps {
   getMessageElement(messageId: string): HTMLElement | null
@@ -44,7 +46,7 @@ const MessageOutline: FC<MessageOutlineProps> = ({
       if (part.type === 'text' && 'text' in part) {
         const text = part.text.trim()
         if (text.length > 0) {
-          textEntries.push({ id: `${message.id}-part-${idx}`, content: text })
+          textEntries.push({ id: getMessageListPartId(message, idx), content: text })
         }
       }
       idx++
@@ -79,7 +81,7 @@ const MessageOutline: FC<MessageOutlineProps> = ({
     }
 
     return result
-  }, [message.id, messageParts])
+  }, [message, messageParts])
 
   const miniLevel = useMemo(() => {
     return headings.length ? Math.min(...headings.map((heading) => heading.level)) : 1
@@ -92,9 +94,7 @@ const MessageOutline: FC<MessageOutlineProps> = ({
       const headingElement = messageContentContainer.querySelector<HTMLElement>(`#${id}`)
       if (headingElement) {
         if (multiModelMessageStyle === 'horizontal') {
-          // The heading lives inside the message's own scroll container
-          // (`.message-content-container` is the nearest scrollable ancestor in
-          // this layout); the outer list scroller cannot reveal it.
+          // The column viewport owns scrolling inside horizontal message groups.
           scrollIntoView(headingElement, { behavior: 'smooth', block: 'nearest', container: 'nearest' })
         } else {
           onNavigateToElement(headingElement)
@@ -107,17 +107,60 @@ const MessageOutline: FC<MessageOutlineProps> = ({
   if (multiModelMessageStyle === 'grid' || !headings.length) return null
 
   return (
+    <MessageOutlinePanel
+      bottomInset={bottomInset}
+      headings={headings}
+      miniLevel={miniLevel}
+      onSelectHeading={scrollToHeading}
+    />
+  )
+}
+
+interface MessageOutlinePanelProps {
+  bottomInset: number
+  headings: HeadingItem[]
+  miniLevel: number
+  onSelectHeading(id: string): void
+}
+
+const MessageOutlinePanel: FC<MessageOutlinePanelProps> = ({ bottomInset, headings, miniLevel, onSelectHeading }) => {
+  const [isExpanded, setIsExpanded] = useState(false)
+
+  useEffect(() => {
+    if (!isExpanded) return
+    const collapse = () => setIsExpanded(false)
+    window.addEventListener('blur', collapse)
+    return () => window.removeEventListener('blur', collapse)
+  }, [isExpanded])
+
+  return (
     <div
       className="pointer-events-none absolute top-0 right-0 left-2 z-999 flex items-center"
       style={{ bottom: bottomInset }}>
-      <Scrollbar
+      <ScrollArea
         data-ui="part:message-outline"
-        className="group pointer-events-auto inline-flex max-h-[min(70vh,100%)] max-w-1/2 flex-col gap-1 overflow-x-hidden overflow-y-hidden rounded-[10px] border border-transparent px-0 pt-2.5 pr-0 pb-2.5 pl-2.5 hover:overflow-y-auto hover:border-border-subtle hover:bg-popover hover:px-2.5 hover:shadow-[0_0_10px_0_rgba(128,128,128,0.2)]">
+        data-expanded={isExpanded ? 'true' : 'false'}
+        type="auto"
+        orientation={isExpanded ? 'vertical' : 'none'}
+        onPointerEnter={() => setIsExpanded(true)}
+        onPointerMove={() => {
+          if (!isExpanded) setIsExpanded(true)
+        }}
+        onPointerLeave={() => setIsExpanded(false)}
+        contentProps={{
+          className: cn('inline-flex flex-col gap-1 py-2.5', isExpanded ? 'pr-2.5 pl-5' : 'pl-2.5')
+        }}
+        className={cn(
+          'pointer-events-auto max-h-[min(70vh,100%)] max-w-1/2 rounded-[10px] border',
+          isExpanded
+            ? 'border-border-subtle bg-popover shadow-[0_0_10px_0_rgba(128,128,128,0.2)]'
+            : 'border-transparent'
+        )}>
         {headings.map((heading, index) => (
           <div
             key={index}
             className="flex h-6 shrink-0 cursor-pointer items-center gap-2 [&:hover_.outline-dot]:bg-secondary [&:hover_.outline-text]:text-muted-foreground"
-            onClick={() => scrollToHeading(heading.id)}>
+            onClick={() => onSelectHeading(heading.id)}>
             <div
               className="outline-dot mr-1 h-1 shrink-0 rounded-[2px] bg-muted transition-colors duration-200 ease-out"
               style={{
@@ -125,7 +168,10 @@ const MessageOutline: FC<MessageOutlineProps> = ({
               }}
             />
             <div
-              className="outline-text hidden truncate px-2 py-0.5 whitespace-nowrap text-foreground-tertiary opacity-0 transition-opacity duration-200 ease-out group-hover:block group-hover:opacity-100"
+              className={cn(
+                'outline-text truncate px-2 py-0.5 whitespace-nowrap text-foreground-tertiary transition-opacity duration-200 ease-out',
+                isExpanded ? 'block opacity-100' : 'hidden opacity-0'
+              )}
               style={{
                 fontSize: `${16 - heading.level}px`,
                 paddingLeft: `${(heading.level - miniLevel) * 8}px`
@@ -134,7 +180,7 @@ const MessageOutline: FC<MessageOutlineProps> = ({
             </div>
           </div>
         ))}
-      </Scrollbar>
+      </ScrollArea>
     </div>
   )
 }

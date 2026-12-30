@@ -1,121 +1,114 @@
-# Pi agent runtime
+# Native Pi RPC runtime
 
-`createPiRuntime` adapts native Pi 1.4.0 sessions to the common runtime contract.
-`create` creates a new access; `open` loads an existing native context and checks its identity.
-Concurrent handles share execution and observation. Releasing a handle stops its observation;
-shutdown aborts owned sessions and disposes their resources without deleting native storage.
+Use a host-installed Pi CLI with the common thread handle. Tested with Pi 1.12.0.
+The CLI must support prompt dispositions and the `agent_settled` event.
+Install the package as a Node dependency and keep its `dist/extension.mjs` next
+to the runtime entry when packaging a host.
 
-The caller supplies a borrowed native `ModelRuntime` and `Model`, a working directory and an agent
-directory. Credentials and provider registration remain with the caller. Closing the runtime leaves
-the supplied model runtime usable. Content uses the common AI SDK message protocol; this package has no Cherry application dependency.
+```ts
+import { runtimeId } from '@cherrystudio/agent-runtime'
+import { createPiRuntime } from '@cherrystudio/agent-runtime-pi'
 
-Constructs native Pi coding-agent sessions. The caller supplies Pi's `ModelRuntime` and `Model`;
-Pi owns the execution loop, tools, context accounting and compaction. Content uses the common AI SDK message protocol; the package imports no Cherry application code.
-Native deltas accumulate once into ordered SDK messages, including preliminary/final tool results.
-
-## Session builder
-
-`createAgentRuntimeSession({ modelRuntime, model, cwd, agentDir, ... })` returns a native
-`AgentSession` and an asynchronous `dispose()` method. The model runtime is borrowed: the caller
-owns credentials and provider registration, and closing a session does not unregister its providers.
-Settings, including retries and thinking level, retain native Pi semantics.
-
-The builder uses in-memory settings, disables resource discovery, and accepts
-explicit tools, extension factories, system prompts, workspace context files and skill directories.
-Without a `systemPrompt` Pi's own prompt is used, and Pi appends a `<cwd>` section either way. No
-built-in tool is enabled unless `builtinTools` names it. Workspace `AGENTS.md` / `CLAUDE.md` files
-load only with `contextFiles: true`, and skills only from the host's `skillPaths`.
-`dispose()` aborts execution, lets extensions handle `session_shutdown`, then disposes the session.
-Pi is ESM-only; CommonJS hosts must load the package with dynamic `import()`.
-
-Known gap: Pi's resource loader still resolves its discovery directories while it loads; the
-`no*` flags and prompt overrides discard everything it finds there.
-
-## Cherry integration
-
-Cherry registers native Pi providers against its internal gateway in `src/main/ai/runtime/pi/gatewayModelBinding.ts`.
-The gateway owns upstream credentials and billing. Pi owns protocol replay, tool execution and session retries.
-
-This package is not wired into the desktop runtime yet. The integration tests live with Cherry's
-gateway integration; `tests/nativeSession.test.ts` verifies native provider execution and borrowed-runtime ownership.
-
-```bash
-pnpm test:agent-runtime packages/agent-runtime-pi/tests/nativeSession.test.ts
-pnpm --filter @cherrystudio/agent-runtime typecheck
+const runtime = createPiRuntime({
+  backendId: runtimeId('local-pi'),
+  launch: { executable: piPath, args: ['--no-session'], cwd, env },
+  report: reportError
+})
+const created = await runtime.create({
+  mcpServers: [{ name: 'kb', url: knowledgeUrl, headers: knowledgeHeaders }]
+})
+if (created.status !== 'confirmed') throw new Error(created.error.message)
+const handle = created.value
 ```
 
-## Native session storage
+Node starts the specified executable by default. Hosts can supply a custom
+`SpawnStdio` for sandboxing or process tracking. Its
+`closeAndJoin` should end stdin, wait for process exit and handle a stalled
+child. Use `runtime.create(options)` for new sessions, `runtime.open(thread, { sessionFile })`
+to restore a saved session via `--session`, and `runtime.shutdown()` to release all handles.
+Use the returned handle's `observe`, `input.submit`, `interrupt`, `compact`, `contextUsage`,
+and `release` operations. One handle owns one process. Observation covers live
+turns from this connection. Use `onEvent` for additional native events.
 
-Pass `sessionManager: SessionManager.create(cwd, sessionDir)` to create a persistent session, or
-`SessionManager.open(file)` to reopen it. Omit the manager for an in-memory session. The host chooses
-the location and records the native session ID/file association. Pi writes and reads its own JSONL;
-there is no second transcript schema, message conversion for storage, or host event replay.
+The adapter adds `--mode rpc`. One prompt can be active at a time. Acknowledgement
+means Pi accepted the prompt. A locally handled command has no model turn.
+For a started turn, wait for the terminal `input.changed` event. Disconnects
+leave outstanding input unanswered. Output-limit truncation also reports
+`unanswered`. Interactive extension dialogs are cancelled.
 
-A native file includes messages, provider signatures, usage and cost, compaction boundaries,
-context edits, branch entries, system state and extension entries. Extensions see restored state
-at `session_start`. Activated tools are recorded as a native `cherry.tool-loadout` entry and restored
-beside the host's current base tools. Reopening context does not resume work automatically.
+Releasing the handle prevents new input. A dispatched turn continues until
+settlement, then the adapter closes the process. Call `interrupt` before release
+to request cancellation. A handled command that replaces the native session
+retires the original handle.
 
-Pi creates the file lazily, once a user or assistant message exists. Pi's low-level `open` also
-accepts a missing path as a new session; hosts loading an existing association must check its
-existence and verify the native session ID instead of silently replacing it.
+## HTTP MCP
 
-`onEvent` observes copied native entries (`session-append`), compaction start/end, and completed
-turns. These events are for observation; storage works without a listener. A slow listener should
-hand off its work because callbacks run inline. `dispose()` flushes the final observations.
+Only pass servers the host intends to expose to this session. Each server uses
+Streamable HTTP. The extension reads the child-only configuration from
+`CHERRY_PI_MCP`, removes it from the environment and registers discovered tools
+as `mcp__<server>__<tool>`. Do not log the launch environment. Pi extensions run
+inside the same process, so use a trusted extension set. No project or global
+MCP configuration is written.
 
-## Compaction
+Discovery must finish before the handle is returned. A failed connection or
+duplicate normalized tool name rejects startup. Tool calls carry the server's
+headers and cancellation signal. Release the session in a finally block.
 
-Pi's native compaction runs, configured by `compaction: { reserveTokens, keepRecentTokens,
-enabled?, summarize? }`: it compacts once the context passes `contextWindow - reserveTokens`, and
-compacts and retries once when a request overflows; `enabled: false` turns both off and leaves
-`session.compact()` working. The host computes both numbers from its own settings. Without
-`summarize`, Pi's default summarizer runs on the session model through its native model runtime.
+Servers stay available when Pi reloads extensions during navigation. Start a
+new process when switching to a different server configuration or trust boundary.
 
-With `summarize`, the host summarizes with its own prompt and model:
-`summarize({ reason, sessionId, model, messages, previousSummary?, instructions?, signal })` gets
-the compacting session's id and model and the folded native messages after the session model's
-replay rules (failed replies left out, tool calls without a result answered); Cherry converts them
-only when it calls its summarization model. The text it returns is stored as the summary as is; Pi
-frames it when it builds the next context. A summarizer that fails, or returns an empty summary,
-cancels that compaction (it never falls back to the session model), and `compaction-end` carries
-the error.
+## Native commands
 
-## Tool output offload
+Use `createPiRuntime(options)` for the common `AgentRuntime` entry (`create`, `open(thread, { sessionFile })`,
+`shutdown`, and `piRuntimeCapabilities`). Use `startPiRpc(options)` for the full Pi 1.12.0 protocol. It owns a separate
+process. Omit `--no-session` for persistent history. Supply `onEvent` at startup
+to receive streaming, tool, retry and settlement events.
 
-`offload: { store, thresholdChars }` keeps one oversized tool result from overflowing the context.
-A `tool_result` hook, after every other extension's, saves each contiguous text span longer than
-`thresholdChars` (and than 3,000 characters, so the marker is always shorter than the output)
-through the host's `ToolOutputStore` and gives the model its head and tail around a
-`<persisted-output>` note with the saved path, to read back with Pi's `read` tool. If the store
-throws, the note gives its error instead and the model keeps only the head and tail. Names are
-content addressed (`tool-output-<first 16 hex digits of its sha256>.txt`), so the same output gives
-the same marker and prompt caches hold. Images retain their positions between text spans, and `structuredContent` is kept. Not offloaded:
-errors, `read` results (reading an offloaded file back must not offload it again) and nested tool
-calls, which reach the model only through their caller. Pi persists the marker, which is what the
-model saw.
+```ts
+import { startPiRpc } from '@cherrystudio/agent-runtime-pi'
 
-Host obligation: let `read` open the store's paths without an approval prompt.
+const client = await startPiRpc(options)
+try {
+  const result = await client.request({ type: 'switch_session', sessionPath })
+  if (!result.cancelled) {
+    const { messages } = await client.request({ type: 'get_messages' })
+    renderHistory(messages)
+  }
+} finally {
+  await client.close()
+}
+```
 
-## Recall
+The package bundles the official Pi RPC declarations at build time. Consumers
+can import `RpcCommand`, `RpcResponse` and `RpcSessionState` as types without
+installing the SDK. Pass an official `RpcCommand` to `client.request(command)`.
+The client assigns its own correlation ID, replacing any supplied `id`. All other
+fields pass through unchanged. The command type determines the returned data.
+Rejected commands throw. A prompt accepts text, optional images (base64 data
+without a URL prefix, MIME type and `type: 'image'`) and an optional streaming
+behavior. Thread input accepts the same images in the `images` field.
+Await `agent_settled` before closing a process after a started prompt.
 
-`recall: true` registers `vcc_recall`, with pi-vcc's tool name and parameters (`query`, `range`,
-`expand`, `page`, `scope`, `mode`), so existing tool settings and approvals apply; the host
-disables it by name like any tool. It reads the native active branch, including messages a
-compaction folded into its summary and the running turn. `#N` is an entry's position among the
-branch's user, assistant, tool-result and custom messages, so it stays the same once the session
-is reopened.
-`query` is a keyword search (entries matching more of the words first, 5 per page), `range:
-[from, to]` lists entries in order (20 per page), `expand: [N]` returns full text, and no argument
-lists the latest entries. `scope: 'all'` is the same as `'lineage'`.
+- Use `steer`, `follow_up` and `clear_queue` to adjust a running turn.
+- Inspect models and thinking levels before selecting or cycling them.
+- Read history through messages, incremental entries or the session tree.
+  Re-read `get_state` after creating, switching, forking or cloning a session.
+- Control automatic retry and compaction, cancel retries, request compaction,
+  discover commands and read session statistics.
+- Only explicit calls to `bash`, `abort_bash` and `export_html` send those RPCs.
+  The host controls whether to offer them. Configure Pi's model tools separately.
 
-## Known gaps
+Hosts own authentication, session listing and deletion. Existing ACP consumers
+can keep using the ACP package. The native client returns raw Pi history and events.
 
-- `vcc_recall` has no regex search, `mode: 'touched'` (files worked on) or `#N:path` file
-  drill-down; compaction summaries do not cite `#N` entries.
-- `read` results are never offloaded, and Pi caps them at 2,000 lines or 50 KB, which can still
-  overflow a small context window.
-- A parallel tool batch whose results together exceed the context window, each below the
-  threshold, still overflows; offloading at `turn_end` is deferred.
-- Pi's `bash` tool saves the full output of a truncated command to a temp file and names it in the
-  result; that file is not moved into the offload store and may be gone when read later.
+## Verification
+
+Build the package before running `pnpm exec vitest run packages/agent-runtime-pi/tests`.
+Type checking compares the API with Pi's command union. The native test records
+all 33 command names on stdin and uses local model and HTTP MCP fixtures.
+Set `PI_RPC_TEST_CLI` to an independently installed Pi JavaScript entry to
+repeat the scenario without workspace patches.
+
+Both entry points accept `placement: 'auto'` (default) or `'isolated'`.
+A Pi RPC stream has one current native session. Shared and in-process requests
+fail before the adapter calls the launcher.

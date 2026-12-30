@@ -1,9 +1,11 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { RefObject } from 'react'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import type { BasicPreviewHandles } from '@renderer/components/Preview/types'
 
 import { CodeBlockView } from '../CodeBlockView'
 import { CodeBlockWrapLinesContext } from '../wrapLinesContext'
@@ -19,7 +21,9 @@ const mocks = vi.hoisted(() => ({
       {value}
     </pre>
   )),
+  mermaidDialog: vi.fn(),
   runScript: vi.fn(),
+  terminal: null as { canRunCommand: boolean; runCommand: ReturnType<typeof vi.fn> } | null,
   t: (key: string) => key,
   writeText: vi.fn()
 }))
@@ -48,6 +52,25 @@ vi.mock('@renderer/services/PyodideService', () => ({
   }
 }))
 
+vi.mock('@renderer/components/terminal/TerminalResourcesProvider', () => ({
+  useOptionalTerminalResources: () => mocks.terminal
+}))
+
+vi.mock('@renderer/components/Preview/MermaidPreview', () => ({
+  default: ({ children, ref }: { children: string; ref?: RefObject<BasicPreviewHandles | null> }) => {
+    if (ref) {
+      ref.current = {
+        pan: vi.fn(),
+        zoom: vi.fn(),
+        copy: vi.fn(),
+        download: vi.fn(),
+        dialog: mocks.mermaidDialog
+      }
+    }
+    return <div data-testid="mermaid-preview">{children}</div>
+  }
+}))
+
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
   useTranslation: () => ({ t: mocks.t })
@@ -69,6 +92,7 @@ describe('CodeBlockView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.terminal = null
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: mocks.writeText }
@@ -109,15 +133,28 @@ describe('CodeBlockView', () => {
     expect(screen.getByLabelText('Code viewer')).toHaveTextContent('const value = 1')
   })
 
-  it('uses the viewer for read-only code', () => {
+  it('falls back to the read-only viewer when the editor fails to render', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const renderEditor = mocks.CodeEditor.getMockImplementation()
+    // React retries a failed concurrent render once, so the editor must keep throwing.
+    mocks.CodeEditor.mockImplementation(() => {
+      throw new Error('editor crashed')
+    })
+    onTestFinished(() => {
+      mocks.CodeEditor.mockImplementation(renderEditor!)
+      vi.mocked(console.error).mockRestore()
+    })
+    const user = userEvent.setup()
     render(
-      <CodeBlockView language="javascript" editable={false}>
+      <CodeBlockView language="javascript" editable onSave={vi.fn()}>
         const value = 1
       </CodeBlockView>
     )
 
+    await user.click(screen.getByRole('button', { name: 'code_block.edit.label' }))
+
     expect(screen.getByLabelText('Code viewer')).toHaveTextContent('const value = 1')
-    expect(screen.queryByRole('textbox', { name: 'Code editor' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('renders display-only code without a toolbar', () => {
@@ -244,5 +281,152 @@ describe('CodeBlockView', () => {
 
     expect(screen.getByRole('button', { name: 'code_block.copy.source' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'code_block.run' })).not.toBeInTheDocument()
+  })
+
+  it('exposes PlantUML source and switches back to the default preview when requested', async () => {
+    const user = userEvent.setup()
+    render(
+      <CodeBlockView language="plantuml" editable={false}>
+        {'@startuml\nAlice -> Bob\n@enduml'}
+      </CodeBlockView>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'preview.source' }))
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('Alice -> Bob')
+    await user.click(screen.getByRole('button', { name: 'preview.label' }))
+    expect(screen.queryByLabelText('Code viewer')).not.toBeInTheDocument()
+  })
+
+  it('shows PlantUML source during streaming and opens preview when it finishes', () => {
+    const { rerender } = render(
+      <CodeBlockView language="plaintext" editable isStreaming>
+        {'@startuml'}
+      </CodeBlockView>
+    )
+
+    rerender(
+      <CodeBlockView language="plantuml" editable isStreaming>
+        {'@startuml\nAlice -> Bob\n@enduml'}
+      </CodeBlockView>
+    )
+
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('Alice -> Bob')
+
+    rerender(
+      <CodeBlockView language="plantuml" editable>
+        {'@startuml\nAlice -> Bob\n@enduml'}
+      </CodeBlockView>
+    )
+    expect(screen.queryByLabelText('Code viewer')).not.toBeInTheDocument()
+  })
+
+  it('exposes the preview dialog action for rendered diagrams even when image tools are off', async () => {
+    const user = userEvent.setup()
+    render(
+      <CodeBlockView language="mermaid" editable={false}>
+        {'flowchart LR\nA-->B'}
+      </CodeBlockView>
+    )
+
+    await screen.findByTestId('mermaid-preview')
+    const dialogButton = screen.getByRole('button', { name: 'preview.dialog' })
+    await user.click(dialogButton)
+    expect(mocks.mermaidDialog).toHaveBeenCalledOnce()
+
+    // Switching to source hides the diagram-only preview dialog button.
+    await user.click(screen.getByRole('button', { name: 'preview.source' }))
+    expect(screen.queryByRole('button', { name: 'preview.dialog' })).not.toBeInTheDocument()
+  })
+
+  it('omits the preview dialog action for ordinary code blocks', () => {
+    render(
+      <CodeBlockView language="javascript" editable={false}>
+        const value = 1
+      </CodeBlockView>
+    )
+
+    expect(screen.queryByRole('button', { name: 'preview.dialog' })).not.toBeInTheDocument()
+  })
+
+  it('shows a direct Run in Terminal toolbar button for shell code blocks in Agent sessions and runs the command', async () => {
+    const user = userEvent.setup()
+    const runCommand = vi.fn().mockResolvedValue(true)
+    mocks.terminal = { canRunCommand: true, runCommand }
+
+    render(
+      <CodeBlockView language="bash" editable={false}>
+        {'gh workflow run preview-release.yml \\\n  --ref main'}
+      </CodeBlockView>
+    )
+
+    const runButton = screen.getByRole('button', { name: 'code_block.run_in_terminal' })
+    expect(runButton).toBeInTheDocument()
+    // Remains directly visible on the toolbar rather than collapsing behind the More overflow button.
+    expect(screen.queryByRole('button', { name: 'code_block.more' })).not.toBeInTheDocument()
+
+    await user.click(runButton)
+    expect(runCommand).toHaveBeenCalledWith('gh workflow run preview-release.yml \\\n  --ref main', {
+      language: 'bash'
+    })
+  })
+
+  it('supports powershell, pwsh, zsh, sh, shell, cmd, and bat blocks in Agent sessions', () => {
+    mocks.terminal = { canRunCommand: true, runCommand: vi.fn().mockResolvedValue(true) }
+
+    for (const lang of ['sh', 'shell', 'zsh', 'powershell', 'pwsh', 'cmd', 'bat']) {
+      const { unmount } = render(
+        <CodeBlockView language={lang} editable={false}>
+          echo hello
+        </CodeBlockView>
+      )
+      expect(screen.getByRole('button', { name: 'code_block.run_in_terminal' })).toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  it('hides Run in Terminal outside Agent terminal context, during streaming, when execution is disallowed, for empty blocks, or for non-shell languages', () => {
+    const { rerender } = render(
+      <CodeBlockView language="bash" editable={false}>
+        echo hello
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
+
+    mocks.terminal = { canRunCommand: false, runCommand: vi.fn() }
+    rerender(
+      <CodeBlockView language="bash" editable={false}>
+        echo hello
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
+
+    mocks.terminal = { canRunCommand: true, runCommand: vi.fn() }
+    rerender(
+      <CodeBlockView language="bash" editable={false} isStreaming>
+        echo hello
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
+
+    rerender(
+      <CodeBlockView language="bash" editable={false} allowExecution={false}>
+        echo hello
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
+
+    rerender(
+      <CodeBlockView language="bash" editable={false}>
+        {'   \n  '}
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
+
+    rerender(
+      <CodeBlockView language="javascript" editable={false}>
+        console.log(1)
+      </CodeBlockView>
+    )
+    expect(screen.queryByRole('button', { name: 'code_block.run_in_terminal' })).not.toBeInTheDocument()
   })
 })

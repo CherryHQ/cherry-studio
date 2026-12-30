@@ -1,4 +1,4 @@
-import { primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import { createUpdateTimestamps } from './_columnHelpers'
 import { agentTable } from './agent'
@@ -26,7 +26,10 @@ export const assistantMcpServerTable = sqliteTable(
       .references(() => mcpServerTable.id, { onDelete: 'cascade' }),
     ...createUpdateTimestamps
   },
-  (t) => [primaryKey({ columns: [t.assistantId, t.mcpServerId] })]
+  (t) => [
+    primaryKey({ columns: [t.assistantId, t.mcpServerId] }),
+    index('assistant_mcp_server_mcp_id_idx').on(t.mcpServerId)
+  ]
 )
 
 /**
@@ -46,7 +49,10 @@ export const assistantKnowledgeBaseTable = sqliteTable(
       .references(() => knowledgeBaseTable.id, { onDelete: 'cascade' }),
     ...createUpdateTimestamps
   },
-  (t) => [primaryKey({ columns: [t.assistantId, t.knowledgeBaseId] })]
+  (t) => [
+    primaryKey({ columns: [t.assistantId, t.knowledgeBaseId] }),
+    index('assistant_knowledge_base_kb_id_idx').on(t.knowledgeBaseId)
+  ]
 )
 
 /**
@@ -66,7 +72,7 @@ export const agentMcpServerTable = sqliteTable(
       .references(() => mcpServerTable.id, { onDelete: 'cascade' }),
     ...createUpdateTimestamps
   },
-  (t) => [primaryKey({ columns: [t.agentId, t.mcpServerId] })]
+  (t) => [primaryKey({ columns: [t.agentId, t.mcpServerId] }), index('agent_mcp_server_mcp_id_idx').on(t.mcpServerId)]
 )
 
 /**
@@ -87,5 +93,8 @@ export const agentKnowledgeBaseTable = sqliteTable(
       .references(() => knowledgeBaseTable.id, { onDelete: 'cascade' }),
     ...createUpdateTimestamps
   },
-  (t) => [primaryKey({ columns: [t.agentId, t.knowledgeBaseId] })]
+  (t) => [
+    primaryKey({ columns: [t.agentId, t.knowledgeBaseId] }),
+    index('agent_knowledge_base_kb_id_idx').on(t.knowledgeBaseId)
+  ]
 )

@@ -5,8 +5,8 @@ import { useState } from 'react'
 
 import { Button, type RenderRowArgs } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { CommandContextMenu, type CommandContextMenuExtraItem, type MaybePromise } from '@renderer/components/command'
-import { getFileIconName } from '@renderer/utils/fileIconName'
+import { CommandContextMenu, type MenuAction, type MaybePromise } from '@renderer/components/command'
+import { FileIcon } from '@renderer/components/icons/FileIcon'
 
 import type { FileTreeAnimationSlot, FileTreeNode, FileTreeRenameSlot } from './types'
 
@@ -15,7 +15,8 @@ interface FileTreeRowProps {
   renameSlot?: FileTreeRenameSlot
   animationSlot?: FileTreeAnimationSlot
   renderRowExtras?: (node: FileTreeNode) => React.ReactNode
-  getMenuItems?: (node: FileTreeNode) => MaybePromise<readonly CommandContextMenuExtraItem[]>
+  renderRowDetail?: (node: FileTreeNode) => React.ReactNode
+  getMenuItems?: (node: FileTreeNode) => MaybePromise<readonly MenuAction[]>
   fileIcon?: (node: FileTreeNode) => React.ReactNode
   folderIcon?: (node: FileTreeNode, expanded: boolean) => React.ReactNode
   showFolderIcons?: boolean
@@ -33,6 +34,7 @@ export function FileTreeRow(props: FileTreeRowProps) {
     renameSlot,
     animationSlot,
     renderRowExtras,
+    renderRowDetail,
     getMenuItems,
     fileIcon,
     folderIcon,
@@ -60,7 +62,7 @@ export function FileTreeRow(props: FileTreeRowProps) {
         folderIcon(node, isExpanded)
       ) : (
         <Icon
-          icon={`${MATERIAL_ICON_PREFIX}${isExpanded ? 'folder-open' : 'folder'}`}
+          icon={`${MATERIAL_ICON_PREFIX}${isExpanded ? 'folder-base-open' : 'folder-base'}`}
           className="shrink-0"
           width={ICON_SIZE_PX}
           height={ICON_SIZE_PX}
@@ -70,12 +72,7 @@ export function FileTreeRow(props: FileTreeRowProps) {
     return fileIcon ? (
       fileIcon(node)
     ) : (
-      <Icon
-        icon={`${MATERIAL_ICON_PREFIX}${getFileIconName(node.name)}`}
-        className="shrink-0"
-        width={ICON_SIZE_PX}
-        height={ICON_SIZE_PX}
-      />
+      <FileIcon path={node.name} className="shrink-0" width={ICON_SIZE_PX} height={ICON_SIZE_PX} />
     )
   }
 
@@ -103,17 +100,17 @@ export function FileTreeRow(props: FileTreeRowProps) {
       aria-expanded={isFolder ? isExpanded : undefined}
       onClick={handleRowClick}
       onKeyDown={handleRowKeyDown}
-      title={node.name}
+      title={node.tooltip ?? node.name}
       style={indent}
       className={cn(
-        'group relative flex items-center gap-1.5 rounded-md py-1 pr-2 text-left text-sm select-none',
-        'transition-colors',
+        'group relative flex items-center gap-1.5 rounded-lg py-1 pr-2 text-left text-[13px] leading-5 select-none',
+        'transition-colors focus-visible:bg-resource-list-row-hover focus-visible:text-foreground',
         isFolder
           ? 'text-foreground hover:bg-resource-list-row-hover'
           : 'text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground',
         menuOpen && 'bg-resource-list-row-hover text-foreground',
         isSelected &&
-          'bg-resource-list-row-selected text-resource-list-row-selected-foreground hover:bg-resource-list-row-selected',
+          'bg-resource-list-row-selected font-medium text-resource-list-row-selected-foreground hover:bg-resource-list-row-selected',
         isDragging && 'opacity-50',
         dragPosition === 'inside' && 'bg-primary/15 ring-1 ring-primary/40',
         dragPosition === 'before' &&
@@ -153,7 +150,7 @@ export function FileTreeRow(props: FileTreeRowProps) {
           {...renameSlot.inputProps}
           onClick={(e) => e.stopPropagation()}
           className={cn(
-            'min-w-0 flex-1 rounded border bg-background px-1 text-sm leading-4 outline-none',
+            'min-w-0 flex-1 rounded border bg-background px-1 text-[13px] leading-4 outline-none',
             renameSlot.inputProps.className
           )}
           autoFocus
@@ -170,16 +167,26 @@ export function FileTreeRow(props: FileTreeRowProps) {
     </div>
   )
 
-  if (!getMenuItems) {
-    return row
-  }
-
-  return (
+  const rowWithMenu = getMenuItems ? (
     <CommandContextMenu
-      location="webcontents.context"
-      getExtraItems={() => getMenuItems(node)}
+      location="resource.context"
+      key={node.id}
+      resolveContributions={() => getMenuItems(node)}
       onOpenChange={setMenuOpen}>
       {row}
     </CommandContextMenu>
+  ) : (
+    row
+  )
+
+  if (!renderRowDetail) {
+    return rowWithMenu
+  }
+
+  return (
+    <>
+      {rowWithMenu}
+      {renderRowDetail(node)}
+    </>
   )
 }

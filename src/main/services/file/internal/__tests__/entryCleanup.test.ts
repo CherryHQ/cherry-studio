@@ -57,24 +57,27 @@ function makeDeps() {
 
 describe('entryCleanup', () => {
   const dbh = setupTestDatabase()
+  let tmp: string
   let filesDir: string
 
   beforeEach(async () => {
     hasPendingRestoreMock.mockReturnValue(false)
     MockMainDbServiceUtils.setDb(dbh.db)
     MockMainCacheServiceUtils.resetMocks()
-    filesDir = await mkdtemp(path.join(tmpdir(), 'cherry-fm-entrycleanup-'))
+    tmp = await mkdtemp(path.join(tmpdir(), 'cherry-fm-entrycleanup-'))
+    filesDir = path.join(tmp, 'Files')
+    await mkdir(filesDir)
     vi.mocked(application.getPath).mockImplementation((key: string, filename?: string) => {
       if (key === 'feature.files.data') {
         return filename ? path.join(filesDir, filename) : filesDir
       }
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(tmp, key, filename ?? '')
     })
   })
 
   afterEach(async () => {
     vi.restoreAllMocks()
-    await rm(filesDir, { recursive: true, force: true })
+    await rm(tmp, { recursive: true, force: true })
   })
 
   async function seedInternal(
@@ -382,7 +385,6 @@ describe('entryCleanup', () => {
   })
 
   it('reports the candidates this pass picked up', async () => {
-    expect(ENTRY_CLEANUP_BATCH_LIMIT).toBe(100)
     for (let i = 0; i < 5; i++) await seedInternal(nthId(200 + i), 'delete_when_unreferenced')
     const report = await runEntryCleanup(makeDeps())
     expect(report.candidates).toBe(5)
@@ -414,17 +416,6 @@ describe('entryCleanup', () => {
     const report = await runEntryCleanup(makeDeps())
     expect(report.deleted).toBe(1)
     expect(fileEntryService.findById(id)).toBeNull()
-  })
-
-  it('emits the file-entry-cleanup structured log', async () => {
-    const id = nthId(10)
-    await seedInternal(id, 'delete_when_unreferenced')
-    const infoSpy = vi.spyOn(loggerService, 'info')
-    await runEntryCleanup(makeDeps())
-    expect(infoSpy).toHaveBeenCalledWith(
-      'file-entry-cleanup',
-      expect.objectContaining({ event: 'file-entry-cleanup', outcome: 'completed' })
-    )
   })
 
   describe('summariseEntryCleanup', () => {

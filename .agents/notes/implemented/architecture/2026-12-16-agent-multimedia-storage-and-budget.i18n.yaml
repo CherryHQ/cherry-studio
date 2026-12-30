@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-16-agent-multimedia-storage-and-budget.md
+2026-12-16-agent-multimedia-storage-and-budget.md: 6354de1838db24982ab956ef780d30686315aedf
+2026-12-16-agent-multimedia-storage-and-budget.zh.md: 08cd0c7a5bc51e2d61bb1a64579ee8a2480b7b92

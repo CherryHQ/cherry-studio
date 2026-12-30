@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next'
 import type { LucideProps } from 'lucide-react'
+import { RovingFocus as RovingFocusGroup } from 'radix-ui/internal'
 import type { ForwardRefExoticComponent, RefAttributes } from 'react'
 import React, { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -9,7 +10,7 @@ import { Tooltip } from '@cherrystudio/ui'
 import { getCommandsByGroup } from './command'
 import { ImageUploader } from './components/ImageUploader'
 import MathInputDialog from './components/MathInputDialog'
-import { ToolbarButton, ToolbarDivider, ToolbarWrapper } from './styles'
+import { ToolbarButton, ToolbarDivider } from './styles'
 import type { FormattingCommand, FormattingState, ToolbarProps } from './types'
 
 interface ToolbarItemInternal {
@@ -94,6 +95,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 }) => {
   const { t } = useTranslation()
   const [showImageUploader, setShowImageUploader] = useState(false)
+  // Controlled so a pointer click can move the roving tab stop (mousedown is prevented below).
+  const [currentTabStopId, setCurrentTabStopId] = useState<string | null>(null)
   const [showMathInput, setShowMathInput] = useState(false)
   const [placeholderCallbacks, setPlaceholderCallbacks] = useState<{
     onMathSubmit?: (latex: string) => void
@@ -162,7 +165,15 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const toolbarItems = getToolbarItems(enableImageInsertion, disabledCommands)
 
   return (
-    <ToolbarWrapper data-testid="rich-editor-toolbar">
+    <RovingFocusGroup.Root
+      role="toolbar"
+      aria-label={t('richEditor.toolbar.label')}
+      orientation="horizontal"
+      loop
+      currentTabStopId={currentTabStopId}
+      onCurrentTabStopIdChange={(id) => setCurrentTabStopId(id ?? null)}
+      className="ToolbarWrapper"
+      data-testid="rich-editor-toolbar">
       {toolbarItems.map((item) => {
         if (item.type === 'divider') {
           return <ToolbarDivider key={item.id} />
@@ -186,7 +197,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             data-active={isActive}
             disabled={isDisabled}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => handleCommand(command)}
+            onClick={() => {
+              // Radix moves the tab stop in onMouseDown, which preventDefault above skips.
+              setCurrentTabStopId(item.id)
+              handleCommand(command)
+            }}
             data-testid={`toolbar-${command}`}
             aria-label={tooltipText}
             aria-pressed={isActive}>
@@ -196,7 +211,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
         return (
           <Tooltip key={item.id} content={tooltipText}>
-            {buttonElement}
+            <RovingFocusGroup.Item asChild tabStopId={item.id} focusable={!isDisabled}>
+              {buttonElement}
+            </RovingFocusGroup.Item>
           </Tooltip>
         )
       })}
@@ -273,7 +290,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           }
         }}
       />
-    </ToolbarWrapper>
+    </RovingFocusGroup.Root>
   )
 }
 

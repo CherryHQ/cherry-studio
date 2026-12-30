@@ -1,7 +1,7 @@
 /**
  * Single dispatch path for stream requests: pick provider, prepare,
  * `manager.send`, shape the response. See
- * `docs/references/ai/stream-manager.md`.
+ * `docs/dev/references/ai/stream-manager.md`.
  */
 
 import { loggerService } from '@logger'
@@ -70,6 +70,16 @@ export type MainDispatchRequest = (
   agentDeliveryMessage?: AgentSessionMessageEntity
   /** Trusted main-process sender identity for targeted MCP interaction requests. */
   interactionWindowId?: WindowId
+  /** Main-only caller-supplied user message ID for correlating staged follow-ups. */
+  userMessageId?: string
+  /** Main-only guard requiring an active foreground turn so follow-up/steer dispatch never starts a fresh idle turn. */
+  requireBusy?: boolean
+  /** Main-only guard requiring runtime-native steering support (never silently falling back to queue-turn). */
+  requireNativeSteer?: boolean
+  /** Main-only expected runtime turn ID fenced at dispatch admission under the per-topic lock. */
+  expectedTurnId?: string
+  /** Main-only execution identity predicate revalidated under the per-topic dispatch lock before admission. */
+  verifyExecution?: () => boolean
 }
 
 const logger = loggerService.withContext('chatContextDispatch')
@@ -204,6 +214,7 @@ export async function dispatchStreamRequest(
   const result = manager.send({
     topicId: prepared.topicId,
     models: prepared.models,
+    ...(req.trigger === 'continue-conversation' && { resumeApproval: true }),
     listeners: prepared.listeners,
     siblingsGroupId: prepared.siblingsGroupId,
     liveExecutionChange,

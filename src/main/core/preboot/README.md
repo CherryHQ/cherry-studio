@@ -58,7 +58,7 @@ without good reason.
 - **preboot** — the phase this directory owns: setup code that must run
   before `application.bootstrap()` is called. Typically synchronous, but
   may be async when the operation cannot be expressed synchronously
-  (e.g. a v1→v2 migration gate that awaits a DB probe). Preboot modules
+  (e.g. a legacy upgrade gate that awaits a native dialog). Preboot modules
   must not depend on any lifecycle-managed service — that is the real
   constraint, not whether the code awaits. This is what an OS or Linux
   developer would call "early boot" or "init phase 0". It is *not* a
@@ -102,11 +102,11 @@ uses `{profileRoot}/logs` on every platform).
 preboot/
 ├── singleInstance.ts    claims Electron's single-instance lock and exits
 │                        second instances. Runs after userData resolution so
-│                        dev instances with different profile roots or
-│                        userData suffixes use isolated locks.
-├── userDataLocation.ts  resolves userData (dev profile root, suffix, or
+│                        dev instances with different profile roots use
+│                        isolated locks.
+├── userDataLocation.ts  resolves userData (dev profile root, default Dev path, or
 │                        BootConfig) and exports the shared isUsableDataDir(p) validator
-│                        used by v1→v2 migration
+│                        used by legacy profile detection
 ├── chromiumFlags.ts     Chromium startup flags that must run before
 │                        app.whenReady()
 ├── crashTelemetry.ts    crashReporter + process-level error hooks +
@@ -117,22 +117,17 @@ preboot/
 │                        backup-restore gate; promotes a staged restored DB
 │                        (if any) at the top of startApp(), after the
 │                        single-instance lock and the frozen path registry,
-│                        before v2MigrationGate reads the DB. Thin shell that
+│                        before legacyUpgradeGate reads the DB. Thin shell that
 │                        synchronously isolates sessionData before Sentry or
 │                        asynchronous startup can open the live profile. An
 │                        isolated restore launch relaunches before bootstrap;
 │                        the next normal launch cleans up the temporary session.
 │                        Stranded DBs and unresolved isolated journals fail fast. The
 │                        promotion logic lives in src/main/data/db/restore/
-│                        (same layering as v2MigrationGate → MigrationEngine).
-├── v2MigrationGate.ts   v1→v2 migration decision gate; runs before
-│                        bootstrap. Calls resolveMigrationPaths() to
-│                        detect v1 legacy userData before engine init.
-│                        Temporary — scoped for deletion once all
-│                        users have migrated off v1. Its fat
-│                        orchestrating-gate shape is tolerated only
-│                        because it is throwaway — do not copy it for
-│                        permanent capabilities.
+│                        (same layering as legacyUpgradeGate → legacyUpgrade).
+├── legacyUpgradeGate.ts blocks unmigrated profiles before bootstrap and
+│                        offers a platform-specific intermediate-version download.
+│                        Detection lives in data/migration/legacyUpgrade.ts.
 └── __tests__/           unit tests for each sibling module
 ```
 
@@ -143,39 +138,21 @@ than a subdirectory.
 
 Unpackaged development runs never read the BootConfig userData mapping
 (`app.user_data_path`).
-Instead, `userDataLocation.ts` appends a suffix to Electron's default
-userData directory before the path registry and single-instance lock are
-initialized. The default suffix is `Dev`.
+Without a profile root, `userDataLocation.ts` appends `Dev` to Electron's
+default `userData` directory before the single-instance lock and path
+registry are initialized.
 
 Set `CS_DEV_PROFILE_ROOT` to an absolute directory when the entire writable
 development profile must be isolated. Cherry home, BootConfig, legacy config
 discovery, Electron `userData`, and logs are placed below that root. Relative
 paths and the filesystem root abort startup. Packaged builds ignore the
-variable. When set, it takes precedence over `CS_DEV_USER_DATA_SUFFIX`.
+variable. Use a different root for each instance that needs its own data and lock.
+Electron's temporary directory is explicitly set to `{profileRoot}/home/temp`
+before the path registry is initialized; macOS does not honor `TMPDIR` for this API.
 
 ```bash
 CS_DEV_PROFILE_ROOT=/absolute/path/to/cherry-profile pnpm dev
 ```
-
-Set `CS_DEV_USER_DATA_SUFFIX` to run multiple development instances with
-isolated app data and locks. Use `.env` for a persistent local default:
-
-```bash
-CS_DEV_USER_DATA_SUFFIX=DevQuito
-```
-
-Or pass it inline for a single dev process:
-
-```bash
-CS_DEV_USER_DATA_SUFFIX=DevQuito pnpm dev
-```
-
-The trimmed suffix is appended to the default path. It must be a single path
-component — no path separator, drive colon, Windows-reserved character
-(`* ? " < > |`), control character, or trailing dot. Empty or whitespace-only
-values fall back to `Dev`; a value breaking those rules aborts startup rather
-than falling back, since silently reusing `Dev` would merge an instance meant
-to be isolated into the shared dev directories.
 
 ### No barrel export
 
