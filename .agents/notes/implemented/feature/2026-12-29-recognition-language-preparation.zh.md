@@ -25,9 +25,9 @@ Status: implemented
 
 | 关注点 | 所有者 | 边界 |
 | --- | --- | --- |
-| 识别目标的输入 | 渲染进程中的 `VoiceService.readTranscriptionPreferenceInput` | 与听写发送的输入相同：偏好设置加上界面语言 |
+| 识别目标的输入 | 渲染进程中的 `VoiceService.readTranscriptionPreferenceInput` | 与听写发送的输入相同：偏好设置加上界面语言。IpcApi 路由接受任意模型和语言区域，因此遵循偏好设置（包括关闭识别）是渲染进程的责任 |
 | 何时发起 | 仅挂载在主窗口的 `useRecognitionLanguagePreparation` | 只决定时机，不决定安装什么 |
-| 是否安装、去重、状态 | 主进程中的 `VoiceSessionService.prepareTranscriptionLocale` | 自行解析目标，因此渲染进程无法请求任意语言区域 |
+| 是否安装、去重、状态 | 主进程中的 `VoiceSessionService.prepareTranscriptionLocale` | 将输入解析为受支持的模型，检查其语言资源能否安装，并对安装去重；不会将请求与已保存的偏好设置比对 |
 | 安装 | Apple 适配器和[原生助手](../../../../native/system-speech/README.md)的 `install_asr_assets` | 不变；助手只在收到带有 `confirmDownload: true` 的显式请求时安装 |
 | 准备状态 | `VoiceSessionService` 写入共享缓存键 `feature.voice.recognition.locale_preparations` | 仅在本次运行期间有效；渲染进程只读 |
 | 显示与重试 | 语音设置中的语言行 | 读取状态；重试发送与该 hook 相同的请求 |
@@ -39,6 +39,7 @@ Status: implemented
 - 一次请求最多准备一个语言区域，即识别目标指定的那一个。不支持的语言区域不安装任何内容，也不会用其他语言替代。
 - 只有当解析出的状态为 `not_installed`、原因为 `asset_required`，并且模型声明了 `VoiceResourceOperation.InstallLocale` 时，才会开始准备。
 - 识别设置为关闭时不发送请求。
+- 如果没有候选识别器声明 `VoiceResourceOperation.InstallLocale`，请求会在检查状态之前结束，因此 Windows 和 Linux 不会为此启动系统识别器。
 - 准备从不占用语音会话租约或活动操作，也不属于检查操作。准备进行期间，录音、转写和播放照常准入，且都不会中止它。
 - 同一模型和语言区域最多只有一次安装在进行。针对同一组合的显式 `installAsset` 会等待该准备完成，而不是再启动一个助手进程；显式安装进行期间发来的请求不会启动任何操作。
 - 助手仍然只在收到显式 `install_asr_assets` 请求时安装。改变的是调用方的策略：应用无需点击就会为解析出的语言区域发送该请求。
@@ -49,7 +50,7 @@ Status: implemented
 | --- | --- | --- |
 | 资源缺失且可安装 | 状态变为 `installing`；助手在后台安装 | 无需处理 |
 | 安装成功 | 移除状态条目；识别器解析为就绪 | 无需处理 |
-| 安装失败，例如离线 | 状态变为带有原因的 `failed` | 下一次触发或在设置中点击重试会重新开始；没有定时器 |
+| 安装失败，例如离线 | 状态变为带有原因的 `failed`；之后的显式安装如果也失败，会替换该原因 | 下一次触发或在设置中点击重试会重新开始；没有定时器 |
 | 资源已安装、语言区域不受支持、模型未声明 `InstallLocale`，或自动选择已解析到就绪的模型 | 不安装任何内容；移除该组合的过期条目 | 无需处理 |
 | 安装期间再次请求同一组合 | 请求返回 `preparing`，不启动任何操作 | 无需处理 |
 | 安装期间用户开始朗读 | 朗读照常进行；安装继续 | 无需处理 |
@@ -80,7 +81,7 @@ Status: implemented
 - 共享缓存键 `feature.voice.recognition.locale_preparations` 把 `<模型 ID>:<小写语言区域>` 映射到 `{ status: 'installing' }` 或 `{ status: 'failed', reason }`。`src/shared/ai/localVoice.ts` 中的 `voiceLocalePreparationKey` 为两个进程生成该键。
 - 渲染进程中的 `VoiceService.prepareTranscriptionLanguage` 用 `readTranscriptionPreferenceInput` 组装请求，识别关闭时不发送任何内容。
 - `useRecognitionLanguagePreparation` 在 `MainWindowRuntime` 中运行，并在上述触发时机发送请求。
-- 语音设置中的语言行在正在准备当前语言时显示「正在下载语音资源…」，失败后显示「语音资源下载失败。」和重试按钮。原因为 `locale_limit_reached` 时，语言行和手动下载都会改为说明已达上限，并提示改用已安装的语言。对应的下拉项显示「下载中…」而不是「下载」。状态变化时，页面会刷新识别状态和已安装的语言。手动下载项照常可用。
+- 语音设置中的语言行在正在准备当前语言时显示「正在下载语音资源…」，失败后显示「语音资源下载失败。」和重试按钮。原因为 `locale_limit_reached` 时，语言行和手动下载都会改为说明已达上限，并提示改用已安装的语言。对应的下拉项显示「下载中…」而不是「下载」。当前语言的状态变化时，页面会刷新识别状态；任何准备的状态变化时，页面都会刷新已安装的语言，因为用户可能在准备完成前已切换到其他语言。手动下载项照常可用。
 
 不在范围内：下载百分比（需要原生助手提供进度帧）；移除不再选用的语言的资源；以及语言资源由操作系统管理的识别器。
 
@@ -99,9 +100,9 @@ Status: implemented
 ## Verification
 
 - AC1 — 在 macOS 26 上用 `cherry-electron-dev` 启动，使用全新的用户数据目录且界面语言的资源尚未安装：新手引导结束后语言行显示下载中状态，无需打开语言下拉，识别状态变为就绪；可发现 hook 未挂载或主进程拒绝请求。
-- AC2 — `pnpm test:main src/main/ai/voice/__tests__/VoiceSessionService.test.ts`（"installs the one missing language that recognition resolves to"、"installs nothing for %s"）：可发现安装的是请求的而不是解析出的语言区域，以及为已就绪、不受支持或不可安装的目标执行安装。
+- AC2 — `pnpm test:main src/main/ai/voice/__tests__/VoiceSessionService.test.ts`（"installs the one missing language that recognition resolves to"、"installs nothing for %s"、"does not probe the recogniser for %s"）：可发现安装的是请求的而不是解析出的语言区域，为已就绪、不受支持或不可安装的目标执行安装，以及在没有可安装内容时启动系统识别器。
 - AC3 — `pnpm test:main src/main/ai/voice/__tests__/VoiceSessionService.test.ts`（"leaves recording and transcription admission open and survives a recording start"）：可发现准备被登记为检查操作或会话，这会让转写返回 `busy`，并让开始录音中止准备。
-- AC4 — `pnpm test:main src/main/ai/voice/__tests__/VoiceSessionService.test.ts`（"runs one installation for repeated requests and a joining explicit installation"、"does not start a second installation while an explicit one is running"）：可发现同一模型和语言区域启动了第二次助手安装。
-- AC5 — `pnpm test:main src/main/ai/voice/__tests__/VoiceSessionService.test.ts`（"publishes a failed preparation with its reason and installs again on the next request"、"forgets a failure once the language no longer needs installing"）：可发现失败没有发布、失败阻止了下一次尝试，或语言就绪后失败记录仍然保留。
+- AC4 — `pnpm test:main src/main/ai/voice/__tests__/VoiceSessionService.test.ts`（"runs one installation for repeated requests and a joining explicit installation"、"does not start a second installation while an explicit one is running"、"keeps reporting a running installation once the system reports the download itself"）：可发现同一模型和语言区域启动了第二次助手安装，以及把正在进行的安装报告为不可用。
+- AC5 — `pnpm test:main src/main/ai/voice/__tests__/VoiceSessionService.test.ts`（"publishes a failed preparation with its reason and installs again on the next request"、"replaces an earlier failure with the reason a later explicit installation failed for"、"forgets a failure once the language no longer needs installing"）：可发现失败没有发布、失败阻止了下一次尝试、显示过时的原因，或语言就绪后失败记录仍然保留。
 - AC6 — `pnpm test:renderer src/renderer/hooks/__tests__/useRecognitionLanguagePreparation.test.ts`：可发现在新手引导期间或识别关闭时发送了请求，以及五种触发中任何一种之后没有发送请求。
-- AC7 — `pnpm test:renderer src/renderer/pages/settings/VoiceSettings/__tests__/VoiceSettings.test.tsx`（"shows a background language download and refreshes the status when it finishes"、"reports a failed background language download and retries it on request"、"names the device language limit when it stops the background download"、"names the device language limit when a chosen language cannot be added"）：可发现语言行没有显示下载或失败、把达到上限说成下载失败、重试按钮没有发送请求，以及下载结束后状态没有刷新。
+- AC7 — `pnpm test:renderer src/renderer/pages/settings/VoiceSettings/__tests__/VoiceSettings.test.tsx`（"shows a background language download and refreshes the status when it finishes"、"offers a language as installed after its background download finished while another one was selected"、"reports a failed background language download and retries it on request"、"names the device language limit when it stops the background download"、"names the device language limit when a chosen language cannot be added"）：可发现语言行没有显示下载或失败、把达到上限说成下载失败、重试按钮没有发送请求，以及下载结束后状态或下拉项没有刷新。
