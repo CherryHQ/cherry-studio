@@ -1,10 +1,42 @@
 import path from 'node:path'
 
 import { containsResolvedPath, resolvePathVariantsSafe } from '@data/services/AgentWorkspaceEnvironmentService'
+import { loggerService } from '@logger'
 import type { StorageRoots } from '@main/ai/agents/workspaceStoragePaths'
 import { measurePaths } from '@main/services/cacheCleanup'
 import type { LocalStorageCompleteness } from '@shared/types/localStorage'
 import { Semaphore } from '@shared/utils/async'
+
+const logger = loggerService.withContext('StorageInventory')
+
+type Owner = StorageRoots['workspaces'][number] | StorageRoots['repos'][number]
+
+export async function readOwnedDirectories<T extends Owner, D extends { path: string }>(
+  roots: StorageRoots,
+  providers: readonly T[],
+  read: (entry: T) => Promise<readonly D[]>
+) {
+  let complete = roots.complete
+  const batches = await Promise.all(
+    providers.map(async (entry) => {
+      try {
+        const items = await read(entry)
+        return items.flatMap((item) => {
+          if (storageOwner(roots, item.path) !== entry) {
+            complete = false
+            return []
+          }
+          return [{ ...item, pluginId: entry.pluginId, providerId: entry.provider.id }]
+        })
+      } catch (error) {
+        complete = false
+        logger.warn('Could not read managed storage', { pluginId: entry.pluginId, error })
+        return []
+      }
+    })
+  )
+  return { complete, directories: batches.flat().sort((a, b) => a.path.localeCompare(b.path)) }
+}
 
 export async function mapInventory<T, R>(items: readonly T[], inspect: (item: T) => Promise<R>): Promise<R[]> {
   const semaphore = new Semaphore(4)

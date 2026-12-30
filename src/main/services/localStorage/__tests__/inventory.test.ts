@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as EnvironmentModule from '@data/services/AgentWorkspaceEnvironmentService'
 
+import { listRepos } from '../repositoryInventory'
 import { listEnvironments } from '../workspaceInventory'
 
 const {
@@ -147,4 +148,68 @@ describe('managed directory inventory', () => {
       expect((await listEnvironments()).completeness).toBe('complete')
     }
   )
+
+  function registerRepo(rootPath: string, pluginId = 'repo.plugin') {
+    const repo = {
+      path: path.join(rootPath, 'project'),
+      name: 'project',
+      displayPath: 'org/project',
+      inUse: false,
+      hasLocalWork: true,
+      hasActiveCloneLock: false
+    }
+    const provider = {
+      id: 'repo',
+      getRoot: vi.fn().mockResolvedValue(rootPath),
+      listRepos: vi.fn().mockResolvedValue([repo])
+    }
+    repositories.push({ pluginId, provider })
+    return { repo, provider }
+  }
+
+  it('reports the owner, local changes and live claims without losing the remaining readable repositories', async () => {
+    const { repo } = registerRepo(reposRoot)
+    const { repo: other } = registerRepo(path.join(root, 'another'), 'other.plugin')
+    await fs.mkdir(repo.path)
+    await fs.writeFile(path.join(repo.path, 'data'), 'hello')
+    listStoragePaths.mockReturnValue([{ id: 'one', path: path.join(repo.path, 'tree'), releasedAt: null }])
+    expect(await listRepos()).toEqual({
+      completeness: 'complete',
+      repos: expect.arrayContaining([
+        expect.objectContaining({
+          providerId: 'repo',
+          pluginId: 'repo.plugin',
+          path: repo.path,
+          sizeBytes: 5,
+          hasLocalWork: true,
+          inUse: true
+        }),
+        expect.objectContaining({ pluginId: 'other.plugin', path: other.path, inUse: false })
+      ])
+    })
+    listStoragePaths.mockReturnValue([])
+    listStorageClaims.mockReturnValue([{ path: repo.path }])
+    expect((await listRepos()).repos.find((item) => item.path === repo.path)?.inUse).toBe(true)
+    listStorageClaims.mockReturnValue([])
+    expect((await listRepos()).repos.find((item) => item.path === repo.path)?.inUse).toBe(false)
+  })
+
+  it.each(['getRoot', 'listRepos'] as const)(
+    'shows the healthy provider with an incomplete flag if another fails in %s',
+    async (failed) => {
+      const { repo } = registerRepo(reposRoot)
+      const other = registerRepo(path.join(root, 'another'), 'other.plugin')
+      other.provider[failed].mockRejectedValueOnce(new Error('offline'))
+      const result = await listRepos()
+      expect(result.repos.map((item) => item.path)).toEqual([repo.path])
+      expect(result.completeness).toBe('partial')
+      expect((await listRepos()).completeness).toBe('complete')
+    }
+  )
+
+  it('does not silently pick one owner for a multiply registered repository', async () => {
+    registerRepo(reposRoot)
+    registerRepo(reposRoot, 'other.plugin')
+    expect(await listRepos()).toEqual({ repos: [], completeness: 'partial' })
+  })
 })
