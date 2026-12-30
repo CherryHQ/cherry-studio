@@ -5,6 +5,7 @@ import comparison from '@cherrystudio/gen-ui-protocol/fixtures/comparison.json'
 import dashboard from '@cherrystudio/gen-ui-protocol/fixtures/dashboard.json'
 import form from '@cherrystudio/gen-ui-protocol/fixtures/form.json'
 import icons from '@cherrystudio/gen-ui-protocol/fixtures/icons.json'
+import layout from '@cherrystudio/gen-ui-protocol/fixtures/layout.json'
 import looseForm from '@cherrystudio/gen-ui-protocol/fixtures/loose-form.json'
 import pictures from '@cherrystudio/gen-ui-protocol/fixtures/pictures.json'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
@@ -26,6 +27,8 @@ const meta: Meta<ExampleArgs> = {
 
 export default meta
 type Story = StoryObj<typeof meta>
+
+export const Layout: Story = { args: { input: layout } }
 
 export const Comparison: Story = { args: { input: comparison } }
 

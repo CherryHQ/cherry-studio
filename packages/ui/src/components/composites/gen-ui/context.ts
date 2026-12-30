@@ -1,10 +1,12 @@
-import { createContext, use } from 'react'
+import { createContext, type RefObject, use } from 'react'
 
-import type { GenUiFormState, GenUiSort } from '@cherrystudio/gen-ui-protocol'
+import type { GenUiDocument, GenUiFormState, GenUiSort } from '@cherrystudio/gen-ui-protocol'
 
 import type { GenUiImageComponent } from './image'
 
 export interface GenUiContextValue {
+  document?: GenUiDocument
+  root?: RefObject<HTMLDivElement | null>
   /** False while the UI streams, a reply is generating, or the surface cannot send messages. */
   interactive: boolean
   /** Whether this `render_ui` input is still streaming. */
