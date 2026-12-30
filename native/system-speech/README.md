@@ -103,12 +103,17 @@ inside strings, and each PCM line is capped at 16 KiB.
 
 Stdout carries one `ready`, then a `revision` whenever the transcript changes, then
 the result envelope. A revision holds the whole transcript and `provisionalStart`, the
-UTF-16 offset from which the text may still change; the last one is marked `final`.
+UTF-16 offset from which the text may still change. Non-empty transcripts end with a
+`final` revision (only after `end`) whose `provisionalStart` equals its text length
+and whose text matches the result envelope; an empty transcript emits no `final`
+revision, and any revision after `final` is rejected.
 Volatile recogniser results replace the provisional tail and finalized results extend
 the stable prefix. Because each revision is complete, the client keeps only the newest
 unread one, so a slow consumer bounds memory without losing the current text.
 
-`write()` resolves once the pipe has accepted the line, which paces the producer. The
+Converted audio passes into `SpeechAnalyzer` through a bounded 4-chunk queue; when the
+analyzer falls behind, the helper stops reading stdin so pipe backpressure reaches
+`write()` without dropping PCM. `write()` resolves once the pipe has accepted the line, which paces the producer. The
 deadline (120 seconds by default) covers start-up until `ready` and the wait for the
 result after `finish()`, never the time a person spends talking; the owning
 application keeps its session deadline. When the helper fails while audio is still

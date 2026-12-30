@@ -40,7 +40,7 @@ const recogniser = `
     const message=JSON.parse(line);
     if(message.operation) say(${JSON.stringify(ready)});
     else if(message.type==='pcm'){chunks+=1;say({type:'revision',revision:chunks,text:'你好世界'.slice(0,chunks*2),provisionalStart:(chunks-1)*2,final:false});}
-    else say(${JSON.stringify(result)});
+    else { say({type:'revision',revision:chunks+1,text:'你好世界',provisionalStart:4,final:true}); say(${JSON.stringify(result)}); }
   });
 `
 
@@ -64,6 +64,10 @@ describe.skipIf(process.platform === 'win32')('system speech transcription strea
     })
     await stream.finish()
 
+    expect(await revisions.next()).toEqual({
+      done: false,
+      value: { revision: 3, text: '你好世界', provisionalStart: 4, final: true }
+    })
     await expect(stream.completed).resolves.toEqual({ locale: 'zh_CN', text: '你好世界' })
     expect(await revisions.next()).toEqual({ done: true, value: undefined })
     await stream.closed
@@ -79,16 +83,16 @@ describe.skipIf(process.platform === 'win32')('system speech transcription strea
   it('keeps only the newest revision for a consumer that falls behind', async () => {
     const { client } = await helper(`
       process.stdout.write(${JSON.stringify(lines(ready, revision(1, '你'), revision(2, '你好'), revision(3, '你好世', 2)))});
-      process.stdin.on('end',()=>process.stdout.write(${JSON.stringify(lines(result))}));
+      process.stdin.on('end',()=>process.stdout.write(${JSON.stringify(lines(revision(4, '你好世界', 4, true), result))}));
     `)
     const stream = await client.transcribeStream(request)
     await stream.ready
     await new Promise((resolve) => setTimeout(resolve, 100))
     await stream.finish()
+    await expect(stream.completed).resolves.toMatchObject({ text: '你好世界' })
     const seen: number[] = []
     for await (const update of stream.revisions) seen.push(update.revision)
-    expect(seen).toEqual([3])
-    await expect(stream.completed).resolves.toMatchObject({ text: '你好世界' })
+    expect(seen).toEqual([4])
   })
 
   it.each([
@@ -227,7 +231,7 @@ describe.skipIf(process.platform === 'win32')('system speech transcription strea
     const { client } = await helper(`
       process.stderr.write('private transcript');
       process.stdout.write(${JSON.stringify(lines(ready))});
-      process.stdin.on('end',()=>process.stdout.write(${JSON.stringify(lines(result))},()=>process.exit(2)));
+      process.stdin.on('end',()=>process.stdout.write(${JSON.stringify(lines(revision(1, '你好世界', 4, true), result))},()=>process.exit(2)));
     `)
     const stream = await client.transcribeStream(request)
     await stream.ready
@@ -236,5 +240,96 @@ describe.skipIf(process.platform === 'win32')('system speech transcription strea
       code: 'native_helper_failed',
       message: 'native_helper_failed'
     })
+  })
+
+  it.each([
+    ['no revisions', lines()],
+    ['only provisional revisions', lines(revision(1, '你', 0, false))]
+  ])('accepts an empty transcript with %s', async (_label, emitted) => {
+    const emptyResult = { ok: true, value: { operation: 'transcribe_stream', result: { locale: 'zh_CN', text: '' } } }
+    const { client } = await helper(`
+      process.stdout.write(${JSON.stringify(lines(ready))});
+      process.stdin.on('end',()=>process.stdout.write(${JSON.stringify(emitted + lines(emptyResult))}));
+    `)
+    const stream = await client.transcribeStream(request)
+    await stream.ready
+    await stream.finish()
+    await expect(stream.completed).resolves.toEqual({ locale: 'zh_CN', text: '' })
+  })
+
+  it('rejects a final revision emitted before audio input ends', async () => {
+    const { client } = await helper(`
+      process.stdout.write(${JSON.stringify(lines(ready, revision(1, '你好', 2, true)))});
+      setInterval(()=>{},1000);
+    `)
+    const stream = await client.transcribeStream(request)
+    await stream.ready
+    await expect(stream.completed).rejects.toMatchObject({ code: 'native_helper_failed' })
+    await stream.closed
+  })
+
+  it.each([
+    ['revision after final', lines(revision(1, '你好世界', 4, true), revision(2, '你好世界啊', 5, false), result)],
+    ['final with provisional tail', lines(revision(1, '你好世界', 2, true), result)],
+    ['non-empty result without final', lines(result)],
+    ['non-empty result after provisional only', lines(revision(1, '你好世界', 0, false), result)],
+    ['mismatched final text', lines(revision(1, '你好', 2, true), result)],
+    [
+      'empty result after final',
+      lines(revision(1, '你好', 2, true), {
+        ok: true,
+        value: { operation: 'transcribe_stream', result: { locale: 'zh_CN', text: '' } }
+      })
+    ]
+  ])('rejects invalid terminal revision sequence: %s', async (_label, tail) => {
+    const { client } = await helper(`
+      process.stdout.write(${JSON.stringify(lines(ready))});
+      process.stdin.on('end',()=>process.stdout.write(${JSON.stringify(tail)}));
+    `)
+    const stream = await client.transcribeStream(request)
+    await stream.ready
+    await stream.finish()
+    await expect(stream.completed).rejects.toMatchObject({ code: 'native_helper_failed' })
+    await stream.closed
+  })
+
+  it('stalls writes when the helper stops reading stdin and unblocks cleanly on cancel', async () => {
+    const { client } = await helper(`
+      process.stdin.pause();
+      process.stdout.write(${JSON.stringify(lines(ready))});
+      process.on('SIGTERM',()=>process.exit(0));
+      setInterval(()=>{},1000);
+    `)
+    const controller = new AbortController()
+    const stream = await client.transcribeStream(request, { signal: controller.signal })
+    await stream.ready
+    const samples = new Float32Array(1600).fill(0.25)
+    let written = 0
+    let stalled = false
+    const writer = (async () => {
+      for (let index = 0; index < 100; index += 1) {
+        const write = stream.write({ startFrame: index * 1600, samples })
+        if (!stalled) {
+          const outcome = await Promise.race([
+            write.then(() => 'wrote' as const),
+            new Promise<'stalled'>((resolve) => setTimeout(() => resolve('stalled'), 250))
+          ])
+          if (outcome === 'stalled') {
+            stalled = true
+            controller.abort()
+            await write
+            return
+          }
+          written += 1
+        } else {
+          await write
+        }
+      }
+    })()
+    await expect(writer).rejects.toMatchObject({ code: 'cancelled' })
+    expect(stalled).toBe(true)
+    expect(written).toBeLessThan(32)
+    await expect(stream.completed).rejects.toMatchObject({ code: 'cancelled' })
+    await stream.closed
   })
 })

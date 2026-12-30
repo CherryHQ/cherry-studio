@@ -18,6 +18,56 @@ private func bytes(_ text: String) -> AsyncStream<UInt8>.AsyncIterator {
     }.makeAsyncIterator()
 }
 
+private final class ScriptedLines: AsyncIteratorProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    private let lines: [Data]
+    private var lineIndex = 0
+    private var byteIndex = 0
+    private var startedCount = 0
+
+    init(_ lines: [Data]) {
+        self.lines = lines.map { line in
+            var copy = line
+            copy.append(0x0A)
+            return copy
+        }
+    }
+
+    var linesStarted: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return startedCount
+    }
+
+    private func nextByte() -> UInt8? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard lineIndex < lines.count else { return nil }
+        if byteIndex == 0 {
+            startedCount += 1
+        }
+        let byte = lines[lineIndex][byteIndex]
+        byteIndex += 1
+        if byteIndex == lines[lineIndex].count {
+            lineIndex += 1
+            byteIndex = 0
+        }
+        return byte
+    }
+
+    func next() async -> UInt8? {
+        nextByte()
+    }
+}
+
+private func waitUntil(_ condition: @escaping @Sendable () -> Bool) async throws {
+    for _ in 0 ..< 200 {
+        if condition() { return }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    Issue.record("Timed out waiting for expected queue state")
+}
+
 @Suite("Streaming transcription wire contract")
 struct StreamingTranscriptionTests {
     @Test
@@ -116,5 +166,156 @@ struct StreamingTranscriptionTests {
         #expect(assembler.receive(text: "", isFinal: false) == nil)
         #expect(assembler.receive(text: "", isFinal: true) == nil)
         #expect(assembler.finish() == nil)
+    }
+
+    @Test
+    @available(macOS 26.0, *)
+    func suspendsFeedAtCapacityAndPreservesFifoOrder() async throws {
+        let queue = BoundedAsyncQueue<[Float]>(capacity: 2)
+        let scripted = ScriptedLines([
+            pcm(0, [0]),
+            pcm(1, [1]),
+            pcm(2, [2]),
+            pcm(3, [3]),
+            pcm(4, [4]),
+            Data(#"{"type":"end","frames":5}"#.utf8),
+        ])
+        let producer = Task {
+            var input = InputLines(scripted)
+            try await AppleStreamingAsr.feedPcmStream(input: &input, queue: queue) { $0 }
+        }
+
+        try await waitUntil { scripted.linesStarted == 3 }
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(scripted.linesStarted == 3)
+
+        var received: [[Float]] = []
+        for await chunk in queue {
+            received.append(chunk)
+        }
+        try await producer.value
+        #expect(received == [[0], [1], [2], [3], [4]])
+        #expect(scripted.linesStarted == 6)
+    }
+
+    @Test
+    @available(macOS 26.0, *)
+    func wakesParkedProducerWithConsumerError() async throws {
+        let queue = BoundedAsyncQueue<[Float]>(capacity: 2)
+        let scripted = ScriptedLines([
+            pcm(0, [0]),
+            pcm(1, [1]),
+            pcm(2, [2]),
+            pcm(3, [3]),
+            Data(#"{"type":"end","frames":4}"#.utf8),
+        ])
+        let producer = Task {
+            var input = InputLines(scripted)
+            try await AppleStreamingAsr.feedPcmStream(input: &input, queue: queue) { $0 }
+        }
+
+        try await waitUntil { scripted.linesStarted == 3 }
+        queue.close(error: HelperError(code: .transcriptionFailed))
+
+        await #expect {
+            try await producer.value
+        } throws: { error in
+            (error as? HelperError)?.code == .transcriptionFailed
+        }
+        #expect(scripted.linesStarted == 3)
+    }
+
+    @Test
+    @available(macOS 26.0, *)
+    func wakesParkedProducerOnProducerCancellation() async throws {
+        let queue = BoundedAsyncQueue<[Float]>(capacity: 2)
+        let scripted = ScriptedLines([
+            pcm(0, [0]),
+            pcm(1, [1]),
+            pcm(2, [2]),
+            pcm(3, [3]),
+            Data(#"{"type":"end","frames":4}"#.utf8),
+        ])
+        let producer = Task {
+            var input = InputLines(scripted)
+            try await AppleStreamingAsr.feedPcmStream(input: &input, queue: queue) { $0 }
+        }
+
+        try await waitUntil { scripted.linesStarted == 3 }
+        producer.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            try await producer.value
+        }
+        #expect(scripted.linesStarted == 3)
+    }
+
+    @Test
+    @available(macOS 26.0, *)
+    func wakesParkedProducerOnConsumerCancellation() async throws {
+        let queue = BoundedAsyncQueue<[Float]>(capacity: 2)
+        let scripted = ScriptedLines([
+            pcm(0, [0]),
+            pcm(1, [1]),
+            pcm(2, [2]),
+            pcm(3, [3]),
+            Data(#"{"type":"end","frames":4}"#.utf8),
+        ])
+        let producer = Task {
+            var input = InputLines(scripted)
+            try await AppleStreamingAsr.feedPcmStream(input: &input, queue: queue) { $0 }
+        }
+
+        try await waitUntil { scripted.linesStarted == 3 }
+        let consumer = Task { () -> [Float]? in
+            var iterator = queue.makeAsyncIterator()
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await iterator.next()
+        }
+
+        #expect(await consumer.value == nil)
+        await #expect(throws: CancellationError.self) {
+            try await producer.value
+        }
+    }
+
+    @Test
+    @available(macOS 26.0, *)
+    func wakesParkedProducerWhenIteratorDropsEarly() async throws {
+        let queue = BoundedAsyncQueue<[Float]>(capacity: 2)
+        let scripted = ScriptedLines([
+            pcm(0, [0]),
+            pcm(1, [1]),
+            pcm(2, [2]),
+            pcm(3, [3]),
+            Data(#"{"type":"end","frames":4}"#.utf8),
+        ])
+        var iterator: BoundedAsyncQueue<[Float]>.Iterator? = queue.makeAsyncIterator()
+        #expect(iterator != nil)
+        let producer = Task {
+            var input = InputLines(scripted)
+            try await AppleStreamingAsr.feedPcmStream(input: &input, queue: queue) { $0 }
+        }
+
+        try await waitUntil { scripted.linesStarted == 3 }
+        iterator = nil
+
+        await #expect {
+            try await producer.value
+        } throws: { error in
+            (error as? HelperError)?.code == .transcriptionFailed
+        }
+        #expect(scripted.linesStarted == 3)
+    }
+
+    @Test
+    func unblocksWaitingConsumerOnProducerError() async {
+        let queue = BoundedAsyncQueue<[Float]>(capacity: 2)
+        let consumer = Task {
+            await queue.next()
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+        queue.close(error: HelperError(code: .invalidRequest))
+        #expect(await consumer.value == nil)
     }
 }

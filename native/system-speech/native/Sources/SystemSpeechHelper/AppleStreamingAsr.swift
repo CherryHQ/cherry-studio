@@ -68,6 +68,25 @@ private final class PcmConverter {
 
 @available(macOS 26.0, *)
 enum AppleStreamingAsr {
+    // 4 x 100 ms chunks keeps the helper bounded so slow analysis pushes back to stdin.
+    static let maxBufferedChunks = 4
+
+    static func feedPcmStream<Bytes: AsyncIteratorProtocol, Output: Sendable>(
+        input: inout InputLines<Bytes>,
+        queue: BoundedAsyncQueue<Output>,
+        transform: ([Float]) throws -> Output?
+    ) async throws where Bytes.Element == UInt8 {
+        var reader = PcmStreamReader()
+        while let line = try await input.next(limit: PcmStreamReader.maxLineBytes) {
+            guard let samples = try reader.decode(line) else { break }
+            if let item = try transform(samples) {
+                try await queue.push(item)
+            }
+        }
+        guard reader.ended else { throw HelperError(code: .invalidRequest) }
+        queue.finish()
+    }
+
     /// Announces `ready`, then reads PCM from stdin and writes a revision whenever the transcript changes.
     static func transcribe<Bytes: AsyncIteratorProtocol>(
         locale identifier: String,
@@ -96,31 +115,32 @@ enum AppleStreamingAsr {
         let converter = try PcmConverter(source: source, target: target)
         let writer = NdjsonWriter(output: output)
         let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let (audio, audioInput) = AsyncStream<AnalyzerInput>.makeStream()
+        let audio = BoundedAsyncQueue<AnalyzerInput>(capacity: maxBufferedChunks)
         let results = Task { () throws -> String in
-            var assembler = TranscriptAssembler()
-            for try await result in transcriber.results {
-                let text = String(result.text.characters)
-                if let revision = assembler.receive(text: text, isFinal: result.isFinal) {
-                    try writer.write(revision)
+            defer { audio.closeIfOpen(error: HelperError(code: .transcriptionFailed)) }
+            do {
+                var assembler = TranscriptAssembler()
+                for try await result in transcriber.results {
+                    let text = String(result.text.characters)
+                    if let revision = assembler.receive(text: text, isFinal: result.isFinal) {
+                        try writer.write(revision)
+                    }
                 }
+                if let revision = assembler.finish() { try writer.write(revision) }
+                return assembler.finalized
+            } catch {
+                audio.close(error: error)
+                throw error
             }
-            if let revision = assembler.finish() { try writer.write(revision) }
-            return assembler.finalized
         }
 
         do {
             try await analyzer.start(inputSequence: audio)
             try writer.write(StreamReady())
-            var reader = PcmStreamReader()
-            while let line = try await input.next(limit: PcmStreamReader.maxLineBytes) {
-                guard let samples = try reader.decode(line) else { break }
-                if let buffer = try converter.convert(samples) {
-                    audioInput.yield(AnalyzerInput(buffer: buffer))
-                }
+            try await feedPcmStream(input: &input, queue: audio) { samples in
+                guard let buffer = try converter.convert(samples) else { return nil }
+                return AnalyzerInput(buffer: buffer)
             }
-            guard reader.ended else { throw HelperError(code: .invalidRequest) }
-            audioInput.finish()
             try await analyzer.finalizeAndFinishThroughEndOfInput()
             let text = try await results.value
             try writer.write(
@@ -131,7 +151,7 @@ enum AppleStreamingAsr {
                 )
             )
         } catch {
-            audioInput.finish()
+            audio.close(error: error)
             results.cancel()
             await analyzer.cancelAndFinishNow()
             if let error = error as? HelperError { throw error }

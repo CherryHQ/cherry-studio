@@ -80,6 +80,7 @@ export function openTranscriptionStream(
       let result: { locale: string; text: string } | undefined
       let pending = Buffer.alloc(0)
       let revision = 0
+      let finalRevision: NativeTranscriptRevision | undefined
       for await (const chunk of child.stdout) {
         if (!Buffer.isBuffer(chunk)) throw new SystemSpeechError('native_helper_failed')
         pending = Buffer.concat([pending, chunk])
@@ -90,7 +91,14 @@ export function openTranscriptionStream(
           pending = pending.subarray(newline + 1)
           if ('ok' in frame) {
             if (!frame.ok) throw new SystemSpeechError(frame.error.code)
-            if (state.phase !== 'finishing' || result) throw new SystemSpeechError('native_helper_failed')
+            if (
+              state.phase !== 'finishing' ||
+              result ||
+              (frame.value.result.text.length > 0
+                ? finalRevision?.text !== frame.value.result.text
+                : finalRevision !== undefined)
+            )
+              throw new SystemSpeechError('native_helper_failed')
             result = frame.value.result
           } else if (result) {
             throw new SystemSpeechError('native_helper_failed')
@@ -100,7 +108,13 @@ export function openTranscriptionStream(
             clearTimeout(deadline)
             resolveReady()
           } else {
-            if (state.phase === 'opening' || frame.revision <= revision || frame.provisionalStart > frame.text.length)
+            if (
+              state.phase === 'opening' ||
+              finalRevision !== undefined ||
+              frame.revision <= revision ||
+              frame.provisionalStart > frame.text.length ||
+              (frame.final && (state.phase !== 'finishing' || frame.provisionalStart !== frame.text.length))
+            )
               throw new SystemSpeechError('native_helper_failed')
             revision = frame.revision
             latest = {
@@ -109,6 +123,7 @@ export function openTranscriptionStream(
               provisionalStart: frame.provisionalStart,
               final: frame.final
             }
+            if (frame.final) finalRevision = latest
             wake?.()
           }
         }
