@@ -16,13 +16,13 @@ function extractCherryPresetFromFallback(fallback: ReactNode) {
   return undefined
 }
 
-/** Compact icons stay still in tabs, menus and notifications. */
-export function AvatarGlyph({ emoji, size, className }: { emoji: string; size: number; className?: string }) {
+/** Compact icons stay still in tabs, menus and notifications. Without `size` they fill their parent. */
+export function AvatarGlyph({ emoji, size, className }: { emoji: string; size?: number; className?: string }) {
   const spec = parseCherryIpAvatarSpec(emoji)
   return spec ? (
     <CherryIpAvatar {...spec} size={size} animated={false} className={className} />
   ) : (
-    <EmojiIcon emoji={emoji} size={size} className={className} />
+    <EmojiIcon emoji={emoji} size={size} fluid={size === undefined} className={className} />
   )
 }
 

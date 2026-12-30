@@ -18,6 +18,7 @@
   "agent.builtin.cherry_assistant.add_back.description": "Cherry Assistant gehört derzeit nicht zu Ihren Agenten. Falls er im Archiv liegt, wird er mit seinen Einstellungen und den mit ihm archivierten Unterhaltungen wiederhergestellt.",
   "agent.builtin.cherry_assistant.add_back.title": "Cherry Assistant hinzufügen, um fortzufahren",
   "agent.builtin.cherry_assistant.description": "Integrierter Cherry Studio Berater. Diagnose von Problemen, Anleitung bei Bedienung, Sammlung von FAQs, Einreichung von Fehlern/Feature-Anfragen sowie Suche/Erstellung von Skills",
+  "agent.builtin.cherry_assistant.name": "Cherry Assistant",
   "agent.builtin.cherry_doctor.description": "Integrierter Analyst der Systemdiagnose. Liest den Diagnosebericht und den Laufzeitzustand, erklärt die Ursache und schlägt begrenzte Korrekturen vor",
   "agent.builtin.cherry_support.description": "Offizieller Cherry Studio Support-Agent für Einrichtung, Fehlerbehebung, FAQs und Feedback",
   "agent.builtin.cherry_support.diagnostics.prepared": "Eine bearbeitbare Beschreibung ist bereit. Prüfen Sie sie, bevor Sie Diagnosedaten auswählen und den Bericht übermitteln.",

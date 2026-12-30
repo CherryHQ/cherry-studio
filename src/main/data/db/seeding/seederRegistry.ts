@@ -3,6 +3,7 @@ import { AgentSessionMessageTreeSeeder } from './seeders/AgentSessionMessageTree
 import { BrowserCapabilityUpgradeSeeder } from './seeders/browserCapabilityUpgradeSeeder'
 import { BuiltinMcpServerSeeder } from './seeders/builtinMcpServerSeeder'
 import { CherryAiDefaultModelSeeder } from './seeders/cherryaiDefaultModelSeeder'
+import { CherryAssistantAvatarUpgradeSeeder } from './seeders/CherryAssistantAvatarUpgradeSeeder'
 import { CherryAssistantInstructionsUpgradeSeeder } from './seeders/CherryAssistantInstructionsUpgradeSeeder'
 import { CherryAssistantSeeder } from './seeders/cherryAssistantSeeder'
 import { CherryDoctorRuntimeUpgradeSeeder } from './seeders/CherryDoctorRuntimeUpgradeSeeder'
@@ -51,6 +52,7 @@ export const seeders: ISeeder[] = [
   new CherrySupportSeeder(),
   new DefaultAssistantSeeder(),
   new DefaultAvatarUpgradeSeeder(),
+  new CherryAssistantAvatarUpgradeSeeder(),
   new LongTextPastePreferenceUpgradeSeeder(),
   new WebSearchPreferenceUpgradeSeeder(),
   new SidebarShortcutMigrationSeeder(),

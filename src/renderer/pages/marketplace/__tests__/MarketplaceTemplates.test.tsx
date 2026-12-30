@@ -1,5 +1,7 @@
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { TFunction } from 'i18next'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
@@ -8,6 +10,7 @@ import type { MarketplaceTemplate } from '@renderer/types/marketplace'
 
 const mocks = vi.hoisted(() => ({
   createAgent: vi.fn(),
+  ipcRequest: vi.fn(),
   openRoute: vi.fn(),
   wizardProps: undefined as any
 }))
@@ -28,11 +31,13 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/create', () => ({
 vi.mock('@renderer/hooks/resourceCatalog', () => ({
   useAgentMutations: () => ({ createAgent: mocks.createAgent, isCreatingAgent: false })
 }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mocks.ipcRequest } }))
 vi.mock('@renderer/services/mainWindowNavigation', () => ({ openRoute: mocks.openRoute }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en-US' } })
 }))
 
+import { buildCherryAssistantEntry } from '../marketplaceTemplateCatalog'
 import { MarketplaceTemplates } from '../MarketplaceTemplates'
 
 const template: MarketplaceTemplate = {
@@ -214,5 +219,113 @@ describe('MarketplaceTemplates description', () => {
     await waitFor(() => expect(opener).toHaveFocus())
     await user.click(screen.getByRole('button', { name: 'common.add: Product manager' }))
     expect(screen.getByTestId('create-wizard')).toHaveAttribute('data-open', 'true')
+  })
+})
+
+describe('MarketplaceTemplates Cherry Assistant', () => {
+  const entry = buildCherryAssistantEntry(((key: string) => key) as TFunction)
+  const agent = (role: string) => ({ id: role, name: role, type: 'pi-durable', configuration: { builtin_role: role } })
+  const addName = `common.add: ${entry.name}`
+  const addedName = `marketplace.added: ${entry.name}`
+
+  /** The active Agents, as the list query returns them now and after its next refetch. */
+  function setAgents(roles: string[], afterRefetch = roles) {
+    const result = (list: string[]) => ({ items: list.map(agent), total: list.length, page: 1 }) as never
+    MockUseDataApiUtils.mockQueryResult('/agents', {
+      data: result(roles),
+      refetch: async () => MockUseDataApiUtils.mockQueryResult('/agents', { data: result(afterRefetch) })
+    })
+  }
+
+  it.each([
+    ['no Agent', []],
+    ['only Cherry Support', ['support']]
+  ])('adds the Assistant with one click and no wizard when there is %s', async (_name, active) => {
+    const user = userEvent.setup()
+    setAgents(active, [...active, 'assistant'])
+    const request = Promise.withResolvers<{ agentId: string; outcome: string }>()
+    mocks.ipcRequest.mockReturnValueOnce(request.promise)
+    renderCard(entry)
+
+    await user.click(screen.getByRole('button', { name: addName }))
+
+    expect(mocks.ipcRequest.mock.calls).toEqual([['ai.agent.assistant.add_back', { createSession: true }]])
+    expect(screen.queryByTestId('create-wizard')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: addName })).toBeDisabled()
+
+    await act(async () => request.resolve({ agentId: 'assistant', outcome: 'restored' }))
+
+    expect(screen.getByRole('button', { name: addedName })).toBeDisabled()
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith('common.add_success')
+  })
+
+  it('shows Added and offers nothing to add while the Assistant is active', async () => {
+    const user = userEvent.setup()
+    setAgents(['assistant'])
+    renderCard(entry)
+    expect(screen.getByRole('button', { name: addedName })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: addName })).not.toBeInTheDocument()
+
+    await user.click(screen.getByText(entry.name))
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'marketplace.added' })).toBeDisabled()
+  })
+
+  it('does not offer Add before it knows which Agents are active', () => {
+    MockUseDataApiUtils.mockQueryLoading('/agents')
+    renderCard(entry)
+    expect(screen.getByRole('button', { name: addName })).toBeDisabled()
+  })
+
+  it('reports a failed add and lets the user try again', async () => {
+    const user = userEvent.setup()
+    setAgents([])
+    mocks.ipcRequest.mockRejectedValueOnce(new Error('restore failed'))
+    renderCard(entry)
+
+    await user.click(screen.getByRole('button', { name: addName }))
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('agent.add.error.failed')
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: addName })).toBeEnabled()
+  })
+
+  it('adds from the detail view, which stays open and shows the result', async () => {
+    const user = userEvent.setup()
+    setAgents([], ['assistant'])
+    mocks.ipcRequest.mockResolvedValueOnce({ agentId: 'assistant', outcome: 'created' })
+    renderCard(entry)
+
+    await user.click(screen.getByText(entry.name))
+    const dialog = within(screen.getByRole('dialog'))
+    await user.click(dialog.getByRole('button', { name: 'common.add' }))
+
+    expect(mocks.ipcRequest).toHaveBeenCalledOnce()
+    expect(await dialog.findByRole('button', { name: 'marketplace.added' })).toBeDisabled()
+    expect(screen.queryByTestId('create-wizard')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['a Cherry avatar', entry, 0],
+    ['an emoji', template, 1]
+  ])('draws %s in the card and in the detail view', async (_name, item, emojiIcons) => {
+    const user = userEvent.setup()
+    setAgents([])
+    renderCard(item)
+    // A Cherry avatar is an SVG with no text. An emoji stays in EmojiIcon, which fills its rounded box.
+    const expectAvatar = (scope: HTMLElement) => {
+      expect(scope).not.toHaveTextContent('cherry-ip:')
+      expect(scope.querySelectorAll('[data-cherry-ip-outfit="cloud"]')).toHaveLength(1 - emojiIcons)
+      const icons = scope.querySelectorAll<HTMLElement>('[data-slot="emoji-icon"]')
+      expect(icons).toHaveLength(emojiIcons)
+      icons.forEach((icon) => {
+        expect(icon).toHaveTextContent(item.avatar)
+        expect(icon.style.width).toBe('')
+        expect(icon.style.borderRadius).toBe('')
+      })
+    }
+
+    expectAvatar(screen.getByTestId('marketplace-card'))
+    await user.click(screen.getByText(item.name))
+    expectAvatar(screen.getByRole('dialog'))
   })
 })

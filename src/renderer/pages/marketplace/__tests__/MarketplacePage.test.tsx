@@ -139,6 +139,43 @@ it.each([
   expect(screen.getByText('Key Points Condensation')).toBeVisible()
 })
 
+it('pins Cherry Assistant above the templates, finds it by search and does not list Cherry Support', async () => {
+  const user = userEvent.setup()
+  MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(window.innerHeight)
+  vi.spyOn(fileUtils, 'readTextFile').mockImplementation(async (path) =>
+    JSON.stringify(
+      path.endsWith('/marketplace-agents.json')
+        ? { schemaVersion: 1, items: [] }
+        : [{ id: 'planner', name: 'Task Planner', group: ['Tools'] }]
+    )
+  )
+  const cards = () => screen.getAllByTestId('marketplace-card')
+
+  await renderMarketplace()
+  await user.click(await screen.findByRole('button', { name: 'Agent' }))
+  expect(await screen.findByText('Task Planner')).toBeVisible()
+  expect(within(cards()[0]).getByRole('button', { name: 'Add: Cherry Assistant' })).toBeEnabled()
+  expect(screen.queryByText('Cherry Support')).not.toBeInTheDocument()
+
+  await user.type(screen.getByRole('textbox'), 'cherry assistant')
+  await waitFor(() => expect(cards()).toHaveLength(1))
+  expect(screen.getByText('Cherry Assistant')).toBeVisible()
+})
+
+it('still offers Cherry Assistant when the template catalogs cannot be read', async () => {
+  const user = userEvent.setup()
+  MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(window.innerHeight)
+  vi.spyOn(fileUtils, 'readTextFile').mockRejectedValue(new Error('missing'))
+
+  await renderMarketplace()
+  await user.click(await screen.findByRole('button', { name: 'Agent' }))
+
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Add: Cherry Assistant' })).toBeEnabled()
+})
+
 it('ranks curated skill categories, folds small ones into Other, and filters by category and search', async () => {
   const user = userEvent.setup()
   MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [

@@ -18,6 +18,7 @@
   "agent.builtin.cherry_assistant.add_back.description": "Cherry Assistant isn't one of your agents right now. If it's in Archive, it comes back with its settings and the conversations archived with it.",
   "agent.builtin.cherry_assistant.add_back.title": "Add Cherry Assistant to continue",
   "agent.builtin.cherry_assistant.description": "Built-in Cherry Studio advisor. Diagnose issues, guide operations, collect FAQs, submit bugs/feature requests, and search/create Skills",
+  "agent.builtin.cherry_assistant.name": "Cherry Assistant",
   "agent.builtin.cherry_doctor.description": "Built-in System Doctor analyst. Reads the diagnostic report and runtime state, explains the root cause, and proposes bounded fixes",
   "agent.builtin.cherry_support.description": "Official Cherry Studio support Agent for setup guidance, troubleshooting, FAQs, and feedback",
   "agent.builtin.cherry_support.diagnostics.prepared": "An editable description is ready. Review it before choosing diagnostic data and submitting.",

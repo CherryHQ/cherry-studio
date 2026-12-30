@@ -18,6 +18,7 @@
   "agent.builtin.cherry_assistant.add_back.description": "目前沒有 Cherry 小助手。如果它在封存中，會連同設定和隨它封存的對話一起復原。",
   "agent.builtin.cherry_assistant.add_back.title": "新增 Cherry 小助手後繼續",
   "agent.builtin.cherry_assistant.description": "Cherry Studio 內建顧問，可診斷問題、引導操作、彙整 FAQ、提交錯誤或功能需求，以及搜尋或建立 Skill。",
+  "agent.builtin.cherry_assistant.name": "Cherry 小助手",
   "agent.builtin.cherry_doctor.description": "內建系統診斷分析員。讀取診斷報告和執行階段狀態，解釋根因並提出有限範圍的修復",
   "agent.builtin.cherry_support.description": "Cherry Studio 官方支援智能體，提供設定引導、問題診斷、FAQ 與意見回饋",
   "agent.builtin.cherry_support.diagnostics.prepared": "已準備好一份可編輯的問題描述。請先檢查內容，再選擇診斷資料並提交。",

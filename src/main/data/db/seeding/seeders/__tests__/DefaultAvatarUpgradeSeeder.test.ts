@@ -56,7 +56,7 @@ describe('DefaultAvatarUpgradeSeeder', () => {
       seeders.filter((seed) => ['cherryaiDefaultModel', 'defaultAssistant', 'cherryAssistant'].includes(seed.name))
     )
     expect(dbh.db.select().from(assistantTable).get()?.emoji).toBe('cherry-ip:sprout')
-    expect(dbh.db.select().from(agentTable).get()?.configuration.avatar).toBe('cherry-ip:sprout')
+    expect(dbh.db.select().from(agentTable).get()?.configuration.avatar).toBe('cherry-ip:cloud')
     dbh.db.update(assistantTable).set({ name: 'Renamed', emoji: '😀' }).run()
     runner.runAll(upgrades)
     expect(dbh.db.select().from(assistantTable).get()).toMatchObject({ name: 'Renamed', emoji: 'cherry-ip:sprout' })
@@ -115,7 +115,7 @@ describe('DefaultAvatarUpgradeSeeder', () => {
     expect(readChat()).toEqual({ ...assistant, emoji: 'cherry-ip:sprout', updatedAt: expect.any(Number) })
     expect(readAgent()).toEqual({
       ...agent,
-      configuration: { ...agent.configuration, avatar: 'cherry-ip:sprout' },
+      configuration: { ...agent.configuration, avatar: 'cherry-ip:cloud' },
       updatedAt: expect.any(Number)
     })
     expect(dbh.db.select().from(assistantTable).where(eq(assistantTable.id, other.id)).get()).toEqual(other)

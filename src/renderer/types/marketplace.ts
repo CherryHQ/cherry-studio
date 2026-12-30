@@ -17,4 +17,6 @@ export type MarketplaceTemplate = {
   avatar: string
   prompt: string
   groups: string[]
+  /** Cherry Assistant itself. Adding it brings the built-in Agent back instead of creating one from a template. */
+  isCherryAssistant?: true
 }
