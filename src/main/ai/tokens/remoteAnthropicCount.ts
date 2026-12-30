@@ -1,22 +1,26 @@
-import Anthropic from '@anthropic-ai/sdk'
 import type { MessageCountTokensParams } from '@anthropic-ai/sdk/resources'
 
 import { loggerService } from '@logger'
 import { providerToAiSdkConfig } from '@main/ai/provider/config'
 import type { ResolvedEndpoint } from '@main/ai/provider/endpoint'
+import { mergeHeaders } from '@main/utils/http'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 const logger = loggerService.withContext('RemoteAnthropicCount')
 
-/**
- * count_tokens is a hot, blocking path for CLI clients and handoffs — fail fast to the local
- * estimator instead of the SDK defaults (10-minute timeout × 3 attempts) stalling on a hung relay.
- */
-const REMOTE_COUNT_TIMEOUT_MS = 5_000
+const ANTHROPIC_VERSION = '2023-06-01'
 
 /**
- * Authoritative token count from the provider's own `/v1/messages/count_tokens`.
+ * count_tokens is a hot, blocking path for CLI clients and handoffs — fail fast to the local
+ * estimator instead of stalling on a hung relay.
+ */
+const REMOTE_COUNT_TIMEOUT_MS = 5_000
+const MAX_ERROR_BODY_LENGTH = 512
+
+/**
+ * Authoritative token count from the provider's own `messages/count_tokens` endpoint under its
+ * resolved `baseURL` (preserving any API version segment or trailing-`#` opt-out).
  *
  * **Best-effort:** returns `undefined` (→ caller falls back to the local estimator) when
  * credentials can't be extracted, the endpoint is missing, or the call fails — the count
@@ -41,22 +45,37 @@ export async function tryRemoteAnthropicCount(
       fetch?: typeof globalThis.fetch
     }
     const apiKey = settings.apiKey
-    // ai-core baseURL ends in `/v1`; the official SDK re-appends `/v1/messages/count_tokens`,
-    // so strip the trailing `/v1` to avoid `…/v1/v1/…`. Relay-shaped configs put the URL/key
-    // in other fields → undefined here → local fallback.
-    const baseURL = settings.baseURL?.replace(/\/v1\/?$/, '')
+    // providerToAiSdkConfig already applies API version and trailing-# opt-out,
+    // so append /messages/count_tokens directly to match generation (${baseURL}/messages).
+    const baseURL = settings.baseURL?.trim().replace(/\/+$/, '')
     if (!apiKey || !baseURL) return undefined
 
-    const client = new Anthropic({
-      apiKey,
-      baseURL,
-      defaultHeaders: settings.headers,
-      fetch: settings.fetch,
-      timeout: REMOTE_COUNT_TIMEOUT_MS,
-      maxRetries: 0
-    })
+    const fetchFn = settings.fetch ?? globalThis.fetch
+    const timeoutSignal = AbortSignal.timeout(REMOTE_COUNT_TIMEOUT_MS)
+    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
     const params: MessageCountTokensParams = { model: apiModelId, ...request }
-    const { input_tokens } = await client.messages.countTokens(params, { signal })
+    const response = await fetchFn(`${baseURL}/messages/count_tokens`, {
+      method: 'POST',
+      headers: mergeHeaders(
+        {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': ANTHROPIC_VERSION
+        },
+        settings.headers
+      ),
+      body: JSON.stringify(params),
+      signal: combinedSignal
+    })
+    if (!response.ok) {
+      const rawBody = await response.text().catch(() => '')
+      const body = rawBody.length > MAX_ERROR_BODY_LENGTH ? `${rawBody.slice(0, MAX_ERROR_BODY_LENGTH)}…` : rawBody
+      const detail = body ? `${response.status} ${body}` : `${response.status} ${response.statusText}`.trim()
+      throw new Error(detail)
+    }
+    const payload = (await response.json()) as { input_tokens?: unknown }
+    const { input_tokens } = payload
     return typeof input_tokens === 'number' && Number.isFinite(input_tokens) && input_tokens >= 0
       ? input_tokens
       : undefined
