@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Op } from '@earendil-works/chord/delta'
-import type { ImageContent } from '@earendil-works/pi-ai'
+import type { ImageContent, TextContent } from '@earendil-works/pi-ai'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
@@ -81,7 +81,7 @@ import {
   type DurableFollowupChange,
   type DurableFollowupEdit
 } from './followups'
-import { productInputId, readDurableInput, submissionState } from './inputLookup'
+import { answerCheckpoint, productInputId, readDurableInput, submissionState } from './inputLookup'
 import { previewContentIndices, previewTextAppends } from './previewTextAppends'
 import { DurableProjection, type DurableObservation } from './projection'
 import { readDurableWork, registerFollowupProjection, type DurableRecoveryWork } from './recovery'
@@ -115,6 +115,14 @@ export interface PiDurableRuntimeOptions {
   readonly onFollowupEdit?: (thread: ThreadId, inputId: InputId, edit: DurableFollowupEdit) => void
   readonly onError?: (error: unknown) => void
 }
+
+export type PiDurableAgentChange = AgentChange & {
+  /** Exclude these shared behavior tools from the native tool selection supplied in this change.
+   * Supply the complete selection on reconfiguration because Pi replaces the stored filter.
+   */
+  readonly disabledBehaviorTools?: readonly string[]
+}
+
 interface PiDurableRuntimeBehavior {
   readonly recovery?: DurableRecoveryWork
   readonly host: HostPorts
@@ -123,9 +131,9 @@ interface PiDurableRuntimeBehavior {
     parent: Thread
     modelKey: string
     fork: boolean
-  }): AgentChange | Promise<AgentChange>
+  }): PiDurableAgentChange | Promise<PiDurableAgentChange>
   readonly owns?: (thread: ThreadId) => boolean
-  configureRoot?(thread: ThreadId): AgentChange | Promise<AgentChange>
+  configureRoot?(thread: ThreadId): PiDurableAgentChange | Promise<PiDurableAgentChange>
 }
 const shellRuns = defineDoc({
   kind: 'cherry.shell-runs',
@@ -162,10 +170,13 @@ export type ShellTaskLookupResult =
   | { readonly status: 'cancelled' }
   | { readonly status: 'failed'; readonly reason: string }
 
-export type PiDurableSessionOptions = ConversationCreateOptions
 export interface PiDurableInputDraft extends InputDraft {
   readonly images?: readonly ImageContent[]
+  /** Keep the product input key on the native text block for request-local enrichment. */
+  readonly includeInputReference?: boolean
 }
+
+export type PiDurableSessionOptions = ConversationCreateOptions & { readonly agent?: PiDurableAgentChange }
 export interface PiDurableThreadHandle extends ThreadHandle {
   readonly input: ThreadInput<PiDurableInputDraft> & Required<Pick<ThreadInput<PiDurableInputDraft>, 'steer'>>
   readonly durable: {
@@ -196,7 +207,7 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     runState(): Promise<'running' | 'idle' | 'completed' | 'error' | 'aborted'>
     providerSessionId(): Promise<string | undefined>
     behaviorToolCallId(call: CallRef): Promise<string | undefined>
-    configure(change: AgentChange): Promise<void>
+    configure(change: PiDurableAgentChange): Promise<void>
     /** Admit reference text once without starting a run or displaying a product message. */
     initializeContext(text: string): Promise<void>
     compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
@@ -351,10 +362,20 @@ export async function createPiDurableRuntime(
       models: typeof models === 'function' ? () => meteredModels(models(), behavior) : meteredModels(models, behavior)
     }
   }
-  function withBehavior(change: AgentChange): AgentChange {
-    return Array.isArray(change.extensions) && behavior
-      ? { ...change, extensions: [...change.extensions, behavior.extension] }
-      : change
+  function withBehavior(change: PiDurableAgentChange): AgentChange {
+    const { disabledBehaviorTools, ...agent } = change
+    if (!behavior) return agent
+    if (Array.isArray(agent.extensions)) agent.extensions = [...agent.extensions, behavior.extension]
+    if (!disabledBehaviorTools?.length) return agent
+
+    // Resolve names against the installed registrations without changing other roots in the store.
+    const omitted = (behavior.extension.tools ?? []).filter((tool) => disabledBehaviorTools.includes(tool.name))
+    if (!omitted.length) return agent
+    agent.tools =
+      agent.tools && !('remove' in agent.tools)
+        ? agent.tools.filter((tool) => !disabledBehaviorTools.includes(tool.name))
+        : { remove: [...(agent.tools?.remove ?? []), ...omitted] }
+    return agent
   }
   const live = new Map<number, Entry>()
   const pending = new Set<Promise<unknown>>()
@@ -665,8 +686,10 @@ export async function createPiDurableRuntime(
                   record.status === 'done' ? (await committed.entry(record.answer, context))?.entry : undefined
                 const state = submissionState(refFor(conversation.id), record, answer, logicalId)
                 states.push(state)
-                if (logicalId && state.outcome === 'completed' && record.status === 'done')
-                  answers.push({ inputId: logicalId, entryId: String(record.answer) })
+                if (logicalId && state.outcome === 'completed' && answer) {
+                  const position = answerCheckpoint(answer, view.entries)
+                  if (position !== undefined) answers.push({ inputId: logicalId, entryId: String(position) })
+                }
               }
               cursor = page.next
             } while (cursor)
@@ -742,8 +765,10 @@ export async function createPiDurableRuntime(
                       : undefined
                   const state = submissionState(refFor(conversation.id), record, answer, logicalId)
                   changed.push(state)
-                  if (logicalId && state.outcome === 'completed' && record.status === 'done')
-                    answers.push({ inputId: logicalId, entryId: String(record.answer) })
+                  if (logicalId && state.outcome === 'completed' && answer) {
+                    const position = answerCheckpoint(answer, after.entries)
+                    if (position !== undefined) answers.push({ inputId: logicalId, entryId: String(position) })
+                  }
                 }
                 const previous = publishedView
                 publishedView = after
@@ -956,11 +981,17 @@ export async function createPiDurableRuntime(
               return { status: 'acknowledged', inputId: input.inputId, facts: state.facts }
             }
           }
+          const text: TextContent & { cherryInputId?: InputId } = {
+            type: 'text',
+            text: input.text,
+            ...(input.includeInputReference && { cherryInputId: input.inputId })
+          }
           const draft: SubmissionDraft = {
             type: 'input',
-            content: input.images?.length
-              ? [...(input.text ? [{ type: 'text' as const, text: input.text }] : []), ...input.images]
-              : input.text,
+            content:
+              input.images?.length || input.includeInputReference
+                ? [...(input.text || input.includeInputReference ? [text] : []), ...(input.images ?? [])]
+                : input.text,
             requestId: input.inputId,
             whenBusy: whenBusy === 'follow-up' || whenBusy === 'turn' ? 'followUp' : whenBusy,
             ...(whenBusy === 'turn' && { whenIdle: 'start' }),

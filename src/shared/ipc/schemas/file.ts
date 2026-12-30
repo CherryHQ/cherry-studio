@@ -101,21 +101,37 @@ const createInternalEntryBaseSchema = z.strictObject({ cleanupPolicy: CleanupPol
 // source of truth; see the matching TODO there for what remains to check.
 //
 // Shared by the single and batch create routes — one source of truth.
+const createInternalPathInputSchema = createInternalEntryBaseSchema.extend({
+  source: z.literal('path'),
+  path: AbsoluteFilePathSchema
+})
+const createInternalBytesInputSchema = createInternalEntryBaseSchema.extend({
+  source: z.literal('bytes'),
+  data: uint8ArraySchema,
+  name: SafeNameSchema,
+  ext: SafeExtSchema.nullable()
+})
+
 export const createInternalEntryInputSchema = z.discriminatedUnion('source', [
-  createInternalEntryBaseSchema.extend({ source: z.literal('path'), path: AbsoluteFilePathSchema }),
+  createInternalPathInputSchema,
   createInternalEntryBaseSchema.extend({ source: z.literal('url'), url: UrlStringSchema }),
   createInternalEntryBaseSchema.extend({
     source: z.literal('base64'),
     data: Base64StringSchema,
     name: SafeNameSchema.optional()
   }),
-  createInternalEntryBaseSchema.extend({
-    source: z.literal('bytes'),
-    data: uint8ArraySchema,
-    name: SafeNameSchema,
-    ext: SafeExtSchema.nullable()
-  })
+  createInternalBytesInputSchema
 ])
+
+const personalAssistantUploadShape = {
+  cleanupPolicy: z.literal('delete_when_unreferenced'),
+  purpose: z.literal('personal-assistant-upload')
+}
+const personalAssistantUploadInputSchema = z.discriminatedUnion('source', [
+  createInternalPathInputSchema.extend(personalAssistantUploadShape),
+  createInternalBytesInputSchema.extend(personalAssistantUploadShape)
+])
+export type PersonalAssistantUploadInput = z.infer<typeof personalAssistantUploadInputSchema>
 
 export type CreateInternalEntryInput = z.infer<typeof createInternalEntryInputSchema>
 
@@ -216,7 +232,10 @@ export const fileRequestSchemas = {
     input: z.strictObject({ id: FileEntryIdSchema }),
     output: AbsoluteFilePathSchema
   }),
-  'file.create_internal_entry': defineRoute({ input: createInternalEntryInputSchema, output: FileEntrySchema }),
+  'file.create_internal_entry': defineRoute({
+    input: z.union([createInternalEntryInputSchema, personalAssistantUploadInputSchema]),
+    output: FileEntrySchema
+  }),
   // Pure upsert keyed by `externalPath`; an absent file yields a dangling entry.
   'file.ensure_external_entry': defineRoute({ input: ensureExternalEntryInputSchema, output: FileEntrySchema }),
   'file.batch_create_internal_entries': defineRoute({

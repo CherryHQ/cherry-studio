@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import type { UserMessage } from '@earendil-works/pi-ai'
 import {
   defineDocFamily,
   type Storage,
@@ -39,6 +40,15 @@ export function productInputId(data: unknown): InputId | undefined {
   )
     return runtimeId(data.cherryInputId)
   return undefined
+}
+
+/** Recover the input key without guessing positions from user text or timestamps. */
+export function readPiInputReference(message: UserMessage): { inputId: InputId; text: string } | undefined {
+  if (!Array.isArray(message.content) || message.content.length !== 1) return
+  const [block] = message.content
+  if (block.type !== 'text') return
+  const inputId = productInputId(block)
+  return inputId ? { inputId, text: block.text } : undefined
 }
 
 type InputStorage = Pick<
@@ -91,6 +101,35 @@ export async function readDurableInput(
   return { ...submissionState(thread, record, answer), inputId }
 }
 
+/** Pi settles a terminating tool round as done with the calling assistant entry as its answer. */
+export function terminalToolCalls(entry: EntryRecord | undefined) {
+  const message = entry?.model?.find((m) => m.role === 'assistant')
+  if (message?.stopReason !== 'toolUse') return
+  const calls = message.content.flatMap((part) => (part.type === 'toolCall' ? [part.id] : []))
+  return calls.length ? new Set(calls) : undefined
+}
+
+/** A checkpoint at the assistant entry alone would fork or replay unresolved tool calls. */
+export function consumeToolResults(pending: Set<string>, entry: EntryRecord) {
+  for (const message of entry.model ?? []) {
+    if (message.role === 'toolResult') pending.delete(message.toolCallId)
+  }
+  return pending.size === 0
+}
+
+export function answerCheckpoint(answer: EntryRecord, entries: readonly EntryRecord[]) {
+  const pending = terminalToolCalls(answer)
+  if (!pending) return answer.id
+  const start = entries.findLastIndex((row) => row.id === answer.id)
+  if (start < 0) return
+  for (let i = start + 1; i < entries.length; i++) {
+    const entry = entries[i]
+    if (entry.conversationId !== answer.conversationId) continue
+    if (entry.model?.some((m) => m.role === 'assistant' || m.role === 'user')) return
+    if (consumeToolResults(pending, entry)) return entry.id
+  }
+}
+
 export function submissionState(
   thread: Thread,
   record: SubmissionRecord,
@@ -103,7 +142,9 @@ export function submissionState(
     const message = entry?.model?.[index]
     if (message?.role === 'assistant') {
       const reason = message.stopReason
-      const completed = reason === 'stop' && !message.content.some((part) => part.type === 'toolCall')
+      const completed =
+        (reason === 'stop' && !message.content.some((part) => part.type === 'toolCall')) ||
+        terminalToolCalls(entry) !== undefined
       terminal = {
         outcome: completed
           ? 'completed'

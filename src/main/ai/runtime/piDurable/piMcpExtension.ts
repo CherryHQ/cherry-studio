@@ -1,10 +1,28 @@
 import { createHash } from 'node:crypto'
 
+import { resolveAgentMcpToolExposure, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { t } from '@main/i18n'
+import { READ_FILE_TOOL_NAME, TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
-import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { buildFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
+
+import { resolveLinkedNotifyChannel } from '../linkedNotifyChannel'
+
+export function canReadPiDelegatedAttachments(sessionId: string, agent: AgentEntity): boolean {
+  const options = { channelLinked: resolveLinkedNotifyChannel(sessionId, agent.id) !== null }
+  const serverName = CHERRY_MCP_SERVER.FILES
+  if (!resolveMountedMcpServers(agent, options).has(serverName)) return false
+  const exposure = resolveAgentMcpToolExposure(agent, options)
+  const disabled = new Set((agent.disabledTools ?? []).map(normalizePiDisabledToolId))
+  return [TO_MARKDOWN_TOOL_NAME, READ_FILE_TOOL_NAME].some(
+    (name) =>
+      exposure.allowsTool(serverName, name) &&
+      !isPiToolDisabled(disabled, buildPiMcpToolName(serverName, name), { serverName, name })
+  )
+}
 
 export function resolvePiDisabledTools(
   disabledTools: readonly string[],
