@@ -206,6 +206,35 @@ it('streams multi-chunk attachments to FileManager and reuses saved receipts wit
   expect(second.parts).toEqual(first.parts)
 })
 
+it.each(['deleted entry', 'missing bytes'])('recovers a staged attachment on retry after %s', async (loss) => {
+  const data = Buffer.from('Quarterly totals')
+  const source = message(1, null, 'USER', 'Summarize the report')
+  source.fragments.push({
+    type: 'FILE',
+    files: [
+      { id: 'doc', file_name: 'report.txt', file_size: data.length, export_path: 'files/report.txt', is_image: false }
+    ]
+  })
+  const files: Record<string, string> = {}
+  const saveFile = (id: string, entryId: string) => {
+    files[id] = entryId
+  }
+  const load = (signal?: AbortSignal) => deepseekContent(source, () => chunksOf(data), files, saveFile, signal)
+
+  const controller = new AbortController()
+  await load(controller.signal)
+  controller.abort()
+  const staged = files.doc
+  if (loss === 'deleted entry') await manager.permanentDelete(staged)
+  else await rm(manager.getPhysicalPath(staged))
+
+  const result = await load()
+  expect(files.doc).not.toBe(staged)
+  expect(await readFile(manager.getPhysicalPath(files.doc))).toEqual(data)
+  expect(result.parts).toContainEqual(expect.objectContaining({ type: 'file', url: manager.getUrl(files.doc) }))
+  expect((await load()).parts).toEqual(result.parts)
+})
+
 it('rejects unsupported images on the header chunk without creating a managed file or reading trailing chunks', async () => {
   const source = message(1, null, 'USER', 'Bad image')
   source.fragments.push({

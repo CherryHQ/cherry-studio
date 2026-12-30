@@ -313,7 +313,7 @@ export async function getInteractiveShellEnv(): Promise<Record<string, string>> 
 
 function captureSharedRawShellEnv(signal?: AbortSignal): Promise<Record<string, string>> {
   signal?.throwIfAborted()
-  if (!rawCapture) {
+  if (!rawCapture || rawCapture.controller.signal.aborted) {
     const controller = new AbortController()
     const current = {
       controller,
@@ -347,7 +347,10 @@ function captureSharedRawShellEnv(signal?: AbortSignal): Promise<Record<string, 
     }
     const onAbort = () => {
       releaseWaiter()
-      if (active.waiters === 0) active.controller.abort(signal.reason)
+      if (active.waiters === 0) {
+        if (rawCapture === active) rawCapture = null
+        active.controller.abort(signal.reason)
+      }
       reject(signal.reason)
     }
     signal.addEventListener('abort', onAbort, { once: true })
@@ -428,7 +431,6 @@ export async function getRawShellEnv(signal?: AbortSignal): Promise<Record<strin
   // Share one login-shell capture across concurrent callers while preserving rejection and cancellation semantics.
   const env = cachedEnv ?? (await (signal ? captureSharedRawShellEnv(signal) : loadShellEnv()))
   signal?.throwIfAborted()
-  cachedEnv ??= env
   return { ...env }
 }
 
@@ -462,5 +464,6 @@ export async function refreshShellEnv(): Promise<Record<string, string>> {
   }
   interactiveEnv = null
   cachedEnv = null
+  rawCapture = null
   return getShellEnv()
 }

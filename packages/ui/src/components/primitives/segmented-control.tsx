@@ -1,4 +1,4 @@
-import * as RadioGroupPrimitive from '@radix-ui/react-radio-group'
+import * as RadioGroupPrimitive from 'radix-ui/radio-group'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

@@ -3,6 +3,7 @@ import { ipcApi } from '@renderer/ipc'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
 import type { SerializedError } from '@renderer/types/error'
 import { serializeHealthCheckError } from '@renderer/utils/error'
+import { isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
 import {
@@ -90,8 +91,13 @@ export async function checkModelWithMultipleKeys(
     credentials.map(async (credential) => {
       signal?.throwIfAborted()
       try {
-        const apiKey = credential.kind === 'api-key' ? credential.entry.key : credential.key
-        const { latency } = await checkApi(model.id, { apiKey, timeout, signal })
+        const selection =
+          credential.kind === 'api-key'
+            ? isCredentialPlaceholder(credential.entry.key)
+              ? { keyId: credential.entry.id }
+              : { apiKey: credential.entry.key }
+            : { apiKey: credential.key }
+        const { latency } = await checkApi(model.id, { ...selection, timeout, signal })
         return {
           kind: 'ok',
           credential,
@@ -232,11 +238,12 @@ export function summarizeHealthResults(results: ModelWithStatus[], providerName?
  */
 export async function checkApi(
   uniqueModelId: UniqueModelId,
-  options?: { apiKey?: string; timeout?: number; signal?: AbortSignal }
+  options?: { keyId?: string; apiKey?: string; timeout?: number; signal?: AbortSignal }
 ): Promise<{ latency: number }> {
   options?.signal?.throwIfAborted()
   return await ipcApi.request('ai.provider.model.check', {
     apiKeyOverride: options?.apiKey,
+    ...(options?.keyId ? { keyId: options.keyId } : {}),
     uniqueModelId,
     timeout: options?.timeout ?? 15000
   })

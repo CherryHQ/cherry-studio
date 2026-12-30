@@ -30,7 +30,14 @@ const connectionSchemas = connectionMethods(remoteAuthorizationSchema)
 const pairingSchemas = pairingMethods(remoteAuthorizationSchema)
 
 export class RemoteConnection {
-  readonly rpc = new RemoteRpcServer<void>(() => logger.warn('Remote RPC handler failed'))
+  readonly rpc = new RemoteRpcServer<void>((detail, error) => {
+    const method = /executing "([^"]+)" JSON-RPC method/.exec(detail)?.[1]
+    logger.warn('Remote RPC handler failed', {
+      ...(method ? { method } : {}),
+      detail,
+      error
+    })
+  })
   private hello = false
   private authentication?: { deviceId: string; authorization: RemoteAuthorization; expiresAt: number }
   private exported?: { exportId: string; bytes: Buffer; expiresAt: number }

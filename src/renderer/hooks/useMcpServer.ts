@@ -87,23 +87,22 @@ export const useScopedMcpServers = (
 }
 
 /**
- * Single MCP server hook — read + update. Fetches via the list endpoint with
- * an id filter (separate SWR cache entry from the unfiltered list). Mutations
+ * Single MCP server hook — read + update. Shares the list cache so changes
+ * received while the detail is unmounted remain visible on return. Mutations
  * use refresh: ['/mcp-servers'] to auto-invalidate all /mcp-servers caches.
  */
 export const useMcpServer = (id: string) => {
   const { data, isLoading, refetch } = useQuery('/mcp-servers', {
-    query: { id },
     enabled: !!id
   })
 
-  useDataChange(id ? '/mcp-servers/:id' : [], (effects) => {
+  useDataChange(id ? ['/mcp-servers', '/mcp-servers/:id'] : [], (effects) => {
     if (effects.some((effect) => !effect.entityIds || effect.entityIds.includes(id))) void refetch()
   })
 
   const { updateMcpServer } = useMcpServerMutations(id)
 
-  const server = useMemo(() => data?.items?.[0], [data])
+  const server = useMemo(() => data?.items.find((item) => item.id === id), [data, id])
 
   return { server, isLoading, updateMcpServer }
 }

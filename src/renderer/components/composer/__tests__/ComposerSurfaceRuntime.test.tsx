@@ -5,16 +5,25 @@ import { t } from 'i18next'
 import { Profiler, useEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
+import { CommandProvider } from '@renderer/components/command/CommandProvider'
 import { QuickPanelProvider, useQuickPanelSession } from '@renderer/components/QuickPanel'
+import { useCommandHandler } from '@renderer/hooks/command'
+import type * as TabHooks from '@renderer/hooks/tab'
 
 import { ComposerLayerActiveProvider } from '../ComposerContext'
-import ComposerSurface, { type ComposerSurfaceActions } from '../ComposerSurfaceRuntime'
+import ComposerSurface, { type ComposerSurfaceActions, type ComposerSurfaceProps } from '../ComposerSurfaceRuntime'
 import { ComposerToolMenu, ComposerToolRuntimeProvider, useComposerToolDispatch } from '../ComposerToolRuntime'
 import { ComposerPanelSymbol } from '../quickPanel'
 import type { ComposerDraftToken } from '../tokens'
 import type { ComposerToolLauncher } from '../toolLauncher'
 
 vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
+
+vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
+  ...(await importOriginal<typeof TabHooks>()),
+  useIsActiveTab: () => true
+}))
 
 const COMMANDS = [{ command: '/goal' }]
 
@@ -28,6 +37,8 @@ function ScreenshotShortcut() {
 }
 
 interface FixtureOptions {
+  draftTokens?: ComposerSurfaceProps['draftTokens']
+  editingFollowup?: boolean
   showScreenshot?: boolean
   promptSuggestion?: string
   hasAgentCommands?: boolean
@@ -41,6 +52,8 @@ interface FixtureOptions {
 
 function Composer({
   select,
+  draftTokens,
+  editingFollowup,
   showScreenshot,
   promptSuggestion,
   tools = [{ label: 'Alpha' }, { label: 'Beta' }, { label: 'Gamma' }],
@@ -54,6 +67,8 @@ function Composer({
       text={text}
       onTextChange={setText}
       onCompositionChange={onCompositionChange}
+      draftTokens={draftTokens}
+      editingFollowup={editingFollowup}
       tokens={[]}
       managedTokenKinds={[]}
       onTokensChange={() => undefined}
@@ -133,6 +148,37 @@ function createFixture(select: (label: string) => void, options?: FixtureOptions
     </QuickPanelProvider>
   )
 }
+
+it('protects an empty queued edit and allows New Conversation once a restored quote is removed', async () => {
+  const create = vi.fn()
+  const user = userEvent.setup()
+  const draftTokens = [{ id: 'quote-1', kind: 'quote' as const, label: 'Quote', index: 0, textOffset: 0 }]
+  function Chat({ editing }: { editing: boolean }) {
+    useCommandHandler('topic.create', create)
+    return createFixture(vi.fn(), { draftTokens, editingFollowup: editing })
+  }
+  const page = (editing: boolean) => (
+    <CommandContextKeyProvider>
+      <CommandProvider>
+        <Chat editing={editing} />
+      </CommandProvider>
+    </CommandContextKeyProvider>
+  )
+  const { container, rerender } = render(page(false))
+  const editor = focusEditor(container)
+  await user.keyboard('{Control>}n{/Control}')
+  expect(create).not.toHaveBeenCalled()
+
+  rerender(page(true))
+  await user.keyboard('{Control>}a{/Control}{Backspace}')
+  expect(editor).toHaveFocus()
+  await user.keyboard('{Control>}n{/Control}')
+  expect(create).not.toHaveBeenCalled()
+
+  rerender(page(false))
+  await user.keyboard('{Control>}n{/Control}')
+  expect(create).toHaveBeenCalledOnce()
+})
 
 async function searchBeta(user: ReturnType<typeof userEvent.setup>) {
   await user.keyboard('/bet')

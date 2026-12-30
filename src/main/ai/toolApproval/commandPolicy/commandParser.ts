@@ -1,10 +1,9 @@
-import path from 'node:path'
+import type { Node } from '@vscode/tree-sitter-wasm'
 
-import { Language, Parser, type Node } from '@vscode/tree-sitter-wasm'
+import { type CommandDialect, createCommandParser, initializeCommandParser } from '@main/ai/utils/shellGrammar'
 
-import { application } from '@application'
+export { type CommandDialect, initializeCommandParser }
 
-export type CommandDialect = 'bash' | 'powershell'
 export interface CommandRange {
   start: number
   end: number
@@ -95,25 +94,6 @@ const MAX_INPUT = 65_536
 const MAX_NODES = 10_000
 const MAX_TREE_DEPTH = 128
 export const MAX_COMMAND_NESTING = 8
-let languages: Record<CommandDialect, Language> | undefined
-let initialization: Promise<void> | undefined
-
-/** Grammar tables are immutable; each invocation disposes its own parser and syntax tree. A failed load retries. */
-export function initializeCommandParser(): Promise<void> {
-  initialization ??= (async () => {
-    const assets = application.getPath('feature.agents.command_parser_assets')
-    await Parser.init({ locateFile: (filename: string) => path.join(assets, filename) })
-    const [bash, powershell] = await Promise.all([
-      Language.load(path.join(assets, 'tree-sitter-bash.wasm')),
-      Language.load(path.join(assets, 'tree-sitter-powershell.wasm'))
-    ])
-    languages = { bash, powershell }
-  })().catch((error: unknown) => {
-    initialization = undefined
-    throw error
-  })
-  return initialization
-}
 
 function children(node: Node): Node[] {
   return node.namedChildren.filter((child): child is Node => child !== null)
@@ -306,7 +286,6 @@ function isSplitHerestringPrefix(node: Node, dialect: CommandDialect): boolean {
 
 /** Parses syntax without executing input. Call initializeCommandParser before the synchronous bridge. */
 export function parseCommandSyntax(text: string, dialect: CommandDialect, source = 0): CommandAnalysis {
-  if (!languages) throw new Error('Command parser has not been initialized')
   const result: CommandAnalysis = {
     sources: [{ text, dialect }],
     commands: [],
@@ -321,8 +300,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
   if (text.length > MAX_INPUT) {
     diagnostic('input-limit', { start: 0, end: text.length, source })
   }
-  const parser = new Parser()
-  parser.setLanguage(languages[dialect])
+  const parser = createCommandParser(dialect)
   const deadline = performance.now() + 200
   const tree = parser.parse(text.slice(0, MAX_INPUT), undefined, {
     progressCallback: () => performance.now() > deadline

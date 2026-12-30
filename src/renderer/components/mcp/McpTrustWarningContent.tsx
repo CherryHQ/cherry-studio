@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 
 import type { McpServer } from '@shared/data/types/mcpServer'
-
+import { maskMcpUrl } from '@shared/utils/vault'
 export type PreviewServer = Pick<McpServer, 'baseUrl' | 'command' | 'args' | 'cwd' | 'env' | 'headers'>
 
 export const getCommandPreview = (server: Pick<McpServer, 'command' | 'args'>): string => {
@@ -25,7 +25,7 @@ const PreviewField = ({ label, value }: { label: string; value: string }) =>
 
 export const McpServerConfigPreview = ({ server }: { server: PreviewServer }) => {
   const { t } = useTranslation()
-  const baseUrl = server.baseUrl?.trim() || ''
+  const baseUrl = maskMcpUrl(server.baseUrl?.trim() || '')
   const connectionPreview = baseUrl || getCommandPreview(server)
   const workingDirectory = !baseUrl && server.cwd?.trim() ? server.cwd : ''
 
