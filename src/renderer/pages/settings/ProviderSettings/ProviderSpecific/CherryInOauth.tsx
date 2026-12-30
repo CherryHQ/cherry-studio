@@ -159,6 +159,9 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
       setBalanceInfo(null)
       setBalanceLoadError(false)
       void refreshHasToken()
+      // The cleared card must not stay blank: reload the balance for whichever account the
+      // runtime ended up on. A failed reload surfaces the inline error with a retry.
+      if (hasOAuthToken) void fetchData()
       logger.error('OAuth error:', error as Error)
       toast.error(t('settings.provider.oauth.error'))
     } finally {

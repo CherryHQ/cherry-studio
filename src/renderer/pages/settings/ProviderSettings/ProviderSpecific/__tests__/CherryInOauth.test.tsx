@@ -103,9 +103,13 @@ describe('CherryInOauth balance card', () => {
     providerOverride.current = null
   })
 
-  it('clears the previous account balance when re-authorization fails after new tokens are persisted', async () => {
-    // Account A is loaded and shown.
-    mockSignedIn(() => Promise.resolve(balance))
+  it('reloads the balance for the new account when re-authorization fails after new tokens are persisted', async () => {
+    // Account A is loaded and shown; the reload after the failure answers for account B.
+    let loads = 0
+    mockSignedIn(() => {
+      loads += 1
+      return Promise.resolve(loads === 1 ? balance : { ...balance, balance: 7.5 })
+    })
     // No enabled keys, so the card offers re-authorization.
     providerOverride.current = { ...provider, apiKeys: [] }
     // Runtime persists account B's key, then the follow-up step fails.
@@ -120,7 +124,31 @@ describe('CherryInOauth balance card', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.oauth.cherryIn.login_button' }))
 
     await waitFor(() => expect(oauthWithCherryIn).toHaveBeenCalled())
-    await waitFor(() => expect(screen.queryByText('$12.30')).not.toBeInTheDocument())
+    // Account A's figure is dropped, and the card reloads instead of staying blank.
+    await screen.findByText('$7.50')
+    expect(screen.queryByText('$12.30')).not.toBeInTheDocument()
+  })
+
+  it('replaces a loaded balance with the error state when a refresh fails, and restores it on retry', async () => {
+    let attempts = 0
+    mockSignedIn(() => {
+      attempts += 1
+      if (attempts === 2) return Promise.reject(new Error('boom'))
+      return Promise.resolve(attempts === 1 ? balance : { ...balance, balance: 99 })
+    })
+    const user = userEvent.setup()
+
+    render(<CherryInOauth providerId="cherryin" />)
+    await screen.findByText('$12.30')
+
+    // A top-up window focus refresh fails: a stale figure must not stay presented as current.
+    await user.click(screen.getByRole('button', { name: 'settings.provider.oauth.topup' }))
+    fireEvent(window, new Event('focus'))
+    await screen.findByText('settings.provider.oauth.balance_load_failed')
+    expect(screen.queryByText('$12.30')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'common.retry' }))
+    await screen.findByText('$99.00')
   })
 
   it('shows the balance when the request succeeds', async () => {
@@ -141,7 +169,7 @@ describe('CherryInOauth balance card', () => {
     expect(screen.getByRole('button', { name: 'common.retry' })).toBeInTheDocument()
   })
 
-  it('does not silently clear the balance: a failed retry keeps the error state until a retry succeeds', async () => {
+  it('keeps the error state across a failed retry until a retry succeeds', async () => {
     let attempts = 0
     mockSignedIn(() => {
       attempts += 1
