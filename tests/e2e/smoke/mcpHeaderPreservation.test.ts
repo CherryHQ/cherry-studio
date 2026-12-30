@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 
 import type { McpServer } from '../../../src/shared/data/types/mcpServer'
+import { MASKED_VAULT_SECRET } from '../../../src/shared/utils/vault'
 import { openMcpServers } from '../regression/helpers/settings'
 import { expect, test } from './fixtures/electron.fixture'
 
@@ -9,6 +10,7 @@ test('MCP detail save preserves literal hashes in persisted and outgoing headers
   test.setTimeout(120_000)
   const name = `issue-22060-header-${randomUUID()}`
   const authorization = 'Bearer xxx-proxy@!@#'
+  const maskedAuthorization = MASKED_VAULT_SECRET + authorization.slice(-4)
   const requests: {
     method: string | undefined
     rpcMethod?: string
@@ -147,7 +149,7 @@ test('MCP detail save preserves literal hashes in persisted and outgoing headers
     await headers.fill(`# ignored=value\nAuthorization=${authorization}`)
     const save = content.getByRole('button', { name: 'Save', exact: true })
     await save.click()
-    await expect.poll(async () => (await matchingRows())[0]?.headers?.Authorization).toBe(authorization)
+    await expect.poll(async () => (await matchingRows())[0]?.headers?.Authorization).toBe(maskedAuthorization)
     const saved = persisted
     await content.getByRole('switch').first().check()
     await expect
@@ -162,7 +164,7 @@ test('MCP detail save preserves literal hashes in persisted and outgoing headers
     })
     await expect
       .poll(async () => (await matchingRows()).map((row) => row.headers))
-      .toEqual([{ Authorization: authorization }])
+      .toEqual([{ Authorization: maskedAuthorization }])
     for (const method of ['initialize', 'tools/list']) {
       const observed = requests.filter((request) => request.rpcMethod === method)
       expect(observed.length).toBeGreaterThan(0)
@@ -181,7 +183,14 @@ test('MCP detail save preserves literal hashes in persisted and outgoing headers
       .filter({ has: mainWindow.getByText(name, { exact: true }) })
       .click()
     await content.getByRole('radio', { name: 'General', exact: true }).click()
-    await expect(headers).toHaveValue(`Authorization=${authorization}`)
+    await expect(headers).toHaveValue(`Authorization=${maskedAuthorization}`)
+    const credential = form.getByText('Headers Authorization', { exact: true }).locator('..')
+    const revealed = credential.locator('input[readonly]')
+    await credential.getByRole('button', { name: 'Show credential', exact: true }).click()
+    await expect(revealed).toBeVisible()
+    await expect(revealed).toHaveValue(authorization)
+    await credential.getByRole('button', { name: 'Hide credential', exact: true }).click()
+    await expect(revealed).toHaveCount(0)
     await headers.scrollIntoViewIfNeeded()
     await expect(headers).toBeInViewport()
     const p = testInfo.outputPath('mcp-header-preserved.png')

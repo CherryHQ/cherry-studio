@@ -51,12 +51,16 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await page.evaluate(() => window.api.preference.set('menu.presentation_mode', 'cherry'))
     await selectSidebarApp(page, 'Chat')
     sidebarWidth = await resizeGlobalSidebar(page, 6)
-    // Normalize tabs left by earlier cases through the same close actions users have.
-    const normalTabs = tabs.filter({ has: page.getByRole('button', { name: 'Close Tab', exact: true }) })
+    // Normal tabs sit directly in the strip. Pinned tabs have their own group.
+    const normalTabs = strip.locator(':scope > [data-tab-id]')
     if ((await normalTabs.count()) > 1) {
-      const retainedId = await normalTabs.first().getAttribute('data-tab-id')
-      await menu(strip.locator(`[data-tab-id="${retainedId}"]`), 'Close Other Tabs')
-      await expect(normalTabs).toHaveCount(1)
+      const active = strip.locator('[data-tab-id][data-active="true"]')
+      const retainedId = await active.getAttribute('data-tab-id')
+      const retained = strip.locator(`[data-tab-id="${retainedId}"]`)
+      const retainedIsNormal = (await retained.and(normalTabs).count()) === 1
+      await menu(retained, 'Close Other Tabs')
+      await expect(normalTabs).toHaveCount(retainedIsNormal ? 1 : 0)
+      await expect(retained).toHaveAttribute('data-active', 'true')
     }
     while ((await tabs.count()) > 1) {
       const id = await tabs.last().getAttribute('data-tab-id')

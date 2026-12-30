@@ -33,7 +33,7 @@ import { longUserMessageExpansion } from '../scenarios/longUserMessageExpansion'
 import { networkProxySettings } from '../scenarios/networkProxySettings'
 import { notificationSettings } from '../scenarios/notificationSettings'
 
-test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
+test(...caseDefinition('MP-104'), async ({ app, mainWindow: page }, testInfo) => {
   const attachScreenshot = async (name: string) => {
     const path = testInfo.outputPath(`${name}.png`)
     await writeFile(path, await captureMaskedScreenshot(page, getSensitiveConfigValues()))
@@ -105,6 +105,12 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
     // Older releases list dependencies under System, outside the Tools submenu.
     if (await navigation.getByText('其他', { exact: true }).isVisible()) {
       toolSections.push({ name: '本地工具', marker: content.getByRole('button', { name: '添加工具', exact: true }) })
+    }
+    if (
+      app.record.mode === 'branch' ||
+      (await builtinTools.getByRole('button', { name: '脱敏', exact: true }).isVisible())
+    ) {
+      toolSections.push({ name: '脱敏', marker: content.getByRole('switch', { name: '启用隐私脱敏', exact: true }) })
     }
     await expect(builtinTools.getByRole('button')).toHaveCount(toolSections.length)
     for (const section of toolSections) {
