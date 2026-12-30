@@ -139,7 +139,7 @@ import {
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { SessionMessageContentSearchItem } from '@shared/data/api/schemas/search'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
-import type { MessageProvenance } from '@shared/data/types/conversationImport'
+import { MessageProvenanceSchema, type MessageProvenance } from '@shared/data/types/conversationImport'
 import {
   AGENT_SESSION_MESSAGE_SEARCH_ROLES,
   type CherryUIMessage,
@@ -198,7 +198,7 @@ import {
 } from './agentSessionMessageTree'
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { presentCodexHistory } from './importedCodexText'
-import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
+import { matchImportedToolText, presentClaudeHistory, presentImportedTools } from './importedHistoryText'
 import {
   inspectSessionProvenance,
   isCodexSetupMessageSql,
@@ -1124,6 +1124,61 @@ export class AgentSessionMessageService {
       )
       .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
       .get()
+  }
+
+  /**
+   * Detect imported tool-only transcripts (`system` rows with provenance) strictly after the latest `/clear`.
+   * Stops at `root` or `data-clear` inside SQLite so transition previews never hydrate discarded pre-clear history.
+   */
+  hasImportedToolHistoryTx(tx: DbOrTx, sessionId: string, branchHeadId: string): boolean {
+    const candidates = tx.all<{ id: string; provenance: string | null }>(sql`
+      WITH RECURSIVE path(id, parent_id, role, depth, stop_here) AS (
+        SELECT
+          m.id,
+          m.parent_id,
+          m.role,
+          0,
+          CASE WHEN m.role = 'root' OR EXISTS (
+            SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
+          ) THEN 1 ELSE 0 END
+        FROM agent_session_message m
+        WHERE m.session_id = ${sessionId} AND m.id = ${branchHeadId}
+        UNION ALL
+        SELECT
+          parent.id,
+          parent.parent_id,
+          parent.role,
+          path.depth + 1,
+          CASE WHEN parent.role = 'root' OR EXISTS (
+            SELECT 1 FROM agent_session_message_part p WHERE p.message_id = parent.id AND p.type = 'data-clear'
+          ) THEN 1 ELSE 0 END
+        FROM path
+        JOIN agent_session_message parent ON parent.session_id = ${sessionId} AND parent.id = path.parent_id
+        WHERE path.stop_here = 0 AND path.parent_id IS NOT NULL AND path.depth < 4096
+      )
+      SELECT p.id, a.value AS provenance
+      FROM path p
+      JOIN app_state a ON a.key = 'conversation-import:message:' || ${sessionId} || ':' || p.id
+      WHERE p.stop_here = 0 AND p.role = 'system'
+    `)
+    if (candidates.length === 0) return false
+    const validIds = candidates
+      .filter((row) => {
+        if (!row.provenance) return false
+        try {
+          return MessageProvenanceSchema.safeParse(JSON.parse(row.provenance)).success
+        } catch {
+          return false
+        }
+      })
+      .map((row) => row.id)
+    if (validIds.length === 0) return false
+    const parts = tx
+      .select({ payload: sessionMessagePartsTable.payload })
+      .from(sessionMessagePartsTable)
+      .where(and(inArray(sessionMessagePartsTable.messageId, validIds), eq(sessionMessagePartsTable.type, 'text')))
+      .all()
+    return parts.some((row) => row.payload.type === 'text' && matchImportedToolText(row.payload.text))
   }
 
   markInputLocallyHandledTx(tx: DbOrTx, sessionId: string, messageId: string, contextId: string): void {

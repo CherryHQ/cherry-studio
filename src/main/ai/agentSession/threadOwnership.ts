@@ -7,12 +7,8 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService, type BranchContextRow } from '@data/services/AgentSessionContextService'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@data/services/agentSessionForkContract'
-import {
-  ensureAgentSessionRootTx,
-  getAgentSessionHead,
-  readAgentSessionPath
-} from '@data/services/agentSessionMessageTree'
-import { matchImportedToolText } from '@data/services/importedHistoryText'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import type { MessageSnapshot } from '@shared/data/types/message'
 
 declare const idKind: unique symbol
@@ -426,18 +422,12 @@ function matchesTargetRuntime(context: HarnessContext, target: ExecutionPlanTarg
   return true
 }
 
-/** Detect imported tool-only transcripts (`system` rows with provenance) after the latest `/clear`. */
+/**
+ * Detect imported tool-only transcripts (`system` rows with provenance) strictly after the latest `/clear`.
+ * Delegates to `AgentSessionMessageService` so transition previews stop at `/clear` in SQLite without hydrating history.
+ */
 export function hasImportedToolHistoryTx(tx: DbOrTx, sessionId: string, branchHeadId: string): boolean {
-  const path = readAgentSessionPath(tx, sessionId, branchHeadId)
-  const boundary = path.findLastIndex((row) => row.data.parts?.some((part) => part.type === 'data-clear'))
-  return path
-    .slice(boundary + 1)
-    .some(
-      (row) =>
-        row.role === 'system' &&
-        Boolean(row.provenance) &&
-        Boolean(row.data.parts?.some((part) => part.type === 'text' && matchImportedToolText(part.text)))
-    )
+  return agentSessionMessageService.hasImportedToolHistoryTx(tx, sessionId, branchHeadId)
 }
 
 /** Plan reuse, resume-with-delta, or fresh-context handoff for the target agent runtime. */
@@ -475,7 +465,10 @@ export function planSessionTransitionTx(
         [executionPlanProof]: true,
         kind: 'create_fresh',
         target,
-        handoffCutoffMessageId: view.hasVisibleHistory ? preTurnBranchHead : null,
+        handoffCutoffMessageId:
+          view.hasVisibleHistory || hasImportedToolHistoryTx(tx, sessionId, preTurnBranchHead)
+            ? preTurnBranchHead
+            : null,
         supersedesPriorSessionContexts: false
       },
       latestContext: view.branchContext,

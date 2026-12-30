@@ -20,6 +20,7 @@ import type { MessageSnapshot } from '@shared/data/types/message'
 
 import { DEFAULT_HANDOFF_MAX_TOKENS, readHistoryForDirective } from '../sessionHistory'
 import { resolvePendingSeedDirective, resolveTurnHandover } from '../sessionTransition'
+import { hasImportedToolHistoryTx } from '../threadOwnership'
 
 const dbh = setupTestDatabase()
 
@@ -446,5 +447,128 @@ describe('resolveTurnHandover', () => {
         admittedContextId: hPi.id
       })
     ).toEqual({ history: { kind: 'none' } })
+  })
+
+  it('preserves imported tool-only history when editing and resending the first Pi Durable continuation', async () => {
+    const snapPi1: MessageSnapshot = { id: 'ag-pi-1', name: 'Pi One', emoji: '🤖' }
+    const piOne = agentService.getAgent('ag-pi-1')!
+    const rootId = dbh.db.transaction((tx) => ensureAgentSessionRootTx(tx, 'session-1'))
+    const imported = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: rootId,
+      message: {
+        role: 'system',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: '[Historical tool result: shell]\n\nbuild passed' }] }
+      }
+    })
+    dbh.db
+      .insert(appStateTable)
+      .values({
+        key: `conversation-import:message:session-1:${imported.id}`,
+        value: { source: 'codex', sourceOrder: 0 }
+      })
+      .run()
+
+    const h1 = contexts.activateContext(prepareDurableBranch('session-1', imported.id).id, '1', {
+      supersedeSession: false
+    }).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: imported.id,
+      contextId: h1.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        messageSnapshot: snapPi1,
+        data: { parts: [{ type: 'text', text: 'initial continuation' }] }
+      }
+    })
+    messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: u1.id,
+      contextId: h1.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: snapPi1,
+        data: { parts: [{ type: 'text', text: 'first reply', state: 'done' }] }
+      }
+    })
+
+    const editPlan = messages.readEditSnapshotTx(dbh.db, 'session-1', u1.id).plan
+    const { editedUser, reserved } = dbh.db.transaction((tx) => {
+      messages.replaceEditBranchTx(tx, 'session-1', editPlan)
+      const userRow = messages.saveMessage(
+        {
+          sessionId: 'session-1',
+          parentId: imported.id,
+          message: {
+            role: 'user',
+            status: 'success',
+            messageSnapshot: snapPi1,
+            data: { parts: [{ type: 'text', text: 'edited continuation' }] }
+          }
+        },
+        { db: tx }
+      )
+      const replyRow = messages.saveMessage(
+        {
+          sessionId: 'session-1',
+          parentId: userRow.id,
+          message: { role: 'assistant', status: 'pending', messageSnapshot: snapPi1, data: { parts: [] } }
+        },
+        { db: tx }
+      )
+      const fresh = reserveDurableBranchTx(tx, 'session-1', userRow.id, randomUUID())
+      messages.stampMessageContextTx(tx, 'session-1', [userRow.id, replyRow.id], fresh.id)
+      return { editedUser: userRow, reserved: fresh }
+    })
+
+    expect(reserved.handoffStatus).toBe('pending')
+    expect(reserved.handoffCutoffMessageId).toBe(imported.id)
+    const handover = resolveTurnHandover(dbh.db, {
+      sessionId: 'session-1',
+      userMessageId: editedUser.id,
+      agent: piOne,
+      target: { kind: 'pi-durable', agentId: piOne.id, agentUpdatedAt: piOne.updatedAt },
+      admittedContextId: reserved.id
+    })
+    expect(handover).toEqual({
+      history: { kind: 'full', cutoffMessageId: imported.id, maxTokens: DEFAULT_HANDOFF_MAX_TOKENS }
+    })
+    const serialized = await readHistoryForDirective('session-1', editedUser.id, handover.history)
+    expect(JSON.stringify(serialized)).toContain('build passed')
+  })
+
+  it('stops imported tool-only history detection at a data-clear boundary', () => {
+    const rootId = dbh.db.transaction((tx) => ensureAgentSessionRootTx(tx, 'session-1'))
+    const imported = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: rootId,
+      message: {
+        role: 'system',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: '[Historical tool result: shell]\n\npre-clear output' }] }
+      }
+    })
+    dbh.db
+      .insert(appStateTable)
+      .values({
+        key: `conversation-import:message:session-1:${imported.id}`,
+        value: { source: 'codex', sourceOrder: 0 }
+      })
+      .run()
+    expect(hasImportedToolHistoryTx(dbh.db, 'session-1', imported.id)).toBe(true)
+
+    const clearMsg = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: imported.id,
+      message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+    })
+    expect(hasImportedToolHistoryTx(dbh.db, 'session-1', clearMsg.id)).toBe(false)
+    const freshAfterClear = prepareDurableBranch('session-1', clearMsg.id)
+    expect(freshAfterClear.handoffStatus).toBe('none')
+    expect(freshAfterClear.handoffCutoffMessageId).toBeNull()
   })
 })

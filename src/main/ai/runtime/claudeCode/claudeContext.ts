@@ -9,6 +9,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import {
+  hasImportedToolHistoryTx,
   inspectTurnBranchTx,
   planSessionTransition,
   resolveBranchContextAllocationTx,
@@ -53,7 +54,9 @@ export function prepareClaudeBranch(
     const cutoff =
       allocation.cutoffMessageId && (Boolean(allocation.branchContext) || !nativeId || opening)
         ? allocation.cutoffMessageId
-        : opening && !nativeId && allocation.hasVisibleHistory
+        : opening &&
+            !nativeId &&
+            (allocation.hasVisibleHistory || hasImportedToolHistoryTx(tx, sessionId, allocation.preTurnBranchHead))
           ? allocation.preTurnBranchHead
           : null
     const boundImmediately = Boolean(db && nativeId)
@@ -74,7 +77,10 @@ export function rebuildClaudeBranch(context: AgentSessionContextRow, messageId?:
   const { reserved, detached } = application.get('DbService').withWriteTx((tx) => {
     const anchor = messageId ?? getAgentSessionHead(tx, context.sessionId)
     const view = anchor ? inspectTurnBranchTx(tx, context.sessionId, anchor, 'claude-code') : undefined
-    const cutoff = view?.hasVisibleHistory ? view.settledHead : null
+    const cutoff =
+      view && (view.hasVisibleHistory || hasImportedToolHistoryTx(tx, context.sessionId, view.settledHead))
+        ? view.settledHead
+        : null
     return contexts.rebuildFileBranchTx(tx, context, cutoff)
   })
   if (detached) contexts.notifyReclaimable([detached])

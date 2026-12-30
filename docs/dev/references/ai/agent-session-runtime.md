@@ -1563,12 +1563,14 @@ existing migration below.
 ## First submission without native history
 
 `AgentSessionRuntimeService` supplies a selected product-history prefix as model-only
-`AgentRuntimeCommand.context` when a branch has a pending handoff or no previous native
-input (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
-`inspectTurnBranchTx` and `resolveExecutionTransition`). The generic
-`readSessionHistory` reader walks `beforeMessageId`, clamps slices strictly to
-`Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the current
-input and unfinished deliveries, folds only turns strictly before a verified
+`AgentRuntimeCommand.context` when `resolveTurnHandover` (or `resolvePendingSeedDirective`,
+also used by `PiDurableRuntimeConnection.runSlashCommand`) emits a `full` or `delta`
+`HistoryDirective` (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
+`inspectTurnBranchTx`, `planSessionTransitionTx`, and branch reservation helpers, including
+imported tool-only transcripts via `hasImportedToolHistoryTx`). `readHistoryForDirective`
+delegates to the pure serializer in `sessionHistory.ts`, which walks `beforeMessageId`, clamps
+slices strictly to `Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the
+current input and unfinished deliveries, folds only turns strictly before a verified
 `firstKeptMessageId` when the latest completed non-`in-loop` `data-compaction-anchor`
 carries both a `summary` and a verified cut boundary (falling back to ordinary bounded
 history otherwise so unsummarized retained turns are never lost), and whitelists role

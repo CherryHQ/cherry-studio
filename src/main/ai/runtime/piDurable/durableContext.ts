@@ -8,7 +8,11 @@ import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { resolveBranchContextAllocationTx, resolveBranchOwnershipTx } from '@main/ai/agentSession/threadOwnership'
+import {
+  hasImportedToolHistoryTx,
+  resolveBranchContextAllocationTx,
+  resolveBranchOwnershipTx
+} from '@main/ai/agentSession/threadOwnership'
 
 export function allocateDurableBackendTx(tx: DbOrTx) {
   return contexts.createDurableStoreTx(tx, `${uuid()}.sqlite`, 'creating')
@@ -27,16 +31,17 @@ export function reserveDurableBranchTx(
       .from(agentSessionMessageTable)
       .where(and(eq(agentSessionMessageTable.sessionId, sessionId), eq(agentSessionMessageTable.id, anchorMessageId)))
       .get()?.parentId
-    const hasVisibleHistory =
+    const hasHandoffHistory =
       parentId !== null && parentId !== undefined
-        ? resolveBranchOwnershipTx(tx, sessionId, parentId, 'pi-durable').hasVisibleHistory
+        ? resolveBranchOwnershipTx(tx, sessionId, parentId, 'pi-durable').hasVisibleHistory ||
+          hasImportedToolHistoryTx(tx, sessionId, parentId)
         : false
     return contexts.reserveBranchTx(tx, {
       id: nativeId,
       sessionId,
       runtimeKind: 'pi-durable',
       durableStoreId: allocateDurableBackendTx(tx).id,
-      ...(hasVisibleHistory && parentId
+      ...(hasHandoffHistory && parentId
         ? {
             handoffCutoffMessageId: parentId,
             handoffStatus: 'pending' as const

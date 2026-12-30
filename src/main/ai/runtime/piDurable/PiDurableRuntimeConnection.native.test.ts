@@ -3322,6 +3322,40 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls).toHaveLength(0)
   })
 
+  it('seeds pending imported history once through executeCommand(/goal) and retains it across reopen', async () => {
+    message('Remember mango from the imported conversation')
+    const selected = messages.saveMessage({
+      sessionId: input.sessionId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Mango recorded' }] } }
+    })
+    input.branchHead = selected.id
+    const first = await connect()
+    expect(contexts.context(first.connection.contextId!).handoffStatus).toBe('pending')
+
+    await expect(
+      first.connection.executeCommand({
+        command: { name: 'goal', description: '', argumentHint: '', builtin: true },
+        args: '',
+        requestId: 'goal-seed-pending-history',
+        branchHead: selected.id
+      })
+    ).resolves.toMatchObject({
+      title: 'No goal is set. Use /goal <objective> to create one.'
+    })
+    expect(script.calls).toHaveLength(0)
+    expect(contexts.context(first.connection.contextId!).handoffStatus).toBe('delivered')
+    await first.connection.close()
+
+    const reopened = await connect()
+    const followup = message('What did I tell you to remember?')
+    await reopened.connection.send({ message: followup })
+    await savedAnswer(reopened)
+    const request = JSON.stringify(script.calls[0].messages)
+    expect(request).toContain('Mango recorded')
+    expect(request).toContain('What did I tell you to remember?')
+    expect(request.match(/Previous conversation history/g)).toHaveLength(1)
+  })
+
   it.each([false, true])(
     'reads the current workspace Skill descriptor for slash completion (Cursor=%s)',
     async (cursor) => {
