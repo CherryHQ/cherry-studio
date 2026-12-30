@@ -569,6 +569,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       )
     },
     Input: ({ props }) => {
+      const { embedded } = useGenUi()
       const id = useId()
       const [value = '', setValue, interactive] = useField<string>(props)
       return (
@@ -576,7 +577,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
           {props.multiline ? (
             <TextareaInput
               id={id}
-              rows={3}
+              rows={embedded ? 2 : 3}
+              className={embedded ? 'text-xs' : undefined}
+              aria-label={props.label ? undefined : props.placeholder}
               value={value}
               onValueChange={setValue}
               placeholder={props.placeholder}
@@ -639,6 +642,17 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     CheckboxGroup: ({ props }) => {
       const id = useId()
       const [value = [], setValue, interactive] = useField<string[]>(props)
+      if (props.hideLabel && props.options.length === 1 && props.label?.trim()) {
+        const [option] = props.options
+        return (
+          <Checkbox
+            aria-label={props.label}
+            checked={value.includes(option)}
+            disabled={!interactive}
+            onCheckedChange={(checked) => setValue(checked === true ? [option] : [])}
+          />
+        )
+      }
       return (
         <FieldShell label={props.label} required={props.required} labelId={`${id}-label`}>
           <div role="group" aria-labelledby={props.label ? `${id}-label` : undefined} className="grid gap-2">

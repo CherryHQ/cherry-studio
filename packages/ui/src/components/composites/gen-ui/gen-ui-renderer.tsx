@@ -23,8 +23,12 @@ export interface GenUiRendererProps {
   actions?: ReadonlyMap<string, () => void>
   /** Field values to start from, such as an unsent draft. Read on mount only. */
   initialValues?: Readonly<Record<string, unknown>>
-  /** Receives every field value after each change, for keeping the draft. */
-  onValuesChange?: (values: Record<string, unknown>) => void
+  /** A host already providing a form surface can omit the automatic surrounding card. */
+  embedded?: boolean
+  /** Controlled fields override internal drafts. Uncontrolled fields and filters keep their local state. */
+  values?: ReadonlyMap<string, unknown>
+  /** A live surface also receives the exact field edited, including local filters excluded from drafts. */
+  onValuesChange?: (values: Record<string, unknown>, edit?: { name: string; value: unknown }) => void
   /** Turns an Image's file path into a URL the page can load. Without one, such an Image shows its alt text. */
   resolveImagePath?: (path: string) => string | undefined
   /** Draws Images in place of a plain `img`. */
@@ -78,6 +82,8 @@ export function GenUiRenderer({
   onSend,
   actions,
   initialValues,
+  embedded = false,
+  values: controlled,
   onValuesChange,
   resolveImagePath,
   imageComponent,
@@ -85,7 +91,10 @@ export function GenUiRenderer({
   className
 }: GenUiRendererProps) {
   const root = useRef<HTMLDivElement>(null)
-  const document = useMemo(() => readGenUi(input, { complete: !streaming }), [input, streaming])
+  const document = useMemo(
+    () => readGenUi(input, { complete: !streaming, wrapForm: !embedded }),
+    [input, streaming, embedded]
+  )
   const [view, setView] = useState<ViewState>(() => ({
     values: new Map(Object.entries(initialValues ?? {})),
     selected: new Map(),
@@ -94,8 +103,11 @@ export function GenUiRenderer({
   // Streaming gaps are temporary. A complete replacement retires missing or incompatible identities.
   if (document && !streaming && document !== view.document) setView(reconcile(view, document))
   const state = useMemo(
-    () => (document ? resolveGenUiForm(document, view.values) : { values: new Map(), buttons: new Map() }),
-    [document, view.values]
+    () =>
+      document
+        ? resolveGenUiForm(document, controlled ? new Map([...view.values, ...controlled]) : view.values)
+        : { values: new Map(), buttons: new Map() },
+    [document, view.values, controlled]
   )
   const spec = useMemo(
     () => document && toRenderSpec(document, state.values, view.sorts),
@@ -115,13 +127,16 @@ export function GenUiRenderer({
     (name: string, value: unknown) => {
       const values = new Map(view.values).set(name, value)
       setView((prev) => ({ ...prev, values }))
-      if (!localFields.has(name))
-        onValuesChange?.(Object.fromEntries([...values].filter(([field]) => !localFields.has(field))))
+      if (!onValuesChange) return
+      const draft = Object.fromEntries([...values].filter(([field]) => !localFields.has(field)))
+      if (actions) onValuesChange(draft, { name, value })
+      else if (!localFields.has(name)) onValuesChange(draft)
     },
-    [view.values, onValuesChange, localFields]
+    [view.values, onValuesChange, localFields, actions]
   )
   const context: GenUiContextValue = {
     document,
+    embedded,
     root,
     interactive: interactive && !streaming,
     streaming,
