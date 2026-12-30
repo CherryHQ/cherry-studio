@@ -2085,6 +2085,7 @@
   "error.diagnosis.codex_model_unsupported": "Codex cannot use this model with the current account or CLI version. Switch models, or upgrade the CLI in Agent Services and try again.",
   "error.diagnosis.compaction_content_filtered": "The provider's content filter blocked the automatic context compaction summary",
   "error.diagnosis.content": "Content blocked by safety system, please modify and retry",
+  "error.diagnosis.content_decode_failed": "The provider could not decode a content part. Check the messages/content index in the error details, then remove or re-attach that content before retrying.",
   "error.diagnosis.context_length": "The provider rejected this request because it exceeds the input or context limit. Shorten the input or start a new chat.",
   "error.diagnosis.default_model_unavailable": "AI diagnosis couldn't run with your default model. Check the model in Settings and try again.",
   "error.diagnosis.deprecated": "This model has been retired, please switch to another model",

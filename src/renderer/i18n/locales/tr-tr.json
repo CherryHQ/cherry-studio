@@ -2085,6 +2085,7 @@
   "error.diagnosis.codex_model_unsupported": "Codex bu modeli mevcut hesap veya CLI sürümüyle kullanamıyor. Modeli değiştirin veya Ajan Hizmetleri bölümünden CLI sürümünü yükseltip yeniden deneyin.",
   "error.diagnosis.compaction_content_filtered": "Sağlayıcının içerik filtresi otomatik bağlam sıkıştırma özetini engelledi",
   "error.diagnosis.content": "İçerik güvenlik sistemi tarafından engellendi; içeriği değiştirip yeniden deneyin",
+  "error.diagnosis.content_decode_failed": "Sağlayıcı içeriğin bir bölümünün kodunu çözemedi. Hata ayrıntılarındaki messages/content dizinini kontrol edin, ardından yeniden denemeden önce bu içeriği kaldırın veya yeniden ekleyin.",
   "error.diagnosis.context_length": "Sağlayıcı, girdi veya bağlam sınırı aşıldığı için isteği reddetti. Girdiyi kısaltın veya yeni bir sohbet başlatın.",
   "error.diagnosis.default_model_unavailable": "Yapay zekâ tanılaması varsayılan modelinizle çalıştırılamadı. Ayarlardan modeli kontrol edip yeniden deneyin.",
   "error.diagnosis.deprecated": "Bu model kullanımdan kaldırıldı; başka bir modele geçin",

@@ -2125,6 +2125,7 @@
   "error.diagnosis.codex_model_unsupported": "Codex nie może użyć tego modelu z bieżącym kontem lub wersją CLI. Przełącz model lub zaktualizuj CLI w Usługach agentów i spróbuj ponownie.",
   "error.diagnosis.compaction_content_filtered": "Filtr treści dostawcy zablokował automatyczne podsumowanie kompresji kontekstu",
   "error.diagnosis.content": "Treść została zablokowana przez system bezpieczeństwa, zmodyfikuj ją i spróbuj ponownie",
+  "error.diagnosis.content_decode_failed": "Dostawca nie mógł zdekodować części zawartości. Sprawdź indeks messages/content w szczegółach błędu, a następnie usuń lub ponownie dołącz tę zawartość przed kolejną próbą.",
   "error.diagnosis.context_length": "Dostawca odrzucił żądanie z powodu przekroczenia limitu danych wejściowych lub kontekstu. Skróć tekst lub rozpocznij nowy czat.",
   "error.diagnosis.default_model_unavailable": "Diagnoza AI nie mogła zostać uruchomiona z modelem domyślnym. Sprawdź model w ustawieniach i spróbuj ponownie.",
   "error.diagnosis.deprecated": "Ten model został wycofany, przełącz się na inny model",

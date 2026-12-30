@@ -2235,6 +2235,20 @@ required service tier.`
     expect(screen.getByText(detail, { exact: false })).toBeVisible()
   })
 
+  it.each([
+    ['en', enUS],
+    ['zh-CN', zhCN]
+  ] as const)('keeps the rejected content location with recovery guidance in %s (#25606)', (_language, catalog) => {
+    const key = 'error.diagnosis.content_decode_failed'
+    mocks.translations.set(key, catalog[key])
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    const detail = 'API Error: 400 messages.193.content.2: base64 decode error'
+    render(<ErrorBlock partId="message-1-part-0" error={serializeError(new Error(detail))} message={message} />)
+    expect(screen.getByText(catalog[key])).toBeVisible()
+    expect(screen.getByText(/messages\.193\.content\.2/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
   it('keeps the rejected document location alongside recovery guidance (#27613)', () => {
     const key = 'error.diagnosis.document_input_rejected'
     mocks.translations.set(key, enUS[key])

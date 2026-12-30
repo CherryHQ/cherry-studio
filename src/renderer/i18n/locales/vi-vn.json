@@ -2085,6 +2085,7 @@
   "error.diagnosis.codex_model_unsupported": "Codex không thể sử dụng mô hình này với tài khoản hoặc phiên bản CLI hiện tại. Hãy đổi mô hình hoặc nâng cấp CLI trong Dịch vụ tác nhân rồi thử lại.",
   "error.diagnosis.compaction_content_filtered": "Bộ lọc nội dung của nhà cung cấp đã chặn bản tóm tắt nén ngữ cảnh tự động",
   "error.diagnosis.content": "Nội dung bị chặn bởi hệ thống an toàn, vui lòng sửa đổi và thử lại",
+  "error.diagnosis.content_decode_failed": "Nhà cung cấp không thể giải mã một phần nội dung. Hãy kiểm tra chỉ mục messages/content trong chi tiết lỗi, rồi xóa hoặc đính kèm lại nội dung đó trước khi thử lại.",
   "error.diagnosis.context_length": "Nhà cung cấp đã từ chối yêu cầu vì vượt quá giới hạn đầu vào hoặc ngữ cảnh. Hãy rút ngắn nội dung nhập hoặc bắt đầu cuộc trò chuyện mới.",
   "error.diagnosis.default_model_unavailable": "Chẩn đoán bằng AI không thể chạy với mô hình mặc định. Hãy kiểm tra mô hình trong phần Cài đặt và thử lại.",
   "error.diagnosis.deprecated": "Mô hình này đã ngừng hoạt động, vui lòng chuyển sang mô hình khác",

@@ -2085,6 +2085,7 @@
   "error.diagnosis.codex_model_unsupported": "当前账号或 CLI 版本无法使用此模型。请切换模型，或前往智能体服务升级 Codex CLI 后重试。",
   "error.diagnosis.compaction_content_filtered": "上下文自动压缩的摘要请求被服务商内容安全策略拦截，本轮对话已暂停",
   "error.diagnosis.content": "内容被安全系统拦截，请修改后重试",
+  "error.diagnosis.content_decode_failed": "服务商无法解码某个内容部分。请查看错误详情中的 messages/content 下标，移除或重新附加对应内容后再试。",
   "error.diagnosis.context_length": "请求超出输入或上下文限制，服务商已拒绝该请求。请缩短输入内容或开始新对话。",
   "error.diagnosis.default_model_unavailable": "AI 诊断无法通过默认模型运行。请在设置中检查该模型后重试。",
   "error.diagnosis.deprecated": "该模型已弃用，请更换其他模型",
