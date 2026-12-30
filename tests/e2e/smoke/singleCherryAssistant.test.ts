@@ -151,6 +151,17 @@ test('keeps Cherry Assistant as the sole built-in Agent across restart and handl
     expect(restoredBuiltins[0].id).toBe(assistantId)
     expect((await listSessions(page)).some((session) => session.agentId === assistantId)).toBe(true)
 
+    // Returning to the kept-alive Work tab opens the restored conversation instead of a blank page.
+    const activeTab = page.locator('[data-tab-id][data-active="true"]')
+    const visibleEmptyText = page
+      .getByText(enUs['selector.agent.empty_text'], { exact: true })
+      .filter({ visible: true })
+    const visibleComposer = uiLocator(page, 'chat.composer').filter({ visible: true })
+    await page.locator('[data-tab-id]').first().click()
+    await expect(activeTab).toHaveText('Cherry Assistant')
+    await expect(visibleComposer).toBeVisible()
+    await expect(visibleEmptyText).toHaveCount(0)
+
     // AC18: Keeping a session when deleting its Agent leaves the session readable without showing the empty state.
     await page.evaluate(async (agentId) => {
       await window.api.ipcApi.request('ai.agent.delete_permanently', { agentId, deleteSessions: false })
@@ -162,7 +173,8 @@ test('keeps Cherry Assistant as the sole built-in Agent across restart and handl
         window.api.ipcApi.request('navigation.open_route_in_main', { path: `/app/agents?sessionId=${sessionId}` }),
       orphanSession!.id
     )
-    await expect(page.getByText(enUs['selector.agent.empty_text'], { exact: true })).toHaveCount(0)
+    await expect(uiLocator(page, 'agent.view').filter({ visible: true })).toBeVisible()
+    await expect(visibleEmptyText).toHaveCount(0)
 
     // AC4: Permanent deletion survives a restart without recreating Cherry Assistant or Cherry Support.
     await closeElectronApp(app)
