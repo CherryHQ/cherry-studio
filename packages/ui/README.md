@@ -484,5 +484,10 @@ content inset. Internal scrollbar track spacing is part of the primitive and rem
 An ancestor with padding still insets the whole scroll region. For edge-aligned nested lists,
 keep the group full width, pad its heading and content separately, and reserve a separate lane
 for the outer scrollbar when both tracks can be visible. Preserve native scroll chaining.
-The `cherry-scroll-area/no-container-padding` Oxlint rule checks explicit consumer padding;
-it cannot decide whether an ancestor's inset is intentional or verify rendered geometry.
+Use `orientation="none"` (or narrow `orientation` to the active scroll axis) when temporarily
+disabling scrolling on a `ScrollArea`; overriding `overflow-hidden`/`overflow-y-hidden` on
+`viewportProps` or hiding `[data-slot="scroll-area-scrollbar"]` via CSS leaves Radix scrollbars
+and viewport scrollability out of sync.
+The `cherry-scroll-area/no-container-padding` and `cherry-scroll-area/no-viewport-overflow-hide`
+Oxlint rules check these consumer contracts; they cannot decide whether an ancestor's inset is
+intentional or verify rendered geometry.
