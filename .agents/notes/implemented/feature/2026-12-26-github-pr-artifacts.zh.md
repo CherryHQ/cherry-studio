@@ -6,6 +6,8 @@ Status: implemented
 
 当前的[制品页签](../../../../plugins/github/src/ui/GitHubPrArtifactsTab.tsx)运行在 GitHub 的隔离 WebView 内。[页面契约](../../../../plugins/github/src/server/pageContract.ts)提供制品读取操作。凭据留在服务端。
 
+[SDK 查询提案](../../proposed/architecture/2026-12-30-github-server-queries.md)计划在验证通过后将完整报告列表从 `ctx.cache` 迁到 `ctx.query`。下文的凭据与版本检查、按需加载、保留上限和部分失败处理规则继续适用。
+
 ## Problem
 
 评审者原先需要离开 PR 收件箱或工作区面板，才能阅读附在 PR 上的验证报告。检查日志只能覆盖评审的另一个环节。

@@ -6,6 +6,8 @@ Status: implemented
 
 **官方包的读取路径**。下文的 `usePluginQuery` 迁移记录描述当时的内置 UI。[官方插件](../../../../docs/dev/references/plugin/README.md)在 Server 的 `ctx.cache` 中共享资源。[宿主](../../../../src/renderer/services/SurfaceViews.ts)按窗口和会话共享插槽快照。已验证的语义事件或清缓存会使相关快照失效。[隔离页面](../../../../packages/plugin-sdk/src/page/index.ts)共用各自文档的一条通知流，只接收递增版本号。审批或执行期间暂缓通知，结束后按当前页面的权限重新读取。不同页面保留各自的编辑状态。
 
+[SDK 查询提案](../../proposed/architecture/2026-12-30-github-server-queries.md)计划在第 3 节的 `ctx.cache` 命名空间之外提供 `ctx.query`，并将第 6 节中 GitHub 的共享读取和视图刷新规则迁到该客户端。各类资源验证完成前仍走现有路径。自行管理的缓存条目、宿主的激活与缓存代次检查、类型安全事件及窗口内的 SWR 桥接继续生效。
+
 ## Problem
 
 插件的数据新鲜度、跨窗口缓存与事件驱动的 UI 更新目前缺乏统一的缓存一致性模型。宿主、SDK 与内置插件之间存在四个相互耦合的结构性缺陷：

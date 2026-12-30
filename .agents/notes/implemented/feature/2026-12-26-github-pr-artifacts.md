@@ -6,6 +6,8 @@ English | [中文](2026-12-26-github-pr-artifacts.zh.md)
 
 The [current tab](../../../../plugins/github/src/ui/GitHubPrArtifactsTab.tsx) runs in the isolated GitHub WebView. The [page contract](../../../../plugins/github/src/server/pageContract.ts) exposes artifact reads. Credentials stay on the Server.
 
+The [SDK query proposal](../../proposed/architecture/2026-12-30-github-server-queries.md) would move complete report lists from `ctx.cache` to `ctx.query` once verified. The credential and revision checks, lazy loading, retention limits and partial failure behavior below still apply.
+
 ## Problem
 
 Reviewers had to leave the PR inbox or workspace panel to read a verification report attached to a pull request. Check logs cover a different part of the review.

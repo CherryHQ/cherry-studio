@@ -8,6 +8,8 @@ The [host extension decision](../architecture/2026-12-28-plugin-host-extensions.
 
 The [official Git decision](../architecture/2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
 
+The [SDK query proposal](../../proposed/architecture/2026-12-30-github-server-queries.md) would use `ctx.query` for the PR, CI and timeline reads in section 3. GitHub defines their keys and remote results stay disposable. Worktree ownership, review progress and user interactions remain here.
+
 ## Problem
 
 Cherry Studio's Agent workspace executes coding tasks across Pi Durable, Claude Code, Codex, and ACP runtimes, but lacks integrated version control, Git worktree workflows, per-turn change review, and GitHub Pull Request operations. Users must leave Cherry for terminals and browsers to inspect diffs by turn/stage/commit, track reviewed files, diagnose failing CI logs, resolve merge conflicts, review or merge PRs, and isolate tasks in feature worktrees against a target branch.
