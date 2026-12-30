@@ -1822,46 +1822,97 @@ describe('CodeCliService', () => {
         expect(writtenToml).toContain('api_key = "sk-toml-other"')
         expect(writtenToml).toContain('api_key = "sk-toml-new"')
         expect(writtenToml).not.toContain('sk-toml-old')
-
-        realFs.mkdirSync(path.join(dir, '.factory'), { recursive: true })
-        realFs.writeFileSync(
-          path.join(dir, '.factory', 'settings.json'),
-          JSON.stringify({
-            customModels: [
-              { model: 'gpt-5', displayName: '[Cherry Studio] Old', apiKey: 'sk-cherry-old' },
-              { model: 'user-model', displayName: 'User Model', apiKey: 'sk-factory-user' },
-              { model: 'shared-model', displayName: 'Endpoint A', apiKey: 'sk-shared-a' },
-              { model: 'shared-model', displayName: 'Endpoint B', apiKey: 'sk-shared-b' }
-            ]
-          })
-        )
-        await codeCliService.writeConfigFiles({
-          cliTool: 'factory-droid',
-          files: [
-            {
-              target: 'factory-settings',
-              content: JSON.stringify({
-                customModels: [
-                  { model: 'shared-model', displayName: 'Endpoint B', apiKey: '••••••••' },
-                  { model: 'user-model', displayName: 'User Model', apiKey: '••••••••' },
-                  { model: 'gpt-5', displayName: '[Cherry Studio] New', apiKey: 'sk-cherry-new' }
-                ]
-              })
-            }
-          ]
-        })
-        expect(JSON.parse(realFs.readFileSync(path.join(dir, '.factory', 'settings.json'), 'utf8'))).toEqual({
-          customModels: [
-            { model: 'shared-model', displayName: 'Endpoint B', apiKey: 'sk-shared-b' },
-            { model: 'user-model', displayName: 'User Model', apiKey: 'sk-factory-user' },
-            { model: 'gpt-5', displayName: '[Cherry Studio] New', apiKey: 'sk-cherry-new' }
-          ]
-        })
       } finally {
         if (origImpl) vi.mocked(application.getPath).mockImplementation(origImpl)
         realFs.rmSync(dir, { recursive: true, force: true })
       }
     })
+    it('restores Factory custom model keys only for unique unchanged targets', async ({ onTestFinished }) => {
+      const realFs = await vi.importActual<typeof fs>('node:fs')
+      const realOs = await vi.importActual<typeof Os>('node:os')
+      const { application } = await import('@application')
+      const dir = realFs.mkdtempSync(path.join(realOs.tmpdir(), 'code-cli-factory-'))
+      const original = vi.mocked(application.getPath).getMockImplementation()
+      onTestFinished(() => {
+        if (original) vi.mocked(application.getPath).mockImplementation(original)
+        realFs.rmSync(dir, { recursive: true, force: true })
+      })
+      vi.mocked(application.getPath).mockImplementation((_key, filename) => (filename ? path.join(dir, filename) : dir))
+      const { codeCliService } = await loadModules()
+      const { codeCliRequestSchemas } = await import('@shared/ipc/schemas/codeCli')
+      const file = path.join(dir, '.factory', 'settings.json')
+      realFs.mkdirSync(path.dirname(file))
+      const first = { model: 'shared', baseUrl: 'https://a.invalid/v1', provider: 'openai', apiKey: 'fixture-a' }
+      const second = { ...first, baseUrl: 'https://b.invalid/v1', apiKey: 'fixture-b' }
+      const third = { ...first, provider: 'anthropic', apiKey: 'fixture-c' }
+      const config = (customModels: unknown[]) => JSON.stringify({ customModels })
+      const write = (content: string) =>
+        codeCliService.writeConfigFiles({ cliTool: 'factory-droid', files: [{ target: 'factory-settings', content }] })
+      const read = () => realFs.readFileSync(file, 'utf8')
+      const disk = config([first, second, third])
+      realFs.writeFileSync(file, disk)
+      const { files } = await codeCliService.readConfig(
+        codeCliRequestSchemas['code_cli.read_config'].input.parse({
+          targets: ['factory-settings'],
+          preview: { cliTool: 'factory-droid', providerId: 'fixture' }
+        })
+      )
+      const [a, b, c] = JSON.parse(files[0].content!).customModels
+      expect([a.apiKey, b.apiKey, c.apiKey]).toEqual(['••••••••', '••••••••', '••••••••'])
+      await write(config([c, b, a]))
+      expect(read()).toBe(config([third, second, first]))
+
+      const named = [
+        { ...first, displayName: 'Alpha' },
+        { ...second, displayName: 'Beta' }
+      ]
+      realFs.writeFileSync(file, config(named))
+      await write(config([{ ...b, displayName: 'Alpha' }]))
+      expect(read()).toBe(config([{ ...second, displayName: 'Alpha' }]))
+
+      for (const draft of [
+        [{ ...a, baseUrl: 'https://other.invalid' }],
+        [{ ...a, provider: 'different' }],
+        [{ ...a, model: 'other' }],
+        [a, { ...a, displayName: 'copy' }],
+        [{ ...a, baseUrl: undefined }],
+        [{ ...a, provider: undefined }]
+      ]) {
+        realFs.writeFileSync(file, config([first]))
+        await expect(write(config(draft))).rejects.toThrow(/configuration has changed/)
+        expect(read()).toBe(config([first]))
+      }
+      const duplicateTarget = config([a]).replace('"baseUrl":', '"baseUrl":"https://other.invalid","baseUrl":')
+      await expect(write(duplicateTarget)).rejects.toThrow(/configuration has changed/)
+      expect(read()).toBe(config([first]))
+      const swapped = config([
+        { ...a, id: 'two' },
+        { ...b, id: 'one' }
+      ])
+      const identified = config([
+        { ...first, id: 'one' },
+        { ...second, id: 'two' }
+      ])
+      realFs.writeFileSync(file, identified)
+      await expect(write(swapped)).rejects.toThrow(/configuration has changed/)
+      expect(read()).toBe(identified)
+      for (const ambiguous of [
+        config([first, { ...first, id: '', apiKey: 'fixture-other' }]),
+        config([first, { ...first, displayName: 'other', apiKey: 'fixture-other' }]),
+        config([first, second]).replace(
+          '"https://b.invalid/v1"',
+          '"https://b.invalid/v1","baseUrl":"https://a.invalid/v1"'
+        )
+      ]) {
+        realFs.writeFileSync(file, ambiguous)
+        await expect(write(config([a]))).rejects.toThrow(/configuration has changed/)
+        expect(read()).toBe(ambiguous)
+      }
+      const replacement = { ...a, baseUrl: 'https://new.invalid', apiKey: 'fixture-new' }
+      await write(config([replacement]))
+      expect(read()).toBe(config([replacement]))
+    })
+
     it.each([CodeCli.HERMES, CodeCli.DEEPSEEK_HARNESS])(
       'enforces the %s service write guard before touching files',
       async (tool) => {

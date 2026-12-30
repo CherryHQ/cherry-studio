@@ -1084,6 +1084,10 @@ function uniqueItemCandidateKeys<T>(
     if (model && displayName) keys.push(`model:${model}|displayName:${displayName}`)
     return keys
   })
+  return uniqueCandidates(candidatesPerItem)
+}
+
+function uniqueCandidates(candidatesPerItem: string[][]): string[][] {
   const counts = new Map<string, number>()
   for (const keys of candidatesPerItem) {
     for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1)
@@ -1112,7 +1116,27 @@ function isCredentialPath(path: readonly string[]): boolean {
   return Boolean(field && (CREDENTIAL_FIELD.test(field) || path.at(-2) === 'env'))
 }
 
-function restoreJsonMaskedContent(diskContent: string, draftContent: string): string {
+// A display label can move to another model. Bind the credential to the exact target on both sides.
+function factoryModelKeys(items: JsonNode[]): string[][] | undefined {
+  const candidates: string[][] = []
+  for (const item of items) {
+    if (item.type !== 'object' || !item.children) return undefined
+    const fields = new Map(item.children.map((prop) => [prop.children?.[0]?.value, prop.children?.[1]?.value]))
+    // Dropping an ambiguous sibling could make another entry look unique.
+    if (fields.size !== item.children.length) return undefined
+    const id = fields.get('id')
+    if (fields.has('id') && (typeof id !== 'string' || !id.trim())) return undefined
+    const model = fields.get('model')
+    const baseUrl = fields.get('baseUrl')
+    const provider = fields.get('provider')
+    const valid =
+      [model, baseUrl, provider].every((value) => typeof value === 'string' && value.trim()) && URL.canParse(baseUrl)
+    candidates.push(valid ? [JSON.stringify([model, baseUrl, provider, id])] : [])
+  }
+  return uniqueCandidates(candidates)
+}
+
+function restoreJsonMaskedContent(diskContent: string, draftContent: string, factory: boolean): string {
   const diskErrors: ParseError[] = []
   const draftErrors: ParseError[] = []
   const diskRoot = parseTree(diskContent, diskErrors)
@@ -1136,6 +1160,14 @@ function restoreJsonMaskedContent(diskContent: string, draftContent: string): st
         const keyNode = prop.children?.[0]
         const valNode = prop.children?.[1]
         if (keyNode?.type === 'string' && typeof keyNode.value === 'string' && valNode) {
+          if (
+            factory &&
+            paths[0].length === 0 &&
+            keyNode.value === 'customModels' &&
+            (valNode.type !== 'array' ||
+              node.children.filter((prop) => prop.children?.[0]?.value === 'customModels').length !== 1)
+          )
+            continue
           walk(
             valNode,
             paths.map((p) => [...p, keyNode.value as string]),
@@ -1144,7 +1176,11 @@ function restoreJsonMaskedContent(diskContent: string, draftContent: string): st
         }
       }
     } else if (node.type === 'array' && node.children) {
-      const keySets = uniqueItemCandidateKeys(node.children, readJsonField)
+      const keySets =
+        factory && paths[0].length === 1 && paths[0][0] === 'customModels'
+          ? factoryModelKeys(node.children)
+          : uniqueItemCandidateKeys(node.children, readJsonField)
+      if (!keySets) return
       node.children.forEach((child, index) => {
         const keys = keySets[index]
         if (keys.length) {
@@ -1352,7 +1388,7 @@ async function restoreMaskedConfigFiles(
     const language = CLI_CONFIG_FILE_SPECS[file.target].language
     const content =
       language === 'json'
-        ? restoreJsonMaskedContent(diskContent, file.content)
+        ? restoreJsonMaskedContent(diskContent, file.content, file.target === 'factory-settings')
         : language === 'yaml'
           ? restoreYamlMaskedContent(diskContent, file.content)
           : language === 'toml'
