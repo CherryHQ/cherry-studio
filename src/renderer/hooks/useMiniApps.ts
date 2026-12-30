@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cacheService } from '@data/CacheService'
@@ -131,6 +131,217 @@ async function settleAndInvalidate(
   return fulfilled.map((r) => r.value)
 }
 
+interface MiniAppActionsDeps {
+  allApps: MiniApp[]
+  tabsContext: ReturnType<typeof useOptionalTabsContext>
+  invalidate: ReturnType<typeof useInvalidateCache>
+  removeSidebarShortcut: ReturnType<typeof useSidebarShortcuts>['remove']
+  postMiniApp: (input: { body: CreateMiniAppDto }) => Promise<MiniApp>
+  applyMiniAppOrder: (orderedItems: MiniApp[]) => Promise<void>
+  patchAppTrigger: (input: { params: { appId: string }; body: UpdateMiniAppDto }) => Promise<MiniApp>
+  patchMiniAppOrderTrigger: (input: {
+    params: { id: string }
+    body: { before: string } | { after: string } | { position: 'first' | 'last' }
+  }) => Promise<unknown>
+  patchMiniAppOrderBatchTrigger: (input: {
+    body: {
+      moves: Array<{ id: string; anchor: { before: string } | { after: string } | { position: 'first' | 'last' } }>
+    }
+  }) => Promise<unknown>
+  deleteAppTrigger: (input: { params: { appId: string } }) => Promise<unknown>
+}
+
+function createMiniAppActions(depsRef: { current: MiniAppActionsDeps }) {
+  // Batch PATCH/DELETE via dataApiService (for Promise.allSettled batch ops where
+  // a single template useMutation would share isMutating/error state incorrectly)
+  const patchApp = async (appId: string, body: UpdateMiniAppDto) => {
+    try {
+      const result = await dataApiService.patch(`/mini-apps/${encodeURIComponent(appId)}`, { body })
+      await depsRef.current.invalidate('/mini-apps')
+      return result
+    } catch (error) {
+      logger.error('Failed to patch mini app', { appId, error: toDataApiError(error) })
+      throw toDataApiError(error)
+    }
+  }
+
+  /**
+   * Single-item status flip. Use this for hide / show / pin / unpin actions.
+   *
+   * Command-style — caller names the row and the target state. No inference
+   * about untouched rows, so region-filtered views can call this safely without
+   * accidentally affecting rows the caller never saw.
+   */
+  const updateAppStatus = async (appId: string, status: MiniApp['status']) => {
+    try {
+      return await depsRef.current.patchAppTrigger({ params: { appId }, body: { status } })
+    } catch (error) {
+      logger.error('Failed to update app status', { appId, error: toDataApiError(error) })
+      throw toDataApiError(error)
+    }
+  }
+
+  const closeMiniAppTabs = (appId: string) => {
+    if (cacheService.get('mini_app.split')?.appId === appId) cacheService.set('mini_app.split', null)
+    const context = depsRef.current.tabsContext
+    context?.closeTabs(context.tabs.filter((tab) => miniAppIdFromTabUrl(tab.url) === appId).map((tab) => tab.id))
+    webviewRuntimeService.release(miniAppResourceKey(appId))
+  }
+
+  const hideMiniApp = async (appId: string) => {
+    const updated = await updateAppStatus(appId, 'disabled')
+    closeMiniAppTabs(appId)
+    return updated
+  }
+
+  /**
+   * Batch status flip. Each entry is an explicit {appId, status} change.
+   * Rows not present in `updates` are not touched — there is no diff against
+   * the current cache, so this is safe to call from a region-filtered context.
+   *
+   * Use for swap (move two columns) and reset (move all hidden back to
+   * enabled). Single-row actions belong on `updateAppStatus`.
+   *
+   * Throws an aggregated {@link DataApiErrorFactory.invalidOperation} when one
+   * or more PATCHes fail; the cache is invalidated either way so the UI
+   * reconciles with the DB on the next render.
+   */
+  const setAppStatusBulk = async (updates: ReadonlyArray<{ appId: string; status: MiniApp['status'] }>) => {
+    if (updates.length === 0) return Promise.resolve([] as MiniApp[])
+    return Promise.allSettled(updates.map((u) => patchApp(u.appId, { status: u.status }))).then((results) =>
+      settleAndInvalidate(results, depsRef.current.invalidate, 'setAppStatusBulk')
+    )
+  }
+
+  const createCustomMiniApp = async (dto: CreateMiniAppDto) => {
+    try {
+      return await depsRef.current.postMiniApp({ body: dto })
+    } catch (error) {
+      logger.error('Failed to create custom mini app', { error: toDataApiError(error) })
+      throw toDataApiError(error)
+    }
+  }
+
+  const syncOpenedCustomMiniApp = (updated: MiniApp) => {
+    const title = updated.nameKey ? i18n.t(updated.nameKey) : updated.name
+    // Uploaded logo → main-resolved `logoSrc`; preset key → `logo`.
+    const icon = updated.logoSrc ?? updated.logo
+    const context = depsRef.current.tabsContext
+    for (const tab of context?.tabs ?? []) {
+      if (miniAppIdFromTabUrl(tab.url) === updated.appId) {
+        context?.updateTab(tab.id, { title, icon })
+      }
+    }
+  }
+
+  const cleanupOpenedCustomMiniApp = (appId: string) => {
+    closeMiniAppTabs(appId)
+    depsRef.current.removeSidebarShortcut(createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.MINI_APP, appId))
+  }
+
+  const updateCustomMiniApp = async (appId: string, dto: UpdateMiniAppDto) => {
+    try {
+      const updated = await depsRef.current.patchAppTrigger({ params: { appId }, body: dto })
+      try {
+        syncOpenedCustomMiniApp(updated)
+      } catch (syncError) {
+        logger.error('Failed to sync opened custom mini app after update', { appId, error: syncError })
+      }
+      return updated
+    } catch (error) {
+      logger.error('Failed to update custom mini app', { appId, error: toDataApiError(error) })
+      throw toDataApiError(error)
+    }
+  }
+
+  const refreshCustomMiniApp = async (appId: string) => {
+    try {
+      const updated = await dataApiService.get(`/mini-apps/${encodeURIComponent(appId)}`)
+      syncOpenedCustomMiniApp(updated)
+    } catch (syncError) {
+      logger.error('Failed to sync custom mini app after logo update', { appId, error: syncError })
+    }
+
+    try {
+      await depsRef.current.invalidate('/mini-apps')
+    } catch (refreshError) {
+      logger.error('Failed to refresh mini apps after logo update', { appId, error: refreshError })
+    }
+  }
+
+  const removeCustomMiniApp = async (appId: string) => {
+    try {
+      const result = await depsRef.current.deleteAppTrigger({ params: { appId } })
+      // The row is already gone; a cleanup failure must not report the
+      // delete itself as failed.
+      try {
+        cleanupOpenedCustomMiniApp(appId)
+      } catch (syncError) {
+        logger.error('Failed to cleanup opened custom mini app after delete', { appId, error: syncError })
+      }
+      return result
+    } catch (error) {
+      logger.error('Failed to remove custom mini app', { appId, error: toDataApiError(error) })
+      throw toDataApiError(error)
+    }
+  }
+
+  /**
+   * Reorder miniApps. Pass the new ordered list (typically from a drag-and-drop
+   * callback). Internally diffs against current order and dispatches the
+   * minimal set of `PATCH /:id/order` or `PATCH /order:batch` calls.
+   */
+  const reorderMiniApps = async (orderedApps: MiniApp[]) => {
+    try {
+      await depsRef.current.applyMiniAppOrder(orderedApps)
+    } catch (error) {
+      logger.error('Failed to reorder mini apps', { error: toDataApiError(error) })
+      throw toDataApiError(error)
+    }
+  }
+
+  /**
+   * Reorder miniApps inside a status-backed list.
+   *
+   * Settings UI only passes the affected list, so compute moves against that
+   * list's own order-key baseline. The service validates the same scopes:
+   * `enabled` + `pinned` share the visible list; `disabled` stays hidden.
+   */
+  const reorderMiniAppsByStatus = async (status: MiniAppStatus | 'visible', orderedPartition: MiniApp[]) => {
+    const { allApps, invalidate, patchMiniAppOrderBatchTrigger, patchMiniAppOrderTrigger } = depsRef.current
+    const inScope = (app: MiniApp) => (status === 'visible' ? isVisibleStatus(app.status) : app.status === status)
+    const orderedIds = new Set(orderedPartition.map((app) => app.appId))
+    const currentPartition = allApps.filter((app) => orderedIds.has(app.appId) && inScope(app)).sort(compareOrderKey)
+    const moves = computeMinimalMoves(currentPartition, orderedPartition, 'appId')
+    if (moves.length === 0) return
+
+    try {
+      if (moves.length === 1) {
+        const [move] = moves
+        await patchMiniAppOrderTrigger({ params: { id: move.id }, body: move.anchor })
+      } else {
+        await patchMiniAppOrderBatchTrigger({ body: { moves } })
+      }
+    } catch (error) {
+      await invalidate('/mini-apps')
+      logger.error('Failed to reorder mini apps within status', { status, error: toDataApiError(error) })
+      throw toDataApiError(error)
+    }
+  }
+
+  return {
+    updateAppStatus,
+    hideMiniApp,
+    setAppStatusBulk,
+    createCustomMiniApp,
+    updateCustomMiniApp,
+    refreshCustomMiniApp,
+    removeCustomMiniApp,
+    reorderMiniApps,
+    reorderMiniAppsByStatus
+  }
+}
+
 export const useMiniApps = (options: { enabled?: boolean } = {}) => {
   const queryEnabled = options.enabled ?? true
   const { data, isLoading, error, mutate: refetch } = useQuery('/mini-apps', { enabled: queryEnabled })
@@ -203,27 +414,9 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
   const { openedKeepAliveMiniApps, currentMiniAppId, miniAppShow, splitOpen, splitMiniAppId } = useMiniAppRuntime()
   const { remove: removeSidebarShortcut } = useSidebarShortcuts()
   const tabsContext = useOptionalTabsContext()
-  const tabsContextRef = useRef(tabsContext)
-  tabsContextRef.current = tabsContext
 
   // === Mutations (DataApi) ===
   const invalidate = useInvalidateCache()
-
-  // Batch PATCH/DELETE via dataApiService (for Promise.allSettled batch ops where
-  // a single template useMutation would share isMutating/error state incorrectly)
-  const patchApp = useCallback(
-    async (appId: string, body: UpdateMiniAppDto) => {
-      try {
-        const result = await dataApiService.patch(`/mini-apps/${encodeURIComponent(appId)}`, { body })
-        await invalidate('/mini-apps')
-        return result
-      } catch (error) {
-        logger.error('Failed to patch mini app', { appId, error: toDataApiError(error) })
-        throw toDataApiError(error)
-      }
-    },
-    [invalidate]
-  )
 
   // Fixed-path mutations (useMutation with auto-refresh)
   const { trigger: postMiniApp } = useMutation('POST', '/mini-apps', {
@@ -248,197 +441,47 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
     refresh: ['/mini-apps']
   })
 
-  /**
-   * Single-item status flip. Use this for hide / show / pin / unpin actions.
-   *
-   * Command-style — caller names the row and the target state. No inference
-   * about untouched rows, so region-filtered views can call this safely without
-   * accidentally affecting rows the caller never saw.
-   */
-  const updateAppStatus = useCallback(
-    async (appId: string, status: MiniApp['status']) => {
-      try {
-        return await patchAppTrigger({ params: { appId }, body: { status } })
-      } catch (error) {
-        logger.error('Failed to update app status', { appId, error: toDataApiError(error) })
-        throw toDataApiError(error)
-      }
-    },
-    [patchAppTrigger]
-  )
-
-  const closeMiniAppTabs = useCallback((appId: string) => {
-    if (cacheService.get('mini_app.split')?.appId === appId) cacheService.set('mini_app.split', null)
-    const context = tabsContextRef.current
-    context?.closeTabs(context.tabs.filter((tab) => miniAppIdFromTabUrl(tab.url) === appId).map((tab) => tab.id))
-    webviewRuntimeService.release(miniAppResourceKey(appId))
-  }, [])
-
-  const hideMiniApp = useCallback(
-    async (appId: string) => {
-      const updated = await updateAppStatus(appId, 'disabled')
-      closeMiniAppTabs(appId)
-      return updated
-    },
-    [closeMiniAppTabs, updateAppStatus]
-  )
-
-  /**
-   * Batch status flip. Each entry is an explicit {appId, status} change.
-   * Rows not present in `updates` are not touched — there is no diff against
-   * the current cache, so this is safe to call from a region-filtered context.
-   *
-   * Use for swap (move two columns) and reset (move all hidden back to
-   * enabled). Single-row actions belong on `updateAppStatus`.
-   *
-   * Throws an aggregated {@link DataApiErrorFactory.invalidOperation} when one
-   * or more PATCHes fail; the cache is invalidated either way so the UI
-   * reconciles with the DB on the next render.
-   */
-  const setAppStatusBulk = useCallback(
-    async (updates: ReadonlyArray<{ appId: string; status: MiniApp['status'] }>) => {
-      if (updates.length === 0) return Promise.resolve([] as MiniApp[])
-      return Promise.allSettled(updates.map((u) => patchApp(u.appId, { status: u.status }))).then((results) =>
-        settleAndInvalidate(results, invalidate, 'setAppStatusBulk')
-      )
-    },
-    [patchApp, invalidate]
-  )
-
-  const createCustomMiniApp = useCallback(
-    async (dto: CreateMiniAppDto) => {
-      try {
-        return await postMiniApp({ body: dto })
-      } catch (error) {
-        logger.error('Failed to create custom mini app', { error: toDataApiError(error) })
-        throw toDataApiError(error)
-      }
-    },
-    [postMiniApp]
-  )
-
-  const syncOpenedCustomMiniApp = useCallback((updated: MiniApp) => {
-    const title = updated.nameKey ? i18n.t(updated.nameKey) : updated.name
-    // Uploaded logo → main-resolved `logoSrc`; preset key → `logo`.
-    const icon = updated.logoSrc ?? updated.logo
-    for (const tab of tabsContextRef.current?.tabs ?? []) {
-      if (miniAppIdFromTabUrl(tab.url) === updated.appId) {
-        tabsContextRef.current?.updateTab(tab.id, { title, icon })
-      }
+  const [depsRef] = useState<{ current: MiniAppActionsDeps }>(() => ({
+    current: {
+      allApps,
+      tabsContext,
+      invalidate,
+      removeSidebarShortcut,
+      postMiniApp,
+      applyMiniAppOrder,
+      patchAppTrigger,
+      patchMiniAppOrderTrigger,
+      patchMiniAppOrderBatchTrigger,
+      deleteAppTrigger
     }
-  }, [])
-
-  const cleanupOpenedCustomMiniApp = useCallback(
-    (appId: string) => {
-      closeMiniAppTabs(appId)
-      removeSidebarShortcut(createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.MINI_APP, appId))
-    },
-    [closeMiniAppTabs, removeSidebarShortcut]
-  )
-
-  const updateCustomMiniApp = useCallback(
-    async (appId: string, dto: UpdateMiniAppDto) => {
-      try {
-        const updated = await patchAppTrigger({ params: { appId }, body: dto })
-        try {
-          syncOpenedCustomMiniApp(updated)
-        } catch (syncError) {
-          logger.error('Failed to sync opened custom mini app after update', { appId, error: syncError })
-        }
-        return updated
-      } catch (error) {
-        logger.error('Failed to update custom mini app', { appId, error: toDataApiError(error) })
-        throw toDataApiError(error)
-      }
-    },
-    [patchAppTrigger, syncOpenedCustomMiniApp]
-  )
-
-  const refreshCustomMiniApp = useCallback(
-    async (appId: string) => {
-      try {
-        const updated = await dataApiService.get(`/mini-apps/${encodeURIComponent(appId)}`)
-        syncOpenedCustomMiniApp(updated)
-      } catch (syncError) {
-        logger.error('Failed to sync custom mini app after logo update', { appId, error: syncError })
-      }
-
-      try {
-        await invalidate('/mini-apps')
-      } catch (refreshError) {
-        logger.error('Failed to refresh mini apps after logo update', { appId, error: refreshError })
-      }
-    },
-    [invalidate, syncOpenedCustomMiniApp]
-  )
-
-  const removeCustomMiniApp = useCallback(
-    async (appId: string) => {
-      try {
-        const result = await deleteAppTrigger({ params: { appId } })
-        // The row is already gone; a cleanup failure must not report the
-        // delete itself as failed.
-        try {
-          cleanupOpenedCustomMiniApp(appId)
-        } catch (syncError) {
-          logger.error('Failed to cleanup opened custom mini app after delete', { appId, error: syncError })
-        }
-        return result
-      } catch (error) {
-        logger.error('Failed to remove custom mini app', { appId, error: toDataApiError(error) })
-        throw toDataApiError(error)
-      }
-    },
-    [cleanupOpenedCustomMiniApp, deleteAppTrigger]
-  )
-
-  /**
-   * Reorder miniApps. Pass the new ordered list (typically from a drag-and-drop
-   * callback). Internally diffs against current order and dispatches the
-   * minimal set of `PATCH /:id/order` or `PATCH /order:batch` calls.
-   */
-  const reorderMiniApps = useCallback(
-    async (orderedApps: MiniApp[]) => {
-      try {
-        await applyMiniAppOrder(orderedApps)
-      } catch (error) {
-        logger.error('Failed to reorder mini apps', { error: toDataApiError(error) })
-        throw toDataApiError(error)
-      }
-    },
-    [applyMiniAppOrder]
-  )
-
-  /**
-   * Reorder miniApps inside a status-backed list.
-   *
-   * Settings UI only passes the affected list, so compute moves against that
-   * list's own order-key baseline. The service validates the same scopes:
-   * `enabled` + `pinned` share the visible list; `disabled` stays hidden.
-   */
-  const reorderMiniAppsByStatus = useCallback(
-    async (status: MiniAppStatus | 'visible', orderedPartition: MiniApp[]) => {
-      const inScope = (app: MiniApp) => (status === 'visible' ? isVisibleStatus(app.status) : app.status === status)
-      const orderedIds = new Set(orderedPartition.map((app) => app.appId))
-      const currentPartition = allApps.filter((app) => orderedIds.has(app.appId) && inScope(app)).sort(compareOrderKey)
-      const moves = computeMinimalMoves(currentPartition, orderedPartition, 'appId')
-      if (moves.length === 0) return
-
-      try {
-        if (moves.length === 1) {
-          const [move] = moves
-          await patchMiniAppOrderTrigger({ params: { id: move.id }, body: move.anchor })
-        } else {
-          await patchMiniAppOrderBatchTrigger({ body: { moves } })
-        }
-      } catch (error) {
-        await invalidate('/mini-apps')
-        logger.error('Failed to reorder mini apps within status', { status, error: toDataApiError(error) })
-        throw toDataApiError(error)
-      }
-    },
-    [allApps, invalidate, patchMiniAppOrderBatchTrigger, patchMiniAppOrderTrigger]
-  )
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      allApps,
+      tabsContext,
+      invalidate,
+      removeSidebarShortcut,
+      postMiniApp,
+      applyMiniAppOrder,
+      patchAppTrigger,
+      patchMiniAppOrderTrigger,
+      patchMiniAppOrderBatchTrigger,
+      deleteAppTrigger
+    }
+  }, [
+    allApps,
+    applyMiniAppOrder,
+    deleteAppTrigger,
+    depsRef,
+    invalidate,
+    patchAppTrigger,
+    patchMiniAppOrderBatchTrigger,
+    patchMiniAppOrderTrigger,
+    postMiniApp,
+    removeSidebarShortcut,
+    tabsContext
+  ])
+  const [actions] = useState(() => createMiniAppActions(depsRef))
 
   return {
     allApps,
@@ -453,15 +496,15 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
     isLoading,
     error,
     refetch,
-    updateAppStatus,
-    hideMiniApp,
-    setAppStatusBulk,
-    createCustomMiniApp,
-    updateCustomMiniApp,
-    refreshCustomMiniApp,
-    removeCustomMiniApp,
-    reorderMiniApps,
-    reorderMiniAppsByStatus
+    updateAppStatus: actions.updateAppStatus,
+    hideMiniApp: actions.hideMiniApp,
+    setAppStatusBulk: actions.setAppStatusBulk,
+    createCustomMiniApp: actions.createCustomMiniApp,
+    updateCustomMiniApp: actions.updateCustomMiniApp,
+    refreshCustomMiniApp: actions.refreshCustomMiniApp,
+    removeCustomMiniApp: actions.removeCustomMiniApp,
+    reorderMiniApps: actions.reorderMiniApps,
+    reorderMiniAppsByStatus: actions.reorderMiniAppsByStatus
   }
 }
 

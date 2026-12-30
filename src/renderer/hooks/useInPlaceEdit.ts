@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
@@ -22,6 +22,163 @@ export interface UseInPlaceEditReturn {
   inputProps: React.InputHTMLAttributes<HTMLInputElement> & { ref: React.RefObject<HTMLInputElement | null> }
 }
 
+interface InPlaceEditDeps {
+  onSave: UseInPlaceEditOptions['onSave']
+  onCancel?: () => void
+  onError?: (error: unknown) => void
+  trimOnSave: boolean
+  editValue: string
+  setIsSaving: React.Dispatch<React.SetStateAction<boolean>>
+  setIsEditing: React.Dispatch<React.SetStateAction<boolean>>
+  setEditValue: React.Dispatch<React.SetStateAction<string>>
+  t: (key: string) => string
+}
+
+function createInPlaceEditActions(depsRef: { current: InPlaceEditDeps }) {
+  let originalValue = ''
+  let isSaving = false
+  let isMounted = true
+  let blurSaveTimer: number | null = null
+  let pendingBlurSave: (() => void) | null = null
+  let pointerDown = false
+  let pointerEndListener: (() => void) | null = null
+
+  const clearPendingBlurSave = () => {
+    if (blurSaveTimer !== null) {
+      window.clearTimeout(blurSaveTimer)
+      blurSaveTimer = null
+    }
+    if (pointerEndListener) {
+      window.removeEventListener('pointerup', pointerEndListener)
+      window.removeEventListener('pointercancel', pointerEndListener)
+      pointerEndListener = null
+    }
+    pendingBlurSave = null
+  }
+
+  const flushPendingBlurSave = () => {
+    const pendingSave = pendingBlurSave
+    clearPendingBlurSave()
+    pendingSave?.()
+  }
+
+  const startEdit = (initialValue: string) => {
+    clearPendingBlurSave()
+    depsRef.current.setIsEditing(true)
+    depsRef.current.setEditValue(initialValue)
+    originalValue = initialValue
+  }
+
+  const saveEdit = async () => {
+    if (isSaving) return
+    clearPendingBlurSave()
+
+    const { editValue, onError, onSave, setEditValue, setIsEditing, setIsSaving, t, trimOnSave } = depsRef.current
+    const finalValue = trimOnSave ? editValue.trim() : editValue
+    if (finalValue === originalValue) {
+      if (isMounted) setIsEditing(false)
+      return
+    }
+
+    isSaving = true
+    if (isMounted) setIsSaving(true)
+
+    try {
+      await onSave(finalValue)
+      if (isMounted) {
+        setIsEditing(false)
+        setEditValue('')
+      }
+    } catch (error) {
+      logger.error('Error saving in-place edit', { error })
+
+      // Call custom error handler if provided, otherwise show default toast
+      if (onError) {
+        onError(error)
+      } else {
+        toast.error(t('common.save_failed') || 'Failed to save')
+      }
+    } finally {
+      if (isMounted) setIsSaving(false)
+      isSaving = false
+    }
+  }
+
+  const cancelEdit = () => {
+    clearPendingBlurSave()
+    depsRef.current.setIsEditing(false)
+    depsRef.current.setEditValue('')
+    depsRef.current.onCancel?.()
+  }
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      void saveEdit()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      cancelEdit()
+    } else if (e.key === ' ' || e.key === 'Spacebar') {
+      e.stopPropagation()
+    }
+  }
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    depsRef.current.setEditValue(e.target.value)
+  }
+
+  const handleBlur = () => {
+    if (isSaving) return
+    clearPendingBlurSave()
+    pendingBlurSave = () => void saveEdit()
+
+    if (pointerDown) {
+      const handlePointerEnd = () => {
+        window.removeEventListener('pointerup', handlePointerEnd)
+        window.removeEventListener('pointercancel', handlePointerEnd)
+        pointerEndListener = null
+        blurSaveTimer = window.setTimeout(flushPendingBlurSave, 0)
+      }
+      pointerEndListener = handlePointerEnd
+      window.addEventListener('pointerup', handlePointerEnd, { once: true })
+      window.addEventListener('pointercancel', handlePointerEnd, { once: true })
+      return
+    }
+
+    blurSaveTimer = window.setTimeout(() => {
+      blurSaveTimer = null
+      flushPendingBlurSave()
+    }, 0)
+  }
+
+  const mount = () => {
+    isMounted = true
+  }
+
+  const unmount = () => {
+    isMounted = false
+  }
+
+  const setPointerDown = (value: boolean) => {
+    pointerDown = value
+  }
+
+  return {
+    mount,
+    unmount,
+    setPointerDown,
+    flushPendingBlurSave,
+    startEdit,
+    saveEdit,
+    cancelEdit,
+    handleKeyDown,
+    handleInputChange,
+    handleBlur
+  }
+}
+
 /**
  * A React hook that provides in-place editing functionality for text inputs
  * @param options - Configuration options for the in-place edit behavior
@@ -38,45 +195,47 @@ export function useInPlaceEdit(options: UseInPlaceEditOptions): UseInPlaceEditRe
   const [isSaving, setIsSaving] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
   const [editValue, setEditValue] = useState('')
-  const originalValueRef = useRef('')
-  const isSavingRef = useRef(false)
-  const isMountedRef = useRef(true)
   const inputRef = useRef<HTMLInputElement>(null)
-  const blurSaveTimerRef = useRef<number | null>(null)
-  const pendingBlurSaveRef = useRef<(() => void) | null>(null)
-  const pointerDownRef = useRef(false)
-  const pointerEndListenerRef = useRef<(() => void) | null>(null)
 
-  const clearPendingBlurSave = useCallback(() => {
-    if (blurSaveTimerRef.current !== null) {
-      window.clearTimeout(blurSaveTimerRef.current)
-      blurSaveTimerRef.current = null
+  const [depsRef] = useState<{ current: InPlaceEditDeps }>(() => ({
+    current: {
+      onSave,
+      onCancel,
+      onError,
+      trimOnSave,
+      editValue,
+      setIsSaving,
+      setIsEditing,
+      setEditValue,
+      t
     }
-    if (pointerEndListenerRef.current) {
-      window.removeEventListener('pointerup', pointerEndListenerRef.current)
-      window.removeEventListener('pointercancel', pointerEndListenerRef.current)
-      pointerEndListenerRef.current = null
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      onSave,
+      onCancel,
+      onError,
+      trimOnSave,
+      editValue,
+      setIsSaving,
+      setIsEditing,
+      setEditValue,
+      t
     }
-    pendingBlurSaveRef.current = null
-  }, [])
-
-  const flushPendingBlurSave = useCallback(() => {
-    const pendingSave = pendingBlurSaveRef.current
-    clearPendingBlurSave()
-    pendingSave?.()
-  }, [clearPendingBlurSave])
+  }, [depsRef, editValue, onCancel, onError, onSave, t, trimOnSave])
+  const [actions] = useState(() => createInPlaceEditActions(depsRef))
 
   useEffect(() => {
-    isMountedRef.current = true
+    actions.mount()
     const handlePointerDown = () => {
-      pointerDownRef.current = true
+      actions.setPointerDown(true)
     }
     const handlePointerEnd = () => {
-      pointerDownRef.current = false
+      actions.setPointerDown(false)
     }
     const handleWindowBlur = () => {
-      pointerDownRef.current = false
-      flushPendingBlurSave()
+      actions.setPointerDown(false)
+      actions.flushPendingBlurSave()
     }
 
     window.addEventListener('pointerdown', handlePointerDown, true)
@@ -84,24 +243,14 @@ export function useInPlaceEdit(options: UseInPlaceEditOptions): UseInPlaceEditRe
     window.addEventListener('pointercancel', handlePointerEnd, true)
     window.addEventListener('blur', handleWindowBlur)
     return () => {
-      isMountedRef.current = false
+      actions.unmount()
       window.removeEventListener('pointerdown', handlePointerDown, true)
       window.removeEventListener('pointerup', handlePointerEnd, true)
       window.removeEventListener('pointercancel', handlePointerEnd, true)
       window.removeEventListener('blur', handleWindowBlur)
-      flushPendingBlurSave()
+      actions.flushPendingBlurSave()
     }
-  }, [flushPendingBlurSave])
-
-  const startEdit = useCallback(
-    (initialValue: string) => {
-      clearPendingBlurSave()
-      setIsEditing(true)
-      setEditValue(initialValue)
-      originalValueRef.current = initialValue
-    },
-    [clearPendingBlurSave]
-  )
+  }, [actions])
 
   useLayoutEffect(() => {
     if (isEditing) {
@@ -112,104 +261,18 @@ export function useInPlaceEdit(options: UseInPlaceEditOptions): UseInPlaceEditRe
     }
   }, [autoSelectOnStart, isEditing])
 
-  const saveEdit = useCallback(async () => {
-    if (isSavingRef.current) return
-    clearPendingBlurSave()
-
-    const finalValue = trimOnSave ? editValue.trim() : editValue
-    if (finalValue === originalValueRef.current) {
-      if (isMountedRef.current) setIsEditing(false)
-      return
-    }
-
-    isSavingRef.current = true
-    if (isMountedRef.current) setIsSaving(true)
-
-    try {
-      await onSave(finalValue)
-      if (isMountedRef.current) {
-        setIsEditing(false)
-        setEditValue('')
-      }
-    } catch (error) {
-      logger.error('Error saving in-place edit', { error })
-
-      // Call custom error handler if provided, otherwise show default toast
-      if (onError) {
-        onError(error)
-      } else {
-        toast.error(t('common.save_failed') || 'Failed to save')
-      }
-    } finally {
-      if (isMountedRef.current) setIsSaving(false)
-      isSavingRef.current = false
-    }
-  }, [clearPendingBlurSave, trimOnSave, editValue, onSave, onError, t])
-
-  const cancelEdit = useCallback(() => {
-    clearPendingBlurSave()
-    setIsEditing(false)
-    setEditValue('')
-    onCancel?.()
-  }, [clearPendingBlurSave, onCancel])
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.nativeEvent.isComposing) return
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        void saveEdit()
-      } else if (e.key === 'Escape') {
-        e.preventDefault()
-        e.stopPropagation()
-        cancelEdit()
-      } else if (e.key === ' ' || e.key === 'Spacebar') {
-        e.stopPropagation()
-      }
-    },
-    [saveEdit, cancelEdit]
-  )
-
-  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setEditValue(e.target.value)
-  }, [])
-
-  const handleBlur = useCallback(() => {
-    if (isSavingRef.current) return
-    clearPendingBlurSave()
-    pendingBlurSaveRef.current = () => void saveEdit()
-
-    if (pointerDownRef.current) {
-      const handlePointerEnd = () => {
-        window.removeEventListener('pointerup', handlePointerEnd)
-        window.removeEventListener('pointercancel', handlePointerEnd)
-        pointerEndListenerRef.current = null
-        blurSaveTimerRef.current = window.setTimeout(flushPendingBlurSave, 0)
-      }
-      pointerEndListenerRef.current = handlePointerEnd
-      window.addEventListener('pointerup', handlePointerEnd, { once: true })
-      window.addEventListener('pointercancel', handlePointerEnd, { once: true })
-      return
-    }
-
-    blurSaveTimerRef.current = window.setTimeout(() => {
-      blurSaveTimerRef.current = null
-      flushPendingBlurSave()
-    }, 0)
-  }, [clearPendingBlurSave, flushPendingBlurSave, saveEdit])
-
   return {
     isEditing,
     isSaving,
-    startEdit,
-    saveEdit,
-    cancelEdit,
+    startEdit: actions.startEdit,
+    saveEdit: actions.saveEdit,
+    cancelEdit: actions.cancelEdit,
     inputProps: {
       ref: inputRef,
       value: editValue,
-      onChange: handleInputChange,
-      onKeyDown: handleKeyDown,
-      onBlur: handleBlur,
+      onChange: actions.handleInputChange,
+      onKeyDown: actions.handleKeyDown,
+      onBlur: actions.handleBlur,
       disabled: isSaving // 保存时禁用输入
     }
   }

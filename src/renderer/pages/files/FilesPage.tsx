@@ -1,5 +1,17 @@
 import { ArrowLeft, MoreHorizontal, Upload } from 'lucide-react'
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type Dispatch,
+  memo,
+  type RefObject,
+  type SetStateAction,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -265,6 +277,404 @@ const FileToolbar = memo(function FileToolbar({
 
 // ─── Main FilePage ───
 
+interface FilesPageActionsDeps {
+  contentScrollRef: RefObject<HTMLDivElement | null>
+  deleteRequestPendingRef: RefObject<boolean>
+  files: FileItem[]
+  filteredFiles: FileItem[]
+  hasMoreCurrentFiles: boolean
+  imageRequestTokenRef: RefObject<number>
+  isLoadingMoreCurrentFiles: boolean
+  isSidebarShortcutPinned: ReturnType<typeof useSidebarShortcuts>['isPinned']
+  loadMoreActiveFiles: () => void
+  onEntryIdChange: ((entryId?: string) => void) | undefined
+  openRequestTokenRef: RefObject<number>
+  pendingLoadMoreRef: RefObject<boolean>
+  refetchFileStats: () => Promise<unknown>
+  refreshActiveFiles: () => Promise<unknown>
+  refreshFileHydration: () => Promise<unknown>
+  resetActiveFiles: () => void
+  selectedIds: Set<string>
+  selectionAnchorIdRef: RefObject<string | null>
+  setDeleteRequestPending: Dispatch<SetStateAction<boolean>>
+  setEmbeddedPreview: Dispatch<SetStateAction<EmbeddedFilePreview | null>>
+  setRenamingId: Dispatch<SetStateAction<string | null>>
+  setSelectedIds: Dispatch<SetStateAction<Set<string>>>
+  setSidebarShortcutPinned: ReturnType<typeof useSidebarShortcuts>['setPinned']
+  setSortDir: Dispatch<SetStateAction<SortDir>>
+  setSortKey: Dispatch<SetStateAction<SortKey>>
+  sortKey: SortKey
+  t: (key: string, options?: Record<string, unknown>) => string
+}
+
+function createFilesPageActions(depsRef: { current: FilesPageActionsDeps }) {
+  const refetchFiles = async () => {
+    const { refetchFileStats, refreshActiveFiles, refreshFileHydration, resetActiveFiles } = depsRef.current
+    resetActiveFiles()
+    await Promise.all([refreshFileHydration(), refreshActiveFiles(), refetchFileStats()])
+  }
+
+  const requestLoadMore = (loadMoreFiles: () => void) => {
+    depsRef.current.pendingLoadMoreRef.current = true
+    queueMicrotask(() => {
+      try {
+        loadMoreFiles()
+      } catch (error) {
+        depsRef.current.pendingLoadMoreRef.current = false
+        logger.error('Failed to load more files', error as Error)
+      }
+    })
+  }
+
+  const handleContentScroll = () => {
+    const {
+      contentScrollRef,
+      hasMoreCurrentFiles,
+      isLoadingMoreCurrentFiles,
+      loadMoreActiveFiles,
+      pendingLoadMoreRef
+    } = depsRef.current
+    const el = contentScrollRef.current
+    if (!el) return
+    if (
+      hasMoreCurrentFiles &&
+      !isLoadingMoreCurrentFiles &&
+      !pendingLoadMoreRef.current &&
+      el.scrollHeight - el.scrollTop - el.clientHeight < 160
+    ) {
+      requestLoadMore(loadMoreActiveFiles)
+    }
+  }
+
+  const handleOpen = (file: FileItem) => {
+    const { imageRequestTokenRef, onEntryIdChange, openRequestTokenRef, setEmbeddedPreview, t } = depsRef.current
+    const imageRequestToken = ++imageRequestTokenRef.current
+    if (file.type !== 'image' && onEntryIdChange) {
+      onEntryIdChange(file.id)
+      return
+    }
+
+    const requestRef = file.type === 'image' ? imageRequestTokenRef : openRequestTokenRef
+    const requestToken = file.type === 'image' ? imageRequestToken : ++openRequestTokenRef.current
+    void ipcApi
+      .request('file.batch_get_physical_paths', { ids: [file.id] })
+      .then((physicalPaths) => {
+        if (requestRef.current !== requestToken) return
+        const filePath = physicalPaths[file.id]
+        if (!filePath) throw new Error(`Physical path is unavailable for file ${file.id}`)
+        const normalizedPath = normalizeFilePreviewPath(filePath)
+        if (file.type === 'image') {
+          void ImagePreviewService.show(toSafeFileUrl(normalizedPath, file.format)).catch((error: unknown) => {
+            const normalized = error instanceof Error ? error : new Error(String(error))
+            logger.error('Failed to open image preview', normalized)
+            toast.error(t('files.preview.error'))
+          })
+          return
+        }
+        setEmbeddedPreview((current) => ({
+          id: file.id,
+          origin: file.origin,
+          fileName: file.name,
+          filePath: normalizedPath,
+          refreshKey: current?.filePath === normalizedPath ? current.refreshKey + 1 : 0
+        }))
+      })
+      .catch((error: unknown) => {
+        if (requestRef.current !== requestToken) return
+        const normalized = error instanceof Error ? error : new Error(String(error))
+        logger.error('Failed to open file preview', normalized)
+        toast.error(t('files.preview.error'))
+      })
+  }
+
+  const closeEmbeddedPreview = () => {
+    const { onEntryIdChange, openRequestTokenRef, setEmbeddedPreview } = depsRef.current
+    openRequestTokenRef.current += 1
+    setEmbeddedPreview(null)
+    onEntryIdChange?.()
+  }
+
+  const handleShowInFolder = (id: string) => {
+    void ipcApi.request('file.show_in_folder', createFileEntryHandle(id)).catch((error) => {
+      logger.error('Failed to show file in folder', error as Error)
+    })
+  }
+
+  const handleCopyPreviewPath = async (path: string) => {
+    const { t } = depsRef.current
+    try {
+      await navigator.clipboard.writeText(path)
+      toast.success(t('common.copied'))
+    } catch (error) {
+      logger.error('Failed to copy file path', error as Error)
+      toast.error(t('common.copy_failed'))
+    }
+  }
+
+  const handleImportPaths = async (paths: AbsoluteFilePath[]) => {
+    if (paths.length === 0) return
+    const { t } = depsRef.current
+
+    try {
+      const result = await requestBatchedInternalEntryCreates(paths)
+      reportImportFailures(result, t('files.error.import_partial_failed'))
+      await refetchFiles()
+    } catch (error) {
+      logger.error('Failed to import files', error as Error)
+      toast.error(t('files.error.import_failed'))
+    }
+  }
+
+  const handleUploadClick = async () => {
+    const { t } = depsRef.current
+    try {
+      const selected = await window.api.file.select({
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: t('files.all'), extensions: ['*'] }]
+      })
+      if (!selected || selected.length === 0) return
+
+      const paths = selected
+        .map((file) => AbsoluteFilePathSchema.safeParse(file.path).data)
+        .filter((path): path is AbsoluteFilePath => Boolean(path))
+      await handleImportPaths(paths)
+    } catch (error) {
+      logger.error('Failed to select files for import', error as Error)
+      toast.error(t('files.error.import_failed'))
+    }
+  }
+
+  const handleSelect = (id: string, isChecked: boolean, shouldSelectRange: boolean) => {
+    const { filteredFiles, selectionAnchorIdRef, setSelectedIds } = depsRef.current
+    const anchorIndex = selectionAnchorIdRef.current
+      ? filteredFiles.findIndex((file) => file.id === selectionAnchorIdRef.current)
+      : -1
+    const targetIndex = filteredFiles.findIndex((file) => file.id === id)
+    const isRangeSelection = shouldSelectRange && anchorIndex >= 0
+    const selectionIds = isRangeSelection
+      ? filteredFiles
+          .slice(Math.min(anchorIndex, targetIndex), Math.max(anchorIndex, targetIndex) + 1)
+          .map((file) => file.id)
+      : [id]
+
+    if (!isRangeSelection) selectionAnchorIdRef.current = id
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      for (const selectionId of selectionIds) {
+        if (isChecked) next.add(selectionId)
+        else next.delete(selectionId)
+      }
+      return next
+    })
+  }
+
+  const handleSelectAllVisible = (checked: boolean) => {
+    const { filteredFiles, setSelectedIds } = depsRef.current
+    setSelectedIds((prev) => {
+      if (checked) return new Set([...prev, ...filteredFiles.map((file) => file.id)])
+
+      const visibleIds = new Set(filteredFiles.map((file) => file.id))
+      return new Set([...prev].filter((id) => !visibleIds.has(id)))
+    })
+  }
+
+  const performDelete = async (targetIds: Set<string>) => {
+    const { files, setSelectedIds, t } = depsRef.current
+    const targets = files.filter((file) => targetIds.has(file.id))
+    if (targets.length === 0) return
+
+    const trashIds = targets.filter((file) => file.origin === 'internal').map((file) => file.id)
+    const removeIds = targets.filter((file) => file.origin === 'external').map((file) => file.id)
+    const [trashResult, removeResult] = await Promise.all([
+      requestBatchedFileMutation('file.batch_trash', trashIds),
+      requestBatchedFileMutation('file.batch_remove_from_library', removeIds)
+    ])
+    const requestFailed = trashResult.requestFailed || removeResult.requestFailed
+
+    try {
+      await refetchFiles()
+    } catch (error) {
+      logger.warn('Failed to refresh files after deletion', error as Error)
+    }
+
+    const { trashedInternalIds: alreadyTrashedIds } = await inspectFailedFileIds(trashResult.failed)
+    const effectiveTrashResult = {
+      ...trashResult,
+      failed: trashResult.failed.filter(({ id }) => !alreadyTrashedIds.has(id))
+    }
+    const trashFailed = warnMutationFailures('file trash', effectiveTrashResult)
+    const removeFailed = warnMutationFailures('file remove external entries', removeResult)
+    const completedIds = new Set([...trashResult.succeeded, ...removeResult.succeeded, ...alreadyTrashedIds])
+
+    if (alreadyTrashedIds.size > 0) toast.info(t('recycle_bin.already_moved'))
+
+    if (trashFailed || removeFailed) {
+      toast.error(
+        t(requestFailed && completedIds.size === 0 ? 'files.error.delete_failed' : 'files.error.delete_partial_failed')
+      )
+    }
+    if (requestFailed) {
+      logger.error('Failed to delete files', new Error('One or more file mutation requests failed'))
+    }
+
+    setSelectedIds((current) => new Set([...current].filter((id) => !completedIds.has(id))))
+
+    if (trashResult.succeeded.length > 0) {
+      const trashedIds = [...trashResult.succeeded]
+      showRecycleBinBatchUndo({
+        itemCount: trashedIds.length,
+        onUndo: async () => {
+          const restoreResult = await requestBatchedFileMutation('file.batch_restore', trashedIds)
+          try {
+            await refetchFiles()
+          } catch (error) {
+            logger.warn('Failed to refresh files after restore', error as Error)
+          }
+          const { activeInternalIds } = await inspectFailedFileIds(restoreResult.failed)
+          const reconciledResult = {
+            restored: [
+              ...restoreResult.succeeded,
+              ...restoreResult.failed.filter(({ id }) => activeInternalIds.has(id)).map(({ id }) => id)
+            ],
+            failed: restoreResult.failed.filter(({ id }) => !activeInternalIds.has(id))
+          }
+          warnMutationFailures('file restore', reconciledResult)
+          return reconciledResult
+        }
+      })
+    }
+  }
+
+  const requestDelete = (targetIds: Set<string>) => {
+    const { deleteRequestPendingRef, files, setDeleteRequestPending, t } = depsRef.current
+    if (deleteRequestPendingRef.current) return
+    const targets = files.filter((file) => targetIds.has(file.id))
+    if (targets.length === 0) return
+
+    deleteRequestPendingRef.current = true
+    setDeleteRequestPending(true)
+    void (async () => {
+      try {
+        const internalCount = targets.filter((file) => file.origin === 'internal').length
+        const externalCount = targets.length - internalCount
+        if (externalCount === 0) {
+          await performDelete(new Set(targets.map((file) => file.id)))
+          return
+        }
+
+        const confirmed = await popup.confirm(
+          internalCount > 0
+            ? {
+                title: t('files.delete_or_remove_confirm.title'),
+                content: (
+                  <div className="space-y-1">
+                    <p>{t('files.delete_or_remove_confirm.internal_count', { count: internalCount })}</p>
+                    <p>{t('files.delete_or_remove_confirm.external_count', { count: externalCount })}</p>
+                  </div>
+                ),
+                okText: t('files.delete_or_remove'),
+                cancelText: t('common.cancel'),
+                okButtonProps: { danger: true }
+              }
+            : {
+                title: t('files.remove_from_library_confirm.title'),
+                content: t('files.remove_from_library_confirm.description'),
+                okText: t('files.remove_from_library'),
+                cancelText: t('common.cancel'),
+                okButtonProps: { danger: true }
+              }
+        )
+        if (confirmed) await performDelete(new Set(targets.map((file) => file.id)))
+      } catch (error) {
+        logger.error('Failed to delete files', error as Error)
+        toast.error(t('files.error.delete_failed'))
+      } finally {
+        deleteRequestPendingRef.current = false
+        setDeleteRequestPending(false)
+      }
+    })()
+  }
+
+  const handleDelete = (ids?: Set<string>) => requestDelete(ids ?? depsRef.current.selectedIds)
+
+  const handleRename = async (id: string, newName: string) => {
+    const { files, setRenamingId, t } = depsRef.current
+    const file = files.find((item) => item.id === id)
+    if (!file) {
+      setRenamingId(null)
+      return
+    }
+
+    const entryName = stripCurrentExtension(newName.trim(), file.format).trim()
+    if (!entryName) {
+      setRenamingId(null)
+      return
+    }
+    if (entryName === stripCurrentExtension(file.name, file.format).trim()) {
+      setRenamingId(null)
+      return
+    }
+
+    try {
+      await ipcApi.request('file.rename', { id, newName: entryName })
+      setRenamingId(null)
+      await refetchFiles()
+    } catch (error) {
+      logger.error('Failed to rename file', error as Error)
+      toast.error(t('files.error.rename_failed'))
+      setRenamingId(null)
+    }
+  }
+
+  const startInlineRename = (id: string) => {
+    depsRef.current.setRenamingId(id)
+  }
+
+  const handleDeleteOne = (id: string) => requestDelete(new Set([id]))
+  const handleRenameConfirm = (id: string, name: string) => void handleRename(id, name)
+  const handleRenameCancel = () => depsRef.current.setRenamingId(null)
+
+  const handleToggleFileSidebar = (file: FileItem) => {
+    const { isSidebarShortcutPinned, setSidebarShortcutPinned } = depsRef.current
+    const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.FILE_ENTRY, file.id)
+    setSidebarShortcutPinned(target, !isSidebarShortcutPinned(target), file.name)
+  }
+
+  const handleSort = (key: SortKey) => {
+    const { setSortDir, setSortKey, sortKey } = depsRef.current
+    if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
+    else {
+      setSortKey(key)
+      setSortDir('asc')
+    }
+  }
+
+  const handlePreviewRename = (id: string) => {
+    closeEmbeddedPreview()
+    startInlineRename(id)
+  }
+
+  return {
+    handleContentScroll,
+    handleOpen,
+    closeEmbeddedPreview,
+    handleShowInFolder,
+    handleCopyPreviewPath,
+    handleImportPaths,
+    handleUploadClick,
+    handleSelect,
+    handleSelectAllVisible,
+    handleDelete,
+    startInlineRename,
+    handleDeleteOne,
+    handleRenameConfirm,
+    handleRenameCancel,
+    handleToggleFileSidebar,
+    handleSort,
+    handlePreviewRename
+  }
+}
+
 interface FilesPageProps {
   entryId?: string
   onEntryIdChange?: (entryId?: string) => void
@@ -372,11 +782,6 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
     return displayEntries.map((entry) => toFileItem(entry, metadataById, physicalPathById, danglingStateById))
   }, [displayEntries, danglingStateById, metadataById, physicalPathById])
 
-  const refetchFiles = useCallback(async () => {
-    resetActiveFiles()
-    await Promise.all([refreshFileHydration(), refreshActiveFiles(), refetchFileStats()])
-  }, [refreshFileHydration, refetchFileStats, refreshActiveFiles, resetActiveFiles])
-
   const isImageGrid = filter.kind === 'type' && filter.value === 'image'
   const activeFilterLabel =
     filter.kind === 'library'
@@ -398,74 +803,6 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
   useEffect(() => {
     pendingLoadMoreRef.current = false
   }, [hasMoreCurrentFiles, isLoadingMoreCurrentFiles, entries.length])
-
-  const requestLoadMore = useCallback((loadMoreFiles: () => void) => {
-    pendingLoadMoreRef.current = true
-    queueMicrotask(() => {
-      try {
-        loadMoreFiles()
-      } catch (error) {
-        pendingLoadMoreRef.current = false
-        logger.error('Failed to load more files', error as Error)
-      }
-    })
-  }, [])
-
-  const handleContentScroll = useCallback(() => {
-    const el = contentScrollRef.current
-    if (!el) return
-    if (
-      hasMoreCurrentFiles &&
-      !isLoadingMoreCurrentFiles &&
-      !pendingLoadMoreRef.current &&
-      el.scrollHeight - el.scrollTop - el.clientHeight < 160
-    ) {
-      requestLoadMore(loadMoreActiveFiles)
-    }
-  }, [hasMoreCurrentFiles, isLoadingMoreCurrentFiles, loadMoreActiveFiles, requestLoadMore])
-
-  const handleOpen = useCallback(
-    (file: FileItem) => {
-      const imageRequestToken = ++imageRequestTokenRef.current
-      if (file.type !== 'image' && onEntryIdChange) {
-        onEntryIdChange(file.id)
-        return
-      }
-
-      const requestRef = file.type === 'image' ? imageRequestTokenRef : openRequestTokenRef
-      const requestToken = file.type === 'image' ? imageRequestToken : ++openRequestTokenRef.current
-      void ipcApi
-        .request('file.batch_get_physical_paths', { ids: [file.id] })
-        .then((physicalPaths) => {
-          if (requestRef.current !== requestToken) return
-          const filePath = physicalPaths[file.id]
-          if (!filePath) throw new Error(`Physical path is unavailable for file ${file.id}`)
-          const normalizedPath = normalizeFilePreviewPath(filePath)
-          if (file.type === 'image') {
-            void ImagePreviewService.show(toSafeFileUrl(normalizedPath, file.format)).catch((error: unknown) => {
-              const normalized = error instanceof Error ? error : new Error(String(error))
-              logger.error('Failed to open image preview', normalized)
-              toast.error(t('files.preview.error'))
-            })
-            return
-          }
-          setEmbeddedPreview((current) => ({
-            id: file.id,
-            origin: file.origin,
-            fileName: file.name,
-            filePath: normalizedPath,
-            refreshKey: current?.filePath === normalizedPath ? current.refreshKey + 1 : 0
-          }))
-        })
-        .catch((error: unknown) => {
-          if (requestRef.current !== requestToken) return
-          const normalized = error instanceof Error ? error : new Error(String(error))
-          logger.error('Failed to open file preview', normalized)
-          toast.error(t('files.preview.error'))
-        })
-    },
-    [onEntryIdChange, t]
-  )
 
   useEffect(() => {
     const requestToken = ++openRequestTokenRef.current
@@ -503,65 +840,6 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
     }
   }, [entryId, onEntryIdChange, previewErrorMessage])
 
-  const closeEmbeddedPreview = useCallback(() => {
-    openRequestTokenRef.current += 1
-    setEmbeddedPreview(null)
-    onEntryIdChange?.()
-  }, [onEntryIdChange])
-
-  const handleShowInFolder = useCallback((id: string) => {
-    void ipcApi.request('file.show_in_folder', createFileEntryHandle(id)).catch((error) => {
-      logger.error('Failed to show file in folder', error as Error)
-    })
-  }, [])
-
-  const handleCopyPreviewPath = useCallback(
-    async (path: string) => {
-      try {
-        await navigator.clipboard.writeText(path)
-        toast.success(t('common.copied'))
-      } catch (error) {
-        logger.error('Failed to copy file path', error as Error)
-        toast.error(t('common.copy_failed'))
-      }
-    },
-    [t]
-  )
-
-  const handleImportPaths = useCallback(
-    async (paths: AbsoluteFilePath[]) => {
-      if (paths.length === 0) return
-
-      try {
-        const result = await requestBatchedInternalEntryCreates(paths)
-        reportImportFailures(result, t('files.error.import_partial_failed'))
-        await refetchFiles()
-      } catch (error) {
-        logger.error('Failed to import files', error as Error)
-        toast.error(t('files.error.import_failed'))
-      }
-    },
-    [refetchFiles, t]
-  )
-
-  const handleUploadClick = useCallback(async () => {
-    try {
-      const selected = await window.api.file.select({
-        properties: ['openFile', 'multiSelections'],
-        filters: [{ name: t('files.all'), extensions: ['*'] }]
-      })
-      if (!selected || selected.length === 0) return
-
-      const paths = selected
-        .map((file) => AbsoluteFilePathSchema.safeParse(file.path).data)
-        .filter((path): path is AbsoluteFilePath => Boolean(path))
-      await handleImportPaths(paths)
-    } catch (error) {
-      logger.error('Failed to select files for import', error as Error)
-      toast.error(t('files.error.import_failed'))
-    }
-  }, [handleImportPaths, t])
-
   const filteredFiles = useMemo(() => {
     let result = files
 
@@ -598,47 +876,9 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
     return t('files.delete.label')
   }, [selectedFiles, t])
 
-  const handleSelect = useCallback(
-    (id: string, isChecked: boolean, shouldSelectRange: boolean) => {
-      const anchorIndex = selectionAnchorIdRef.current
-        ? filteredFiles.findIndex((file) => file.id === selectionAnchorIdRef.current)
-        : -1
-      const targetIndex = filteredFiles.findIndex((file) => file.id === id)
-      const isRangeSelection = shouldSelectRange && anchorIndex >= 0
-      const selectionIds = isRangeSelection
-        ? filteredFiles
-            .slice(Math.min(anchorIndex, targetIndex), Math.max(anchorIndex, targetIndex) + 1)
-            .map((file) => file.id)
-        : [id]
-
-      if (!isRangeSelection) selectionAnchorIdRef.current = id
-      setSelectedIds((prev) => {
-        const next = new Set(prev)
-        for (const selectionId of selectionIds) {
-          if (isChecked) next.add(selectionId)
-          else next.delete(selectionId)
-        }
-        return next
-      })
-    },
-    [filteredFiles]
-  )
-
   useEffect(() => {
     if (selectedIds.size === 0) selectionAnchorIdRef.current = null
   }, [selectedIds])
-
-  const handleSelectAllVisible = useCallback(
-    (checked: boolean) => {
-      setSelectedIds((prev) => {
-        if (checked) return new Set([...prev, ...filteredFiles.map((file) => file.id)])
-
-        const visibleIds = new Set(filteredFiles.map((file) => file.id))
-        return new Set([...prev].filter((id) => !visibleIds.has(id)))
-      })
-    },
-    [filteredFiles]
-  )
 
   const visibleSelectionState = useMemo(() => {
     if (filteredFiles.length === 0) return false
@@ -647,194 +887,101 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
     return selectedVisibleCount === filteredFiles.length ? true : 'indeterminate'
   }, [filteredFiles, selectedIds])
 
-  const performDelete = useCallback(
-    async (targetIds: Set<string>) => {
-      const targets = files.filter((file) => targetIds.has(file.id))
-      if (targets.length === 0) return
-
-      const trashIds = targets.filter((file) => file.origin === 'internal').map((file) => file.id)
-      const removeIds = targets.filter((file) => file.origin === 'external').map((file) => file.id)
-      const [trashResult, removeResult] = await Promise.all([
-        requestBatchedFileMutation('file.batch_trash', trashIds),
-        requestBatchedFileMutation('file.batch_remove_from_library', removeIds)
-      ])
-      const requestFailed = trashResult.requestFailed || removeResult.requestFailed
-
-      try {
-        await refetchFiles()
-      } catch (error) {
-        logger.warn('Failed to refresh files after deletion', error as Error)
-      }
-
-      const { trashedInternalIds: alreadyTrashedIds } = await inspectFailedFileIds(trashResult.failed)
-      const effectiveTrashResult = {
-        ...trashResult,
-        failed: trashResult.failed.filter(({ id }) => !alreadyTrashedIds.has(id))
-      }
-      const trashFailed = warnMutationFailures('file trash', effectiveTrashResult)
-      const removeFailed = warnMutationFailures('file remove external entries', removeResult)
-      const completedIds = new Set([...trashResult.succeeded, ...removeResult.succeeded, ...alreadyTrashedIds])
-
-      if (alreadyTrashedIds.size > 0) toast.info(t('recycle_bin.already_moved'))
-
-      if (trashFailed || removeFailed) {
-        toast.error(
-          t(
-            requestFailed && completedIds.size === 0 ? 'files.error.delete_failed' : 'files.error.delete_partial_failed'
-          )
-        )
-      }
-      if (requestFailed) {
-        logger.error('Failed to delete files', new Error('One or more file mutation requests failed'))
-      }
-
-      setSelectedIds((current) => new Set([...current].filter((id) => !completedIds.has(id))))
-
-      if (trashResult.succeeded.length > 0) {
-        const trashedIds = [...trashResult.succeeded]
-        showRecycleBinBatchUndo({
-          itemCount: trashedIds.length,
-          onUndo: async () => {
-            const restoreResult = await requestBatchedFileMutation('file.batch_restore', trashedIds)
-            try {
-              await refetchFiles()
-            } catch (error) {
-              logger.warn('Failed to refresh files after restore', error as Error)
-            }
-            const { activeInternalIds } = await inspectFailedFileIds(restoreResult.failed)
-            const reconciledResult = {
-              restored: [
-                ...restoreResult.succeeded,
-                ...restoreResult.failed.filter(({ id }) => activeInternalIds.has(id)).map(({ id }) => id)
-              ],
-              failed: restoreResult.failed.filter(({ id }) => !activeInternalIds.has(id))
-            }
-            warnMutationFailures('file restore', reconciledResult)
-            return reconciledResult
-          }
-        })
-      }
-    },
-    [files, refetchFiles, t]
-  )
-
-  const requestDelete = useCallback(
-    (targetIds: Set<string>) => {
-      if (deleteRequestPendingRef.current) return
-      const targets = files.filter((file) => targetIds.has(file.id))
-      if (targets.length === 0) return
-
-      deleteRequestPendingRef.current = true
-      setDeleteRequestPending(true)
-      void (async () => {
-        try {
-          const internalCount = targets.filter((file) => file.origin === 'internal').length
-          const externalCount = targets.length - internalCount
-          if (externalCount === 0) {
-            await performDelete(new Set(targets.map((file) => file.id)))
-            return
-          }
-
-          const confirmed = await popup.confirm(
-            internalCount > 0
-              ? {
-                  title: t('files.delete_or_remove_confirm.title'),
-                  content: (
-                    <div className="space-y-1">
-                      <p>{t('files.delete_or_remove_confirm.internal_count', { count: internalCount })}</p>
-                      <p>{t('files.delete_or_remove_confirm.external_count', { count: externalCount })}</p>
-                    </div>
-                  ),
-                  okText: t('files.delete_or_remove'),
-                  cancelText: t('common.cancel'),
-                  okButtonProps: { danger: true }
-                }
-              : {
-                  title: t('files.remove_from_library_confirm.title'),
-                  content: t('files.remove_from_library_confirm.description'),
-                  okText: t('files.remove_from_library'),
-                  cancelText: t('common.cancel'),
-                  okButtonProps: { danger: true }
-                }
-          )
-          if (confirmed) await performDelete(new Set(targets.map((file) => file.id)))
-        } catch (error) {
-          logger.error('Failed to delete files', error as Error)
-          toast.error(t('files.error.delete_failed'))
-        } finally {
-          deleteRequestPendingRef.current = false
-          setDeleteRequestPending(false)
-        }
-      })()
-    },
-    [files, performDelete, t]
-  )
-
-  const handleDelete = useCallback(
-    (ids?: Set<string>) => requestDelete(ids ?? selectedIds),
-    [requestDelete, selectedIds]
-  )
-
-  const handleRename = useCallback(
-    async (id: string, newName: string) => {
-      const file = files.find((item) => item.id === id)
-      if (!file) {
-        setRenamingId(null)
-        return
-      }
-
-      const entryName = stripCurrentExtension(newName.trim(), file.format).trim()
-      if (!entryName) {
-        setRenamingId(null)
-        return
-      }
-      if (entryName === stripCurrentExtension(file.name, file.format).trim()) {
-        setRenamingId(null)
-        return
-      }
-
-      try {
-        await ipcApi.request('file.rename', { id, newName: entryName })
-        setRenamingId(null)
-        await refetchFiles()
-      } catch (error) {
-        logger.error('Failed to rename file', error as Error)
-        toast.error(t('files.error.rename_failed'))
-        setRenamingId(null)
-      }
-    },
-    [files, refetchFiles, t]
-  )
-
-  const startInlineRename = useCallback((id: string) => {
-    setRenamingId(id)
-  }, [])
-
-  const handleDeleteOne = useCallback((id: string) => requestDelete(new Set([id])), [requestDelete])
-  const handleRenameConfirm = useCallback((id: string, name: string) => void handleRename(id, name), [handleRename])
-  const handleRenameCancel = useCallback(() => setRenamingId(null), [])
+  const [depsRef] = useState<{ current: FilesPageActionsDeps }>(() => ({
+    current: {
+      contentScrollRef,
+      deleteRequestPendingRef,
+      files,
+      filteredFiles,
+      hasMoreCurrentFiles,
+      imageRequestTokenRef,
+      isLoadingMoreCurrentFiles,
+      isSidebarShortcutPinned,
+      loadMoreActiveFiles,
+      onEntryIdChange,
+      openRequestTokenRef,
+      pendingLoadMoreRef,
+      refetchFileStats,
+      refreshActiveFiles,
+      refreshFileHydration,
+      resetActiveFiles,
+      selectedIds,
+      selectionAnchorIdRef,
+      setDeleteRequestPending,
+      setEmbeddedPreview,
+      setRenamingId,
+      setSelectedIds,
+      setSidebarShortcutPinned,
+      setSortDir,
+      setSortKey,
+      sortKey,
+      t
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      contentScrollRef,
+      deleteRequestPendingRef,
+      files,
+      filteredFiles,
+      hasMoreCurrentFiles,
+      imageRequestTokenRef,
+      isLoadingMoreCurrentFiles,
+      isSidebarShortcutPinned,
+      loadMoreActiveFiles,
+      onEntryIdChange,
+      openRequestTokenRef,
+      pendingLoadMoreRef,
+      refetchFileStats,
+      refreshActiveFiles,
+      refreshFileHydration,
+      resetActiveFiles,
+      selectedIds,
+      selectionAnchorIdRef,
+      setDeleteRequestPending,
+      setEmbeddedPreview,
+      setRenamingId,
+      setSelectedIds,
+      setSidebarShortcutPinned,
+      setSortDir,
+      setSortKey,
+      sortKey,
+      t
+    }
+  }, [
+    depsRef,
+    files,
+    filteredFiles,
+    hasMoreCurrentFiles,
+    isLoadingMoreCurrentFiles,
+    isSidebarShortcutPinned,
+    loadMoreActiveFiles,
+    onEntryIdChange,
+    refetchFileStats,
+    refreshActiveFiles,
+    refreshFileHydration,
+    resetActiveFiles,
+    selectedIds,
+    setSidebarShortcutPinned,
+    sortKey,
+    t
+  ])
+  const [actions] = useState(() => createFilesPageActions(depsRef))
 
   const isFilePinnedToSidebar = useCallback(
     (id: string) => isSidebarShortcutPinned(createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.FILE_ENTRY, id)),
     [isSidebarShortcutPinned]
   )
-  const handleToggleFileSidebar = useCallback(
-    (file: FileItem) => {
-      const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.FILE_ENTRY, file.id)
-      setSidebarShortcutPinned(target, !isSidebarShortcutPinned(target), file.name)
-    },
-    [isSidebarShortcutPinned, setSidebarShortcutPinned]
-  )
 
   const listMenuActions = useMemo<FileContextMenuActions>(
     () => ({
       isSidebarPinned: isFilePinnedToSidebar,
-      onRename: startInlineRename,
-      onDelete: handleDeleteOne,
-      onShowInFolder: handleShowInFolder,
-      onToggleSidebar: handleToggleFileSidebar
+      onRename: actions.startInlineRename,
+      onDelete: actions.handleDeleteOne,
+      onShowInFolder: actions.handleShowInFolder,
+      onToggleSidebar: actions.handleToggleFileSidebar
     }),
-    [handleDeleteOne, handleShowInFolder, handleToggleFileSidebar, isFilePinnedToSidebar, startInlineRename]
+    [actions, isFilePinnedToSidebar]
   )
 
   const previewListedFile = useMemo<FileItem | null>(() => {
@@ -874,31 +1021,18 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
   const previewMenuActions = useMemo<FileContextMenuActions>(
     () => ({
       ...listMenuActions,
-      onRename: (id: string) => {
-        closeEmbeddedPreview()
-        startInlineRename(id)
-      }
+      onRename: actions.handlePreviewRename
     }),
-    [closeEmbeddedPreview, listMenuActions, startInlineRename]
+    [actions, listMenuActions]
   )
 
-  const handleSort = useCallback(
-    (key: SortKey) => {
-      if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
-      else {
-        setSortKey(key)
-        setSortDir('asc')
-      }
-    },
-    [sortKey]
-  )
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (embeddedPreview || renamingId || shouldIgnoreFileShortcut(e)) return
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.size > 0) {
         e.preventDefault()
         if (deleteRequestPending) return
-        handleDelete()
+        actions.handleDelete()
       }
       if ((e.key === 'F2' || (isMac && e.key === 'Enter')) && selectedIds.size === 1) {
         e.preventDefault()
@@ -906,7 +1040,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
         const selectedFile = files.find((file) => file.id === selectedId)
         if (!canStartInlineRename(selectedFile)) return
 
-        startInlineRename(selectedFile.id)
+        actions.startInlineRename(selectedFile.id)
       }
       if (
         (isMac ? e.metaKey : e.ctrlKey) &&
@@ -917,23 +1051,12 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
         filteredFiles.length > 0
       ) {
         e.preventDefault()
-        handleSelectAllVisible(true)
+        actions.handleSelectAllVisible(true)
       }
     }
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [
-    deleteRequestPending,
-    embeddedPreview,
-    files,
-    filteredFiles,
-    handleDelete,
-    handleSelectAllVisible,
-    isImageGrid,
-    renamingId,
-    selectedIds,
-    startInlineRename
-  ])
+  }, [actions, deleteRequestPending, embeddedPreview, files, filteredFiles, isImageGrid, renamingId, selectedIds])
 
   return (
     <div data-ui="files.view" className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -962,7 +1085,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
             const paths = Array.from(e.dataTransfer.files)
               .map((file) => AbsoluteFilePathSchema.safeParse(window.api.file.getPathForFile(file)).data)
               .filter((path): path is AbsoluteFilePath => Boolean(path))
-            void handleImportPaths(paths)
+            void actions.handleImportPaths(paths)
           }}>
           <PageHeader
             title={activeFilterLabel}
@@ -974,12 +1097,12 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
                     selectedCount={selectedIds.size}
                     batchDeleteLabel={batchDeleteLabel}
                     deleteDisabled={deleteRequestPending}
-                    onBatchDelete={() => handleDelete()}
+                    onBatchDelete={() => actions.handleDelete()}
                   />
                 )}
                 <Button
                   variant="outline"
-                  onClick={() => void handleUploadClick()}
+                  onClick={() => void actions.handleUploadClick()}
                   className="rounded-lg text-muted-foreground hover:text-foreground focus-visible:text-foreground">
                   <Upload className="size-3.5" />
                   <span>{t('files.upload')}</span>
@@ -1000,17 +1123,17 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
           {!isImageGrid && filteredFiles.length > 0 && (
             <FileListHeader
               visibleSelectionState={visibleSelectionState}
-              onSelectAll={handleSelectAllVisible}
+              onSelectAll={actions.handleSelectAllVisible}
               sortKey={sortKey}
               sortDir={sortDir}
-              onSort={handleSort}
+              onSort={actions.handleSort}
             />
           )}
 
           <ScrollArea
             viewportProps={{
               ref: contentScrollRef,
-              onScroll: handleContentScroll,
+              onScroll: actions.handleContentScroll,
               onClick: (e) => {
                 if (e.target === e.currentTarget) {
                   setSelectedIds(new Set())
@@ -1042,12 +1165,12 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
                   <FileGrid
                     files={filteredFiles}
                     scrollRef={contentScrollRef}
-                    onOpen={handleOpen}
-                    onDelete={handleDeleteOne}
+                    onOpen={actions.handleOpen}
+                    onDelete={actions.handleDeleteOne}
                     menuActions={listMenuActions}
                     renamingId={renamingId}
-                    onRenameConfirm={handleRenameConfirm}
-                    onRenameCancel={handleRenameCancel}
+                    onRenameConfirm={actions.handleRenameConfirm}
+                    onRenameCancel={actions.handleRenameCancel}
                     deleteDisabled={deleteRequestPending}
                   />
                 ) : (
@@ -1055,15 +1178,15 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
                     files={filteredFiles}
                     scrollRef={contentScrollRef}
                     selectedIds={selectedIds}
-                    onSelect={handleSelect}
-                    onOpen={handleOpen}
+                    onSelect={actions.handleSelect}
+                    onOpen={actions.handleOpen}
                     menuActions={listMenuActions}
-                    onDelete={handleDeleteOne}
-                    onRename={startInlineRename}
-                    onShowInFolder={handleShowInFolder}
+                    onDelete={actions.handleDeleteOne}
+                    onRename={actions.startInlineRename}
+                    onShowInFolder={actions.handleShowInFolder}
                     renamingId={renamingId}
-                    onRenameConfirm={handleRenameConfirm}
-                    onRenameCancel={handleRenameCancel}
+                    onRenameConfirm={actions.handleRenameConfirm}
+                    onRenameCancel={actions.handleRenameCancel}
                     deleteDisabled={deleteRequestPending}
                   />
                 )}
@@ -1101,7 +1224,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
                       size="icon-sm"
                       aria-label={t('common.back')}
                       className="size-6 min-h-6 min-w-6 rounded p-0 text-muted-foreground shadow-none hover:bg-accent hover:text-foreground"
-                      onClick={closeEmbeddedPreview}>
+                      onClick={actions.closeEmbeddedPreview}>
                       <ArrowLeft className="size-3.5" />
                     </Button>
                     <span className="min-w-0 flex-1 truncate text-sm text-foreground">{embeddedPreview.fileName}</span>
@@ -1130,7 +1253,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
                         )}
                         {previewMenuFile.sourcePath && (
                           <DropdownMenuItem
-                            onSelect={() => void handleCopyPreviewPath(previewMenuFile.sourcePath as string)}>
+                            onSelect={() => void actions.handleCopyPreviewPath(previewMenuFile.sourcePath as string)}>
                             {t('agent.preview_pane.copy_path')}
                           </DropdownMenuItem>
                         )}

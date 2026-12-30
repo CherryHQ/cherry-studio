@@ -1,4 +1,4 @@
-import { type ReactElement, type ReactNode, useCallback, useMemo, useRef } from 'react'
+import { type ReactElement, type ReactNode, useCallback, useLayoutEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmojiIcon } from '@cherrystudio/ui'
@@ -94,6 +94,259 @@ function survivingHistoryNeighbor<T extends { id: string }>(
   return fallback ? remaining.find((item) => item.id === fallback.id) : remaining[0]
 }
 
+function formatHistorySessionLabel(name: string | null | undefined, unnamedLabel: string): string {
+  return name?.trim() ? name : unnamedLabel
+}
+
+const getSessionId = (session: SessionListItem) => session.id
+
+interface AgentHistoryActionsDeps {
+  activeRecordId: string | null | undefined
+  boundTasks: ReturnType<typeof useBoundTasks>
+  conversationNav: ReturnType<typeof useConversationNavigation>
+  deleteSession: ReturnType<typeof useAgentSessionsSource>['deleteSession']
+  deleteSessionWithOutcome: ReturnType<typeof useAgentSessionsSource>['deleteSessionWithOutcome']
+  deleteTask: ReturnType<typeof useDeleteTask>['deleteTask']
+  onActiveSessionChange: ((sessionId: string | null) => void) | undefined
+  onClose: () => void
+  onLocalPermanentDeletePendingChange: ((id: string | null) => void) | undefined
+  onRecordSelect: ((sessionId: string) => void) | undefined
+  pinIdBySessionId: ReturnType<typeof useAgentSessionsSource>['pinIdBySessionId']
+  reload: ReturnType<typeof useAgentSessionsSource>['reload']
+  renameSessionOptimistically: ReturnType<typeof useOptimisticResourceName<AgentSessionEntity>>['rename']
+  restoreSession: ReturnType<typeof useAgentSessionsSource>['restoreSession']
+  sessionItems: SessionListItem[]
+  streamStatusBySessionId: ReturnType<typeof useAgentSessionStreamStatuses>
+  t: (key: string) => string
+  timeSortedSessions: SessionListItem[]
+  togglePin: ReturnType<typeof useAgentSessionsSource>['togglePin']
+  updateSession: ReturnType<typeof useUpdateSession>['updateSession']
+}
+
+function createAgentHistoryActions(depsRef: { current: AgentHistoryActionsDeps }) {
+  let permanentDeleteLock = false
+
+  const handleSessionSelect = (session: SessionListItem) => {
+    const { conversationNav, onClose, onRecordSelect, t } = depsRef.current
+    const title = session.name || t('common.unnamed')
+    if (conversationNav.navigateToConversation(session.id, title)) return
+
+    onRecordSelect?.(session.id)
+    onClose()
+  }
+
+  const handleDeleteSession = async (id: string) => {
+    const {
+      activeRecordId,
+      boundTasks,
+      deleteSession,
+      deleteTask,
+      onActiveSessionChange,
+      pinIdBySessionId,
+      reload,
+      restoreSession,
+      sessionItems,
+      t,
+      timeSortedSessions
+    } = depsRef.current
+    if (pinIdBySessionId.has(id)) return
+
+    const tasks = boundTasks.get(id) ?? []
+    let deleteBoundTask = false
+    if (tasks.length > 0) {
+      const choice = await boundConversationArchivePopup.show({
+        conversationName: formatHistorySessionLabel(
+          sessionItems.find((candidate) => candidate.id === id)?.name,
+          t('common.unnamed')
+        ),
+        taskNames: tasks.map((task) => task.name)
+      })
+      if (!choice) return
+      deleteBoundTask = choice.deleteTask
+    }
+
+    const success = await deleteSession(id)
+    if (!success) return
+
+    if (activeRecordId === id) {
+      const nextSession = findAdjacentHistoryRecordAfterBulkDelete(
+        timeSortedSessions,
+        [id],
+        id,
+        (session) => session.id
+      )
+      onActiveSessionChange?.(nextSession?.id ?? null)
+    }
+
+    const session = sessionItems.find((candidate) => candidate.id === id)
+    showRecycleBinUndo({
+      itemName: session?.name || t('common.unnamed'),
+      onUndo: () =>
+        restoreRecycleBinItem({
+          id,
+          restore: restoreSession,
+          getActive: (sessionId) => dataApiService.get(`/agent-sessions/${sessionId}`),
+          isNotFound: isAgentSessionNotFoundError,
+          refresh: reload
+        })
+    })
+    if (deleteBoundTask) for (const task of tasks) await deleteTask(task.agentId, task.id)
+  }
+
+  const handlePermanentDeleteSession = (id: string) => {
+    const {
+      activeRecordId: initialActiveRecordId,
+      boundTasks,
+      deleteSessionWithOutcome,
+      deleteTask,
+      onActiveSessionChange,
+      onLocalPermanentDeletePendingChange,
+      reload,
+      sessionItems,
+      t,
+      timeSortedSessions: orderedBeforeDelete
+    } = depsRef.current
+    const wasActiveAtStart = initialActiveRecordId === id
+    const neighborBeforeDelete = pickNeighbourAfterRemoval(orderedBeforeDelete, id)
+
+    if (permanentDeleteLock) return Promise.resolve()
+    permanentDeleteLock = true
+    const current = sessionItems.find((session) => session.id === id)
+    const tasks = boundTasks.get(id) ?? []
+    return permanentDeletePopup
+      .show({
+        kind: 'conversation',
+        target: 'session',
+        workspace: current?.workspace,
+        environment: current?.environment,
+        sessionId: id,
+        boundTaskNames: tasks.map((task) => task.name),
+        name: formatHistorySessionLabel(current?.name, t('common.unnamed')),
+        action: async (deleteBoundTask) => {
+          if (depsRef.current.pinIdBySessionId.has(id)) {
+            throw new Error(t('recycle_bin.delete.pinned'))
+          }
+          if (isAgentHistorySessionBusy(id) || depsRef.current.streamStatusBySessionId.get(id)?.isPending) {
+            throw new Error(t('recycle_bin.delete.busy'))
+          }
+
+          // Hold missing-session recovery until this attempt settles. The by-id NOT_FOUND
+          // notification can arrive before the IPC reply and is not user navigation.
+          onLocalPermanentDeletePendingChange?.(id)
+          try {
+            const outcome = await deleteSessionWithOutcome(id, { permanent: true, showFeedback: false })
+            if (outcome.status !== 'succeeded') {
+              await reload().catch((refreshError) => {
+                logger.warn('Failed to refresh sessions after permanent delete failed', refreshError as Error, {
+                  sessionId: id
+                })
+              })
+              throw new Error(
+                outcome.status === 'failed'
+                  ? outcome.error || t('agent.session.delete.error.failed')
+                  : t('recycle_bin.delete.stale')
+              )
+            }
+            if (deleteBoundTask) for (const task of tasks) await deleteTask(task.agentId, task.id)
+
+            const activeId = depsRef.current.activeRecordId
+            const clearedDuringDelete = activeId == null && wasActiveAtStart
+            if (activeId !== id && !clearedDuringDelete) return
+
+            const nextSession = survivingHistoryNeighbor(
+              orderedBeforeDelete,
+              depsRef.current.timeSortedSessions,
+              id,
+              neighborBeforeDelete
+            )
+            onActiveSessionChange?.(nextSession?.id ?? null)
+          } finally {
+            onLocalPermanentDeletePendingChange?.(null)
+          }
+        }
+      })
+      .then(() => undefined)
+      .finally(() => {
+        permanentDeleteLock = false
+      })
+  }
+
+  const handleBulkDeleteSessions = async (ids: string[]): Promise<HistoryBulkDeleteResult> => {
+    const { deleteSessionWithOutcome, reload, restoreSession, t } = depsRef.current
+    const outcomes = await Promise.allSettled(ids.map((id) => deleteSessionWithOutcome(id, { showFeedback: false })))
+    const staleIds: string[] = []
+    const result = outcomes.reduce<HistoryBulkDeleteResult>(
+      (summary, outcome, index) => {
+        const id = ids[index]
+        if (outcome.status === 'rejected') {
+          summary.failed.push({ id, error: getErrorMessage(outcome.reason) })
+        } else if (outcome.value.status === 'succeeded') {
+          summary.succeeded.push(id)
+        } else {
+          if (outcome.value.status === 'stale') staleIds.push(id)
+          summary.failed.push({
+            id,
+            error: outcome.value.status === 'failed' ? outcome.value.error : t('recycle_bin.already_moved')
+          })
+        }
+        return summary
+      },
+      { succeeded: [], failed: [] }
+    )
+
+    if (result.succeeded.length === 0) {
+      if (staleIds.length === ids.length) toast.info(t('recycle_bin.already_moved'))
+      else toast.error(t('recycle_bin.move_failed'))
+    }
+
+    if (result.succeeded.length > 0) {
+      const deletedIds = [...result.succeeded]
+      showRecycleBinBatchUndo({
+        itemCount: deletedIds.length,
+        onUndo: () =>
+          restoreRecycleBinItems({
+            ids: deletedIds,
+            restore: restoreSession,
+            getActive: (sessionId) => dataApiService.get(`/agent-sessions/${sessionId}`),
+            isNotFound: isAgentSessionNotFoundError,
+            refresh: reload
+          })
+      })
+    }
+
+    return result
+  }
+
+  const handleRenameSession = async (id: string, name: string) => {
+    const { renameSessionOptimistically, sessionItems, t, updateSession } = depsRef.current
+    const session = sessionItems.find((candidate) => candidate.id === id)
+    const trimmedName = name.trim()
+    if (!session || !trimmedName || trimmedName === session.name) return
+
+    const renamed = await renameSessionOptimistically(session, trimmedName, async () =>
+      Boolean(await updateSession({ id, name: trimmedName, isNameManuallyEdited: true }, { showSuccessToast: false }))
+    )
+    if (renamed) {
+      toast.success(t('common.saved'))
+    }
+  }
+
+  const handleToggleSessionPin = (sessionId: string) => depsRef.current.togglePin(sessionId)
+
+  const onActiveRecordChange = (session: SessionListItem | null) =>
+    depsRef.current.onActiveSessionChange?.(session?.id ?? null)
+
+  return {
+    handleSessionSelect,
+    handleDeleteSession,
+    handlePermanentDeleteSession,
+    handleBulkDeleteSessions,
+    handleRenameSession,
+    handleToggleSessionPin,
+    onActiveRecordChange
+  }
+}
+
 interface AgentHistoryRecordsProps {
   activeRecordId?: string | null
   onClose: () => void
@@ -138,13 +391,6 @@ const AgentHistoryRecords = ({
     () => optimisticSessions.map((session) => ({ ...session, pinned: isSessionPinned(session.id) })),
     [isSessionPinned, optimisticSessions]
   )
-  const sessionItemsRef = useRef(sessionItems)
-  const pinIdBySessionIdRef = useRef(pinIdBySessionId)
-  const activeRecordIdRef = useRef(activeRecordId)
-  const permanentDeleteLockRef = useRef(false)
-  sessionItemsRef.current = sessionItems
-  pinIdBySessionIdRef.current = pinIdBySessionId
-  activeRecordIdRef.current = activeRecordId
   const agentById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents])
   const agentRankById = useMemo(() => new Map(agents.map((agent, index) => [agent.id, index])), [agents])
 
@@ -152,8 +398,6 @@ const AgentHistoryRecords = ({
     () => sortSessionsForDisplayGroups(sessionItems, { mode: 'time', now: groupNow }),
     [groupNow, sessionItems]
   )
-  const timeSortedSessionsRef = useRef(timeSortedSessions)
-  timeSortedSessionsRef.current = timeSortedSessions
   const agentSortedSessions = useMemo(
     () => sortSessionsForDisplayGroups(sessionItems, { agentRankById, mode: 'agent', now: groupNow }),
     [agentRankById, groupNow, sessionItems]
@@ -161,14 +405,9 @@ const AgentHistoryRecords = ({
 
   const sessionIds = useMemo(() => sessionItems.map((session) => session.id), [sessionItems])
   const streamStatusBySessionId = useAgentSessionStreamStatuses(sessionIds)
-  const streamStatusBySessionIdRef = useRef(streamStatusBySessionId)
-  streamStatusBySessionIdRef.current = streamStatusBySessionId
 
   const unknownAgentLabel = t('agent.session.group.unknown_agent')
-  const historySessionLabel = useCallback(
-    (name: string | null | undefined) => (name?.trim() ? name : t('common.unnamed')),
-    [t]
-  )
+  const unnamedLabel = t('common.unnamed')
   const statusItems = useMemo(() => buildAgentStatusItems(t), [t])
   const agentSources = useMemo(
     () => buildAgentSources(sessionItems, agentById, agentRankById, unknownAgentLabel, t),
@@ -187,247 +426,97 @@ const AgentHistoryRecords = ({
     [agentById, agentSources]
   )
 
-  const handleSessionSelect = useCallback(
-    (session: SessionListItem) => {
-      const title = session.name || t('common.unnamed')
-      if (conversationNav.navigateToConversation(session.id, title)) return
-
-      onRecordSelect?.(session.id)
-      onClose()
-    },
-    [conversationNav, onClose, onRecordSelect, t]
-  )
-
-  const handleDeleteSession = useCallback(
-    async (id: string) => {
-      if (isSessionPinned(id)) return
-
-      const tasks = boundTasks.get(id) ?? []
-      let deleteBoundTask = false
-      if (tasks.length > 0) {
-        const choice = await boundConversationArchivePopup.show({
-          conversationName: historySessionLabel(sessionItems.find((candidate) => candidate.id === id)?.name),
-          taskNames: tasks.map((task) => task.name)
-        })
-        if (!choice) return
-        deleteBoundTask = choice.deleteTask
-      }
-
-      const success = await deleteSession(id)
-      if (!success) return
-
-      if (activeRecordId === id) {
-        const nextSession = findAdjacentHistoryRecordAfterBulkDelete(
-          timeSortedSessions,
-          [id],
-          id,
-          (session) => session.id
-        )
-        onActiveSessionChange?.(nextSession?.id ?? null)
-      }
-
-      const session = sessionItems.find((candidate) => candidate.id === id)
-      showRecycleBinUndo({
-        itemName: session?.name || t('common.unnamed'),
-        onUndo: () =>
-          restoreRecycleBinItem({
-            id,
-            restore: restoreSession,
-            getActive: (sessionId) => dataApiService.get(`/agent-sessions/${sessionId}`),
-            isNotFound: isAgentSessionNotFoundError,
-            refresh: reload
-          })
-      })
-      if (deleteBoundTask) for (const task of tasks) await deleteTask(task.agentId, task.id)
-    },
-    [
+  const [depsRef] = useState<{ current: AgentHistoryActionsDeps }>(() => ({
+    current: {
       activeRecordId,
       boundTasks,
+      conversationNav,
       deleteSession,
-      deleteTask,
-      historySessionLabel,
-      isSessionPinned,
-      onActiveSessionChange,
-      reload,
-      restoreSession,
-      sessionItems,
-      t,
-      timeSortedSessions
-    ]
-  )
-
-  const handlePermanentDeleteSession = useCallback(
-    (id: string) => {
-      const wasActiveAtStart = activeRecordIdRef.current === id
-      const orderedBeforeDelete = timeSortedSessionsRef.current
-      const neighborBeforeDelete = pickNeighbourAfterRemoval(orderedBeforeDelete, id)
-
-      if (permanentDeleteLockRef.current) return Promise.resolve()
-      permanentDeleteLockRef.current = true
-      const current = sessionItemsRef.current.find((session) => session.id === id)
-      const tasks = boundTasks.get(id) ?? []
-      return permanentDeletePopup
-        .show({
-          kind: 'conversation',
-          target: 'session',
-          workspace: current?.workspace,
-          environment: current?.environment,
-          sessionId: id,
-          boundTaskNames: tasks.map((task) => task.name),
-          name: historySessionLabel(current?.name),
-          action: async (deleteBoundTask) => {
-            if (pinIdBySessionIdRef.current.has(id)) {
-              throw new Error(t('recycle_bin.delete.pinned'))
-            }
-            if (isAgentHistorySessionBusy(id) || streamStatusBySessionIdRef.current.get(id)?.isPending) {
-              throw new Error(t('recycle_bin.delete.busy'))
-            }
-
-            // Hold missing-session recovery until this attempt settles. The by-id NOT_FOUND
-            // notification can arrive before the IPC reply and is not user navigation.
-            onLocalPermanentDeletePendingChange?.(id)
-            try {
-              const outcome = await deleteSessionWithOutcome(id, { permanent: true, showFeedback: false })
-              if (outcome.status !== 'succeeded') {
-                await reload().catch((refreshError) => {
-                  logger.warn('Failed to refresh sessions after permanent delete failed', refreshError as Error, {
-                    sessionId: id
-                  })
-                })
-                throw new Error(
-                  outcome.status === 'failed'
-                    ? outcome.error || t('agent.session.delete.error.failed')
-                    : t('recycle_bin.delete.stale')
-                )
-              }
-              if (deleteBoundTask) for (const task of tasks) await deleteTask(task.agentId, task.id)
-
-              const activeId = activeRecordIdRef.current
-              const clearedDuringDelete = activeId == null && wasActiveAtStart
-              if (activeId !== id && !clearedDuringDelete) return
-
-              const nextSession = survivingHistoryNeighbor(
-                orderedBeforeDelete,
-                timeSortedSessionsRef.current,
-                id,
-                neighborBeforeDelete
-              )
-              onActiveSessionChange?.(nextSession?.id ?? null)
-            } finally {
-              onLocalPermanentDeletePendingChange?.(null)
-            }
-          }
-        })
-        .then(() => undefined)
-        .finally(() => {
-          permanentDeleteLockRef.current = false
-        })
-    },
-    [
-      boundTasks,
       deleteSessionWithOutcome,
       deleteTask,
-      historySessionLabel,
       onActiveSessionChange,
+      onClose,
       onLocalPermanentDeletePendingChange,
+      onRecordSelect,
+      pinIdBySessionId,
       reload,
-      t
-    ]
-  )
-
-  const handleBulkDeleteSessions = useCallback(
-    async (ids: string[]): Promise<HistoryBulkDeleteResult> => {
-      const outcomes = await Promise.allSettled(ids.map((id) => deleteSessionWithOutcome(id, { showFeedback: false })))
-      const staleIds: string[] = []
-      const result = outcomes.reduce<HistoryBulkDeleteResult>(
-        (summary, outcome, index) => {
-          const id = ids[index]
-          if (outcome.status === 'rejected') {
-            summary.failed.push({ id, error: getErrorMessage(outcome.reason) })
-          } else if (outcome.value.status === 'succeeded') {
-            summary.succeeded.push(id)
-          } else {
-            if (outcome.value.status === 'stale') staleIds.push(id)
-            summary.failed.push({
-              id,
-              error: outcome.value.status === 'failed' ? outcome.value.error : t('recycle_bin.already_moved')
-            })
-          }
-          return summary
-        },
-        { succeeded: [], failed: [] }
-      )
-
-      if (result.succeeded.length === 0) {
-        if (staleIds.length === ids.length) toast.info(t('recycle_bin.already_moved'))
-        else toast.error(t('recycle_bin.move_failed'))
-      }
-
-      if (result.succeeded.length > 0) {
-        const deletedIds = [...result.succeeded]
-        showRecycleBinBatchUndo({
-          itemCount: deletedIds.length,
-          onUndo: () =>
-            restoreRecycleBinItems({
-              ids: deletedIds,
-              restore: restoreSession,
-              getActive: (sessionId) => dataApiService.get(`/agent-sessions/${sessionId}`),
-              isNotFound: isAgentSessionNotFoundError,
-              refresh: reload
-            })
-        })
-      }
-
-      return result
-    },
-    [deleteSessionWithOutcome, reload, restoreSession, t]
-  )
-
-  const handleRenameSession = useCallback(
-    async (id: string, name: string) => {
-      const session = sessionItems.find((candidate) => candidate.id === id)
-      const trimmedName = name.trim()
-      if (!session || !trimmedName || trimmedName === session.name) return
-
-      const renamed = await renameSessionOptimistically(session, trimmedName, async () =>
-        Boolean(await updateSession({ id, name: trimmedName, isNameManuallyEdited: true }, { showSuccessToast: false }))
-      )
-      if (renamed) {
-        toast.success(t('common.saved'))
-      }
-    },
-    [renameSessionOptimistically, sessionItems, t, updateSession]
-  )
-
-  const handleToggleSessionPin = useCallback((sessionId: string) => togglePin(sessionId), [togglePin])
+      renameSessionOptimistically,
+      restoreSession,
+      sessionItems,
+      streamStatusBySessionId,
+      t,
+      timeSortedSessions,
+      togglePin,
+      updateSession
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      activeRecordId,
+      boundTasks,
+      conversationNav,
+      deleteSession,
+      deleteSessionWithOutcome,
+      deleteTask,
+      onActiveSessionChange,
+      onClose,
+      onLocalPermanentDeletePendingChange,
+      onRecordSelect,
+      pinIdBySessionId,
+      reload,
+      renameSessionOptimistically,
+      restoreSession,
+      sessionItems,
+      streamStatusBySessionId,
+      t,
+      timeSortedSessions,
+      togglePin,
+      updateSession
+    }
+  }, [
+    activeRecordId,
+    boundTasks,
+    conversationNav,
+    deleteSession,
+    deleteSessionWithOutcome,
+    deleteTask,
+    depsRef,
+    onActiveSessionChange,
+    onClose,
+    onLocalPermanentDeletePendingChange,
+    onRecordSelect,
+    pinIdBySessionId,
+    reload,
+    renameSessionOptimistically,
+    restoreSession,
+    sessionItems,
+    streamStatusBySessionId,
+    t,
+    timeSortedSessions,
+    togglePin,
+    updateSession
+  ])
+  const [actions] = useState(() => createAgentHistoryActions(depsRef))
 
   const getSessionActionContext = useCallback(
     (session: AgentSessionEntity) => ({
       isBusy: isAgentHistorySessionBusy(session.id),
       onDelete: () => {
-        void handleDeleteSession(session.id)
+        void actions.handleDeleteSession(session.id)
       },
-      onDeletePermanently: () => handlePermanentDeleteSession(session.id),
+      onDeletePermanently: () => actions.handlePermanentDeleteSession(session.id),
       permanentDeleteShortcut,
       onTogglePin: () => {
-        void handleToggleSessionPin(session.id)
+        void actions.handleToggleSessionPin(session.id)
       },
       pinned: isSessionPinned(session.id),
       startEdit: () => undefined,
       t
     }),
-    [
-      handleDeleteSession,
-      handlePermanentDeleteSession,
-      handleToggleSessionPin,
-      isSessionPinned,
-      permanentDeleteShortcut,
-      t
-    ]
+    [actions, isSessionPinned, permanentDeleteShortcut, t]
   )
   const sessionMenuPreset = useSessionMenuPreset<AgentSessionEntity>({ getActionContext: getSessionActionContext })
 
-  const getId = useCallback((session: SessionListItem) => session.id, [])
   const getSourceId = useCallback(
     (session: SessionListItem) => getSessionAgentSourceId(session, agentById),
     [agentById]
@@ -446,13 +535,9 @@ const AgentHistoryRecords = ({
     },
     [agentById]
   )
-  const onActiveRecordChange = useCallback(
-    (session: SessionListItem | null) => onActiveSessionChange?.(session?.id ?? null),
-    [onActiveSessionChange]
-  )
   const rowDescriptor = useMemo(
     () => ({
-      getName: (session: SessionListItem) => historySessionLabel(session.name),
+      getName: (session: SessionListItem) => formatHistorySessionLabel(session.name, unnamedLabel),
       getUpdatedAt: (session: SessionListItem) => session.lastActivityAt,
       getSourceLabel: (session: SessionListItem) =>
         (session.agentId ? agentById.get(session.agentId)?.name : undefined) ?? unknownAgentLabel,
@@ -475,42 +560,35 @@ const AgentHistoryRecords = ({
         )
       },
       rowHeight: 32,
-      getSelectLabel: (session: SessionListItem) => `${t('common.select')} ${historySessionLabel(session.name)}`,
+      getSelectLabel: (session: SessionListItem) =>
+        `${t('common.select')} ${formatHistorySessionLabel(session.name, unnamedLabel)}`,
       renderRowState: (session: SessionListItem, render: (state: HistoryRowState) => ReactElement) => (
         <AgentHistoryRowState sessionId={session.id}>{render}</AgentHistoryRowState>
       ),
       getRowActions: (session: SessionListItem, openRename: (id: string, name: string) => void) => {
         const contextOverride = { startEdit: () => openRename(session.id, session.name ?? '') }
-        const actions = sessionMenuPreset.getActions(session)
+        const actionsList = sessionMenuPreset.getActions(session)
         return {
           target: { sessionId: session.id, agentId: session.agentId ?? undefined },
-          actions,
+          actions: actionsList,
           onAction: (action: ResolvedAction) => sessionMenuPreset.onAction(session, action, contextOverride)
         }
       },
-      onOpen: handleSessionSelect,
-      onTogglePin: (session: SessionListItem) => handleToggleSessionPin(session.id)
+      onOpen: actions.handleSessionSelect,
+      onTogglePin: (session: SessionListItem) => actions.handleToggleSessionPin(session.id)
     }),
-    [
-      agentById,
-      handleSessionSelect,
-      handleToggleSessionPin,
-      historySessionLabel,
-      sessionMenuPreset,
-      t,
-      unknownAgentLabel
-    ]
+    [actions, agentById, sessionMenuPreset, t, unknownAgentLabel, unnamedLabel]
   )
 
   const descriptor: HistoryRecordDescriptor<SessionListItem> = {
     mode: 'agent',
-    getId,
+    getId: getSessionId,
     isPinned: isSessionPinned,
     getSourceId,
     statusOf,
     matchesSearch,
-    onBulkDelete: handleBulkDeleteSessions,
-    onActiveRecordChange,
+    onBulkDelete: actions.handleBulkDeleteSessions,
+    onActiveRecordChange: actions.onActiveRecordChange,
     ...rowDescriptor,
     sources: agentSources,
     renderSourceFilter: (selectedId, onSelect) => {
@@ -557,7 +635,7 @@ const AgentHistoryRecords = ({
       )
     },
     statusOptions: statusItems,
-    onRename: handleRenameSession,
+    onRename: actions.handleRenameSession,
     strings: {
       sourceLabel: t('common.agent'),
       searchPlaceholder: t('history.records.searchSession'),

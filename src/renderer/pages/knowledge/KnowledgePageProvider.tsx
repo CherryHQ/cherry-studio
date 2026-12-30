@@ -1,10 +1,13 @@
 import {
   createContext,
+  type Dispatch,
   type PropsWithChildren,
   type RefObject,
+  type SetStateAction,
   use,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -113,6 +116,300 @@ interface KnowledgePageProviderProps extends PropsWithChildren {
   onBaseIdChange: (baseId?: string) => void
 }
 
+interface PendingKnowledgeAdd {
+  id: number
+  baseId: string
+  source?: KnowledgeItemType
+  files?: File[]
+  directoryPaths?: AbsoluteFilePath[]
+}
+
+interface KnowledgePageActionsDeps {
+  bases: KnowledgeBaseListItem[]
+  createGroup: ReturnType<typeof useCreateKnowledgeGroup>['createGroup']
+  deleteBase: ReturnType<typeof useDeleteKnowledgeBase>['deleteBase']
+  deleteGroup: ReturnType<typeof useDeleteKnowledgeGroup>['deleteGroup']
+  editingBase: EditableKnowledgeBase | null
+  editingGroup: EditableKnowledgeGroup | null
+  onBaseIdChange: (baseId?: string) => void
+  pendingGroupMoveBaseId: string | null
+  pendingSelectedBaseListRef: RefObject<KnowledgeBase[] | null>
+  previewNavigationVersionRef: RefObject<number>
+  selectedBaseId: string
+  setActiveTab: Dispatch<SetStateAction<KnowledgeTabKey>>
+  setBaseNavigationVersion: Dispatch<SetStateAction<number>>
+  setCreateBaseInitialGroupId: Dispatch<SetStateAction<string | undefined>>
+  setEditingBase: Dispatch<SetStateAction<EditableKnowledgeBase | null>>
+  setEditingGroup: Dispatch<SetStateAction<EditableKnowledgeGroup | null>>
+  setFilePreview: Dispatch<SetStateAction<KnowledgeFilePreviewTarget | null>>
+  setIsCreateBaseDialogOpen: Dispatch<SetStateAction<boolean>>
+  setIsCreateGroupDialogOpen: Dispatch<SetStateAction<boolean>>
+  setIsRagConfigDrawerOpen: Dispatch<SetStateAction<boolean>>
+  setIsRecallTestDrawerOpen: Dispatch<SetStateAction<boolean>>
+  setPendingAdd: Dispatch<SetStateAction<PendingKnowledgeAdd | undefined>>
+  setPendingGroupMoveBaseId: Dispatch<SetStateAction<string | null>>
+  setPendingSelectedBaseId: Dispatch<SetStateAction<string | null>>
+  setPreviewNavigationVersion: Dispatch<SetStateAction<number>>
+  setRestoreBaseInitialValues: Dispatch<SetStateAction<KnowledgeRestoreBaseInitialValues | undefined>>
+  setRestoringBase: Dispatch<SetStateAction<KnowledgeBase | null>>
+  setSelectedItemId: Dispatch<SetStateAction<string | null>>
+  setSelectedItemView: Dispatch<SetStateAction<'content' | 'chunks'>>
+  t: (key: string) => string
+  updateBase: ReturnType<typeof useUpdateKnowledgeBase>['updateBase']
+  updateGroup: ReturnType<typeof useUpdateKnowledgeGroup>['updateGroup']
+}
+
+function createKnowledgePageActions(depsRef: { current: KnowledgePageActionsDeps }) {
+  let nextAddId = 0
+
+  const resetFilePreview = () => {
+    const { previewNavigationVersionRef, setFilePreview, setPreviewNavigationVersion } = depsRef.current
+    const nextVersion = previewNavigationVersionRef.current + 1
+    previewNavigationVersionRef.current = nextVersion
+    setPreviewNavigationVersion(nextVersion)
+    setFilePreview(null)
+  }
+
+  const resetBaseNavigation = () => {
+    resetFilePreview()
+    depsRef.current.setBaseNavigationVersion((version) => version + 1)
+  }
+
+  const selectBase = (baseId: string) => {
+    const { bases, onBaseIdChange, pendingSelectedBaseListRef, setPendingSelectedBaseId, setSelectedItemId } =
+      depsRef.current
+    resetBaseNavigation()
+
+    if (bases.some((base) => base.id === baseId)) {
+      setPendingSelectedBaseId(null)
+      pendingSelectedBaseListRef.current = null
+    } else {
+      setPendingSelectedBaseId(baseId)
+      pendingSelectedBaseListRef.current = bases
+    }
+
+    onBaseIdChange(baseId)
+    setSelectedItemId(null)
+  }
+
+  const handleSetActiveTab = (tab: KnowledgeTabKey) => {
+    depsRef.current.setActiveTab(tab)
+    depsRef.current.setSelectedItemId(null)
+  }
+
+  const openItemChunks = (itemId: string) => {
+    depsRef.current.setSelectedItemView('chunks')
+    depsRef.current.setSelectedItemId(itemId)
+  }
+
+  const openItemContent = (itemId: string) => {
+    depsRef.current.setSelectedItemView('content')
+    depsRef.current.setSelectedItemId(itemId)
+  }
+
+  const closeItemChunks = () => {
+    depsRef.current.setSelectedItemId(null)
+  }
+
+  const openCreateBaseDialog = (groupId?: string) => {
+    depsRef.current.setCreateBaseInitialGroupId(groupId)
+    depsRef.current.setIsCreateBaseDialogOpen(true)
+  }
+
+  const openAddSourceDialog = (source?: KnowledgeItemType, files?: File[], directoryPaths?: AbsoluteFilePath[]) => {
+    depsRef.current.setPendingAdd({
+      id: ++nextAddId,
+      baseId: depsRef.current.selectedBaseId,
+      source,
+      files: files?.length ? files : undefined,
+      directoryPaths: directoryPaths?.length ? directoryPaths : undefined
+    })
+  }
+
+  const openRagConfigDrawer = () => {
+    depsRef.current.setIsRagConfigDrawerOpen(true)
+  }
+
+  const openRecallTestDrawer = () => {
+    depsRef.current.setIsRecallTestDrawerOpen(true)
+  }
+
+  const handleRagConfigDrawerOpenChange = (open: boolean) => {
+    depsRef.current.setIsRagConfigDrawerOpen(open)
+  }
+
+  const handleRecallTestDrawerOpenChange = (open: boolean) => {
+    depsRef.current.setIsRecallTestDrawerOpen(open)
+  }
+
+  const openCreateGroupDialog = (baseIdToMove?: string) => {
+    depsRef.current.setPendingGroupMoveBaseId(baseIdToMove ?? null)
+    depsRef.current.setIsCreateGroupDialogOpen(true)
+  }
+
+  const openRenameBaseDialog = (base: EditableKnowledgeBase) => {
+    depsRef.current.setEditingBase(base)
+  }
+
+  const openRenameGroupDialog = (group: EditableKnowledgeGroup) => {
+    depsRef.current.setEditingGroup(group)
+  }
+
+  const openRestoreBaseDialog = (base: KnowledgeBase, initialValues?: KnowledgeRestoreBaseInitialValues) => {
+    depsRef.current.setRestoringBase(base)
+    depsRef.current.setRestoreBaseInitialValues(initialValues)
+  }
+
+  const handleCreateBaseDialogOpenChange = (open: boolean) => {
+    depsRef.current.setIsCreateBaseDialogOpen(open)
+    if (!open) {
+      depsRef.current.setCreateBaseInitialGroupId(undefined)
+    }
+  }
+
+  const handleCreateGroupDialogOpenChange = (open: boolean) => {
+    depsRef.current.setIsCreateGroupDialogOpen(open)
+    if (!open) {
+      depsRef.current.setPendingGroupMoveBaseId(null)
+    }
+  }
+
+  const handleRenameBaseDialogOpenChange = (open: boolean) => {
+    if (!open) {
+      depsRef.current.setEditingBase(null)
+    }
+  }
+
+  const handleRenameGroupDialogOpenChange = (open: boolean) => {
+    if (!open) {
+      depsRef.current.setEditingGroup(null)
+    }
+  }
+
+  const handleRestoreBaseDialogOpenChange = (open: boolean) => {
+    if (!open) {
+      depsRef.current.setRestoringBase(null)
+      depsRef.current.setRestoreBaseInitialValues(undefined)
+    }
+  }
+
+  const handleCreateBaseCreated = (createdBase: { id: string }) => {
+    selectBase(createdBase.id)
+  }
+
+  const handleRestoreBaseRestored = (restoredBase: { id: string }) => {
+    depsRef.current.setRestoringBase(null)
+    depsRef.current.setRestoreBaseInitialValues(undefined)
+    selectBase(restoredBase.id)
+  }
+
+  const moveBase = async (baseId: string, groupId: string | null) => {
+    const { t, updateBase } = depsRef.current
+    try {
+      await updateBase(baseId, { groupId })
+    } catch (error) {
+      toast.error(formatErrorMessageWithPrefix(error, t('knowledge.error.failed_to_move')))
+    }
+  }
+
+  const submitCreateGroup = async (name: string) => {
+    const { createGroup, pendingGroupMoveBaseId, setIsCreateGroupDialogOpen, setPendingGroupMoveBaseId } =
+      depsRef.current
+    const group = await createGroup(name)
+    const baseIdToMove = pendingGroupMoveBaseId
+    setIsCreateGroupDialogOpen(false)
+    setPendingGroupMoveBaseId(null)
+
+    // Opened from a base's context menu: the new group adopts that base right
+    // away. moveBase surfaces its own failure toast and never rejects, so a
+    // failed move can't resurrect the already-closed dialog.
+    if (baseIdToMove) {
+      await moveBase(baseIdToMove, group.id)
+    }
+  }
+
+  const submitRenameBase = async (name: string) => {
+    const { editingBase, setEditingBase, updateBase } = depsRef.current
+    if (!editingBase) {
+      return
+    }
+
+    if (name === editingBase.name.trim()) {
+      setEditingBase(null)
+      return
+    }
+
+    await updateBase(editingBase.id, { name })
+    setEditingBase(null)
+  }
+
+  const submitRenameGroup = async (name: string) => {
+    const { editingGroup, setEditingGroup, updateGroup } = depsRef.current
+    if (!editingGroup) {
+      return
+    }
+
+    if (name === editingGroup.name.trim()) {
+      setEditingGroup(null)
+      return
+    }
+
+    await updateGroup(editingGroup.id, { name })
+    setEditingGroup(null)
+  }
+
+  const handleDeleteBase = async (baseId: string) => {
+    const { deleteBase, t } = depsRef.current
+    try {
+      await deleteBase(baseId)
+    } catch (error) {
+      toast.error(formatErrorMessageWithPrefix(error, t('knowledge.error.failed_to_delete')))
+    }
+  }
+
+  const handleDeleteGroup = async (groupId: string) => {
+    const { deleteGroup, t } = depsRef.current
+    try {
+      await deleteGroup(groupId)
+    } catch (error) {
+      toast.error(formatErrorMessageWithPrefix(error, t('knowledge.groups.error.failed_to_delete')))
+    }
+  }
+
+  return {
+    resetFilePreview,
+    resetBaseNavigation,
+    selectBase,
+    handleSetActiveTab,
+    openItemChunks,
+    openItemContent,
+    closeItemChunks,
+    openCreateBaseDialog,
+    openAddSourceDialog,
+    openRagConfigDrawer,
+    openRecallTestDrawer,
+    handleRagConfigDrawerOpenChange,
+    handleRecallTestDrawerOpenChange,
+    openCreateGroupDialog,
+    openRenameBaseDialog,
+    openRenameGroupDialog,
+    openRestoreBaseDialog,
+    handleCreateBaseDialogOpenChange,
+    handleCreateGroupDialogOpenChange,
+    handleRenameBaseDialogOpenChange,
+    handleRenameGroupDialogOpenChange,
+    handleRestoreBaseDialogOpenChange,
+    handleCreateBaseCreated,
+    handleRestoreBaseRestored,
+    moveBase,
+    submitCreateGroup,
+    submitRenameBase,
+    submitRenameGroup,
+    handleDeleteBase,
+    handleDeleteGroup
+  }
+}
+
 export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: KnowledgePageProviderProps) => {
   const { t } = useTranslation()
   const { bases, isLoading, error: basesError } = useKnowledgeBases()
@@ -140,14 +437,7 @@ export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: Know
   const [restoreBaseInitialValues, setRestoreBaseInitialValues] = useState<
     KnowledgeRestoreBaseInitialValues | undefined
   >()
-  const nextAddId = useRef(0)
-  const [pendingAdd, setPendingAdd] = useState<{
-    id: number
-    baseId: string
-    source?: KnowledgeItemType
-    files?: File[]
-    directoryPaths?: AbsoluteFilePath[]
-  }>()
+  const [pendingAdd, setPendingAdd] = useState<PendingKnowledgeAdd>()
   const [isRagConfigDrawerOpen, setIsRagConfigDrawerOpen] = useState(false)
   const [isRecallTestDrawerOpen, setIsRecallTestDrawerOpen] = useState(false)
   const [isCreateBaseDialogOpen, setIsCreateBaseDialogOpen] = useState(false)
@@ -162,24 +452,109 @@ export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: Know
     return bases.find((base) => base.id === selectedBaseId)
   }, [bases, selectedBaseId])
 
-  const resetFilePreview = useCallback(() => {
-    const nextVersion = previewNavigationVersionRef.current + 1
-    previewNavigationVersionRef.current = nextVersion
-    setPreviewNavigationVersion(nextVersion)
-    setFilePreview(null)
-  }, [])
+  const [depsRef] = useState<{ current: KnowledgePageActionsDeps }>(() => ({
+    current: {
+      bases,
+      createGroup,
+      deleteBase,
+      deleteGroup,
+      editingBase,
+      editingGroup,
+      onBaseIdChange,
+      pendingGroupMoveBaseId,
+      pendingSelectedBaseListRef,
+      previewNavigationVersionRef,
+      selectedBaseId,
+      setActiveTab,
+      setBaseNavigationVersion,
+      setCreateBaseInitialGroupId,
+      setEditingBase,
+      setEditingGroup,
+      setFilePreview,
+      setIsCreateBaseDialogOpen,
+      setIsCreateGroupDialogOpen,
+      setIsRagConfigDrawerOpen,
+      setIsRecallTestDrawerOpen,
+      setPendingAdd,
+      setPendingGroupMoveBaseId,
+      setPendingSelectedBaseId,
+      setPreviewNavigationVersion,
+      setRestoreBaseInitialValues,
+      setRestoringBase,
+      setSelectedItemId,
+      setSelectedItemView,
+      t,
+      updateBase,
+      updateGroup
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      bases,
+      createGroup,
+      deleteBase,
+      deleteGroup,
+      editingBase,
+      editingGroup,
+      onBaseIdChange,
+      pendingGroupMoveBaseId,
+      pendingSelectedBaseListRef,
+      previewNavigationVersionRef,
+      selectedBaseId,
+      setActiveTab,
+      setBaseNavigationVersion,
+      setCreateBaseInitialGroupId,
+      setEditingBase,
+      setEditingGroup,
+      setFilePreview,
+      setIsCreateBaseDialogOpen,
+      setIsCreateGroupDialogOpen,
+      setIsRagConfigDrawerOpen,
+      setIsRecallTestDrawerOpen,
+      setPendingAdd,
+      setPendingGroupMoveBaseId,
+      setPendingSelectedBaseId,
+      setPreviewNavigationVersion,
+      setRestoreBaseInitialValues,
+      setRestoringBase,
+      setSelectedItemId,
+      setSelectedItemView,
+      t,
+      updateBase,
+      updateGroup
+    }
+  }, [
+    bases,
+    createGroup,
+    deleteBase,
+    deleteGroup,
+    depsRef,
+    editingBase,
+    editingGroup,
+    onBaseIdChange,
+    pendingGroupMoveBaseId,
+    selectedBaseId,
+    t,
+    updateBase,
+    updateGroup
+  ])
+  const [actions] = useState(() => createKnowledgePageActions(depsRef))
 
-  const resetBaseNavigation = useCallback(() => {
-    resetFilePreview()
-    setBaseNavigationVersion((version) => version + 1)
-  }, [resetFilePreview])
-
+  // Captures the render's previewNavigationVersion so a stale async preview open can't overwrite a newer navigation.
   const openFilePreview = useCallback(
     (target: KnowledgeFilePreviewTarget) => {
       if (previewNavigationVersionRef.current !== previewNavigationVersion) return
       setFilePreview(target)
     },
     [previewNavigationVersion]
+  )
+
+  // Captures the render's pendingAdd so a previous dialog finishing can't close a newly opened one.
+  const handleAddSourceDialogOpenChange = useCallback(
+    (open: boolean) => {
+      if (!open) setPendingAdd((current) => (current === pendingAdd ? undefined : current))
+    },
+    [pendingAdd]
   )
 
   useEffect(() => {
@@ -202,7 +577,7 @@ export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: Know
 
     if (bases.length === 0) {
       if (selectedBaseId) {
-        resetBaseNavigation()
+        actions.resetBaseNavigation()
         onBaseIdChange()
       }
       setSelectedItemId(null)
@@ -211,263 +586,28 @@ export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: Know
 
     const hasSelectedBase = bases.some((base) => base.id === selectedBaseId)
     if (!selectedBaseId || !hasSelectedBase) {
-      resetBaseNavigation()
+      actions.resetBaseNavigation()
       setSelectedItemId(null)
       onBaseIdChange(bases[0].id)
     }
-  }, [bases, basesError, isLoading, onBaseIdChange, pendingSelectedBaseId, resetBaseNavigation, selectedBaseId])
-
-  const selectBase = useCallback(
-    (baseId: string) => {
-      resetBaseNavigation()
-
-      if (bases.some((base) => base.id === baseId)) {
-        setPendingSelectedBaseId(null)
-        pendingSelectedBaseListRef.current = null
-      } else {
-        setPendingSelectedBaseId(baseId)
-        pendingSelectedBaseListRef.current = bases
-      }
-
-      onBaseIdChange(baseId)
-      setSelectedItemId(null)
-    },
-    [bases, resetBaseNavigation, onBaseIdChange]
-  )
+  }, [actions, bases, basesError, isLoading, onBaseIdChange, pendingSelectedBaseId, selectedBaseId])
 
   useEffect(() => {
-    resetBaseNavigation()
+    actions.resetBaseNavigation()
     setSelectedItemId(null)
     setPendingAdd((current) => (current?.baseId === selectedBaseId ? current : undefined))
-  }, [selectedBaseId, resetBaseNavigation])
+  }, [actions, selectedBaseId])
 
   useEffect(() => {
     const unsubscribe = EventEmitter.on(EVENT_NAMES.GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE, (baseId) => {
       if (typeof baseId !== 'string') return
-      selectBase(baseId)
+      actions.selectBase(baseId)
     })
 
     return () => {
       unsubscribe()
     }
-  }, [selectBase])
-
-  const handleSetActiveTab = useCallback((tab: KnowledgeTabKey) => {
-    setActiveTab(tab)
-    setSelectedItemId(null)
-  }, [])
-
-  const openItemChunks = useCallback((itemId: string) => {
-    setSelectedItemView('chunks')
-    setSelectedItemId(itemId)
-  }, [])
-
-  const openItemContent = useCallback((itemId: string) => {
-    setSelectedItemView('content')
-    setSelectedItemId(itemId)
-  }, [])
-
-  const closeItemChunks = useCallback(() => {
-    setSelectedItemId(null)
-  }, [])
-
-  const openCreateBaseDialog = useCallback((groupId?: string) => {
-    setCreateBaseInitialGroupId(groupId)
-    setIsCreateBaseDialogOpen(true)
-  }, [])
-
-  const openAddSourceDialog = useCallback(
-    (source?: KnowledgeItemType, files?: File[], directoryPaths?: AbsoluteFilePath[]) => {
-      setPendingAdd({
-        id: ++nextAddId.current,
-        baseId: selectedBaseId,
-        source,
-        files: files?.length ? files : undefined,
-        directoryPaths: directoryPaths?.length ? directoryPaths : undefined
-      })
-    },
-    [selectedBaseId]
-  )
-
-  const openRagConfigDrawer = useCallback(() => {
-    setIsRagConfigDrawerOpen(true)
-  }, [])
-
-  const openRecallTestDrawer = useCallback(() => {
-    setIsRecallTestDrawerOpen(true)
-  }, [])
-
-  const handleRagConfigDrawerOpenChange = useCallback((open: boolean) => {
-    setIsRagConfigDrawerOpen(open)
-  }, [])
-
-  const handleRecallTestDrawerOpenChange = useCallback((open: boolean) => {
-    setIsRecallTestDrawerOpen(open)
-  }, [])
-
-  const openCreateGroupDialog = useCallback((baseIdToMove?: string) => {
-    setPendingGroupMoveBaseId(baseIdToMove ?? null)
-    setIsCreateGroupDialogOpen(true)
-  }, [])
-
-  const openRenameBaseDialog = useCallback((base: EditableKnowledgeBase) => {
-    setEditingBase(base)
-  }, [])
-
-  const openRenameGroupDialog = useCallback((group: EditableKnowledgeGroup) => {
-    setEditingGroup(group)
-  }, [])
-
-  const openRestoreBaseDialog = useCallback(
-    (base: KnowledgeBase, initialValues?: KnowledgeRestoreBaseInitialValues) => {
-      setRestoringBase(base)
-      setRestoreBaseInitialValues(initialValues)
-    },
-    []
-  )
-
-  const handleCreateBaseDialogOpenChange = useCallback((open: boolean) => {
-    setIsCreateBaseDialogOpen(open)
-
-    if (!open) {
-      setCreateBaseInitialGroupId(undefined)
-    }
-  }, [])
-
-  const handleAddSourceDialogOpenChange = useCallback(
-    (open: boolean) => {
-      // A previous import can finish after another dialog has opened.
-      if (!open) setPendingAdd((current) => (current === pendingAdd ? undefined : current))
-    },
-    [pendingAdd]
-  )
-
-  const handleCreateGroupDialogOpenChange = useCallback((open: boolean) => {
-    setIsCreateGroupDialogOpen(open)
-
-    if (!open) {
-      setPendingGroupMoveBaseId(null)
-    }
-  }, [])
-
-  const handleRenameBaseDialogOpenChange = useCallback((open: boolean) => {
-    if (!open) {
-      setEditingBase(null)
-    }
-  }, [])
-
-  const handleRenameGroupDialogOpenChange = useCallback((open: boolean) => {
-    if (!open) {
-      setEditingGroup(null)
-    }
-  }, [])
-
-  const handleRestoreBaseDialogOpenChange = useCallback((open: boolean) => {
-    if (!open) {
-      setRestoringBase(null)
-      setRestoreBaseInitialValues(undefined)
-    }
-  }, [])
-
-  const handleCreateBaseCreated = useCallback(
-    (createdBase: { id: string }) => {
-      selectBase(createdBase.id)
-    },
-    [selectBase]
-  )
-
-  const handleRestoreBaseRestored = useCallback(
-    (restoredBase: { id: string }) => {
-      setRestoringBase(null)
-      setRestoreBaseInitialValues(undefined)
-      selectBase(restoredBase.id)
-    },
-    [selectBase]
-  )
-
-  const moveBase = useCallback(
-    async (baseId: string, groupId: string | null) => {
-      try {
-        await updateBase(baseId, { groupId })
-      } catch (error) {
-        toast.error(formatErrorMessageWithPrefix(error, t('knowledge.error.failed_to_move')))
-      }
-    },
-    [t, updateBase]
-  )
-
-  const submitCreateGroup = useCallback(
-    async (name: string) => {
-      const group = await createGroup(name)
-      const baseIdToMove = pendingGroupMoveBaseId
-      setIsCreateGroupDialogOpen(false)
-      setPendingGroupMoveBaseId(null)
-
-      // Opened from a base's context menu: the new group adopts that base right
-      // away. moveBase surfaces its own failure toast and never rejects, so a
-      // failed move can't resurrect the already-closed dialog.
-      if (baseIdToMove) {
-        await moveBase(baseIdToMove, group.id)
-      }
-    },
-    [createGroup, moveBase, pendingGroupMoveBaseId]
-  )
-
-  const submitRenameBase = useCallback(
-    async (name: string) => {
-      if (!editingBase) {
-        return
-      }
-
-      if (name === editingBase.name.trim()) {
-        setEditingBase(null)
-        return
-      }
-
-      await updateBase(editingBase.id, { name })
-      setEditingBase(null)
-    },
-    [editingBase, updateBase]
-  )
-
-  const submitRenameGroup = useCallback(
-    async (name: string) => {
-      if (!editingGroup) {
-        return
-      }
-
-      if (name === editingGroup.name.trim()) {
-        setEditingGroup(null)
-        return
-      }
-
-      await updateGroup(editingGroup.id, { name })
-      setEditingGroup(null)
-    },
-    [editingGroup, updateGroup]
-  )
-
-  const handleDeleteBase = useCallback(
-    async (baseId: string) => {
-      try {
-        await deleteBase(baseId)
-      } catch (error) {
-        toast.error(formatErrorMessageWithPrefix(error, t('knowledge.error.failed_to_delete')))
-      }
-    },
-    [deleteBase, t]
-  )
-
-  const handleDeleteGroup = useCallback(
-    async (groupId: string) => {
-      try {
-        await deleteGroup(groupId)
-      } catch (error) {
-        toast.error(formatErrorMessageWithPrefix(error, t('knowledge.groups.error.failed_to_delete')))
-      }
-    },
-    [deleteGroup, t]
-  )
+  }, [actions])
 
   const value = useMemo<KnowledgePageContextValue>(
     () => ({
@@ -502,97 +642,69 @@ export const KnowledgePageProvider = ({ children, baseId, onBaseIdChange }: Know
       isRestoringBase,
       createBase,
       restoreBase,
-      selectBase,
-      setActiveTab: handleSetActiveTab,
-      openItemChunks,
-      openItemContent,
-      closeItemChunks,
+      selectBase: actions.selectBase,
+      setActiveTab: actions.handleSetActiveTab,
+      openItemChunks: actions.openItemChunks,
+      openItemContent: actions.openItemContent,
+      closeItemChunks: actions.closeItemChunks,
       openFilePreview,
-      closeFilePreview: resetFilePreview,
-      openAddSourceDialog,
-      openRagConfigDrawer,
-      openRecallTestDrawer,
-      handleRagConfigDrawerOpenChange,
-      handleRecallTestDrawerOpenChange,
-      openCreateBaseDialog,
-      openCreateGroupDialog,
-      openRenameBaseDialog,
-      openRenameGroupDialog,
-      openRestoreBaseDialog,
+      closeFilePreview: actions.resetFilePreview,
+      openAddSourceDialog: actions.openAddSourceDialog,
+      openRagConfigDrawer: actions.openRagConfigDrawer,
+      openRecallTestDrawer: actions.openRecallTestDrawer,
+      handleRagConfigDrawerOpenChange: actions.handleRagConfigDrawerOpenChange,
+      handleRecallTestDrawerOpenChange: actions.handleRecallTestDrawerOpenChange,
+      openCreateBaseDialog: actions.openCreateBaseDialog,
+      openCreateGroupDialog: actions.openCreateGroupDialog,
+      openRenameBaseDialog: actions.openRenameBaseDialog,
+      openRenameGroupDialog: actions.openRenameGroupDialog,
+      openRestoreBaseDialog: actions.openRestoreBaseDialog,
       handleAddSourceDialogOpenChange,
-      handleCreateBaseDialogOpenChange,
-      handleCreateGroupDialogOpenChange,
-      handleRenameBaseDialogOpenChange,
-      handleRenameGroupDialogOpenChange,
-      handleRestoreBaseDialogOpenChange,
-      handleCreateBaseCreated,
-      handleRestoreBaseRestored,
-      submitCreateGroup,
-      submitRenameBase,
-      submitRenameGroup,
-      moveBase,
-      deleteBase: handleDeleteBase,
-      deleteGroup: handleDeleteGroup
+      handleCreateBaseDialogOpenChange: actions.handleCreateBaseDialogOpenChange,
+      handleCreateGroupDialogOpenChange: actions.handleCreateGroupDialogOpenChange,
+      handleRenameBaseDialogOpenChange: actions.handleRenameBaseDialogOpenChange,
+      handleRenameGroupDialogOpenChange: actions.handleRenameGroupDialogOpenChange,
+      handleRestoreBaseDialogOpenChange: actions.handleRestoreBaseDialogOpenChange,
+      handleCreateBaseCreated: actions.handleCreateBaseCreated,
+      handleRestoreBaseRestored: actions.handleRestoreBaseRestored,
+      submitCreateGroup: actions.submitCreateGroup,
+      submitRenameBase: actions.submitRenameBase,
+      submitRenameGroup: actions.submitRenameGroup,
+      moveBase: actions.moveBase,
+      deleteBase: actions.handleDeleteBase,
+      deleteGroup: actions.handleDeleteGroup
     }),
     [
+      actions,
       activeTab,
       baseNavigationVersion,
       bases,
       createBase,
+      createBaseInitialGroupId,
       editingBase,
       editingGroup,
-      restoringBase,
-      restoreBaseInitialValues,
+      filePreview,
       groups,
       handleAddSourceDialogOpenChange,
-      handleCreateBaseCreated,
-      handleCreateBaseDialogOpenChange,
-      handleCreateGroupDialogOpenChange,
-      handleDeleteBase,
-      handleDeleteGroup,
-      handleSetActiveTab,
-      handleRenameBaseDialogOpenChange,
-      handleRenameGroupDialogOpenChange,
-      handleRestoreBaseDialogOpenChange,
-      handleRestoreBaseRestored,
-      pendingAdd,
-      isRagConfigDrawerOpen,
-      isRecallTestDrawerOpen,
-      handleRagConfigDrawerOpenChange,
-      handleRecallTestDrawerOpenChange,
-      openRagConfigDrawer,
-      openRecallTestDrawer,
       isCreateBaseDialogOpen,
       isCreateGroupDialogOpen,
-      createBaseInitialGroupId,
       isCreatingBase,
       isCreatingGroup,
       isLoading,
+      isRagConfigDrawerOpen,
+      isRecallTestDrawerOpen,
+      isRestoringBase,
       isUpdatingBase,
       isUpdatingGroup,
-      isRestoringBase,
-      filePreview,
-      moveBase,
-      openAddSourceDialog,
-      closeItemChunks,
       openFilePreview,
-      openItemChunks,
-      openItemContent,
-      openCreateBaseDialog,
-      openCreateGroupDialog,
-      openRenameBaseDialog,
-      openRenameGroupDialog,
-      openRestoreBaseDialog,
+      pendingAdd,
       restoreBase,
-      resetFilePreview,
-      selectBase,
+      restoreBaseInitialValues,
+      restoringBase,
       selectedBase,
       selectedBaseId,
       selectedItemId,
-      selectedItemView,
-      submitCreateGroup,
-      submitRenameBase,
-      submitRenameGroup
+      selectedItemView
     ]
   )
 
