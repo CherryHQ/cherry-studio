@@ -1405,7 +1405,7 @@ describe('ResourceCreateWizard auto create', () => {
       ...DEFAULT_AGENT_SETTINGS_PAYLOAD,
       avatar: '🔍',
       agentType: 'pi-durable',
-      permissionMode: 'auto',
+      permissionMode: 'bypassPermissions',
       name: 'PR Reviewer',
       modelId: 'provider::model',
       description: 'Reviews pull requests',
@@ -1761,7 +1761,9 @@ describe('ResourceCreateWizard auto create', () => {
     expect(screen.getByText('Reviews pull requests')).toBeVisible()
     expect(summaryValue(PROMPT_ROW)).toHaveTextContent('library.config.dialogs.create.result.prompt_generated')
     expect(summaryValue('common.model')).toHaveTextContent('Picked model')
-    expect(summaryValue(PERMISSION_ROW)).toHaveTextContent('agent.settings.tooling.permissionMode.auto.title')
+    expect(summaryValue(PERMISSION_ROW)).toHaveTextContent(
+      'agent.settings.tooling.permissionMode.bypassPermissions.title'
+    )
     expect(summaryValue(SKILLS_ROW)).toHaveTextContent(`Builtin skill${LIST_SEPARATOR}Review skill`)
     expect(summaryValue(MCP_ROW)).toHaveTextContent('GitHub')
     expect(summaryValue(KNOWLEDGE_ROW)).toHaveTextContent('Docs')

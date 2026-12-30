@@ -129,7 +129,6 @@ function applyAutoConfigDraft(
     knowledgeBaseIds: draft.knowledgeBaseIds,
     mcpServerIds: draft.mcpServerIds,
     skillIds: draft.skillIds,
-    permissionMode: AGENT_RUNTIME_CAPABILITIES[values.agentType].createDefaults.permissionMode,
     enableWebSearch: draft.enableWebSearch
   }
 }
