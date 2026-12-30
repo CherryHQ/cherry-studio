@@ -1041,4 +1041,52 @@ mod tests {
         .unwrap();
         assert!(*ran_uninstall.lock().unwrap());
     }
+
+    #[test]
+    fn welcome_and_custom_setup_reuse_detected_custom_install_dir() {
+        let custom_dir = r"D:\Apps\Cherry Studio";
+        let init = InitialUiProps {
+            mode: "setup".into(),
+            operation: "install".into(),
+            locale: "zh".into(),
+            version: "2.3.1".into(),
+            install_dir: custom_dir.into(),
+            default_per_user_dir: r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio".into(),
+            default_per_machine_dir: r"C:\Program Files\Cherry Studio".into(),
+            scope: "per_user".into(),
+            create_desktop_shortcut: true,
+            create_start_menu_shortcut: true,
+            launch_after_install: true,
+        };
+
+        let (mut app, channel) = start_headless_ui(init);
+        let captured = Arc::new(Mutex::new(None::<Value>));
+        let slot = Arc::clone(&captured);
+        channel.handle("startInstall", move |call| {
+            *slot.lock().unwrap() = Some(call.data().clone());
+            call.resolve(json!({ "started": true }));
+        });
+
+        // Welcome screen shows detected custom directory and switching to Custom keeps it intact
+        // even when toggling scope buttons.
+        app.wait_for("立即安装").unwrap();
+        app.press("自定义安装").unwrap();
+        app.wait_for("安装目录").unwrap();
+        app.press("所有用户 (Program Files)").unwrap();
+        app.press("开始安装").unwrap();
+
+        let payload = captured
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("startInstall payload must be emitted");
+        assert_eq!(
+            payload.get("installDir").and_then(Value::as_str),
+            Some(custom_dir)
+        );
+        assert_eq!(
+            payload.get("scope").and_then(Value::as_str),
+            Some("per_machine")
+        );
+    }
 }

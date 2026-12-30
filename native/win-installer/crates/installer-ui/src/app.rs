@@ -303,8 +303,12 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
     let operation = signal(initial_op);
     let locale = signal(initial_locale);
 
-    let install_dir = signal(props.install_dir.get().to_string());
-    let custom_dir_edited = signal(false);
+    let initial_dir = props.install_dir.get().to_string();
+    let is_custom_initial = !initial_dir.is_empty()
+        && !initial_dir.eq_ignore_ascii_case(&default_per_user)
+        && !initial_dir.eq_ignore_ascii_case(&default_per_machine);
+    let install_dir = signal(initial_dir);
+    let custom_dir_edited = signal(is_custom_initial);
     let scope = signal(ScopeKind::from_str(&props.scope.get()));
     let create_desktop = signal(props.create_desktop_shortcut.get());
     let create_start_menu = signal(props.create_start_menu_shortcut.get());
@@ -465,6 +469,7 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
     };
 
     let version_for_welcome = version.clone();
+    let per_user_for_welcome = default_per_user.clone();
     let per_user_for_scope = default_per_user.clone();
     let per_machine_for_scope = default_per_machine.clone();
 
@@ -474,6 +479,7 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
             // 1. WELCOME / ONE-CLICK INSTALL
             ViewMode::Setup => {
                 let ver_text = version_for_welcome.clone();
+                let pu_hint = per_user_for_welcome.clone();
                 view()
                     .app_class(cls("flex-1"))
                     .child(immersive_header_bar(
@@ -551,16 +557,28 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                                             ),
                                     ),
                             )
-                            .child(view().app_class(cls("items-center pb-1")).child(
+                            .child(view().app_class(cls("items-center pb-1 max-w-full")).child(
                                 text(move || {
-                                    let hint = locale.get().copy().default_target_hint;
+                                    let c = locale.get().copy();
+                                    let current_dir = install_dir.get();
+                                    let hint = if !current_dir.is_empty()
+                                        && !current_dir.eq_ignore_ascii_case(&pu_hint)
+                                    {
+                                        format!(
+                                            "{}{}",
+                                            c.existing_target_prefix,
+                                            soft_wrap_paths(&current_dir)
+                                        )
+                                    } else {
+                                        c.default_target_hint.to_string()
+                                    };
                                     if ver_text.is_empty() {
                                         SharedString::from(hint)
                                     } else {
                                         SharedString::from(format!("v{ver_text} · {hint}"))
                                     }
                                 })
-                                .app_class(cls("text-xs text-muted-foreground")),
+                                .app_class(cls("text-xs text-muted-foreground text-center")),
                             )),
                     )
                     .into_element()
@@ -966,13 +984,26 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                                         .child(dynamic(move || {
                                             let procs = blocking_processes.get();
                                             (!procs.is_empty()).then(move || {
-                                                let list = procs
+                                                let loc = locale.get();
+                                                let mut lines: Vec<String> = procs
                                                     .iter()
+                                                    .take(3)
                                                     .map(|p| {
                                                         format!("• {} (PID {})", p.name, p.pid)
                                                     })
-                                                    .collect::<Vec<_>>()
-                                                    .join("\n");
+                                                    .collect();
+                                                if procs.len() > 3 {
+                                                    let more = procs.len() - 3;
+                                                    lines.push(match loc {
+                                                        Locale::Zh => {
+                                                            format!("… 等另外 {more} 个进程")
+                                                        }
+                                                        Locale::En => {
+                                                            format!("… and {more} more")
+                                                        }
+                                                    });
+                                                }
+                                                let list = lines.join("\n");
                                                 destructive_callout(
                                                     IconName::TriangleAlert,
                                                     move || {

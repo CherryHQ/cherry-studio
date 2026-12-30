@@ -235,13 +235,8 @@ pub fn apply_staged_version_with_shell(
         }
     })?;
 
-    ensure_no_blocking_processes(
-        &[
-            launcher_exe_path(install_root),
-            installed_version_dir(install_root, &manifest.version).join(crate::LAUNCHER_EXE_NAME),
-        ],
-        ui,
-    )?;
+    let target_dir = installed_version_dir(install_root, &manifest.version);
+    ensure_no_blocking_processes(&collect_install_lock_targets(install_root, Some(&target_dir)), ui)?;
 
     // Fetch and verify any updated root binaries BEFORE modifying `versions/` or `state.json`.
     let launcher_bytes = match manifest.launcher {
@@ -286,12 +281,12 @@ pub fn apply_staged_version_with_shell(
         detail: None,
     });
 
-    let target_dir = installed_version_dir(install_root, &manifest.version);
     if let Some(parent) = target_dir.parent() {
         fs::create_dir_all(parent).map_err(|e| InstallerError::io(parent, e))?;
     }
     if target_dir.exists() {
-        fs::remove_dir_all(&target_dir).map_err(|e| InstallerError::io(&target_dir, e))?;
+        let mut deferred = Vec::new();
+        remove_dir_all_resilient(&target_dir, &mut deferred)?;
     }
     fs::rename(&stage_dir, &target_dir).map_err(|e| InstallerError::io(&target_dir, e))?;
     let _ = fs::remove_file(target_dir.join(READY_MARKER_NAME));
@@ -429,15 +424,43 @@ fn promote_verified_fresh_install(
     ui: &dyn UiHost,
     shell: &dyn ShellRegistrar,
 ) -> Result<InstallState> {
-    let mut state =
-        InstallState::new_initial(&manifest.version, &manifest.channel, &manifest.arch, scope);
+    let state = match InstallState::load(install_root) {
+        Ok(mut existing) => {
+            if existing.active_version != manifest.version {
+                existing.previous_version = Some(existing.active_version);
+                existing.active_version = manifest.version.clone();
+            }
+            existing.channel = manifest.channel.clone();
+            existing.arch = manifest.arch.clone();
+            existing.install_scope = scope;
+            existing.pending_verification = false;
+            existing.boot_failures = 0;
+            existing
+        }
+        Err(_) => {
+            let mut fresh = InstallState::new_initial(
+                &manifest.version,
+                &manifest.channel,
+                &manifest.arch,
+                scope,
+            );
+            fresh.pending_verification = false;
+            fresh
+        }
+    };
     let stage_dir = staging_version_dir(install_root, &manifest.version);
     let target_dir = installed_version_dir(install_root, &manifest.version);
+
+    // Detect and resolve running Cherry Studio processes locking an existing installation
+    // (critical for same-version reinstalls so `versions/<ver>` never fails with os error 32).
+    ensure_no_blocking_processes(&collect_install_lock_targets(install_root, Some(&target_dir)), ui)?;
+
     if let Some(parent) = target_dir.parent() {
         fs::create_dir_all(parent).map_err(|e| InstallerError::io(parent, e))?;
     }
     if target_dir.exists() {
-        fs::remove_dir_all(&target_dir).map_err(|e| InstallerError::io(&target_dir, e))?;
+        let mut deferred = Vec::new();
+        remove_dir_all_resilient(&target_dir, &mut deferred)?;
     }
     fs::rename(&stage_dir, &target_dir).map_err(|e| InstallerError::io(&target_dir, e))?;
     let _ = fs::remove_file(target_dir.join(READY_MARKER_NAME));
@@ -451,7 +474,6 @@ fn promote_verified_fresh_install(
     install_root_binary_bytes(&launcher_exe_path(install_root), launcher.0, launcher.1)?;
     install_root_binary_bytes(&updater_exe_path(install_root), updater.0, updater.1)?;
 
-    state.pending_verification = false;
     state.save_atomic(install_root)?;
 
     ui.on_progress(ProgressEvent {
@@ -508,9 +530,34 @@ pub fn migrate_nsis_install(
     bundle_source: &dyn BundleSource,
     ui: &dyn UiHost,
 ) -> Result<InstallState> {
-    migrate_nsis_install_with_shell(
+    migrate_nsis_install_with_shortcuts(
         install_root,
         scope,
+        true,
+        true,
+        manifest,
+        trusted_public_key_b64,
+        bundle_source,
+        ui,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn migrate_nsis_install_with_shortcuts(
+    install_root: &Path,
+    scope: InstallScope,
+    create_desktop_shortcut: bool,
+    create_start_menu_shortcut: bool,
+    manifest: &ReleaseManifest,
+    trusted_public_key_b64: &str,
+    bundle_source: &dyn BundleSource,
+    ui: &dyn UiHost,
+) -> Result<InstallState> {
+    migrate_nsis_install_with_options_and_shell(
+        install_root,
+        scope,
+        create_desktop_shortcut,
+        create_start_menu_shortcut,
         manifest,
         trusted_public_key_b64,
         bundle_source,
@@ -564,6 +611,31 @@ pub fn migrate_nsis_install_with_shell(
     ui: &dyn UiHost,
     shell: &dyn ShellRegistrar,
 ) -> Result<InstallState> {
+    migrate_nsis_install_with_options_and_shell(
+        install_root,
+        scope,
+        true,
+        true,
+        manifest,
+        trusted_public_key_b64,
+        bundle_source,
+        ui,
+        shell,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn migrate_nsis_install_with_options_and_shell(
+    install_root: &Path,
+    scope: InstallScope,
+    create_desktop_shortcut: bool,
+    create_start_menu_shortcut: bool,
+    manifest: &ReleaseManifest,
+    trusted_public_key_b64: &str,
+    bundle_source: &dyn BundleSource,
+    ui: &dyn UiHost,
+    shell: &dyn ShellRegistrar,
+) -> Result<InstallState> {
     verify_manifest(manifest, trusted_public_key_b64)?;
     let (launcher_entry, updater_entry) = require_root_binaries(manifest)?;
     let _lock = ActivationLock::acquire(install_root)?;
@@ -578,7 +650,7 @@ pub fn migrate_nsis_install_with_shell(
         0.05,
         0.80,
     )?;
-    ensure_no_blocking_processes(&[launcher_exe_path(install_root)], ui)?;
+    ensure_no_blocking_processes(&collect_install_lock_targets(install_root, None), ui)?;
     let launcher_raw =
         extract_root_binary(launcher_entry, bundle_source, "Cherry Studio.exe (launcher)")?;
     let updater_raw = extract_root_binary(updater_entry, bundle_source, "updater.exe")?;
@@ -627,8 +699,8 @@ pub fn migrate_nsis_install_with_shell(
     match promote_verified_fresh_install(
         install_root,
         scope,
-        true,
-        true,
+        create_desktop_shortcut,
+        create_start_menu_shortcut,
         manifest,
         (&launcher_entry.sha256, &launcher_raw),
         (&updater_entry.sha256, &updater_raw),
@@ -713,21 +785,70 @@ fn remove_dir_all_resilient(dir: &Path, deferred_paths: &mut Vec<PathBuf>) -> Re
     ))
 }
 
-fn collect_uninstall_lock_targets(install_root: &Path) -> Vec<PathBuf> {
-    let mut targets = Vec::new();
-    let stub = launcher_exe_path(install_root);
-    if stub.is_file() {
-        targets.push(stub);
+fn push_runtime_lock_files(dir: &Path, out: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>) {
+    for rel in [
+        crate::LAUNCHER_EXE_NAME,
+        "resources/app.asar",
+        "ffmpeg.dll",
+        "chrome_elf.dll",
+        "d3dcompiler_47.dll",
+        "libEGL.dll",
+        "libGLESv2.dll",
+        "icudtl.dat",
+    ] {
+        let p = dir.join(rel);
+        if p.is_file() && seen.insert(p.clone()) {
+            out.push(p);
+        }
     }
-    let versions_dir = install_root.join(VERSIONS_DIR_NAME);
-    if let Ok(entries) = fs::read_dir(&versions_dir) {
+    if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
-            let exe = entry.path().join(crate::LAUNCHER_EXE_NAME);
-            if exe.is_file() {
-                targets.push(exe);
+            let p = entry.path();
+            if p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                && seen.insert(p.clone())
+            {
+                out.push(p);
             }
         }
     }
+}
+
+/// Collect concrete file paths under `install_root` (and optional `target_version_dir`) for
+/// Windows Restart Manager detection. Restart Manager only accepts file paths, not directories.
+fn collect_install_lock_targets(
+    install_root: &Path,
+    target_version_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut targets = Vec::new();
+    let mut seen = HashSet::new();
+    push_runtime_lock_files(install_root, &mut targets, &mut seen);
+
+    let versions_dir = install_root.join(VERSIONS_DIR_NAME);
+    if let Ok(entries) = fs::read_dir(&versions_dir) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if dir.is_dir() {
+                let exe = dir.join(crate::LAUNCHER_EXE_NAME);
+                if exe.is_file() && seen.insert(exe.clone()) {
+                    targets.push(exe);
+                }
+                let asar = dir.join("resources").join("app.asar");
+                if asar.is_file() && seen.insert(asar.clone()) {
+                    targets.push(asar);
+                }
+            }
+        }
+    }
+
+    if let Some(target_dir) = target_version_dir
+        && target_dir.is_dir()
+    {
+        push_runtime_lock_files(target_dir, &mut targets, &mut seen);
+    }
+
     targets
 }
 
@@ -793,7 +914,7 @@ pub fn uninstall_installation_with_options_and_ui(
         message: "Checking running Cherry Studio processes...".to_string(),
         detail: None,
     });
-    let lock_targets = collect_uninstall_lock_targets(install_root);
+    let lock_targets = collect_install_lock_targets(install_root, None);
     ensure_no_blocking_processes(&lock_targets, ui)?;
 
     ui.on_progress(ProgressEvent {
@@ -1260,5 +1381,110 @@ mod tests {
         assert!(!install_root.join(VERSIONS_DIR_NAME).exists());
         assert!(!install_root.join(STATE_FILE_NAME).exists());
         assert!(install_root.join("user-notes.txt").is_file());
+    }
+
+    #[test]
+    fn reinstall_same_version_clears_readonly_files_and_upgrade_preserves_previous() {
+        let dir = tempdir().unwrap();
+        let install_root = dir.path().join("CustomCherry");
+        let (priv_key, pub_key) = generate_signing_keypair();
+        let ui = HeadlessUiHost {
+            quiet: true,
+            ..Default::default()
+        };
+        let stub = dir.path().join("stub.exe");
+        let upd = dir.path().join("upd.exe");
+        fs::write(&stub, b"stub-v1").unwrap();
+        fs::write(&upd, b"upd-v1").unwrap();
+
+        let src1 = dir.path().join("src-v1");
+        fs::create_dir_all(src1.join("resources")).unwrap();
+        fs::write(src1.join("Cherry Studio.exe"), b"electron-v1").unwrap();
+        fs::write(src1.join("resources/app.asar"), b"asar-v1").unwrap();
+        let bundle1 = dir.path().join("v1.csbundle");
+        let mut m1 = pack_directory(
+            &src1,
+            &bundle1,
+            "2.3.0",
+            "x64",
+            "latest",
+            Some(&stub),
+            Some(&upd),
+            3,
+        )
+        .unwrap();
+        sign_manifest(&mut m1, &priv_key, "k1").unwrap();
+        let source1 = LocalBundleSource::open(&bundle1).unwrap();
+
+        let s1 = perform_fresh_install_with_shell(
+            &install_root,
+            InstallScope::PerUser,
+            true,
+            true,
+            &m1,
+            &pub_key,
+            &source1,
+            &ui,
+            &NoopShellRegistrar,
+        )
+        .unwrap();
+        assert_eq!(s1.active_version, "2.3.0");
+        assert_eq!(s1.previous_version, None);
+
+        // Mark an installed file read-only, then re-run the exact same version installer.
+        let asar_v1 = installed_version_dir(&install_root, "2.3.0").join("resources/app.asar");
+        let mut perms = fs::metadata(&asar_v1).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&asar_v1, perms).unwrap();
+
+        let s1_reinstall = perform_fresh_install_with_shell(
+            &install_root,
+            InstallScope::PerUser,
+            true,
+            true,
+            &m1,
+            &pub_key,
+            &source1,
+            &ui,
+            &NoopShellRegistrar,
+        )
+        .unwrap();
+        assert_eq!(s1_reinstall.active_version, "2.3.0");
+        assert_eq!(s1_reinstall.previous_version, None);
+
+        // Upgrading via offline Setup into the same directory preserves previous_version for rollback.
+        let src2 = dir.path().join("src-v2");
+        fs::create_dir_all(src2.join("resources")).unwrap();
+        fs::write(src2.join("Cherry Studio.exe"), b"electron-v2").unwrap();
+        fs::write(src2.join("resources/app.asar"), b"asar-v2").unwrap();
+        let bundle2 = dir.path().join("v2.csbundle");
+        let mut m2 = pack_directory(
+            &src2,
+            &bundle2,
+            "2.3.1",
+            "x64",
+            "latest",
+            Some(&stub),
+            Some(&upd),
+            3,
+        )
+        .unwrap();
+        sign_manifest(&mut m2, &priv_key, "k1").unwrap();
+        let source2 = LocalBundleSource::open(&bundle2).unwrap();
+
+        let s2 = perform_fresh_install_with_shell(
+            &install_root,
+            InstallScope::PerUser,
+            true,
+            true,
+            &m2,
+            &pub_key,
+            &source2,
+            &ui,
+            &NoopShellRegistrar,
+        )
+        .unwrap();
+        assert_eq!(s2.active_version, "2.3.1");
+        assert_eq!(s2.previous_version.as_deref(), Some("2.3.0"));
     }
 }
