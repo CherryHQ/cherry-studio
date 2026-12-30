@@ -537,6 +537,30 @@ describe('ErrorBlock', () => {
     }
   )
 
+  it.each([undefined, 413])(
+    'shows rate-limit guidance for a serialized Groq token rejection (status %s)',
+    (statusCode) => {
+      mocks.translations = new Map(Object.entries(enUS))
+      const detail =
+        '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+      const failure = new Error(detail)
+      if (statusCode !== undefined) Object.assign(failure, { statusCode })
+      const error = JSON.parse(JSON.stringify(serializeError(failure)))
+
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={error}
+          message={{ ...message, model: { ...message.model!, provider: 'groq' } }}
+        />
+      )
+
+      expect(screen.getByText(enUS['error.diagnosis.rate_limit'], { exact: true })).toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.diagnosis.quota'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.getByText(/Please reduce your message size and try again/)).toBeInTheDocument()
+    }
+  )
+
   it('renders Groq entitlement copy and opens its provider settings', async () => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()
