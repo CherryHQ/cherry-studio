@@ -54,6 +54,11 @@ export async function openConversationListOptions(view: Locator): Promise<void> 
   await options.click()
 }
 
+export async function selectConversationMenuAction(page: Page, submenu: string, action: string): Promise<void> {
+  await page.getByRole('menuitem', { name: submenu, exact: true }).press('ArrowRight')
+  await page.getByRole('menuitem', { name: action, exact: true }).click()
+}
+
 export async function selectConversationListOption(
   view: Locator,
   section: 'Group by' | 'Sort by',

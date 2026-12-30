@@ -5,6 +5,7 @@ import type { Browser, Page } from '@playwright/test'
 import { chromium } from '@playwright/test'
 
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
+import type { SubWindowInitData } from '@shared/types/subWindow'
 
 import { loadTestConfig, type RegressionTestConfig } from '../../../scripts/e2e/regression/config'
 import { assertOwnedAppIsolation, prepareWindowsCdpConnection } from '../../../scripts/e2e/regression/debugBridge'
@@ -184,7 +185,7 @@ export class RegressionApp {
     )
   }
 
-  async window(pathFragment: string, tabId?: string): Promise<Page> {
+  async window(pathFragment: string, tab?: string | { title: string }): Promise<Page> {
     const browser = await this.connect()
     const deadline = Date.now() + 30_000
     do {
@@ -193,20 +194,22 @@ export class RegressionApp {
         .flatMap((context) => context.pages())
         .filter((candidate) => candidate.url().toLowerCase().includes(pathFragment.toLowerCase()))
       for (const page of pages) {
-        if (!tabId) return page
+        if (!tab) return page
         const data = await page
           .evaluate(async () => {
-            const result = (await window.api.ipcApi.request('window.get_init_data')) as IpcResult<{
-              tabId?: string
-            } | null>
+            const result = (await window.api.ipcApi.request(
+              'window.get_init_data'
+            )) as IpcResult<SubWindowInitData | null>
             return result.ok ? result.data : null
           })
           .catch(() => null)
-        if (data?.tabId === tabId) return page
+        if (typeof tab === 'string' ? data?.tabId === tab : data?.title === tab.title) return page
       }
       await new Promise((resolvePromise) => setTimeout(resolvePromise, 250))
     } while (Date.now() < deadline)
-    throw new Error(`Window not found: ${pathFragment}${tabId ? ` (tab ${tabId})` : ''}`)
+    throw new Error(
+      `Window not found: ${pathFragment}${tab ? ` (tab ${typeof tab === 'string' ? tab : tab.title})` : ''}`
+    )
   }
 
   async cleanupTransientUi(mainWindow: Page): Promise<void> {

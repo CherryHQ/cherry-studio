@@ -6,7 +6,6 @@ import { join } from 'node:path'
 
 import type { JSHandle, Locator, Page } from '@playwright/test'
 
-import { createUniqueModelId } from '@shared/data/types/model'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
 import type { OutputFor } from '@shared/ipc/types'
 import { redactSecretText } from '@shared/utils/redaction'
@@ -195,7 +194,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
   let fixtureAgentId: string | undefined
   try {
     await page.evaluate((port) => window.api.preference.set('feature.openclaw.gateway_port', port), port)
-    const providerId = await ensureCustomChatProvider(app, page)
+    await ensureCustomChatProvider(app, page)
     await closeSettings(page)
     await openCodeTool(page, 'OpenClaw')
     const codeView = page.locator('[data-ui~="code.view"]:visible').first()
@@ -204,27 +203,6 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
     await expect(startService.or(legacyLaunch)).toBeVisible()
     const usesAgentServices = await startService.isVisible()
     if (usesAgentServices) {
-      // OpenClaw start reads the persisted provider selection. Seed it before testing service controls.
-      const uniqueModelId = createUniqueModelId(providerId, app.config.customProvider.chatModel)
-      await page.evaluate(
-        async ({ providerId, uniqueModelId, port }) => {
-          const result = (await window.api.ipcApi.request('openclaw.sync_config', {
-            uniqueModelId,
-            port
-          })) as IpcResult<OutputFor<'openclaw.sync_config'>>
-          if (!result.ok || !result.data.success) throw new Error('OpenClaw config fixture was not applied')
-          const configs = await window.api.preference.get('feature.code_cli.configs')
-          await window.api.preference.set('feature.code_cli.configs', {
-            ...configs,
-            openclaw: {
-              ...configs.openclaw,
-              current: providerId,
-              providers: { ...configs.openclaw?.providers, [providerId]: { modelId: uniqueModelId } }
-            }
-          })
-        },
-        { providerId, uniqueModelId, port }
-      )
       const enable = codeView.getByRole('switch', { name: 'Enable this agent', exact: true })
       if (!(await enable.isChecked())) {
         // The WebUI scenario needs an enabled agent without opening an ACP session.
@@ -243,6 +221,15 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
         await openCodeTool(page, 'OpenClaw')
       }
       await expect(enable).toBeChecked()
+      const models = codeView.getByRole('region', { name: 'Models', exact: true })
+      await models.getByRole('button', { name: 'Search', exact: true }).click()
+      await models
+        .getByRole('textbox', { name: 'Search models...', exact: true })
+        .fill(app.config.customProvider.chatModel)
+      const model = models.getByRole('button', { name: app.config.customProvider.chatModel, exact: true })
+      await model.click()
+      await expect(model).toHaveAttribute('aria-pressed', 'true')
+      await expect(startService).toBeEnabled()
     } else {
       await configureTool(page, app.config.customProvider.chatModel, CUSTOM_CHAT_PROVIDER)
     }
