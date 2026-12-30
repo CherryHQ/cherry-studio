@@ -38,7 +38,7 @@ export default function ProviderListContent({
 
   return (
     <ScrollArea
-      className="-mb-[3px] min-h-0 flex-1"
+      className="min-h-0 flex-1"
       viewportProps={{ ref: scrollerRef, className: providerListClasses.scrollViewport }}>
       <div className={providerListClasses.sectionStack}>
         {hasResults ? (

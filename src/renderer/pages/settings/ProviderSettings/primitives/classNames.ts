@@ -53,7 +53,7 @@ export const providerListClasses = {
   searchRow: 'flex h-(--navbar-height) shrink-0 items-center gap-1.5 px-2',
   searchWrap:
     'flex h-8 items-center gap-1 rounded-lg border border-input bg-background py-1 pl-2.5 pr-1 has-[input:focus-visible]:border-ring has-[input:focus-visible]:outline-3 has-[input:focus-visible]:relative has-[input:focus-visible]:z-10',
-  searchIcon: 'mr-0.5 size-3.5 shrink-0 text-muted-foreground',
+  searchIcon: 'mr-1 size-3.5 shrink-0 text-muted-foreground',
   searchInput:
     'min-w-0 flex-1 bg-transparent text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground',
   searchClearButton:
@@ -65,9 +65,8 @@ export const providerListClasses = {
   sectionHeaderAfterEnabled: 'pt-2',
   sectionLabel: 'mb-0.5 text-xs leading-[1.2] text-foreground-tertiary',
   emptyState: 'flex h-full min-h-40 items-center justify-center px-3 text-center text-foreground-tertiary text-[14px]',
-  addFooter: 'shrink-0 px-2 pb-2',
-  addButton:
-    'flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-2.5 py-0 text-xs text-foreground shadow-none transition-colors hover:border-border-strong hover:bg-accent/50 disabled:pointer-events-none disabled:opacity-40',
+  addFooter: 'shrink-0 border-t-[0.5px] border-border p-2',
+  addButton: 'h-8 w-full gap-1.5 text-xs shadow-none',
   item: providerListItemFrame,
   itemSelected: 'bg-resource-list-row-selected text-resource-list-row-selected-foreground',
   itemIdle: 'hover:bg-resource-list-row-hover',
