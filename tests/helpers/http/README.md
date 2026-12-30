@@ -14,6 +14,15 @@ validate downloading, installing, or the published release feed. An occupied
 port fails setup without adopting or stopping the existing listener. Always
 close the fixture after the check. Installer runs use their packaged feed.
 
+## Outbound receipts
+
+[`outboundSink.ts`](outboundSink.ts) exposes a single synthetic write
+through a loopback MCP endpoint. The server appends a receipt before
+it answers. Wait for `committed`, then release the response with
+`release('acknowledge')` or `release('disconnect')`. Check the receipt
+file after reopening the native session to detect duplicate calls.
+Always close the client and the sink in teardown.
+
 ## Mock chat server
 
 [`mockChatServer.ts`](mockChatServer.ts) starts a real HTTP server on an ephemeral

@@ -63,6 +63,10 @@
       {
         "id": "archive",
         "path": "/app/archive"
+      },
+      {
+        "id": "personal_assistant",
+        "path": "/app/personal-assistant"
       }
     ],
     "all": [
@@ -81,6 +85,7 @@
       "/app/local-agents",
       "/app/marketplace",
       "/app/notes",
+      "/app/personal-assistant",
       "/app/phone-remote",
       "/app/release-notes",
       "/app/scheduled-tasks",
@@ -993,6 +998,20 @@
       "keybinding": {
         "defaultBinding": [],
         "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "app.personal_assistant.open",
+      "titleKey": "settings.shortcuts.open_personal_assistant",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "Shift",
+          "P"
+        ],
+        "when": "!webview.focused"
       }
     }
   ],

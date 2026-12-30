@@ -683,6 +683,46 @@ describe('AgentTaskRunService', () => {
     ])
   })
 
+  it('keeps managed plan runs out of ordinary pages, deep links, agent history and attention counts', () => {
+    const taskId = seedTask()
+    const planId = seedTask('Private plan')
+    const managed = { taskId: planId, agentId: 'agent-1', trigger: 'schedule' as const, planRevision: 1 }
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values([
+        { ...managed, id: 'private-queued', status: 'queued', scheduledAt: 3000 },
+        { ...managed, id: 'private-report', status: 'completed', scheduledAt: 1000, report: 'relayed' },
+        { id: 'public', taskId, agentId: 'agent-1', trigger: 'schedule', status: 'queued', scheduledAt: 2000 }
+      ])
+      .run()
+    notificationRecordService.create({
+      eventKey: 'task-result:private-report',
+      category: 'system',
+      kind: 'task-result',
+      title: 'Private plan',
+      message: 'done',
+      createdAt: Date.now(),
+      target: { kind: 'scheduled-task', taskId: planId, runId: 'private-report' }
+    })
+
+    expect(agentTaskRunService.getManagedRunTx(dbh.db, 'private-report')?.status).toBe('completed')
+    expect(agentTaskRunService.listAll({ limit: 1, includeRunId: 'private-report' })).toMatchObject({
+      runs: [{ id: 'public' }],
+      total: 1
+    })
+    expect(agentTaskRunService.listAll({ taskId: planId, filter: 'completed', limit: 1 })).toEqual({
+      runs: [],
+      total: 0
+    })
+    expect(agentTaskRunService.listByTask(planId)).toEqual({ runs: [], total: 0 })
+    expect(agentTaskRunService.listAgentRuns('agent-1', planId, { limit: 1 })).toEqual({ runs: [], nextCursor: null })
+    expect(agentTaskRunService.getByTask(planId, 'private-report')).toBeNull()
+    expect(agentTaskRunService.getById('private-report')).toBeNull()
+    expect(agentTaskRunService.getReportDeliveryTx(dbh.db, 'private-report')).toBeNull()
+    expect(agentTaskRunService.countOutcomesSince(planId, 0)).toEqual({ completed: 0, failed: 0, missed: 0 })
+    expect(agentTaskRunService.attention()).toEqual({ unread: [], running: [{ taskId, startedAt: null }] })
+  })
+
   // The page's unread badge: a delivered report stays unread until its notification or conversation is read.
   it('flags delivered reports as unread until the report conversation is opened', () => {
     const taskId = seedTask('Inbox check')
