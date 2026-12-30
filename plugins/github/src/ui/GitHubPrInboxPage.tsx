@@ -2314,6 +2314,7 @@ export function GitHubPrInboxPage() {
                           owner={activeTab.owner}
                           repo={activeTab.repo}
                           detail={activeDetail}
+                          refreshing={loadingList || loadingDetailKey === activeTab.key}
                           onRefreshDetail={onRefreshClick}
                           onClose={() => setAgentDrawerOpen(false)}
                         />

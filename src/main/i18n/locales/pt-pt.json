@@ -187,6 +187,8 @@
   "command_approval.incomplete": "Não foi possível analisar completamente este comando. É necessária aprovação.",
   "command_approval.inline-interpreter": "Execução de código inline de um interpretador",
   "command_approval.mass-process-termination": "Terminação de vários processos",
+  "command_approval.outside-workspace-move": "Mover ou mudar o nome de ficheiros fora do diretório de trabalho",
+  "command_approval.outside-workspace-overwrite": "Pode substituir ficheiros fora do diretório de trabalho",
   "command_approval.package-publish": "Publicação de pacotes",
   "command_approval.permanent-deletion": "Eliminação permanente",
   "command_approval.permission_required": "Este comando requer aprovação.",

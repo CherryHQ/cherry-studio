@@ -77,6 +77,7 @@ import { pageContextText, withPageContext } from '@shared/ai/agentPageContext'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import { getLocalRuntimeCapabilities, isAcpLocalAgentProtocol } from '@shared/ai/localAgent'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -500,7 +501,6 @@ const AgentChat = ({
   const minimalHome = useIsMinimalHome()
   const [messageStyle] = usePreference('chat.message.style')
   const showIdentityCapsule = useMessageHeadersHidden() && !minimalHome
-  const [sessionDisplayMode] = usePreference('agent.session.display_mode')
   const [isMultiSelectMode] = useCache('chat.multi_select_mode')
   const currentSessionId = conversationBootstrap.session?.id
   const [citationPanelState, setCitationPanelState] = useState<CitationPanelState | null>(null)
@@ -606,7 +606,6 @@ const AgentChat = ({
   )
   const canChangeWorkspace = Boolean(onSessionWorkspaceChange && isEmptyConversation)
   const visibleAgentTriggerMode = !sessionSnapshot?.deletedAt && !onStartNewTaskConversation ? 'selector' : 'edit'
-  const agentTriggerMode = sidebarOpen && sessionDisplayMode === 'agent' ? 'hidden' : visibleAgentTriggerMode
   const firstMessageId =
     !runtime.hasOlder && runtime.uiMessages[0]?.role === 'user' ? runtime.uiMessages[0].id : undefined
   const locateLoadRequestRef = useRef<string | undefined>(undefined)
@@ -853,7 +852,10 @@ const AgentChat = ({
           activeAgent ? (
             <div className="flex min-w-0 items-center gap-1">
               {!showIdentityCapsule && (
-                <AgentTopBarControls {...identityProps} agentTriggerMode={minimalHome ? 'hidden' : agentTriggerMode} />
+                <AgentTopBarControls
+                  {...identityProps}
+                  agentTriggerMode={minimalHome ? 'hidden' : visibleAgentTriggerMode}
+                />
               )}
               {!canChangeWorkspace && workspaceWarning && (
                 <Tooltip content={workspaceWarning} asChild>
@@ -1333,7 +1335,7 @@ const AgentChatSessionCenter = ({
       {showGreeting && (
         <ConversationGreeting
           avatarIcon={
-            activeAgent?.localRuntime ? (
+            isBaseLocalAgent(activeAgent) && activeAgent?.localRuntime ? (
               <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={48} />
             ) : undefined
           }
