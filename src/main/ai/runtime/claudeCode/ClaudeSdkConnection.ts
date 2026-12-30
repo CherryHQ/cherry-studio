@@ -270,7 +270,8 @@ export abstract class ClaudeSdkConnection<
     const operation = this.handle?.claude.input?.followUp
     if (!operation) throw new Error('Claude follow-up is unavailable')
     const undoActivity = this.processFailure?.beginTurn()
-    this.runActive = true
+    // The in-flight window is covered by pendingSubmissions; leaving runActive set here would
+    // strand the connection as busy after a rejected submission.
     this.pendingSubmissions++
     let result: Awaited<ReturnType<typeof operation.submit>>
     try {
