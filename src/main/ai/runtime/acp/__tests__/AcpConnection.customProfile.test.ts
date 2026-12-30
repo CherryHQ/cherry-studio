@@ -1,5 +1,5 @@
 import { appendFileSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
+import { LocalAgentOverlayService } from '@main/services/localRuntime/LocalAgentOverlayService'
 import type * as ShellEnv from '@main/utils/shellEnv'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
@@ -98,6 +99,15 @@ rl.on('line', async (line) => {
   }
   appendFileSync(wirePath, JSON.stringify({ method: msg.method, params: msg.params }) + '\\n')
   if (msg.method === 'initialize') {
+    appendFileSync(
+      wirePath,
+      JSON.stringify({
+        envSnapshot: {
+          OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null,
+          QWEN_HOME: process.env.QWEN_HOME ?? null
+        }
+      }) + '\\n'
+    )
     send({
       id: msg.id,
       result: {
@@ -163,7 +173,14 @@ describe('AcpConnection custom local profile wire payloads', () => {
       .trim()
       .split('\n')
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as { method?: string; params?: Record<string, unknown> })
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            method?: string
+            params?: Record<string, unknown>
+            envSnapshot?: { OPENCODE_CONFIG_CONTENT: string | null; QWEN_HOME: string | null }
+          }
+      )
   }
 
   function makeConnection(mode: 'native' | 'fallback' | 'permission-probe', sessionId: string, presetId = 'devin') {
@@ -350,5 +367,57 @@ describe('AcpConnection custom local profile wire payloads', () => {
         title: 'native_custom_tool'
       }
     ])
+  })
+
+  it('delivers config-content and LocalAgentOverlayService home-overlay mounts to ACP child processes and cleans up on close', async () => {
+    mocks.acquireCapability.mockResolvedValue({ leases: [], dispose: vi.fn(async () => {}) })
+    const overlaysRoot = path.join(cwd, 'launch-overlays')
+    vi.mocked(application.getPath).mockImplementation((key) =>
+      key === 'feature.agents.launch_overlays' ? overlaysRoot : cwd
+    )
+    MockApplicationUtils.setService('LocalAgentOverlayService', new LocalAgentOverlayService())
+
+    const oc = makeConnection('native', 's-oc-mount')
+    const configContent = JSON.stringify({ skills: { paths: ['/tmp/cherry-mounted-skills'] } })
+    await oc.start(cwd, undefined, false, undefined, {
+      localSkillMount: {
+        mode: 'config-content',
+        skillsDir: '/tmp/cherry-mounted-skills',
+        envOverrides: { OPENCODE_CONFIG_CONTENT: configContent }
+      }
+    })
+    await oc.close()
+
+    const realQwenHome = path.join(cwd, 'real-qwen')
+    const cherrySkillDir = path.join(cwd, 'cherry-skills', 'react-review')
+    await mkdir(realQwenHome, { recursive: true })
+    await mkdir(cherrySkillDir, { recursive: true })
+    await writeFile(path.join(realQwenHome, 'settings.json'), '{"theme":"dark"}', 'utf8')
+    await writeFile(path.join(cherrySkillDir, 'SKILL.md'), '# Cherry React Review', 'utf8')
+
+    const qwen = makeConnection('native', 's-qwen-mount')
+    await qwen.start(cwd, undefined, false, undefined, {
+      localSkillMount: {
+        mode: 'home-overlay',
+        envVar: 'QWEN_HOME',
+        realHome: realQwenHome,
+        links: [{ relativePath: path.join('skills', 'react-review'), targetPath: cherrySkillDir, directory: true }]
+      }
+    })
+
+    const activeSnapshots = (await readWire()).flatMap((frame) => (frame.envSnapshot ? [frame.envSnapshot] : []))
+    expect(activeSnapshots).toHaveLength(2)
+    expect(activeSnapshots[0]?.OPENCODE_CONFIG_CONTENT).toBe(configContent)
+    const liveOverlayHome = activeSnapshots[1]?.QWEN_HOME
+    expect(liveOverlayHome).toBeTruthy()
+    expect(await readFile(path.join(liveOverlayHome!, 'settings.json'), 'utf8')).toBe('{"theme":"dark"}')
+    expect(await readFile(path.join(liveOverlayHome!, 'skills', 'react-review', 'SKILL.md'), 'utf8')).toBe(
+      '# Cherry React Review'
+    )
+
+    await qwen.close()
+    await expect(stat(liveOverlayHome!)).rejects.toThrow()
+    expect(oc.localRuntime.env).toEqual({})
+    expect(qwen.localRuntime.env).toEqual({})
   })
 })

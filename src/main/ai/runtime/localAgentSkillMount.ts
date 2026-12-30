@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
+import { parse as parseJsonc, type ParseError } from 'jsonc-parser'
+
 import { application } from '@application'
 import { buildSkillCommandPrompt, skillCommand, type RuntimeSkillCommand } from '@cherrystudio/agent-runtime'
 import { loggerService } from '@logger'
@@ -51,7 +53,59 @@ export type LocalAgentSkillMountSpec =
 
 const LOCAL_AGENT_SKILL_MOUNT_SPECS: Readonly<Record<string, LocalAgentSkillMountSpec>> = Object.freeze({
   claude: { kind: 'claude-plugin' },
-  codex: { kind: 'home-overlay', envVar: 'CODEX_HOME', defaultHomeSegments: ['.codex'], skillsSubdir: 'skills' }
+  codex: { kind: 'home-overlay', envVar: 'CODEX_HOME', defaultHomeSegments: ['.codex'], skillsSubdir: 'skills' },
+  opencode: { kind: 'config-content', envVar: 'OPENCODE_CONFIG_CONTENT' },
+  kilo: { kind: 'config-content', envVar: 'KILO_CONFIG_CONTENT' },
+  copilot: { kind: 'home-overlay', envVar: 'COPILOT_HOME', defaultHomeSegments: ['.copilot'], skillsSubdir: 'skills' },
+  kimi: {
+    kind: 'home-overlay',
+    envVar: 'KIMI_CODE_HOME',
+    defaultHomeSegments: ['.kimi-code'],
+    skillsSubdir: 'skills'
+  },
+  qwen: { kind: 'home-overlay', envVar: 'QWEN_HOME', defaultHomeSegments: ['.qwen'], skillsSubdir: 'skills' },
+  'pi-acp': {
+    kind: 'home-overlay',
+    envVar: 'PI_CODING_AGENT_DIR',
+    defaultHomeSegments: ['.pi', 'agent'],
+    skillsSubdir: 'skills'
+  },
+  omp: {
+    kind: 'home-overlay',
+    envVar: 'PI_CODING_AGENT_DIR',
+    defaultHomeSegments: ['.omp', 'agent'],
+    skillsSubdir: 'skills',
+    fallbackWhenNonDefaultEnv: {
+      envVars: ['OMP_PROFILE', 'PI_PROFILE'],
+      defaultValue: 'default',
+      reason: 'omp-named-profile'
+    },
+    parentConfigDirEnv: {
+      envVar: 'PI_CONFIG_DIR',
+      childSegments: ['agent']
+    }
+  },
+  hermes: {
+    kind: 'home-overlay',
+    envVar: 'HERMES_HOME',
+    defaultHomeSegments: ['.hermes'],
+    windowsLocalAppDataSegments: ['hermes'],
+    skillsSubdir: 'skills'
+  },
+  'codebuddy-code': {
+    kind: 'home-overlay',
+    envVar: 'CODEBUDDY_CONFIG_DIR',
+    defaultHomeSegments: ['.codebuddy'],
+    skillsSubdir: 'skills'
+  },
+  'mistral-vibe': {
+    kind: 'home-overlay',
+    envVar: 'VIBE_HOME',
+    defaultHomeSegments: ['.vibe'],
+    skillsSubdir: 'skills'
+  },
+  zcode: { kind: 'home-overlay', envVar: 'ZCODE_HOME', defaultHomeSegments: ['.zcode'], skillsSubdir: 'skills' },
+  'grok-build': { kind: 'home-overlay', envVar: 'GROK_HOME', defaultHomeSegments: ['.grok'], skillsSubdir: 'skills' }
 })
 
 export function getLocalAgentSkillMountSpec(presetId: string | undefined): LocalAgentSkillMountSpec | undefined {
@@ -219,8 +273,9 @@ export async function prepareLocalAgentSkillMount({
     if (spec.kind === 'claude-plugin') {
       let pluginSkills = skills
       if (!headless) {
+        const claudeConfigDir = getEnvironmentValue(baseEnv, 'CLAUDE_CONFIG_DIR')?.trim()
         const nativeDirs = [
-          path.join(baseEnv.CLAUDE_CONFIG_DIR?.trim() || path.join(resolvedHomeDir, '.claude'), 'skills'),
+          path.join(claudeConfigDir || path.join(resolvedHomeDir, '.claude'), 'skills'),
           path.join(resolvedHomeDir, '.agents', 'skills'),
           ...(cwd && !isLocalAgentSystemWorkspace(cwd)
             ? [path.join(cwd, '.claude', 'skills'), path.join(cwd, '.agents', 'skills')]
@@ -260,29 +315,84 @@ export async function prepareLocalAgentSkillMount({
     }
 
     if (spec.kind === 'config-content') {
-      return { mode: 'fallback', reason: 'no-native-mount-spec' }
+      const skillsDir = await prepareSessionMountDirectory(dataRoot, agentId, sessionId, 'config', skills)
+      if (!skillsDir) return { mode: 'none' }
+      let existing: Record<string, unknown> = {}
+      const raw = getEnvironmentValue(baseEnv, spec.envVar)?.trim()
+      if (raw) {
+        const errors: ParseError[] = []
+        const parsed: unknown = parseJsonc(raw, errors, { allowTrailingComma: true })
+        if (errors.length > 0 || !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          logger.warn('Falling back to MCP skills bridge due to invalid existing config content', {
+            agentId,
+            presetId,
+            envVar: spec.envVar
+          })
+          return { mode: 'fallback', reason: 'invalid-existing-config-content' }
+        }
+        existing = parsed as Record<string, unknown>
+      }
+
+      let nextSkills: unknown
+      if (existing.skills === undefined) {
+        nextSkills = { paths: [skillsDir] }
+      } else if (Array.isArray(existing.skills)) {
+        if (!existing.skills.every((item) => typeof item === 'string')) {
+          return { mode: 'fallback', reason: 'invalid-existing-config-content' }
+        }
+        nextSkills = existing.skills.includes(skillsDir) ? existing.skills : [...existing.skills, skillsDir]
+      } else if (existing.skills && typeof existing.skills === 'object') {
+        const skillsObj = existing.skills as Record<string, unknown>
+        let prevPaths: string[] = []
+        if (skillsObj.paths !== undefined) {
+          if (!Array.isArray(skillsObj.paths) || !skillsObj.paths.every((item) => typeof item === 'string')) {
+            return { mode: 'fallback', reason: 'invalid-existing-config-content' }
+          }
+          prevPaths = skillsObj.paths
+        }
+        nextSkills = {
+          ...skillsObj,
+          paths: prevPaths.includes(skillsDir) ? prevPaths : [...prevPaths, skillsDir]
+        }
+      } else {
+        return { mode: 'fallback', reason: 'invalid-existing-config-content' }
+      }
+
+      await fs.mkdir(skillsDir, { recursive: true })
+      const keep = new Set<string>()
+      for (const skill of skills) {
+        keep.add(skill.folderName)
+        await ensureSymlink(skill.directory, path.join(skillsDir, skill.folderName), true)
+      }
+      await pruneManagedEntries(skillsDir, keep)
+
+      return {
+        mode: 'config-content',
+        envOverrides: { [spec.envVar]: JSON.stringify({ ...existing, skills: nextSkills }) },
+        skillsDir
+      }
     }
 
     if (spec.fallbackWhenNonDefaultEnv) {
       const { envVars, defaultValue = 'default', reason } = spec.fallbackWhenNonDefaultEnv
-      const configuredValue = envVars.map((key) => baseEnv[key]?.trim()).find(Boolean)
+      const configuredValue = envVars.map((key) => getEnvironmentValue(baseEnv, key)?.trim()).find(Boolean)
       if (configuredValue && configuredValue !== defaultValue) {
         return { mode: 'fallback', reason }
       }
     }
 
-    const envHome = baseEnv[spec.envVar]?.trim()
+    const envHome = getEnvironmentValue(baseEnv, spec.envVar)?.trim()
+    const parentConfigDir = spec.parentConfigDirEnv
+      ? getEnvironmentValue(baseEnv, spec.parentConfigDirEnv.envVar)?.trim()
+      : undefined
     let realHome: string
     if (envHome) {
       realHome = envHome
-    } else if (spec.parentConfigDirEnv && baseEnv[spec.parentConfigDirEnv.envVar]?.trim()) {
-      realHome = path.join(
-        path.resolve(resolvedHomeDir, baseEnv[spec.parentConfigDirEnv.envVar]!.trim()),
-        ...spec.parentConfigDirEnv.childSegments
-      )
+    } else if (spec.parentConfigDirEnv && parentConfigDir) {
+      realHome = path.join(path.resolve(resolvedHomeDir, parentConfigDir), ...spec.parentConfigDirEnv.childSegments)
     } else if (platform === 'win32' && spec.windowsLocalAppDataSegments) {
       realHome = path.join(
-        baseEnv.LOCALAPPDATA?.trim() || path.join(resolvedHomeDir, 'AppData', 'Local'),
+        getEnvironmentValue(baseEnv, 'LOCALAPPDATA')?.trim() || path.join(resolvedHomeDir, 'AppData', 'Local'),
         ...spec.windowsLocalAppDataSegments
       )
     } else {
