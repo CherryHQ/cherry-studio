@@ -128,7 +128,7 @@ import {
   getSidebarShortcutResourceIds,
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
-import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { isDeletableAgentRole } from '@shared/ai/builtinAgent'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -1040,7 +1040,7 @@ const Sessions = ({
       if (
         permanent &&
         (!agent ||
-          isProtectedBuiltinAgentRole(agent.configuration?.builtin_role) ||
+          !isDeletableAgentRole(agent.configuration?.builtin_role) ||
           agentId === SESSION_UNKNOWN_AGENT_GROUP_ID)
       ) {
         return
@@ -1049,7 +1049,7 @@ const Sessions = ({
       const performDelete = async (deleteSessions: boolean) => {
         if (permanent) {
           const liveAgent = agentByIdRef.current.get(agentId)
-          if (!liveAgent || isProtectedBuiltinAgentRole(liveAgent.configuration?.builtin_role)) {
+          if (!liveAgent || !isDeletableAgentRole(liveAgent.configuration?.builtin_role)) {
             await refreshAgentResources()
             throw new Error(t('recycle_bin.delete.stale'))
           }
@@ -1214,6 +1214,7 @@ const Sessions = ({
           await permanentDeletePopup.show({
             kind: 'owner',
             type: 'agent',
+            builtinRole: agent?.configuration?.builtin_role,
             name: agent?.name || t('common.unnamed'),
             action: performDelete
           })
@@ -1223,7 +1224,11 @@ const Sessions = ({
         return
       }
 
-      await deleteConversationOwnerPopup.show({ type: 'agent', action: performDelete })
+      await deleteConversationOwnerPopup.show({
+        type: 'agent',
+        builtinRole: agent?.configuration?.builtin_role,
+        action: performDelete
+      })
     },
     [
       agentById,
@@ -1257,7 +1262,7 @@ const Sessions = ({
     (agentId: string | undefined) => {
       if (!agentId || deletingAgentId !== null || agentPermanentDeleteLockRef.current) return false
       const agent = agentById.get(agentId)
-      if (!agent || isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)) return false
+      if (!agent || !isDeletableAgentRole(agent.configuration?.builtin_role)) return false
       return true
     },
     [agentById, deletingAgentId]
@@ -1757,7 +1762,7 @@ const Sessions = ({
               isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
               assistantIconType={assistantIconType}
               deleteAgentDisabled={deletingAgentId !== null}
-              deleteSessionsOnly={isProtectedBuiltinAgentRole(agentById.get(agentGroupId)?.configuration?.builtin_role)}
+              deleteSessionsOnly={!isDeletableAgentRole(agentById.get(agentGroupId)?.configuration?.builtin_role)}
               pinDisabled={isAgentPinActionDisabled}
               pinned={agentPinnedIdSet.has(agentGroupId)}
               onArchiveSessions={handleArchiveSessions}
@@ -1998,7 +2003,7 @@ const Sessions = ({
           isLocalAgent: !!agentById.get(agentId)?.localRuntime,
           assistantIconType,
           deleteAgentDisabled: deletingAgentId !== null,
-          deleteSessionsOnly: isProtectedBuiltinAgentRole(agentById.get(agentId)?.configuration?.builtin_role),
+          deleteSessionsOnly: !isDeletableAgentRole(agentById.get(agentId)?.configuration?.builtin_role),
           onArchiveSessions: handleArchiveSessions,
           onDeleteAgent: handleDeleteAgent,
           onPermanentDeleteAgent: isAgentGroupPermanentDeleteEligible(agentId) ? handlePermanentDeleteAgent : undefined,

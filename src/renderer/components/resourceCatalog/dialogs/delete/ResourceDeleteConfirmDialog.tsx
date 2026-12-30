@@ -283,7 +283,7 @@ const ConversationOwnerDeleteDialogContent: FC<{
     <DeleteConversationOwnerConfirmDialog
       key={`${resource.type}:${resource.id}`}
       type={resource.type}
-
+      builtinRole={resource.type === 'agent' ? resource.raw.configuration?.builtin_role : undefined}
       open={open}
       pending={pending}
       onOpenChange={(open) => {

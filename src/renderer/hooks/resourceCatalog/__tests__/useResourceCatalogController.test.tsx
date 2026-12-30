@@ -668,19 +668,37 @@ describe('useResourceCatalogController', () => {
     })
   })
 
-  it('confirms before archiving protected Agent sessions without opening the owner confirmation', async () => {
+  it.each(['assistant', 'support'])('opens the usual delete confirmation for the built-in %s', (builtinRole) => {
+    const builtinAgent = {
+      id: 'agent-builtin',
+      type: 'agent',
+      name: 'Built-in',
+      raw: { id: 'agent-builtin', configuration: { builtin_role: builtinRole } }
+    } as unknown as ResourceItem
+    const onConfirmArchiveAgentSessions = vi.fn()
+    const { result } = renderHook(() => useResourceCatalogController('agent', { onConfirmArchiveAgentSessions }))
+
+    act(() => {
+      result.current.gridProps.onDelete(builtinAgent)
+    })
+
+    expect(result.current.dialogs.deleteConfirm).toBe(builtinAgent)
+    expect(onConfirmArchiveAgentSessions).not.toHaveBeenCalled()
+  })
+
+  it('confirms before archiving only the sessions of an Agent that is not deletable', async () => {
     const protectedAgent = {
       id: 'agent-protected',
       type: 'agent',
-      name: 'Cherry Assistant',
+      name: 'Cherry Doctor',
       description: '',
       avatar: 'C',
       createdAt: '2026-09-16T00:00:00.000Z',
       updatedAt: '2026-09-16T00:00:00.000Z',
       raw: {
         id: 'agent-protected',
-        name: 'Cherry Assistant',
-        configuration: { builtin_role: 'assistant' }
+        name: 'Cherry Doctor',
+        configuration: { builtin_role: 'doctor' }
       }
     } as unknown as ResourceItem
     const { result } = renderHook(() =>
@@ -694,9 +712,7 @@ describe('useResourceCatalogController', () => {
     })
 
     expect(result.current.dialogs.deleteConfirm).toBeNull()
-    expect(archiveSessionsPopupMocks.show).toHaveBeenCalledWith(
-      expect.objectContaining({ agentName: 'Cherry Assistant' })
-    )
+    expect(archiveSessionsPopupMocks.show).toHaveBeenCalledWith(expect.objectContaining({ agentName: 'Cherry Doctor' }))
     await waitFor(() =>
       expect(controllerMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.sessions.delete', {
         agentId: 'agent-protected'

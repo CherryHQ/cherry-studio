@@ -103,6 +103,13 @@ existing sticky-binding detachment policy.
 A built-in role has at most one active Agent. Only an explicit restore or adding
 Cherry Assistant back makes a deleted one active again.
 
+Users can archive and permanently delete Cherry Assistant and Cherry Support like any other
+Agent. `isDeletableAgentRole` lists each role explicitly, and the UI offers neither action for
+Cherry Doctor or a role it does not know. The commands themselves have no role check. The
+predicate is independent of `isProtectedBuiltinAgentRole`, which still controls default models,
+self-configuration, and collaboration. Only Cherry Assistant can be added back, so the
+confirmation for Cherry Support says that the marketplace does not offer it.
+
 The feedback, Assistant, and Skill session commands choose an existing Agent and create
 the session in one write transaction. Feedback prefers an active Cherry Support and
 otherwise uses Cherry Assistant; the other two need Cherry Assistant. Without the Agent

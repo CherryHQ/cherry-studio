@@ -441,6 +441,42 @@ describe('deleteConversationOwnerPopup', () => {
   })
 })
 
+describe('deleting a built-in Agent', () => {
+  const archiveHint = "This agent isn't in the marketplace. Once archived, it can only be restored from Archive."
+  const permanentHint = "This agent isn't in the marketplace, so you can't add it back later."
+
+  it.each([
+    { builtinRole: 'support', shown: true },
+    { builtinRole: 'assistant', shown: false },
+    { builtinRole: undefined, shown: false }
+  ] as const)('says the marketplace cannot add it back only for Support ($builtinRole)', async (target) => {
+    const user = userEvent.setup()
+    render(<PopupHost />)
+
+    act(() => {
+      void deleteConversationOwnerPopup.show({ type: 'agent', builtinRole: target.builtinRole, action: vi.fn() })
+    })
+    expect(await screen.findByRole('dialog', { name: 'Archive' })).toBeInTheDocument()
+    expect(screen.queryAllByText(archiveHint)).toHaveLength(target.shown ? 1 : 0)
+    expect(screen.queryByText(permanentHint)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    act(() => {
+      void permanentDeletePopup.show({
+        kind: 'owner',
+        type: 'agent',
+        builtinRole: target.builtinRole,
+        name: 'Helper',
+        action: vi.fn()
+      })
+    })
+    expect(await screen.findByRole('dialog', { name: 'Permanently delete agent "Helper"?' })).toBeInTheDocument()
+    expect(screen.queryAllByText(permanentHint)).toHaveLength(target.shown ? 1 : 0)
+    expect(screen.queryByText(archiveHint)).not.toBeInTheDocument()
+  })
+})
+
 describe('permanent deletion confirmation', () => {
   it('names the assistant and states what is deleted and kept before confirm', async () => {
     const action = vi.fn()

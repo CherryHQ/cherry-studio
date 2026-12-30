@@ -59,6 +59,7 @@ const agentPageMocks = vi.hoisted(() => ({
     configuration?: Record<string, unknown>
   }>,
   agentsLoading: false,
+  agentsError: undefined as Error | undefined,
   lastUsedAgentId: null as string | null,
   lastUsedSessionId: null as string | null,
   classicLayoutRightPaneOpenOverride: null as boolean | null,
@@ -239,7 +240,8 @@ vi.mock('@renderer/data/hooks/useCache', async () => {
 vi.mock('@renderer/hooks/agent/useAgent', () => ({
   useAgents: () => ({
     agents: agentPageMocks.agents,
-    isLoading: agentPageMocks.agentsLoading
+    isLoading: agentPageMocks.agentsLoading,
+    error: agentPageMocks.agentsError
   }),
   useAgent: (id: string | null) => ({
     agent: id ? agentPageMocks.agents.find((a) => a.id === id) : undefined
@@ -370,6 +372,7 @@ vi.mock('../AgentChat', () => {
       centerSurface,
       conversationBootstrap,
       missingAgentSelection,
+      noAgentsState,
       onCreateEmptySession,
       onMissingAgentSelectionAgentChange,
       onVisibleAgentChange,
@@ -397,6 +400,7 @@ vi.mock('../AgentChat', () => {
         sessionLoading: boolean
       }
       missingAgentSelection?: boolean
+      noAgentsState?: ReactNode
       onCreateEmptySession?: (defaults?: {
         agentId?: string | null
         workspace?: { type: string; workspaceId?: string }
@@ -430,6 +434,7 @@ vi.mock('../AgentChat', () => {
         <output data-testid="active-session">{conversationBootstrap.session?.id ?? ''}</output>
         <output data-testid="active-session-loading">{String(conversationBootstrap.sessionLoading)}</output>
         <output data-testid="missing-agent-selection">{String(Boolean(missingAgentSelection))}</output>
+        <div data-testid="no-agents">{missingAgentSelection && noAgentsState}</div>
         <output data-testid="locate-message-id">{locateMessageId ?? ''}</output>
         <output data-testid="pane-open">{String(paneOpen)}</output>
         <output data-testid="pane-position">{panePosition ?? ''}</output>
@@ -748,6 +753,7 @@ describe('AgentPage', () => {
     agentPageMocks.composerLaunchOptions = undefined
     agentPageMocks.agents = [{ id: 'agent-a', model: 'model-a', name: 'Agent A' }]
     agentPageMocks.agentsLoading = false
+    agentPageMocks.agentsError = undefined
     agentPageMocks.classicLayoutSessions = []
     agentPageMocks.sessionsFirstPageLoading = false
     agentPageMocks.sessionsLoadingAll = false
@@ -1087,6 +1093,47 @@ describe('AgentPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Toggle selected agent pane' }))
 
     expect(agentPageMocks.setClassicLayoutRightPaneOpenOverride).toHaveBeenCalledWith(false)
+  })
+
+  describe('without any Agent', () => {
+    it('offers the marketplace Agents and the creation dialog', async () => {
+      agentPageMocks.routeSearch = {}
+      agentPageMocks.agents = []
+      const { rerender } = render(<AgentPage />)
+
+      expect(await screen.findByText('selector.agent.empty_text')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'agent.empty.add_from_marketplace' }))
+      expect(ipcMocks.request).toHaveBeenCalledWith('navigation.open_route_in_main', {
+        path: '/app/marketplace?type=agent'
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'selector.agent.create_new' }))
+      expect(screen.getByTestId('agent-create-dialog')).toBeInTheDocument()
+
+      agentPageMocks.agents = [{ id: 'agent-a', model: 'model-a', name: 'Agent A' }]
+      rerender(<AgentPage />)
+      expect(screen.getByTestId('no-agents')).toBeEmptyDOMElement()
+    })
+
+    it('keeps a session whose Agent was deleted readable', () => {
+      agentPageMocks.agents = []
+      agentPageMocks.routeSearch = { sessionId: 'session-a' }
+      activeSessionMocks.session = { ...agentPageMocks.persistedSession, id: 'session-a', agentId: null }
+      activeSessionMocks.sessionSource = 'query'
+      render(<AgentPage />)
+
+      expect(screen.getByTestId('active-session')).toHaveTextContent('session-a')
+      expect(screen.getByTestId('no-agents')).toBeEmptyDOMElement()
+    })
+
+    it('does not claim there are no Agents when they could not be loaded', async () => {
+      agentPageMocks.routeSearch = {}
+      agentPageMocks.agents = []
+      agentPageMocks.agentsError = new Error('load failed')
+      render(<AgentPage />)
+
+      await waitFor(() => expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('true'))
+      expect(screen.getByTestId('no-agents')).toBeEmptyDOMElement()
+    })
   })
 
   it('opens the agent create dialog from the modern add entry', () => {

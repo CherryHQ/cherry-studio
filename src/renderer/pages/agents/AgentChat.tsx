@@ -168,6 +168,8 @@ interface AgentChatProps {
   requestFileNavigation?: AgentFileNavigationRequest
   paneManualToggle?: PaneManualToggleSignal
   missingAgentSelection?: boolean
+  /** Replaces the selection page while there is no Agent to select. */
+  noAgentsState?: ReactNode
   onCreateEmptySession?: (defaults?: CreateAgentSessionDefaults) => void | Promise<unknown>
   onStartNewTaskConversation?: (agentId: string) => void
   onMissingAgentSelectionAgentChange?: (agentId: string | null) => void | Promise<void>
@@ -247,6 +249,7 @@ const AgentChat = ({
   requestFileNavigation,
   paneManualToggle,
   missingAgentSelection = false,
+  noAgentsState,
   onCreateEmptySession,
   onStartNewTaskConversation,
   onMissingAgentSelectionAgentChange,
@@ -690,7 +693,7 @@ const AgentChat = ({
         onSidebarToggle={onSidebarToggle}
       />
     )
-    center = <ConversationStageCenter placement="docked" main={null} composer={composer} />
+    center = noAgentsState ?? <ConversationStageCenter placement="docked" main={null} composer={composer} />
   } else if (!sessionSnapshot) {
     topBar = (
       <AgentChatNavbar

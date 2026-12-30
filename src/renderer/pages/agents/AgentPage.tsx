@@ -3,6 +3,7 @@ import type { PropsWithChildren } from 'react'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { EmptyState } from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
@@ -36,6 +37,7 @@ import { useConversationLocateRequest } from '@renderer/hooks/useConversationLoc
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import type { ResourceListRevealPayload } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
@@ -138,7 +140,7 @@ const AgentPage = () => {
   })
   const sessionListPosition: TopicTabPosition =
     !isWindowFrame && isClassicSessionLayout && panePosition === 'right' ? 'right' : 'left'
-  const { agents, isLoading: isAgentsLoading } = useAgents()
+  const { agents, isLoading: isAgentsLoading, error: agentsError } = useAgents()
   const routeAgentExists = !!routeAgentId && agents.some((agent) => agent.id === routeAgentId)
   const [activeSessionId, setActiveSessionIdState] = useState<string | null>(() => routeActiveSessionId)
   const requestComposerFocus = useComposerFocusRequest(
@@ -1092,6 +1094,18 @@ const AgentPage = () => {
       }
     : null
 
+  // The selection page would only offer an empty picker, so say what is missing instead.
+  const noAgentsState =
+    agents.length === 0 && !isAgentsLoading && !agentsError ? (
+      <EmptyState
+        title={t('selector.agent.empty_text')}
+        actionLabel={t('agent.empty.add_from_marketplace')}
+        onAction={() => openRoute('/app/marketplace', { type: 'agent' })}
+        secondaryLabel={t('selector.agent.create_new')}
+        onSecondary={() => setAgentCreateOpen(true)}
+      />
+    ) : undefined
+
   return (
     <>
       <AgentTabRuntime
@@ -1120,6 +1134,7 @@ const AgentPage = () => {
             sidebarOpen={shellPaneOpen}
             onSidebarToggle={toggleShellPane}
             missingAgentSelection={missingAgentSelection && !visibleSession}
+            noAgentsState={noAgentsState}
             onCreateEmptySession={createAndActivateEmptySession}
             onMissingAgentSelectionAgentChange={handleMissingAgentSelectionAgentChange}
             onSessionWorkspaceChange={replaceSessionWorkspace}
