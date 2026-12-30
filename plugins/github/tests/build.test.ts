@@ -363,7 +363,7 @@ it('restores a validated review only for the account that selected it in the ses
       .set(target.host + '\0', { host: target.host, installed: true, authenticated: true, username })
   signIn('alice')
   const details = cache.namespace('prDetail')
-  details.set(`${target.host}:${target.owner}/${target.repo}#${target.number}`, {
+  details.set(`${target.host}:${target.owner}/${target.repo}#${target.number}`.toLowerCase(), {
     ...target,
     viewerLogin: 'alice',
     title: 'Saved review',

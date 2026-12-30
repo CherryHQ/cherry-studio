@@ -28,15 +28,11 @@ export class PageError extends Error {
 }
 
 /** A new model retires the previous model's requests, including callbacks captured by an older render. */
-export async function readPage<T>(signal?: AbortSignal, force = false) {
-  const response = await fetch('/model', {
-    cache: 'no-store',
-    signal,
-    headers: force ? { 'X-Plugin-Refresh': '1' } : undefined
-  })
+export async function readPage<T>(signal?: AbortSignal) {
+  const response = await fetch('/model', { cache: 'no-store', signal })
   if (!response.ok) throw new PageError('unavailable')
   const { modelId, ...model }: PageModel<T> & { modelId: string } = await response.json()
-  async function send(endpoint: '/model' | '/intent', intent: unknown, signal?: AbortSignal) {
+  async function send(endpoint: '/model' | '/intent' | '/refresh', intent: unknown, signal?: AbortSignal) {
     const result = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -44,7 +40,7 @@ export async function readPage<T>(signal?: AbortSignal, force = false) {
       signal
     })
     if (!result.ok) throw new PageError('rejected')
-    return result.json()
+    return result.status === 204 ? undefined : result.json()
   }
   function query<R = unknown>(input: unknown, signal?: AbortSignal): Promise<R> {
     return send('/model', input, signal)
@@ -85,7 +81,11 @@ export async function readPage<T>(signal?: AbortSignal, force = false) {
       }
     }
   }
-  return { ...model, query, propose, client, onInvalidate }
+  function onRefreshClick(focus?: string) {
+    // The host accepts one request per guest input. A retired or busy model cannot be refreshed.
+    return send('/refresh', focus ?? null).catch(() => undefined)
+  }
+  return { ...model, query, propose, client, onInvalidate, onRefreshClick }
 }
 
 export type PluginPage<T> = Awaited<ReturnType<typeof readPage<T>>>

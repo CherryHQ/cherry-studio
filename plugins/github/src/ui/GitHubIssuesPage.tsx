@@ -51,7 +51,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
-import { getGitHubIdentityKey } from '../review'
+import { getGitHubIdentityKey, sessionOverviewPrKey } from '../review'
 import type { ListView } from '../server/listView'
 import type {
   AccountIssueDetail,
@@ -207,121 +207,117 @@ export function GitHubIssuesPage() {
   }, [activeKey])
 
   const loadErrorMessage = t('toast.action_failed')
-  const loadIssues = useCallback(
-    async (force = false, revalidate = false) => {
-      const seq = ++listLoadSeqRef.current
-      const getQuery = (identityKey: string) => {
-        const { scope, selectedRepo, selectedLabel, stateFilter, sort } =
-          preferencesByAccount[identityKey] ?? DEFAULT_ISSUE_QUERY_PREFERENCES
-        return {
-          identityKey,
-          query: debouncedQuery,
-          scope,
-          repo: selectedRepo,
-          label: selectedLabel,
-          state: stateFilter,
-          sort,
-          limit: 40
-        }
+  const loadIssues = useCallback(async () => {
+    const seq = ++listLoadSeqRef.current
+    const getQuery = (identityKey: string) => {
+      const { scope, selectedRepo, selectedLabel, stateFilter, sort } =
+        preferencesByAccount[identityKey] ?? DEFAULT_ISSUE_QUERY_PREFERENCES
+      return {
+        identityKey,
+        query: debouncedQuery,
+        scope,
+        repo: selectedRepo,
+        label: selectedLabel,
+        state: stateFilter,
+        sort,
+        limit: 40
       }
-      const fetchIssues = (params: ReturnType<typeof getQuery>, force: boolean) => {
-        const { identityKey: _identityKey, repo, label, query, ...options } = params
-        return client.issues.list({
-          ...options,
-          query: query || undefined,
-          repo: repo ?? undefined,
-          label: label ?? undefined,
-          force
-        })
+    }
+    const fetchIssues = (params: ReturnType<typeof getQuery>) => {
+      const { identityKey: _identityKey, repo, label, query, ...options } = params
+      return client.issues.list({
+        ...options,
+        query: query || undefined,
+        repo: repo ?? undefined,
+        label: label ?? undefined
+      })
+    }
+    const displayedIdentity = activeIdentityRef.current
+    setListError(null)
+    try {
+      // A reopened page must also detect account switches made in the CLI.
+      const authRes = await client.auth.status({})
+      if (listLoadSeqRef.current !== seq) return
+      let identityKey = getGitHubIdentityKey(authRes)
+      if (displayedIdentity !== null && displayedIdentity !== identityKey) {
+        resetPerAccountState()
       }
-      const displayedIdentity = activeIdentityRef.current
-      setListError(null)
-      try {
-        // A reopened page must also detect account switches made in the CLI.
-        const authRes = await client.auth.status({ force: force || revalidate || activeIdentityRef.current === null })
-        if (listLoadSeqRef.current !== seq) return
-        let identityKey = getGitHubIdentityKey(authRes)
-        if (displayedIdentity !== null && displayedIdentity !== identityKey) {
+      activeIdentityRef.current = identityKey
+      setAuth(authRes)
+      if (!authRes.installed || !authRes.authenticated || !identityKey) {
+        setIssueList(null)
+        return
+      }
+
+      const params = getQuery(identityKey)
+      setLoadingList(true)
+      let next = await fetchIssues(params)
+      if (listLoadSeqRef.current !== seq) return
+
+      if (
+        next.viewerLogin &&
+        (!authRes.username || next.viewerLogin.toLowerCase() !== authRes.username.toLowerCase())
+      ) {
+        const nextAuth = { ...authRes, username: next.viewerLogin }
+        const nextIdentity = getGitHubIdentityKey(nextAuth)
+        if (nextIdentity && nextIdentity !== identityKey) {
           resetPerAccountState()
-        }
-        activeIdentityRef.current = identityKey
-        setAuth(authRes)
-        if (!authRes.installed || !authRes.authenticated || !identityKey) {
-          setIssueList(null)
-          return
-        }
-
-        const params = getQuery(identityKey)
-        setLoadingList(true)
-        let next = await fetchIssues(params, force)
-        if (listLoadSeqRef.current !== seq) return
-
-        if (
-          next.viewerLogin &&
-          (!authRes.username || next.viewerLogin.toLowerCase() !== authRes.username.toLowerCase())
-        ) {
-          const nextAuth = { ...authRes, username: next.viewerLogin }
-          const nextIdentity = getGitHubIdentityKey(nextAuth)
-          if (nextIdentity && nextIdentity !== identityKey) {
-            resetPerAccountState()
-            identityKey = nextIdentity
-            activeIdentityRef.current = nextIdentity
-            setAuth(nextAuth)
-            const nextParams = getQuery(nextIdentity)
-            const nextQueryKey = issueQueryKey(nextParams)
-            if (nextQueryKey !== issueQueryKey({ ...params, identityKey: nextIdentity })) {
-              next = await fetchIssues(nextParams, true)
-              if (listLoadSeqRef.current !== seq) return
-              if (next.viewerLogin && next.viewerLogin.toLowerCase() !== nextAuth.username.toLowerCase()) {
-                throw new Error(loadErrorMessage)
-              }
+          identityKey = nextIdentity
+          activeIdentityRef.current = nextIdentity
+          setAuth(nextAuth)
+          const nextParams = getQuery(nextIdentity)
+          const nextQueryKey = issueQueryKey(nextParams)
+          if (nextQueryKey !== issueQueryKey({ ...params, identityKey: nextIdentity })) {
+            next = await fetchIssues(nextParams)
+            if (listLoadSeqRef.current !== seq) return
+            if (next.viewerLogin && next.viewerLogin.toLowerCase() !== nextAuth.username.toLowerCase()) {
+              throw new Error(loadErrorMessage)
             }
           }
         }
-
-        setIssueList(next)
-        if (identityKey) {
-          const resolvedIdentity = identityKey
-          setOpenTabs((prev) => {
-            if (prev.length > 0 || next.items.length === 0) return prev
-            const first = next.items[0]
-            const firstKey = issueTabKey(resolvedIdentity, first.owner, first.repo, first.number)
-            setActiveKey(firstKey)
-            return [
-              {
-                key: firstKey,
-                identityKey: resolvedIdentity,
-                owner: first.owner,
-                repo: first.repo,
-                number: first.number
-              }
-            ]
-          })
-        }
-      } catch (err) {
-        if (listLoadSeqRef.current !== seq) return
-        setListError(err instanceof Error ? err.message : String(err))
-      } finally {
-        if (listLoadSeqRef.current === seq) {
-          setLoadingList(false)
-        }
       }
-    },
-    [client, debouncedQuery, loadErrorMessage, preferencesByAccount, resetPerAccountState]
-  )
+
+      setIssueList(next)
+      if (identityKey) {
+        const resolvedIdentity = identityKey
+        setOpenTabs((prev) => {
+          if (prev.length > 0 || next.items.length === 0) return prev
+          const first = next.items[0]
+          const firstKey = issueTabKey(resolvedIdentity, first.owner, first.repo, first.number)
+          setActiveKey(firstKey)
+          return [
+            {
+              key: firstKey,
+              identityKey: resolvedIdentity,
+              owner: first.owner,
+              repo: first.repo,
+              number: first.number
+            }
+          ]
+        })
+      }
+    } catch (err) {
+      if (listLoadSeqRef.current !== seq) return
+      setListError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (listLoadSeqRef.current === seq) {
+        setLoadingList(false)
+      }
+    }
+  }, [client, debouncedQuery, loadErrorMessage, preferencesByAccount, resetPerAccountState])
 
   useLoadGitHubListOnEntry(listLoadSeqRef, loadIssues)
 
   const detailLoadSeqByKeyRef = useRef(new Map<string, number>())
   const loadDetail = useCallback(
-    async (tab: IssueTabRef, force = false) => {
+    async (tab: IssueTabRef) => {
       const seq = (detailLoadSeqByKeyRef.current.get(tab.key) ?? 0) + 1
       detailLoadSeqByKeyRef.current.set(tab.key, seq)
       const current = () =>
         activeIdentityRef.current === tab.identityKey && detailLoadSeqByKeyRef.current.get(tab.key) === seq
       setLoadingDetailKey(tab.key)
       try {
-        const detail = await client.issues.detail({ owner: tab.owner, repo: tab.repo, number: tab.number, force })
+        const detail = await client.issues.detail({ owner: tab.owner, repo: tab.repo, number: tab.number })
         if (!detail) throw new Error(t('issues.detail_unavailable'))
         if (!current()) return
         setDetailsByKey((prev) => ({ ...prev, [tab.key]: detail }))
@@ -347,10 +343,13 @@ export function GitHubIssuesPage() {
 
   const activeTabIndex = useMemo(() => openTabs.findIndex((tab) => tab.key === activeKey), [activeKey, openTabs])
   const activeTab = activeTabIndex >= 0 ? openTabs[activeTabIndex] : null
-  usePageInvalidation(() => {
-    void loadIssues(false, true)
-    if (activeTab) void loadDetail(activeTab)
-  })
+  const onRefreshClick = usePageInvalidation(
+    () => {
+      void loadIssues()
+      if (activeTab) void loadDetail(activeTab)
+    },
+    activeTab ? sessionOverviewPrKey(activeTab) : undefined
+  )
   const activeDetail = activeKey ? (detailsByKey[activeKey] ?? null) : null
   const activeCommentDraft = activeKey ? (commentDraftsByKey[activeKey] ?? '') : ''
   const activeSeedItem = useMemo(
@@ -431,6 +430,8 @@ export function GitHubIssuesPage() {
     }
   }
 
+  const refreshIssue = (tab: IssueTabRef) => Promise.all([loadDetail(tab), loadIssues()])
+
   const handleSetState = async (state: 'OPEN' | 'CLOSED', reason?: 'completed' | 'not_planned') => {
     const targetTab = activeTab
     if (!targetTab) return
@@ -449,7 +450,7 @@ export function GitHubIssuesPage() {
         level: 'success',
         title: state === 'CLOSED' ? t('issues.toast.closed') : t('issues.toast.reopened')
       })
-      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
+      await refreshIssue(targetTab)
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
         notify({
@@ -485,7 +486,7 @@ export function GitHubIssuesPage() {
         return next
       })
       notify({ level: 'success', title: t('toast.comment_posted') })
-      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
+      await refreshIssue(targetTab)
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
         notify({
@@ -516,7 +517,7 @@ export function GitHubIssuesPage() {
         assigned: !isAssigned
       })
       if (activeIdentityRef.current !== targetIdentity) return
-      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
+      await refreshIssue(targetTab)
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
         notify({
@@ -547,7 +548,7 @@ export function GitHubIssuesPage() {
       if (activeIdentityRef.current !== targetIdentity) return
       setNewLabelName('')
       setLabelPopoverOpen(false)
-      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
+      await refreshIssue(targetTab)
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
         notify({
@@ -575,7 +576,7 @@ export function GitHubIssuesPage() {
         added: false
       })
       if (activeIdentityRef.current !== targetIdentity) return
-      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
+      await refreshIssue(targetTab)
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
         notify({
@@ -616,7 +617,7 @@ export function GitHubIssuesPage() {
               <ExternalLink className="size-3.5" />
               <span>{t('setup.open_docs')}</span>
             </Button>
-            <Button type="button" size="sm" disabled={loadingList} onClick={() => void loadIssues(true)}>
+            <Button type="button" size="sm" disabled={loadingList} onClick={onRefreshClick}>
               <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
               <span>{t('common.recheck')}</span>
             </Button>
@@ -708,7 +709,7 @@ export function GitHubIssuesPage() {
               className="text-muted-foreground"
               disabled={loadingList}
               aria-label={t('common.refresh')}
-              onClick={() => void loadIssues(true)}>
+              onClick={onRefreshClick}>
               <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
             </Button>
           </Tooltip>
@@ -894,7 +895,7 @@ export function GitHubIssuesPage() {
                 size="sm"
                 className="h-6 shrink-0 px-2 text-xs"
                 disabled={loadingList}
-                onClick={() => void loadIssues(true)}>
+                onClick={onRefreshClick}>
                 {t('common.refresh')}
               </Button>
             </div>
@@ -909,12 +910,7 @@ export function GitHubIssuesPage() {
             <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
               <AlertTriangle className="size-8 text-warning" />
               <p className="max-w-sm break-words text-xs leading-relaxed text-muted-foreground">{listError}</p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={loadingList}
-                onClick={() => void loadIssues(true)}>
+              <Button type="button" variant="outline" size="sm" disabled={loadingList} onClick={onRefreshClick}>
                 <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
                 <span>{t('common.refresh')}</span>
               </Button>
@@ -1102,7 +1098,7 @@ export function GitHubIssuesPage() {
                     size="icon"
                     className="size-7"
                     aria-label={t('common.refresh')}
-                    onClick={() => void loadDetail(activeTab, true)}>
+                    onClick={onRefreshClick}>
                     <RefreshCw className={loadingDetailKey === activeTab.key ? 'size-3.5 animate-spin' : 'size-3.5'} />
                   </Button>
                 </div>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from 
 
 export function useLoadGitHubListOnEntry<T>(
   requestSequence: { current: number },
-  load: (force: boolean, revalidate: boolean, displayed?: T) => Promise<void>,
+  load: (revalidate: boolean, displayed?: T) => Promise<void>,
   displayed?: T
 ): void {
   const entering = useRef(true)
@@ -20,7 +20,7 @@ export function useLoadGitHubListOnEntry<T>(
   useLayoutEffect(() => {
     const revalidate = entering.current
     entering.current = false
-    void load(revalidate && requestSequence.current > 0, revalidate, getDisplayed())
+    void load(revalidate, getDisplayed())
   }, [load, requestSequence])
 }
 

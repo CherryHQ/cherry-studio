@@ -24,7 +24,7 @@ export function CreatePullRequest({
   loading
 }: {
   model: CreateModel
-  onRefresh: (force?: boolean) => Promise<void>
+  onRefresh: () => Promise<void>
   loading: boolean
 }) {
   const {
@@ -37,8 +37,8 @@ export function CreatePullRequest({
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [draft, setDraft] = useState(model.prDefaultDraft)
-  usePageInvalidation(() => {
-    if (!done && !pending) void onRefresh(false)
+  const onRefreshClick = usePageInvalidation(() => {
+    if (!done && !pending) void onRefresh()
   })
 
   const busy = pending || loading
@@ -66,7 +66,7 @@ export function CreatePullRequest({
         }
         actionLabel={loading ? t('common.loading') : t('common.refresh')}
         onAction={() => {
-          if (!loading) void onRefresh()
+          if (!loading) void onRefreshClick()
         }}
       />
     )
@@ -103,7 +103,7 @@ export function CreatePullRequest({
               variant="ghost"
               aria-label={t('common.refresh')}
               disabled={busy}
-              onClick={() => void onRefresh()}>
+              onClick={onRefreshClick}>
               <RefreshCw className="size-3.5" />
             </Button>
           </RowFlex>

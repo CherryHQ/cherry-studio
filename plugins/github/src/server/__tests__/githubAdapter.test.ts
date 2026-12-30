@@ -4054,7 +4054,8 @@ describe('review workflow mutations', () => {
     expect(await adapter.listPrArtifacts({ ...target, headRefOid: undefined })).toEqual({
       reports: [...expected, checks, recent]
     })
-    await adapter.listPrArtifacts({ ...target, force: true })
+    adapter.invalidateArtifacts(target)
+    await adapter.listPrArtifacts(target)
     expect(calls.filter(([command]) => command === 'api')).toHaveLength(6)
     token = 'fake-token-bob'
     await expect(adapter.listPrArtifacts(target)).rejects.toThrow('The active GitHub CLI credential changed.')
@@ -4404,6 +4405,41 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     await adapter.setRepoFileViewed('CherryHQ', 'cherry-studio', 9, 'c.ts', true)
     expect(nodeLookupCalls).toBe(2)
     expect(calls.length).toBeGreaterThan(prevCallCount)
+  })
+
+  it('refreshes the changed PR and inbox without evicting another PR or issue, and vice versa', async () => {
+    let version = 1
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] !== 'api') return { stdout: '' }
+      const number = Number(getGraphqlField(args, 'number'))
+      const item = { number, title: 'version ' + version, url: 'https://github.com/trial/widgets/pull/' + number }
+      return {
+        stdout: JSON.stringify({
+          data: {
+            viewer: { login: 'alice' },
+            repository: { nameWithOwner: 'trial/widgets', pullRequest: item, issue: item },
+            search: { issueCount: 0, nodes: [] }
+          }
+        })
+      }
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null })
+    const pr = (number: number) => adapter.getRepoPullRequestDetail('trial', 'widgets', number)
+    const issue = () => adapter.getRepoIssueDetail('trial', 'widgets', 44)
+    const list = () => adapter.listAccountPullRequests({ filter: 'authored' })
+    await Promise.all([pr(42), pr(43), issue(), list()])
+    await adapter.addRepoComment('Trial', 'Widgets', 42, 'review')
+    version++
+    const afterComment = calls.length
+    expect((await pr(42))?.title).toBe('version 2')
+    await list()
+    expect(calls.length).toBe(afterComment + 2)
+    expect((await pr(43))?.title).toBe('version 1')
+    expect((await issue())?.title).toBe('version 1')
+    await adapter.addRepoIssueComment('trial', 'widgets', 44, 'update')
+    version++
+    expect((await issue())?.title).toBe('version 3')
+    expect((await pr(42))?.title).toBe('version 2')
   })
 
   it('retires shared data after a new credential even if the CLI login is unchanged', async () => {
@@ -6860,7 +6896,7 @@ describe('PR review regressions — adapter & inbox contracts', () => {
       expect(aliceRepos.viewerLogin).toBe('alice')
       expect(persistStore.size).toBe(1)
 
-      // 2. Ordinary mutation failure calls invalidateCaches() (memory-only) — MUST NOT forget Alice!
+      // 2. An ordinary mutation failure must not forget Alice.
       await expect(adapter.addRepoIssueComment('alice', 'alice-repo', 1, 'hi')).rejects.toThrow()
 
       // 3. Bob verifies account -> identity change MUST still purge persisted Alice repos and emit auth.changed.

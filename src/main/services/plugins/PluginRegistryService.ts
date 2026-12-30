@@ -45,7 +45,7 @@ import { getShellEnv } from '@main/utils/shellEnv'
 import { parsePluginIdFromUiSharedCacheKey, pluginUiSharedCachePrefix } from '@shared/data/cache/pluginCacheKey'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
-import type { WindowId } from '@shared/ipc/types'
+import type { EventPayload, WindowId } from '@shared/ipc/types'
 import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
 import { HookRegistry } from './HookRegistry'
@@ -950,15 +950,25 @@ export class PluginRegistryService extends BaseService {
             options !== undefined || (typeof event !== 'string' && hasPluginEventSchema(event))
               ? createPluginEventMeta(options)
               : undefined
-          if (meta?.source) session.surfaces?.invalidate()
-          application.get('IpcApiService').broadcast('plugin.event', {
+          const envelope: EventPayload<'plugin.event'> = {
             pluginId,
             event: eventName,
             visibility,
             payload: validatedPayload,
             ...(resolvedScope !== undefined ? { scope: resolvedScope } : {}),
             ...meta
-          })
+          }
+          const ipc = application.get('IpcApiService')
+          ipc.broadcast('plugin.event', envelope)
+          if (!meta?.source && visibility !== 'public') return
+          const receivers = visibility === 'public' ? this.plugins.values() : [record]
+          for (const receiver of receivers) {
+            const id = receiver.module.id
+            const generation = receiver.generation
+            this.getSurfaces(id, generation)?.onEvent(envelope, id === pluginId, ({ windowId, instance }) =>
+              ipc.send(windowId, 'plugin.surface.invalidate', { pluginId: id, generation, instance })
+            )
+          }
         }
       },
       hooks: {

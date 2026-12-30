@@ -140,14 +140,15 @@ it('refreshes one shared reading after a server mutation and ignores a pre-mutat
       <SurfaceContent scope={scope} views={views} open={vi.fn()} />
     </>
   )
-  const event = { pluginId: 'cherry.demo', source: 'mutation', event: 'item.updated' }
+  const event = { pluginId: 'cherry.demo', generation: 3, instance: request.mock.calls[0][1].instance }
   act(() => {
-    events.get('plugin.event')?.({ ...event, pluginId: 'another.plugin' })
-    events.get('plugin.event')?.({ pluginId: event.pluginId, event: 'progress' })
-    events.get('plugin.event')?.({ ...event, scope: { sessionId: 'other-session' } })
+    events.get('plugin.surface.invalidate')?.({ ...event, pluginId: 'another.plugin' })
+    events.get('plugin.surface.invalidate')?.({ ...event, generation: 2 })
+    events.get('plugin.surface.invalidate')?.({ ...event, instance: 'another-session' })
+    events.get('plugin.event')?.({ pluginId: event.pluginId, event: 'item.updated', source: 'mutation' })
   })
   expect(request).toHaveBeenCalledTimes(1)
-  await act(async () => events.get('plugin.event')?.(event))
+  await act(async () => events.get('plugin.surface.invalidate')?.(event))
   expect(request).toHaveBeenCalledTimes(2)
   await act(async () => pending.resolve(reading(3, 1)))
   const pane = within(live.container)

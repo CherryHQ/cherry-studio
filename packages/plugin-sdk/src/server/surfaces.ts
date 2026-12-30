@@ -8,7 +8,7 @@ import type {
   WorkspaceSourceSlot
 } from '@cherrystudio/protocol/domain/plugin-slots'
 
-import type { SettingsFieldSchema } from '../shared'
+import type { PluginEventToken, SettingsFieldSchema } from '../shared'
 
 export interface SurfaceScope {
   readonly sessionId: string
@@ -97,8 +97,6 @@ export interface SurfacePageRequest {
   readonly locale: string
   /** Optional guest search text for a launchpad model read, limited to 256 UTF-16 code units. */
   readonly query?: string
-  /** Set for an explicit user refresh. Normal reads share the plugin's cached data. */
-  readonly force?: boolean
 }
 
 export type PageWindowAction =
@@ -145,8 +143,17 @@ export interface SurfaceWorkspaceSource {
   ): Promise<{ items: readonly SurfaceWorkspaceChoice[]; next?: string }>
 }
 
+export type SurfaceEventTarget =
+  | SurfacePageRequest
+  | { readonly scope: SurfaceScope; readonly actions?: readonly SurfaceAction[] }
+
 export interface SurfaceProvider<PageModel = unknown> {
   readonly workspace?: SurfaceWorkspaceSource
+  /** Match changes in the Server. An in-flight slot read has no settled actions yet. */
+  shouldRefresh?(
+    view: SurfaceEventTarget,
+    matches: <T>(token: PluginEventToken<T>, match?: (payload: T) => boolean) => boolean
+  ): boolean
   /** Read-only status. The host owns rechecking and never dispatches actions from content. */
   readStatus?(locale: string, signal: AbortSignal): Promise<{ ready: boolean; label: string; content?: GenUiInput }>
   /** Only verified selections may update history. Persist a stable account key separately from the live identity. */
@@ -160,6 +167,8 @@ export interface SurfaceProvider<PageModel = unknown> {
   ): Promise<SurfacePageAction>
   /** Independent reads within the current model. A read cannot replace a pending decision. */
   queryPage?(request: SurfacePageRequest, model: PageModel, input: unknown, signal: AbortSignal): Promise<unknown>
+  /** Resolve the guest's focus against issued items. A host retry after a closed guest has no current model. */
+  refreshPage?(request: SurfacePageRequest, model?: PageModel, focus?: string): void
   /** Read a page model without issuing a write. Reopening a page repeats this call. */
   readPage?(request: SurfacePageRequest, signal: AbortSignal): Promise<PageModel>
   readonly declaration: SurfaceDeclaration

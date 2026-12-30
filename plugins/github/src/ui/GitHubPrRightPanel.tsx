@@ -186,7 +186,7 @@ export function GitHubPrRightPanel({
 }: {
   model: ReviewModel
   loading: boolean
-  loadData: (force?: boolean) => Promise<void>
+  loadData: () => Promise<void>
 }) {
   const { host, owner, repo, pullRequest: detail } = model
   const verifiedRepoTarget = { host, owner, repo }
@@ -220,8 +220,8 @@ export function GitHubPrRightPanel({
   } | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
-  usePageInvalidation(() => {
-    if (!submitting) void loadData(false)
+  const onRefreshClick = usePageInvalidation(() => {
+    if (!submitting) void loadData()
   })
 
   const canWritePr = !loading && !submitting
@@ -507,7 +507,7 @@ export function GitHubPrRightPanel({
                 aria-label={t('common.refresh')}
                 className="text-muted-foreground"
                 disabled={loading}
-                onClick={() => void loadData()}>
+                onClick={onRefreshClick}>
                 <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
               </Button>
             </Tooltip>
@@ -876,7 +876,7 @@ export function GitHubPrRightPanel({
               <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
                 <p className="font-medium text-foreground">{t('pr.reviews.load_error')}</p>
                 <p className="text-muted-foreground">{detail.reviewThreadsError}</p>
-                <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void loadData()}>
+                <Button type="button" variant="outline" size="sm" disabled={loading} onClick={onRefreshClick}>
                   <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
                   <span>{t('common.retry')}</span>
                 </Button>

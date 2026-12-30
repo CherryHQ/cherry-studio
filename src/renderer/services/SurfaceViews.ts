@@ -33,8 +33,8 @@ export class SurfaceViews {
     const offReset = ipcApi.on('plugin.surface.reset', (event) => {
       if (event.pluginId === pluginId && event.generation === generation) this.reset(event.documentsOnly)
     })
-    const offChange = ipcApi.on('plugin.event', ({ pluginId: owner, scope, source }) => {
-      if (owner === pluginId && source) this.invalidate(scope)
+    const offChange = ipcApi.on('plugin.surface.invalidate', (event) => {
+      if (event.pluginId === pluginId && event.generation === generation) this.invalidate(event.instance)
     })
     this.off = () => {
       offReset()
@@ -42,12 +42,9 @@ export class SurfaceViews {
     }
   }
 
-  invalidate(scope?: Readonly<Record<string, string>>) {
+  invalidate(instance?: string) {
     for (const source of this.sources.values()) {
-      if (scope?.sessionId && scope.sessionId !== source.scope.sessionId) continue
-      if (scope?.workspaceId && scope.workspaceId !== source.scope.workspaceId) continue
-      if (scope?.workspacePath && scope.workspacePath !== source.scope.workspacePath) continue
-      void this.load(source, true)
+      if (instance === undefined || instance === source.owner.instance) void this.load(source, true)
     }
   }
 

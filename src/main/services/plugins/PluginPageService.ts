@@ -134,7 +134,7 @@ export class PluginPageService extends BaseService {
     const slot = this.reserve(owner)
     const { partition, session: isolated } = slot
     try {
-      publication.trackPage(lifetime, actions.invalidate)
+      publication.trackPage(lifetime, actions.invalidate, page.request)
       await slot.closed
       await isolated.clearData()
       await denyGuestNetwork(isolated)
@@ -148,6 +148,7 @@ export class PluginPageService extends BaseService {
       throw error
     }
     let guest: WebContents | undefined
+    let refreshUntil = 0
     const deny = (event: Electron.Event) => event.preventDefault()
     isolated.setPermissionCheckHandler(() => false)
     isolated.setPermissionRequestHandler((_contents, _permission, answer) => answer(false))
@@ -159,7 +160,10 @@ export class PluginPageService extends BaseService {
       return params.size === 1 && params.get('query')!.length <= 256
     }
     isolated.webRequest.onBeforeRequest(({ url }, answer) =>
-      answer({ cancel: url !== src && url !== src + 'intent' && url !== src + 'changes' && !isModel(url) })
+      answer({
+        cancel:
+          url !== src && url !== src + 'intent' && url !== src + 'changes' && url !== src + 'refresh' && !isModel(url)
+      })
     )
     isolated.protocol.handle('https', async (request) => {
       if (!guest || lifetime.aborted || registry.getSurfaces(pluginId, generation) !== publication)
@@ -167,6 +171,12 @@ export class PluginPageService extends BaseService {
       const signal = AbortSignal.any([lifetime, request.signal])
       if (request.method === 'POST') {
         try {
+          if (request.url === src + 'refresh') {
+            if (performance.now() >= refreshUntil) return new Response(null, { status: 403 })
+            refreshUntil = 0
+            await registry.runPluginOperation(pluginId, (ctx) => actions.refresh(request, ctx.signal), signal)
+            return new Response(null, { status: 204 })
+          }
           if (request.url === src + 'model') {
             const query = await actions.bindQuery(request)
             // Electron cancels the protocol response stream on fetch abort, not the incoming Request.
@@ -222,12 +232,7 @@ export class PluginPageService extends BaseService {
       if (!isModel(request.url)) return new Response(null, { status: 403 })
       try {
         const query = new URL(request.url).searchParams.get('query') ?? undefined
-        const force = request.headers.get('X-Plugin-Refresh') === '1'
-        const model = await registry.runPluginOperation(
-          pluginId,
-          (ctx) => actions.read(ctx.signal, query, force),
-          signal
-        )
+        const model = await registry.runPluginOperation(pluginId, (ctx) => actions.read(ctx.signal, query), signal)
         lifetime.throwIfAborted()
         return Response.json(
           { route: page.request.route, locale: page.request.locale, dark, ...model },
@@ -270,6 +275,18 @@ export class PluginPageService extends BaseService {
       guest.on('will-navigate', deny)
       guest.on('will-frame-navigate', deny)
       guest.on('will-redirect', deny)
+      // WebView requests carry no proof of a user gesture. Consume each activation at most once.
+      const allowRefresh = () => {
+        refreshUntil = performance.now() + 1000
+      }
+      guest.on('before-mouse-event', (_, mouse) => {
+        if (mouse.type === 'mouseUp' && mouse.button === 'left') allowRefresh()
+      })
+      guest.on('before-input-event', (_, input) => {
+        if (input.isAutoRepeat) return
+        if ((input.key === 'Enter' && input.type === 'keyDown') || (input.key === ' ' && input.type === 'keyUp'))
+          allowRefresh()
+      })
       guest.once('render-process-gone', close)
       guest.once('destroyed', close)
       guest.on('did-fail-load', (_event, code, _description, _url, main) => {

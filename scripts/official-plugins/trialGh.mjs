@@ -41,7 +41,12 @@ const issue = {
 const base = 'a'.repeat(40)
 const head = (changed ? 'c' : 'b').repeat(40)
 const number = state === 'seventeen' ? 17 : 42
-const title = state === 'refreshed' ? 'Updated in both windows' : 'Restore the widget label'
+const title =
+  state === 'refreshed'
+    ? 'Updated in both windows'
+    : state === 'manual'
+      ? 'Refreshed from the inbox'
+      : 'Restore the widget label'
 const pullRequest = {
   ...common,
   id: 'pr-' + number,
@@ -95,6 +100,8 @@ else if (state === 'cloning' && args.slice(0, 3).join(' ') === 'repo clone trial
   appendFileSync(new URL('./cloning', import.meta.url), 'started')
   await new Promise((resolve) => setTimeout(resolve, 20000))
   process.exitCode = 1
+} else if (state === 'refreshed' && command === 'pr comment 42 -R github.com/trial/widgets --body Trial refresh') {
+  console.log('https://github.com/trial/widgets/pull/42#issuecomment-1')
 } else if (args[0] === 'pr' && args[1] === 'create') {
   appendFileSync(new URL('./created.ndjson', import.meta.url), JSON.stringify(args) + '\n')
   if (state === 'create') console.log('https://github.com/trial/widgets/pull/44')

@@ -96,7 +96,7 @@ Server TSX shares one snapshot across badge, header and summary. Cherry themes i
 
 WebViews share a [typed contract](../../../../plugins/github/src/server/pageContract.ts). The [SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) binds calls to the current model. The [Server](../../../../plugins/github/src/server/pages.ts) verifies method, input, route and target before reading or requesting approval.
 
-Windows and WebViews share [Server](../../../../plugins/github/src/server/index.ts) cache entries and in-flight reads. Invalidate before emitting a typed event with a source. WebViews receive only a revision and repeat their authorized, filtered queries. Clearing cache preserves selection and drafts. Clearing data resets session views.
+Windows and WebViews share [Server](../../../../plugins/github/src/server/index.ts) cache entries and in-flight reads. Invalidate before emitting typed events. [`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx) targets revision notifications. Bind refresh buttons to `usePageInvalidation` for one refresh per user action. Clearing cache preserves drafts and selections. Clearing data resets session views.
 
 Official manifests reject `native.ui`, renderer stylesheets and `contributes.mcpServers`.
 

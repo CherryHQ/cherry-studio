@@ -44,7 +44,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
-import { getGitHubIdentityKey, summarizeChecks } from '../review'
+import { getGitHubIdentityKey, sessionOverviewPrKey, summarizeChecks } from '../review'
 import type { ListView } from '../server/listView'
 import type {
   AccountPrCategory,
@@ -375,22 +375,21 @@ export function GitHubPrInboxPage() {
     [debouncedQuery, preferencesFor]
   )
   const loadPage = useCallback(
-    (listQuery: ReturnType<typeof getListQuery>, cursor?: string, force?: boolean) =>
+    (listQuery: ReturnType<typeof getListQuery>, cursor?: string) =>
       client.inbox.list({
         ...listQuery,
         query: listQuery.query || undefined,
         labels: listQuery.labels.length > 0 ? [...listQuery.labels] : undefined,
-        cursor,
-        force
+        cursor
       }),
     [client]
   )
 
   const loadErrorMessage = t('toast.action_failed')
   const loadInbox = useCallback(
-    async (force = false, revalidate = false, displayed?: DisplayedInbox | null) => {
+    async (revalidate = false, displayed?: DisplayedInbox | null) => {
       const seq = ++listLoadSeqRef.current
-      if (force || revalidate) needsAccountCheck.current = true
+      if (revalidate) needsAccountCheck.current = true
       const confirmAccount = needsAccountCheck.current
       setLoadingMore(false)
       const getQueryKey = (identityKey: string, query = getListQuery(identityKey)) =>
@@ -401,7 +400,7 @@ export function GitHubPrInboxPage() {
       let accountVerified = false
       try {
         const displayedIdentity = activeIdentityRef.current
-        const authRes = await client.auth.status({ force: confirmAccount })
+        const authRes = await client.auth.status({})
         if (listLoadSeqRef.current !== seq) return
         let identityKey = getGitHubIdentityKey(authRes)
         if (displayedIdentity !== null && displayedIdentity !== identityKey) {
@@ -433,7 +432,7 @@ export function GitHubPrInboxPage() {
           }
           return nextIdentity
         }
-        let nextInbox = await loadPage(query, undefined, force)
+        let nextInbox = await loadPage(query)
         const cursors = new Set<string>()
         while (
           listLoadSeqRef.current === seq &&
@@ -445,7 +444,7 @@ export function GitHubPrInboxPage() {
         ) {
           if (cursors.has(nextInbox.endCursor)) throw new Error(loadErrorMessage)
           cursors.add(nextInbox.endCursor)
-          const page = await loadPage(query, nextInbox.endCursor, force)
+          const page = await loadPage(query, nextInbox.endCursor)
           if (page.viewerLogin && page.viewerLogin.toLowerCase() !== authRes.username?.toLowerCase()) {
             if (listLoadSeqRef.current === seq) confirmViewer(page.viewerLogin)
             throw new Error(loadErrorMessage)
@@ -466,7 +465,7 @@ export function GitHubPrInboxPage() {
             queryKey = getQueryKey(nextIdentity, query)
             activeQueryKeyRef.current = queryKey
             if (queryKey !== previousQueryKey) {
-              nextInbox = await loadPage(query, undefined, true)
+              nextInbox = await loadPage(query)
               if (listLoadSeqRef.current !== seq) return
               if (
                 nextInbox.viewerLogin &&
@@ -573,7 +572,7 @@ export function GitHubPrInboxPage() {
   useLoadGitHubListOnEntry(listLoadSeqRef, loadInbox, displayedInbox)
 
   const loadDetail = useCallback(
-    async (tab: PrTabRef, force = false) => {
+    async (tab: PrTabRef) => {
       if (activeIdentityRef.current !== tab.identityKey) return
       const mergePendingBody = (prev: Record<string, AccountPullRequestDetail>, detail: AccountPullRequestDetail) => {
         const hasPendingBody = inFlightBodyWriteRef.current.has(tab.key) || tab.key in pendingBodyByKeyRef.current
@@ -588,7 +587,7 @@ export function GitHubPrInboxPage() {
       detailLoadSeqByKeyRef.current.set(tab.key, seq)
       setLoadingDetailKey(tab.key)
       try {
-        const detail = await client.inbox.detail({ owner: tab.owner, repo: tab.repo, number: tab.number, force })
+        const detail = await client.inbox.detail({ owner: tab.owner, repo: tab.repo, number: tab.number })
         if (!detail) throw new Error(t('inbox.detail_unavailable'))
         if (activeIdentityRef.current !== tab.identityKey) return
         if (detailLoadSeqByKeyRef.current.get(tab.key) !== seq) return
@@ -615,8 +614,7 @@ export function GitHubPrInboxPage() {
     async (
       tab: PrTabRef,
       commitOid: string | null = null,
-      revision?: { readonly baseRefOid?: string; readonly headRefOid?: string },
-      force = false
+      revision?: { readonly baseRefOid?: string; readonly headRefOid?: string }
     ) => {
       const pinnedBase = commitOid === null && isValidFullOid(revision?.baseRefOid) ? revision.baseRefOid : undefined
       const pinnedHead = commitOid === null && isValidFullOid(revision?.headRefOid) ? revision.headRefOid : undefined
@@ -636,8 +634,7 @@ export function GitHubPrInboxPage() {
           number: tab.number,
           commitOid: commitOid ?? undefined,
           baseRefOid: pinnedBase,
-          headRefOid: pinnedHead,
-          force
+          headRefOid: pinnedHead
         })
         if (activeIdentityRef.current !== tab.identityKey) return
         setDiffsByKey((prev) => ({ ...prev, [diffKey]: res }))
@@ -734,14 +731,14 @@ export function GitHubPrInboxPage() {
 
   activeTabRef.current = activeTab
 
-  async function refreshInbox(force = true) {
+  async function refreshInbox() {
     const tab = activeTabRef.current
-    await loadInbox(force, true, displayedInbox)
+    await loadInbox(true, displayedInbox)
     if (tab && tab.key === activeTabRef.current?.key && tab.identityKey === activeIdentityRef.current)
-      await loadDetail(tab, force)
+      await loadDetail(tab)
   }
 
-  usePageInvalidation(() => void refreshInbox(false))
+  const onRefreshClick = usePageInvalidation(refreshInbox, activeTab ? sessionOverviewPrKey(activeTab) : undefined)
 
   useEffect(() => {
     if (!activeTab || detailTab !== 'code') return
@@ -794,8 +791,8 @@ export function GitHubPrInboxPage() {
         notify({ level: 'success', title: t(opts.successKey, opts.successVars) })
       }
       await (opts?.refreshInbox
-        ? Promise.all([loadDetail(targetTab, true), loadInbox(true)])
-        : loadDetail(targetTab, true))
+        ? Promise.all([loadDetail(targetTab), loadInbox(true, displayedInbox)])
+        : loadDetail(targetTab))
       return true
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
@@ -865,7 +862,7 @@ export function GitHubPrInboxPage() {
       { successKey: 'toast.review_submitted', refreshInbox: true }
     )
     if (!ok && reviewFailed && activeIdentityRef.current === targetTab.identityKey) {
-      void loadDetail(targetTab, true)
+      void loadDetail(targetTab)
     }
     return ok
   }
@@ -963,7 +960,7 @@ export function GitHubPrInboxPage() {
       } else {
         notify({ level: 'success', title: t('toast.pr_merged', { number: targetDetail.number }) })
       }
-      await Promise.all([loadDetail(targetTab, true), loadInbox(true)])
+      await Promise.all([loadDetail(targetTab), loadInbox(true, displayedInbox)])
     } catch (err) {
       if (activeIdentityRef.current !== targetIdentity) return
       notify({
@@ -971,7 +968,7 @@ export function GitHubPrInboxPage() {
         title: t('toast.action_failed'),
         description: err instanceof Error ? err.message : String(err)
       })
-      void loadDetail(targetTab, true)
+      void loadDetail(targetTab)
     } finally {
       setSubmitting(false)
     }
@@ -1076,7 +1073,7 @@ export function GitHubPrInboxPage() {
               title: t('toast.action_failed'),
               description: err instanceof Error ? err.message : String(err)
             })
-            void loadDetail(tab, true)
+            void loadDetail(tab)
           }
           break
         }
@@ -1184,7 +1181,7 @@ export function GitHubPrInboxPage() {
               ]
         )
         setActiveKey(key)
-        void loadInbox(true)
+        void loadInbox(true, displayedInbox)
       })
       .catch((err) => {
         if (activeIdentityRef.current !== targetIdentity) return
@@ -1385,7 +1382,7 @@ export function GitHubPrInboxPage() {
               <ExternalLink className="size-3.5" />
               <span>{t('setup.open_docs')}</span>
             </Button>
-            <Button type="button" size="sm" disabled={loadingList} onClick={() => void loadInbox(true)}>
+            <Button type="button" size="sm" disabled={loadingList} onClick={onRefreshClick}>
               <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
               <span>{t('common.recheck')}</span>
             </Button>
@@ -1511,7 +1508,7 @@ export function GitHubPrInboxPage() {
                 className="size-7"
                 disabled={loadingList}
                 aria-label={t('common.refresh')}
-                onClick={() => void refreshInbox()}>
+                onClick={onRefreshClick}>
                 <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
               </Button>
             </div>
@@ -1635,7 +1632,7 @@ export function GitHubPrInboxPage() {
                       size="sm"
                       className="h-6 shrink-0 px-2 text-xs"
                       disabled={loadingList}
-                      onClick={() => void loadInbox(true)}>
+                      onClick={onRefreshClick}>
                       {t('common.refresh')}
                     </Button>
                   </div>
@@ -1653,7 +1650,7 @@ export function GitHubPrInboxPage() {
                       size="sm"
                       className="h-6 shrink-0 px-2 text-xs"
                       disabled={loadingList}
-                      onClick={() => void loadInbox(true)}>
+                      onClick={onRefreshClick}>
                       {t('common.refresh')}
                     </Button>
                   </div>
@@ -1668,12 +1665,7 @@ export function GitHubPrInboxPage() {
                   <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
                     <AlertTriangle className="size-8 text-warning" />
                     <p className="max-w-sm break-words text-xs leading-relaxed text-muted-foreground">{listError}</p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={loadingList}
-                      onClick={() => void loadInbox(true)}>
+                    <Button type="button" variant="outline" size="sm" disabled={loadingList} onClick={onRefreshClick}>
                       <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
                       <span>{t('common.refresh')}</span>
                     </Button>
@@ -1927,7 +1919,7 @@ export function GitHubPrInboxPage() {
                           deleteBranchOnMerge={deleteBranchOnMerge}
                           onMergeMethodChange={updateMergeMethod}
                           onDeleteBranchChange={setDeleteBranchOnMerge}
-                          onRefresh={() => void loadDetail(activeTab, true)}
+                          onRefresh={onRefreshClick}
                           onSetDraft={(draft) => void handleSetDraft(draft)}
                           onSetState={(state) => void handleSetState(state)}
                           onSetAutoMerge={handleSetAutoMerge}
@@ -2286,7 +2278,7 @@ export function GitHubPrInboxPage() {
                               checks={activeDetail.checks}
                               checksSummary={activeDetail.checksSummary}
                               refreshing={loadingDetailKey === activeTab.key}
-                              onRefresh={() => void loadDetail(activeTab, true)}
+                              onRefresh={onRefreshClick}
                               onOpenUrl={openExternalUrl}
                               onLoadCheckLog={loadPrCheckLog}
                               onCopyText={(text) => void copyText(text)}
@@ -2318,7 +2310,7 @@ export function GitHubPrInboxPage() {
                           owner={activeTab.owner}
                           repo={activeTab.repo}
                           detail={activeDetail}
-                          onRefreshDetail={() => loadDetail(activeTab, true)}
+                          onRefreshDetail={onRefreshClick}
                           onClose={() => setAgentDrawerOpen(false)}
                         />
                       </div>

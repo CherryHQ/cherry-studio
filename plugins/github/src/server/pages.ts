@@ -10,13 +10,21 @@ import {
   type SurfaceProvider
 } from '@cherrystudio/plugin-sdk/server'
 
+import { githubEvents } from '../events'
 import { allowRead, allowCommand } from '../pageCalls'
-import { gitHubViewerKey } from '../review'
+import { gitHubViewerKey, sessionOverviewPrKey } from '../review'
 import type { GitHubAdapter } from './githubAdapter'
 import { listViewSchema } from './listView'
 import { pageAgent } from './pageAgent'
 import { pageContract, type GitHubCall, type GitHubModel } from './pageContract'
-import { AccountIssueDetailSchema, AccountPullRequestDetailSchema, type AccountPullRequestDetail } from './rpcContract'
+import {
+  AccountIssueDetailSchema,
+  AccountPullRequestDetailSchema,
+  GitHubItemTargetSchema,
+  type AccountPullRequestDetail,
+  type GitHubItemTarget,
+  type PrArtifactsInput
+} from './rpcContract'
 import { readGitHubSettings } from './settings'
 
 type AgentCall = Extract<GitHubCall, { method: `agent.${string}` }>
@@ -30,7 +38,7 @@ function matches(target: Target, input: Target) {
   return target.owner === input.owner && target.repo === input.repo && target.number === input.number
 }
 
-function requestedItem(items: Item[], { method, input }: GitHubCall) {
+function requestedItem(items: Item[], { method, input }: Exclude<GitHubCall, { method: 'auth.status' }>) {
   const item = items.find(({ owner, repo, number, pr }) => {
     switch (method) {
       case 'inbox.deleteBranch':
@@ -152,6 +160,7 @@ export function githubPages(
     selected?: AccountPullRequestDetail
   ) {
     let revision = 0
+    let artifacts: PrArtifactsInput | undefined
     const items: Item[] = selected ? [{ ...selected, pr: selected }] : []
     async function parse(request: unknown) {
       const rpc = await parsePageCall(pageContract, request)
@@ -160,10 +169,10 @@ export function githubPages(
         throw new Error('Invalid GitHub location')
       return rpc
     }
-    async function invoke({ method, input }: GitHubCall, signal: AbortSignal) {
+    async function invoke({ method, input }: GitHubCall, signal: AbortSignal, review?: GitHubItemTarget) {
       const procedure = resolveRouterProcedure(router, method.split('.'))
       if (!procedure) throw new Error('No such GitHub procedure')
-      return call(procedure, input, { context: { signal }, signal })
+      return call(procedure, input, { context: { signal, review }, signal })
     }
     async function query(request: unknown, signal: AbortSignal) {
       const rpc = await parse(request)
@@ -198,6 +207,7 @@ export function githubPages(
         }
       }
       const result: unknown = await invoke(rpc, signal)
+      if (method === 'pr.artifacts') artifacts = input
       if (result && (method === 'inbox.detail' || method === 'issues.detail')) {
         const pr = method === 'inbox.detail' ? AccountPullRequestDetailSchema.parse(result) : undefined
         const item = pr ?? AccountIssueDetailSchema.parse(result)
@@ -254,11 +264,29 @@ export function githubPages(
         preview,
         async run(operation) {
           if (!items.includes(item)) throw new Error('Stale GitHub action')
-          return { data: await invoke(rpc, operation) }
+          return { data: await invoke(rpc, operation, item.pr ? { host, owner, repo, number } : undefined) }
         }
       }
     }
-    return { query, prepare }
+    function refresh(focus?: string) {
+      // Hover can prefetch other tabs. Resolve only the visible item against this model's prior responses.
+      const item = selected ?? items.find((entry) => sessionOverviewPrKey(entry) === focus)
+      if (!item) {
+        adapter.invalidateList(route === 'issues' ? 'issue' : 'pr')
+        return
+      }
+      const { owner, repo, number } = item
+      const target = { host, owner, repo, number }
+      if (route === 'issues') {
+        adapter.invalidateIssue(target)
+        githubEvents.emit(ctx.events, 'github.issue.updated', target, { source: 'manual' })
+      } else {
+        adapter.invalidatePullRequest(target)
+        if (artifacts && matches(artifacts, target)) adapter.invalidateArtifacts(artifacts)
+        githubEvents.emit(ctx.events, 'github.pr.updated', target, { source: 'manual' })
+      }
+    }
+    return { query, prepare, refresh }
   }
   function current(model: unknown) {
     const page = model && typeof model === 'object' ? pages.get(model) : undefined
@@ -284,6 +312,15 @@ export function githubPages(
       }
       pages.set(model, bind(request.route, host, login, labels, pullRequest))
       return model
+    },
+    refreshPage({ route, target }, model, focus) {
+      if (model) {
+        if (!('ready' in model)) current(model).refresh(focus)
+      } else if (route === 'detail') {
+        adapter.invalidatePullRequest(GitHubItemTargetSchema.parse(target))
+      } else if (route === 'inbox' || route === 'issues') {
+        adapter.invalidateList(route === 'issues' ? 'issue' : 'pr')
+      }
     },
     async queryPage(_request, model, input, signal) {
       return current(model).query(input, signal)

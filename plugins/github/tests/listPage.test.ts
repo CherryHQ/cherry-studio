@@ -12,6 +12,23 @@ import { openPage } from './pageFixture'
 const title = '🐈 + storage & sync'
 const item = (n: number, subject: string) => makePrItem(n, { title: subject })
 
+it('accepts page reads but rejects a cache override even for an untyped caller', async () => {
+  const target = { owner: 'CherryHQ', repo: 'cherry-studio', number: 42 }
+  const queries = {
+    'auth.status': {},
+    'inbox.list': { query: 'widgets' },
+    'inbox.detail': target,
+    'inbox.diff': target,
+    'issues.list': { query: 'bug' },
+    'issues.detail': target,
+    'pr.artifacts': { ...target, host: 'github.com', credential: 'current' }
+  }
+  for (const [method, input] of Object.entries(queries)) {
+    await expect(parsePageCall(pageContract, { method, input })).resolves.toMatchObject({ method, input })
+    await expect(parsePageCall(pageContract, { method, input: { ...input, force: true } })).rejects.toThrow()
+  }
+})
+
 function listPage(
   route: 'inbox' | 'issues',
   list: (input: { query?: string }) => Promise<unknown>,
