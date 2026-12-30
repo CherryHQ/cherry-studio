@@ -1,4 +1,4 @@
-import { ArrowUpRight, BookOpen, Check, Folder, MessageSquare, Plug, Plus, SlidersHorizontal } from 'lucide-react'
+import { BookOpen, Check, ChevronRight, Folder, MessageSquare, Plug, Plus, SlidersHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -68,7 +68,7 @@ export function PersonalAssistantWelcomeBubble({
   const [createFolderOpen, setCreateFolderOpen] = useState(false)
   const activeScopes = (scopes ?? []).filter((scope) => scope.state === 'active')
 
-  const connectorTiles = [
+  const connectorRows = [
     {
       tab: 'channels',
       icon: MessageSquare,
@@ -110,68 +110,33 @@ export function PersonalAssistantWelcomeBubble({
     }
   ] as const
 
+  const scopeSummary =
+    activeScopes.length > 0
+      ? activeScopes
+          .slice(0, 3)
+          .map((scope) => scope.name)
+          .join(' · ')
+      : t('personal_assistant.onboarding.projects_empty_hint')
+
   return (
     <ScrollArea className="min-h-0 flex-1" viewportProps={{ className: 'overscroll-contain' }}>
-      <div className="mx-auto flex w-full max-w-[var(--chat-narrow-width,42rem)] flex-col px-4 pt-[4.5rem] pb-6">
-        <div
-          data-pa-welcome-bubble
-          className="space-y-4 rounded-2xl border border-border-subtle bg-card p-5 text-left shadow-xs">
-          <div>
-            <h2 className="text-base font-medium tracking-tight text-foreground">{t('personal_assistant.welcome')}</h2>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('personal_assistant.welcome_hint')}</p>
-          </div>
-
-          <div className="space-y-2">
-            <div className="text-xs font-medium text-muted-foreground">
-              {t('personal_assistant.onboarding.connectors_title')}
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {connectorTiles.map((tile) => {
-                const Icon = tile.icon
-                return (
-                  <button
-                    key={tile.tab}
-                    type="button"
-                    onClick={() => onOpenSettings(tile.tab)}
-                    className="group flex items-start justify-between gap-2.5 rounded-xl border border-border-subtle bg-background/60 px-3 py-2.5 text-left transition-colors hover:border-border hover:bg-muted/40">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <span
-                        aria-hidden
-                        className={cn(
-                          'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border',
-                          tile.connected
-                            ? 'border-success/30 bg-success/10 text-success'
-                            : 'border-border-subtle bg-muted/50 text-muted-foreground'
-                        )}>
-                        {tile.connected ? <Check className="size-3.5" /> : <Icon className="size-3.5" />}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-medium text-foreground">{tile.title}</div>
-                        <div className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-muted-foreground">
-                          {tile.status}
-                        </div>
-                      </div>
-                    </div>
-                    <ArrowUpRight
-                      aria-hidden
-                      className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover:text-foreground"
-                    />
-                  </button>
-                )
-              })}
-            </div>
+      <div className="mx-auto flex w-full max-w-[var(--chat-narrow-width,42rem)] flex-col px-4 pt-8 pb-6">
+        <div data-pa-welcome-bubble className="space-y-5 text-left">
+          <div className="space-y-1">
+            <h2 className="text-lg font-medium tracking-tight text-foreground">{t('personal_assistant.welcome')}</h2>
+            <p className="text-sm text-muted-foreground">{t('personal_assistant.welcome_hint')}</p>
           </div>
 
           {showProjectOnboarding ? (
             <section
               aria-label={t('personal_assistant.onboarding.projects_title')}
-              className="rounded-xl border border-border-subtle bg-background/60 p-3.5">
+              className="rounded-xl border border-border-subtle bg-card p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="space-y-0.5">
-                  <h3 className="text-xs font-medium text-foreground">
+                  <h3 className="text-sm font-medium text-foreground">
                     {t('personal_assistant.onboarding.projects_title')}
                   </h3>
-                  <p className="text-[11px] leading-4 text-muted-foreground">
+                  <p className="text-xs leading-5 text-muted-foreground">
                     {t('personal_assistant.onboarding.projects_hint')}
                   </p>
                 </div>
@@ -186,7 +151,7 @@ export function PersonalAssistantWelcomeBubble({
                   <span>{t('personal_assistant.onboarding.add_folder')}</span>
                 </Button>
               </div>
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
+              <div className="mt-3 flex flex-wrap gap-1.5">
                 {userWorkspaces.map((workspace) => {
                   const isSelected = selectedWorkspaceIds.includes(workspace.id)
                   return (
@@ -197,12 +162,12 @@ export function PersonalAssistantWelcomeBubble({
                       disabled={enablingProjects}
                       onClick={() => onToggleWorkspace(workspace.id)}
                       className={cn(
-                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
+                        'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors',
                         isSelected
-                          ? 'border-primary bg-primary/10 font-medium text-foreground'
-                          : 'border-border-subtle bg-card text-muted-foreground hover:border-border hover:text-foreground'
+                          ? 'border-border-selected bg-muted font-medium text-foreground'
+                          : 'border-border-subtle bg-background text-muted-foreground hover:border-border hover:text-foreground'
                       )}>
-                      {isSelected ? <Check aria-hidden className="size-3 shrink-0 text-primary" /> : null}
+                      {isSelected ? <Check aria-hidden className="size-3 shrink-0 text-foreground" /> : null}
                       <span className="max-w-44 truncate">{workspace.name}</span>
                     </button>
                   )
@@ -228,66 +193,76 @@ export function PersonalAssistantWelcomeBubble({
                 </Button>
               </div>
             </section>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-background/60 px-3 py-2 text-xs">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground">
-                <Folder aria-hidden className="size-3.5 shrink-0" />
-                {activeScopes.length > 0 ? (
-                  <>
-                    <span className="font-medium text-foreground">
-                      {t('personal_assistant.onboarding.projects_connected', { count: activeScopes.length })}
-                    </span>
-                    {activeScopes.slice(0, 3).map((scope) => (
-                      <span
-                        key={scope.workspaceId}
-                        className="max-w-32 truncate rounded-full border border-border-subtle bg-card px-2 py-0.5 text-[11px] text-foreground">
-                        {scope.name}
-                      </span>
-                    ))}
-                  </>
-                ) : (
-                  <span>{t('personal_assistant.onboarding.projects_empty_hint')}</span>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {activeScopes.length > 0 ? (
+          ) : null}
+
+          <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-card">
+            {!showProjectOnboarding ? (
+              <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <Folder aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="shrink-0 text-sm font-medium text-foreground">
+                    {activeScopes.length > 0
+                      ? t('personal_assistant.onboarding.projects_connected', { count: activeScopes.length })
+                      : t('personal_assistant.onboarding.projects_title')}
+                  </span>
+                  <span className="min-w-0 truncate text-xs text-muted-foreground">{scopeSummary}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {activeScopes.length > 0 ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onOpenSettings('projects')}
+                      className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground">
+                      {t('title.projects')}
+                    </Button>
+                  ) : null}
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => onOpenSettings('projects')}
-                    className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground">
-                    {t('title.projects')}
+                    onClick={() => setCreateFolderOpen(true)}
+                    className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground">
+                    <Plus aria-hidden className="size-3.5 shrink-0" />
+                    <span>{t('personal_assistant.onboarding.add_folder')}</span>
                   </Button>
-                ) : null}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCreateFolderOpen(true)}
-                  className="h-7 gap-1 px-2.5 text-xs">
-                  <Plus aria-hidden className="size-3.5 shrink-0" />
-                  <span>{t('personal_assistant.onboarding.add_folder')}</span>
-                </Button>
+                </div>
               </div>
-            </div>
-          )}
+            ) : null}
 
-          <div className="space-y-2">
-            <div className="text-xs font-medium text-muted-foreground">
-              {t('personal_assistant.onboarding.starters_title')}
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {STARTER_SUGGESTIONS.map((item) => (
+            {connectorRows.map((row) => {
+              const Icon = row.icon
+              return (
                 <button
-                  key={item.labelKey}
+                  key={row.tab}
                   type="button"
-                  onClick={() => onSelectPrompt(t(item.promptKey))}
-                  className="rounded-xl border border-border-subtle bg-background/60 px-3 py-2 text-left text-xs text-foreground transition-colors hover:border-border hover:bg-muted/50">
-                  {t(item.labelKey)}
+                  onClick={() => onOpenSettings(row.tab)}
+                  className="flex min-h-10 w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-muted/50">
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="truncate text-sm font-medium text-foreground">{row.title}</span>
+                  </span>
+                  <span className="flex min-w-0 shrink items-center gap-2 text-xs text-muted-foreground">
+                    {row.connected ? <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-success" /> : null}
+                    <span className="truncate">{row.status}</span>
+                    <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                  </span>
                 </button>
-              ))}
-            </div>
+              )
+            })}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {STARTER_SUGGESTIONS.map((item) => (
+              <button
+                key={item.labelKey}
+                type="button"
+                onClick={() => onSelectPrompt(t(item.promptKey))}
+                className="rounded-lg border border-border-subtle px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:border-border hover:bg-muted/50 hover:text-foreground">
+                {t(item.labelKey)}
+              </button>
+            ))}
           </div>
         </div>
       </div>

@@ -26,7 +26,7 @@ Personal Assistant（PA）已经具备任务派发、项目协调器、定时计
 5. **条件定时巡检增量去重基线与边界提议引导**：
    - 在 `paScheduleAdmission.ts` 中新增 `readPriorConditionalDeliveriesTx`，从 `agent_task_run` 读取同一计划最近最多 3 条已完成且已实际投递（`report === 'relayed'` 或 `localPublicationId !== null`）或已入队早报（`reasonCode === 'quiet-hours-buffered'`）的记录，对 `<system-reminder>` 标签做安全转义并限制每条摘要不超过 `400` 字符。仅在非初始化的 `delivery === 'conditional'` 触发回合中将 `lastNotifiedAt` 与 `priorDeliveries` 注入 `scheduledInstruction`（`always`、`silent`、初始化和首次运行保持原样）。
    - 在 `resources/builtin-agents/personal-assistant/agent.json` 中补充简洁引导：启用项目后总结 `recon` 并给出具体下一步建议；在对话边界遇到重复追问的外部动态或刚完成上手的项目时可简短提议建立条件巡检，但绝不未经用户确认擅自创建后台计划；运行条件巡检时综合比对授权知识库（`kb_search`）、联网搜索（`web_search`）、历史会话（`session_search`）、`USER.md`/`MEMORY.md` 与已连接 MCP 工具，仅在相对 `priorDeliveries` 存在真正新增变化时汇报，否则以 `no_change` 保持静默。
-6. **底栏布局 + 纯视图层虚拟引导气泡**：在 `CoordinatorConversation.tsx` 空态时用 `PersonalAssistantWelcomeBubble.tsx` 替换原居中欢迎页，保持输入框固定贴底（不向 SQLite 或模型上下文写入任何假消息）。虚拟气泡内提供实时状态的连接入口（IM 频道、MCP 工具、私有知识库、偏好与免打扰）、内联本地工作目录/项目接入（支持 `+ 关联目录` 弹窗直连）以及 4 个面向通用办公与协调场景的起始任务示例。
+6. **底栏布局 + 纯视图层虚拟引导与 `DESIGN.md` 视觉对齐**：在 `CoordinatorConversation.tsx` 空态时用扁平分隔列表样式的 `PersonalAssistantWelcomeBubble.tsx` 替换原居中欢迎页，保持输入框固定贴底（不向 SQLite 或模型上下文写入任何假消息）。单张 `bg-card` 分隔列表依次呈现工作目录（内联项目选择或 `+ 关联目录` 弹窗直连）与实时连接入口（IM 频道、MCP 工具、知识库、记忆与免打扰），下方附 4 个克制的通用任务起始建议。同步将 PA 顶栏迁入 `ConversationShell` 原生非重叠 `topBarCenter`（复用 `ConversationIdentityCapsule`）与 `topRightTool` 插槽，从 `/pa/scopes` 解析托管项目名称以消除原始哈希胶囊泄漏，将早报 emoji 替换为 Lucide `Moon`，将计划页常驻推广盒收敛为轻量 `+` 入口，并让共享设置 8 个标签页保持单行横向滚动。
 
 ## Alternatives considered
 
@@ -43,7 +43,7 @@ Personal Assistant（PA）已经具备任务派发、项目协调器、定时计
 - AC3 — `inspectProjectOnboarding` 与 `inspectDirectoryOnboarding` 为 `project(enable)` 返回确定性有界 Tier-0 Git、技术栈、Agent 规范、README 摘要与未完成 TODO 事实，并在非 Git 目录与缺失路径下安全降级（验证：unit）
 - AC4 — `PATCH /pa/settings` 校验并持久化全局 PA 的 `knowledgeBaseIds`，`resolveSessionAgentSettings` 将其继承至项目协调器，且 `agentMcpServers` 在非空时严格按 `knowledgeBaseIds` 限定范围、为空时保留 `allKnowledgeBases`（验证：unit、renderer）
 - AC5 — `readPriorConditionalDeliveriesTx` 与 `startManagedScheduleTurn` 为 `delivery === 'conditional'` 定时回合注入最近最多 3 条已投递或已入队早报的摘要基线（`lastNotifiedAt` + `priorDeliveries`，已转义且长度受限），在 `always`、初始化和首次运行时不注入；`resources/builtin-agents/personal-assistant/agent.json` 明确引导对话边界提议巡检与相对基线的增量汇报（验证：unit）
-- AC6 — 空会话 PA 页面以底栏正式对话布局渲染纯视图层 `PersonalAssistantWelcomeBubble`（展示实时连接器状态、工作目录/项目接入与通用任务示例，不向 SQLite 或 LLM 写入假消息），一旦存在消息、工作或审批记录即自动退场（验证：renderer、Electron 真机截图）
+- AC6 — 空会话 PA 页面以底栏正式对话布局渲染纯视图层 `PersonalAssistantWelcomeBubble`（扁平分隔的工作目录与实时连接器列表及通用任务示例，不向 SQLite 或 LLM 写入假消息），一旦存在消息、工作或审批记录即自动退场；PA 使用 `ConversationShell` 原生非重叠顶栏并解析托管项目名而不泄漏原始哈希胶囊（验证：renderer、Electron 真机亮/暗/窄屏截图）
 
 ## Risks
 

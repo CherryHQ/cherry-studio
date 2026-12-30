@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Radar } from 'lucide-react'
+import { ChevronDown, ChevronUp, Plus } from 'lucide-react'
 import { type FormEvent, type ReactElement, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -887,35 +887,47 @@ export function PlansPanel({
     const list = data ?? []
     return workspaceId ? list.filter((plan) => plan.workspaceId === workspaceId) : list
   }, [data, workspaceId])
+  const isEmpty = !error && !isLoading && Boolean(data) && filteredPlans.length === 0
   return (
     <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'flex min-w-0 flex-col gap-3 p-3.5' }}>
-      {onCreateAmbientWatch ? (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-muted/30 px-3 py-2.5">
-          <div className="min-w-0 space-y-0.5">
-            <div className="text-xs font-medium text-foreground">
-              {t('personal_assistant.plan.ambient_watch.title')}
-            </div>
-            <p className="text-xs text-muted-foreground">{t('personal_assistant.plan.ambient_watch.hint')}</p>
-          </div>
+      {onCreateAmbientWatch && filteredPlans.length > 0 ? (
+        <div className="flex items-center justify-end">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
             onClick={onCreateAmbientWatch}
-            className="h-7 shrink-0 gap-1 text-xs">
-            <Radar aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground">
+            <Plus aria-hidden className="size-3.5 shrink-0" />
             <span>{t('personal_assistant.plan.ambient_watch.action')}</span>
           </Button>
         </div>
       ) : null}
-      <PlanCards
-        plans={filteredPlans}
-        failed={Boolean(error)}
-        loading={isLoading || !data}
-        emptyMessage={t('personal_assistant.plan.empty')}
-        onRefresh={refresh}
-        pendingRuns={pendingRuns.current}
-      />
+      {isEmpty ? (
+        <div className="flex flex-col items-start gap-2.5 py-2">
+          <p className="text-sm text-muted-foreground">{t('personal_assistant.plan.empty')}</p>
+          {onCreateAmbientWatch ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onCreateAmbientWatch}
+              className="h-7 gap-1 text-xs">
+              <Plus aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <span>{t('personal_assistant.plan.ambient_watch.action')}</span>
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        <PlanCards
+          plans={filteredPlans}
+          failed={Boolean(error)}
+          loading={isLoading || !data}
+          emptyMessage={t('personal_assistant.plan.empty')}
+          onRefresh={refresh}
+          pendingRuns={pendingRuns.current}
+        />
+      )}
     </ScrollArea>
   )
 }

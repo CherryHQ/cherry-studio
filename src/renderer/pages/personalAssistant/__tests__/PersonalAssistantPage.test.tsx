@@ -1532,3 +1532,31 @@ it('opens Shared Assistant Settings and mounts AgentChannels bound to the PA age
   )
   expect(await within(dialog).findByText('PA Telegram')).toBeVisible()
 })
+
+it('resolves managed PA scope labels from /pa/scopes instead of showing raw workspace ID hashes in the project filter', async () => {
+  const user = userEvent.setup()
+  await openPage({
+    work: [
+      { ...makeWork('managed-work', 1), title: 'Managed task', workspaceId: 'ws-managed-2c7fe60b' },
+      { ...makeWork('deleted-work', 1), title: 'Orphan task', workspaceId: 'ws-deleted-99aabbcc' }
+    ],
+    workspaces: [],
+    scopes: [
+      {
+        workspaceId: 'ws-managed-2c7fe60b',
+        name: 'Research Notes',
+        instructions: '',
+        state: 'active',
+        revision: 1,
+        binding: 'unbound',
+        managed: true
+      }
+    ]
+  })
+
+  await user.click(await screen.findByRole('button', { name: en['navbar.show_sidebar'] }))
+  const sidebar = await screen.findByRole('complementary', { name: en['personal_assistant.work.list'] })
+  expect(await within(sidebar).findByRole('button', { name: 'Research Notes' })).toBeVisible()
+  expect(within(sidebar).queryByRole('button', { name: /#2c7fe60b/ })).not.toBeInTheDocument()
+  expect(within(sidebar).queryByRole('button', { name: /#99aabbcc/ })).not.toBeInTheDocument()
+})

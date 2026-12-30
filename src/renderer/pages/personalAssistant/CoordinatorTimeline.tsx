@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import { isEqual } from 'es-toolkit'
-import { ArrowUpRight, BellOff, CornerDownLeft, FileSymlink } from 'lucide-react'
+import { ArrowUpRight, BellOff, CornerDownLeft, FileSymlink, Moon } from 'lucide-react'
 import { Fragment, memo, type Ref, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -202,9 +202,7 @@ const PublicMessage = memo(function PublicMessage({
             onClick={() => onPreviewBrief?.(first)}
             className="flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-md text-left transition-colors">
             <span className="flex min-w-0 flex-1 items-center gap-2">
-              <span aria-hidden className="shrink-0 text-sm leading-none">
-                🌙
-              </span>
+              <Moon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium text-foreground">
                 {t('personal_assistant.brief.row_title', { count: first.briefItems.length })}
               </span>
@@ -680,7 +678,7 @@ export default function CoordinatorTimeline({
                     : `work:${item.works[0].workRef}`
           }
           keepMountedKeys={keepMountedKeys}
-          topPadding={58}
+          topPadding={16}
           bottomPadding={insets?.contentBottomPadding}
           showScrollToBottomButton
           style={{ flex: 1, minHeight: 0, marginBottom: insets?.scrollerBottomMargin }}

@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { ChevronLeft, CornerDownLeft, Loader2, Settings2, X } from 'lucide-react'
+import { ChevronLeft, CornerDownLeft, Loader2, Moon, Settings2, X } from 'lucide-react'
 import { type ReactNode, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -398,7 +398,7 @@ function WorkDetails({ active, scope }: RightPanelComponentProps<Scope>) {
                 <span>{t('personal_assistant.work.list')}</span>
               </button>
               <h2 className="flex items-center gap-1.5 text-sm leading-5 font-semibold text-foreground">
-                <span aria-hidden>🌙</span>
+                <Moon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                 <span>{t('personal_assistant.brief.panel_title')}</span>
               </h2>
               <p className="text-xs text-muted-foreground">{t('personal_assistant.brief.panel_description')}</p>
@@ -634,13 +634,15 @@ const panels: RightPanelCapability<Scope>[] = [
 export function WorkDetailsPanel({
   children,
   open,
-  centerTopOverlay,
+  topBarCenter,
+  topRightTool,
   onClose,
   ...details
 }: Details & {
   children: ReactNode
   open: boolean
-  centerTopOverlay?: ReactNode
+  topBarCenter?: ReactNode
+  topRightTool?: ReactNode
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -707,7 +709,8 @@ export function WorkDetailsPanel({
       }}>
       <ConversationShell
         hideLeftPane
-        centerOverlay={centerTopOverlay}
+        topBarCenter={topBarCenter}
+        topRightTool={topRightTool}
         center={children}
         rightPane={
           <RightPanelViewport>

@@ -116,6 +116,7 @@ async function renderPage({
     '/pa/conversation': { entries, work },
     '/pa/settings': settings,
     '/pa/scopes': [],
+    '/agent-channels': [],
     '/agent-workspaces': workspaces,
     '/agents/pa': { id: 'pa', type: 'pi-durable', name: 'Personal Assistant', model: 'p::chat', configuration: {} },
     '/models/p::chat': {

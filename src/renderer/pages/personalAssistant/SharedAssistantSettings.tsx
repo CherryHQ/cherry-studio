@@ -639,7 +639,9 @@ export function SharedAssistantSettings({
             }
             setTab(nextTab)
           }}>
-          <TabsList aria-label={t('personal_assistant.shared_settings.title')} className="shrink-0 flex-wrap">
+          <TabsList
+            aria-label={t('personal_assistant.shared_settings.title')}
+            className="w-fit max-w-full shrink-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0">
             <TabsTrigger value="mcp">{t('library.config.dialogs.edit.page.mcp')}</TabsTrigger>
             <TabsTrigger value="knowledge">{t('title.knowledge')}</TabsTrigger>
             <TabsTrigger value="skills">{t('library.config.agent.section.tools.tab.skills')}</TabsTrigger>

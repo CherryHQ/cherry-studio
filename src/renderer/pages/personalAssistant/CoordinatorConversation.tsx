@@ -7,6 +7,7 @@ import { Button, Tooltip } from '@cherrystudio/ui'
 import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type { MessageVirtualListHandle } from '@renderer/components/chat/messages/list/MessageVirtualList'
+import { ConversationIdentityCapsule } from '@renderer/components/chat/shell/ConversationIdentityCapsule'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
 import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
 import { BindingRecovery, isBindingConflict } from '@renderer/components/personalAssistant/BindingRecovery'
@@ -17,6 +18,7 @@ import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import { cn } from '@renderer/utils/style'
 import { isDataApiNotFoundError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { AssistantEntry, PersonalAssistantBinding, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import { isUniqueModelId } from '@shared/data/types/model'
@@ -208,14 +210,27 @@ export function CoordinatorConversation({
   const empty = Boolean(
     data && !mergedEntries.length && !data.work.length && !approvals.pending?.length && !approvals.error
   )
-  const hasWorkspaces = Boolean(
-    allWork.some((work) => work.workspaceId) || mergedEntries.some((entry) => entry.workspaceId)
-  )
-  const needsWorkspaces = hasWorkspaces || empty
+  const referencedWorkspaceIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const work of allWork) {
+      if (work.workspaceId) ids.add(work.workspaceId)
+    }
+    for (const entry of mergedEntries) {
+      if (entry.workspaceId) ids.add(entry.workspaceId)
+    }
+    return [...ids]
+  }, [allWork, mergedEntries])
+  const needsWorkspaces = referencedWorkspaceIds.length > 0 || empty
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces', { enabled: needsWorkspaces })
   useDataChange(needsWorkspaces ? '/agent-workspaces' : [], () => void refetchWorkspaces())
-  const { data: scopes, refetch: refetchScopes } = useQuery('/pa/scopes', { enabled: empty })
-  useDataChange(empty ? '/pa/scopes' : [], () => void refetchScopes())
+  const hasUnresolvedWorkspace = useMemo(() => {
+    if (!referencedWorkspaceIds.length || workspaces === undefined) return false
+    const known = new Set(workspaces.map((workspace) => workspace.id))
+    return referencedWorkspaceIds.some((id) => !known.has(id))
+  }, [referencedWorkspaceIds, workspaces])
+  const needsScopes = empty || hasUnresolvedWorkspace
+  const { data: scopes, refetch: refetchScopes } = useQuery('/pa/scopes', { enabled: needsScopes })
+  useDataChange(needsScopes ? '/pa/scopes' : [], () => void refetchScopes())
   const { data: welcomeSettings, refetch: refetchWelcomeSettings } = useQuery('/pa/settings', { enabled: empty })
   useDataChange(empty ? '/pa/settings' : [], () => void refetchWelcomeSettings())
   const { data: welcomeChannels, refetch: refetchWelcomeChannels } = useQuery('/agent-channels', {
@@ -233,18 +248,27 @@ export function CoordinatorConversation({
   const showProjectOnboarding =
     empty && !dismissedOnboarding && scopes !== undefined && scopes.length === 0 && userWorkspaces.length > 0
   const workspaceLabels = useMemo(() => {
-    const named = workspaces ?? []
-    const byId = new Map(named.map((workspace) => [workspace.id, workspace]))
-    const labels = new Map<string, string>()
-    const register = (workspaceId?: string) => {
-      if (!workspaceId || labels.has(workspaceId)) return
-      const workspace = byId.get(workspaceId)
-      labels.set(workspaceId, workspace ? disambiguateWorkspaceLabel(workspace, named) : `#${workspaceId.slice(-8)}`)
+    const named: Array<{ id: string; name: string }> = []
+    const byId = new Map<string, { id: string; name: string }>()
+    for (const workspace of workspaces ?? []) {
+      const item = { id: workspace.id, name: workspace.name }
+      named.push(item)
+      byId.set(item.id, item)
     }
-    for (const work of allWork) register(work.workspaceId)
-    for (const entry of mergedEntries) register(entry.workspaceId)
+    for (const scope of scopes ?? []) {
+      if (byId.has(scope.workspaceId) || !scope.name.trim()) continue
+      const item = { id: scope.workspaceId, name: scope.name }
+      named.push(item)
+      byId.set(item.id, item)
+    }
+    const labels = new Map<string, string>()
+    for (const workspaceId of referencedWorkspaceIds) {
+      const workspace = byId.get(workspaceId)
+      if (!workspace) continue
+      labels.set(workspaceId, disambiguateWorkspaceLabel(workspace, named))
+    }
     return labels
-  }, [allWork, mergedEntries, workspaces])
+  }, [referencedWorkspaceIds, scopes, workspaces])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsInitialTab, setSettingsInitialTab] = useState<string>('mcp')
   const [sidebarOpen, setSidebarOpen] = useState(Boolean(workRef))
@@ -502,88 +526,98 @@ export function CoordinatorConversation({
     else openSidebar('work')
   }
 
-  const centerTopOverlay = (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-center px-4 pt-3 [-webkit-app-region:no-drag]">
-      <div
-        data-pa-identity-capsule
-        className="pointer-events-auto inline-flex h-10 max-w-full items-center gap-2 rounded-full border border-border-subtle bg-background/85 pr-4 pl-1.5 shadow-xs backdrop-blur-md">
-        <span className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted/60">
-          <AgentAvatarGlyph avatar={paAvatar} size={26} className="shrink-0" />
-        </span>
-        <h1 className="truncate text-sm font-medium text-foreground">{t('title.personal_assistant')}</h1>
-      </div>
-
-      {!sidebarOpen ? (
-        <div className="pointer-events-auto absolute top-3 right-4 flex items-center gap-1.5">
-          <Tooltip content={t('personal_assistant.shared_settings.title')} asChild>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t('personal_assistant.shared_settings.title')}
-              onClick={() => openSettings('mcp')}
-              className="size-8 rounded-full border border-border-subtle bg-background/85 text-muted-foreground shadow-xs backdrop-blur-md hover:bg-muted/80 hover:text-foreground">
-              <Settings2 aria-hidden className="size-4" />
-            </Button>
-          </Tooltip>
-          {pendingCount > 0 ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              aria-label={t('navbar.show_sidebar')}
-              onClick={handleOpenCollapsedSidebar}
-              className="h-8 gap-1.5 rounded-full border border-border-subtle bg-background/85 px-3 text-xs font-medium text-foreground shadow-xs backdrop-blur-md hover:bg-muted/80">
-              <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-              <span className="tabular-nums">
-                {t('personal_assistant.work.count_awaiting', { count: pendingCount })}
-              </span>
-              <PanelRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            </Button>
-          ) : groups.running.length > 0 ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              aria-label={t('navbar.show_sidebar')}
-              onClick={handleOpenCollapsedSidebar}
-              className="h-8 gap-1.5 rounded-full border border-border-subtle bg-background/85 px-3 text-xs font-medium text-foreground shadow-xs backdrop-blur-md hover:bg-muted/80">
-              <Loader2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground motion-safe:animate-spin" />
-              <span className="tabular-nums">
-                {t('personal_assistant.work.count_running', { count: groups.running.length })}
-              </span>
-              <PanelRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            </Button>
-          ) : allWork.length > 0 ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              aria-label={t('navbar.show_sidebar')}
-              onClick={handleOpenCollapsedSidebar}
-              className="h-8 gap-1.5 rounded-full border border-border-subtle bg-background/85 px-3 text-xs text-muted-foreground shadow-xs backdrop-blur-md hover:bg-muted/80 hover:text-foreground">
-              <span>{t('personal_assistant.work.list')}</span>
-              <span aria-hidden>·</span>
-              <span className="tabular-nums">{allWork.length}</span>
-              <PanelRight aria-hidden className="size-3.5 shrink-0" />
-            </Button>
-          ) : (
-            <Tooltip content={t('navbar.show_sidebar')} asChild>
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost"
-                aria-label={t('navbar.show_sidebar')}
-                onClick={handleOpenCollapsedSidebar}
-                className="size-8 rounded-full border border-border-subtle bg-background/85 text-muted-foreground shadow-xs backdrop-blur-md hover:bg-muted/80 hover:text-foreground">
-                <PanelRight aria-hidden className="size-4" />
-              </Button>
-            </Tooltip>
+  const topBarCenter = (
+    <div className="flex h-(--navbar-height) min-w-0 items-center">
+      <div data-pa-identity-capsule className="flex min-w-0 items-center">
+        <ConversationIdentityCapsule name={t('title.personal_assistant')}>
+          {({ iconOnly, nameRef }) => (
+            <div
+              className={cn(
+                'inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-full',
+                iconOnly ? 'w-7 justify-center' : 'pr-2.5 pl-1'
+              )}>
+              <AgentAvatarGlyph avatar={paAvatar} size={20} className="shrink-0" />
+              {!iconOnly && (
+                <h1 className="min-w-0 truncate text-xs font-medium text-foreground">
+                  <span ref={nameRef} className="block truncate">
+                    {t('title.personal_assistant')}
+                  </span>
+                </h1>
+              )}
+            </div>
           )}
-        </div>
-      ) : null}
+        </ConversationIdentityCapsule>
+      </div>
     </div>
   )
+
+  const topRightTool = !sidebarOpen ? (
+    <>
+      <Tooltip content={t('personal_assistant.shared_settings.title')} asChild>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label={t('personal_assistant.shared_settings.title')}
+          onClick={() => openSettings('mcp')}
+          className="size-7 text-muted-foreground hover:text-foreground">
+          <Settings2 aria-hidden className="size-4" />
+        </Button>
+      </Tooltip>
+      {pendingCount > 0 ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label={t('navbar.show_sidebar')}
+          onClick={handleOpenCollapsedSidebar}
+          className="h-7 gap-1.5 px-2 text-xs font-medium text-foreground">
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
+          <span className="tabular-nums">{t('personal_assistant.work.count_awaiting', { count: pendingCount })}</span>
+          <PanelRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        </Button>
+      ) : groups.running.length > 0 ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label={t('navbar.show_sidebar')}
+          onClick={handleOpenCollapsedSidebar}
+          className="h-7 gap-1.5 px-2 text-xs font-medium text-foreground">
+          <Loader2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground motion-safe:animate-spin" />
+          <span className="tabular-nums">
+            {t('personal_assistant.work.count_running', { count: groups.running.length })}
+          </span>
+          <PanelRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        </Button>
+      ) : allWork.length > 0 ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label={t('navbar.show_sidebar')}
+          onClick={handleOpenCollapsedSidebar}
+          className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground">
+          <span>{t('personal_assistant.work.list')}</span>
+          <span aria-hidden>·</span>
+          <span className="tabular-nums">{allWork.length}</span>
+          <PanelRight aria-hidden className="size-3.5 shrink-0" />
+        </Button>
+      ) : (
+        <Tooltip content={t('navbar.show_sidebar')} asChild>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={t('navbar.show_sidebar')}
+            onClick={handleOpenCollapsedSidebar}
+            className="size-7 text-muted-foreground hover:text-foreground">
+            <PanelRight aria-hidden className="size-4" />
+          </Button>
+        </Tooltip>
+      )}
+    </>
+  ) : undefined
 
   const main = empty ? (
     <PersonalAssistantWelcomeBubble
@@ -714,7 +748,8 @@ export function CoordinatorConversation({
         schedulingEnabled={data.schedulingEnabled}
         onOpenSettings={() => openSettings('mcp')}
         onOpenQuietHoursSettings={() => openSettings('quiet-hours')}
-        centerTopOverlay={centerTopOverlay}
+        topBarCenter={topBarCenter}
+        topRightTool={topRightTool}
         groups={groups}
         workspaceLabels={workspaceLabels}
         onShowQuestion={(id) => timelineRef.current?.scrollToKey(requestKey(id), 'center')}
