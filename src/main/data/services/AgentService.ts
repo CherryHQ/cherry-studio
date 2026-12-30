@@ -35,7 +35,12 @@ import { clearSingleFileRefTx, insertSingleFileRefTx } from '@data/services/util
 import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
-import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
+import {
+  BUILTIN_AGENT_ROLE,
+  type BuiltinAgentRole,
+  CHERRY_SUPPORT_AGENT_ID,
+  isDeletableAgentRole
+} from '@shared/ai/builtinAgent'
 import { type LocalAgentLaunchSettings, type LocalAgentRuntime, usesPresetAcpLaunch } from '@shared/ai/localAgent'
 import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -1407,6 +1412,16 @@ export class AgentService {
       .limit(1)
       .all()
     return row !== undefined
+  }
+
+  /**
+   * Refuse to archive or delete an active Agent whose built-in role is not deletable. An archived
+   * one passes, or a Cherry Doctor that is already in the archive could never expire.
+   */
+  assertDeletable(id: string): void {
+    const role = getBuiltinRole(this.findAgentRow(id)?.configuration)
+    if (isDeletableAgentRole(role)) return
+    throw DataApiErrorFactory.invalidOperation('delete agent', `Built-in role ${String(role)} cannot be deleted`)
   }
 
   getLifecycleState(id: string): AgentLifecycleState {

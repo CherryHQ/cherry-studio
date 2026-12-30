@@ -129,7 +129,12 @@ vi.mock('@data/services/AgentSessionService', () => ({
 }))
 
 vi.mock('@data/services/AgentService', () => ({
-  agentService: { deleteAgentStateTx: mocks.deleteAgent, notifyDeleted: vi.fn(), getLifecycleState: () => 'trashed' }
+  agentService: {
+    assertDeletable: vi.fn(),
+    deleteAgentStateTx: mocks.deleteAgent,
+    notifyDeleted: vi.fn(),
+    getLifecycleState: () => 'trashed'
+  }
 }))
 
 vi.mock('@main/ai/agents/agentOrphanSweep', () => ({

@@ -777,6 +777,7 @@ export class AgentLifecycleService extends BaseService {
     targetState: 'active' | 'trashed' = 'trashed'
   ): Promise<{ deleted: boolean; deletedSessionIds?: string[] }> {
     if (permanent && agentService.getLifecycleState(agentId) !== targetState) return { deleted: false }
+    agentService.assertDeletable(agentId)
     const deleteAgent = async () => {
       const agentSessionIds = agentSessionService.listIdsByAgent(agentId)
       await application.get('AgentDelegationService').cancelOwnedBy(agentSessionIds)
