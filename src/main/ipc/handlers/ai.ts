@@ -4,7 +4,7 @@ import { dialog } from 'electron'
 
 import { application } from '@application'
 import { agentProviderService } from '@data/services/AgentProviderService'
-import { agentService } from '@data/services/AgentService'
+import { agentService, BuiltinAgentAlreadyActiveError } from '@data/services/AgentService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -15,7 +15,8 @@ import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleServ
 import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
-import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
+import { createFeedbackSession } from '@main/ai/agents/createFeedbackSession'
+import { BuiltinAssistantMissingError } from '@main/ai/agents/requireBuiltinAssistant'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
@@ -161,6 +162,17 @@ async function reassignAgentSession(sessionId: string, agentId: string) {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_REASSIGN_REJECTED, e.message)
     }
     throw e
+  }
+}
+
+function exposeAssistantMissing<T>(operation: () => T): T {
+  try {
+    return operation()
+  } catch (error) {
+    if (error instanceof BuiltinAssistantMissingError) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_ASSISTANT_MISSING, error.message)
+    }
+    throw error
   }
 }
 
@@ -455,6 +467,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
         throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, error.message)
       }
+      if (error instanceof BuiltinAgentAlreadyActiveError) {
+        throw new IpcError(aiErrorCodes.AI_AGENT_BUILTIN_ALREADY_ACTIVE, error.message)
+      }
       throw error
     }
   },
@@ -484,10 +499,14 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('AttachmentPresenceService').list(sessionId),
   'ai.agent.sessions.delete': ({ agentId }) =>
     exposeAgentSessionArchiveError(() => application.get('AgentLifecycleService').archiveAgentSessions(agentId)),
-  'ai.agent.support_session.create': async () => ({ sessionId: createBuiltinSupportSession().id }),
+  'ai.agent.assistant.add_back': ({ createSession }) =>
+    application.get('AgentLifecycleService').addBackAssistant({ createSession }),
+  'ai.agent.feedback_session.create': async () => ({
+    sessionId: exposeAssistantMissing(() => createFeedbackSession()).id
+  }),
   'ai.agent.assistant_session.create': async ({ workspace }) => {
     try {
-      return { sessionId: createBuiltinAssistantSession(workspace).id }
+      return { sessionId: exposeAssistantMissing(() => createBuiltinAssistantSession(workspace)).id }
     } catch (error) {
       if (isDataApiResourceNotFoundError(error, 'Workspace')) {
         throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND, error.message)
@@ -495,7 +514,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw error
     }
   },
-  'ai.agent.skill_session.create': async ({ skillId }) => ({ sessionId: createBuiltinSkillSession(skillId).id }),
+  'ai.agent.skill_session.create': async ({ skillId }) => ({
+    sessionId: exposeAssistantMissing(() => createBuiltinSkillSession(skillId)).id
+  }),
   'ai.agent.session.commands': async ({ sessionId, refresh }) => {
     if (refresh) await application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
   },

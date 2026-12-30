@@ -2,7 +2,7 @@ import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
+import type { ComposerSurfaceActions, ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
 import type { ComposerSerializedDraft } from '@renderer/components/composer/tokens'
 import { useComposerToolProviderLaunchers } from '@renderer/components/composer/tools/ComposerToolProvider'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
@@ -75,6 +75,7 @@ function renderBar(props: Partial<Parameters<typeof SelectionAgentComposeBar>[0]
       onTextChange={() => undefined}
       sending={false}
       error={null}
+      assistantMissing={false}
       onSend={onSend}
       {...props}
     />
@@ -122,7 +123,7 @@ describe('SelectionAgentComposeBar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
     act(() => void mocks.surface?.onSendDraft(draft))
 
-    expect(onSend).toHaveBeenCalledWith(draft)
+    expect(onSend).toHaveBeenCalledWith(draft, { addAssistant: false })
     expect(screen.queryByText('ubiquity')).not.toBeInTheDocument()
   })
 
@@ -156,11 +157,30 @@ describe('SelectionAgentComposeBar', () => {
     expect(screen.getByText('selection.settings.agent_issue.no_model')).toBeInTheDocument()
   })
 
-  it('keeps sending available while Cherry Assistant is missing, since sending recreates it', () => {
+  it('keeps sending available while Cherry Assistant is missing, since sending offers to add it back', () => {
     mocks.agents = []
     renderBar()
 
     expect(mocks.surface?.sendDisabled).toBe(false)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('adds Cherry Assistant back with the draft as it is now, not as it was when the send failed', () => {
+    mocks.agents = []
+    const { onSend } = renderBar({ assistantMissing: true, error: 'No Cherry Assistant' })
+    const actions = {
+      focus: vi.fn(),
+      getDraft: () => ({ text: 'Edited since', tokens: [] })
+    } as unknown as ComposerSurfaceActions
+    act(() => mocks.surface?.onActionsChange?.(actions))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('No Cherry Assistant')
+    fireEvent.click(screen.getByRole('button', { name: 'agent.builtin.cherry_assistant.add_back.confirm' }))
+
+    const [draft, options] = onSend.mock.calls[0] as [ComposerSerializedDraft, object]
+    expect(options).toEqual({ addAssistant: true })
+    expect(draft.text.endsWith('\nEdited since')).toBe(true)
+    expect(draft.tokens[0]).toMatchObject({ kind: 'quote', description: 'ubiquity' })
   })
 
   it('blocks sending when the chosen work directory no longer exists', () => {

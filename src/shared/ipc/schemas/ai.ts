@@ -811,7 +811,12 @@ export const aiRequestSchemas = {
     input: z.strictObject({ agentId: z.string().min(1) }),
     output: z.strictObject({ deletedIds: z.array(z.string()) })
   }),
-  'ai.agent.support_session.create': defineRoute({
+  /** Bring Cherry Assistant back. `createSession` adds an empty session when the Assistant has to be created. */
+  'ai.agent.assistant.add_back': defineRoute({
+    input: z.strictObject({ createSession: z.boolean() }),
+    output: z.strictObject({ agentId: z.string().min(1), outcome: z.enum(['existing', 'restored', 'created']) })
+  }),
+  'ai.agent.feedback_session.create': defineRoute({
     input: z.void(),
     output: z.strictObject({ sessionId: z.string().min(1) })
   }),

@@ -45,6 +45,10 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
+import { popup } from '@renderer/services/popup'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+
 import { FEEDBACK_GITHUB_URL, FeedbackDialog, getFeedbackAgentRoute } from '../FeedbackDialog'
 
 function ControlledFeedbackDialog() {
@@ -114,7 +118,7 @@ describe('FeedbackDialog', () => {
 
     await userEvent.setup().click(screen.getByRole('button', { name: /Feedback assistant/ }))
 
-    await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('ai.agent.support_session.create'))
+    await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('ai.agent.feedback_session.create'))
     await waitFor(() => expect(mocks.openRoute).toHaveBeenCalledWith(getFeedbackAgentRoute('feedback-session')))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
@@ -127,6 +131,47 @@ describe('FeedbackDialog', () => {
 
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(enUs['settings.about.feedback.agent_error']))
     expect(mocks.openRoute).not.toHaveBeenCalled()
+  })
+
+  describe('without an Agent that can take feedback', () => {
+    let assistantAdded: boolean
+
+    beforeEach(() => {
+      assistantAdded = false
+      mocks.ipcRequest.mockImplementation(async (route: string) => {
+        if (route === 'ai.agent.assistant.add_back') {
+          assistantAdded = true
+          return { agentId: 'assistant', outcome: 'created' }
+        }
+        if (!assistantAdded) throw new IpcError(aiErrorCodes.AI_AGENT_ASSISTANT_MISSING, 'missing')
+        return { sessionId: 'feedback-session' }
+      })
+    })
+
+    it('adds Cherry Assistant back once confirmed and opens the feedback session', async () => {
+      render(<ControlledFeedbackDialog />)
+
+      await userEvent.setup().click(screen.getByRole('button', { name: /Feedback assistant/ }))
+
+      await waitFor(() => expect(mocks.openRoute).toHaveBeenCalledWith(getFeedbackAgentRoute('feedback-session')))
+      expect(popup.confirm).toHaveBeenCalledOnce()
+      expect(mocks.toastError).not.toHaveBeenCalled()
+    })
+
+    it('changes nothing and reports no error when the offer is dismissed', async () => {
+      const answer = Promise.withResolvers<boolean>()
+      vi.mocked(popup.confirm).mockReturnValueOnce(answer.promise)
+      render(<ControlledFeedbackDialog />)
+
+      await userEvent.setup().click(screen.getByRole('button', { name: /Feedback assistant/ }))
+      await waitFor(() => expect(popup.confirm).toHaveBeenCalledOnce())
+      answer.resolve(false)
+      await answer.promise
+
+      expect(assistantAdded).toBe(false)
+      expect(mocks.openRoute).not.toHaveBeenCalled()
+      expect(mocks.toastError).not.toHaveBeenCalled()
+    })
   })
 
   it('opens the GitHub issue chooser', async () => {

@@ -15,6 +15,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
+import { BuiltinAgentAlreadyActiveError } from '@data/services/AgentService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
@@ -461,6 +462,29 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       expect(existsSync(workspacePath(root, type))).toBe(type === 'user')
     }
   )
+
+  // Catches a refusal that comes only from the write, after the archived files were already unpacked.
+  it('leaves the archived files packed when another Agent already holds the built-in role', async () => {
+    const configuration = { builtin_role: 'assistant' }
+    dbh.db.update(agentTable).set({ configuration }).where(eq(agentTable.id, 'agent')).run()
+    await lifecycle.archiveAgent('agent', { archiveSessions: true })
+    await flushArchiveJobs()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'active', name: 'Active', type: 'claude-code', instructions: '', orderKey: 'a1', configuration })
+      .run()
+    const archive = `${workspacePath(root, 'system')}.tar.gz`
+    const packed = await readFile(archive)
+    const rows = () => [dbh.db.select().from(agentTable).all(), dbh.db.select().from(agentSessionTable).all()]
+    const before = rows()
+
+    await expect(lifecycle.restoreAgent('agent')).rejects.toBeInstanceOf(BuiltinAgentAlreadyActiveError)
+
+    expect(rows()).toEqual(before)
+    expect(await readFile(archive)).toEqual(packed)
+    expect(existsSync(workspacePath(root, 'system'))).toBe(false)
+    expect(application.get('TerminalService').prepareReopenConversation).not.toHaveBeenCalled()
+  })
 
   it('restores the shared workspace once and restores child history with the agent', async () => {
     const childIds = ['system', 'user'].map(createChild)

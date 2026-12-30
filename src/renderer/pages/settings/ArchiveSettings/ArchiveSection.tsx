@@ -138,7 +138,10 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
         : outcome.failed.length === 0
           ? t('settings.data.trash.permanent_delete.batch_success', options)
           : t('settings.data.trash.permanent_delete.batch_partial', options)
-    toast[outcome.failed.length === 0 ? 'success' : 'warning'](message)
+    const refused = outcome.failed.find(({ reason }) => reason === 'assistant-already-active')
+    toast[outcome.failed.length === 0 ? 'success' : 'warning'](
+      refused ? { title: message, description: refused.error } : message
+    )
   }
 
   const handleRestoreSelected = async () => {

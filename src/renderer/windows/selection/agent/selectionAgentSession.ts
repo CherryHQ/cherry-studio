@@ -6,7 +6,7 @@ import { isAgentWorkspaceNotFoundError } from '@shared/ipc/errors/ai'
 import type { AgentSelectionAction } from '@shared/types/selection'
 
 export interface SelectionAgentTarget {
-  /** Null runs on Cherry Assistant, recreating it when it was deleted. */
+  /** Null runs on Cherry Assistant; the window offers to add it back when it is missing. */
   agentId: string | null
   workspace: AgentSessionWorkspaceSource
 }

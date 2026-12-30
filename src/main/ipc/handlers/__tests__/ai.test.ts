@@ -5,6 +5,7 @@ import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
+import { BuiltinAssistantMissingError } from '@main/ai/agents/requireBuiltinAssistant'
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
@@ -15,6 +16,7 @@ import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
 const {
   appGetMock,
   agentService,
+  BuiltinAgentAlreadyActiveError,
   agentSessionMessageService,
   agentSessionService,
   fileEntryService,
@@ -22,12 +24,13 @@ const {
   createAgent,
   createBuiltinAssistantSession,
   createBuiltinSkillSession,
-  createBuiltinSupportSession,
+  createFeedbackSession,
   localAgentAuthService,
   openRequestPath
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
   agentService: { getAgent: vi.fn(), updateAgent: vi.fn() },
+  BuiltinAgentAlreadyActiveError: class extends Error {},
   agentSessionMessageService: {
     getSessionMessage: vi.fn(),
     getSessionToolOutput: vi.fn(),
@@ -39,7 +42,7 @@ const {
   createAgent: vi.fn(),
   createBuiltinAssistantSession: vi.fn(),
   createBuiltinSkillSession: vi.fn(),
-  createBuiltinSupportSession: vi.fn(),
+  createFeedbackSession: vi.fn(),
   localAgentAuthService: {
     invalidateAgentSubscriptionUsage: vi.fn(),
     onLocalAgentEnabled: vi.fn(),
@@ -48,7 +51,7 @@ const {
   openRequestPath: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
-vi.mock('@data/services/AgentService', () => ({ agentService }))
+vi.mock('@data/services/AgentService', () => ({ agentService, BuiltinAgentAlreadyActiveError }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
@@ -57,7 +60,7 @@ vi.mock('@main/services/file', () => ({ openRequestPath }))
 vi.mock('@main/ai/agents/createAgent', () => ({ createAgent }))
 vi.mock('@main/ai/agents/createBuiltinAssistantSession', () => ({ createBuiltinAssistantSession }))
 vi.mock('@main/ai/agents/createBuiltinSkillSession', () => ({ createBuiltinSkillSession }))
-vi.mock('@main/ai/agents/createBuiltinSupportSession', () => ({ createBuiltinSupportSession }))
+vi.mock('@main/ai/agents/createFeedbackSession', () => ({ createFeedbackSession }))
 vi.mock('@main/ai/agents/AgentLifecycleService', () => ({
   AgentSessionArchiveBusyError: class AgentSessionArchiveBusyError extends Error {
     constructor(readonly sessionIds: string[]) {
@@ -139,7 +142,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   createAgent.mockImplementation(async (request: object) => ({ id: 'agent-1', ...request }))
   createBuiltinSkillSession.mockReturnValue({ id: 'skill-session', agentId: 'cherry-assistant' })
-  createBuiltinSupportSession.mockReturnValue({ id: 'feedback-session', agentId: 'cherry-support' })
+  createFeedbackSession.mockReturnValue({ id: 'feedback-session', agentId: 'cherry-support' })
   // The ownership gate's happy path: entries with the tool-output store's fixed attributes.
   fileEntryService.findById.mockReturnValue({
     origin: 'internal',
@@ -372,6 +375,32 @@ describe('aiHandlers', () => {
     await expect(
       aiHandlers['ai.agent.assistant_session.create']({ workspace: { type: 'user', workspaceId: 'gone' } }, ctx)
     ).rejects.toMatchObject({ code: aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND })
+  })
+
+  it.each([
+    ['ai.agent.feedback_session.create', undefined, createFeedbackSession],
+    ['ai.agent.assistant_session.create', {}, createBuiltinAssistantSession],
+    ['ai.agent.skill_session.create', { skillId: 'skill-1' }, createBuiltinSkillSession]
+  ] as const)('reports a missing Cherry Assistant from %s as a branchable error', async (route, input, command) => {
+    command.mockImplementationOnce(() => {
+      throw new BuiltinAssistantMissingError()
+    })
+
+    const error = await (aiHandlers[route] as (input: unknown, context: typeof ctx) => Promise<unknown>)(
+      input,
+      ctx
+    ).catch((caught) => caught)
+
+    expect(error).toBeInstanceOf(IpcError)
+    expect(error).toMatchObject({ code: aiErrorCodes.AI_AGENT_ASSISTANT_MISSING })
+  })
+
+  it('reports a refused restore of a built-in Agent as a branchable error', async () => {
+    agentLifecycleService.restoreAgent.mockRejectedValueOnce(new BuiltinAgentAlreadyActiveError('already active'))
+
+    await expect(aiHandlers['ai.agent.restore']({ agentId: 'archived' }, ctx)).rejects.toMatchObject({
+      code: aiErrorCodes.AI_AGENT_BUILTIN_ALREADY_ACTIVE
+    })
   })
 
   it('delegates Skill-session creation with the selected Skill and returns its id', async () => {

@@ -19,6 +19,7 @@ import { loggerService } from '@logger'
 import { DoctorPopup } from '@renderer/components/doctor'
 import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { runWithCherryAssistant } from '@renderer/services/runWithCherryAssistant'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 
@@ -79,10 +80,12 @@ export function FeedbackDialog({ open, onOpenChange, settingsLayout }: FeedbackD
 
   const openAgentFeedback = async () => {
     try {
-      const { sessionId } = await ipcApi.request('ai.agent.support_session.create')
-      openRoute(getFeedbackAgentRoute(sessionId))
+      await runWithCherryAssistant(async () => {
+        const { sessionId } = await ipcApi.request('ai.agent.feedback_session.create')
+        openRoute(getFeedbackAgentRoute(sessionId))
+      })
     } catch (error) {
-      logger.error('Failed to create Cherry Support feedback session', error as Error)
+      logger.error('Failed to create the feedback session', error as Error)
       toast.error(t('settings.about.feedback.agent_error'))
     }
   }

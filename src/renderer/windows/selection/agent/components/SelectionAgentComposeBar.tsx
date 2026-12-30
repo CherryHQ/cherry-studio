@@ -63,7 +63,9 @@ interface SelectionAgentComposeBarProps {
   sending: boolean
   /** A send failure shown under the input, e.g. a workspace that no longer exists. */
   error: string | null
-  onSend: (draft: ComposerSerializedDraft) => void
+  /** The send failed because no Cherry Assistant is active, so offer to add it back and send. */
+  assistantMissing: boolean
+  onSend: (draft: ComposerSerializedDraft, options: { addAssistant: boolean }) => void
 }
 
 /** The compose bar shown before the session exists: the quoted selection, an instruction, and where to run it. */
@@ -75,6 +77,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
   onTextChange,
   sending,
   error,
+  assistantMissing,
   onSend
 }) => {
   const { t } = useTranslation()
@@ -83,18 +86,18 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
   const [enableSpellCheck] = usePreference('app.spell_check.enabled')
   const [storedSendShortcut] = usePreference('chat.input.send_message_shortcut')
   const [hasQuote, setHasQuote] = useState(Boolean(selectedText))
-  const focusedRef = useRef(false)
-  const focusOnce = useCallback((actions: ComposerSurfaceActions) => {
-    if (focusedRef.current) return
-    focusedRef.current = true
-    actions.focus('end')
+  const composerRef = useRef<ComposerSurfaceActions | null>(null)
+  const handleActionsChange = useCallback((actions: ComposerSurfaceActions) => {
+    const isFirst = !composerRef.current
+    composerRef.current = actions
+    if (isFirst) actions.focus('end')
   }, [])
 
   const agents = useSelectionAgents([target.agentId])
   const agent = target.agentId
     ? agents?.find((candidate) => candidate.id === target.agentId)
     : agents?.find((candidate) => candidate.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT)
-  // A missing Cherry Assistant is recreated on send, so only a bound agent can be unavailable here.
+  // Sending offers to add a missing Cherry Assistant back, so only a bound agent can be unavailable here.
   const issue = !agents || (!target.agentId && !agent) ? null : getSelectionAgentIssue(agent)
   const binary = useClaudeCodeBinary(agent?.type === 'claude-code')
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces')
@@ -103,9 +106,12 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
   const workspace = workspaceId ? workspaces?.find((candidate) => candidate.id === workspaceId) : undefined
   const workspaceUnavailable = Boolean(workspaceId && workspaces && !workspace)
 
-  const handleSendDraft = (draft: ComposerSerializedDraft) => {
-    if (!hasQuote) return onSend(draft)
-    onSend(prependQuoteToken(draft, createQuoteToken(selectedText, t('selection.action.builtin.quote'))))
+  const withQuote = (draft: ComposerSerializedDraft) =>
+    hasQuote ? prependQuoteToken(draft, createQuoteToken(selectedText, t('selection.action.builtin.quote'))) : draft
+  // Sends what the composer holds now, which can have changed since the failed send.
+  const handleAddAssistant = () => {
+    const draft = composerRef.current?.getDraft()
+    if (draft) onSend(withQuote(draft), { addAssistant: true })
   }
   const selectionLines = selectedText.trim().split('\n').length
   const selectionSize =
@@ -198,7 +204,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           sendDisabled={sending || binary.blocked || Boolean(blockedReason)}
           sendBlockedReason={blockedReason}
           isLoading={false}
-          onSendDraft={handleSendDraft}
+          onSendDraft={(draft) => onSend(withQuote(draft), { addAssistant: false })}
           onPause={() => undefined}
           supportedExts={[]}
           setFiles={() => undefined}
@@ -212,11 +218,18 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           fontSize={fontSize + 4}
           narrowMode={false}
           embedded
-          onActionsChange={focusOnce}
+          onActionsChange={handleActionsChange}
           renderLeftControls={() => controls}
           sendAccessory={<span className="text-muted-foreground text-xs">{t('selection.agent.saved_hint')}</span>}
         />
-        {error ? (
+        {assistantMissing ? (
+          <div role="alert" className="flex items-center gap-3 px-4 pb-3 text-warning text-xs">
+            <span className="min-w-0 flex-1">{error}</span>
+            <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={handleAddAssistant}>
+              {t('agent.builtin.cherry_assistant.add_back.confirm')}
+            </Button>
+          </div>
+        ) : error ? (
           <div className="px-4 pb-3 text-error text-xs">{error}</div>
         ) : (
           blockedReason && <div className="px-4 pb-3 text-warning text-xs">{blockedReason}</div>

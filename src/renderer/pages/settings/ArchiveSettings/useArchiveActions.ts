@@ -11,10 +11,14 @@ import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { ConcreteApiPaths } from '@shared/data/api/types'
-import { isAgentNotFoundError, isAgentSessionNotFoundError } from '@shared/ipc/errors/ai'
+import {
+  isAgentBuiltinAlreadyActiveError,
+  isAgentNotFoundError,
+  isAgentSessionNotFoundError
+} from '@shared/ipc/errors/ai'
 
 import type { ArchiveBatchOutcome, ArchiveItem } from './archive'
-import { runPerItem } from './archive'
+import { AssistantAlreadyActiveError, runPerItem } from './archive'
 
 const logger = loggerService.withContext('ArchiveActions')
 
@@ -69,7 +73,7 @@ function useArchiveActionRunner() {
       }
     } catch (error) {
       logger.error(`trash ${action} failed`, error as Error)
-      toast.error(messages.error)
+      toast.error(error instanceof AssistantAlreadyActiveError ? error.message : messages.error)
     }
   }
 }
@@ -222,21 +226,27 @@ export function useAgentArchiveActions(refresh: () => Promise<unknown>) {
   const invalidate = useInvalidateCache()
   const [pendingRestoreId, setPendingRestoreId] = useState<string | null>(null)
 
-  const restoreItem = (item: ArchiveItem) =>
-    reconcileNotFound(
-      async () => {
-        const restored = await ipcApi.request('ai.agent.restore', { agentId: item.id })
-        try {
-          await invalidate(['/agents', `/agents/${item.id}`])
-        } catch (error) {
-          logger.warn('failed to refresh agents after restore', error as Error)
-        }
-        return restored
-      },
-      refresh,
-      `/agents/${item.id}`,
-      isAgentNotFoundError
-    )
+  const restoreItem = async (item: ArchiveItem) => {
+    try {
+      return await reconcileNotFound(
+        async () => {
+          const restored = await ipcApi.request('ai.agent.restore', { agentId: item.id })
+          try {
+            await invalidate(['/agents', `/agents/${item.id}`])
+          } catch (error) {
+            logger.warn('failed to refresh agents after restore', error as Error)
+          }
+          return restored
+        },
+        refresh,
+        `/agents/${item.id}`,
+        isAgentNotFoundError
+      )
+    } catch (error) {
+      if (!isAgentBuiltinAlreadyActiveError(error)) throw error
+      throw new AssistantAlreadyActiveError(t('settings.data.trash.restore.assistant_already_active'))
+    }
+  }
 
   const handleRestore = async (item: ArchiveItem) => {
     setPendingRestoreId(item.id)

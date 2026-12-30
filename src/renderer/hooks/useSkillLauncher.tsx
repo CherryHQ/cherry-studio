@@ -8,6 +8,7 @@ import { useMutation } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { runWithCherryAssistant } from '@renderer/services/runWithCherryAssistant'
 import { toast } from '@renderer/services/toast'
 import type { InstalledSkill } from '@shared/data/types/agent'
 
@@ -34,8 +35,10 @@ export function SkillLauncherProvider({ children }: PropsWithChildren) {
   const createSessionAndOpen = useCallback(async (skill: InstalledSkill) => {
     setIsLaunching(true)
     try {
-      const { sessionId } = await ipcApi.request('ai.agent.skill_session.create', { skillId: skill.id })
-      openRoute('/app/agents', { intent: 'skill', sessionId, skillId: skill.id })
+      await runWithCherryAssistant(async () => {
+        const { sessionId } = await ipcApi.request('ai.agent.skill_session.create', { skillId: skill.id })
+        openRoute('/app/agents', { intent: 'skill', sessionId, skillId: skill.id })
+      })
     } finally {
       setIsLaunching(false)
     }

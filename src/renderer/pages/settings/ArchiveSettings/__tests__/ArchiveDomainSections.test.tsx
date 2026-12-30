@@ -11,9 +11,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { dataApiService } from '@renderer/data/DataApiService'
 import type * as DataApiHooks from '@renderer/data/hooks/useDataApi'
+import enUs from '@renderer/i18n/locales/en-us.json'
 import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import type { PendingPermanentDelete } from '../ArchiveSection'
 
@@ -288,6 +291,58 @@ describe('Archive domain batch adapters', () => {
     await user.click(screen.getByRole('button', { name: 'Restore' }))
     await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('ai.agent.restore', { agentId: 'agent-1' }))
     expect(mocks.invalidate).toHaveBeenCalledWith(['/agents', '/agents/agent-1'])
+  })
+
+  describe('restoring an archived Cherry Assistant while another is active', () => {
+    const explanation = enUs['settings.data.trash.restore.assistant_already_active']
+
+    beforeEach(() => {
+      mocks.paginatedItemsByPath.set('/agents', [
+        { id: 'old-assistant', name: 'Old Assistant', deletedAt: '2026-08-01T00:00:00.000Z' },
+        { id: 'writer', name: 'Writer', deletedAt: '2026-08-01T00:00:00.000Z' }
+      ])
+      mocks.ipcRequest.mockImplementation(async (_route: string, { agentId }: { agentId: string }) => {
+        if (agentId === 'old-assistant') {
+          throw new IpcError(aiErrorCodes.AI_AGENT_BUILTIN_ALREADY_ACTIVE, 'already active')
+        }
+        return { id: agentId }
+      })
+    })
+
+    it('explains the refusal', async () => {
+      render(
+        <AgentArchiveSection
+          retentionDays={30}
+          isBatchMode={false}
+          isPermanentDeleting={false}
+          onRequestDelete={vi.fn()}
+        />
+      )
+
+      await userEvent.setup().click(screen.getAllByRole('button', { name: 'Restore' })[0])
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalledExactlyOnceWith(explanation))
+      expect(toast.success).not.toHaveBeenCalled()
+    })
+
+    it('explains it in a batch too and keeps the refused item selected', async () => {
+      const user = userEvent.setup()
+      render(
+        <AgentArchiveSection retentionDays={30} isBatchMode isPermanentDeleting={false} onRequestDelete={vi.fn()} />
+      )
+
+      await user.click(screen.getByRole('checkbox', { name: 'Select all visible items' }))
+      await user.click(screen.getByRole('button', { name: 'Restore 2' }))
+
+      await waitFor(() =>
+        expect(toast.warning).toHaveBeenCalledExactlyOnceWith({
+          title: 'Restored 1 item; 1 failed',
+          description: explanation
+        })
+      )
+      expect(screen.getByRole('checkbox', { name: 'Select Old Assistant' })).toBeChecked()
+      expect(screen.getByRole('checkbox', { name: 'Select Writer' })).not.toBeChecked()
+    })
   })
 
   it('restores a Session through its lifecycle IPC command', async () => {

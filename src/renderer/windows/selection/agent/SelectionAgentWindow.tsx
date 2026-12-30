@@ -17,6 +17,7 @@ import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { expandSelectionPrompt, parseSelectionActions } from '@renderer/utils/selectionAction'
 import { cn } from '@renderer/utils/style'
+import { isAgentAssistantMissingError } from '@shared/ipc/errors/ai'
 import { type AgentSelectionAction, isAgentSelectionAction, type SelectionActionSession } from '@shared/types/selection'
 
 import { SelectionAgentComposeBar } from './components/SelectionAgentComposeBar'
@@ -36,10 +37,16 @@ const logger = loggerService.withContext('SelectionAgentWindow')
 /** The shell's 2px margin on each side, which the reported compose height must include. */
 const SHELL_MARGIN = 4
 
+interface StartFailure {
+  message: string
+  /** Adding Cherry Assistant back lets the same start succeed. */
+  assistantMissing: boolean
+}
+
 type Stage =
-  | { kind: 'compose'; sending: boolean; error: string | null }
+  | { kind: 'compose'; sending: boolean; failure: StartFailure | null }
   | { kind: 'starting' }
-  | { kind: 'failed'; message: string }
+  | { kind: 'failed'; failure: StartFailure }
   | { kind: 'conversation'; sessionId: string; firstMessage: ComposerSerializedDraft }
 
 /** Pulls each open's payload; a fresh `sessionId` remounts the content so no state leaks between opens. */
@@ -62,7 +69,7 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
   const [isPinned, setIsPinned] = useState(isAutoPin)
   const [opacity, setOpacity] = useState(initialOpacity)
   const [stage, setStage] = useState<Stage>(() =>
-    action.isBuiltIn ? { kind: 'compose', sending: false, error: null } : { kind: 'starting' }
+    action.isBuiltIn ? { kind: 'compose', sending: false, failure: null } : { kind: 'starting' }
   )
   const [composeText, setComposeText] = useState('')
   const shellRef = useRef<HTMLDivElement>(null)
@@ -86,40 +93,53 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
     document.title = `${actionName} - ${t('selection.name')}`
   }, [actionName, t])
 
-  /** Resolves to a user-facing message when the session could not be created. */
+  /** Resolves to a user-facing failure when the session could not be created. */
   const start = useCallback(
-    async (target: SelectionAgentTarget, firstMessage: ComposerSerializedDraft): Promise<string | null> => {
+    async (
+      target: SelectionAgentTarget,
+      firstMessage: ComposerSerializedDraft,
+      { addAssistant }: { addAssistant: boolean }
+    ): Promise<StartFailure | null> => {
+      let assistantMissing = addAssistant
       try {
+        if (addAssistant) await ipcApi.request('ai.agent.assistant.add_back', { createSession: false })
+        assistantMissing = false
         const sessionId = await createSelectionAgentSession(target)
         setStage({ kind: 'conversation', sessionId, firstMessage })
         return null
       } catch (error) {
+        if (isAgentAssistantMissingError(error)) {
+          return { message: t('agent.builtin.cherry_assistant.add_back.description'), assistantMissing: true }
+        }
         logger.error('Failed to create the selection agent session', error as Error)
-        return isSelectionWorkspaceUnavailableError(error)
+        const message = isSelectionWorkspaceUnavailableError(error)
           ? t('selection.agent.workspace_unavailable_hint')
           : formatErrorMessage(error)
+        return { message, assistantMissing }
       }
     },
     [t]
   )
 
   // An agent-bound custom action has no compose bar: it sends its expanded prompt right away.
-  const startCustomAction = () => {
+  const startCustomAction = ({ addAssistant }: { addAssistant: boolean }) => {
     if (action.isBuiltIn) return
     setStage({ kind: 'starting' })
     const text = expandSelectionPrompt(action.prompt, selectedText)
-    void start(target, { text, tokens: [] }).then((message) => message && setStage({ kind: 'failed', message }))
+    void start(target, { text, tokens: [] }, { addAssistant }).then(
+      (failure) => failure && setStage({ kind: 'failed', failure })
+    )
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(startCustomAction, [])
+  useEffect(() => startCustomAction({ addAssistant: false }), [])
 
   const handleComposeSend = useCallback(
-    async (draft: ComposerSerializedDraft) => {
+    async (draft: ComposerSerializedDraft, { addAssistant }: { addAssistant: boolean }) => {
       const normalized = trimComposerDraftBoundaryBlankLines(draft)
       if (!normalized.text.trim()) return
-      setStage({ kind: 'compose', sending: true, error: null })
-      const message = await start(target, normalized)
-      if (message) setStage({ kind: 'compose', sending: false, error: message })
+      setStage({ kind: 'compose', sending: true, failure: null })
+      const failure = await start(target, normalized, { addAssistant })
+      if (failure) setStage({ kind: 'compose', sending: false, failure })
     },
     [start, target]
   )
@@ -190,8 +210,9 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
           text={composeText}
           onTextChange={setComposeText}
           sending={stage.sending}
-          error={stage.error}
-          onSend={(draft) => void handleComposeSend(draft)}
+          error={stage.failure?.message ?? null}
+          assistantMissing={stage.failure?.assistantMissing ?? false}
+          onSend={(draft, options) => void handleComposeSend(draft, options)}
         />
       )}
       {stage.kind === 'conversation' && (
@@ -239,16 +260,18 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
                   <CircleAlert className="size-3.5 shrink-0" />
                   {t('selection.agent.start_failed', { name: agentName })}
                 </div>
-                <div>{stage.message}</div>
+                <div>{stage.failure.message}</div>
                 <div>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     className="border-error-border bg-background shadow-none"
-                    onClick={startCustomAction}>
-                    <RefreshCw className="size-3.5" />
-                    {t('common.retry')}
+                    onClick={() => startCustomAction({ addAssistant: stage.failure.assistantMissing })}>
+                    {!stage.failure.assistantMissing && <RefreshCw className="size-3.5" />}
+                    {stage.failure.assistantMissing
+                      ? t('agent.builtin.cherry_assistant.add_back.confirm')
+                      : t('common.retry')}
                   </Button>
                 </div>
               </div>

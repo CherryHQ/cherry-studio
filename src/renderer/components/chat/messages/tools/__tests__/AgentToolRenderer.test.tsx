@@ -187,7 +187,7 @@ describe('AgentExecutionTimeline', () => {
     'agent.askUserQuestion.title': 'Questions from Agent',
     'agent.askUserQuestion.answered': 'answered',
     'agent.askUserQuestion.skipInterview': 'Skip interview and plan',
-    'agent.builtin.cherry_support.diagnostics.prepared': 'Cherry Support prepared an editable description.',
+    'agent.builtin.cherry_support.diagnostics.prepared': 'An editable description is ready.',
     'agent.builtin.cherry_support.diagnostics.review': 'Review diagnostic report',
     'agent.sidebar_title': 'Agents',
     'message.tools.identity_card.updated': 'Updated',
@@ -1164,7 +1164,7 @@ describe('AgentExecutionTimeline', () => {
 
       render(<ToolPartRenderer view={preparedResponse} />)
 
-      expect(screen.getByText('Cherry Support prepared an editable description.')).toBeInTheDocument()
+      expect(screen.getByText('An editable description is ready.')).toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'Review diagnostic report' }))
       expect(openReport).toHaveBeenCalledWith('Draft from this tool call')
       expect(navigateToRoute).not.toHaveBeenCalled()
@@ -1174,7 +1174,7 @@ describe('AgentExecutionTimeline', () => {
     it('shows the prepared state without a dead action when no launcher is available', () => {
       render(<ToolPartRenderer view={preparedResponse} />)
 
-      expect(screen.getByText('Cherry Support prepared an editable description.')).toBeInTheDocument()
+      expect(screen.getByText('An editable description is ready.')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Review diagnostic report' })).not.toBeInTheDocument()
     })
   })
