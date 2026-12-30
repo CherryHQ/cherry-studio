@@ -4,6 +4,7 @@ import { collectGenUiIssues, GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherry
 
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
+import { mapWorkerSlots, workerProtocol, workerSlots } from './pluginWorkerSlots'
 import { SerializableSchema } from './serializable'
 
 const field = pluginSettings.shape.schema.element.extend({
@@ -58,7 +59,6 @@ export const surfaceDeclaration = z
       .optional(),
     versionControl: versionControl.optional(),
     setup: z.strictObject({ titleKey: label, recheckKey: label }).optional(),
-    routes: z.array(z.strictObject({ id })).max(16).default([]),
     launchpad: z
       .array(z.strictObject({ ...location, route: id, titleKey: label }))
       .max(16)
@@ -95,16 +95,13 @@ export const surfaceDeclaration = z
         (!vcs.statusTitleKey || (settings && !setup))),
     'Conflicting controls or missing settings'
   )
-  .refine(({ routes, header, panel, summary, launchpad }) => {
-    const ids = new Set(routes.map((route) => route.id))
-    return (
-      ids.size === routes.length &&
+  .refine(
+    ({ header, panel, summary, launchpad }) =>
       new Set(launchpad.map((entry) => entry.id)).size === launchpad.length &&
-      launchpad.every((entry) => ids.has(entry.route)) &&
-      (!header?.route || (panel && ids.has(header.route))) &&
-      (!panel || (routes.length > 0 && !!(summary || header)))
-    )
-  }, 'Ambiguous or missing route')
+      (!header?.route || !!panel) &&
+      (!panel || !!(summary || header)),
+    'Duplicate launcher or missing panel contribution'
+  )
 
 export type PublishedDeclaration = z.infer<typeof surfaceDeclaration>
 
@@ -177,7 +174,7 @@ export const surfaceStatus = z.strictObject({ label, ready: z.boolean(), content
 
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
-  viewProps: z.strictObject({ summary: displayProps.optional(), header: displayProps.optional() }).optional(),
+  viewProps: z.strictObject(mapWorkerSlots(() => displayProps.optional())).optional(),
   badge: z
     .strictObject({ label, content: statusContent(true), tone: z.enum(['success', 'warning', 'error', 'neutral']) })
     .optional(),
@@ -195,18 +192,15 @@ const workerEntry = z.strictObject({
     .max(512 * 1024)
 })
 const surfaceWorkers = z.strictObject({
-  protocol: z.literal(1),
+  protocol: z.literal(workerProtocol),
   digest: officialPackageDigestSchema,
-  summary: workerEntry.optional(),
-  header: workerEntry.optional()
+  ...mapWorkerSlots(() => workerEntry.optional())
 })
 export type SurfaceWorkers = z.infer<typeof surfaceWorkers>
 
 export function matchesWorkerSlots(declaration: PublishedDeclaration, workers: SurfaceWorkers) {
-  return (
-    (!workers.summary || workers.summary.id === declaration.summary?.id) &&
-    (!workers.header || (!declaration.header?.route && workers.header.id === declaration.header?.id))
-  )
+  if (workers.header && declaration.header?.route) return false
+  return workerSlots.every((slot) => !workers[slot] || workers[slot].id === declaration[slot]?.id)
 }
 
 export const publishedSurfaces = z

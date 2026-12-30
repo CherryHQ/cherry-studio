@@ -13,6 +13,7 @@ import {
   surfaceDeclaration,
   surfaceSelectionKey
 } from '@shared/utils/pluginSurfaces'
+import { mapWorkerSlots, workerSlots } from '@shared/utils/pluginWorkerSlots'
 
 import { WorkspaceChoices } from './WorkspaceChoices'
 
@@ -38,26 +39,48 @@ export class SurfacePublication {
   private accountLifetime = new AbortController()
   private readonly selecting = new Map<string, AbortController>()
   private readonly selections = new Map<string, { token: string; windowId: WindowId; action: SurfaceAction }>()
+  private readonly openPages = new Set<AbortSignal>()
+  private approvedWorkers?: SurfaceWorkers
+  private workerExpiry?: ReturnType<typeof setTimeout>
   private account?: string
   private sequence = 0
   private observed = 0
 
   constructor(
     private readonly provider: SurfaceProvider,
-    private readonly pages: ReadonlyMap<string, string> = new Map(),
-    private readonly onReset = () => {},
-    readonly workers?: SurfaceWorkers
+    private readonly pageHtml?: string,
+    private readonly onReset: (documentsOnly?: boolean) => void = () => {}
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
-    if (workers && !matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
     if (Boolean(this.declaration.setup) !== Boolean(provider.readStatus)) throw new Error('Missing setup provider')
     if (Boolean(this.declaration.workspace) !== Boolean(provider.workspace))
       throw new Error('Missing workspace provider')
+    if ((this.declaration.panel || this.declaration.launchpad.length) && !pageHtml?.trim())
+      throw new Error('Missing packaged page')
     if (provider.workspace)
       this.workspace = new WorkspaceChoices(provider.workspace, (signal) =>
         this.identify(AbortSignal.any([signal, this.lifetime.signal]), undefined, true)
       )
-    for (const { id } of this.declaration.routes) if (!pages.get(id)) throw new Error('Missing packaged page: ' + id)
+  }
+
+  get workers() {
+    return this.approvedWorkers
+  }
+
+  setWorkers(workers: SurfaceWorkers, expiresAt: number) {
+    clearTimeout(this.workerExpiry)
+    if (this.lifetime.signal.aborted) return false
+    const remaining = expiresAt - Date.now()
+    const next = remaining > 0 ? workers : undefined
+    if (next) {
+      if (!matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
+      this.workerExpiry = setTimeout(() => this.setWorkers(workers, expiresAt), Math.min(remaining, 2_147_483_647))
+      this.workerExpiry.unref()
+    }
+    if (next === this.workers) return false
+    this.approvedWorkers = next
+    this.onReset(true)
+    return true
   }
 
   private async identify(signal: AbortSignal, starting?: View, refresh = false) {
@@ -130,13 +153,8 @@ export class SurfacePublication {
       await this.identify(signal)
       signal.throwIfAborted()
       const { actions, viewProps, ...reading } = parseSurfaceSnapshot(this.declaration, result)
-      const props =
-        viewProps && this.workers
-          ? {
-              summary: this.workers.summary && viewProps.summary,
-              header: this.workers.header && viewProps.header
-            }
-          : undefined
+      const workers = this.workers
+      const props = viewProps && workers && mapWorkerSlots((slot) => workers[slot] && viewProps[slot])
       view.bindings = new Map(actions.map((action) => [action.ref, action]))
       view.revision = ++this.sequence
       return { ...reading, viewProps: props, revision: view.revision, refs: [...view.bindings.keys()] }
@@ -189,6 +207,17 @@ export class SurfacePublication {
     }
   }
 
+  // Guest data stays isolated, so the host cannot tell whether the page contains unsaved edits.
+  trackPage(signal: AbortSignal) {
+    signal.throwIfAborted()
+    this.openPages.add(signal)
+    signal.addEventListener('abort', () => this.openPages.delete(signal), { once: true })
+  }
+
+  get hasPages() {
+    return this.openPages.size > 0
+  }
+
   async openPage(windowId: WindowId, source: PageRoute, signal: AbortSignal) {
     await this.identify(AbortSignal.any([signal, this.lifetime.signal]))
     let request: SurfacePageRequest
@@ -210,7 +239,6 @@ export class SurfacePublication {
       request = { route: source.route, locale: source.locale, target: {} }
     }
     const lifetime = AbortSignal.any([this.lifetime.signal, this.accountLifetime.signal])
-    const html = this.pages.get(request.route)!
     const read = async (signal: AbortSignal, query?: string) => {
       signal = AbortSignal.any([signal, lifetime])
       await this.identify(signal)
@@ -233,7 +261,7 @@ export class SurfacePublication {
       signal.throwIfAborted()
       return action
     }
-    return { request, lifetime, html, read, prepare, revalidate }
+    return { request, lifetime, html: this.pageHtml!, read, prepare, revalidate }
   }
 
   release(owner: Owner) {
@@ -250,6 +278,7 @@ export class SurfacePublication {
   }
 
   dispose() {
+    clearTimeout(this.workerExpiry)
     this.lifetime.abort()
     this.workspace?.clear()
     this.selections.clear()
@@ -268,7 +297,7 @@ function parseSurfaceSnapshot(declaration: PublishedDeclaration, source: unknown
   )
     throw new Error('Undeclared contribution')
   const refs = new Set<string>()
-  for (const slot of ['header', 'summary'] as const) {
+  for (const slot of workerSlots) {
     const document = snapshot[slot]
     if (!document && snapshot.viewProps?.[slot]) throw new Error('Worker requires a fallback')
     if (!document) continue
@@ -281,13 +310,7 @@ function parseSurfaceSnapshot(declaration: PublishedDeclaration, source: unknown
   }
   const bound = new Set<string>()
   for (const action of actions) {
-    if (
-      !declaration.panel ||
-      !refs.has(action.ref) ||
-      bound.has(action.ref) ||
-      !declaration.routes.some((route) => route.id === action.route)
-    )
-      throw new Error('Invalid surface action')
+    if (!declaration.panel || !refs.has(action.ref) || bound.has(action.ref)) throw new Error('Invalid surface action')
     bound.add(action.ref)
   }
   return snapshot

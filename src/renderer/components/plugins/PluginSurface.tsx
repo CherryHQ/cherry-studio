@@ -19,6 +19,7 @@ import { ipcApi } from '@renderer/ipc'
 import type { SurfaceViews, SurfaceGesture, SurfaceReading } from '@renderer/services/SurfaceViews'
 import { SurfaceWorker, type SurfaceFrame } from '@renderer/services/SurfaceWorker'
 import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
+import type { WorkerSlot } from '@shared/utils/pluginWorkerSlots'
 
 interface Props {
   views: SurfaceViews
@@ -64,6 +65,7 @@ export function useSurfaceSetup(
   useEffect(() => {
     if (!setup) return
     return ipcApi.on('plugin.surface.reset', (event) => {
+      if (event.documentsOnly) return
       if (event.pluginId === pluginId && event.generation === generation) void mutate(undefined, { revalidate: true })
     })
   }, [pluginId, generation, setup, mutate])
@@ -129,7 +131,7 @@ export function SurfaceContent({
   renderSection
 }: Props & {
   open: (gesture: SurfaceGesture) => Promise<void>
-  slot?: 'header' | 'summary'
+  slot?: WorkerSlot
   renderSection?: (content: ReactNode, count?: ReactNode) => ReactNode
 }) {
   const { reading, current, source } = useReading({ views, scope })
@@ -157,7 +159,7 @@ function SurfaceDocument({
   select
 }: {
   reading: SurfaceReading
-  slot: 'summary' | 'header'
+  slot: WorkerSlot
   code?: string
   current: () => SurfaceReading | undefined
   select: (ref: string) => void

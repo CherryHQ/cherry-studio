@@ -1,6 +1,7 @@
 export interface PiSubagentModelNames {
   readonly key: string
   readonly legacyKey: string
+  readonly providerId: string
   readonly id: string
   readonly rawId: string
   readonly modelName: string
@@ -19,6 +20,8 @@ export function matchPiSubagentModel(
   const searchable = [
     names.key,
     names.legacyKey,
+    // Accept the retry suggestion printed by older resolveModel versions.
+    `${names.providerId} / ${names.rawId}`,
     names.id,
     names.rawId,
     names.modelName,

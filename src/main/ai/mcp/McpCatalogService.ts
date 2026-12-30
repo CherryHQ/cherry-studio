@@ -11,6 +11,7 @@ import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
 import { classifyDesktopEventSupport, type DesktopEventSupport, type EventDescriptor } from './extensions/events'
 import { isMcpToolVisibleTo, type McpToolListAudience } from './mcpAppTool'
@@ -304,6 +305,7 @@ export class McpCatalogService extends BaseService {
   }
 
   private async prewarmActiveServerTools(): Promise<void> {
+    if (application.getExisting('VaultService')?.canAccessSecrets === false) return
     try {
       const { items: servers } = mcpServerService.list({ isActive: true })
       const configured = Number(process.env.CHERRY_MCP_PREWARM_CONCURRENCY)
@@ -318,6 +320,7 @@ export class McpCatalogService extends BaseService {
         while (next < servers.length) {
           if (this.prewarmCancelled || this.isStopped || this.isDestroyed) return
           const server = servers[next++]
+          if (isHostedMcpServer(server)) continue
           try {
             await this.listToolsForServer(server, { includeDisabled: true })
           } catch (error) {

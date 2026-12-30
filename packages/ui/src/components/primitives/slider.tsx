@@ -1,5 +1,5 @@
-import * as SliderPrimitive from '@radix-ui/react-slider'
 import { cva, type VariantProps } from 'class-variance-authority'
+import * as SliderPrimitive from 'radix-ui/slider'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

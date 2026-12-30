@@ -1,0 +1,162 @@
+import { eq } from 'drizzle-orm'
+
+import { appStateTable } from '@data/db/schemas/appState'
+import type { mcpServerTable } from '@data/db/schemas/mcpServer'
+import type { DbOrTx } from '@data/db/types'
+import type { AuthConfig } from '@shared/data/types/provider'
+import type { VaultPartition } from '@shared/ipc/schemas/vault'
+import { containsUrlCredential, MASKED_VAULT_SECRET, isVaultRef } from '@shared/utils/vault'
+
+export const vaultMetaKey = 'vault:meta'
+export interface VaultMeta {
+  version: 1
+  vmkFingerprint: string
+  migrationV1CompletedAt: number | null
+}
+
+type TransformCredential = (path: string[], schema: string, value: string) => string
+export const channelSecrets = new Set([
+  'bot_token',
+  'app_secret',
+  'encrypt_key',
+  'verification_token',
+  'client_secret',
+  'secret',
+  'app_token'
+])
+const sensitiveArg = /^--(?:api[-_]key|access[-_]token|token|secret|password)(=|$)/i
+
+export function readVaultMeta(tx: DbOrTx): VaultMeta | undefined {
+  const row = tx
+    .select({ value: appStateTable.value })
+    .from(appStateTable)
+    .where(eq(appStateTable.key, vaultMetaKey))
+    .get()
+  if (!row) return undefined
+  const meta = row.value as VaultMeta | null
+  if (
+    meta?.version !== 1 ||
+    typeof meta.vmkFingerprint !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(meta.vmkFingerprint) ||
+    (meta.migrationV1CompletedAt !== null && !Number.isSafeInteger(meta.migrationV1CompletedAt))
+  ) {
+    throw new Error('Invalid vault metadata')
+  }
+  return meta
+}
+
+export function authReference(auth: AuthConfig | null): string | undefined {
+  const ref =
+    auth?.type === 'iam-gcp'
+      ? auth.credentials?.__cherryVaultRef
+      : auth && '__cherryVaultRef' in auth && auth.__cherryVaultRef
+  return isVaultRef(ref) ? ref : undefined
+}
+
+export function authSchema(auth: AuthConfig): string | undefined {
+  if (auth.type === 'oauth' && (auth.accessToken || auth.refreshToken)) return 'provider.oauth'
+  if (auth.type === 'iam-aws' && (auth.accessKeyId || auth.secretAccessKey)) return 'provider.aws'
+  if (auth.type === 'iam-gcp' && auth.credentials) return 'provider.gcp'
+  return undefined
+}
+
+export function projectAuthConfig(auth: AuthConfig | null): AuthConfig | null {
+  if (!auth) return null
+  switch (auth.type) {
+    case 'oauth':
+      return { type: auth.type, clientId: auth.clientId, expiresAt: auth.expiresAt, accountId: auth.accountId }
+    case 'iam-aws':
+      return { type: auth.type, region: auth.region }
+    case 'iam-gcp':
+      return { type: auth.type, project: auth.project, location: auth.location }
+    default:
+      return auth
+  }
+}
+
+export function makeStoredAuthConfig(auth: AuthConfig, ref: string): AuthConfig {
+  if (auth.type === 'iam-gcp') {
+    return { type: auth.type, project: auth.project, location: auth.location, credentials: { __cherryVaultRef: ref } }
+  }
+  const marker = { ...projectAuthConfig(auth), __cherryVaultRef: ref }
+  return marker as AuthConfig
+}
+
+export function mapRecord(
+  fields: Record<string, string> | null | undefined,
+  transform: (key: string, value: string) => string | undefined
+) {
+  if (!fields) return fields
+  return Object.fromEntries(
+    Object.entries(fields).flatMap(([key, value]) => {
+      if (typeof value !== 'string') return [[key, value]]
+      const updated = transform(key, value)
+      return updated === undefined ? [] : [[key, updated]]
+    })
+  )
+}
+
+type McpCredentialFields = Partial<
+  Pick<typeof mcpServerTable.$inferSelect, 'env' | 'headers' | 'configSample' | 'baseUrl' | 'args' | 'oauth'>
+>
+
+export function mapMcpCredentials(
+  fields: McpCredentialFields,
+  transform: (path: string[], schema: string, value: string) => string | undefined,
+  isPreviousSecret: (path: string[]) => boolean = () => false
+): McpCredentialFields {
+  const { env, headers, configSample, baseUrl, args, oauth } = fields
+  const result: McpCredentialFields = {}
+  if (env !== undefined) result.env = mapRecord(env, (key, value) => transform(['env', key], 'mcp.env', value))
+  if (headers !== undefined)
+    result.headers = mapRecord(headers, (key, value) => transform(['headers', key], 'mcp.header', value))
+  function mapArgs(args: string[] | null | undefined, namespace: string) {
+    return args?.map((arg, index) => {
+      if (typeof arg !== 'string') return arg
+      const match = sensitiveArg.exec(arg)
+      const previous = args[index - 1]
+      const path = [namespace, String(index)]
+      const sensitive =
+        match?.[1] === '=' ||
+        (typeof previous === 'string' && sensitiveArg.exec(previous)?.[1] === '' && !arg.startsWith('--'))
+      return sensitive ||
+        isVaultRef(arg) ||
+        ((arg === '' || arg.startsWith(MASKED_VAULT_SECRET)) && isPreviousSecret(path))
+        ? (transform(path, 'mcp.arg', arg) ?? '')
+        : arg
+    })
+  }
+  if (configSample !== undefined) {
+    result.configSample = configSample && {
+      ...configSample,
+      args: mapArgs(configSample.args, 'sample-args') ?? [],
+      env:
+        mapRecord(configSample.env, (key, value) => transform(['sample-env', key], 'mcp.sample-env', value)) ??
+        undefined
+    }
+  }
+  if (baseUrl !== undefined) {
+    const path = ['base-url']
+    result.baseUrl =
+      baseUrl !== null &&
+      (isVaultRef(baseUrl) ||
+        containsUrlCredential(baseUrl) ||
+        baseUrl.includes(MASKED_VAULT_SECRET) ||
+        (baseUrl === '' && isPreviousSecret(path)))
+        ? (transform(path, 'mcp.url', baseUrl) ?? null)
+        : baseUrl
+  }
+  if (oauth !== undefined) {
+    result.oauth = oauth
+    if (oauth?.clientSecret) {
+      const clientSecret = transform(['oauth', 'clientSecret'], 'mcp.oauth-client-secret', oauth.clientSecret)
+      const settings = { ...oauth, clientSecret }
+      if (!clientSecret) delete settings.clientSecret
+      result.oauth = Object.keys(settings).length ? settings : null
+    }
+  }
+  if (args !== undefined) result.args = mapArgs(args, 'args') ?? null
+  return result
+}
+
+export type TransformVaultCredentials = (partition: VaultPartition, id: string[]) => TransformCredential

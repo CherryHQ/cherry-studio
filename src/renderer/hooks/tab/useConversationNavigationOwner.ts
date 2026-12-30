@@ -14,6 +14,7 @@ const logger = loggerService.withContext('useConversationNavigationOwner')
 
 type ConversationNavigationOwner = Pick<TabsContextValue, 'openTab' | 'setActiveTab' | 'activeTabId'> & {
   tabs: readonly Tab[]
+  replaceActiveRoute?: TabsContextValue['replaceActiveRoute']
 }
 
 interface PendingNavigation {
@@ -40,6 +41,7 @@ export function useConversationNavigationOwner({
   tabs,
   activeTabId,
   openTab,
+  replaceActiveRoute,
   setActiveTab
 }: ConversationNavigationOwner): void {
   const pendingNavigationsRef = useRef(new Map<string, PendingNavigation>())
@@ -78,10 +80,8 @@ export function useConversationNavigationOwner({
 
     pendingNavigationsRef.current.set(key, { requestIds: new Set([requestId]), target, messageId })
     try {
-      openTab(app.conversationRoute.urlForKey(target.conversationId), {
-        forceNew: true,
-        title
-      })
+      const url = app.conversationRoute.urlForKey(target.conversationId)
+      if (!replaceActiveRoute?.(url, { title })) openTab(url, { forceNew: true, title })
     } catch (error) {
       pendingNavigationsRef.current.delete(key)
       logger.warn('Failed to open conversation tab', { requestId, target, err: error })

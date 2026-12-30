@@ -6828,6 +6828,12 @@ describe('local protocol processes', () => {
     await session.close()
   })
 
+  it('rejects an unavailable explicit OpenCode model instead of resuming with the previous provider', async () => {
+    const { connection } = create('acp', 'normal', 'deepseek/retired-model', 'opencode', undefined, false, true)
+    await expect(connection.start(cwd, 'native-session')).rejects.toThrow('This model is no longer available')
+    expect((await readWire()).some((message) => message.method === 'session/set_config_option')).toBe(false)
+  })
+
   it('restores an explicit session ACP override on resume when activeModel differs while keeping follow-Agent defaults', async () => {
     const explicit = create('acp', 'normal', 'fixture-model', undefined, undefined, false, true)
     await explicit.connection.start(cwd, 'native-session')

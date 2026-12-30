@@ -23,4 +23,10 @@ describe('MCP_MARKETS', () => {
       expect.objectContaining({ url: 'https://allmcps.com', descriptionKey: 'settings.mcp.more.allmcps' })
     )
   })
+
+  it('includes portnorth.ai', () => {
+    expect(MCP_MARKETS).toContainEqual(
+      expect.objectContaining({ url: 'https://portnorth.ai/pages/try', descriptionKey: 'settings.mcp.more.portnorth' })
+    )
+  })
 })

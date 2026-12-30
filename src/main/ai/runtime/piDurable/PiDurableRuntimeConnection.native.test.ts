@@ -226,7 +226,10 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
     }
   }
 })
-vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', async (importOriginal) => ({
+  ...(await importOriginal<typeof GatewayBinding>()),
+  createPiGatewayModelBinding: mocks.binding
+}))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
@@ -450,7 +453,6 @@ describe('desktop Pi Durable connection', () => {
     })
     await registry.registerPlugin(
       defineServerPlugin({
-        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)
@@ -3222,7 +3224,7 @@ describe('desktop Pi Durable connection', () => {
 
       await expect(connection.compact!()).resolves.toEqual({
         status: 'confirmed',
-        value: { compacted: true, summary: 'Compacted history' }
+        value: { compacted: true, summary: 'Compacted history', firstKeptMessageId: expect.any(String) }
       })
       expect(script.calls).toHaveLength(3)
       // Pi Durable 1.12+ leaves summary maxTokens unset so the provider sizes output from the model limit (#13546).

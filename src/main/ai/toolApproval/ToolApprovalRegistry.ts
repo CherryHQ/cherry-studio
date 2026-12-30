@@ -20,6 +20,8 @@ export type DispatchDecision = {
   updatedInput?: Record<string, unknown>
 }
 
+export type ApprovalPresentation = 'stream' | 'message' | 'application'
+
 type PendingApproval = {
   contextId?: string
   approvalId: string
@@ -27,16 +29,31 @@ type PendingApproval = {
   toolCallId: string
   toolName: string
   originalInput: Record<string, unknown>
-  presentation: 'stream' | 'message' | 'application'
+  presentation: ApprovalPresentation
+  requestedAt: number
+  providerMetadata?: unknown
   resolve: (decision: DispatchDecision) => void
   reevaluate?: () => Promise<DispatchDecision | undefined>
   signal?: AbortSignal
   abortListener?: () => void
 }
 
+export type PendingApprovalItem = {
+  approvalId: string
+  sessionId: string
+  contextId?: string
+  toolCallId: string
+  toolName: string
+  input: Record<string, unknown>
+  presentation: ApprovalPresentation
+  requestedAt: number
+  providerMetadata?: unknown
+}
+
 type ApprovalRegistration = Pick<PendingApproval, 'sessionId' | 'contextId' | 'toolCallId' | 'presentation'>
-type PendingApprovalRegistration = Omit<PendingApproval, 'abortListener' | 'presentation'> & {
-  presentation?: PendingApproval['presentation']
+type PendingApprovalRegistration = Omit<PendingApproval, 'abortListener' | 'presentation' | 'requestedAt'> & {
+  presentation?: ApprovalPresentation
+  requestedAt?: number
 }
 
 /** An approval killed without a user decision — see `ToolApprovalRegistry.onAborted`. */
@@ -99,7 +116,11 @@ class ToolApprovalRegistry {
       return false
     }
 
-    const stored: PendingApproval = { ...entry, presentation: entry.presentation ?? 'stream' }
+    const stored: PendingApproval = {
+      ...entry,
+      presentation: entry.presentation ?? 'stream',
+      requestedAt: entry.requestedAt ?? Date.now()
+    }
     if (signal) {
       const abortListener = () => this.cancel([approvalId], 'aborted')
       stored.abortListener = abortListener
@@ -139,6 +160,26 @@ class ToolApprovalRegistry {
         toolName: entry.toolName,
         input: entry.originalInput
       }))
+  }
+
+  listPending(filter?: { excludePresentations?: readonly ApprovalPresentation[] }): PendingApprovalItem[] {
+    const excluded = filter?.excludePresentations?.length ? new Set(filter.excludePresentations) : undefined
+    const items: PendingApprovalItem[] = []
+    for (const entry of this.pending.values()) {
+      if (excluded?.has(entry.presentation)) continue
+      items.push({
+        approvalId: entry.approvalId,
+        sessionId: entry.sessionId,
+        ...(entry.contextId !== undefined && { contextId: entry.contextId }),
+        toolCallId: entry.toolCallId,
+        toolName: entry.toolName,
+        input: entry.originalInput,
+        presentation: entry.presentation,
+        requestedAt: entry.requestedAt,
+        ...(entry.providerMetadata !== undefined && { providerMetadata: entry.providerMetadata })
+      })
+    }
+    return items
   }
 
   /** Returns `undefined` for unknown ids (already dispatched / session expired). */

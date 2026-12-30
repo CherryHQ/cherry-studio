@@ -61,7 +61,6 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute) {
           ? { id: 'clone', labelKey: 'Clone', search: 'Search', more: 'More', empty: 'None' }
           : undefined,
         header: { id: 'review', labelKey: 'Review', route: 'list' },
-        routes: [{ id: 'list' }],
         panel: { id: 'page', titleKey: 'Review' },
         launchpad: [{ id: 'list', route: 'list', titleKey: 'List' }]
       },
@@ -70,7 +69,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute) {
       read: async () => ({ actions: [] }),
       readPage
     },
-    new Map([['list', '<p>my page</p>']])
+    '<p>my page</p>'
   )
   const registry = new PluginRegistryService()
   vi.spyOn(registry, 'getSurfaces').mockImplementation((id, generation) =>
@@ -187,6 +186,7 @@ it.each(['pool', 'destroyed', 'retire', 'crash', 'owner reset', 'close'])(
   async (reason) => {
     const { page, attach, guest, send, publication, release, destroyed, reset, scope } = await fixture()
     attach()
+    expect(publication.hasPages).toBe(true)
     await pluginHandlers['plugin.page.close']({ id: page.id }, { senderId: 'two' })
     expect(guest.close).not.toHaveBeenCalled()
     if (reason === 'owner reset') {
@@ -202,6 +202,7 @@ it.each(['pool', 'destroyed', 'retire', 'crash', 'owner reset', 'close'])(
     expect(guest.close).toHaveBeenCalledOnce()
     expect(scope.protocol.unhandle).toHaveBeenCalledWith('https')
     expect(send).toHaveBeenCalledWith('one', 'plugin.page.closed', { id: page.id })
+    expect(publication.hasPages).toBe(false)
     expect(attach().blocked).toBe(true)
   }
 )

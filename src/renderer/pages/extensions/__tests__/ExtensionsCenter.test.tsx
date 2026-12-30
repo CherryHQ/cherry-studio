@@ -522,6 +522,50 @@ describe('ExtensionsAddMenu', () => {
 })
 
 describe('Modal A / Modal B handoffs and skill URL detection', () => {
+  it('binds the exact installed release to a separate update review and requires opt-in for added access', async () => {
+    const user = userEvent.setup()
+    const onInstalled = vi.fn()
+    render(<InstallExtensionDialog open onOpenChange={vi.fn()} onInstalled={onInstalled} />)
+    const base = { version: '1.0.0', digest: 'f'.repeat(128) }
+    const target = { pluginId: 'cherry.github', version: '1.1.0', base }
+    const consent = { previewId: 'second', capabilityDigest: 'c'.repeat(64) }
+    mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 4096 }])
+    await user.click(screen.getByRole('tab', { name: 'Official' }))
+    expect(await screen.findByText(/1\.0\.0.*1\.1\.0/)).toHaveTextContent(/4.*KB/)
+    mocks.ipcRequest.mockResolvedValueOnce({
+      ...target,
+      ...consent,
+      hostAccess: ['agent.sessions.create', 'agent.context.provide'],
+      denied: ['agent.context.provide'],
+      update: { base, added: ['agent.sessions.create'], removed: ['ui.worker'], timing: 'restart' }
+    })
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    const submit = await screen.findByRole('button', { name: 'Update' })
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.preview_update', target)
+    expect(screen.getByText('agent.sessions.create').closest('li')).toHaveTextContent('New')
+    expect(screen.getByText('ui.worker').closest('li')).toHaveTextContent('Removed')
+    expect(screen.getByText('agent.context.provide').closest('li')).toHaveTextContent('Disabled')
+    expect(screen.getByText(/Restart Cherry Studio/)).toBeVisible()
+    expect(submit).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: /Allow/ }))
+    mocks.ipcRequest.mockResolvedValueOnce({
+      version: base.version,
+      installState: 'installed-enabled',
+      runtimeState: 'active'
+    })
+    await user.click(submit)
+    await waitFor(() => expect(onInstalled).toHaveBeenCalledOnce())
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.confirm_update', {
+      ...consent,
+      acceptAdditionalAccess: true
+    })
+    expect(
+      mocks.ipcRequest.mock.calls.some(
+        ([route]) => route === 'plugin.official.confirm' || route === 'plugin.set_enabled'
+      )
+    ).toBe(false)
+  })
+
   it('loads the official catalog on request, waits for download and permission review, then leaves enablement to the user', async () => {
     const user = userEvent.setup()
     const onInstalled = vi.fn()
@@ -1574,7 +1618,6 @@ describe('ExtensionsScanPage', () => {
   it('groups discovered items by category, caps source tool badges, imports Plugins/Skills/MCP, and refreshes', async () => {
     const user = userEvent.setup()
     mocks.importSystemSkill.mockResolvedValue({ id: 'installed-sys-1', name: 'claude-helper' })
-    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-added-1', name: 'filesystem' })
 
     const discoveredPlugins = [
       {
@@ -1712,17 +1755,7 @@ describe('ExtensionsScanPage', () => {
     expect(within(mcpList).queryByText('STDIO')).not.toBeInTheDocument()
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
     await waitFor(() => {
-      expect(mocks.addMcpServer).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'filesystem',
-          type: 'stdio',
-          command: 'npx',
-          args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'],
-          isActive: false,
-          isTrusted: false,
-          installSource: 'manual'
-        })
-      )
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.import_local', { id: 'local-mcp-1' })
     })
 
     // Refresh re-triggers all three discovery channels.
@@ -1853,7 +1886,6 @@ describe('ExtensionsScanPage', () => {
     const user = userEvent.setup()
     mocks.toastWarning.mockReset()
     mocks.toastSuccess.mockReset()
-    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-codex-1', name: 'codex-api' })
     mocks.systemSkillsState.skills = []
     mocks.ipcRequest.mockImplementation(async (route: string) => {
       if (route === 'plugin.discover_local') return []
@@ -1882,24 +1914,15 @@ describe('ExtensionsScanPage', () => {
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
 
     await waitFor(() => {
-      expect(mocks.addMcpServer).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'codex-api',
-          baseUrl: 'https://api.example.com/mcp',
-          reference: 'local-mcp-codex',
-          isActive: false,
-          isTrusted: false
-        })
-      )
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.import_local', { id: 'local-mcp-codex' })
       expect(mocks.toastWarning).toHaveBeenCalledWith(expect.stringContaining('API_TOKEN, ORG_HEADER_KEY'))
     })
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
   })
 
-  it('omits candidate reference when importing ordinary local MCP servers without manualAuthEnvVars', async () => {
+  it('imports an ordinary local MCP server by candidate ID', async () => {
     const user = userEvent.setup()
     mocks.toastSuccess.mockReset()
-    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-http-1', name: 'docs-http' })
     mocks.systemSkillsState.skills = []
     mocks.ipcRequest.mockImplementation(async (route: string) => {
       if (route === 'plugin.discover_local') return []
@@ -1925,16 +1948,8 @@ describe('ExtensionsScanPage', () => {
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
 
     await waitFor(() => {
-      expect(mocks.addMcpServer).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'docs-http',
-          baseUrl: 'https://docs.example.com/mcp',
-          isActive: false,
-          isTrusted: false
-        })
-      )
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.import_local', { id: 'local-mcp-ordinary' })
     })
-    expect(mocks.addMcpServer.mock.calls[0]?.[0]).not.toHaveProperty('reference')
   })
 
   it('prevents concurrent scan plugin previews from replacing an open review dialog', async () => {

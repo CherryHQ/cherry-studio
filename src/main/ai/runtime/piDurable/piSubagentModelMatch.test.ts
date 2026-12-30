@@ -5,6 +5,7 @@ import { matchPiSubagentModel, type PiSubagentModelNames } from './piSubagentMod
 const names: PiSubagentModelNames = {
   key: 'openrouter:anthropic/claude-sonnet-4.5',
   legacyKey: 'openrouter/openrouter:anthropic/claude-sonnet-4.5',
+  providerId: 'openrouter',
   id: 'openrouter::anthropic/claude-sonnet-4.5',
   rawId: 'anthropic/claude-sonnet-4.5',
   modelName: 'Claude Sonnet 4.5',
@@ -17,6 +18,7 @@ describe('matchPiSubagentModel', () => {
     '  oPeNrOuTeR cLaUdE sOnNeT 4.5  ',
     names.key,
     names.legacyKey,
+    'openrouter / anthropic/claude-sonnet-4.5',
     names.id,
     names.rawId,
     names.modelName
@@ -25,6 +27,7 @@ describe('matchPiSubagentModel', () => {
   })
 
   it('offers substring matches as similar candidates only', () => {
+    expect(matchPiSubagentModel('openrouter:anthropic/claude-sonnet', names)).toEqual({ exact: false })
     expect(matchPiSubagentModel('OpenRouter Claude Sonnet', names)).toEqual({ exact: false })
   })
 
