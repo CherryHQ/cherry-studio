@@ -164,7 +164,10 @@ function readLeadingHttpStatus(message: string): number | undefined {
  * keeps quoted statuses unknown, so only a leading status matching the snapshot, or a
  * reason derived from wording with no status mention at all, is consumed.
  */
-function getExecutionFailureCategory(error: SerializedError): ErrorCategory | undefined {
+export function getProviderFailureSnapshot(
+  error: SerializedError
+): { category: ErrorCategory; statusCode: number | undefined } | undefined {
+  if (readStructuredStatus(error) !== undefined) return undefined
   const executionFailure = (error as Record<string, unknown>).executionFailure
   if (!executionFailure || typeof executionFailure !== 'object' || Array.isArray(executionFailure)) return undefined
   const failure = (executionFailure as Record<string, unknown>).failure
@@ -184,7 +187,10 @@ function getExecutionFailureCategory(error: SerializedError): ErrorCategory | un
       return undefined
     }
   }
-  return EXECUTION_FAILURE_CATEGORIES[reasonCode]
+  const category = EXECUTION_FAILURE_CATEGORIES[reasonCode]
+  return category
+    ? { category, statusCode: typeof snapshotStatus === 'number' ? snapshotStatus : undefined }
+    : undefined
 }
 
 // A completed provider HTTP 400 rejection can quote a downstream connection reset (#27372).
@@ -549,13 +555,8 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   if (isErrorCategory(providerCategory) && providerCategory !== 'unknown') {
     return classify(resolveProviderCategory(providerCategory))
   }
-  if (readStructuredStatus(error) === undefined) {
-    const executionFailureCategory = getExecutionFailureCategory(error)
-    // The snapshot category goes through the same provider-400 correction as every
-    // other provider category (a 400 quoting a downstream reset is a bad request,
-    // not a stream failure).
-    if (executionFailureCategory) return classify(resolveProviderCategory(executionFailureCategory))
-  }
+  const snapshot = getProviderFailureSnapshot(error)
+  if (snapshot) return classify(resolveProviderCategory(snapshot.category))
   // Checked before text classification: the unknown-text fallback would reclassify this local
   // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").
   const localFailure = getLocalModelResolutionFailure(error)

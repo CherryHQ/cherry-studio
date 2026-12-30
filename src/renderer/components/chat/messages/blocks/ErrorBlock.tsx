@@ -20,6 +20,7 @@ import {
   getClaudeCodeExitInfo,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
+  getProviderFailureSnapshot,
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
@@ -82,7 +83,7 @@ const ErrorMessage: React.FC<{
   const i18nKey = error && 'i18nKey' in error ? `error.${(error as Record<string, unknown>).i18nKey}` : ''
   const errorKey = `error.${error?.message}`
   const localModelFailure = getLocalModelResolutionFailure(error)
-  const errorStatus =
+  let errorStatus =
     error && ('status' in error || 'statusCode' in error)
       ? ((error as Record<string, unknown>).status as number | undefined) ||
         ((error as Record<string, unknown>).statusCode as number | undefined)
@@ -149,6 +150,12 @@ const ErrorMessage: React.FC<{
   // The headline supplies either the missing model or configuration guidance; the raw local
   // resolution message adds no useful recovery detail.
   if (localModelFailure) return null
+
+  // Only restore payment guidance when both the diagnosis and the persisted failure agree.
+  if (error && errorStatus === undefined && category === 'quota') {
+    const snapshot = getProviderFailureSnapshot(error)
+    if (snapshot?.category === 'quota' && snapshot.statusCode === 402) errorStatus = snapshot.statusCode
+  }
 
   // Skip generic HTTP advice that conflicts with the provider diagnosis.
   if (

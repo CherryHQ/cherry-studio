@@ -83,7 +83,7 @@ describe('renderer 402 quota classification (#30755)', () => {
 describe('renderer executionFailure snapshot boundaries', () => {
   function persistedStreamError(message: string): PersistedSerializedError {
     const error = { name: 'StreamError', message, stack: null, streamStage: 'response-stream' } as const
-    return { ...error, executionFailure: toExecutionFailure(error, MODEL_ID) } as PersistedSerializedError
+    return { ...error, executionFailure: toExecutionFailure(error, MODEL_ID) }
   }
 
   it('keeps a merely quoted HTTP status unknown instead of consuming the snapshot', () => {
@@ -96,14 +96,10 @@ describe('renderer executionFailure snapshot boundaries', () => {
     expect(classifyError(error, PROVIDER_ID).category).toBe('unknown')
   })
 
-  it('consumes the snapshot when the error leads with the same status', () => {
-    const error = persistedStreamError('Error code: 503 - Provider rejected request.')
+  it('uses the quota snapshot when the stream error leads with the same 402 status', () => {
+    const error = persistedStreamError('Error code: 402 - Provider rejected request.')
 
-    expect(classifyError(error, PROVIDER_ID)).toEqual({
-      category: 'server',
-      i18nKey: 'error.diagnosis.server',
-      navTarget: null
-    })
+    expect(classifyError(error, PROVIDER_ID)).toEqual(QUOTA_CLASSIFICATION)
   })
 
   it('applies the provider-400 correction to a snapshot stream category', () => {
