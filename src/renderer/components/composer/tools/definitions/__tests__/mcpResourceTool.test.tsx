@@ -8,6 +8,7 @@ import type { ComposerToolLauncher } from '@renderer/components/composer/toolLau
 
 const mocks = vi.hoisted(() => ({
   focus: vi.fn(),
+  readerError: vi.fn(),
   symbol: '',
   insertToken: vi.fn(),
   ipcRequest: vi.fn(),
@@ -29,7 +30,7 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 vi.mock('@renderer/services/toast', () => ({
-  toast: { error: vi.fn() }
+  toast: { error: mocks.readerError }
 }))
 
 vi.mock('@renderer/utils/assistant', () => ({
@@ -71,6 +72,19 @@ function createChatRuntimeView(mcpMode = 'auto') {
     />
   )
 }
+
+const createSessionRuntimeView = (mcpServerIds: string[], agentType: 'pi-durable' | 'claude-code' = 'claude-code') => (
+  <McpResourceComposerRuntime
+    context={{
+      actions: { onTextChange: vi.fn() },
+      state: {},
+      session: { agentId: 'agent-1', sessionId: 'session-1', agentType, mcpServerIds },
+      scope: TopicType.Session,
+      launcher: { registerLaunchers: mocks.registerLaunchers },
+      t
+    }}
+  />
+)
 
 describe('isTextLikeMcpResource', () => {
   it('treats text-ish and unlabeled resources as inlinable', () => {
@@ -155,18 +169,6 @@ describe('McpResourceComposerRuntime', () => {
       total: 2,
       page: 1
     })
-    const createSessionRuntimeView = (mcpServerIds: string[]) => (
-      <McpResourceComposerRuntime
-        context={{
-          actions: { onTextChange: vi.fn() },
-          state: {},
-          session: { agentId: 'agent-1', sessionId: 'session-1', agentType: 'claude-code', mcpServerIds },
-          scope: TopicType.Session,
-          launcher: { registerLaunchers: mocks.registerLaunchers },
-          t
-        }}
-      />
-    )
     const { rerender } = render(createSessionRuntimeView(['s1']))
     await waitFor(() => expect(listedServers()).toEqual(new Set(['Files'])))
     expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.list_resources', {
@@ -223,6 +225,65 @@ describe('McpResourceComposerRuntime', () => {
       { disabled: true, label: 'chat.input.mcp_resources.empty' }
     ])
   })
+
+  it.each([
+    ['pi-durable', 'application/pdf', 0, 'unavailable'],
+    ['pi-durable', 'text/plain', 4001, 'unavailable'],
+    ['pi-durable', 'text/plain', 4000, 'inline'],
+    ['claude-code', 'application/pdf', 0, 'reference']
+  ] as const)(
+    'handles %s resource picks with %s and %i characters',
+    async (agentType, mimeType, totalChars, result) => {
+      const resource = { ...BINARY_RESOURCE, mimeType, uri: 'docs://guide', name: 'Guide' }
+      const insertText = vi.fn()
+      const text = 'x'.repeat(Math.min(4000, totalChars))
+      MockUseDataApiUtils.mockQueryData('/mcp-servers', {
+        items: [{ id: 's1', name: 'Files', isActive: true, type: 'inMemory', sourcePluginId: 'cherry.files' }],
+        total: 1,
+        page: 1
+      })
+      mocks.ipcRequest.mockImplementation(async (route) => {
+        if (route === 'mcp.server.list_resources') return [resource]
+        if (route === 'mcp.server.read_resource_preview') return { text, mimeType, totalChars, isBinary: false }
+        throw new Error(`unexpected IPC route: ${route}`)
+      })
+      render(createSessionRuntimeView(['s1'], agentType))
+      const item = await waitFor(() => {
+        const current = mocks.updateList.mock.calls
+          .at(-1)?.[0]
+          .find((entry: { label: string }) => entry.label === 'Guide')
+        expect(current?.action).toBeTypeOf('function')
+        return current
+      })
+      await act(async () => {
+        item.action({ inputAdapter: { insertToken: mocks.insertToken, insertText, focus: mocks.focus } })
+      })
+      if (result === 'unavailable') {
+        expect(mocks.readerError).toHaveBeenCalledWith('chat.input.mcp_resources.reader_unavailable')
+        expect(mocks.insertToken).not.toHaveBeenCalled()
+        expect(insertText).not.toHaveBeenCalled()
+      } else if (result === 'inline') {
+        expect(insertText).toHaveBeenCalledWith(text)
+        expect(mocks.insertToken).not.toHaveBeenCalled()
+      } else {
+        expect(mocks.insertToken).toHaveBeenCalledWith(
+          expect.objectContaining({ promptText: expect.stringContaining('read it from MCP server "Files"') })
+        )
+      }
+      if (totalChars > 0) {
+        expect(mocks.ipcRequest).toHaveBeenCalledWith(
+          'mcp.server.read_resource_preview',
+          expect.objectContaining({
+            serverId: 's1',
+            uri: 'docs://guide',
+            owner: { agentId: 'agent-1', sessionId: 'session-1' }
+          })
+        )
+      } else {
+        expect(mocks.ipcRequest).not.toHaveBeenCalledWith('mcp.server.read_resource_preview', expect.anything())
+      }
+    }
+  )
 
   it('lets users attach a binary resource as a deferred read without downloading it into the renderer', async () => {
     render(createChatRuntimeView())

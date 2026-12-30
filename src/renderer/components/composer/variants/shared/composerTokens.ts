@@ -62,8 +62,7 @@ export function mcpResourceToComposerToken(
   options: { reader: 'mcp_resource_read' | 'runtime' } = { reader: 'mcp_resource_read' }
 ): ComposerDraftToken {
   const name = resource.name || resource.uri
-  // Agent sessions reach resources through their own MCP bridge, so naming the chat builtin there
-  // would point the model at a tool its runtime does not have.
+  // Runtimes with native resource reads use the MCP bridge. Only chat exposes the named builtin.
   const instruction =
     options.reader === 'mcp_resource_read'
       ? `read it with mcp_resource_read using serverId "${resource.serverId}" and uri "${resource.uri}"`
