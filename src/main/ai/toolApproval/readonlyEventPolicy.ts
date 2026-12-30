@@ -27,6 +27,13 @@ import {
 export const READONLY_EVENT_TURN_BLOCK_REASON =
   'This MCP event watch is restricted to read-only inspection and notifications (readonly_notify).'
 
+export const PA_OBSERVATION_READ_TOOL = 'schedule_read_source'
+export const PA_OBSERVATION_BLOCK_REASON = 'Scheduled initialization only permits approved source reads.'
+
+export function isAllowedInPaObservation(toolName: string): boolean {
+  return toolName === PA_OBSERVATION_READ_TOOL
+}
+
 const ALLOWED_CHERRY_SERVERS = new Set<string>([
   CHERRY_MCP_SERVER.WORKSPACE,
   CHERRY_MCP_SERVER.KNOWLEDGE,
@@ -100,6 +107,9 @@ export function isAllowedInReadonlyEventTurn(toolName: string, category?: 'read'
     // `app/read_file` reads Doctor diagnostic sessions, not conversation attachments.
     if (mcpParts.tool === READ_FILE_TOOL_NAME) {
       return server === CHERRY_MCP_SERVER.FILES || server === LEGACY_CHERRY_MCP_SERVER.ASSISTANT_FILES
+    }
+    if (mcpParts.tool === 'send_to_user' || mcpParts.tool === 'list_work') {
+      return server === CHERRY_MCP_SERVER.WORKSPACE
     }
     return READONLY_EVENT_TURN_ALLOWED_CHERRY_TOOLS.has(mcpParts.tool)
   }
