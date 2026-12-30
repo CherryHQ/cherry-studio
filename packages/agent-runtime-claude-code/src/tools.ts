@@ -204,8 +204,13 @@ function normalizeAskUserQuestions(questions: AskUserQuestionInput['questions'] 
     const options = Array.isArray(item.options)
       ? item.options.flatMap((option) => {
           if (!isPlainRecord(option) || typeof option.label !== 'string' || !option.label.trim()) return []
+          // The SDK option type declares only label/description/preview, while hosts also send the
+          // recommendation flag under three spellings; read them from a plain-record view.
+          const optionFlags: Record<string, unknown> = isPlainRecord(option) ? option : {}
           const recommended =
-            option.recommended === true || option.isRecommended === true || option.is_recommended === true
+            optionFlags.recommended === true ||
+            optionFlags.isRecommended === true ||
+            optionFlags.is_recommended === true
           return [
             {
               label: option.label,
