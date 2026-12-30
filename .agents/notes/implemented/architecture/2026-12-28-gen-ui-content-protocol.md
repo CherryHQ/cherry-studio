@@ -87,7 +87,7 @@ Reuse the same display nodes in chat, Agent and plugin slots. For a sidebar badg
 
 ### Use the existing document and event path
 
-Keep `Icon.name` as the portable fallback and read existing `symbol` refinements, including `pull-request` and `create-pull-request`. Resolve entry artwork through the host contribution. The [content icon catalog](../../../../packages/gen-ui-protocol/src/catalog.ts) no longer determines which plugins can display a logo. Keep the current chat image rules separate from package artwork.
+Keep `Icon.name` as the portable fallback and read existing `pull-request` and `create-pull-request` symbols. An optional `symbol` names a local icon in kebab case, such as `git-branch`. Readers look up the glyph in their local library and fall back to `name` when unavailable. Adding a glyph needs no protocol entry. Resolve entry artwork through the host contribution. The [content icon catalog](../../../../packages/gen-ui-protocol/src/catalog.ts) no longer determines which plugins can display a logo. Keep the current chat image rules separate from package artwork.
 
 The following buttons can coexist in an approved Worker. The first changes the visible rows. The second requests the exact action already displayed in the server fallback.
 
