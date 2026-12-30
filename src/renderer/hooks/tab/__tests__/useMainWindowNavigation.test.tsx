@@ -159,6 +159,21 @@ describe('useMainWindowNavigation', () => {
     }
   )
 
+  it('keeps a PA work card selected when opening the bare PA entry from an ordinary Work tab', () => {
+    mocks.activeTabId = 'work'
+    mocks.tabs = [
+      { id: 'work', type: 'route', url: '/app/agents?sessionId=ordinary-session', title: 'Work' },
+      { id: 'pa', type: 'route', url: '/app/personal-assistant?workRef=authorized-card', title: 'Personal Assistant' }
+    ]
+    render(<MainWindowNavigationHarness />)
+
+    mocks.ipcListeners.get('navigation.open_route_requested')?.({ to: '/app/personal-assistant' })
+
+    expect(mocks.setActiveTab).toHaveBeenCalledWith('pa')
+    expect(mocks.openTab).not.toHaveBeenCalled()
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+  })
+
   it('opens a Knowledge tab for a bare request when none is open, and still opens distinct entity URLs', () => {
     mocks.tabs = [{ id: 'knowledge-1', type: 'route', url: '/app/knowledge?baseId=a', title: 'Knowledge' }]
     render(<MainWindowNavigationHarness />)

@@ -531,6 +531,16 @@ describe('AppShell', () => {
     expect(mocks.tabBarProps).toHaveProperty('isFullscreen', false)
   })
 
+  it('opens the stable Personal Assistant route with the dedicated keyboard shortcut', () => {
+    render(<ShellWithCommands />)
+
+    expect(pressShellCommand('P', true)).toBe(true)
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('navigation.open_route_in_main', {
+      path: '/app/personal-assistant'
+    })
+    expect(mocks.setActiveTab).not.toHaveBeenCalled()
+  })
+
   it('cycles tabs via command handlers', () => {
     mocks.tabs = [
       ...mocks.tabs,

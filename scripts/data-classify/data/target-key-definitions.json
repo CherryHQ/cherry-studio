@@ -415,26 +415,11 @@
       "targetKey": "ui.sidebar.favorites",
       "type": "PreferenceTypes.SidebarFavoriteItem[]",
       "defaultValue": [
-        {
-          "id": "agents",
-          "type": "app"
-        },
-        {
-          "id": "assistants",
-          "type": "app"
-        },
-        {
-          "id": "translate",
-          "type": "app"
-        },
-        {
-          "id": "paintings",
-          "type": "app"
-        },
-        {
-          "id": "knowledge",
-          "type": "app"
-        }
+        { "id": "agents", "type": "app" },
+        { "id": "assistants", "type": "app" },
+        { "id": "translate", "type": "app" },
+        { "id": "paintings", "type": "app" },
+        { "id": "knowledge", "type": "app" }
       ],
       "status": "classified",
       "description": "Legacy sidebar favorites, preserved as the source for shortcut migration"
@@ -445,57 +430,32 @@
       "defaultValue": [
         {
           "id": "sidebar-shortcut:core.app:agents",
-          "target": {
-            "kind": "resource",
-            "locator": {
-              "providerId": "core.app",
-              "resourceId": "agents"
-            }
-          },
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "agents" } },
           "type": "shortcut"
         },
         {
           "id": "sidebar-shortcut:core.app:assistants",
-          "target": {
-            "kind": "resource",
-            "locator": {
-              "providerId": "core.app",
-              "resourceId": "assistants"
-            }
-          },
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "assistants" } },
           "type": "shortcut"
         },
         {
           "id": "sidebar-shortcut:core.app:translate",
-          "target": {
-            "kind": "resource",
-            "locator": {
-              "providerId": "core.app",
-              "resourceId": "translate"
-            }
-          },
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "translate" } },
           "type": "shortcut"
         },
         {
           "id": "sidebar-shortcut:core.app:paintings",
-          "target": {
-            "kind": "resource",
-            "locator": {
-              "providerId": "core.app",
-              "resourceId": "paintings"
-            }
-          },
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "paintings" } },
           "type": "shortcut"
         },
         {
           "id": "sidebar-shortcut:core.app:marketplace",
-          "target": {
-            "kind": "resource",
-            "locator": {
-              "providerId": "core.app",
-              "resourceId": "marketplace"
-            }
-          },
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "marketplace" } },
+          "type": "shortcut"
+        },
+        {
+          "id": "sidebar-shortcut:core.app:personal_assistant",
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "personal_assistant" } },
           "type": "shortcut"
         }
       ],
@@ -776,6 +736,20 @@
       "description": "Command shortcut: app.fullscreen.exit (unified command system)"
     },
     {
+      "targetKey": "shortcut.app.personal_assistant.open",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [
+          "CommandOrControl",
+          "Shift",
+          "P"
+        ],
+        "enabled": true
+      },
+      "status": "classified",
+      "description": "Command shortcut: app.personal_assistant.open (unified command system)"
+    },
+    {
       "targetKey": "shortcut.app.print",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {
@@ -1012,10 +986,7 @@
       "targetKey": "shortcut.chat.input.focus",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {
-        "binding": [
-          "CommandOrControl",
-          "I"
-        ],
+        "binding": ["CommandOrControl", "I"],
         "enabled": true
       },
       "status": "classified",
@@ -1052,11 +1023,7 @@
       "targetKey": "shortcut.chat.message.quote_selection",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {
-        "binding": [
-          "CommandOrControl",
-          "Shift",
-          "Y"
-        ],
+        "binding": ["CommandOrControl", "Shift", "Y"],
         "enabled": true
       },
       "status": "classified",
@@ -1878,13 +1845,7 @@
       "targetKey": "agent.workbench.config",
       "type": "PreferenceTypes.AgentWorkbenchConfig",
       "defaultValue": {
-        "order": [
-          "files",
-          "changes",
-          "browser",
-          "terminal",
-          "trace"
-        ],
+        "order": ["files", "changes", "browser", "terminal", "trace"],
         "pinnedIds": [],
         "hiddenIds": [],
         "dockPosition": "right"
@@ -1918,18 +1879,14 @@
     {
       "targetKey": "agent.session.hidden_filters",
       "type": "PreferenceTypes.AgentSessionFilter[]",
-      "defaultValue": [
-        "scheduled"
-      ],
+      "defaultValue": ["scheduled"],
       "status": "classified",
       "description": "Hidden session categories in the main list"
     },
     {
       "targetKey": "agent.session.panel_hidden_filters",
       "type": "PreferenceTypes.AgentSessionFilter[]",
-      "defaultValue": [
-        "scheduled"
-      ],
+      "defaultValue": ["scheduled"],
       "status": "classified",
       "description": "Hidden session categories in the single-agent list"
     },
