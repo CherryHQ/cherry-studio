@@ -24,7 +24,11 @@ import {
 } from '@renderer/utils/errorClassifier'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
-import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
+import {
+  isIncompleteMaxOutputTokensError,
+  parseInsufficientCreditMaxTokens,
+  parseMaxTokensRange
+} from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -246,6 +250,10 @@ const MessageErrorInfo: React.FC<{
     }
     return parseInsufficientCreditMaxTokens([errorMessage ?? '', responseBodyText, dataText].filter(Boolean).join('\n'))
   }, [classification.category, error, errorMessage])
+  const maxTokensRange = useMemo(() => {
+    if (classification.category !== 'bad_request') return undefined
+    return parseMaxTokensRange(providerErrorText(error))
+  }, [classification.category, error])
   const localModelFailure = useMemo(() => getLocalModelResolutionFailure(error), [error])
   const cloudPresentation = getCherryCloudErrorPresentation(error, providerId, classification.category)
   const cherryCloudQuotaRejection = cloudPresentation.quota
@@ -274,6 +282,12 @@ const MessageErrorInfo: React.FC<{
       return t('code.select_provider_model')
     }
     if (isUnattributedClaudeCodeExit(error)) return getClaudeCodeExitMessage(error, t)
+    if (maxTokensRange) {
+      return t('error.diagnosis.max_tokens_range', {
+        min: String(maxTokensRange.min),
+        max: String(maxTokensRange.max)
+      })
+    }
     if (creditReservation) {
       return t('error.diagnosis.quota_insufficient_credit_max_tokens', {
         requested: String(creditReservation.requested),
@@ -291,6 +305,7 @@ const MessageErrorInfo: React.FC<{
     appOwnedErrorKey,
     classification.i18nKey,
     creditReservation,
+    maxTokensRange,
     error,
     localModelFailure,
     providerDisplayName,
