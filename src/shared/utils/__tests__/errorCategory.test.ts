@@ -77,6 +77,28 @@ describe('classifyErrorCategory unusable API responses', () => {
   })
 })
 
+describe('classifyErrorCategory Chinese model-not-found failures (#31126)', () => {
+  const text = '模型不存在: kimi-k3.1-pro-cloud，请调用 /v1/models 查看可用模型'
+
+  it.each([text, '400: ' + JSON.stringify({ error: { message: text, type: 'invalid_request_error', code: null } })])(
+    'recognizes the provider model rejection: %s',
+    (message) => {
+      expect(classifyErrorCategory({ text: message, status: 400 })).toBe('model')
+      expect(classifyErrorCategory({ text: message })).toBe('model')
+    }
+  )
+
+  it.each([
+    [401, text, 'auth'],
+    [503, text, 'server'],
+    [400, '模型参数不存在: temperature', 'bad_request'],
+    [400, '文件不存在，请检查模型配置', 'bad_request'],
+    [400, '模型存在，但请求参数无效', 'bad_request']
+  ] as const)('preserves the diagnosis for HTTP %s: %s', (status, message, category) => {
+    expect(classifyErrorCategory({ text: message, status })).toBe(category)
+  })
+})
+
 describe('classifyErrorCategory Chinese quota failures (#23588)', () => {
   it.each([
     'Failed to authenticate. API Error: 403 用户额度不足, 剩余额度: ＄0.000000',
@@ -862,6 +884,28 @@ describe('classifyErrorCategory invalid inline image', () => {
 
   it('keeps rate_limit for a real HTTP 429', () => {
     expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
+  })
+})
+
+describe('Groq token rate limits with billing links (#31113)', () => {
+  const text =
+    '413: {"error":{"message":"Request too large for model llama-3.3-70b-versatile on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+
+  it.each([undefined, 413, 429])('keeps a billing URL from overriding rate limiting at status %s', (status) => {
+    expect(classifyErrorCategory({ text, status })).toBe('rate_limit')
+    expect(isQuotaErrorMessage(text)).toBe(false)
+  })
+
+  it.each(['insufficient_quota', 'billing_hard_limit_reached', 'insufficient balance', 'Payment Required'])(
+    'preserves genuine exhaustion alongside rate-limit wording: %s',
+    (signal) => {
+      expect(classifyErrorCategory({ text: `${text}\n${signal}`, status: 429 })).toBe('quota')
+      expect(isQuotaErrorMessage(`${text}\n${signal}`)).toBe(true)
+    }
+  )
+
+  it('keeps payment-required status ahead of a rate-limit message', () => {
+    expect(classifyErrorCategory({ text, status: 402 })).toBe('quota')
   })
 })
 

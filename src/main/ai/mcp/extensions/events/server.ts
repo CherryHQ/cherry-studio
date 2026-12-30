@@ -14,12 +14,9 @@ import {
   type CheckContext
 } from '@modelcontextprotocol/server/ext/events'
 
-import {
-  type EventDescriptor,
-  type EventOccurrence,
-  EVENT_LIST_CHANGED_NOTIFICATION_METHOD,
-  normalizeEventPollMs
-} from './schemas'
+import type { McpEventDescriptor } from '@cherrystudio/protocol/domain/mcp'
+
+import { type EventOccurrence, EVENT_LIST_CHANGED_NOTIFICATION_METHOD, normalizeEventPollMs } from './schemas'
 
 interface BufferedOccurrence {
   seq: number
@@ -46,7 +43,7 @@ export interface EventSourceRegistration {
 }
 
 export class InMemoryEventBus {
-  private readonly descriptors = new Map<string, EventDescriptor>()
+  private readonly descriptors = new Map<string, McpEventDescriptor>()
   private readonly buffers = new Map<string, BufferedOccurrence[]>()
   private readonly oldestSeq = new Map<string, number>()
   private readonly listeners = new Map<string, Set<BusStreamListener>>()
@@ -64,7 +61,7 @@ export class InMemoryEventBus {
     this.activeSourceCleanups.delete(eventName)
   }
 
-  public registerEvent(descriptor: EventDescriptor): void {
+  public registerEvent(descriptor: McpEventDescriptor): void {
     this.disposeActiveSources(descriptor.name)
     this.sources.delete(descriptor.name)
     this.descriptors.set(descriptor.name, descriptor)
@@ -75,7 +72,7 @@ export class InMemoryEventBus {
     this.fireListChanged()
   }
 
-  public registerSource(descriptor: EventDescriptor, source: EventSourceRegistration): void {
+  public registerSource(descriptor: McpEventDescriptor, source: EventSourceRegistration): void {
     this.disposeActiveSources(descriptor.name)
     this.descriptors.set(descriptor.name, descriptor)
     this.sources.set(descriptor.name, source)
@@ -115,11 +112,11 @@ export class InMemoryEventBus {
     for (const listener of this.listChangedListeners) listener()
   }
 
-  public listEvents(): EventDescriptor[] {
+  public listEvents(): McpEventDescriptor[] {
     return [...this.descriptors.values()]
   }
 
-  public getDescriptor(eventName: string): EventDescriptor | undefined {
+  public getDescriptor(eventName: string): McpEventDescriptor | undefined {
     return this.descriptors.get(eventName)
   }
 
@@ -247,7 +244,7 @@ export class InMemoryEventBus {
 }
 
 export class EventsServerExtension extends EventsExtension {
-  private readonly registrations = new Map<string, { descriptor: EventDescriptor; handle: EventHandle }>()
+  private readonly registrations = new Map<string, { descriptor: McpEventDescriptor; handle: EventHandle }>()
   private unsubscribe?: () => void
 
   constructor(private readonly bus: InMemoryEventBus) {

@@ -24,7 +24,7 @@ Run both workflows from a reviewed commit on protected `CherryHQ/cherry-studio` 
 
 ## Configure release access
 
-- `official-plugin-npm` uses OIDC. In [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/), allow `npm publish` from `CherryHQ/cherry-studio`, workflow `plugin-release.yml`, environment `official-plugin-npm`. Configure each package separately. [npm requires an existing package](https://docs.npmjs.com/cli/v11/commands/npm-trust/). Arrange the first registration with the scope owner. Even [staging a new package](https://docs.npmjs.com/staged-publishing/) publishes a public `0.0.0-stage` placeholder.
+- `official-plugin-npm` passes the `NPM_TOKEN` Actions secret only to the npm publish step. Use a granular npm access token with write access to the relevant `@cherrystudio` packages (including permission to create them on first release) and the settings required for unattended publishing. Keep the environment restricted to protected `main` and require release approval. The job retains `id-token: write` for npm provenance.
 - `official-plugin-catalog` holds `PLUGIN_DISTRIBUTION_TOKEN` (Contents write on the distribution repository only) and `PLUGIN_CATALOG_SIGNING_KEY` (Ed25519 PEM). Set the matching public PEM in the repository variable `PLUGIN_CATALOG_PUBLIC_KEY`. Only the publisher may advance `catalog` or create `schema-v*` tags. Block force pushes and deletion on `catalog`, changes and deletion of published tags, and same-named branches.
 
 The npm and catalog jobs each check the public key against the [host pin](../../../../src/main/features/plugins/package/official/trust.ts) before publishing or signing. With only the public variable exported, run `pnpm plugin:release verify-pin` locally. A mismatch stops publication. A key change requires a reviewed host release. Rehearse rotation and emergency revocation before rollout.
@@ -46,11 +46,27 @@ for id in cherry.git cherry.github; do
 done
 ```
 
+### Run the packaged GitHub trial
+
+Run from the repository root on macOS arm64. If Electron is missing or cannot open in-memory SQLite, the script runs `pnpm rebuild:electron` and retries.
+
+```sh
+pnpm install
+pnpm build:utility-process
+bash scripts/official-plugins/trial.sh --verify
+```
+
+The [trial build](../../../../scripts/official-plugins/trial.config.ts) rejects bundled Git or GitHub implementations. The [replay](../../../../scripts/official-plugins/trialCheck.mjs) installs GitHub first, verifies remote reads with Git absent, then installs Git. For each plugin, it cancels a download preview, confirms installation and separately enables the disabled package. It uses a local repository, fixture `gh` and a loopback model. The approved command writes one fixture record across crash recovery and restart.
+
+Trial and release use the same `build` and [manifest](../../../../plugins/github/plugin.json). The replay checks keyboard and mouse filtering, focus and unchanged read and selection counts. `bash scripts/official-plugins/trial.sh --static` withholds Worker approval for that same package.
+
+The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. After restart it checks branch switching, diffs and worktree preservation through data clearing and uninstall. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
+
 ## Release order
 
 Before shipping the desktop without built-in Git, verify that the desktop release candidate with host SDK `1.0.0` can install both reviewed versions from the public catalog. Run steps 2 and 3 separately for each plugin. Users can install either package on its own.
 
-1. Run [Official plugin schemas](../../../../.github/workflows/plugin-schemas.yml) with `verify` for a local check on the runner. When `main` and `catalog` already exist, use `publish` to add the immutable tag. Only an empty repository needs `bootstrap` to create both branches and the tag together. Check the anonymous readback of all three schemas and both examples. Publish the new contract at `schema-v1.1.0`. Preserve `schema-v1.0.0` and manifests that still use it.
+1. Run [Official plugin schemas](../../../../.github/workflows/plugin-schemas.yml) with `verify` for a local check on the runner. When `main` and `catalog` already exist, use `publish` to add the immutable tag. Only an empty repository needs `bootstrap` to create both branches and the tag together. Check the anonymous readback of all three schemas and both examples. Publish the expanded host access contract at `schema-v1.2.0`. Preserve `schema-v1.0.0`, `schema-v1.1.0` and manifests that still use them.
 2. Run [Publish official plugin](../../../../.github/workflows/plugin-release.yml) with `operation=append` and the exact manifest name, such as `plugin_id=cherry.github`. Enable this workflow’s separate `bootstrap` flag for the first signed catalog only. The build checks the public contracts and catalog history, runs the plugin’s `build` twice in fresh output directories and compares the tarballs.
 3. Approve npm publication of the tested archive (`@cherrystudio/official-git@1.0.0` or `@cherrystudio/official-github@1.0.0`). Approve the catalog job separately. It reads the current checkpoint again and compares the public npm archive byte for byte before signing. Verify the public `catalog.json` and check that a compatible host offers the plugin for manual installation. Retry an interrupted publication at the same commit. Changed archive bytes require a new version.
 
@@ -74,6 +90,6 @@ For an installed plugin, select **Check for updates** in its settings or reopen 
 
 If the catalog is unavailable at startup, the host can resume an already enabled version from the last signed catalog even after it expires. The host rechecks the installed archive, known revocations and the minimum safe version. Installation, re-enabling and updates require a current catalog. An approved update waits for a later restart if the enabled version resumes offline with an expired catalog.
 
-After the [packaged trial setup](README.md#run-the-packaged-github-trial), run `bash scripts/official-plugins/trial.sh --updates` to replay signed fixture releases on the same build. Two windows skip an incompatible version, wait for an open review or clone, and switch the page and Worker together. The final update needs a restart. Its summary stays static until the matching approval arrives. Git keeps its original version throughout.
+After the [packaged trial setup](publishing.md#run-the-packaged-github-trial), run `bash scripts/official-plugins/trial.sh --updates` to replay signed fixture releases on the same build. Two windows skip an incompatible version, wait for an open review or clone, and switch the page and Worker together. The final update needs a restart. Its summary stays static until the matching approval arrives. Git keeps its original version throughout.
 
 The same trial mounts GitHub's `review` server on one Agent and reads PR 42 with the page closed. It holds a read open to check that an update waits. After the switch the same mount discovers `read_pull_request` in place of `get_pull_request`. On restart, the restored `get_pull_request` stays disabled and the fixture records no replay. The rename exists only in the signed test releases.

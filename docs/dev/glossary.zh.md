@@ -53,7 +53,7 @@ UI 与文档多语言译名映射（与 `scripts/i18n-glossary.json` 保持同�
 | `Agent File Memory` | **智能体文件记忆**：基于文件的智能体记忆机制（`SOUL.md` / `USER.md` / `FACT.md` / `JOURNAL.jsonl`），与 `Knowledge Base` 和 `@cherry/memory` MCP 服务三分（v1 Global Memory 已在 v2 移除）。 | [记忆参考](./references/memory/README.md) |
 | `MCP` | **MCP 服务**：通过 `McpRuntimeService` 接入的内置或外部 Model Context Protocol 服务器，提供工具、资源与提示词。 | [AI 参考](./references/ai/README.md) |
 | `MCP Skill` | **远端 MCP 技能**：通过 MCP（`io.modelcontextprotocol/skills`）按需发现和读取的远端技能包，每次读取均独立校验，不写入本地技能目录也不授予额外执行策略。 | [MCP Skills 客户端](./references/ai/mcp-skills-client.md) |
-| `Plugin` | **插件**：内置或安装的宿主扩展，与宿主共享 `peerDependencies`（`react`、`@cherrystudio/plugin-sdk`、`@cherrystudio/ui`）并在宿主运行时内渲染；与 `Mini App` 严格区分。 | [插件参考](./references/plugin/README.md) |
+| `Plugin` | **插件**是内置或安装的宿主扩展，通过插件 SDK 注册能力。官方包可以向宿主插槽提供 GenUI，也可以自带隔离页面。 | [插件参考](./references/plugin/README.md) |
 | `Mini App` | **小应用**：以 `.miniapp` 压缩包分发、通过 `cherry-miniapp://<appId>/` 在不透明源沙箱 `<webview>` 中运行、通过 manifest 授权 `window.cherry` 能力的静态 Web 应用；与 `Plugin` 严格区分。 | [Mini App 参考](./references/mini-app/README.md) |
 | `Capability` | **能力声明**：经声明并强制执行的特性边界，包括智能体运行时的实测能力描述符（`RuntimeCapabilities`）或 `Mini App` 在 manifest 中声明的 `window.cherry.*` 权限。 | [Mini App 参考](./references/mini-app/README.md) |
 

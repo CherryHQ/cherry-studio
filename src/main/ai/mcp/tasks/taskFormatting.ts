@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 
 import type { CallToolResult } from '@modelcontextprotocol/client'
 
+import type { McpTaskSummary } from '@cherrystudio/protocol/domain/mcp'
 import {
   MCP_TASK_JOB_TYPE,
   type McpTaskJobInput,
@@ -13,7 +14,6 @@ import {
   rowToMcpTaskSummary
 } from '@data/services/McpAutomationReadService'
 import { defangSystemReminderTags } from '@main/ai/untrustedContent'
-import type { McpTaskSummary } from '@shared/types/mcpTasks'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 export {

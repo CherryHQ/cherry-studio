@@ -39,9 +39,10 @@ enter through the package exports.
   `formatGenUiIssue` turns each record into an English sentence for the model; a renderer localizes the records
   itself.
 - `genUiCatalog` defines every component: its group, whether it holds children, its description and its props.
-  Props expose design tokens only. `.default()` marks a token's default value. `GEN_UI_ICON_NAMES` lists the icon
-  names, which describe meaning. `GEN_UI_LUCIDE_ICONS` maps each to the Lucide icon Desktop and Mobile draw it
-  with today, for reference; documents keep the meaning-based name.
+  Props expose design tokens only. `.default()` marks a token's default value. `Icon.name` is the portable
+  meaning. `GEN_UI_LUCIDE_ICONS` maps known names to glyphs. An optional `symbol` can name any local glyph
+  in kebab case (up to 64 characters), such as `git-branch`. A reader that lacks the glyph renders `name`.
+  Readers never treat a symbol as a URL, file path or module specifier.
 - `genUiInputSchema` is the strict `render_ui` tool input schema. It admits only the current catalog and leaves
   defaults out, so a stored input is exactly what the model sent.
 - `repairGenUiInput` decodes a JSON-encoded `elements` array once, returning a repaired input only if it

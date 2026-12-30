@@ -314,7 +314,13 @@ export function gatewayPromptOptions(
     ...(request.internal && request.agentSessionId && { repairRejectedRequest: true }),
     ...(request.allowCallerFallbacks && { allowCallerFallbacks: true }),
     ...(usageContext ? { usageContext } : {}),
-    ...(request.agentSessionId ? { conversationId: request.conversationId, tokenUsageSource: 'agent' as const } : {}),
+    ...(request.agentSessionId
+      ? {
+          verifiedAgentSessionId: request.agentSessionId,
+          conversationId: request.conversationId,
+          tokenUsageSource: 'agent' as const
+        }
+      : {}),
     idleTimeoutMs,
     maxRetries: request.maxRetries ?? (0 as const)
   }

@@ -1,5 +1,6 @@
 import type { UpdateInfo } from 'builder-util-runtime'
 
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import type {
   LocalAgentConfigOption,
   LocalAgentModelCatalog,
@@ -9,7 +10,6 @@ import type {
 import type { DoctorState } from '@shared/types/doctor'
 import type { DoctorAgentState } from '@shared/types/doctorAgent'
 import type { AbsoluteFilePath, FileType } from '@shared/types/file'
-import type { McpTool } from '@shared/types/mcp'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 
 import type { AgentSessionApiRetryState } from '../../ai/agentSessionApiRetry'

@@ -3,6 +3,7 @@ import {
   Volume2,
   Boxes,
   ScanText,
+  ShieldCheck,
   ArrowUpDown,
   ChevronsUpDown,
   Download,
@@ -59,7 +60,9 @@ const publisher = ({ display }: BrowserEntry) =>
 function Logo({ model, size }: { model: BrowserEntry; size: number }) {
   const logo = model.display?.logo
   const Icon = useIcon((logo && resolveProviderIconRef(logo)) || getModelLogoRef(model))
-  const Fallback = { asr: Mic, tts: Volume2, embedding: Boxes, ocr: ScanText, llm: Cpu }[model.task]
+  const Fallback = { asr: Mic, tts: Volume2, embedding: Boxes, ocr: ScanText, redaction: ShieldCheck, llm: Cpu }[
+    model.task
+  ]
   return Icon ? (
     <Icon.Avatar size={size} className="shrink-0 rounded-xl" />
   ) : (

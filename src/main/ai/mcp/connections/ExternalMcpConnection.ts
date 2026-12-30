@@ -27,12 +27,13 @@ import { StdioClientTransport, type StdioServerParameters } from '@modelcontextp
 import { net } from 'electron'
 
 import { application } from '@application'
+import type { McpServerType } from '@cherrystudio/protocol/domain/mcp'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { isOutsidePath } from '@main/utils/file'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
 import { removeEnvProxy } from '@main/utils/processRunner'
-import type { McpOAuthConfig, McpServer, McpServerType } from '@shared/data/types/mcpServer'
+import type { McpOAuthConfig, McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 import { McpConfigurationError, normalizeMcpTransportError } from '../failureFacts'

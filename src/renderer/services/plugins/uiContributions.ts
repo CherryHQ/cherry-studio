@@ -4,15 +4,15 @@ import {
   PluginError,
   PluginErrorCode
 } from '@cherrystudio/plugin-sdk'
+import { buildIndex, type CommandBatch } from '@renderer/services/command'
+import type { ExtensionPoint } from '@renderer/types/plugin'
 import {
   normalizePluginLocale,
-  type ExtensionPoint,
   type PluginSettingsContribution,
   type PluginI18nBundle,
   type PluginI18nLoader,
   type UiPluginI18nConfig
-} from '@cherrystudio/plugin-sdk/ui'
-import { buildIndex, type CommandBatch } from '@renderer/services/command'
+} from '@renderer/utils/pluginUi'
 
 import type { SlotEntry, UiModule, activateUiPlugin } from './pluginActivation'
 

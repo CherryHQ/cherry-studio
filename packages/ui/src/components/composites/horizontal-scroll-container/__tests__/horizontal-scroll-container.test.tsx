@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import HorizontalScrollContainer from '../index'
@@ -129,5 +129,89 @@ describe('HorizontalScrollContainer', () => {
     })
 
     expect(await screen.findByRole('button', { name: 'Scroll right' })).toBeInTheDocument()
+  })
+
+  it('scrolls horizontally when a vertical mouse wheel turns over the strip', () => {
+    render(
+      <HorizontalScrollContainer {...accessibleLabels}>
+        <span data-testid="scroll-item">Item</span>
+      </HorizontalScrollContainer>
+    )
+    const scrollElement = getScrollElement()
+    setElementSize(scrollElement, { clientWidth: 100, scrollLeft: 0, scrollWidth: 300 })
+
+    const wheelEvent = createEvent.wheel(scrollElement, { deltaY: 60 })
+    fireEvent(scrollElement, wheelEvent)
+
+    expect(scrollElement.scrollLeft).toBe(60)
+    expect(wheelEvent.defaultPrevented).toBe(true)
+  })
+
+  it('converts line-based wheel deltas to pixels', () => {
+    render(
+      <HorizontalScrollContainer {...accessibleLabels}>
+        <span data-testid="scroll-item">Item</span>
+      </HorizontalScrollContainer>
+    )
+    const scrollElement = getScrollElement()
+    setElementSize(scrollElement, { clientWidth: 100, scrollLeft: 0, scrollWidth: 300 })
+
+    fireEvent(scrollElement, createEvent.wheel(scrollElement, { deltaMode: 1, deltaY: 3 }))
+
+    expect(scrollElement.scrollLeft).toBe(48)
+  })
+
+  it('leaves the wheel to the page once the strip reaches its end', () => {
+    render(
+      <HorizontalScrollContainer {...accessibleLabels}>
+        <span data-testid="scroll-item">Item</span>
+      </HorizontalScrollContainer>
+    )
+    const scrollElement = getScrollElement()
+    setElementSize(scrollElement, { clientWidth: 100, scrollLeft: 200, scrollWidth: 300 })
+
+    const wheelEvent = createEvent.wheel(scrollElement, { deltaY: 60 })
+    fireEvent(scrollElement, wheelEvent)
+
+    expect(scrollElement.scrollLeft).toBe(200)
+    expect(wheelEvent.defaultPrevented).toBe(false)
+  })
+
+  it('ignores wheel gestures it does not own', () => {
+    render(
+      <HorizontalScrollContainer {...accessibleLabels}>
+        <span data-testid="scroll-item">Item</span>
+      </HorizontalScrollContainer>
+    )
+    const scrollElement = getScrollElement()
+    setElementSize(scrollElement, { clientWidth: 100, scrollLeft: 0, scrollWidth: 300 })
+
+    const horizontalGesture = createEvent.wheel(scrollElement, { deltaX: 100, deltaY: 10 })
+    const zoomGesture = createEvent.wheel(scrollElement, { ctrlKey: true, deltaY: 60 })
+    const shiftGesture = createEvent.wheel(scrollElement, { deltaY: 60, shiftKey: true })
+    fireEvent(scrollElement, horizontalGesture)
+    fireEvent(scrollElement, zoomGesture)
+    fireEvent(scrollElement, shiftGesture)
+
+    expect(scrollElement.scrollLeft).toBe(0)
+    expect(horizontalGesture.defaultPrevented).toBe(false)
+    expect(zoomGesture.defaultPrevented).toBe(false)
+    expect(shiftGesture.defaultPrevented).toBe(false)
+  })
+
+  it('does not consume the wheel when the strip has nothing to scroll', () => {
+    render(
+      <HorizontalScrollContainer {...accessibleLabels}>
+        <span data-testid="scroll-item">Item</span>
+      </HorizontalScrollContainer>
+    )
+    const scrollElement = getScrollElement()
+    setElementSize(scrollElement, { clientWidth: 100, scrollLeft: 0, scrollWidth: 100 })
+
+    const wheelEvent = createEvent.wheel(scrollElement, { deltaY: 60 })
+    fireEvent(scrollElement, wheelEvent)
+
+    expect(scrollElement.scrollLeft).toBe(0)
+    expect(wheelEvent.defaultPrevented).toBe(false)
   })
 })

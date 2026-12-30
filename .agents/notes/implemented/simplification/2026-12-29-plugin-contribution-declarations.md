@@ -79,7 +79,7 @@ The SDK, host, plugins and fixtures share one first-release contract. There are 
 
 ## Consequences
 
-Registration tests exercise the installed package. Its build still consumes the SVG assets under `src/ui/assets`. A visible-only catalog cannot detect an omitted user choice, so every new setting needs a consumer test.
+Registration tests exercise the installed package. GitHub packages its icons from `src/assets` and bundles React with its Worker. The [renderer adapter](../../../../src/renderer/components/plugins/surfaceModule.tsx) mounts the Server’s contributions using internal slot tokens. A visible-only catalog cannot detect an omitted user choice, so every new setting needs a consumer test.
 
 ## Verification
 
