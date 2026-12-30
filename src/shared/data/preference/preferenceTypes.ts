@@ -378,7 +378,7 @@ export type WebSearchProviderOverride = {
   capabilities?: WebSearchProviderCapabilityOverrides
   engines?: string[]
   basicAuthUsername?: string
-  basicAuthPassword?: string
+  basicAuthPassword?: string | null
 }
 
 export type WebSearchProviderOverrides = Partial<Record<WebSearchProviderId, WebSearchProviderOverride>>

@@ -33,6 +33,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import { parseKeyValueString } from '@renderer/utils/env'
 import { cn } from '@renderer/utils/style'
+import { vaultMask } from '@renderer/utils/vaultCredentials'
 import {
   type McpOAuthConfig,
   type McpServer,
@@ -57,7 +58,17 @@ export const buildMcpSchema = (t: (key: string) => string) =>
       baseUrl: z.string().optional(),
       command: z.string().optional(),
       registryUrl: z.string().optional(),
-      args: z.string().optional(),
+      args: z
+        .string()
+        .refine(
+          (value) =>
+            value
+              .split('\n')
+              .filter((arg) => arg.trim())
+              .every((arg, index) => !arg.includes(vaultMask) || arg === vaultMask + '[' + index + ']'),
+          t('settings.vault.reenterArgs')
+        )
+        .optional(),
       env: z.string().optional(),
       isActive: z.boolean().optional(),
       headers: z.string().optional(),
@@ -508,6 +519,7 @@ export function McpArgsField({ form }: Pick<FieldsProps, 'form'>) {
           <FormControl>
             <Textarea.Input rows={3} placeholder={`arg1\narg2`} className={codeAreaClassName} {...field} />
           </FormControl>
+          <FormMessage />
         </FormItem>
       )}
     />

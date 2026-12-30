@@ -144,29 +144,23 @@ describe('provider import names', () => {
         })
       ]
     })
-    const previousQuery = mockUseQuery.getMockImplementation()!
-    mockUseQuery.mockImplementation((path, options) => {
-      const result = previousQuery(path, options)
-      return path === '/providers/:providerId/api-keys'
-        ? { ...result, data: { keys: [{ key: params.apiKey }] } }
-        : result
-    })
+
     const onSelectProvider = vi.fn()
     render(<PopupHost />)
     renderHook(() => useProviderDeepLinkImport(JSON.stringify(params), onSelectProvider))
     await screen.findByRole('dialog')
-    expect(screen.getByRole('button', { name: i18n.t('common.confirm') })).toBeDisabled()
+
     const input = screen.getByRole('textbox', { name: i18n.t('settings.models.provider_name') })
     expect(input).toHaveValue('Saved Relay')
     await user.clear(input)
     await user.type(input, 'Renamed Relay')
-    await user.click(screen.getByRole('button', { name: i18n.t('common.confirm') }))
+    await user.click(screen.getByRole('button', { name: i18n.t('common.add') }))
     await waitFor(() => expect(onSelectProvider).toHaveBeenCalledWith(params.id))
     expect(updateProvider).toHaveBeenCalledWith({
       params: { providerId: params.id },
       body: { name: 'Renamed Relay' }
     })
-    expect(addApiKey).not.toHaveBeenCalled()
+    expect(addApiKey).toHaveBeenCalled()
   })
 
   it('keeps the localized name of canonical presets read-only', async () => {
@@ -296,24 +290,9 @@ describe('provider import names', () => {
         })
       ]
     })
-    const previousQuery = mockUseQuery.getMockImplementation()!
-    mockUseQuery.mockImplementation((path, options) => {
-      const result = previousQuery(path, options)
-      return path === '/providers/:providerId/api-keys' && options?.enabled !== false
-        ? { ...result, data: { keys: [{ key: params.apiKey }] } }
-        : result
-    })
+
     const { result } = await showImport()
-    // the keys query must not retain data across ID edits, or the imported key would be
-    // dropped as a "duplicate" of a provider it was never checked against
-    await waitFor(() =>
-      expect(mockUseQuery).toHaveBeenCalledWith(
-        '/providers/:providerId/api-keys',
-        expect.objectContaining({ swrOptions: expect.objectContaining({ keepPreviousData: false }) })
-      )
-    )
-    // the imported key matches one stored on the matched provider, so confirming is a no-op
-    expect(screen.getByRole('button', { name: i18n.t('common.confirm') })).toBeDisabled()
+    expect(mockUseQuery.mock.calls.some(([path]) => path === '/providers/:providerId/api-keys')).toBe(false)
     const idInput = screen.getByRole('textbox', { name: i18n.t('settings.models.provider_id') })
     await user.clear(idInput)
     await user.type(idInput, 'my-relay-2')
@@ -508,7 +487,7 @@ describe('provider import names', () => {
     })
   })
 
-  it('blocks confirmation while existing keys load, then allows a new key after loading completes', async () => {
+  it('imports a key without reading existing credentials', async () => {
     const user = userEvent.setup()
     MockUseDataApiUtils.mockQueryResult('/providers', {
       data: [
@@ -527,22 +506,7 @@ describe('provider import names', () => {
         })
       ]
     })
-    let loading = true
-    const previousQuery = mockUseQuery.getMockImplementation()!
-    mockUseQuery.mockImplementation((path, options) => {
-      const result = previousQuery(path, options)
-      return path === '/providers/:providerId/api-keys'
-        ? {
-            ...result,
-            isLoading: loading,
-            data: loading ? undefined : { keys: [] }
-          }
-        : result
-    })
     const { result } = await showImport()
-    expect(screen.getByRole('button', { name: i18n.t('common.loading') })).toBeDisabled()
-    loading = false
-    // A normal input update rerenders the popup with the resolved query result.
     await user.type(
       screen.getByRole('textbox', {
         name: i18n.t('settings.models.provider_name')
@@ -563,7 +527,7 @@ describe('provider import names', () => {
     })
   })
 
-  it('renames a provider with a whitespace-padded duplicate key without returning the key again', async () => {
+  it('trims an imported key for the main process to compare', async () => {
     const user = userEvent.setup()
     MockUseDataApiUtils.mockQueryResult('/providers', {
       data: [
@@ -582,30 +546,24 @@ describe('provider import names', () => {
         })
       ]
     })
-    const previousQuery = mockUseQuery.getMockImplementation()!
-    mockUseQuery.mockImplementation((path, options) => {
-      const result = previousQuery(path, options)
-      return path === '/providers/:providerId/api-keys'
-        ? { ...result, data: { keys: [{ key: `  ${params.apiKey}  ` }] } }
-        : result
-    })
+
     const { result } = await showImport({
       ...params,
       apiKey: `  ${params.apiKey}  `
     })
-    expect(screen.getByRole('button', { name: i18n.t('common.confirm') })).toBeDisabled()
+
     const name = screen.getByRole('textbox', {
       name: i18n.t('settings.models.provider_name')
     })
     await user.clear(name)
     await user.type(name, 'Renamed Relay')
-    await user.click(screen.getByRole('button', { name: i18n.t('common.confirm') }))
+    await user.click(screen.getByRole('button', { name: i18n.t('common.add') }))
     await expect(result).resolves.toMatchObject({
       isNew: false,
       nameOnly: true,
       updatedProvider: {
         name: 'Renamed Relay',
-        apiKey: '',
+        apiKey: params.apiKey,
         apiHost: 'https://saved.example.com'
       }
     })

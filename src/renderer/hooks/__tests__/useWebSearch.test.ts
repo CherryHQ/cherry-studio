@@ -28,7 +28,7 @@ describe('useWebSearch', () => {
       zhipu: { apiKeys: [] }
     })
     MockUseDataApiUtils.mockQueryData('/providers/:providerId/api-keys', {
-      keys: [{ id: 'zhipu-key', key: ' model-provider-key ', isEnabled: true }]
+      keys: [{ id: 'zhipu-key', hasKey: true, maskedKey: ' model-provider-key ', isEnabled: true }]
     })
 
     const { result } = renderHook(() => useWebSearchProviders())
@@ -41,7 +41,7 @@ describe('useWebSearch', () => {
       zhipu: { apiKeys: ['stale-web-search-key'] }
     })
     MockUseDataApiUtils.mockQueryData('/providers/:providerId/api-keys', {
-      keys: [{ id: 'zhipu-key', key: 'current-model-provider-key', isEnabled: true }]
+      keys: [{ id: 'zhipu-key', hasKey: true, maskedKey: 'current-model-provider-key', isEnabled: true }]
     })
 
     const { result } = renderHook(() => useWebSearchProviders())
@@ -72,6 +72,19 @@ describe('useWebSearch', () => {
     expect(result.current.defaultSearchKeywordsProvider).toBeUndefined()
   })
 
+  it('deletes the previous password when only the SearXNG username changes', async () => {
+    const key = 'chat.web_search.provider_overrides'
+    MockUsePreferenceUtils.setPreferenceValue(key, {
+      searxng: { basicAuthUsername: 'first', basicAuthPassword: '••••••••' }
+    })
+    const { result } = renderHook(() => useWebSearchProviders())
+    await act(async () => {
+      await result.current.setBasicAuth('searxng', { username: 'second' })
+    })
+    expect(MockUsePreferenceUtils.getPreferenceValue(key)).toMatchObject({
+      searxng: { basicAuthUsername: 'second', basicAuthPassword: null }
+    })
+  })
   it('updates one provider API keys while preserving other provider overrides', async () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.web_search.provider_overrides', {
       tavily: {
