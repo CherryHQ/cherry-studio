@@ -25,12 +25,12 @@ vi.mock('ws', () => {
 import { createDiscordAdapter } from '../discord/DiscordAdapter'
 import { connectWithRuntime } from './connectWithRuntime'
 
-function createAdapter() {
+function createAdapter(allowedChannelIds: string[] = []) {
   return createDiscordAdapter({
     channelId: 'ch-discord-1',
     channelType: 'discord',
     agentId: 'agent-1',
-    channelConfig: { bot_token: 'token', allowed_channel_ids: [] }
+    channelConfig: { bot_token: 'token', allowed_channel_ids: allowedChannelIds }
   })
 }
 
@@ -878,6 +878,28 @@ describe('DiscordAdapter gateway reconnect lifecycle', () => {
     }
   })
 })
+
+it.each(['123456789012345678', 'channel:123456789012345678', 'dm:123456789012345678'])(
+  'delivers Discord notifications and streamed replies to configured recipient %s',
+  async (recipient) => {
+    const adapter = createAdapter([recipient])
+    const [chatId] = adapter.notifyChatIds
+    mockNetFetch.mockReset().mockImplementation(async () => Response.json({ id: 'draft' }))
+
+    await adapter.sendMessage(chatId, 'Notification')
+    await adapter.sendTypingIndicator(chatId)
+    await adapter.onTextUpdate(chatId, 'Working')
+    expect(await adapter.onStreamComplete(chatId, 'Done')).toBe(true)
+
+    const channel = 'https://discord.com/api/v10/channels/123456789012345678'
+    expect(mockNetFetch.mock.calls.map(([url]) => url)).toEqual([
+      `${channel}/messages`,
+      `${channel}/typing`,
+      `${channel}/messages`,
+      `${channel}/messages/draft`
+    ])
+  }
+)
 
 it('delivers the full final reply through the Discord draft and follow-up messages', async ({ onTestFinished }) => {
   vi.useFakeTimers()

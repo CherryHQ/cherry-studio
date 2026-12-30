@@ -82,6 +82,11 @@ type DiscordMessage = {
  */
 const DISCORD_STREAM_THROTTLE_MS = 1200
 
+// The allowlist accepts raw IDs as well as channel:<id> and dm:<id>.
+function resolveDiscordChannelId(chatId: string): string {
+  return encodeURIComponent(chatId.split(':')[1] ?? chatId)
+}
+
 /**
  * Manages a single streaming response by creating a message, then
  * editing it in-place with throttled updates via FlushController.
@@ -754,7 +759,7 @@ class DiscordAdapter extends ChannelAdapter {
 
   // oxlint-disable-next-line no-unused-vars -- abstract method signature
   async sendMessage(chatId: string, text: string, _opts?: SendMessageOptions): Promise<void> {
-    await this.postChunks(chatId.split(':')[1], splitMarkdownMessage(text, DISCORD_MAX_LENGTH))
+    await this.postChunks(resolveDiscordChannelId(chatId), splitMarkdownMessage(text, DISCORD_MAX_LENGTH))
   }
 
   private async postChunks(channelId: string, chunks: string[], continuing = false): Promise<void> {
@@ -770,7 +775,7 @@ class DiscordAdapter extends ChannelAdapter {
   }
 
   async sendTypingIndicator(chatId: string): Promise<void> {
-    const channelId = chatId.split(':')[1]
+    const channelId = resolveDiscordChannelId(chatId)
     try {
       await this.apiRequest(`${DISCORD_API_BASE}/channels/${channelId}/typing`, {
         method: 'POST'
@@ -783,7 +788,7 @@ class DiscordAdapter extends ChannelAdapter {
   // ─── Streaming ─────────────────────────────────────────────────
 
   override async onTextUpdate(chatId: string, fullText: string): Promise<void> {
-    const discordChannelId = chatId.split(':')[1]
+    const discordChannelId = resolveDiscordChannelId(chatId)
     let controller = this.streamingControllers.get(chatId)
     if (!controller || controller.completed) {
       controller = new DiscordStreamingController(
