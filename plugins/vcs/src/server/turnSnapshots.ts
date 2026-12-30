@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
 import path from 'node:path'
 
 import { type CallOptions, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import type { PluginCacheHandle, ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
+import type { PluginCache, PluginCacheNamespace, ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
 import type { AgentTurnAfterInput, AgentTurnBeforeInput } from '@cherrystudio/plugin-sdk/server/agent'
 
 import type { VcsProvider } from '../contract'
 import type { VcsTurnSnapshotsUpdatedPayload } from '../contract/events'
+import { normalizeWorkspaceKeyPath } from './repo'
 import { type VcsTurnSnapshotDto, type VcsTurnSnapshotIncompleteReason, VcsTurnSnapshotSchema } from './rpcContract'
 
 const DEFAULT_SNAPSHOT_MAX_FILES = 10_000
@@ -15,9 +15,9 @@ const DEFAULT_SNAPSHOT_MAX_FILES = 10_000
 const DEFAULT_BEFORE_SNAPSHOT_TIMEOUT_MS = 2_500
 const DEFAULT_AFTER_SNAPSHOT_TIMEOUT_MS = 5_000
 const MAX_STORED_TURNS_PER_WORKSPACE = 50
-const CACHE_KEY_PREFIX = 'turn-snapshots.workspace.'
 
 interface PendingTurnCapture {
+  readonly turns: PluginCacheNamespace<VcsTurnSnapshotDto[]>
   readonly sessionId: string
   readonly assistantMessageId: string
   readonly workspacePath: string
@@ -28,18 +28,8 @@ interface PendingTurnCapture {
   incompleteReason?: VcsTurnSnapshotIncompleteReason
 }
 
-function normalizeWorkspaceKeyPath(workspacePath: string): string {
-  const resolved = path.resolve(workspacePath)
-  try {
-    return realpathSync(resolved)
-  } catch {
-    return resolved
-  }
-}
-
 function storageKeyForPath(normalizedPath: string): string {
-  const digest = createHash('sha256').update(normalizedPath).digest('hex').slice(0, 16)
-  return `${CACHE_KEY_PREFIX}${digest}`
+  return 'workspace.' + createHash('sha256').update(normalizedPath).digest('hex').slice(0, 16)
 }
 
 function pendingKey(sessionId: string, assistantMessageId: string): string {
@@ -98,7 +88,7 @@ export interface TurnSnapshotManager {
  */
 export function createTurnSnapshotManager(deps: {
   readonly provider: Pick<VcsProvider, 'detectRepository' | 'captureTreeSnapshot' | 'getDiffSummary'>
-  readonly cache: Pick<PluginCacheHandle, 'get' | 'set'>
+  readonly cache: PluginCache
   readonly logger?: Pick<ServerPluginLogger, 'debug' | 'warn'>
   readonly onSnapshotSaved?: (payload: VcsTurnSnapshotsUpdatedPayload) => void
   readonly maxFiles?: number
@@ -113,8 +103,13 @@ export function createTurnSnapshotManager(deps: {
   const activeCheckoutTurns = new Map<string, Set<string>>()
   const inFlightBefore = new Map<string, Promise<void>>()
   const inFlightAfterBySession = new Map<string, Promise<void>>()
-  function readTurnsByKey(storageKey: string): VcsTurnSnapshotDto[] {
-    const raw = deps.cache.get<unknown>(storageKey)
+  const openTurns = (storageKey: string) =>
+    deps.cache.namespace<VcsTurnSnapshotDto[]>(`turn-snapshots:${storageKey}`, { persist: true, maxEntries: 1 })
+  function readTurnsByKey(storageKey: string, turns = openTurns(storageKey)): VcsTurnSnapshotDto[] {
+    const raw =
+      turns.get('a') ??
+      turns.get('b') ??
+      deps.cache.namespace<VcsTurnSnapshotDto[]>('turn-snapshots', { persist: true }).get(storageKey)
     if (!Array.isArray(raw)) return []
     return raw.flatMap((item) => {
       const parsed = VcsTurnSnapshotSchema.safeParse(item)
@@ -134,6 +129,8 @@ export function createTurnSnapshotManager(deps: {
     if (!workspacePath) return
 
     const key = pendingKey(input.sessionId, input.assistantMessageId)
+    const storageKey = storageKeyForPath(normalizeWorkspaceKeyPath(workspacePath))
+    const turns = openTurns(storageKey)
     const startedAt = Date.now()
     const deadline = startedAt + beforeTimeoutMs
     const callerSignal = opts?.signal as AbortSignal | undefined
@@ -159,8 +156,8 @@ export function createTurnSnapshotManager(deps: {
     if (!repo) return
 
     const checkoutKey = normalizeWorkspaceKeyPath(repo.root)
-    const storageKey = storageKeyForPath(normalizeWorkspaceKeyPath(workspacePath))
     const entry: PendingTurnCapture = {
+      turns,
       sessionId: input.sessionId,
       assistantMessageId: input.assistantMessageId,
       workspacePath,
@@ -277,7 +274,7 @@ export function createTurnSnapshotManager(deps: {
       })
 
       // Cache access is synchronous. Re-read after capture so concurrent completions keep each other's rows.
-      const existing = readTurnsByKey(captured.storageKey)
+      const existing = readTurnsByKey(captured.storageKey, captured.turns)
       const sameSession = existing.filter((item) => item.sessionId === input.sessionId)
       const previous = sameSession.find((item) => item.assistantMessageId === input.assistantMessageId)
       const base = {
@@ -293,7 +290,9 @@ export function createTurnSnapshotManager(deps: {
           ? { ...base, completeness: 'complete', ...changes }
           : { ...base, completeness: 'incomplete', incompleteReason: captured.incompleteReason ?? 'capture-failed' }
       const updated = sortTurnsNewestFirst([entry, ...existing.filter((item) => item !== previous)])
-      deps.cache.set(captured.storageKey, updated.slice(0, MAX_STORED_TURNS_PER_WORKSPACE))
+      // A failed set invalidates its key. Write to the unused slot so only a successful save evicts the old one.
+      const nextSlot = captured.turns.get('a') ? 'b' : 'a'
+      if (!captured.turns.set(nextSlot, updated.slice(0, MAX_STORED_TURNS_PER_WORKSPACE))) return
       deps.onSnapshotSaved?.({
         sessionId: input.sessionId,
         workspacePath: captured.workspacePath,
