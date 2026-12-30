@@ -102,12 +102,13 @@ export default function WordFilePreview({
     const container = containerRef.current
     const body = bodyRef.current
     if (!anchor || !container || !body) return
+    // oxlint-disable-next-line renderer-perf/no-sync-layout-read-in-layout-effect -- Pre-paint pinch-zoom scroll anchor prevents 1-frame jump after zoom commit.
     const rect = body.getBoundingClientRect()
     container.scrollLeft += rect.left + anchor.x * zoom - anchor.origin[0]
     container.scrollTop += rect.top + anchor.y * zoom - anchor.origin[1]
   }, [zoom])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const container = containerRef.current
     const body = bodyRef.current
     if (!fitWidth || !container || !body || pageCount <= 0) return
@@ -358,6 +359,7 @@ export default function WordFilePreview({
         minZoom,
         DOCX_PREVIEW_MAX_ZOOM
       )
+      // oxlint-disable-next-line renderer-perf/no-sync-layout-read-in-layout-effect -- Pre-paint pinch-zoom scroll anchor prevents 1-frame jump after zoom commit.
       const rect = body.getBoundingClientRect()
       pinchAnchorRef.current =
         nextZoom === currentZoom

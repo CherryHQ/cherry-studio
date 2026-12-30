@@ -1,11 +1,12 @@
 import type { FileDiffContentsLoader } from '@pierre/diffs'
-import { FileCode2, FoldVertical, UnfoldVertical } from 'lucide-react'
-import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, FileCode2, FoldVertical, UnfoldVertical } from 'lucide-react'
+import { memo, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { DiffFileContent, DiffFileFullContents, DiffFileSummary } from '@cherrystudio/plugin-sdk/ui/agent'
-import { Button, Tooltip } from '@cherrystudio/ui'
+import type { DiffFileContent, DiffFileFullContents, DiffFileSummary } from '@cherrystudio/protocol/ui/diff'
+import { Button, Checkbox, type CheckedState, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { cn } from '@renderer/utils/style'
 
 import { useDiffReview } from './DiffReviewContext'
 import { DiffSkeleton } from './DiffSkeleton'
@@ -14,6 +15,8 @@ import { type DiffLineComment, StyledDiffView } from './StyledDiffView'
 const logger = loggerService.withContext('DiffFileSection')
 // Start fetching a file diff slightly before it scrolls into view so the skeleton rarely shows.
 const LAZY_LOAD_ROOT_MARGIN = '240px 0px'
+// Keep a generous live window around the viewport and dehydrate distant sections into height-preserving placeholders.
+const OVERSCAN_ROOT_MARGIN = '1200px 0px'
 const TOOLBAR_BUTTON_CLASS = 'text-muted-foreground hover:bg-accent hover:text-foreground'
 
 export interface DiffFileSectionProps {
@@ -22,6 +25,8 @@ export interface DiffFileSectionProps {
   file: DiffFileSummary
   contextVersion: object | undefined
   selected: boolean
+  reviewed: boolean
+  canReview: boolean
 }
 
 export const DiffFileSection = memo(function DiffFileSection({
@@ -29,12 +34,16 @@ export const DiffFileSection = memo(function DiffFileSection({
   pluginId,
   file,
   contextVersion,
-  selected
+  selected,
+  reviewed,
+  canReview
 }: DiffFileSectionProps) {
   const { t } = useTranslation()
+  const reviewedCheckboxId = useId()
   const { state, actions, meta } = useDiffReview()
   const { registerSection, renderFileActions } = meta
   const sectionRef = useRef<HTMLDivElement | null>(null)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
   const setSectionElement = useCallback(
     (element: HTMLDivElement | null) => {
       sectionRef.current = element
@@ -42,26 +51,79 @@ export const DiffFileSection = memo(function DiffFileSection({
     },
     [file.path, registerSection]
   )
-  const [activated, setActivated] = useState(selected)
+
+  // Derive collapse from reviewed state so toggling reviewed or digest invalidation updates in one render.
+  const [manualCollapse, setManualCollapse] = useState<{ reviewed: boolean; collapsed: boolean } | null>(null)
+  const defaultCollapsed = reviewed && state.autoCollapseReviewed
+  const collapsed = manualCollapse && manualCollapse.reviewed === reviewed ? manualCollapse.collapsed : defaultCollapsed
+
+  const [activated, setActivated] = useState(() => selected && !collapsed)
+  const [inOverscan, setInOverscan] = useState(true)
+  const [commentDraftOpen, setCommentDraftOpen] = useState(false)
+  const [dehydratedHeight, setDehydratedHeight] = useState<number | null>(null)
+  const lastMeasuredHeightRef = useRef<number | null>(null)
+
   // Derive during render so selecting a file loads it in the same commit without a sync effect.
-  const isActivated = activated || selected
+  const isActivated = !collapsed && (activated || selected)
+  const isPinned = selected || commentDraftOpen
+  const isDehydrated = !collapsed && isActivated && !inOverscan && !isPinned && dehydratedHeight !== null
 
   useEffect(() => {
-    if (!state.panelActive || isActivated) return
+    if (!state.panelActive || collapsed || isActivated) return
     const element = sectionRef.current
     if (!element || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) setActivated(true)
       },
-      // The scroll viewport as root lets rootMargin prefetch beyond the visible clip.
       { root: element.closest('[data-slot="scroll-area-viewport"]'), rootMargin: LAZY_LOAD_ROOT_MARGIN }
     )
     observer.observe(element)
     return () => observer.disconnect()
-  }, [state.panelActive, isActivated])
+  }, [state.panelActive, collapsed, isActivated])
 
-  const [preview, setPreview] = useState<{ key: string; content: DiffFileContent } | null>(null)
+  useEffect(() => {
+    if (!state.panelActive || collapsed || !isActivated) return
+    const element = sectionRef.current
+    if (!element || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1]
+        if (!entry) return
+        if (entry.isIntersecting) {
+          setInOverscan(true)
+        } else {
+          const measured = bodyRef.current?.getBoundingClientRect().height
+          if (measured && measured > 0) {
+            lastMeasuredHeightRef.current = measured
+            setDehydratedHeight(measured)
+          } else if (lastMeasuredHeightRef.current) {
+            setDehydratedHeight(lastMeasuredHeightRef.current)
+          }
+          setInOverscan(false)
+        }
+      },
+      { root: element.closest('[data-slot="scroll-area-viewport"]'), rootMargin: OVERSCAN_ROOT_MARGIN }
+    )
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [state.panelActive, collapsed, isActivated])
+
+  // Record body height while hydrated so dehydration preserves scroll geometry across layout changes.
+  useEffect(() => {
+    if (collapsed || isDehydrated) return
+    const measured = bodyRef.current?.getBoundingClientRect().height
+    if (measured && measured > 0) lastMeasuredHeightRef.current = measured
+  }, [collapsed, isDehydrated, state.layoutVersion])
+
+  const requestKey = `${ownerKey}\0${file.path}`
+  const contentVersionKey = file.contentDigest ?? file.fingerprint
+  const { loadDiff, peekDiff, loadFullContents, readFullContents, toggleReviewed, refresh, comment, openFileInEditor } =
+    actions
+
+  const [preview, setPreview] = useState<{ key: string; version: string | undefined; content: DiffFileContent } | null>(
+    null
+  )
   const [resolvedFullContents, setResolvedFullContents] = useState<DiffFileFullContents | null | undefined>()
   const [diffLoading, setDiffLoading] = useState(false)
   const [diffError, setDiffError] = useState<string | null>(null)
@@ -69,23 +131,13 @@ export const DiffFileSection = memo(function DiffFileSection({
   const [expandUnchanged, setExpandUnchanged] = useState(false)
   const seqRef = useRef(0)
 
-  const requestKey = `${ownerKey}\0${file.path}`
-  const diffContent = preview?.key === requestKey ? preview.content : null
-  const { loadDiff, peekDiff, loadFullContents, readFullContents, refresh, comment, openFileInEditor } = actions
+  // Synchronously derive cached diff content during render so warm page/session switches paint with zero skeleton flash.
+  const cachedDiff = !collapsed && isActivated && !isDehydrated ? peekDiff(file, contextVersion, fullDiff) : undefined
+  const diffContent =
+    cachedDiff ?? (preview?.key === requestKey && preview.version === contentVersionKey ? preview.content : null)
 
   useEffect(() => {
-    if (!state.panelActive || !isActivated) return
-    const cached = peekDiff(file, contextVersion, fullDiff)
-    if (cached) {
-      setPreview((current) =>
-        current?.key === requestKey && current.content === cached ? current : { key: requestKey, content: cached }
-      )
-      setDiffLoading(false)
-      setDiffError(null)
-      setResolvedFullContents(undefined)
-      setExpandUnchanged(false)
-      return
-    }
+    if (!state.panelActive || collapsed || !isActivated || isDehydrated || cachedDiff) return
     const seq = ++seqRef.current
     const controller = new AbortController()
 
@@ -97,7 +149,7 @@ export const DiffFileSection = memo(function DiffFileSection({
       try {
         const content = await loadDiff(file, contextVersion, { full: fullDiff, signal: controller.signal })
         if (controller.signal.aborted || seq !== seqRef.current) return
-        setPreview({ key: requestKey, content })
+        setPreview({ key: requestKey, version: contentVersionKey, content })
         setDiffLoading(false)
       } catch (error) {
         if (controller.signal.aborted || seq !== seqRef.current) return
@@ -117,13 +169,16 @@ export const DiffFileSection = memo(function DiffFileSection({
   }, [
     state.panelActive,
     state.refreshSeq,
+    collapsed,
     isActivated,
+    isDehydrated,
+    cachedDiff,
     file,
     contextVersion,
+    contentVersionKey,
     fullDiff,
     requestKey,
     pluginId,
-    peekDiff,
     loadDiff
   ])
 
@@ -133,6 +188,8 @@ export const DiffFileSection = memo(function DiffFileSection({
       !state.panelActive ||
       !state.supportsFullContents ||
       !expandUnchanged ||
+      collapsed ||
+      isDehydrated ||
       diffLoading ||
       diffContent?.format !== 'hunks' ||
       resolvedFullContents !== undefined
@@ -151,6 +208,8 @@ export const DiffFileSection = memo(function DiffFileSection({
     state.panelActive,
     state.supportsFullContents,
     expandUnchanged,
+    collapsed,
+    isDehydrated,
     diffLoading,
     diffContent,
     file,
@@ -181,7 +240,19 @@ export const DiffFileSection = memo(function DiffFileSection({
     return (lineComment: DiffLineComment) => comment(file.path, lineComment)
   }, [comment, file.path])
 
+  const handleToggleCollapse = useCallback(() => {
+    setManualCollapse({ reviewed, collapsed: !collapsed })
+  }, [reviewed, collapsed])
+
+  const handleReviewedCheckedChange = useCallback(
+    (checked: CheckedState) => {
+      toggleReviewed(file, checked === true)
+    },
+    [file, toggleReviewed]
+  )
+
   const canExpandFullFile = Boolean(
+    !collapsed &&
     diffContent &&
     !diffContent.binary &&
     (diffContent.format !== 'hunks' || diffContent.hunks.length > 0) &&
@@ -191,95 +262,108 @@ export const DiffFileSection = memo(function DiffFileSection({
     resolvedFullContents !== null
   )
 
-  let body: ReactNode
-  if (!isActivated) {
-    body = (
-      <div className="flex flex-col gap-2 p-2" aria-hidden="true">
-        {['42%', '62%', '28%', '56%', '38%', '21%'].map((width) => (
-          <div key={width} className="h-3 rounded-sm bg-muted" style={{ width }} />
-        ))}
-      </div>
-    )
-  } else if (diffError) {
-    body = (
-      <div className="rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
-        {diffError}
-        <Button variant="ghost" size="sm" onClick={refresh}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    )
-  } else if (!diffContent) {
-    body = <DiffSkeleton split={state.diffStyle === 'split'} />
-  } else if (diffContent.format === 'hunks' && !diffContent.hunks.length && file.partial) {
-    body = <div className="py-6 text-center text-xs text-muted-foreground">{t('agent.diff.baseline_missing')}</div>
-  } else if (diffContent.binary) {
-    body = (
-      <div className="rounded-md border border-border-subtle bg-background-subtle px-3 py-4 text-center text-xs text-muted-foreground">
-        {t('agent.diff.binary_file_notice')}
-      </div>
-    )
-  } else if (diffContent.format === 'patch') {
-    body = (
-      <StyledDiffView
-        contentVersion={pluginId ? undefined : diffContent}
-        source={{
-          kind: 'patch',
-          filePath: diffContent.path,
-          previousPath: diffContent.previousPath,
-          patch: diffContent.patch
-        }}
-        diffStyle={state.diffStyle}
-        overflow={state.overflow}
-        disableFileHeader
-        expandUnchanged={expandUnchanged}
-        loadDiffFiles={loadDiffFiles}
-        onLineComment={handleLineComment}
-        emptyMessage={t('agent.diff.no_patch_content')}
-      />
-    )
-  } else if (
-    resolvedFullContents &&
-    expandUnchanged &&
-    resolvedFullContents.oldContents === resolvedFullContents.newContents
-  ) {
-    body = <div className="py-6 text-center text-xs text-muted-foreground">{t('agent.diff.no_net_changes')}</div>
-  } else if (resolvedFullContents && expandUnchanged) {
-    body = (
-      <StyledDiffView
-        contentVersion={pluginId ? undefined : resolvedFullContents}
-        source={{
-          kind: 'contents',
-          filePath: diffContent.path,
-          previousPath: diffContent.previousPath,
-          oldContents: resolvedFullContents.oldContents,
-          newContents: resolvedFullContents.newContents
-        }}
-        diffStyle={state.diffStyle}
-        overflow={state.overflow}
-        disableFileHeader
-        expandUnchanged={expandUnchanged}
-        onLineComment={handleLineComment}
-        emptyMessage={t('agent.diff.no_patch_content')}
-      />
-    )
-  } else {
-    body = (
-      <StyledDiffView
-        contentVersion={pluginId ? undefined : diffContent}
-        source={{
-          kind: 'hunks',
-          filePath: diffContent.path,
-          previousPath: diffContent.previousPath,
-          hunks: diffContent.hunks
-        }}
-        diffStyle={state.diffStyle}
-        overflow={state.overflow}
-        disableFileHeader
-        onLineComment={handleLineComment}
-        emptyMessage={t('agent.diff.no_patch_content')}
-      />
-    )
+  let body: ReactNode = null
+  if (!collapsed) {
+    if (isDehydrated && dehydratedHeight !== null) {
+      body = (
+        <div
+          data-testid="diff-section-dehydrated"
+          style={{ height: `${Math.round(dehydratedHeight)}px` }}
+          aria-hidden="true"
+        />
+      )
+    } else if (!isActivated) {
+      body = (
+        <div className="flex flex-col gap-2 p-2" aria-hidden="true">
+          {['42%', '62%', '28%', '56%', '38%', '21%'].map((width) => (
+            <div key={width} className="h-3 rounded-sm bg-muted" style={{ width }} />
+          ))}
+        </div>
+      )
+    } else if (diffError) {
+      body = (
+        <div className="rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
+          {diffError}
+          <Button variant="ghost" size="sm" onClick={refresh}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      )
+    } else if (!diffContent) {
+      body = <DiffSkeleton split={state.diffStyle === 'split'} />
+    } else if (diffContent.format === 'hunks' && !diffContent.hunks.length && file.partial) {
+      body = <div className="py-6 text-center text-xs text-muted-foreground">{t('agent.diff.baseline_missing')}</div>
+    } else if (diffContent.binary) {
+      body = (
+        <div className="rounded-md border border-border-subtle bg-background-subtle px-3 py-4 text-center text-xs text-muted-foreground">
+          {t('agent.diff.binary_file_notice')}
+        </div>
+      )
+    } else if (diffContent.format === 'patch') {
+      body = (
+        <StyledDiffView
+          contentVersion={diffContent}
+          source={{
+            kind: 'patch',
+            filePath: diffContent.path,
+            previousPath: diffContent.previousPath,
+            patch: diffContent.patch
+          }}
+          diffStyle={state.diffStyle}
+          overflow={state.overflow}
+          disableFileHeader
+          expandUnchanged={expandUnchanged}
+          loadDiffFiles={loadDiffFiles}
+          onLineComment={handleLineComment}
+          onCommentDraftOpenChange={setCommentDraftOpen}
+          emptyMessage={t('agent.diff.no_patch_content')}
+        />
+      )
+    } else if (
+      resolvedFullContents &&
+      expandUnchanged &&
+      resolvedFullContents.oldContents === resolvedFullContents.newContents
+    ) {
+      body = <div className="py-6 text-center text-xs text-muted-foreground">{t('agent.diff.no_net_changes')}</div>
+    } else if (resolvedFullContents && expandUnchanged) {
+      body = (
+        <StyledDiffView
+          contentVersion={pluginId ? undefined : resolvedFullContents}
+          source={{
+            kind: 'contents',
+            filePath: diffContent.path,
+            previousPath: diffContent.previousPath,
+            oldContents: resolvedFullContents.oldContents,
+            newContents: resolvedFullContents.newContents
+          }}
+          diffStyle={state.diffStyle}
+          overflow={state.overflow}
+          disableFileHeader
+          expandUnchanged={expandUnchanged}
+          onLineComment={handleLineComment}
+          onCommentDraftOpenChange={setCommentDraftOpen}
+          emptyMessage={t('agent.diff.no_patch_content')}
+        />
+      )
+    } else {
+      body = (
+        <StyledDiffView
+          contentVersion={pluginId ? undefined : diffContent}
+          source={{
+            kind: 'hunks',
+            filePath: diffContent.path,
+            previousPath: diffContent.previousPath,
+            hunks: diffContent.hunks
+          }}
+          diffStyle={state.diffStyle}
+          overflow={state.overflow}
+          disableFileHeader
+          onLineComment={handleLineComment}
+          onCommentDraftOpenChange={setCommentDraftOpen}
+          emptyMessage={t('agent.diff.no_patch_content')}
+        />
+      )
+    }
   }
 
   return (
@@ -287,10 +371,25 @@ export const DiffFileSection = memo(function DiffFileSection({
       ref={setSectionElement}
       data-testid="diff-file-section"
       data-file={file.path}
+      data-reviewed={reviewed ? 'true' : 'false'}
+      data-collapsed={collapsed ? 'true' : 'false'}
       className="border-b border-border-subtle last:border-b-0">
-      <div className="flex min-h-10 items-center justify-between gap-2 py-1 pr-2 pl-3">
+      <div className="flex min-h-10 items-center justify-between gap-2 py-1 pr-2 pl-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs">
-          <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={file.path}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className={cn(TOOLBAR_BUTTON_CLASS, 'size-6 shrink-0')}
+            data-testid="diff-section-collapse-toggle"
+            aria-label={collapsed ? t('agent.diff.expand_section') : t('agent.diff.collapse_section')}
+            aria-expanded={!collapsed}
+            onClick={handleToggleCollapse}>
+            {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+          </Button>
+          <span
+            className={cn('min-w-0 flex-1 truncate text-sm text-foreground', reviewed && 'text-muted-foreground')}
+            title={file.path}>
             {file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
           </span>
           {file.partial ? (
@@ -298,15 +397,38 @@ export const DiffFileSection = memo(function DiffFileSection({
           ) : !file.binary ? (
             <span
               title={pluginId ? undefined : t('agent.diff.cumulative')}
-              className="flex shrink-0 items-center gap-1 font-code text-[11px] tabular-nums">
+              className="font-code flex shrink-0 items-center gap-1 text-[11px] tabular-nums">
               <span className="text-success">+{file.additions}</span>
               <span className="text-destructive">-{file.deletions}</span>
             </span>
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {canReview ? (
+            <label
+              htmlFor={reviewedCheckboxId}
+              className={cn(
+                'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs transition-colors select-none',
+                reviewed
+                  ? 'border-success/30 bg-success/10 text-success'
+                  : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
+              )}>
+              <Checkbox
+                id={reviewedCheckboxId}
+                size="sm"
+                checked={reviewed}
+                data-testid="diff-section-reviewed-toggle"
+                className={cn(
+                  'size-3.5',
+                  reviewed && 'data-[state=checked]:border-success data-[state=checked]:text-success'
+                )}
+                onCheckedChange={handleReviewedCheckedChange}
+              />
+              <span>{t('agent.diff.reviewed')}</span>
+            </label>
+          ) : null}
           {renderFileActions?.(file)}
-          {resolvedFullContents === null && diffContent ? (
+          {!collapsed && resolvedFullContents === null && diffContent ? (
             <Button
               variant="ghost"
               size="sm"
@@ -351,7 +473,7 @@ export const DiffFileSection = memo(function DiffFileSection({
         </div>
       </div>
 
-      {diffContent?.truncated ? (
+      {!collapsed && diffContent?.truncated ? (
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-warning-border bg-warning-subtle px-3 py-1.5 text-xs text-warning-subtle-foreground">
           <span>{t('agent.diff.truncated_notice')}</span>
           {!fullDiff ? (
@@ -362,7 +484,8 @@ export const DiffFileSection = memo(function DiffFileSection({
         </div>
       ) : null}
 
-      {diffContent &&
+      {!collapsed &&
+      diffContent &&
       expandUnchanged &&
       resolvedFullContents &&
       'fromWorkspace' in resolvedFullContents &&
@@ -370,7 +493,11 @@ export const DiffFileSection = memo(function DiffFileSection({
         <div className="px-3 py-1 text-xs text-muted-foreground">{t('agent.diff.current_context')}</div>
       ) : null}
 
-      <div className="p-2">{body}</div>
+      {!collapsed ? (
+        <div ref={bodyRef} className="p-2">
+          {body}
+        </div>
+      ) : null}
     </div>
   )
 })

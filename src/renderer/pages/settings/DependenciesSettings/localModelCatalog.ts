@@ -10,6 +10,7 @@ export const GROUP_TITLE_KEYS = {
   llm: 'settings.dependencies.localModels.group.llm',
   embedding: 'settings.dependencies.localModels.group.embedding',
   ocr: 'settings.dependencies.localModels.group.ocr',
+  redaction: 'settings.dependencies.localModels.group.redaction',
   asr: 'settings.dependencies.localModels.group.asr',
   tts: 'settings.dependencies.localModels.group.tts'
 } as const satisfies Record<ModelTask, string>
@@ -21,6 +22,7 @@ export const CATEGORY_LABEL_KEYS = {
   llm: 'settings.dependencies.localModels.category.llm',
   embedding: 'settings.dependencies.localModels.category.embedding',
   ocr: 'settings.dependencies.localModels.category.ocr',
+  redaction: 'settings.dependencies.localModels.category.redaction',
   audio: 'settings.dependencies.localModels.category.audio'
 } as const
 type Category = keyof typeof CATEGORY_LABEL_KEYS

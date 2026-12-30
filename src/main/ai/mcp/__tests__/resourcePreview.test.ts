@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { McpResource } from '@shared/types/mcp'
+import type { McpResource } from '@cherrystudio/protocol/domain/mcp'
 
 const getResource = vi.fn()
 

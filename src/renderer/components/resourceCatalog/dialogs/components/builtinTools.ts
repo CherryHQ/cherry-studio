@@ -33,7 +33,7 @@ export function getAgentBuiltinTools(agentType: AgentType, hasKnowledgeScope: bo
 
   const groups: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_GROUPS.map((group) => ({ ...group }))
   const pluginTools: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_CATALOG.filter(
-    (entry) => entry.exposure === 'user' && (hasKnowledgeScope || !entry.requiresKnowledgeScope)
+    (entry) => hasKnowledgeScope || !entry.requiresKnowledgeScope
   ).map((entry) => ({
     id: buildRawMcpToolName(entry.server, entry.tool),
     labelKey: entry.labelKey ?? `agent.tools.builtin.${entry.tool}.label`,

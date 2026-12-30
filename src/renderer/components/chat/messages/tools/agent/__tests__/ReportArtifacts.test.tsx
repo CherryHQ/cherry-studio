@@ -8,6 +8,8 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
 import { setInlineFilePathHomePath } from '@renderer/utils/filePath'
+import { fileErrorCodes } from '@shared/ipc/errors/file'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 
 import { MessageListProvider } from '../../../MessageListProvider'
@@ -409,6 +411,65 @@ describe('MessageReportArtifacts', () => {
         path: '/workspace/dist/report.md'
       })
       expect(copyText).toHaveBeenCalledWith('/workspace/dist/report.md', { successMessage: 'Copied' })
+    })
+  })
+
+  it('notifies file not found when revealing a missing artifact fails with OPEN_TARGET_UNAVAILABLE missing', async () => {
+    const user = userEvent.setup()
+    const notifyError = vi.fn()
+    vi.mocked(ipcApi.request).mockRejectedValueOnce(
+      new IpcError(fileErrorCodes.OPEN_TARGET_UNAVAILABLE, 'unavailable', {
+        path: '/workspace/missing.md',
+        reason: 'missing'
+      })
+    )
+
+    renderWithProvider(
+      <MessageReportArtifacts
+        toolResponses={[
+          artifactView({
+            input: { artifacts: [{ path: '/workspace/missing.md' }] }
+          })
+        ]}
+      />,
+      { notifyError }
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Open with missing.md' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Finder' }))
+
+    await waitFor(() => {
+      expect(notifyError).toHaveBeenCalledWith('File not found')
+    })
+  })
+
+  it.each([
+    new IpcError(fileErrorCodes.OPEN_TARGET_UNAVAILABLE, 'unavailable', {
+      path: '/workspace/locked.md',
+      reason: 'inaccessible'
+    }),
+    new Error('boom')
+  ])('notifies open file error when revealing an artifact fails for non-missing reasons (%#)', async (revealError) => {
+    const user = userEvent.setup()
+    const notifyError = vi.fn()
+    vi.mocked(ipcApi.request).mockRejectedValueOnce(revealError)
+
+    renderWithProvider(
+      <MessageReportArtifacts
+        toolResponses={[
+          artifactView({
+            input: { artifacts: [{ path: '/workspace/locked.md' }] }
+          })
+        ]}
+      />,
+      { notifyError }
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Open with locked.md' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Finder' }))
+
+    await waitFor(() => {
+      expect(notifyError).toHaveBeenCalledWith('Failed to open file')
     })
   })
 

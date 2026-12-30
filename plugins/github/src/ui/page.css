@@ -1,0 +1,12 @@
+@import 'tailwindcss' source(none);
+@import 'tw-animate-css';
+@import '@cherrystudio/ui/styles/tailwind.css';
+
+@source './';
+@source not './__tests__';
+
+@layer base {
+  body {
+    @apply overflow-hidden;
+  }
+}

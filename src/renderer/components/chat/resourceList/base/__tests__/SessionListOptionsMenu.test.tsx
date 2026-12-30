@@ -6,17 +6,17 @@ import { Activity } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { defineUiPlugin, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentSessionSidebarBadgeSlot,
-  type AgentSessionSidebarBadgeSlotContribution
-} from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as Ui from '@cherrystudio/ui'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { ipcApi } from '@renderer/ipc'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
 import * as PluginRegistry from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  agentSessionSidebarBadgeSlot,
+  type AgentSessionSidebarBadgeSlotContribution
+} from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin, getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { DEFAULT_AGENT_SESSION_SHOW_CONFIG } from '@shared/data/types/conversationList'
 
 import { SessionListOptionsMenu } from '../SessionListOptionsMenu'
@@ -225,7 +225,7 @@ describe('SessionListOptionsMenu', () => {
     const pending = Promise.withResolvers<void>()
     const registry = new PluginRegistry.UiPluginRegistry()
     const bridge = PluginRegistry.attachPluginI18nBridge(registry, testI18n)
-    const { i18n, versionControl } = versionControlPublication.declaration
+    const { i18n, badge } = versionControlPublication.declaration
     const vcs = defineUiPlugin({
       id: versionControlPlugin.id,
       i18n: {
@@ -238,7 +238,8 @@ describe('SessionListOptionsMenu', () => {
         }
       },
       setup(ctx) {
-        ctx.slots.register(agentSessionSidebarBadgeSlot, { ...versionControl!.badge!, component: () => null })
+        const { id, labelKey, order, defaultVisible } = badge!
+        ctx.slots.register(agentSessionSidebarBadgeSlot, { id, labelKey, order, defaultVisible, component: () => null })
       }
     })
     const registration = registry.registerPlugin(vcs)

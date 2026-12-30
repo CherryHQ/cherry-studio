@@ -55,7 +55,12 @@ export async function ocrImageToText(file: FileHandle, signal?: AbortSignal): Pr
   let cacheKey: string | null = null
   if (file.kind === 'entry') {
     const version = await application.get('FileManager').getVersion(file.entryId)
-    const processorKey = JSON.stringify([config.id, capability?.apiHost ?? '', capability?.modelId ?? ''])
+    const processorKey = JSON.stringify([
+      config.id,
+      capability?.apiHost ?? '',
+      capability?.modelId ?? '',
+      config.options?.langs ?? []
+    ])
     cacheKey = `ocr-extraction:${file.entryId}:${version.mtime}:${version.size}:${processorKey}`
     const cached = cache.get<string>(cacheKey)
     if (cached !== undefined) return cached

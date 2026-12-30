@@ -348,41 +348,7 @@ vi.mock('@cherrystudio/ui', async (importActual) => {
       delete domProps.attached
       return <div {...domProps}>{children}</div>
     },
-    ConfirmDialog: ({
-      cancelText,
-      confirmText,
-      description,
-      onConfirm,
-      onOpenChange,
-      open,
-      title
-    }: {
-      cancelText?: string
-      confirmText?: string
-      description?: React.ReactNode
-      onConfirm?: () => void | Promise<void>
-      onOpenChange?: (open: boolean) => void
-      open?: boolean
-      title: React.ReactNode
-    }) =>
-      open ? (
-        <div role="dialog">
-          <div>{title}</div>
-          <div>{description}</div>
-          <button type="button" onClick={() => onOpenChange?.(false)}>
-            {cancelText}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              void Promise.resolve(onConfirm?.()).then(() => {
-                onOpenChange?.(false)
-              })
-            }>
-            {confirmText}
-          </button>
-        </div>
-      ) : null,
+    ConfirmDialog: actual.ConfirmDialog,
     MenuItem: ({
       label,
       icon,
@@ -2004,7 +1970,7 @@ describe('ArtifactPane', () => {
     expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(1)
   })
 
-  it('keeps the draft on the new baseline when the conflict dialog is dismissed', async () => {
+  it('writes the draft over an external change only after an explicit choice', async () => {
     mockWorkspaceTree('/tmp/workspace', ['notes.txt'])
     mocks.fsReadText.mockResolvedValue('first\n')
     mocks.ipcRequest
@@ -2026,6 +1992,9 @@ describe('ArtifactPane', () => {
     // Autosave hits the stale-version guard and opens the reload dialog.
     const conflictDialog = await screen.findByRole('dialog', {}, { timeout: 3000 })
     expect(conflictDialog).toHaveTextContent('agent.preview_pane.edit.conflict.title')
+    await userEvent.keyboard('{Escape}')
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(1)
+    expect(conflictDialog).toBeVisible()
     fireEvent.click(within(conflictDialog).getByRole('button', { name: 'agent.preview_pane.edit.conflict.keep_draft' }))
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

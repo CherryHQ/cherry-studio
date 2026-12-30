@@ -1,0 +1,28 @@
+diff --git a/dist/index.js b/dist/index.js
+index 5e4db4e..54827a7 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -151,7 +151,8 @@ var CollapsibleContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __
+   }, []);
+   (0, import_react_use_layout_effect.useLayoutEffect)(() => {
+     const node = ref.current;
+-    if (node) {
++    // A panel hidden on mount has no transition to measure.
++    if (node && (isOpen || !node.hidden || originalStylesRef.current)) {
+       hasExitPlayedRef.current = !present && heightRef.current !== void 0 && getRunningAnimations(node).every((animation) => animation.currentTime);
+       originalStylesRef.current = originalStylesRef.current || {
+         transitionDuration: node.style.transitionDuration,
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 0d45aae..48ce75d 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -111,7 +111,8 @@ var CollapsibleContentImpl = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __
+   }, []);
+   useLayoutEffect(() => {
+     const node = ref.current;
+-    if (node) {
++    // A panel hidden on mount has no transition to measure.
++    if (node && (isOpen || !node.hidden || originalStylesRef.current)) {
+       hasExitPlayedRef.current = !present && heightRef.current !== void 0 && getRunningAnimations(node).every((animation) => animation.currentTime);
+       originalStylesRef.current = originalStylesRef.current || {
+         transitionDuration: node.style.transitionDuration,

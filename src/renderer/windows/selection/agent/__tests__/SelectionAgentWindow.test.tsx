@@ -258,6 +258,7 @@ describe('SelectionAgentWindow', () => {
 
       await act(async () => mocks.composeSend?.(QUOTE_DRAFT))
       expect(screen.getByTestId('compose-bar')).toHaveAttribute('data-assistant-missing', 'true')
+      expect(screen.getByTestId('compose-bar')).toBeEmptyDOMElement()
       expect(requestsTo('ai.agent.assistant.add_back')).toHaveLength(0)
 
       await act(async () => mocks.composeSend?.(QUOTE_DRAFT, { addAssistant: true }))
@@ -291,10 +292,11 @@ describe('SelectionAgentWindow', () => {
         render(<SelectionAgentWindow />)
       })
       expect(requestsTo('ai.agent.assistant.add_back')).toHaveLength(0)
-      expect(screen.queryByRole('button', { name: /common.retry/ })).not.toBeInTheDocument()
+      expect(screen.getByRole('status')).toHaveTextContent('agent.builtin.cherry_assistant.add_back.title')
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
       await act(async () =>
-        fireEvent.click(screen.getByRole('button', { name: 'agent.builtin.cherry_assistant.add_back.confirm' }))
+        fireEvent.click(screen.getByRole('button', { name: 'agent.builtin.cherry_assistant.add_back.send' }))
       )
 
       expect(requestsTo('ai.agent.assistant_session.create').at(-1)?.[1]).toEqual({ workspace: BOUND_WORKSPACE })
@@ -321,7 +323,6 @@ describe('SelectionAgentWindow', () => {
         bindTo(UNBOUND_IN_WORKSPACE)
         rerender(<SelectionAgentWindow />)
         expect(screen.getByTestId('compose-bar')).toHaveAttribute('data-assistant-missing', 'false')
-        expect(screen.getByTestId('compose-bar')).toBeEmptyDOMElement()
 
         await act(async () => mocks.composeSend?.(QUOTE_DRAFT))
         expect(requestsTo('ai.agent.assistant.add_back')).toHaveLength(0)
@@ -334,11 +335,11 @@ describe('SelectionAgentWindow', () => {
       it('turns the offer of a custom action into a plain retry with that Agent', async () => {
         mocks.action = UNBOUND_CUSTOM_ACTION
         const view = await act(async () => render(<SelectionAgentWindow />))
-        expect(screen.getByRole('alert')).toHaveTextContent('agent.builtin.cherry_assistant.add_back.description')
+        expect(screen.getByRole('status')).toHaveTextContent('agent.builtin.cherry_assistant.add_back.title')
 
         bindTo(UNBOUND_CUSTOM_ACTION)
         view.rerender(<SelectionAgentWindow />)
-        expect(screen.getByRole('alert')).not.toHaveTextContent('agent.builtin.cherry_assistant.add_back')
+        expect(screen.getByRole('status')).not.toHaveTextContent('agent.builtin.cherry_assistant.add_back')
 
         await act(async () => fireEvent.click(screen.getByRole('button', { name: /common.retry/ })))
         expect(requestsTo('ai.agent.assistant.add_back')).toHaveLength(0)

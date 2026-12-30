@@ -326,6 +326,10 @@ export const createMockCacheService = (
       activeHookCounts.set(key, currentCount - 1)
     }),
 
+    retain: vi.fn((_key: UseCacheKey): (() => void) => () => {}),
+
+    retainCasual: vi.fn((_key: Exclude<string, UseCacheKey>): (() => void) => () => {}),
+
     // ============ Shared Cache Ready State ============
 
     isSharedCacheReady: vi.fn((): boolean => {
@@ -531,6 +535,14 @@ export const MockCacheService = {
 
     unregisterHook(key: string): void {
       return mockCacheService.unregisterHook(key)
+    }
+
+    retain<K extends UseCacheKey>(key: K): () => void {
+      return mockCacheService.retain(key)
+    }
+
+    retainCasual(key: Exclude<string, UseCacheKey>): () => void {
+      return mockCacheService.retainCasual(key)
     }
 
     // ============ Ready State ============

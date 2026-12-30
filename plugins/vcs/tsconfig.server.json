@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "jsx": "react-jsx",
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
@@ -19,6 +20,6 @@
       "@cherrystudio/plugin-sdk/server/agent": ["../../packages/plugin-sdk/src/server/agent/index.ts"]
     }
   },
-  "include": ["src/contract/**/*.ts", "src/server/**/*.ts"],
+  "include": ["src/contract/**/*.ts", "src/server/**/*.ts", "src/server/**/*.tsx"],
   "exclude": ["src/server/**/__tests__/**"]
 }

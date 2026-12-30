@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import type { DiffFileSummary, DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import type { DeleteMessageOptions, MessageDeleteAvailability } from '@renderer/hooks/chat/ChatWriteContext'
 import type { SerializedError } from '@renderer/types/error'
@@ -36,7 +37,6 @@ import type { TranslateLanguage } from '@shared/data/types/translate'
 import type { ContextHandoffPartData } from '@shared/data/types/uiParts'
 import type { OutputFor } from '@shared/ipc/types'
 import type { FileUrlString } from '@shared/types/file'
-import type { McpTool } from '@shared/types/mcp'
 
 import type { MenuCommandBinding } from '../actions/bindMenu'
 import type { ActionAvailabilityInput } from '../actions/menuPresentation'
@@ -546,8 +546,8 @@ export interface MessageListActions {
     parts: CherryMessagePart[],
     options?: { lockedMentionedModels?: Model[] }
   ) => void
-  /** Presentation eligibility for deleting this message on this surface. Absent = every message the action supports. */
-  canDeleteMessage?: (message: MessageListItem) => boolean
+  /** Return a description when deleting this message must always ask for confirmation. */
+  getDeleteMessageConfirmationDescription?: (message: MessageListItem) => string | undefined
   getMessageDeleteAvailability?: (messageId: string) => MessageDeleteAvailability
   deleteMessage?: (messageId: string, options?: DeleteMessageOptions) => void | Promise<void>
   startMessageBranch?: (messageId: string) => void | Promise<void>

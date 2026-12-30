@@ -106,6 +106,17 @@ When a maintainer decides it's time to release, they **merge the Version Package
 
 **In short**: changesets accumulate automatically; you control when to release by merging the Version Packages PR.
 
+### Publish a UI alpha
+
+`@cherrystudio/ui` stays outside automatic versioning while it uses alpha versions.
+Bump the alpha in `packages/ui/package.json`. Release any pending GenUI Protocol
+changes through the normal Version Packages PR first.
+
+Run **Release Packages** on the current `main` with `ui_version` set to the exact
+alpha version. This mode publishes only the checked UI tarball to the existing
+`latest` tag. It checks every export and verifies the packed protocol dependency
+on npm. Leave the input blank for normal Changesets runs.
+
 ## Learn more
 
 - [Changesets documentation](https://github.com/changesets/changesets)

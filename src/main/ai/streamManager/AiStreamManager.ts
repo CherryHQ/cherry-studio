@@ -91,6 +91,7 @@ import { projectStreamChunkPayloadForRenderer, projectStreamMessageForRenderer }
 import { TopicMessageProjection } from './TopicMessageProjection'
 import type { AiStreamSource } from './types'
 import type {
+  ActiveAgentExecution,
   ActiveStream,
   AiStreamManagerConfig,
   CherryUIMessage,
@@ -161,6 +162,7 @@ type ManagedAiStreamRequest = AiStreamRequest & {
   requestOptions?: AsInProcess<AiStreamRequest>['requestOptions']
   taskIds?: readonly string[]
   usageContext?: InProcessUsageContext
+  verifiedAgentSessionId?: string
   tokenUsageSource?: TokenUsageSource
   resolvedModel?: AsInProcess<AiStreamRequest>['resolvedModel']
 }
@@ -212,6 +214,8 @@ type LiveExecutionChange =
 
 export interface SendInput {
   topicId: string
+  /** Optional caller-reserved attempt UUID (e.g., remote command executionId); defaults to a fresh UUID. */
+  runId?: string
   resumeApproval?: boolean
   /** `models.length > 1` → multi-model topic. */
   models: ReadonlyArray<SendModelSpec>
@@ -439,7 +443,11 @@ export class AiStreamManager extends BaseService {
   public readonly onConversationCompleted: Event<ConversationCompletedEvent> = this._onConversationCompleted.event
   private readonly _onConversationUnsuccessful = new Emitter<ConversationUnsuccessfulEvent>()
   public readonly onConversationUnsuccessful = this._onConversationUnsuccessful.event
+  private readonly _onTopicActivityChanged = new Emitter<{ topicId: string; active: boolean }>()
+  public readonly onTopicActivityChanged: Event<{ topicId: string; active: boolean }> =
+    this._onTopicActivityChanged.event
   private readonly activeStreams = new Map<string, ActiveStream>()
+  private readonly activeTopics = new Set<string>()
   private readonly completedBatchTasks = new Map<string, Set<string>>()
   private readonly failedCompletionAttempts = new Map<string, Set<number>>()
   private readonly projections = new Map<string, TopicMessageProjection>()
@@ -872,6 +880,17 @@ export class AiStreamManager extends BaseService {
     this._onApprovalRequested.dispose()
     this._onConversationCompleted.dispose()
     this._onConversationUnsuccessful.dispose()
+    this._onTopicActivityChanged.dispose()
+    this.activeTopics.clear()
+  }
+
+  private syncTopicActivity(topicId: string): void {
+    const active = this.hasLiveStream(topicId)
+    const wasActive = this.activeTopics.has(topicId)
+    if (active === wasActive) return
+    if (active) this.activeTopics.add(topicId)
+    else this.activeTopics.delete(topicId)
+    this._onTopicActivityChanged.fire({ topicId, active })
   }
 
   // ── Public: unified send ──────────────────────────────────────────
@@ -1020,6 +1039,7 @@ export class AiStreamManager extends BaseService {
       }
       existing.isMultiModel = existing.executions.size > 1
       existing.status = hasLiveSibling ? 'streaming' : 'pending'
+      this.syncTopicActivity(input.topicId)
       existing.lifecycle.onActiveExecutionsChanged(existing)
       return {
         mode: 'started',
@@ -1102,6 +1122,7 @@ export class AiStreamManager extends BaseService {
       // Surfaced into the topic status snapshot and the main-only completion event as this turn's
       // stable identity.
       turnId: `${Date.now()}:${++this.nextStreamTurnSequence}`,
+      runId: input.runId ?? randomUUID(),
       executions,
       listeners: new Map(input.listeners.map((l) => [l.id, l])),
       // `pending` → `streaming` on first chunk.
@@ -1124,6 +1145,7 @@ export class AiStreamManager extends BaseService {
     if ([...executions.values()].every((exec) => exec.abortController.signal.aborted)) {
       stream.status = 'aborted'
     }
+    this.syncTopicActivity(input.topicId)
 
     return {
       mode: 'started',
@@ -1161,6 +1183,8 @@ export class AiStreamManager extends BaseService {
     fastMode?: boolean
     /** Idle-chunk timeout (ms); resets per chunk. Inherits `CHAT_STREAM_IDLE_TIMEOUT_MS` (120 min) when omitted. */
     idleTimeoutMs?: number
+    /** Gateway-verified Agent identity, independent of the provider cache key and optional usage capture. */
+    verifiedAgentSessionId?: string
     /** In-process agent correlation for gateway-owned provider-request records. */
     usageContext?: InProcessUsageContext
     /** Trusted in-process classification for remote token analytics. */
@@ -1177,7 +1201,7 @@ export class AiStreamManager extends BaseService {
         : [{ id: 'prompt-user', role: 'user', parts: [{ type: 'text', text: input.prompt ?? '' }] }]
 
     const request: ManagedAiStreamRequest = {
-      // A trusted Agent SDK call belongs to its agent session; anything else is its own conversation.
+      // Codex can reuse a provider cache thread that differs from the verified Agent session.
       conversation: {
         id: input.conversationId ?? input.usageContext?.agentSessionId ?? input.streamId,
         topicId: input.streamId
@@ -1196,6 +1220,7 @@ export class AiStreamManager extends BaseService {
       serviceTier: input.serviceTier,
       fastMode: input.fastMode,
       ...(input.usageContext ? { usageContext: input.usageContext } : {}),
+      ...(input.verifiedAgentSessionId ? { verifiedAgentSessionId: input.verifiedAgentSessionId } : {}),
       ...(input.tokenUsageSource ? { tokenUsageSource: input.tokenUsageSource } : {}),
       source: input.source,
       ...(input.idleTimeoutMs !== undefined || input.maxRetries !== undefined || input.onModelTransportFailure
@@ -1220,7 +1245,11 @@ export class AiStreamManager extends BaseService {
     const existing = this.activeStreams.get(input.topicId)
     const carriedListeners = existing
       ? [...existing.listeners.values()].filter(
-          (listener) => !listener.id.startsWith('persistence:') && !listener.id.startsWith('agent-runtime:')
+          (listener) =>
+            listener.isAlive() &&
+            !listener.id.startsWith('persistence:') &&
+            !listener.id.startsWith('agent-runtime:') &&
+            !listener.id.startsWith('remote:')
         )
       : []
 
@@ -1282,6 +1311,11 @@ export class AiStreamManager extends BaseService {
   /** True while a terminal listener is writing durable state for this topic. */
   hasTerminalPersistenceInFlight(topicId: string): boolean {
     return (this.terminalPersistenceCounts.get(topicId) ?? 0) > 0
+  }
+
+  /** True while terminal listeners (`onDone` / `onPaused` / `onError`) are still running for this topic. */
+  hasTerminalDispatchInFlight(topicId: string): boolean {
+    return this.terminalDispatchInFlight.has(topicId)
   }
 
   /** True while archiving this topic could strand an admitted or queued chat turn. */
@@ -1349,6 +1383,39 @@ export class AiStreamManager extends BaseService {
     return false
   }
 
+  /** Stable per-attempt UUID for a currently live stream on `topicId`, if any. */
+  getActiveStreamRunId(topicId: string): string | undefined {
+    const stream = this.activeStreams.get(topicId)
+    return stream && isLiveStatus(stream.status) ? stream.runId : undefined
+  }
+
+  /** Live foreground agent-session streams with attempt-unique execution IDs and foreground approval state. */
+  listActiveAgentExecutions(): ActiveAgentExecution[] {
+    const executions: ActiveAgentExecution[] = []
+    const seen = new Set<string>()
+    for (const [topicId, stream] of this.activeStreams) {
+      if (!isLiveStatus(stream.status) || !isAgentSessionTopic(topicId) || extractAgentContextId(topicId) !== undefined)
+        continue
+      const sessionId = extractAgentSessionId(topicId)
+      if (seen.has(sessionId)) continue
+      seen.add(sessionId)
+      const awaitingApproval = [...stream.executions.values()].some(
+        (exec) => (exec.pendingApprovalToolCallIds?.size ?? 0) > 0
+      )
+      executions.push({
+        sessionId,
+        executionId: stream.runId,
+        awaitingApproval
+      })
+    }
+    return executions
+  }
+
+  /** Foreground agent session IDs that currently have a live (`pending` or `streaming`) stream. */
+  listActiveAgentSessionIds(): string[] {
+    return this.listActiveAgentExecutions().map((execution) => execution.sessionId)
+  }
+
   pauseRuntimeTurn(topicId: string, reason: string): boolean {
     const stream = this.activeStreams.get(topicId)
     if (!stream || !isLiveStatus(stream.status)) return false
@@ -1361,6 +1428,7 @@ export class AiStreamManager extends BaseService {
       }
     }
     stream.status = 'aborted'
+    this.syncTopicActivity(topicId)
     return true
   }
 
@@ -1583,6 +1651,7 @@ export class AiStreamManager extends BaseService {
     // only runs after the loop settles asynchronously. A steer enqueue landing in that window reads
     // this 'aborted' off the in-grace stream and drops, instead of draining after Stop.
     stream.status = 'aborted'
+    this.syncTopicActivity(topicId)
   }
 
   /** Abort a user-visible topic and hold same-topic admission until its durable teardown settles. */
@@ -1812,6 +1881,7 @@ export class AiStreamManager extends BaseService {
 
     // Compute topic status first so listeners get isTopicDone
     stream.status = this.resolveTerminalStatus(stream)
+    this.syncTopicActivity(topicId)
     const topicDone = !isLiveStatus(stream.status)
 
     // Chain the next chat turn only on a CLEAN topic-done. Keying off the resolved status (not
@@ -1890,6 +1960,7 @@ export class AiStreamManager extends BaseService {
 
     endRootSpan(exec, 'aborted')
     stream.status = this.resolveTerminalStatus(stream)
+    this.syncTopicActivity(topicId)
     const isTopicDone = !isLiveStatus(stream.status)
 
     // A live sibling keeps the topic out of the terminal broadcast below, so
@@ -1949,6 +2020,7 @@ export class AiStreamManager extends BaseService {
     exec.runtimeTiming.complete()
 
     stream.status = this.computeTopicStatus(stream)
+    this.syncTopicActivity(topicId)
     const isTopicDone = !isLiveStatus(stream.status)
 
     // A live sibling keeps the topic out of the terminal broadcast below, so
@@ -2069,6 +2141,7 @@ export class AiStreamManager extends BaseService {
       }
     }
     stream.status = 'error'
+    this.syncTopicActivity(topicId)
     this.runTerminalLifecycle(stream)
   }
 
@@ -2112,6 +2185,7 @@ export class AiStreamManager extends BaseService {
     stream.lifecycle.cleanup(stream, () => {
       if (this.activeStreams.get(stream.topicId) === stream) {
         this.activeStreams.delete(stream.topicId)
+        this.syncTopicActivity(stream.topicId)
         this.releaseProjection(stream.topicId)
       }
     })
@@ -2841,6 +2915,7 @@ export class AiStreamManager extends BaseService {
           this.markCompletionFailed(stream.topicId, exec.attemptId)
           stream.completionFailed = true
           stream.status = this.computeTopicStatus(stream)
+          this.syncTopicActivity(stream.topicId)
           const downgradedIsTopicDone = isAgentSessionTopic(stream.topicId)
             ? activeResult.isTopicDone
             : !isLiveStatus(stream.status)
@@ -2950,6 +3025,7 @@ export class AiStreamManager extends BaseService {
       endRootSpan(exec, 'aborted')
     }
     this.activeStreams.delete(topicId)
+    this.syncTopicActivity(topicId)
     this.releaseProjection(topicId)
   }
 }

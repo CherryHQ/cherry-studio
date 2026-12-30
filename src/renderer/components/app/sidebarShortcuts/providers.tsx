@@ -1,6 +1,5 @@
 import { Plus } from 'lucide-react'
 
-import { appLaunchpadPageSlot, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { renderAgentEntityIcon, renderAssistantEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { CLI_TOOLS } from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
@@ -23,6 +22,7 @@ import {
 } from '@renderer/utils/conversationEntry'
 import { isExtensionsPath } from '@renderer/utils/extensionsRoute'
 import { miniAppIdFromTabUrl } from '@renderer/utils/miniAppKeepAlive'
+import { appLaunchpadPageSlot, getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import {
   getSidebarApp,
   getSidebarMenuPath,

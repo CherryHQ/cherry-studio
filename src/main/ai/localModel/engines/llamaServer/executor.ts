@@ -403,9 +403,12 @@ async function complete(
     top_p: sampling.topP,
     top_k: sampling.topK,
     presence_penalty: sampling.presencePenalty,
-    max_tokens: input.maxOutputTokens
+    max_tokens: input.maxOutputTokens,
+    // Cap thinking tokens to 0 when disabled so models ignoring enable_thinking (e.g. gpt-oss Harmony) skip analysis.
+    ...(!enableThinking && { reasoning_budget_tokens: 0 })
   })
   let hasReasoning = false
+  let hasSuppressedReasoning = false
   let hasAnswer = false
   const calls = new Map<number, { id?: string; name: string; args: string }>()
   let finishReason: LanguageModelV3FinishReason['unified'] = 'other'
@@ -431,6 +434,13 @@ async function complete(
             outputTokens
           )
         }
+      }
+      if (!enableThinking && hasSuppressedReasoning && !hasAnswer && !calls.size) {
+        throw new Error(
+          finishReason === 'length'
+            ? 'Local model exhausted the output token limit in hidden reasoning before producing a response.'
+            : 'Local model produced hidden reasoning without a visible response while thinking is disabled.'
+        )
       }
       return output.finish(
         finishReason,
@@ -461,9 +471,13 @@ async function complete(
     const choice = chunk.choices?.[0]
     if (!choice?.delta) continue
     const { content, reasoning_content, tool_calls } = choice.delta
-    if (reasoning_content && enableThinking) {
-      hasReasoning = true
-      output.delta('reasoning', reasoning_content)
+    if (reasoning_content) {
+      if (enableThinking) {
+        hasReasoning = true
+        output.delta('reasoning', reasoning_content)
+      } else {
+        hasSuppressedReasoning ||= reasoning_content.trim().length > 0
+      }
     }
     if (content) {
       hasAnswer ||= content.trim().length > 0

@@ -685,7 +685,7 @@ const ModelRow = memo(function ModelRow({
   )
   return (
     <LocalModelDetail
-      model={{ id, task, display, name, summary, versions, weightBytes }}
+      model={{ id, task, display, name, summary, versions, weightBytes, memory }}
       release={release}
       variants={variants}
       actions={actions}
