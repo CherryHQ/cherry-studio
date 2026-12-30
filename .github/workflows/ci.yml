@@ -449,6 +449,23 @@ jobs:
           VALIDATION_JOBS: ${{ toJSON(needs) }}
         run: node scripts/validation/verify.mjs renderer
 
+  test-summary-shadow:
+    name: Test summary (shadow)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, affected-test-shard, main-test-shard, package-test, platform-test, renderer-test-shard]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false &&
+          vars.CI_TEST_SUMMARY_SHADOW_PR == format('{0}', github.event.pull_request.number) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify all planned test jobs
+        env:
+          VALIDATION_JOBS: ${{ toJSON(needs) }}
+        run: node scripts/validation/verify.mjs tests
+
   release-failure-summary:
     name: Release CI failure summary
     runs-on: ubuntu-latest

@@ -507,12 +507,13 @@ describe('CI validation planning', () => {
   it('fails test gates on missing classification and failed, cancelled, skipped or missing dependencies', () => {
     for (const [name, gate] of [
       ['general-test', 'general'],
-      ['render-test', 'renderer']
+      ['render-test', 'renderer'],
+      ['test-summary-shadow', 'tests']
     ]) {
       const job = workflow.jobs[name]
       const dependencies = job.needs.filter((id: string) => id !== 'affected-test-shard')
       const jobs = Object.fromEntries(dependencies.map((dependency: string) => [dependency, { result: 'success' }]))
-      if (gate === 'general') jobs['affected-test-shard'] = { result: 'skipped' }
+      if (gate !== 'renderer') jobs['affected-test-shard'] = { result: 'skipped' }
       jobs.changes = { result: 'success', outputs: { plan: JSON.stringify(createPlan(['package.json'])) } }
       expect(verify(gate, jobs)).toBe(0)
       for (const dependency of dependencies) {
@@ -527,6 +528,42 @@ describe('CI validation planning', () => {
       expect(verify(gate, jobs)).toBe(0)
     }
   })
+
+  it('keeps the shadow off by default and scopes it to a single non-draft PR', () => {
+    const shadow = workflow.jobs['test-summary-shadow']
+    expect(new Set(shadow.needs)).toEqual(
+      new Set([...workflow.jobs['general-test'].needs, ...workflow.jobs['render-test'].needs])
+    )
+    expect(workflow.jobs['release-failure-summary'].needs).not.toContain('test-summary-shadow')
+    expect(workflow.jobs.notify.needs).not.toContain('test-summary-shadow')
+    const condition = shadow.if.replace(/^\$\{\{\s*|\s*\}\}$/g, '')
+    const matches = new Function('github', 'vars', 'cancelled', 'format', `return (${condition})`)
+    const run = (selected: string, event = 'pull_request', draft = false, cancelled = false) =>
+      matches(
+        { event_name: event, event: { pull_request: { draft, number: 42 } } },
+        { CI_TEST_SUMMARY_SHADOW_PR: selected },
+        () => cancelled,
+        (_template: string, value: number) => String(value)
+      )
+    expect(run('42')).toBe(true)
+    expect(run('')).toBe(false)
+    expect(run('43')).toBe(false)
+    expect(run('42', 'push')).toBe(false)
+    expect(run('42', 'pull_request', true)).toBe(false)
+    expect(run('42', 'pull_request', false, true)).toBe(false)
+  })
+
+  it.each(['success', 'failure', 'cancelled', 'skipped', undefined])(
+    'requires the affected-test matrix for a PR shadow, received %s',
+    (result) => {
+      const dependencies = workflow.jobs['test-summary-shadow'].needs
+      const jobs = Object.fromEntries(dependencies.map((name: string) => [name, { result: 'skipped' }]))
+      const plan = { ...createPlan(['src/renderer/index.ts']), projects: [], platform: false }
+      jobs.changes = { result: 'success', outputs: { plan: JSON.stringify(plan) } }
+      jobs['affected-test-shard'].result = result
+      expect(verify('tests', jobs, undefined, 'pull_request') === 0).toBe(result === 'success')
+    }
+  )
 
   it('accepts omitted native jobs for portable changes while requiring Linux consumer tests', () => {
     const jobs = Object.fromEntries(
