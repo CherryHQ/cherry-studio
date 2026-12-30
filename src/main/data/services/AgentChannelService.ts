@@ -19,6 +19,7 @@ import { type TransformVaultCredentials, channelSecrets } from '@data/vault/vaul
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory, toDataApiError } from '@shared/data/api/errors'
 import {
   ActiveAgentChannelConfigSchemasByType,
@@ -141,7 +142,7 @@ export class AgentChannelService {
         application.get('VaultService').setSecretTx(tx, channelField(id, key), value)
       ),
       isActive,
-      permissionMode: data.permissionMode
+      permissionMode: data.permissionMode ?? permissionModeOnBinding(tx, data.agentId)
     }
     assertPermissionModeSupported(tx, data.agentId, data.permissionMode)
 
@@ -345,9 +346,13 @@ export class AgentChannelService {
       const agentId = updates.agentId !== undefined ? updates.agentId : existing.agentId
       if (updates.permissionMode !== undefined) {
         assertPermissionModeSupported(tx, agentId, updates.permissionMode)
-      } else if (agentId !== existing.agentId && !supportsPermissionMode(tx, agentId, existing.permissionMode)) {
-        // Rebinding adopts the new Agent; an override its runtime cannot run falls back to that Agent's own mode.
-        fields.permissionMode = null
+      }
+      if (agentId !== existing.agentId) {
+        const mode = updates.permissionMode !== undefined ? updates.permissionMode : existing.permissionMode
+        // Rebinding adopts the new Agent; an override its runtime cannot run falls back to that Agent's default.
+        if (!mode || !supportsPermissionMode(tx, agentId, mode)) {
+          fields.permissionMode = permissionModeOnBinding(tx, agentId)
+        }
       }
       const normalizedUpdates = { ...fields, config }
       const updated = tx
@@ -506,6 +511,20 @@ function supportsPermissionMode(
   if (!mode || !agentId) return true
   const agent = tx.select({ type: agentTable.type }).from(agentTable).where(eq(agentTable.id, agentId)).get()
   return !agent || AGENT_RUNTIME_CAPABILITIES[agent.type].permissionModes.some((supported) => supported === mode)
+}
+
+/**
+ * The mode a channel without one stores when it becomes bound to this Agent. Cherry Assistant's own mode
+ * runs commands for anyone the channel admits, so its channels start stricter; `null` inherits the Agent's.
+ */
+function permissionModeOnBinding(tx: DbOrTx, agentId: string | null | undefined): AgentPermissionMode | null {
+  if (!agentId) return null
+  const agent = tx
+    .select({ configuration: agentTable.configuration })
+    .from(agentTable)
+    .where(eq(agentTable.id, agentId))
+    .get()
+  return agent?.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT ? 'default' : null
 }
 
 function assertPermissionModeSupported(

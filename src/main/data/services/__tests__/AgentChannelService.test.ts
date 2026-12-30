@@ -1,3 +1,5 @@
+import { resolve } from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,10 +8,13 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelSessionTable, agentChannelTable, agentChannelTaskTable } from '@data/db/schemas/agentChannel'
 import { jobScheduleTable } from '@data/db/schemas/job'
+import { seeders } from '@data/db/seeding/seederRegistry'
+import { SeedRunner } from '@data/db/seeding/SeedRunner'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { ErrorCode } from '@shared/data/api/errors'
 import { UpdateAgentChannelSchema } from '@shared/data/api/schemas/agentChannels'
+import type { AgentConfiguration, AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 const notifyDataApiDataChange = vi.hoisted(() => vi.fn())
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange }))
@@ -26,14 +31,19 @@ describe('AgentChannelService', () => {
   })
 
   /** Insert a minimal agent row directly so agentId FK constraints are satisfied. */
-  async function insertAgent(id: string, type: 'claude-code' | 'pi-durable' = 'claude-code'): Promise<void> {
+  async function insertAgent(
+    id: string,
+    type: 'claude-code' | 'pi-durable' = 'claude-code',
+    configuration: AgentConfiguration = {}
+  ): Promise<void> {
     await dbh.db.insert(agentTable).values({
       id,
       type,
       name: `Agent ${id}`,
       instructions: 'test',
       model: null,
-      orderKey: 'a0'
+      orderKey: 'a0',
+      configuration
     })
   }
 
@@ -309,6 +319,126 @@ describe('AgentChannelService', () => {
       expect(agentChannelService.updateChannel(acceptEdits.id, { agentId: 'pi-agent' })?.permissionMode).toBe(
         'acceptEdits'
       )
+    })
+  })
+
+  // Cherry Assistant's own mode runs commands for anyone its channels admit, so binding one starts stricter.
+  describe('default permission of a channel bound to Cherry Assistant', () => {
+    const ASSISTANT: AgentConfiguration = { builtin_role: 'assistant', permission_mode: 'auto' }
+    const create = (agentId?: string, permissionMode?: AgentPermissionMode | null) =>
+      agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Bot',
+        agentId,
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        isActive: false,
+        permissionMode
+      })
+    const storedMode = (id: string) =>
+      dbh.db.select().from(agentChannelTable).where(eq(agentChannelTable.id, id)).get()!.permissionMode
+
+    beforeEach(async () => {
+      await insertAgent('assistant', 'pi-durable', ASSISTANT)
+      await insertAgent('other', 'claude-code', { permission_mode: 'auto' })
+      await insertAgent('support', 'pi-durable', { builtin_role: 'support', permission_mode: 'auto' })
+    })
+
+    it.each(['other', 'support', undefined])('stores no mode on a new channel of %s', (agentId) => {
+      expect(storedMode(create(agentId, null).id)).toBeNull()
+      expect(storedMode(create(agentId).id)).toBeNull()
+    })
+
+    // The Agent's own page sends an explicit null; Settings › Channels creates first and binds afterwards.
+    it('stores Ask Before Acting whether the channel is created bound or bound later', () => {
+      expect(create('assistant', null).permissionMode).toBe('default')
+      expect(storedMode(create('assistant').id)).toBe('default')
+
+      const unbound = create()
+      expect(agentChannelService.updateChannel(unbound.id, { agentId: 'assistant' })?.permissionMode).toBe('default')
+      expect(storedMode(unbound.id)).toBe('default')
+    })
+
+    it('keeps a mode given while binding', () => {
+      expect(storedMode(create('assistant', 'auto').id)).toBe('auto')
+      const unbound = create()
+      agentChannelService.updateChannel(unbound.id, { agentId: 'assistant', permissionMode: 'acceptEdits' })
+      expect(storedMode(unbound.id)).toBe('acceptEdits')
+    })
+
+    it.each([
+      ['a stored mode', 'bypassPermissions', 'bypassPermissions'],
+      ['Inherit from Agent', null, 'default'],
+      ['a mode its runtime cannot run', 'plan', 'default']
+    ] as const)('moving a channel to the Assistant with %s', (_case, before, after) => {
+      const channel = create('other', before)
+      agentChannelService.updateChannel(channel.id, { agentId: 'assistant' })
+      expect(storedMode(channel.id)).toBe(after)
+    })
+
+    it('keeps the stored mode when the channel moves on to another Agent', () => {
+      const channel = create('assistant')
+      agentChannelService.updateChannel(channel.id, { agentId: 'other' })
+      expect(storedMode(channel.id)).toBe('default')
+    })
+
+    it('keeps Inherit from Agent once it is chosen on a bound channel', () => {
+      const channel = create('assistant')
+      agentChannelService.updateChannel(channel.id, { permissionMode: null })
+      expect(storedMode(channel.id)).toBeNull()
+
+      agentChannelService.updateChannel(channel.id, { name: 'Renamed' })
+      agentChannelService.updateChannel(channel.id, { configPatch: { allowed_chat_ids: ['1'] }, isActive: true })
+      // Settings saves the Agent select even when the same Agent is picked again.
+      agentChannelService.updateChannel(channel.id, { agentId: 'assistant' })
+      agentChannelService.addActiveChatId(channel.id, 'chat-1')
+      expect(storedMode(channel.id)).toBeNull()
+    })
+
+    // A restored backup opens through the same startup, so this covers it too.
+    it('leaves existing channels as stored when a new version starts on the database', async () => {
+      const modes = [null, 'default', 'auto', 'bypassPermissions'] as const
+      dbh.db
+        .insert(agentChannelTable)
+        .values(
+          modes.map((permissionMode) => ({
+            type: 'telegram' as const,
+            name: String(permissionMode),
+            agentId: 'assistant',
+            workspace: SYSTEM_WORKSPACE,
+            config: TELEGRAM_CONFIG,
+            permissionMode
+          }))
+        )
+        .run()
+      const before = dbh.db.select().from(agentChannelTable).all()
+
+      vi.mocked(application.getPath).mockImplementation((key: string, filename?: string) => {
+        const root =
+          key === 'feature.provider_registry.data'
+            ? resolve('packages/provider-registry/data')
+            : key === 'feature.agents.builtin'
+              ? resolve('resources/builtin-agents')
+              : `/mock/${key}`
+        return filename ? resolve(root, filename) : root
+      })
+      new SeedRunner(dbh.db).runAll(seeders)
+
+      expect(dbh.db.select().from(agentChannelTable).all()).toEqual(before)
+    })
+
+    it('applies again after the Assistant was permanently deleted and the channel is bound to a new one', async () => {
+      const channel = create('assistant', null)
+      agentChannelService.updateChannel(channel.id, { permissionMode: null })
+      dbh.db.delete(agentTable).where(eq(agentTable.id, 'assistant')).run()
+      expect(agentChannelService.getChannel(channel.id)).toMatchObject({
+        agentId: undefined,
+        permissionMode: undefined
+      })
+
+      await insertAgent('assistant-2', 'pi-durable', ASSISTANT)
+      agentChannelService.updateChannel(channel.id, { agentId: 'assistant-2' })
+      expect(storedMode(channel.id)).toBe('default')
     })
   })
 
