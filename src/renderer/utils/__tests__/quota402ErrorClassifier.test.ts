@@ -80,6 +80,45 @@ describe('renderer 402 quota classification (#30755)', () => {
   })
 })
 
+describe('renderer executionFailure snapshot boundaries', () => {
+  function persistedStreamError(message: string): PersistedSerializedError {
+    const error = { name: 'StreamError', message, stack: null, streamStage: 'response-stream' } as const
+    return { ...error, executionFailure: toExecutionFailure(error, MODEL_ID) } as PersistedSerializedError
+  }
+
+  it('keeps a merely quoted HTTP status unknown instead of consuming the snapshot', () => {
+    const error = persistedStreamError('Provider rejected request. Upstream replied HTTP 503.')
+
+    expect(error.executionFailure?.failure).toMatchObject({
+      reasonCode: 'provider_unavailable',
+      context: { statusCode: 503 }
+    })
+    expect(classifyError(error, PROVIDER_ID).category).toBe('unknown')
+  })
+
+  it('consumes the snapshot when the error leads with the same status', () => {
+    const error = persistedStreamError('Error code: 503 - Provider rejected request.')
+
+    expect(classifyError(error, PROVIDER_ID)).toEqual({
+      category: 'server',
+      i18nKey: 'error.diagnosis.server',
+      navTarget: null
+    })
+  })
+
+  it('applies the provider-400 correction to a snapshot stream category', () => {
+    const error = persistedStreamError(
+      '400: Could not fetch the supplied image: connection reset by the image server'
+    )
+
+    expect(classifyError(error, PROVIDER_ID)).toEqual({
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.bad_request',
+      navTarget: `/settings/provider?id=${PROVIDER_ID}`
+    })
+  })
+})
+
 describe('renderer non-quota 402 guardrails', () => {
   it.each([
     ['unauthorized client detected, contact support', 'permission'],

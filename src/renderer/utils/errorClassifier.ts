@@ -16,6 +16,7 @@ import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
   classifyErrorCategory,
   type ErrorCategory,
+  extractHttpStatus,
   extractProviderRequestStatus,
   getToolArgumentParseDiagnostic,
   isErrorCategory
@@ -144,17 +145,45 @@ function readStructuredStatus(value: unknown): number | undefined {
 }
 
 /**
+ * A status the error itself leads with (`402: …`, `Error code: 503 …`, `HTTP 503 …`),
+ * as opposed to one merely quoted inside its diagnostic text.
+ */
+function readLeadingHttpStatus(message: string): number | undefined {
+  const match =
+    /^\s*(?:HTTP(?:\/\d+(?:\.\d+)?)?\s+|API Error:\s*)([45]\d{2})\b|^\s*(?:Request rejected|API error) \(([45]\d{2})\)|^\s*(?:([45]\d{2})(?::|\s+status code\b)|Error code:\s*([45]\d{2})(?=\s|:|$))/i.exec(
+      message
+    )
+  return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4]) : undefined
+}
+
+/**
  * The main process projects provider failures into the normalized `executionFailure` contract.
  * Reuse its provider-layer reason when the serialized error itself carries no structured status.
+ * A snapshot status recovered from a status merely quoted in the message (for example
+ * "Upstream replied HTTP 503.") does not reclassify the error: the renderer deliberately
+ * keeps quoted statuses unknown, so only a leading status matching the snapshot, or a
+ * reason derived from wording with no status mention at all, is consumed.
  */
 function getExecutionFailureCategory(error: SerializedError): ErrorCategory | undefined {
   const executionFailure = (error as Record<string, unknown>).executionFailure
   if (!executionFailure || typeof executionFailure !== 'object' || Array.isArray(executionFailure)) return undefined
   const failure = (executionFailure as Record<string, unknown>).failure
   if (!failure || typeof failure !== 'object' || Array.isArray(failure)) return undefined
-  const { reasonCode, source } = failure as Record<string, unknown>
+  const { reasonCode, source, context } = failure as Record<string, unknown>
   if (!source || typeof source !== 'object' || Array.isArray(source)) return undefined
   if ((source as Record<string, unknown>).layer !== 'provider' || typeof reasonCode !== 'string') return undefined
+  const snapshotStatus =
+    context && typeof context === 'object' && !Array.isArray(context)
+      ? (context as Record<string, unknown>).statusCode
+      : undefined
+  if (typeof snapshotStatus === 'number' && typeof error.message === 'string') {
+    const leadingStatus = readLeadingHttpStatus(error.message)
+    if (leadingStatus !== undefined) {
+      if (leadingStatus !== snapshotStatus) return undefined
+    } else if (extractHttpStatus(error.message) !== undefined) {
+      return undefined
+    }
+  }
   return EXECUTION_FAILURE_CATEGORIES[reasonCode]
 }
 
@@ -522,7 +551,10 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   }
   if (readStructuredStatus(error) === undefined) {
     const executionFailureCategory = getExecutionFailureCategory(error)
-    if (executionFailureCategory) return classify(executionFailureCategory)
+    // The snapshot category goes through the same provider-400 correction as every
+    // other provider category (a 400 quoting a downstream reset is a bad request,
+    // not a stream failure).
+    if (executionFailureCategory) return classify(resolveProviderCategory(executionFailureCategory))
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
   // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").
