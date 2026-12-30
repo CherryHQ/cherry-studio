@@ -245,7 +245,7 @@ guard, described below.
 | `POST /v1beta/models/{provider:model}:generateContent` | Gemini | `gemini` → Gemini JSON |
 | `POST /v1beta/models/{provider:model}:streamGenerateContent?alt=sse` | Gemini | `gemini` → Gemini SSE |
 | `POST /v1beta/models/{provider:model}:countTokens` | Gemini | local converted-request estimate |
-| `GET /v1/models` | OpenAI list | `{ object:'list', data:[…] }`, ids are `providerId:modelId` (offset/limit) |
+| `GET /v1/models` | OpenAI list | `{ object:'list', data:[…] }`, ids are `providerSegment:modelId` (offset/limit) |
 | `GET /v1/knowledge-bases` | Cherry REST | list (offset/limit) |
 | `POST /v1/knowledge-bases/search` | Cherry REST | semantic search across bases |
 | `GET /v1/knowledge-bases/:id` | Cherry REST | single base |
@@ -255,8 +255,14 @@ guard, described below.
 
 The MCP gateway has no Agent mount. It omits official plugin servers from the list and returns 404 for their detail and proxy routes, even with a valid gateway token.
 
-The model in every chat/messages/responses body is `"<providerId>:<modelId>"`
-(split on the **first** `:`), e.g. `anthropic:claude-sonnet-4-6`.
+The model in every chat/messages/responses body is `"<providerSegment>:<modelId>"`
+(split on the **first** `:`), e.g. `anthropic:claude-sonnet-4-6`. The segment is
+the provider's raw id or its currently allocated readable gateway slug (stable
+registry ids verbatim; manually added UUID providers use the slugified name
+plus `~` and their full id — see the request-addressing contract in
+[README](./README.md)). A readable segment resolves only while allocated; the
+raw-id form is the rename-invariant alias. Native model ids keep their own
+punctuation after the first `:`, and no hostname appears in the id.
 
 Agent-specific routes share authentication, model resolution and protocol conversion
 with the standard gateway routes. The Grok Build route requests reasoning effort
@@ -349,8 +355,15 @@ The OpenAI, Anthropic, and Gemini generation routes call
 `proxyStream.ts`. That function is the heart of the gateway:
 
 1. **Resolve model.** Read `params.model`, split on the first `:` into
-   `providerId` / `modelId`, build a `uniqueModelId` via `createUniqueModelId`.
-   `params.stream === true` selects streaming vs. JSON.
+   `providerSegment` / `modelId`, resolve the segment to its provider (the raw
+   provider id, or the readable slug currently allocated to that provider;
+   unallocated readable segments fail closed), then match the enabled,
+   routable models for that provider by `apiModelId` (with the Claude context
+   marker normalization fallback) and reuse the matched catalog model's stored
+   id (`match.candidate.id`, a `UniqueModelId`) as the internal model id — it
+   is not rebuilt via `createUniqueModelId`, so a stored id that differs from
+   the reconstructed form still routes. `params.stream === true` selects
+   streaming vs. JSON.
 2. **Validate trusted Agent history.** After the request authenticates with the
    internal Agent key, Anthropic-format history is checked before conversion.
    The gateway folds identical duplicate `tool_use` / `tool_result` blocks with

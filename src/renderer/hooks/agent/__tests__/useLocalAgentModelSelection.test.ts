@@ -234,3 +234,45 @@ it.each(['saved agent', 'active DeepSeek Harness session'] as const)(
     await expect(result.current.select(agent, result.current.value)).rejects.toThrow()
   }
 )
+
+// A DeepSeek Harness session address carries the gateway provider segment: the
+// legacy raw UUID id for current sessions (rename-invariant), or a currently
+// allocated readable slug for sessions persisted under that spelling. Both
+// must resolve to the same gateway model. A readable segment whose owner was
+// renamed since launch is allocated to nobody and is not guessed by suffix,
+// matching the gateway's fail-closed resolution.
+it.each([
+  ['readable slug session', 'work~fae1d7524c88412092424968c74847b2', 'Work'],
+  ['legacy UUID session', 'fae1d752-4c88-4120-9242-4968c74847b2', 'Work'],
+  ['legacy UUID session after a provider rename', 'fae1d752-4c88-4120-9242-4968c74847b2', 'Studio']
+] as const)(
+  'recognizes a UUID provider model from a %s DeepSeek Harness session',
+  async (_label, segment, providerName) => {
+    const uuidProviderId = 'fae1d752-4c88-4120-9242-4968c74847b2'
+    const uuidModel = {
+      ...model,
+      id: createUniqueModelId(uuidProviderId, 'claude-test'),
+      providerId: uuidProviderId,
+      apiModelId: 'claude-test'
+    }
+    MockUseDataApiUtils.mockQueryData('/providers', [{ ...provider, id: uuidProviderId, name: providerName }] as never)
+    const query = mockUseQuery.getMockImplementation()!
+    mockUseQuery.mockImplementation((path, options) =>
+      path === '/models' ? { ...query(path, options), data: [uuidModel] } : query(path, options)
+    )
+    const activeModel = JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, `${segment}:claude-test`])
+    const config = { ...agent.localRuntime!, presetId: CodeCli.DEEPSEEK_HARNESS }
+    const { result } = renderHook(
+      () => useLocalAgentModelSelection(config, [{ id: activeModel, name: uuidModel.name }], activeModel),
+      {
+        wrapper: ({ children }: PropsWithChildren) =>
+          createElement(SWRConfig, { value: { provider: () => new Map() } }, children)
+      }
+    )
+
+    await waitFor(() =>
+      expect(result.current.value).toBe(`gateway-model:${createUniqueModelId(uuidProviderId, 'claude-test')}`)
+    )
+    expect(result.current.activeGatewayModel).toBe(true)
+  }
+)

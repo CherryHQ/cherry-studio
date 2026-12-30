@@ -21,7 +21,7 @@ import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
-import { formatGatewayModelId } from '@shared/utils/apiGateway'
+import { buildGatewayProviderSlugMap, parseGatewayModelAddress } from '@shared/utils/apiGateway'
 import { isPublicGatewayRoutableModel } from '@shared/utils/model'
 
 export type LocalAgentModelOption = LocalAgentModelCatalog['models'][number] & {
@@ -75,6 +75,9 @@ export function useLocalAgentModelSelection(
     enabled: supportsGateway
   })
   const providerById = new Map(providers.map((provider) => [provider.id, provider]))
+  const providerSlugOwners = new Map(
+    [...buildGatewayProviderSlugMap(providers)].map(([providerId, slug]) => [slug, providerId])
+  )
   const gatewayProviders = getGatewayProviderIds(providers)
   const { isModelGatewayAvailable } = useCherryCloudModelAvailability(
     supportsGateway && [...gatewayProviders].some(isManagedCherryCloudModel)
@@ -83,13 +86,24 @@ export function useLocalAgentModelSelection(
     gatewayAtLaunch || (gateway && managedDeepSeekHarness)
       ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelGatewayAvailable(model))
       : []
+  // A DeepSeek Harness session address carries the gateway provider segment:
+  // the legacy raw provider id for current sessions (rename-invariant), or a
+  // currently allocated readable slug for sessions persisted under that
+  // spelling. Resolve through the same slug map the catalog and resolver
+  // use; a readable segment no provider currently allocates (its owner was
+  // renamed) is not guessed from its owner suffix, matching the gateway's
+  // fail-closed resolution.
+  const dshSession = dshSessionAddress ? parseGatewayModelAddress(dshSessionAddress) : undefined
+  const dshSessionProviderId = dshSession
+    ? (providerSlugOwners.get(dshSession.providerSegment) ?? dshSession.providerSegment)
+    : undefined
   const gatewayModelId = isDeepSeekHarness
     ? dshSessionAddress
       ? models.find(
           (model) =>
             isPublicGatewayRoutableModel(model) &&
-            formatGatewayModelId(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId) ===
-              dshSessionAddress
+            dshSessionProviderId === model.providerId &&
+            dshSession?.apiModelId === (model.apiModelId ?? parseUniqueModelId(model.id).modelId)
         )?.id
       : !config?.nativeModel && dshState?.current === CLI_API_GATEWAY_PROVIDER_ID
         ? dshModelId

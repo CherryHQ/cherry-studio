@@ -65,6 +65,15 @@ describe('ProviderService.create — endpoint config overrides', () => {
     ).toThrowError(expect.objectContaining({ code: ErrorCode.INVALID_OPERATION }))
   })
 
+  it('rejects a provider id containing "~" (reserved for readable gateway slugs)', () => {
+    expect(() =>
+      providerService.create({
+        providerId: 'work~fae1d7524c88412092424968c74847b2',
+        name: 'Claimant'
+      })
+    ).toThrowError(expect.objectContaining({ code: ErrorCode.INVALID_OPERATION }))
+  })
+
   it('resolves adapterFamily from the preset for a preset-derived instance (custom CherryIN host)', async () => {
     // Mirrors the "add CherryIN instance" flow: user-entered baseUrls only, no
     // adapterFamily. Without read-time resolution the gemini endpoint resolves
@@ -99,6 +108,25 @@ describe('ProviderService.create — endpoint config overrides', () => {
       baseUrl: 'https://express-ent-admin.cherryin.ai/v1beta'
     })
     expect(row.defaultChatEndpoint).toBeNull()
+  })
+
+  it('lists provider identities for every available provider, including disabled ones, without retired rows', () => {
+    dbh.db
+      .insert(userProviderTable)
+      .values([
+        { providerId: 'openai', name: 'OpenAI', orderKey: 'a0', isEnabled: true },
+        { providerId: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work', orderKey: 'a1', isEnabled: false },
+        { providerId: 'github', name: 'GitHub', orderKey: 'a2', isEnabled: true }
+      ])
+      .run()
+
+    expect(providerService.listProviderIdentities()).toEqual(
+      expect.arrayContaining([
+        { id: 'openai', name: 'OpenAI', presetProviderId: undefined },
+        { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work', presetProviderId: undefined }
+      ])
+    )
+    expect(providerService.listProviderIdentities().map(({ id }) => id)).not.toContain('github')
   })
 
   it('defaults endpoint families for a preset-less custom provider', async () => {

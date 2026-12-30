@@ -30,7 +30,9 @@ export const apiGatewayRequestSchemas = {
   'api_gateway.lan_http.addresses': defineRoute({ input: z.void(), output: z.array(z.string()) }),
   'api_gateway.models': defineRoute({
     input: z.void(),
-    output: z.array(z.object({ id: z.string(), owned_by: z.string(), name: z.string() }))
+    output: z.array(
+      z.object({ id: z.string(), owned_by: z.string(), name: z.string(), legacyId: z.string().optional() })
+    )
   }),
   'api_gateway.remote.recover_identity': defineRoute({
     input: z.discriminatedUnion('action', [

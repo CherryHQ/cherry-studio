@@ -6,6 +6,8 @@
 
 import * as z from 'zod'
 
+import { GATEWAY_PROVIDER_SLUG_SEPARATOR } from '@shared/utils/apiGateway'
+
 import { ENDPOINT_TYPE, type EndpointType, type Model, objectValues } from '../../types/model'
 import {
   type ApiKeyEntry,
@@ -96,8 +98,16 @@ const ProviderSettingsMergePatchSchema = z.object({
 
 /** DTO for creating a new provider */
 export const CreateProviderSchema = z.strictObject({
-  /** User-defined unique ID (required) */
-  providerId: z.string().min(1),
+  /**
+   * User-defined unique ID (required). `~` is reserved as the separator in
+   * readable API gateway slugs, so a raw id may not contain it — otherwise a
+   * provider created later could claim an already-advertised readable
+   * gateway address (see `@shared/utils/apiGateway`).
+   */
+  providerId: z
+    .string()
+    .min(1)
+    .refine((id) => !id.includes(GATEWAY_PROVIDER_SLUG_SEPARATOR), 'Provider id must not contain "~"'),
   /** Associated preset provider ID */
   presetProviderId: z.string().optional(),
   /** Display name (required on create) */

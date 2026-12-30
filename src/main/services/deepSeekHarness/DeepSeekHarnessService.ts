@@ -264,6 +264,13 @@ export class DeepSeekHarnessService extends BaseService {
         ...(sessionId && { agentSessionId: sessionId })
       })
       try {
+        // DSH-internal catalog entries use each model's `legacyId` (the
+        // rename-invariant address, same form as `target.modelId` above),
+        // not the readable address advertised at `/v1/models`: a session
+        // launched before a provider rename keeps sending launch-time ids,
+        // and live model switching exact-matches against this catalog.
+        const gatewayCatalog =
+          (options?.includeCatalog ?? plugin === 'acp') ? await getGatewayModelCatalog() : undefined
         const patch = await renderDeepSeekHarnessGatewayPatch(
           AbsoluteFilePathSchema.parse(application.getPath('external.deepseek_harness.config')),
           {
@@ -279,7 +286,7 @@ export class DeepSeekHarnessService extends BaseService {
           },
           plugin,
           LAUNCH_GATEWAY_CREDENTIAL_REF,
-          (options?.includeCatalog ?? plugin === 'acp') ? await getGatewayModelCatalog() : undefined,
+          gatewayCatalog?.map((entry) => ({ ...entry, apiModel: { ...entry.apiModel, id: entry.legacyId } })),
           { replaceRouteModels: options?.includeCatalog === false }
         )
         const patchPath = path.join(dir, 'gateway.patch.yml')
@@ -465,6 +472,15 @@ export class DeepSeekHarnessService extends BaseService {
 
   private resolveGatewayTarget(uniqueModelId: UniqueModelId): GatewayTarget {
     const { providerId, modelId, model } = this.resolveModel(uniqueModelId)
+    // DSH-internal addresses (launch native model, credential scope, patch
+    // catalog, live-switch target) use the raw provider id — the same form
+    // as the catalog `legacyId`s written in `prepareGatewayLaunch` — never
+    // the readable slug: the raw id is rename-invariant, whereas a readable
+    // segment the slug map no longer allocates (after a rename) fails
+    // closed. A rename must not strand a running session on an address the
+    // gateway no longer advertises, nor miss the live-switch exact match
+    // and force a rebuild. The readable address remains the external
+    // `/v1/models` spelling.
     return { model, modelId: formatGatewayModelId(providerId, model.apiModelId ?? modelId) }
   }
 

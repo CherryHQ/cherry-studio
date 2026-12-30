@@ -47,7 +47,12 @@ export const apiGatewayHandlers: IpcHandlersFor<typeof apiGatewayRequestSchemas>
   'api_gateway.lan_http.set_enabled': ({ enabled }) => application.get('ApiGatewayService').setLanHttpEnabled(enabled),
   'api_gateway.lan_http.addresses': () => application.get('ApiGatewayService').getLanHttpAddresses(),
   'api_gateway.models': async () =>
-    (await getGatewayModelCatalog()).map(({ apiModel: { id, owned_by }, name }) => ({ id, owned_by, name })),
+    (await getGatewayModelCatalog()).map(({ apiModel: { id, owned_by }, name, legacyId }) => ({
+      id,
+      owned_by,
+      name,
+      ...(legacyId !== id ? { legacyId } : {})
+    })),
   'api_gateway.remote.recover_identity': (input, { senderId }) => {
     if (!isDesktopIdentityRecoveryWindow(senderId)) {
       throw new Error('Desktop identity recovery requires an active application window')
