@@ -1,0 +1,5 @@
+@import './theme.css';
+
+/* Include the utilities the library uses without exposing its file layout to consumers. */
+@source '../**/*.mjs';
+@custom-variant dark (&:is(.dark *));

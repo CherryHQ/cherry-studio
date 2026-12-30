@@ -7,7 +7,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { toast } from '@renderer/services/toast'
 import { download as downloadFile } from '@renderer/utils/download'
-import { svgToPngBlob, svgToSvgBlob } from '@renderer/utils/image'
+import { resolveElementSurfaceBackground, svgToPngBlob, svgToSvgBlob } from '@renderer/utils/image'
 
 const logger = loggerService.withContext('usePreviewToolHandlers')
 
@@ -263,15 +263,17 @@ export const useImageTools = (
    */
   const dialog = useCallback(async () => {
     try {
+      const liveElement = getImgElement()
       const imgElement = getCleanImgElement()
-      if (!imgElement) return
+      if (!liveElement || !imgElement) return
 
-      await ImagePreviewService.show(imgElement, { format: 'svg' })
+      const backgroundColor = resolveElementSurfaceBackground(liveElement)
+      await ImagePreviewService.show(imgElement, { format: 'svg', backgroundColor })
     } catch (error) {
       logger.error('Dialog preview failed:', error as Error)
       toast.error(t('message.dialog.failed'))
     }
-  }, [getCleanImgElement, t])
+  }, [getImgElement, getCleanImgElement, t])
 
   // 获取当前变换状态
   const getCurrentTransform = useCallback(() => {

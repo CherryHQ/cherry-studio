@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/process/2026-11-18-anti-slop-lint.md
+2026-11-18-anti-slop-lint.md: db09c66917d9f3d1d47aa83457489c86dcd772e3
+2026-11-18-anti-slop-lint.zh.md: 8e77b8067052ec62d99c1ad913d8e870dce1ab0f

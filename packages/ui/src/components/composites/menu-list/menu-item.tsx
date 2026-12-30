@@ -1,5 +1,5 @@
-import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
+import { Slot } from 'radix-ui/slot'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -46,6 +46,7 @@ type MenuItemProps = React.ComponentProps<'button'> &
     icon?: React.ReactNode
     label: string
     labelClassName?: string
+    labelRef?: React.Ref<HTMLSpanElement>
     description?: React.ReactNode
     descriptionLines?: number
     descriptionClassName?: string
@@ -61,6 +62,7 @@ function MenuItem({
   icon,
   label,
   labelClassName,
+  labelRef,
   description,
   descriptionLines,
   descriptionClassName,
@@ -92,7 +94,9 @@ function MenuItem({
       {...props}>
       {icon && <span className="flex shrink-0 items-center justify-center">{icon}</span>}
       <span className={cn('min-w-0 text-left', suffix && 'flex-1')}>
-        <span className={cn('block truncate', labelClassName)}>{label}</span>
+        <span ref={labelRef} className={cn('block truncate', labelClassName)}>
+          {label}
+        </span>
         {description && (
           <span
             className={cn(

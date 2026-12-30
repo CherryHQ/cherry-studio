@@ -14,7 +14,7 @@ vi.mock('../../params/buildAgentParams', () => ({
 
 const getApiKeys = vi.fn()
 vi.mock('@main/data/services/ProviderService', () => ({
-  providerService: { getApiKeys: (...args: unknown[]) => getApiKeys(...args) }
+  providerService: { getApiKeysForRuntime: (...args: unknown[]) => getApiKeys(...args) }
 }))
 
 const { buildApiKeyFallbackModels } = await import('../buildApiKeyFallbackModels')
@@ -59,7 +59,12 @@ describe('buildApiKeyFallbackModels', () => {
     expect(fallbacks).toHaveLength(2)
     expect(buildAgentParams).not.toHaveBeenCalled()
 
-    await expect(fallbacks[0]()).resolves.toEqual({ model: resolvedModel, repairToolCall })
+    await expect(fallbacks[0]()).resolves.toMatchObject({
+      model: resolvedModel,
+      providerId: 'provider',
+      modelId: 'model',
+      repairToolCall
+    })
     expect(buildAgentParams).toHaveBeenCalledWith(
       expect.objectContaining({ request: expect.objectContaining({ apiKeyOverride: 'sk-3' }) })
     )

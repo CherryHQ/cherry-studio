@@ -3,12 +3,14 @@ import { EventEmitter } from 'node:events'
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import type { BrowserWindow } from 'electron'
+import type { HttpError as GrammyHttpError } from 'grammy'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
 import { BaseService, Injectable, ServiceContainer } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
+import { t } from '@main/i18n'
 
 import { ChannelAdapter, type ChannelAdapterConfig } from '../ChannelAdapter'
 import { loadChannelAdapter } from '../channelAdapterLoader'
@@ -39,12 +41,23 @@ class TestFileManager {
     Object.assign(this, defaultServiceInstances.FileManager)
   }
 }
+@Injectable('VaultService')
+class TestVaultService extends BaseService {}
+
 @Injectable('PowerService')
 class TestPowerService {}
 
+const loggerMocks = vi.hoisted(() => ({
+  info: vi.fn(),
+  error: vi.fn(),
+  warn: vi.fn(),
+  debug: vi.fn(),
+  silly: vi.fn()
+}))
+
 vi.mock('@logger', () => ({
   loggerService: {
-    withContext: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), silly: vi.fn() })
+    withContext: () => loggerMocks
   }
 }))
 
@@ -57,7 +70,7 @@ vi.mock('@data/services/AgentService', () => ({
 vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: {
     listChannels: vi.fn().mockReturnValue([]),
-    getChannel: vi.fn(),
+    getChannelWithSecrets: vi.fn(),
     updateChannel: vi.fn(),
     addActiveChatId: vi.fn()
   }
@@ -131,7 +144,7 @@ describe('ChannelManager', () => {
     vi.mocked(channelService.listChannels).mockImplementation((filters) =>
       filters?.agentId ? rows.filter((row) => row.agentId === filters.agentId) : rows
     )
-    vi.mocked(channelService.getChannel).mockImplementation(
+    vi.mocked(channelService.getChannelWithSecrets).mockImplementation(
       (channelId) => rows.find((row) => row.id === channelId) ?? null
     )
     vi.mocked(loadChannelAdapter).mockImplementation(async (channel, agentId) => {
@@ -151,6 +164,7 @@ describe('ChannelManager', () => {
     container.register(TestWindowManager)
     container.register(TestFileManager)
     container.register(TestPowerService)
+    container.register(TestVaultService)
     container.register(ChannelManager)
     manager = container.get(ChannelManager)
   })
@@ -159,6 +173,20 @@ describe('ChannelManager', () => {
     if (manager && !manager.isStopped) await manager._doStop()
     BaseService.resetInstances()
     ServiceContainer.reset()
+  })
+
+  it('keeps saved channels offline when the vault is locked at startup', async () => {
+    const vault = { canAccessSecrets: false }
+    const existing = vi
+      .spyOn(application, 'getExisting')
+      .mockImplementation((name) => (name === 'VaultService' ? (vault as never) : undefined))
+    try {
+      rows = [makeChannel({ isActive: true })]
+      await manager._doInit()
+      expect(loadChannelAdapter).not.toHaveBeenCalled()
+    } finally {
+      existing.mockRestore()
+    }
   })
 
   it('routes each QR attempt to its sole owner and ignores other windows and stale cancellations', async () => {
@@ -209,7 +237,7 @@ describe('ChannelManager', () => {
     expect(window.listenerCount('closed')).toBe(0)
   })
 
-  it('publishes unclaimed Feishu QR confirmations to Settings with the legacy credentials payload', async () => {
+  it('publishes unclaimed Feishu QR confirmations without credentials', async () => {
     rows = [makeChannel({ type: 'feishu', config: {} })]
     await manager.start()
     await vi.waitFor(() => expect(manager.getAdapter('ch-1')).toBeDefined())
@@ -220,7 +248,7 @@ describe('ChannelManager', () => {
     expect(application.get('IpcApiService').broadcastToType).toHaveBeenCalledWith(
       WindowType.Main,
       'channel.feishu.qr_login',
-      data
+      { channelId: data.channelId, status: data.status, url: data.url, appId: data.appId }
     )
   })
 
@@ -239,6 +267,7 @@ describe('ChannelManager', () => {
     rows = [makeChannel()]
     await manager._doInit()
     await vi.waitFor(() => expect(adapters).toHaveLength(1))
+    adapters[0].emit('statusChange', { channelId: 'ch-1', connected: true })
 
     expect(mocks.resumeListeners.size).toBe(1)
     for (const listener of mocks.resumeListeners) listener()
@@ -246,6 +275,208 @@ describe('ChannelManager', () => {
 
     await manager._doStop()
     expect(mocks.resumeListeners.size).toBe(0)
+  })
+
+  it('wakes Telegram during polling startup and waits for the old poll before restarting', async () => {
+    const { loadChannelAdapter: loadRealAdapter } = await vi.importActual<{
+      loadChannelAdapter: typeof loadChannelAdapter
+    }>('../channelAdapterLoader')
+    vi.mocked(loadChannelAdapter).mockImplementation(loadRealAdapter)
+    rows = [makeChannel()]
+    const startup = Promise.withResolvers<Response>()
+    const registrations: AbortSignal[] = []
+    const ok = (result: unknown) => Response.json({ ok: true, result })
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.endsWith('/getMe')) return ok({ id: 1, is_bot: true, first_name: 'Test', username: 'test_bot' })
+      if (url.endsWith('/deleteWebhook')) {
+        registrations.push(init.signal!)
+        if (registrations.length === 1) return startup.promise
+      }
+      if (url.endsWith('/getUpdates')) {
+        if (!JSON.parse(String(init.body)).timeout) return ok([])
+        return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('stopped'))))
+      }
+      return ok(true)
+    })
+    try {
+      await manager._doInit()
+      await vi.waitFor(() => expect(registrations).toHaveLength(1))
+      expect(manager.getAdapter('ch-1')?.connected).toBe(false)
+      expect(registrations[0].aborted).toBe(false)
+      for (const listener of mocks.resumeListeners) {
+        listener()
+        listener()
+      }
+      expect(registrations[0].aborted).toBe(true)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(registrations).toHaveLength(1)
+      startup.resolve(ok(true))
+      await vi.waitFor(() => expect(manager.getAdapter('ch-1')?.connected).toBe(true))
+      expect(registrations).toHaveLength(2)
+      expect(loadChannelAdapter).toHaveBeenCalledOnce()
+    } finally {
+      startup.resolve(ok(true))
+      await manager._doStop()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  function simulateOutage() {
+    rows = [makeChannel()]
+    const connect = vi.fn().mockRejectedValue(new Error('offline'))
+    vi.mocked(loadChannelAdapter).mockImplementation(async (channel, agentId) => {
+      const adapter = new MockAdapter({
+        channelId: channel.id,
+        channelType: channel.type,
+        agentId,
+        channelConfig: channel.config
+      })
+      adapter.connect = connect
+      return adapter
+    })
+    return connect
+  }
+
+  it.each([
+    { signal: 'network', failures: 9 },
+    { signal: 'wake', failures: 10 }
+  ])('advances one pending retry on $signal without resetting backoff', async ({ signal, failures }) => {
+    vi.useFakeTimers()
+    try {
+      const connect = simulateOutage()
+      const cache = MockMainCacheServiceExport.cacheService
+      await manager._doInit()
+      await vi.advanceTimersByTimeAsync(0)
+      for (let i = 1; i < failures; i++) await vi.advanceTimersToNextTimerAsync()
+      expect(connect).toHaveBeenCalledTimes(failures)
+      expect(rows[0].isActive).toBe(true)
+      expect(cache.getShared('channel.status.ch-1')).toMatchObject({ connected: false, error: 'offline' })
+
+      const online = cache.subscribeSharedChange.mock.calls.find(([key]) => key === 'network.online')![1]
+      online(true, true, 'network.online')
+      online(false, true, 'network.online')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(connect).toHaveBeenCalledTimes(failures)
+      for (let i = 0; i < 2; i++) {
+        if (signal === 'network') {
+          online(true, false, 'network.online')
+        } else {
+          for (const listener of mocks.resumeListeners) listener()
+        }
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(connect).toHaveBeenCalledTimes(failures + 1)
+
+      connect.mockResolvedValue(undefined)
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1)
+      expect(connect).toHaveBeenCalledTimes(failures + 1)
+      await vi.advanceTimersByTimeAsync(2 * 60_000 + 1)
+      expect(connect).toHaveBeenCalledTimes(failures + 2)
+      online(true, false, 'network.online')
+      await vi.advanceTimersByTimeAsync(12 * 60_000)
+      expect(connect).toHaveBeenCalledTimes(failures + 2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['network', 'wake'])(
+    'remembers one %s signal during a slow retry until that attempt fails',
+    async (signal) => {
+      vi.useFakeTimers()
+      const attempt = Promise.withResolvers<void>()
+      try {
+        const connect = simulateOutage()
+        await manager._doInit()
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+        expect(connect).toHaveBeenCalledTimes(10)
+        connect.mockReturnValueOnce(attempt.promise)
+        await vi.advanceTimersToNextTimerAsync()
+        const cache = MockMainCacheServiceExport.cacheService
+        const online = cache.subscribeSharedChange.mock.calls.find(([key]) => key === 'network.online')![1]
+        for (let i = 0; i < 2; i++) {
+          if (signal === 'network') {
+            online(true, false, 'network.online')
+          } else {
+            for (const listener of mocks.resumeListeners) listener()
+          }
+        }
+        await vi.advanceTimersByTimeAsync(1)
+        expect(connect).toHaveBeenCalledTimes(11)
+
+        attempt.reject(new Error('stale request'))
+        await vi.advanceTimersByTimeAsync(1)
+        expect(connect).toHaveBeenCalledTimes(12)
+        await vi.advanceTimersByTimeAsync(9 * 60_000)
+        expect(connect).toHaveBeenCalledTimes(12)
+        await vi.advanceTimersByTimeAsync(3 * 60_000)
+        expect(connect).toHaveBeenCalledTimes(13)
+      } finally {
+        attempt.resolve()
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it('warns on the first failure after two hours without moving the next retry', async () => {
+    vi.useFakeTimers()
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    const pending = Promise.withResolvers<void>()
+    try {
+      const connect = simulateOutage()
+      const status = () => MockMainCacheServiceExport.cacheService.getShared('channel.status.ch-1')
+      await manager._doInit()
+      await vi.advanceTimersByTimeAsync(2 * 60 * 60_000)
+      expect(status()).toMatchObject({ connected: false, error: 'offline' })
+      const attempts = connect.mock.calls.length
+
+      connect.mockReturnValueOnce(pending.promise)
+      // The initial nine waits total 243 seconds. Ten-minute waits keep that offset.
+      await vi.advanceTimersByTimeAsync(243_000 - 1)
+      expect(connect).toHaveBeenCalledTimes(attempts)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(connect).toHaveBeenCalledTimes(attempts + 1)
+      expect(status()).toMatchObject({ error: 'offline' })
+      pending.reject(new Error('DNS unavailable'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(status()).toMatchObject({ error: t('common.channel_retry_attention', { error: 'DNS unavailable' }) })
+
+      await vi.advanceTimersByTimeAsync(23 * 60 * 60_000)
+      const afterOneDay = connect.mock.calls.length
+      connect.mockResolvedValue(undefined)
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(connect).toHaveBeenCalledTimes(afterOneDay + 1)
+      const adapter = manager.getAdapter('ch-1')!
+      expect(status()).toMatchObject({ error: t('common.channel_retry_attention', { error: 'offline' }) })
+      adapter.emit('statusChange', { channelId: 'ch-1', connected: true })
+      expect(status()).toEqual({ channelId: 'ch-1', connected: true })
+      await vi.advanceTimersByTimeAsync(30_000)
+      adapter.emit('statusChange', { channelId: 'ch-1', connected: false, error: 'dropped' }, { recovery: 'resume' })
+      expect(status()).toMatchObject({ connected: false, error: 'dropped' })
+    } finally {
+      pending.resolve()
+      random.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('rechecks agent lifecycle before retrying even when an archive event was missed', async () => {
+    vi.useFakeTimers()
+    try {
+      rows = [makeChannel()]
+      await manager._doInit()
+      await vi.advanceTimersByTimeAsync(0)
+      const adapter = adapters[0]
+      const reconnect = vi.spyOn(adapter, 'reconnect')
+      adapter.emit('statusChange', { channelId: 'ch-1', connected: false }, { recovery: 'resume' })
+      mocks.getLifecycleState.mockReturnValue('trashed')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(adapter.disconnect).toHaveBeenCalledOnce()
+      expect(reconnect).not.toHaveBeenCalled()
+      expect(adapters).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('treats archive and restore events as hints and preserves channel intent', async () => {
@@ -304,5 +535,43 @@ describe('ChannelManager', () => {
 
     qrOnConnect = 'https://example.com/qr'
     await expect(manager.waitForQrAndReconcile('agent-1', 'ch-1')).resolves.toBe('https://example.com/qr')
+  })
+
+  it('logs structured error code, errno, syscall, and redacted cause when runtime reconciliation fails', async () => {
+    const { HttpError } = await vi.importActual<{ HttpError: typeof GrammyHttpError }>('grammy')
+    const socketErr = Object.assign(
+      new Error('request to https://api.telegram.org/bot123456:SECRET_TOKEN/setMyCommands failed'),
+      { code: 'ECONNRESET', errno: -54, syscall: 'read' }
+    )
+    const httpError = new HttpError("Network request for 'setMyCommands' failed!", socketErr)
+
+    await manager.start()
+    rows = [makeChannel()]
+    vi.mocked(loadChannelAdapter).mockImplementationOnce(async (channel, agentId) => {
+      const adapter = new MockAdapter({
+        channelId: channel.id,
+        channelType: channel.type,
+        agentId,
+        channelConfig: channel.config
+      })
+      adapter.connect.mockRejectedValueOnce(httpError)
+      adapters.push(adapter)
+      return adapter
+    })
+
+    await expect(manager.reconcileChannel('ch-1')).rejects.toBe(httpError)
+
+    const call = loggerMocks.error.mock.calls.find(([msg]) => msg === 'Channel runtime reconciliation failed')
+    expect(call).toBeDefined()
+    const meta = call![1] as Record<string, unknown>
+    expect(meta.channelId).toBe('ch-1')
+    expect(meta.errorCode).toBe('ECONNRESET')
+    expect(meta.errno).toBe(-54)
+    expect(meta.syscall).toBe('read')
+    expect(meta.cause).toBeDefined()
+
+    const serialized = JSON.stringify(meta)
+    expect(serialized).toContain('/bot<redacted>')
+    expect(serialized).not.toContain('SECRET_TOKEN')
   })
 })

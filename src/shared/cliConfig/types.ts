@@ -6,6 +6,7 @@ import type { CliConfigLanguage, CliConfigTarget } from './targets'
 export type { CliConfigLanguage, CliConfigTarget }
 
 export interface CliConfigFileDraft {
+  preview?: { credentialMatchesProvider?: boolean }
   target: CliConfigTarget
   label: string
   path: string
@@ -14,6 +15,7 @@ export interface CliConfigFileDraft {
 }
 
 export interface CliConfigConnection {
+  credentialMatchesProvider?: boolean
   baseUrl?: string
   apiKey?: string
   model?: string

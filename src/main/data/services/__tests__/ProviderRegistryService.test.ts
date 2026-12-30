@@ -10,6 +10,7 @@ import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { providerService } from '@data/services/ProviderService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
@@ -341,6 +342,120 @@ describe('ProviderRegistryService', () => {
     }
   })
 
+  function listGeneratedOffers(providerId: string) {
+    const dataPath = new URL('../../../../../packages/provider-registry/data/', import.meta.url)
+    const readCatalog = (filename: string) => JSON.parse(readFileSync(new URL(filename, dataPath), 'utf8'))
+    mockReadModels.mockReturnValue(readCatalog('models.json'))
+    mockReadProviderModels.mockReturnValue(readCatalog('provider-models.json'))
+    mockReadProviders.mockReturnValue(readCatalog('providers.json'))
+
+    return providerRegistryService.listProviderRegistryModels({ providerId })
+  }
+
+  it('keeps cached input free on a free OpenRouter offer with a paid base model', () => {
+    const model = listGeneratedOffers('openrouter').find(
+      ({ apiModelId }) => apiModelId === 'particle-ai/particle-1:free'
+    )
+    const pricing = createAiUsagePricingSnapshot(model?.pricing)
+    if (!pricing) throw new Error('Missing free Particle pricing')
+    expect(
+      computeLanguageCost({ inputTokens: 100, outputTokens: 10, inputTokenDetails: { cacheReadTokens: 80 } }, pricing)
+        ?.cost
+    ).toBe(0)
+  })
+
+  it('keeps PPIO GLM-4.6V estimates in CNY when the base has USD cache rates', () => {
+    const model = listGeneratedOffers('ppio').find(({ apiModelId }) => apiModelId === 'zai-org/glm-4.6v')
+    const pricing = createAiUsagePricingSnapshot(model?.pricing)
+    if (!pricing) throw new Error('Missing PPIO GLM-4.6V pricing')
+    expect(pricing.currency).toBe('CNY')
+    expect(computeLanguageCost({ inputTokens: 1000, outputTokens: 1000 }, pricing)?.cost).toBeCloseTo(0.008, 12)
+  })
+
+  it('bounds the inherited Fireworks prompt limit by the served context window', () => {
+    const model = listGeneratedOffers('fireworks').find(
+      ({ apiModelId }) => apiModelId === 'accounts/fireworks/models/qwen3p8-max'
+    )
+    if (!model?.contextWindow) throw new Error('Missing Fireworks Qwen3.8 Max context window')
+    expect(model.maxInputTokens).toBeLessThanOrEqual(model.contextWindow)
+  })
+
+  it('distinguishes the three CherryIN DeepSeek V3.2 routes in model pickers', () => {
+    const models = listGeneratedOffers('cherryin')
+    const names = ['deepseek/deepseek-v3.2', 'deepseek/deepseek-v3.2(free)', 'agent/deepseek-v3.2(free)'].map(
+      (id) => models.find(({ apiModelId }) => apiModelId === id)?.name
+    )
+    expect(names).toEqual(['DeepSeek V3.2', 'DeepSeek V3.2 (Free)', 'DeepSeek V3.2 (Free, Agent)'])
+  })
+
+  it('projects CherryIN exact prices and endpoints into the selectable models', () => {
+    const models = listGeneratedOffers('cherryin')
+    const flashImage = models.find(({ apiModelId }) => apiModelId === 'google/gemini-2.5-flash-image')!
+    expect(flashImage).toMatchObject({ contextWindow: 32_768, maxOutputTokens: 32_768 })
+    expect(flashImage.capabilities).toContain('image-generation')
+    expect(flashImage.capabilities).not.toContain('reasoning')
+    expect(flashImage.reasoning).toBeUndefined()
+    const qwen4Max = models.find(({ apiModelId }) => apiModelId === 'qwen/qwen4-max')!
+    expect(qwen4Max).toMatchObject({
+      contextWindow: 1_000_000,
+      endpointTypes: ['openai-chat-completions', 'anthropic-messages']
+    })
+    for (const [endpoint, off, high] of [
+      ['openai-chat-completions', { enable_thinking: false }, { enable_thinking: true, reasoningEffort: 'high' }],
+      ['anthropic-messages', { thinking: { type: 'disabled' } }, { effort: 'high' }]
+    ] as const) {
+      const profile = providerRegistryService.resolveReasoningProfile(
+        { id: 'cherryin', presetProviderId: 'cherryin', defaultChatEndpoint: endpoint },
+        qwen4Max,
+        endpoint
+      )
+      const model = { ...qwen4Max, reasoning: projectRuntimeReasoning(profile.support!, profile.wire) }
+      expect(
+        encodeReasoningInvocation(resolveReasoningInvocation({ model, selection: 'none', profile: profile.wire }))
+      ).toEqual(off)
+      expect(
+        encodeReasoningInvocation(resolveReasoningInvocation({ model, selection: 'high', profile: profile.wire }))
+      ).toEqual(high)
+    }
+    expect(models.find(({ apiModelId }) => apiModelId === 'deepseek/deepseek-v3.2(free)')?.pricing?.input).toEqual({
+      currency: 'USD',
+      perMillionTokens: 0
+    })
+    for (const id of ['deepseek/deepseek-v3.2', 'qwen/qwen3.5-9b']) {
+      expect(models.find(({ apiModelId }) => apiModelId === id)?.pricing).toMatchObject({
+        input: { perMillionTokens: null },
+        output: { perMillionTokens: null },
+        cacheRead: { perMillionTokens: null }
+      })
+    }
+    expect(models.find(({ apiModelId }) => apiModelId === 'qwen/z-image-turbo')?.pricing?.perImage).toMatchObject({
+      price: 0.013698630137,
+      unit: 'image'
+    })
+    for (const [version, contextWindow] of [
+      ['4', 200_000],
+      ['4.5', 200_000],
+      ['4.6', 1_000_000]
+    ] as const) {
+      expect(models.find(({ apiModelId }) => apiModelId === `anthropic/claude-sonnet-${version}`)?.contextWindow).toBe(
+        contextWindow
+      )
+    }
+    expect(models.find(({ apiModelId }) => apiModelId === 'x-ai/grok-4.5')?.contextWindow).toBe(1_000_000)
+    expect(models.find(({ apiModelId }) => apiModelId === 'x-ai/grok-4.7')?.contextWindow).toBe(524_288)
+    for (const id of ['qwen/qwen3.8-max', 'agent/qwen3.8-max']) {
+      expect(models.find(({ apiModelId }) => apiModelId === id)).toMatchObject({
+        inputModalities: ['text', 'image', 'video'],
+        capabilities: expect.arrayContaining(['image-recognition', 'video-recognition'])
+      })
+    }
+    const imageTokenPricing = models.find(({ apiModelId }) => apiModelId === 'openai/gpt-image-2')?.pricing
+    expect(imageTokenPricing?.input.perMillionTokens).toBeNull()
+    expect(imageTokenPricing?.output.perMillionTokens).toBeNull()
+    expect(imageTokenPricing?.cacheRead?.perMillionTokens).toBeNull()
+    expect(imageTokenPricing?.perImage).toBeUndefined()
+  })
+
   describe('createCustomModel', () => {
     it('exposes Qwen 3.8 Flash Next effort tiers for a compatible custom provider', () => {
       const model = createCustomModel('strata', 'qwen3.8-flash-next')
@@ -603,6 +718,18 @@ describe('ProviderRegistryService', () => {
       expect(models[0].apiModelId).toBe('custom-model')
       expect(models[1].name).toBe('Qwen1.5 1.8b Chat')
       expect(models[1].apiModelId).toBe('qwen1.5-1.8b-chat')
+    })
+
+    it('treats Object.prototype-named id tokens as literal model name parts', () => {
+      setupRegistryData()
+
+      const [constructorModel, protoModel] = providerRegistryService.resolveModels('openai', [
+        'constructor-model',
+        '__proto__-v1'
+      ])
+
+      expect(constructorModel.name).toBe('Constructor Model')
+      expect(protoModel.name).toBe('__proto__ V1')
     })
 
     it('does not infer controls when a preset model fails the reasoning membership gate', () => {
@@ -1338,6 +1465,224 @@ describe('ProviderRegistryService', () => {
       expect(customSupport?.modes.generate?.vendorTransport).toBeUndefined()
       expect(customSupport?.modes.generate?.supports?.size).toEqual({ type: 'text' })
       expect(customSupport?.modes.generate?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 1, default: 1 })
+    })
+  })
+
+  describe('silicon reasoning budget contract', () => {
+    const loadRealCatalog = () => {
+      const readGeneratedRegistry = <T>(filename: string): T =>
+        JSON.parse(
+          readFileSync(new URL(`../../../../../packages/provider-registry/data/${filename}`, import.meta.url), 'utf8')
+        ) as T
+      mockReadModels.mockReturnValue(readGeneratedRegistry<ReturnType<typeof readModelRegistry>>('models.json'))
+      mockReadProviderModels.mockReturnValue(
+        readGeneratedRegistry<ReturnType<typeof readProviderModelRegistry>>('provider-models.json')
+      )
+      mockReadProviders.mockReturnValue(
+        readGeneratedRegistry<ReturnType<typeof readProviderRegistry>>('providers.json')
+      )
+    }
+
+    it('derives budget limits and preserves low/medium/high thinking_budget for SiliconFlow Qwen3-VL Thinking', async () => {
+      loadRealCatalog()
+      await dbh.db.insert(userProviderTable).values([
+        {
+          providerId: 'custom-silicon-loopback',
+          presetProviderId: 'silicon',
+          name: 'SiliconFlow Loopback',
+          orderKey: 'a0'
+        }
+      ])
+
+      const [resolved] = providerRegistryService.resolveModels('custom-silicon-loopback', [
+        'Qwen/Qwen3-VL-235B-A22B-Thinking'
+      ])
+      const profile = providerRegistryService.resolveReasoningProfile(
+        { id: 'custom-silicon-loopback', presetProviderId: 'silicon', defaultChatEndpoint: 'openai-chat-completions' },
+        resolved,
+        'openai-chat-completions'
+      )
+      const invocationModel = {
+        ...resolved,
+        reasoning: projectRuntimeReasoning(profile.support!, profile.wire)
+      }
+      const encodeFor = (selection: 'default' | 'low' | 'medium' | 'high') =>
+        encodeReasoningInvocation(
+          resolveReasoningInvocation({
+            selection,
+            model: invocationModel,
+            profile: profile.wire
+          })
+        )
+
+      expect(encodeFor('low')).toEqual({ enable_thinking: true, thinking_budget: 2918 })
+      expect(encodeFor('medium')).toEqual({ enable_thinking: true, thinking_budget: 19_968 })
+      expect(encodeFor('high')).toEqual({ enable_thinking: true, thinking_budget: 31_334 })
+      expect(encodeFor('default')).toEqual({})
+      expect(resolved?.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
+      expect(resolved?.reasoning?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+      expect(profile.support?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+      expect(invocationModel.reasoning?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+    })
+
+    it('prefers endpoint contract budget controls over preset limits when resolving reasoning profile', async () => {
+      mockReadModels.mockReturnValue({
+        version: '1.0',
+        models: [
+          {
+            id: 'budget-override-model',
+            name: 'Budget Override Model',
+            capabilities: ['reasoning'],
+            reasoning: {
+              controls: [{ kind: 'budget', min: 0, max: 81_920 }],
+              thinkingTokenLimits: { min: 0, max: 81_920 }
+            }
+          }
+        ]
+      })
+      mockReadProviderModels.mockReturnValue({
+        version: '1.0',
+        overrides: [
+          {
+            providerId: 'silicon',
+            modelId: 'budget-override-model',
+            reasoningContracts: {
+              'openai-chat-completions': {
+                support: { controls: [{ kind: 'budget', min: 1024, max: 38_912 }] }
+              }
+            }
+          }
+        ]
+      })
+      mockReadProviders.mockReturnValue({
+        version: '1.0',
+        providers: [
+          {
+            id: 'silicon',
+            name: 'Silicon',
+            defaultChatEndpoint: 'openai-chat-completions',
+            endpointConfigs: { 'openai-chat-completions': { adapterFamily: 'openai-compatible' } },
+            metadata: {}
+          }
+        ]
+      } as ReturnType<typeof readProviderRegistry>)
+      await dbh.db.insert(userProviderTable).values([
+        {
+          providerId: 'silicon',
+          presetProviderId: 'silicon',
+          name: 'Silicon',
+          orderKey: 'a1'
+        }
+      ])
+
+      const [resolved] = providerRegistryService.resolveModels('silicon', ['budget-override-model'])
+      expect(resolved.reasoning?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+
+      const profile = providerRegistryService.resolveReasoningProfile(
+        { id: 'silicon', presetProviderId: 'silicon', defaultChatEndpoint: 'openai-chat-completions' },
+        resolved,
+        'openai-chat-completions'
+      )
+      expect(profile.support?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+    })
+  })
+
+  describe('custom Anthropic adaptive model defaultEffort backfill', () => {
+    const loadRealCatalog = () => {
+      const readGeneratedRegistry = <T>(filename: string): T =>
+        JSON.parse(
+          readFileSync(new URL(`../../../../../packages/provider-registry/data/${filename}`, import.meta.url), 'utf8')
+        ) as T
+      mockReadModels.mockReturnValue(readGeneratedRegistry<ReturnType<typeof readModelRegistry>>('models.json'))
+      mockReadProviderModels.mockReturnValue(
+        readGeneratedRegistry<ReturnType<typeof readProviderModelRegistry>>('provider-models.json')
+      )
+      mockReadProviders.mockReturnValue(
+        readGeneratedRegistry<ReturnType<typeof readProviderRegistry>>('providers.json')
+      )
+    }
+
+    it('backfills catalog defaultEffort and wireDialect for a custom claude-fable-5-2 row without faking user preference', () => {
+      loadRealCatalog()
+      const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+      const customModel = {
+        ...createCustomModel('custom-anthropic', 'claude-fable-5-2', REASONING_FORMAT_PROFILES.anthropic.alwaysOnWire),
+        capabilities: ['reasoning', 'function-call'] as ('reasoning' | 'function-call')[],
+        endpointTypes: ['anthropic-messages'] as 'anthropic-messages'[],
+        reasoning: {
+          controls: [{ kind: 'effort' as const, values: [...efforts] }],
+          selectableEfforts: [...efforts]
+        }
+      }
+      expect(customModel.presetModelId).toBeUndefined()
+      expect(customModel.userDefaultReasoningEffort).toBeUndefined()
+
+      const profile = providerRegistryService.resolveReasoningProfile(
+        { id: 'custom-anthropic', presetProviderId: null, defaultChatEndpoint: 'anthropic-messages' },
+        customModel,
+        'anthropic-messages'
+      )
+
+      expect(profile.wireDialect).toBe('adaptive-always')
+      expect(profile.wire).toBe(REASONING_FORMAT_PROFILES.anthropic.alwaysOnWire)
+      expect(profile.support?.defaultEffort).toBe('high')
+      expect(customModel.userDefaultReasoningEffort).toBeUndefined()
+
+      const invocationModel = {
+        ...customModel,
+        reasoning: projectRuntimeReasoning(profile.support!, profile.wire)
+      }
+      expect(
+        encodeReasoningInvocation(
+          resolveReasoningInvocation({
+            selection: 'default',
+            model: invocationModel,
+            profile: profile.wire
+          })
+        )
+      ).toEqual({
+        thinking: { type: 'adaptive', display: 'summarized' },
+        effort: 'high'
+      })
+    })
+
+    it('omits the default mode for custom claude-fable-5-2-fast lacking catalog defaultEffort', () => {
+      loadRealCatalog()
+      const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+      const fastModel = {
+        ...createCustomModel(
+          'custom-anthropic',
+          'claude-fable-5-2-fast',
+          REASONING_FORMAT_PROFILES.anthropic.alwaysOnWire
+        ),
+        capabilities: ['reasoning', 'function-call'] as ('reasoning' | 'function-call')[],
+        endpointTypes: ['anthropic-messages'] as 'anthropic-messages'[],
+        reasoning: {
+          controls: [{ kind: 'effort' as const, values: [...efforts] }],
+          selectableEfforts: [...efforts]
+        }
+      }
+
+      const profile = providerRegistryService.resolveReasoningProfile(
+        { id: 'custom-anthropic', presetProviderId: null, defaultChatEndpoint: 'anthropic-messages' },
+        fastModel,
+        'anthropic-messages'
+      )
+
+      expect(profile.wireDialect).toBe('adaptive-always')
+      expect(profile.support?.defaultEffort).toBeUndefined()
+
+      const invocationModel = {
+        ...fastModel,
+        reasoning: projectRuntimeReasoning(profile.support!, profile.wire)
+      }
+      const invocation = resolveReasoningInvocation({
+        selection: 'default',
+        model: invocationModel,
+        profile: profile.wire
+      })
+      expect(invocation).toEqual({ kind: 'omit', selection: 'default', emissions: [] })
+      expect(encodeReasoningInvocation(invocation)).toEqual({})
     })
   })
 })

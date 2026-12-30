@@ -1,3 +1,4 @@
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
@@ -10,8 +11,22 @@ import { runtimeDriverRegistry } from '../registry'
 
 describe('registerRuntimeDrivers', () => {
   afterEach(() => {
+    MockApplicationUtils.resetServices()
     runtimeDriverRegistry.clearForTest()
     vi.restoreAllMocks()
+  })
+
+  it('routes cleanup through the registered Claude driver without starting the SDK', async () => {
+    const retryWorkspaceCleanup = vi.fn(async (id: string) => id === 'warm')
+    MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { retryWorkspaceCleanup })
+    const load = vi.spyOn(claudeCode, 'createClaudeCodeRuntimeDriver')
+    registerRuntimeDrivers()
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('claude-code')!
+    expect(await driver.retryWorkspaceCleanup?.('other')).toBe(false)
+    retryWorkspaceCleanup.mockRejectedValueOnce(new Error('still closing'))
+    await expect(driver.retryWorkspaceCleanup!('warm')).rejects.toThrow('still closing')
+    expect(await driver.retryWorkspaceCleanup!('warm')).toBe(true)
+    expect(load).not.toHaveBeenCalled()
   })
 
   it('forwards native forks through the registered lazy Claude driver without opening a connection', async () => {
@@ -64,5 +79,26 @@ describe('registerRuntimeDrivers', () => {
     for (const type of types) {
       expect(runtimeDriverRegistry.getAgentSessionDriver(type), `missing driver for agent type "${type}"`).toBeDefined()
     }
+  })
+
+  it('forwards validateSession options including retryRuntime through the registered lazy Claude driver', async () => {
+    const implementation = {
+      type: 'claude-code',
+      validateSession: vi.fn().mockResolvedValue(undefined),
+      connect: vi.fn()
+    }
+    const load = vi.spyOn(claudeCode, 'createClaudeCodeRuntimeDriver').mockResolvedValue(implementation)
+    registerRuntimeDrivers()
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('claude-code')!
+    const session = { id: 'session-1' } as Parameters<typeof driver.validateSession>[0]
+
+    await driver.validateSession(session, { retryRuntime: true })
+    await driver.validateSession(session, { useAgentDefaultModel: true, retryRuntime: true })
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(implementation.validateSession).toHaveBeenNthCalledWith(1, session, { retryRuntime: true })
+    expect(implementation.validateSession).toHaveBeenNthCalledWith(2, session, {
+      useAgentDefaultModel: true,
+      retryRuntime: true
+    })
   })
 })

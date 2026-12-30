@@ -153,31 +153,105 @@ describe('full CI validation', () => {
 })
 
 describe('CI preparation and preflight', () => {
+  const action = parse(readFileSync('.github/actions/setup-validation/action.yml', 'utf8'))
+  const steps = action.runs.steps
+  const step = (name: string) => steps.find((entry: { name?: string }) => entry.name === name)
+
   it.each([
-    { exitCode: 0, skipBuild: false },
-    { exitCode: 7, skipBuild: false },
-    { exitCode: 0, skipBuild: true }
-  ])('only marks workspace exports prepared after building them: %j', ({ exitCode, skipBuild }) => {
-    const action = parse(readFileSync('.github/actions/setup-validation/action.yml', 'utf8'))
-    const install = action.runs.steps.find((step: { name?: string }) => step.name === 'Install dependencies')
-    const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-install-'))
-    directories.push(cwd)
-    writeFileSync(join(cwd, 'pnpm'), '#!/bin/sh\nexit "$INSTALL_EXIT"\n', { mode: 0o755 })
-    const envFile = join(cwd, 'environment')
-    const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', install.run], {
-      env: {
-        ...process.env,
-        PATH: `${cwd}:${process.env.PATH}`,
-        INSTALL_EXIT: String(exitCode),
-        GITHUB_ENV: envFile,
-        VALIDATION_SKIP_WORKSPACE_BUILD: String(skipBuild)
+    { enabled: true, hit: true, fail: '', commands: 'install:true', prepared: true },
+    { enabled: true, hit: false, fail: '', commands: 'install:true\nrun:false', prepared: true },
+    { enabled: true, hit: false, fail: 'run', commands: 'install:true\nrun:false', prepared: false },
+    { enabled: true, hit: true, fail: 'install', commands: 'install:true', prepared: false },
+    { enabled: false, hit: false, fail: '', commands: 'install:true', prepared: false }
+  ])(
+    'only marks workspace exports prepared after restore or build: %j',
+    ({ enabled, hit, fail, commands, prepared }) => {
+      const install = step('Install dependencies')
+      const restore = step('Restore workspace build cache')
+      const build = step('Build workspace exports')
+      const mark = step('Mark workspace exports prepared')
+      expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(restore))
+      expect(steps.indexOf(restore)).toBeLessThan(steps.indexOf(build))
+      expect(steps.indexOf(build)).toBeLessThan(steps.indexOf(mark))
+      expect(restore.if).toBe("inputs.build-workspace == 'true'")
+      expect(build.if).toBe("inputs.build-workspace == 'true' && steps.workspace-build.outputs.cache-hit != 'true'")
+      expect(mark.if).toBe("inputs.build-workspace == 'true'")
+
+      const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-install-'))
+      directories.push(cwd)
+      writeFileSync(
+        join(cwd, 'pnpm'),
+        '#!/bin/sh\necho "$1:$VALIDATION_SKIP_WORKSPACE_BUILD" >> "$COMMANDS"\n[ "$1" != "$FAIL_STEP" ]\n',
+        { mode: 0o755 }
+      )
+      const envFile = join(cwd, 'environment')
+      const log = join(cwd, 'commands')
+      for (const current of [install, ...(enabled && !hit ? [build] : []), ...(enabled ? [mark] : [])]) {
+        const result = spawnSync('bash', ['-e', '-c', current.run], {
+          cwd,
+          env: {
+            ...process.env,
+            ...current.env,
+            PATH: `${cwd}:${process.env.PATH}`,
+            GITHUB_ENV: envFile,
+            COMMANDS: log,
+            FAIL_STEP: fail
+          }
+        })
+        expect(result.status).toBe(
+          (current === install && fail === 'install') || (current === build && fail === 'run') ? 1 : 0
+        )
+        if (result.status !== 0) break
       }
-    })
-    expect(result.status).toBe(exitCode)
-    expect(existsSync(envFile) ? readFileSync(envFile, 'utf8') : '').toBe(
-      exitCode === 0 && !skipBuild ? 'VALIDATION_WORKSPACE_PREPARED=true\n' : ''
-    )
+      expect(readFileSync(log, 'utf8').trim()).toBe(commands)
+      expect(existsSync(envFile) ? readFileSync(envFile, 'utf8') : '').toBe(
+        prepared ? 'VALIDATION_WORKSPACE_PREPARED=true\n' : ''
+      )
+    }
+  )
+
+  it('restores the same UI exports it saves on a cold build', () => {
+    const paths = (name: string) => step(name).with.path.trim().split('\n')
+    const saved = paths('Save workspace build cache')
+    expect(saved).toContain('packages/ui/dist')
+    expect(paths('Restore workspace build cache')).toEqual(saved)
   })
+
+  it.each(['packages/agent-runtime-example', 'packages/ui'])(
+    'invalidates the workspace cache when a %s input changes',
+    (pkg) => {
+      const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-cache-key-'))
+      directories.push(cwd)
+      const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+      mkdirSync(join(cwd, pkg, 'src'), { recursive: true })
+      git('init', '-q')
+      const before = `${pkg}/src/cli.ts`
+      const after = `${pkg}/src/command.ts`
+      writeFileSync(join(cwd, before), 'export {}')
+      git('add', '.')
+      const script = join(process.cwd(), 'scripts/validation/workspaceCacheKey.mjs')
+      const key = () =>
+        execFileSync(process.execPath, [script], {
+          cwd,
+          encoding: 'utf8',
+          env: { ...process.env, RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64' }
+        }).trim()
+      const initial = key()
+      for (const dir of ['dist', 'node_modules']) {
+        mkdirSync(join(cwd, pkg, dir))
+        writeFileSync(join(cwd, pkg, dir, 'generated.js'), 'generated')
+      }
+      git('add', '.')
+      expect(key()).toBe(initial)
+      git('mv', before, after)
+      expect(readFileSync(join(cwd, after), 'utf8')).toBe('export {}')
+      expect(key()).not.toBe(initial)
+      git('mv', after, before)
+      expect(key()).toBe(initial)
+      writeFileSync(join(cwd, before), 'export const changed = true')
+      expect(key()).not.toBe(initial)
+    }
+  )
 
   it('checks formatting without installing workspace dependencies', () => {
     const format = workflow.jobs.changes.steps.find((step: { name?: string }) => step.name === 'Check formatting')
@@ -225,6 +299,101 @@ describe('CI preparation and preflight', () => {
     expect(ci.status).toBe(0)
     expect(ci.stdout).not.toContain('["format:check"]')
     expect(ci.stdout).toContain('["docs:check"]')
+  })
+
+  it('downloads and verifies the actionlint release binary without pulling from Docker Hub', () => {
+    for (const job of Object.values<{ steps?: { uses?: string }[] }>(workflow.jobs)) {
+      for (const step of job.steps ?? []) {
+        expect(step.uses?.startsWith('docker://')).not.toBe(true)
+      }
+    }
+
+    const lint = workflow.jobs.changes.steps.find(
+      (step: { name?: string }) => step.name === 'Lint GitHub Actions workflows'
+    )
+    expect(lint).toMatchObject({
+      if: "steps.plan.outputs.repository == 'true'",
+      shell: 'bash',
+      env: { SHELLCHECK_OPTS: '--severity=error' }
+    })
+    expect(lint.uses).toBeUndefined()
+
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-actionlint-'))
+    directories.push(cwd)
+    const curlLog = join(cwd, 'curl.log')
+    const checksumLog = join(cwd, 'checksum.log')
+    const actionlintLog = join(cwd, 'actionlint.log')
+
+    writeFileSync(join(cwd, 'uname'), '#!/bin/sh\nif [ "$1" = "-m" ]; then printf "%s\\n" "$STUB_ARCH"; fi\n', {
+      mode: 0o755
+    })
+    writeFileSync(
+      join(cwd, 'curl'),
+      [
+        '#!/bin/sh',
+        'while [ "$#" -gt 0 ]; do',
+        '  case "$1" in',
+        '    -o) out="$2"; shift 2 ;;',
+        '    https://*) printf "%s\\n" "$1" > "$CURL_LOG"; shift ;;',
+        '    *) shift ;;',
+        '  esac',
+        'done',
+        'printf "stub-archive" > "$out"'
+      ].join('\n') + '\n',
+      { mode: 0o755 }
+    )
+    writeFileSync(join(cwd, 'sha256sum'), '#!/bin/sh\ncat > "$CHECKSUM_LOG"\nexit "${STUB_SHA256_EXIT:-0}"\n', {
+      mode: 0o755
+    })
+    writeFileSync(
+      join(cwd, 'tar'),
+      [
+        '#!/bin/sh',
+        'dir=""',
+        'while [ "$#" -gt 0 ]; do',
+        '  if [ "$1" = "-C" ]; then dir="$2"; shift 2; continue; fi',
+        '  shift',
+        'done',
+        'cat <<\'EOF\' > "$dir/actionlint"',
+        '#!/bin/sh',
+        'printf "%s\\n" "$@" > "$ACTIONLINT_LOG"',
+        'EOF',
+        'chmod +x "$dir/actionlint"'
+      ].join('\n') + '\n',
+      { mode: 0o755 }
+    )
+
+    const runLint = (arch: string, sha256Exit = 0) =>
+      spawnSync('bash', ['-e', '-o', 'pipefail', '-c', lint.run], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${cwd}:${process.env.PATH}`,
+          STUB_ARCH: arch,
+          STUB_SHA256_EXIT: String(sha256Exit),
+          CURL_LOG: curlLog,
+          CHECKSUM_LOG: checksumLog,
+          ACTIONLINT_LOG: actionlintLog
+        }
+      })
+
+    for (const [machine, arch, digest] of [
+      ['x86_64', 'amd64', '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'],
+      ['aarch64', 'arm64', '325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6']
+    ] as const) {
+      const result = runLint(machine)
+      expect(result.status).toBe(0)
+      expect(readFileSync(curlLog, 'utf8').trim()).toBe(
+        `https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_${arch}.tar.gz`
+      )
+      expect(readFileSync(checksumLog, 'utf8').trim()).toMatch(
+        new RegExp(`^${digest}  .+/actionlint_1\\.7\\.12_linux_${arch}\\.tar\\.gz$`)
+      )
+      expect(readFileSync(actionlintLog, 'utf8').trim().split('\n')).toEqual(['-color'])
+    }
+
+    expect(runLint('x86_64', 1).status).not.toBe(0)
+    expect(runLint('s390x').status).not.toBe(0)
   })
 })
 

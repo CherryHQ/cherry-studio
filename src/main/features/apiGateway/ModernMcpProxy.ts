@@ -1,3 +1,6 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { createHash } from 'node:crypto'
+
 import {
   CLIENT_CAPABILITIES_META_KEY,
   createMcpHandler,
@@ -20,6 +23,7 @@ export class ModernMcpProxy {
   readonly handler
   private readonly subscription
   private readonly catalogSubscription
+  private readonly callerStorage = new AsyncLocalStorage<string>()
   lastActivityAt = Date.now()
 
   constructor(server: McpServer) {
@@ -32,7 +36,7 @@ export class ModernMcpProxy {
     this.catalogSubscription = application.get('McpRuntimeService').onCatalogChanged(({ serverId, kind }) => {
       if (serverId !== server.id) return
       if (kind === 'prompts') this.handler.notify.promptsChanged()
-      else this.handler.notify.resourcesChanged()
+      else if (kind === 'resources') this.handler.notify.resourcesChanged()
     })
   }
 
@@ -53,7 +57,10 @@ export class ModernMcpProxy {
     )
     server.setRequestHandler('tools/list', async () => ({
       // The route warms the catalog before tools/list, and list_changed keeps it fresh.
-      tools: application.get('McpCatalogService').listTools(config.id).map(stripCatalogFields),
+      tools: application
+        .get('McpCatalogService')
+        .listTools(config.id, { audience: 'all', includeDisabled: false })
+        .map(stripCatalogFields),
       ttlMs: 0,
       cacheScope: 'private'
     }))
@@ -91,6 +98,7 @@ export class ModernMcpProxy {
         {
           signal: context.mcpReq.signal,
           capabilities: context.mcpReq.envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? {},
+          callerKey: this.callerStorage.getStore(),
           onProgress:
             progressToken === undefined
               ? undefined
@@ -114,7 +122,10 @@ export class ModernMcpProxy {
 
   async fetch(request: Request, parsedBody?: unknown): Promise<Response> {
     this.lastActivityAt = Date.now()
-    const response = await this.handler.fetch(request, { parsedBody })
+    const callerKey = createHash('sha256')
+      .update(`${request.headers.get('authorization') ?? ''}\0${request.headers.get('mcp-session-id') ?? ''}`)
+      .digest('hex')
+    const response = await this.callerStorage.run(callerKey, () => this.handler.fetch(request, { parsedBody }))
     if (!response.body) return response
 
     const body = response.body.pipeThrough(

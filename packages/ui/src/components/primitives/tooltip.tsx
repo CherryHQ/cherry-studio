@@ -5,7 +5,7 @@ import {
   Provider as RadixProvider,
   Root as RadixRoot,
   Trigger as RadixTrigger
-} from '@radix-ui/react-tooltip'
+} from 'radix-ui/tooltip'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -182,11 +182,12 @@ function setupTooltipOrphanSweeper(): void {
             maybeSweep(node) // 刚关闭，重新走 closed 窗口
             return
           }
-          // 内容里可能有多个 role=tooltip（用户内容自身可含）：任一 id 被 trigger 引用即活实例；
-          // 无候选（数组为空）时 every 恒真，必须保留 length 判断以免误删
-          const tooltipIds = Array.from(node.querySelectorAll<HTMLElement>('[role="tooltip"][id]'))
-            .map((el) => el.id)
-            .filter(Boolean)
+          // Radix Tooltip 1.5+ puts role=tooltip + id directly on tooltip-content (or on a
+          // VisuallyHidden descendant when aria-label is set); check node itself and descendants.
+          const tooltipIds = [
+            ...(node.matches('[role="tooltip"][id]') ? [node.id] : []),
+            ...Array.from(node.querySelectorAll<HTMLElement>('[role="tooltip"][id]'), (el) => el.id)
+          ].filter(Boolean)
           // 仍被定位即活实例；不能只看 aria 引用——trigger 自带 aria-describedby 会覆盖 Radix 的引用
           if (tooltipIds.length > 0 && isUnpositioned(node) && tooltipIds.every((id) => !hasActiveAriaReference(id))) {
             pending.delete(node)
@@ -264,6 +265,11 @@ function isNavigationKey(e: KeyboardEvent): boolean {
   return !(e.metaKey || e.ctrlKey || e.altKey || e.key === 'Shift')
 }
 
+/**
+ * @quirk tooltip-pointer-focus-restore: Suppress tooltip focus-open when last non-modifier input was pointer
+ * @why Chromium marks Radix Menu's script trigger.focus() on close as :focus-visible whenever nothing was focused prior to mouse open
+ * @revisit When Chromium stops applying :focus-visible to script focus restoration after pointer-initiated menu dismissal
+ */
 function trackInputModality(): void {
   const capture = { capture: true, passive: true }
   document.addEventListener('pointerdown', () => (lastInputWasPointer = true), capture)

@@ -30,7 +30,7 @@ const KnowledgeItemChunkCard = ({ chunk }: { chunk: KnowledgeItemChunk }) => {
   const { t } = useTranslation()
 
   return (
-    <div className="rounded-lg border border-border-subtle transition-all hover:border-border-strong">
+    <div className="rounded-lg border border-border-subtle transition-colors hover:border-border-strong">
       <div className="flex items-center gap-2 px-3 py-2">
         <span className="flex size-5 shrink-0 items-center justify-center rounded bg-accent text-xs leading-4 text-foreground-tertiary">
           {chunk.metadata.chunkIndex + 1}
@@ -120,7 +120,7 @@ const KnowledgeItemChunkDetailPanel = ({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="relative flex h-11 shrink-0 items-center gap-2 px-3 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b after:border-border after:content-['']">
+      <div className="relative flex h-11 shrink-0 items-center gap-2 px-3 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b-[0.5px] after:border-border after:content-['']">
         <Button
           type="button"
           variant="ghost"

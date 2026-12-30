@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { McpResource } from '@shared/types/mcp'
+import type { McpResource } from '@cherrystudio/protocol/domain/mcp'
 
 const getResource = vi.fn()
 
@@ -31,6 +31,15 @@ describe('readMcpResourcePreview', () => {
 
     // The renderer decides inline-vs-reference from totalChars without the rest crossing IPC.
     expect(preview).toEqual({ text: 'abcd', totalChars: 10, mimeType: 'text/plain', isBinary: false })
+  })
+
+  it('does not split a surrogate pair when the cap falls inside it', async () => {
+    getResource.mockResolvedValue(contents({ uri: 'x://emoji', text: 'aaa😀tail' }))
+
+    const preview = await readMcpResourcePreview({ serverId: 's1', uri: 'x://emoji', maxChars: 4 })
+
+    expect(preview.text).toBe('aaa')
+    expect(preview.totalChars).toBe(9)
   })
 
   it('reports binary content instead of inventing text for it', async () => {

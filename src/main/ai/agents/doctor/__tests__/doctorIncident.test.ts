@@ -71,7 +71,7 @@ vi.mock('@main/ai/provider/endpoint', () => ({
   })
 }))
 
-import { incidentLogs, incidentMessages, incidentRequest, incidentTranscript } from '../doctorIncident'
+import { incidentLogs, incidentMessages, incidentRequest, incidentTranscript, truncateText } from '../doctorIncident'
 
 const incident = { topicId: 'agent-session:session-1', messageId: 'msg-3' }
 
@@ -190,6 +190,16 @@ describe('incidentLogs', () => {
     fs.utimesSync(file, mtimeMs / 1000, mtimeMs / 1000)
   }
 
+  it('distinguishes an unreadable current shard from an empty search', async () => {
+    const shard = path.join(logsDir, 'app.2026-10-09.1.log')
+    fs.mkdirSync(shard)
+    try {
+      expect(await incidentLogs(incident, 100)).toEqual({ count: 0, entries: [], skippedFileCount: 1 })
+    } finally {
+      fs.rmdirSync(shard)
+    }
+  })
+
   it('reads every shard of the incident day even when newer days rotated more files', async () => {
     const failedAt = Date.parse('2026-10-09T00:00:03.000Z')
     const day = (offset: number) => localDay(failedAt + offset * 24 * 60 * 60 * 1000)
@@ -273,5 +283,21 @@ describe('incidentTranscript', () => {
     expect(await incidentTranscript({ topicId: 'topic-1', messageId: 'm' }, 60)).toEqual({
       unavailable: expect.stringContaining('Agent sessions')
     })
+  })
+})
+
+describe('truncateText', () => {
+  const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+  it('keeps an astral character whole when the limit falls between its surrogate halves', () => {
+    const result = truncateText('abcd😀tail', 5)
+
+    expect(result).toBe('abcd… [6 more chars]')
+    expect(LONE_SURROGATE.test(result)).toBe(false)
+  })
+
+  it('truncates plain text at the exact limit', () => {
+    expect(truncateText('abcdef', 5)).toBe('abcde… [1 more chars]')
+    expect(truncateText('abcde', 5)).toBe('abcde')
   })
 })

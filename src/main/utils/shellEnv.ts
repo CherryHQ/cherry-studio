@@ -13,6 +13,7 @@ import {
   mergeTieredPath
 } from './binaryEnv'
 import { getBundledGitDir } from './bundledGit'
+import { sanitizeSpawnEnvWithReport } from './env'
 import { getManagedPowerShellDirs } from './windowsPowerShell'
 
 const logger = loggerService.withContext('ShellEnv')
@@ -284,6 +285,11 @@ function getLoginShellEnvironment(signal?: AbortSignal, interactive = false): Pr
 
 let cachedEnv: Record<string, string> | null = null
 let inflight: Promise<Record<string, string>> | null = null
+let rawCapture: {
+  controller: AbortController
+  promise: Promise<Record<string, string>>
+  waiters: number
+} | null = null
 let interactiveEnv: Promise<Record<string, string>> | null = null
 
 /** Supplement only PATH after a tool lookup misses; share successes and failures until refresh. */
@@ -305,16 +311,72 @@ export async function getInteractiveShellEnv(): Promise<Record<string, string>> 
   return { ...(await interactiveEnv) }
 }
 
+function captureSharedRawShellEnv(signal?: AbortSignal): Promise<Record<string, string>> {
+  signal?.throwIfAborted()
+  if (!rawCapture || rawCapture.controller.signal.aborted) {
+    const controller = new AbortController()
+    const current = {
+      controller,
+      waiters: 0,
+      promise: getLoginShellEnvironment(controller.signal)
+        .then((env) => {
+          const sanitized = stripNullBytes(env)
+          if (rawCapture === current) cachedEnv = sanitized
+          return sanitized
+        })
+        .finally(() => {
+          if (rawCapture === current) rawCapture = null
+        })
+    }
+    rawCapture = current
+  }
+  const active = rawCapture
+  active.waiters += 1
+  if (!signal) {
+    return active.promise.finally(() => {
+      active.waiters = Math.max(0, active.waiters - 1)
+    })
+  }
+  return new Promise<Record<string, string>>((resolve, reject) => {
+    let settled = false
+    const releaseWaiter = () => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      active.waiters = Math.max(0, active.waiters - 1)
+    }
+    const onAbort = () => {
+      releaseWaiter()
+      if (active.waiters === 0) {
+        if (rawCapture === active) rawCapture = null
+        active.controller.abort(signal.reason)
+      }
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    active.promise.then(
+      (value) => {
+        releaseWaiter()
+        resolve(value)
+      },
+      (error) => {
+        releaseWaiter()
+        reject(error)
+      }
+    )
+  })
+}
+
 async function fetchShellEnv(): Promise<Record<string, string>> {
   try {
-    return await getLoginShellEnvironment()
+    return await captureSharedRawShellEnv()
   } catch (error) {
     logger.error('Failed to get shell environment, falling back to process.env', { error })
     const fallbackEnv: Record<string, string> = {}
     for (const key in process.env) {
       fallbackEnv[key] = process.env[key] || ''
     }
-    return fallbackEnv
+    return stripNullBytes(fallbackEnv)
   }
 }
 
@@ -333,7 +395,7 @@ function loadShellEnv(): Promise<Record<string, string>> {
   // is always populated and `inflight` always cleared.
   inflight = fetchShellEnv()
     .then((env) => {
-      cachedEnv = stripNullBytes(env)
+      cachedEnv = env
       return cachedEnv
     })
     .finally(() => {
@@ -348,25 +410,12 @@ function loadShellEnv(): Promise<Record<string, string>> {
  * which otherwise fails every spawn with `must be a string without null bytes`.
  */
 function stripNullBytes(env: Record<string, string>): Record<string, string> {
-  let stripped = false
-  const out: Record<string, string> = {}
-  for (const key of Object.keys(env)) {
-    if (key.includes('\0')) {
-      stripped = true
-      continue
-    }
-    const value = env[key]
-    if (value.includes('\0')) {
-      out[key] = value.replace(/\0/g, '')
-      stripped = true
-    } else {
-      out[key] = value
-    }
+  const { env: sanitized, affectedKeys } = sanitizeSpawnEnvWithReport(env)
+  if (affectedKeys.length > 0) {
+    // Log affected variable names only so local paths and secrets are never exposed.
+    logger.warn('Captured shell environment contained NUL bytes; stripped them from the cached env', { affectedKeys })
   }
-  if (stripped) {
-    logger.warn('Captured shell environment contained NUL bytes; stripped them from the cached env')
-  }
-  return out
+  return sanitized
 }
 
 /**
@@ -379,10 +428,9 @@ function stripNullBytes(env: Record<string, string>): Record<string, string> {
  */
 export async function getRawShellEnv(signal?: AbortSignal): Promise<Record<string, string>> {
   signal?.throwIfAborted()
-  // A cancellable cold query owns its shell; aborting it must not poison the shared app cache.
-  const env = cachedEnv ?? (await (signal ? getLoginShellEnvironment(signal).then(stripNullBytes) : loadShellEnv()))
+  // Share one login-shell capture across concurrent callers while preserving rejection and cancellation semantics.
+  const env = cachedEnv ?? (await (signal ? captureSharedRawShellEnv(signal) : loadShellEnv()))
   signal?.throwIfAborted()
-  cachedEnv ??= env
   return { ...env }
 }
 
@@ -416,5 +464,6 @@ export async function refreshShellEnv(): Promise<Record<string, string>> {
   }
   interactiveEnv = null
   cachedEnv = null
+  rawCapture = null
   return getShellEnv()
 }

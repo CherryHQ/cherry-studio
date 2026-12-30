@@ -7,7 +7,7 @@
  * Two independent match parts, composed into a `controls` declaration
  * (mirrors the legacy two-table semantics exactly):
  *  - VOCABULARY part — the first rule declaring `effort` and/or `toggle`
- *    whose pattern matches the lowercased, namespace-stripped id.
+ *    whose pattern matches the normalized base id.
  *    `toggle: false` is an explicit "always-on, no switch" declaration that
  *    wins the part while contributing no control.
  *  - BUDGET part — the first rule declaring `budget` whose pattern matches.
@@ -19,12 +19,7 @@
  * `reasoning-heuristics.ts`.
  */
 import type { ReasoningControl, ReasoningFamilyRule, ReasoningWireDialect } from '../schemas/model'
-
-/** Lowercase and strip a namespace prefix (`deepseek/deepseek-r1` → `deepseek-r1`). */
-function baseName(rawModelId: string): string {
-  const lower = rawModelId.toLowerCase()
-  return lower.slice(lower.lastIndexOf('/') + 1)
-}
+import { normalizeReasoningBaseName } from './reasoning-membership'
 
 const regexCache = new Map<string, RegExp>()
 function ruleRegex(pattern: string): RegExp {
@@ -45,7 +40,7 @@ export function matchReasoningControls(
   rawModelId: string,
   rules: readonly ReasoningFamilyRule[]
 ): ReasoningControl[] | undefined {
-  const id = baseName(rawModelId)
+  const id = normalizeReasoningBaseName(rawModelId)
   let vocabularyRule: ReasoningFamilyRule | undefined
   let budgetRule: ReasoningFamilyRule | undefined
   for (const rule of rules) {
@@ -68,8 +63,8 @@ export function matchReasoningControls(
 
 /**
  * Native-protocol dialect for a model generation — the first rule declaring
- * `wireDialect` whose pattern matches. Tests the lowercased, namespace-stripped
- * id (like the vocabulary part), so callers must pass the RAW upstream id:
+ * `wireDialect` whose pattern matches. Tests the normalized base id (like the
+ * vocabulary part), so callers must pass the RAW upstream id:
  * generation-era patterns are written in the vendor's own dotted form
  * (`gemini-3.1-flash`), which the hyphenated catalog id would not match.
  */
@@ -77,7 +72,7 @@ export function matchWireDialect(
   rawModelId: string,
   rules: readonly ReasoningFamilyRule[]
 ): ReasoningWireDialect | undefined {
-  const id = baseName(rawModelId)
+  const id = normalizeReasoningBaseName(rawModelId)
   for (const rule of rules) {
     if (rule.wireDialect && ruleRegex(rule.pattern).test(id)) return rule.wireDialect
   }
@@ -89,7 +84,7 @@ export function matchReasoningTogglePolicy(
   rawModelId: string,
   rules: readonly ReasoningFamilyRule[]
 ): boolean | undefined {
-  const id = baseName(rawModelId)
+  const id = normalizeReasoningBaseName(rawModelId)
   for (const rule of rules) {
     if ((rule.effort !== undefined || rule.toggle !== undefined) && ruleRegex(rule.pattern).test(id)) {
       return rule.toggle

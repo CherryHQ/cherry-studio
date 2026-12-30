@@ -1,5 +1,5 @@
 import type { RefObject } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 const COMPOSER_OVERFLOW_TOLERANCE_PX = 1
 
@@ -47,7 +47,7 @@ export function useCompactComposerPresentation({ enabled, frameRef, isComposing 
     }
   }, [])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!enabled) {
       wasEnabledRef.current = false
       return
@@ -151,10 +151,31 @@ export function useCompactComposerPresentation({ enabled, frameRef, isComposing 
           })
     resizeObserver?.observe(inputbarElement)
 
+    const actionsElement = inputbarElement.querySelector<HTMLElement>('[data-composer-actions]')
+    let lastActionsWidth = actionsElement?.getBoundingClientRect().width ?? 0
+    let lastActionsSeenCompact = renderedIsCompactRef.current
+    const actionsResizeObserver =
+      typeof ResizeObserver === 'undefined' || !actionsElement
+        ? null
+        : new ResizeObserver((entries) => {
+            const nextActionsWidth = entries[0]?.contentRect.width ?? actionsElement.getBoundingClientRect().width
+            if (nextActionsWidth === lastActionsWidth) return
+
+            lastActionsWidth = nextActionsWidth
+            const renderedCompactNow = renderedIsCompactRef.current
+            const flipDrivenWidthChange = renderedCompactNow !== lastActionsSeenCompact
+            lastActionsSeenCompact = renderedCompactNow
+            if (flipDrivenWidthChange) return
+
+            requestMeasurement()
+          })
+    if (actionsElement) actionsResizeObserver?.observe(actionsElement)
+
     return () => {
       mutationObserver.disconnect()
       resizeObserver?.disconnect()
       editorResizeObserver?.disconnect()
+      actionsResizeObserver?.disconnect()
     }
   }, [enabled, frameRef, requestMeasurement])
 

@@ -6,9 +6,10 @@ sources:
   - src/main/ai/mcp/servers/skills.ts
   - src/renderer/hooks/useMcpSkills.ts
   - src/renderer/components/composer/variants/AgentComposer.tsx
-  - src/shared/types/mcpSkills.ts
+  - packages/protocol/src/domain/mcp.ts
+  - src/shared/ipc/schemas/mcp.ts
   - src/shared/ai/tools/mcpSourcePolicy.ts
-  - src/renderer/pages/settings/McpSettings/McpSkill.tsx
+  - src/renderer/pages/extensions/mcp/McpSkill.tsx
 ---
 
 # MCP Skills 客户端
@@ -17,11 +18,13 @@ sources:
 
 Cherry 在 Claude Code 和 Pi Agent 会话中，通过工具发现并读取 [MCP Skills](https://skills.extensions.modelcontextprotocol.io/specification/stable/skills)。服务必须在现代协议中声明 `io.modelcontextprotocol/skills` 与 resources 能力。旧版和未声明能力的服务保持原有行为。动态清单、普通 Assistant 聊天及向外部客户端提供本地技能不在范围内。
 
+Skill Manager 插件负责在市场中搜索和安装技能。远程工作流共用 `skills` 服务，停用该插件后仍可按原有权限使用。
+
 ## 使用流程
 
 1. 为 Agent 选择启用的 MCP 服务，然后打开输入框中的 **Skills**。远端条目与本地技能一起展示，并标明服务和 URI。服务重名时，选择器描述会在开头显示服务 ID。
 2. 选择条目只插入使用请求，不安装或读取文件。
-3. 模型用服务 ID 和技能 URI 调用 `load_mcp_skill`。加载遵守 MCP Server 设置中该 Skill 的读取权限，默认每次审批；Full Access 跳过提示。拒绝工具不读取文件。
+3. 模型用服务 ID 和技能 URI 调用 `load_mcp_skill`。加载遵守 MCP Server 设置中该 Skill 的读取权限，默认每次审批；Full Access 跳过提示。拒绝调用时不会读取文件。如果在查询清单期间取消选择服务、禁用技能或把自动批准切换为手动审批，宿主会停止读取文件。下一次调用使用当前权限。
 4. 加载返回当前元数据、完整清单和已验证的 `SKILL.md`。附件仅在通过 `read_mcp_skill_file` 请求时获取。
 
 模型可通过 `list_mcp_skills` 发现名称和描述，无需把它们放进初始提示。已知 URI 可以跳过发现直接加载。身份为 `(serverId, skillUri)`，不同来源的相同名称或 URI 不会相互覆盖。
@@ -44,7 +47,7 @@ Cherry 在 Claude Code 和 Pi Agent 会话中，通过工具发现并读取 [MCP
 
 清单接收检查名称、根目录、资源范围、唯一性、包含 `SKILL.md` 在内最多 512 个文件，以及总大小不超过 16 MiB。获取文件前，工具检查根目录和当前清单成员身份。响应必须只包含请求的单个资源，其字节长度与 SHA-256 符合声明。入口文件 YAML 必须与所有声明的 frontmatter 字段一致，包括未知字段。读取始终通过选中的来源 MCP 连接，不直接访问 HTTP 或文件系统。
 
-校验仅约束单次调用。不同读取可以返回不同的有效版本；发现或其他读取不会取消先前调用，也不会撤回先前文本。普通请求取消与服务选择检查继续生效。不拦截通用资源读取。
+校验仅约束单次调用。不同读取可以返回不同的有效版本；发现或其他读取不会取消先前调用，也不会撤回先前文本。普通请求取消与服务选择检查继续生效。发现和读取[官方插件](../plugin/README.md#mount-a-plugins-mcp-tools)的技能需要有效的 Agent 挂载。缺少该上下文的设置页无法列出托管技能。Agent 桥接层从普通资源读取范围中排除技能 URI 和服务声明的技能根目录。读取附件必须通过技能校验，且附件必须在清单内。
 
 ## 权限与限制
 

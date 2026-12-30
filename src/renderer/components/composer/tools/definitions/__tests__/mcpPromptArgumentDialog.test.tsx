@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { McpPrompt } from '@shared/types/mcp'
+import type { McpPrompt } from '@cherrystudio/protocol/domain/mcp'
 
 import { McpPromptArgumentDialog } from '../mcpPromptArgumentDialog'
 
@@ -37,8 +37,7 @@ vi.mock('@cherrystudio/ui', () => ({
         {children}
       </div>
     ) : null,
-  DialogContent: ({ children, ...props }: { children: ReactNode; [key: string]: unknown }) => {
-    void props
+  DialogContent: ({ children }: { children: ReactNode; [key: string]: unknown }) => {
     return <div role="dialog">{children}</div>
   },
   DialogDescription: ({ children }: { children: ReactNode }) => <p>{children}</p>,

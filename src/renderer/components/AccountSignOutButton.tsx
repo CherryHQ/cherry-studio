@@ -25,7 +25,6 @@ export function AccountSignOutButton({ className }: { className?: string }) {
         {t('settings.provider.cherry_cloud.logout')}
       </Button>
       <ConfirmDialog
-        contentClassName="gap-3 p-4 sm:max-w-sm"
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         title={

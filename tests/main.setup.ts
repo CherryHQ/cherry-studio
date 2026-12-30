@@ -51,7 +51,9 @@ vi.mock('@main/data/PreferenceService', async () => {
   const { MockMainPreferenceServiceExport } = await import('./__mocks__/main/PreferenceService')
   return {
     ...MockMainPreferenceServiceExport,
-    PreferenceService: vi.fn() // Class export for serviceRegistry
+    PreferenceService: (
+      await vi.importActual<typeof import('@main/data/PreferenceService')>('@main/data/PreferenceService')
+    ).PreferenceService
   }
 })
 
@@ -211,6 +213,7 @@ vi.mock('electron', async () => {
     Notification: vi.fn(),
     net: {
       fetch: vi.fn(),
+      isOnline: vi.fn(() => true),
       request: vi.fn()
     }
   }

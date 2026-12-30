@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/ui",
-  "version": "1.0.0-alpha.1",
+  "version": "1.0.0-alpha.2",
   "description": "Cherry Studio UI Component Library - React Components for Cherry Studio",
   "keywords": [
     "cherry-studio",
@@ -27,6 +27,8 @@
   ],
   "sideEffects": [
     "**/*.css",
+    "./dist/diff.mjs",
+    "./dist/diff.cjs",
     "./src/components/composites/markdown/styles.ts"
   ],
   "main": "dist/index.cjs",
@@ -77,6 +79,7 @@
       "default": "./dist/icons/providers/index.cjs"
     },
     "./styles/tokens.css": "./dist/styles/tokens.css",
+    "./styles/typography.css": "./dist/styles/typography.css",
     "./styles/theme.css": "./dist/styles/theme.css",
     "./code-highlight": {
       "import": {
@@ -86,6 +89,16 @@
       "require": {
         "types": "./dist/code-highlight.d.cts",
         "default": "./dist/code-highlight.cjs"
+      }
+    },
+    "./diff": {
+      "import": {
+        "types": "./dist/diff.d.mts",
+        "default": "./dist/diff.mjs"
+      },
+      "require": {
+        "types": "./dist/diff.d.cts",
+        "default": "./dist/diff.cjs"
       }
     },
     "./code-block": {
@@ -127,10 +140,11 @@
         "types": "./dist/gen-ui.d.cts",
         "default": "./dist/gen-ui.cjs"
       }
-    }
+    },
+    "./styles/tailwind.css": "./dist/styles/tailwind.css"
   },
   "scripts": {
-    "build": "pnpm theme:build && tsdown && mkdir -p dist/styles && cp -R src/styles/. dist/styles/",
+    "build": "pnpm theme:build && tsdown",
     "build:storybook": "storybook build",
     "clean": "rm -rf dist",
     "dev": "pnpm --workspace-root exec node ./node_modules/@typescript/native/bin/tsc -w -p packages/ui/tsconfig.json",
@@ -142,9 +156,10 @@
     "test:watch": "vitest",
     "theme:build": "tsx scripts/build-theme-css.ts",
     "theme:check": "tsx scripts/check-theme-contract.ts",
-    "type:check": "pnpm --workspace-root exec tsrs --noEmit -p packages/ui/tsconfig.json --composite false"
+    "type:check": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/ui/tsconfig.json --composite false"
   },
   "dependencies": {
+    "@ai-markdown/engine": "3.13.2",
     "@cherrystudio/gen-ui-protocol": "workspace:*",
     "@codemirror/commands": "6.10.2",
     "@codemirror/lang-json": "6.0.2",
@@ -157,36 +172,14 @@
     "@dnd-kit/dom": "0.5.1",
     "@dnd-kit/helpers": "0.5.1",
     "@dnd-kit/react": "0.5.1",
+    "@fontsource/ubuntu": "5.2.8",
     "@json-render/core": "0.23.2",
     "@json-render/react": "0.23.2",
     "@lezer/common": "1.5.1",
     "@lezer/highlight": "1.2.3",
     "@mermanjs/web-render": "0.11.0",
+    "@pierre/diffs": "1.6.1",
     "@pierre/highlights": "0.2.0",
-    "@radix-ui/primitive": "^1.1.3",
-    "@radix-ui/react-accordion": "^1.2.12",
-    "@radix-ui/react-avatar": "^1.1.11",
-    "@radix-ui/react-checkbox": "^1.3.3",
-    "@radix-ui/react-context-menu": "^2.3.3",
-    "@radix-ui/react-dialog": "^1.1.19",
-    "@radix-ui/react-dropdown-menu": "^2.1.20",
-    "@radix-ui/react-hover-card": "^1.1.19",
-    "@radix-ui/react-label": "^2.1.8",
-    "@radix-ui/react-popover": "^1.1.19",
-    "@radix-ui/react-radio-group": "^1.3.8",
-    "@radix-ui/react-scroll-area": "^1.4.0",
-    "@radix-ui/react-select": "^2.3.3",
-    "@radix-ui/react-separator": "^1.1.8",
-    "@radix-ui/react-slider": "^1.3.6",
-    "@radix-ui/react-slot": "^1.2.4",
-    "@radix-ui/react-switch": "^1.2.6",
-    "@radix-ui/react-tabs": "^1.1.13",
-    "@radix-ui/react-toggle-group": "^1.2.1",
-    "@radix-ui/react-tooltip": "^1.2.12",
-    "@radix-ui/react-use-callback-ref": "^1.1.1",
-    "@radix-ui/react-use-controllable-state": "^1.2.2",
-    "@streamdown/cjk": "^1.0.3",
-    "@streamdown/math": "^1.0.2",
     "@tanstack/react-table": "^8.21.3",
     "@tanstack/react-virtual": "^3.13.24",
     "@uiw/codemirror-extensions-langs": "^4.25.1",
@@ -197,19 +190,30 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "codemirror-lang-mermaid": "0.5.0",
+    "color": "^5.0.0",
     "date-fns": "^4.1.0",
     "echarts": "^6.1.0",
     "fast-diff": "^1.3.0",
+    "hast-util-to-jsx-runtime": "2.3.7",
+    "html-url-attributes": "3.0.1",
     "katex": "0.16.22",
     "lucide-react": "^0.545.0",
+    "radix-ui": "^1.10.1",
     "react-day-picker": "^9.14.0",
     "react-dropzone": "^14.3.8",
     "react-error-boundary": "^6.0.0",
     "react-resizable-panels": "^4.11.0",
+    "rehype-harden": "1.1.12",
+    "rehype-katex": "7.0.1",
+    "rehype-raw": "7.0.0",
+    "rehype-sanitize": "6.0.0",
+    "remark-cjk-friendly": "2.3.5",
+    "remark-cjk-friendly-gfm-strikethrough": "2.3.4",
     "remark-definition-list": "^2.0.0",
+    "remark-gfm": "4.0.1",
     "remark-github-blockquote-alert": "^2.0.0",
     "remark-mark-highlight": "^0.1.1",
-    "streamdown": "^2.5.0",
+    "remark-math": "6.0.0",
     "tailwind-merge": "^3.4.0",
     "unified": "^11.0.5",
     "unist-util-visit": "5.0.0",
@@ -230,7 +234,7 @@
     "@types/react": "^19.0.12",
     "@types/react-dom": "^19.0.4",
     "@types/unist": "3.0.3",
-    "@typescript/native": "npm:typescript@7.1.1-rc",
+    "@typescript/native": "npm:typescript@7.1.2",
     "motion": "^12.42.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -239,7 +243,7 @@
     "ts-morph": "^27.0.2",
     "tsdown": "0.23.8",
     "tsx": "^4.20.6",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {
@@ -256,6 +260,6 @@
     }
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.12.0"
   }
 }

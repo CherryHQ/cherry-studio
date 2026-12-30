@@ -1,9 +1,20 @@
 import { randomUUID } from 'node:crypto'
 
 import { application } from '@application'
+import type { McpSessionOwner } from '@cherrystudio/protocol/domain/mcp'
+import { mcpServerService } from '@data/services/McpServerService'
+import { bindHostedMount } from '@main/ai/mcp/hostedMount'
+import { discoverLocalMcpServers, importLocalMcpServer } from '@main/ai/mcp/localMcpDiscovery'
 import { readMcpResourcePreview } from '@main/ai/mcp/resourcePreview'
 import type { mcpRequestSchemas } from '@shared/ipc/schemas/mcp'
 import type { IpcHandlersFor } from '@shared/ipc/types'
+import { isHostedMcpServer } from '@shared/utils/mcp'
+
+function desktopMount(serverId: string, owner: McpSessionOwner | undefined, senderId: string | null) {
+  if (!owner || !senderId) return
+  const server = mcpServerService.getById(serverId)
+  return isHostedMcpServer(server) ? bindHostedMount(server, owner.sessionId, owner.agentId) : undefined
+}
 
 /**
  * MCP request handlers delegating to McpRuntimeService and McpCatalogService.
@@ -34,33 +45,45 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
   'mcp.server.stop': async ({ serverId }) => {
     await application.get('McpRuntimeService').stopServer(serverId)
   },
+  'mcp.server.authorize': async ({ serverId }, { senderId }) => {
+    await application.get('McpRuntimeService').authorizeServer(serverId, senderId ?? undefined)
+  },
+  'mcp.server.submit_oauth_callback': async ({ serverId, callbackUrl }) => {
+    application.get('McpRuntimeService').submitOAuthCallback(serverId, callbackUrl)
+  },
   'mcp.server.cancel_authorization': async ({ serverId }) => {
     application.get('McpRuntimeService').cancelAuthorization(serverId)
   },
-  'mcp.server.refresh_tools': async ({ serverId }, { senderId }) => {
-    // The caller's window lets an OAuth-only server (QVeris) open the sign-in browser.
-    await application.get('McpCatalogService').refreshTools(serverId, senderId)
+  'mcp.server.refresh_tools': async ({ serverId }) => {
+    await application.get('McpCatalogService').refreshTools(serverId)
   },
-  'mcp.server.list_skills': async ({ serverId, requestId, includeDisabled }, { senderId }) => {
+  'mcp.server.list_skills': async ({ serverId, requestId, includeDisabled, owner }, { senderId }) => {
     if (!senderId) throw new Error('MCP skill discovery requires a managed window')
     return application
       .get('McpRuntimeService')
       .runDesktopRequest(senderId, requestId, (signal) =>
-        application.get('McpCatalogService').listSkills(serverId, signal, includeDisabled)
+        application
+          .get('McpCatalogService')
+          .listSkills(serverId, signal, includeDisabled, desktopMount(serverId, owner, senderId))
       )
   },
-  'mcp.server.list_prompts': async ({ serverId }) => application.get('McpRuntimeService').listPrompts(serverId),
-  'mcp.server.list_resources': async ({ serverId }) => application.get('McpRuntimeService').listResources(serverId),
-  'mcp.server.list_resource_templates': async ({ serverId }) =>
-    application.get('McpRuntimeService').listResourceTemplates(serverId),
+  'mcp.server.list_prompts': async ({ serverId, owner }, { senderId }) =>
+    application.get('McpCatalogService').listPrompts(serverId, undefined, desktopMount(serverId, owner, senderId)),
+  'mcp.server.list_resources': async ({ serverId, owner }, { senderId }) =>
+    application.get('McpCatalogService').listResources(serverId, undefined, desktopMount(serverId, owner, senderId)),
+  'mcp.server.list_resource_templates': async ({ serverId, owner }, { senderId }) =>
+    application
+      .get('McpCatalogService')
+      .listResourceTemplates(serverId, undefined, desktopMount(serverId, owner, senderId)),
   'mcp.server.get_instructions': async ({ serverId }) =>
     application.get('McpRuntimeService').getConnectedServerInstructions(serverId),
-  'mcp.server.get_prompt': async ({ serverId, name, args, requestId = randomUUID(), topicId }, { senderId }) => {
+  'mcp.server.get_prompt': async ({ serverId, owner, name, args, requestId = randomUUID(), topicId }, { senderId }) => {
     if (!senderId) throw new Error('MCP prompt request requires a managed window')
     const runtime = application.get('McpRuntimeService')
     return runtime.runDesktopRequest(senderId, requestId, (signal) =>
       runtime.getPrompt({
         serverId,
+        mount: desktopMount(serverId, owner, senderId),
         name,
         args,
         signal,
@@ -69,13 +92,14 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
     )
   },
   'mcp.server.read_resource_preview': async (
-    { serverId, uri, maxChars, refresh, requestId = randomUUID(), topicId },
+    { serverId, owner, uri, maxChars, refresh, requestId = randomUUID(), topicId },
     { senderId }
   ) => {
     if (!senderId) throw new Error('MCP resource request requires a managed window')
     return application.get('McpRuntimeService').runDesktopRequest(senderId, requestId, (signal) =>
       readMcpResourcePreview({
         serverId,
+        mount: desktopMount(serverId, owner, senderId),
         uri,
         maxChars,
         refresh,
@@ -85,8 +109,12 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
     )
   },
   'mcp.server.get_version': async ({ serverId, connect }) =>
-    application.get('McpRuntimeService').getServerVersion(serverId, connect),
+    application
+      .get('McpRuntimeService')
+      .getServerVersion(serverId, { mode: connect === false ? 'connected-only' : 'connect' }),
   'mcp.server.get_logs': async ({ serverId }) => application.get('McpRuntimeService').getServerLogs(serverId),
+  'mcp.server.import_local': ({ id }) => importLocalMcpServer(id),
+  'mcp.server.discover_local': async () => discoverLocalMcpServers(),
   'mcp.protocol_install.list_pending': async (_input, { senderId }) =>
     senderId ? application.get('ProtocolService').listPendingMcpInstallRequests(senderId) : [],
   'mcp.protocol_install.install': async ({ requestId }, { senderId }) => {
@@ -102,5 +130,22 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
     application.get('McpRuntimeService').respondInteraction(response, senderId),
   'mcp.request.cancel': async ({ requestId }, { senderId }) => {
     if (senderId) application.get('McpRuntimeService').cancelDesktopRequest(senderId, requestId)
-  }
+  },
+  // Legacy package launch preview resolution for trust confirmation.
+  'mcp.package.get_resolved_config': async ({ serverId }) =>
+    application.get('McpRuntimeService').getEffectivePackageLaunchConfig(serverId),
+  // Background MCP task control & input_required verification.
+  'mcp.task.cancel': async ({ taskId, sessionId }) =>
+    application.get('McpTaskService').cancelTask(taskId, { sessionId }),
+  'mcp.task.respond_input': async (input) => application.get('McpTaskService').respondToTaskInput(input),
+  // MCP Events discovery and runner control.
+  'mcp.events.list_catalog': async ({ serverId }) =>
+    application.get('McpEventSubscriptionService').listCatalog(serverId),
+  'mcp.events.pause_subscription': async ({ subscriptionId }) =>
+    application.get('McpEventSubscriptionService').pauseSubscription(subscriptionId),
+  'mcp.events.resume_subscription': async ({ subscriptionId }) =>
+    application.get('McpEventSubscriptionService').resumeSubscription(subscriptionId),
+  'mcp.events.delete_subscription': async ({ subscriptionId }) =>
+    application.get('McpEventSubscriptionService').deleteSubscription(subscriptionId),
+  'mcp.events.kill_all': async () => application.get('McpEventSubscriptionService').killAll()
 }

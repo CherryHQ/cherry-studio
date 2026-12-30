@@ -10,6 +10,7 @@ export default defineConfig({
   main: {
     build: {
       externalizeDeps: false,
+      minify: 'oxc',
       outDir: resolve('out/pi-acp'),
       lib: { entry: requirePi.resolve('pi-acp') },
       rolldownOptions: { output: { format: 'es', entryFileNames: 'index.mjs' } }

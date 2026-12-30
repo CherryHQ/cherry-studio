@@ -9,7 +9,7 @@ import { loggerService } from '@logger'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { useAssistant } from '@renderer/hooks/useAssistant'
 import { useDefaultModel } from '@renderer/hooks/useModel'
-import { useStreamCommands } from '@renderer/hooks/useStreamCommands'
+import { useProjectedStream } from '@renderer/hooks/useStreamCommands'
 import { useTemporaryTopic } from '@renderer/hooks/useTemporaryTopic'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
@@ -22,6 +22,7 @@ import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
 import { projectedReplies } from '@renderer/utils/message/projectedReplies'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
+import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { type CherryReasoningMeta, readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
@@ -92,9 +93,11 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const { t } = useTranslation()
 
   const [route, setRoute] = useState<MiniRoute>('home')
-  const [isFirstMessage, setIsFirstMessage] = useState(true)
+  const [requestClipboard, setRequestClipboard] = useState<string | null>(null)
   const [userInputText, setUserInputText] = useState('')
-  const [clipboardText, setClipboardText] = useState('')
+  const [previewText, setPreviewText] = useState('')
+  const [translationClipboard, setTranslationClipboard] = useState('')
+  const clipboardText = route === 'translate' ? translationClipboard : previewText
   const [isPinned, setIsPinnedState] = useState(false)
 
   const setIsPinned = useCallback(
@@ -106,14 +109,19 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   )
 
   const viewRef = useRef<HTMLDivElement>(null)
-  const lastClipboardTextRef = useRef<string | null>(null)
+  const clipboardReadId = useRef(0)
+  const submittedReadId = useRef(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const featureMenusRef = useRef<FeatureMenusRef>(null)
 
   const { quickModel: quickApiModel } = useDefaultModel()
-  const { assistant: chosenAssistant, model: chosenApiModel } = useAssistant(quickAssistantId ?? '')
-  const isAssistantMode = Boolean(quickAssistantId)
-  const currentAssistant = chosenAssistant
+  const {
+    assistant: chosenAssistant,
+    model: chosenApiModel,
+    error: assistantError
+  } = useAssistant(quickAssistantId ?? '')
+  const isAssistantMode = Boolean(quickAssistantId) && !isDataApiResourceNotFoundError(assistantError, 'Assistant')
+  const currentAssistant = isAssistantMode ? chosenAssistant : undefined
   const currentModel = isAssistantMode ? chosenApiModel : quickApiModel
 
   // Lease a temporary topic for the quick-assistant conversation.
@@ -122,14 +130,15 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     topicId: temporaryTopicId,
     ready: isTopicReady,
     reset: resetTemporaryTopic
-  } = useTemporaryTopic({ enabled: true, assistantId: chosenAssistant?.id })
+  } = useTemporaryTopic({ enabled: !isAssistantMode || !!currentAssistant, assistantId: currentAssistant?.id })
 
   const requestText = useMemo(() => {
     const trimmedUserInput = userInputText.trim()
-    if (!isFirstMessage || !clipboardText) return trimmedUserInput
-    if (!trimmedUserInput || clipboardText === trimmedUserInput) return clipboardText
-    return `${clipboardText}\n\n${trimmedUserInput}`
-  }, [clipboardText, isFirstMessage, userInputText])
+    const context = requestClipboard ?? clipboardText
+    if (!context) return trimmedUserInput
+    if (!trimmedUserInput || context === trimmedUserInput) return context
+    return `${context}\n\n${trimmedUserInput}`
+  }, [clipboardText, requestClipboard, userInputText])
 
   const [isPreparing, setIsPreparing] = useState(false)
   const [flowError, setFlowError] = useState<string | null>(null)
@@ -139,7 +148,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     projection,
     sendMessage,
     stop: stopChat
-  } = useStreamCommands(temporaryTopicId ?? '', (err) => {
+  } = useProjectedStream(temporaryTopicId ?? '', (err) => {
     setIsPreparing(false)
     setFlowError(err.message)
   })
@@ -156,6 +165,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   useEffect(() => {
     if (voiceScopeTopicRef.current === temporaryTopicId) return
     setInputs(undefined)
+    setIsPreparing(false)
     voiceScopeTopicRef.current = temporaryTopicId
     voiceScopeGenerationRef.current += 1
     voiceExecutionContextsRef.current.clear()
@@ -347,7 +357,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
 
   useEffect(() => {
     if (route === 'home') {
-      setIsFirstMessage(true)
+      setRequestClipboard(null)
       setFlowError(null)
       clear()
     }
@@ -358,26 +368,32 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   }, [])
 
   const readClipboard = useCallback(async () => {
-    if (!readClipboardAtStartup || !document.hasFocus()) return
-
-    try {
-      const text = await navigator.clipboard.readText()
-      if (text && text !== lastClipboardTextRef.current) {
-        lastClipboardTextRef.current = text
-        setClipboardText(text.trim())
+    const readId = ++clipboardReadId.current
+    let text = ''
+    if (readClipboardAtStartup && document.hasFocus()) {
+      try {
+        text = await navigator.clipboard.readText()
+      } catch (clipboardError) {
+        logger.warn('Failed to read clipboard:', clipboardError as Error)
       }
-    } catch (clipboardError) {
-      logger.warn('Failed to read clipboard:', clipboardError as Error)
     }
+    if (readId !== clipboardReadId.current) return
+    const freshText = text.trim()
+    setPreviewText(freshText)
+    // A submission owns its translation, while Home still needs the completed preview.
+    if (readId !== submittedReadId.current) setTranslationClipboard(freshText)
   }, [readClipboardAtStartup])
 
   const clearClipboard = useCallback(async () => {
-    setClipboardText('')
-    lastClipboardTextRef.current = null
+    clipboardReadId.current++
+    setRequestClipboard((current) => (current === null ? null : ''))
+    setPreviewText('')
     focusInput()
   }, [focusInput])
 
   const onWindowShow = useEffectEvent(async () => {
+    // Home actions can submit before the new clipboard read settles.
+    setPreviewText('')
     await readClipboard()
     focusInput()
   })
@@ -393,7 +409,6 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     async (text: string) => {
       if (!isTopicReady || !temporaryTopicId) return false
       setFlowError(null)
-      setIsFirstMessage(false)
       setIsPreparing(true)
       const input: CherryUIMessage = { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text }] }
       setInputs((previous) => ({
@@ -401,25 +416,44 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
         messages: previous?.topicId === temporaryTopicId ? [...previous.messages, input] : [input]
       }))
       const options = !isAssistantMode && currentModel ? { body: { mentionedModels: [currentModel.id] } } : undefined
-      await sendMessage({ text }, options)
+      if (!(await sendMessage({ text }, options))) {
+        // Rejected turns never get a reply. Keeping one would shift every later answer by one question.
+        setInputs((previous) =>
+          previous?.topicId === temporaryTopicId
+            ? { ...previous, messages: previous.messages.filter((message) => message.id !== input.id) }
+            : previous
+        )
+        return false
+      }
+      setRequestClipboard('')
       return true
     },
     [currentModel, isAssistantMode, isTopicReady, sendMessage, temporaryTopicId]
   )
 
   const handleSendMessage = useCallback(
-    (prompt?: string) => {
+    async (prompt?: string) => {
       if (isEmpty(requestText)) return
       if (!isTopicReady || !temporaryTopicId) return
 
-      setUserInputText('')
-      submitText([prompt, requestText].filter(Boolean).join('\n\n')).catch((streamError: unknown) => {
+      // A clipboard-only question is an editable draft, not independent context.
+      const clipboardOnlyQuestion = !prompt && !userInputText.trim()
+      const draft = clipboardOnlyQuestion ? requestText : userInputText
+      if (clipboardOnlyQuestion) setUserInputText(draft)
+      const context = clipboardText === userInputText.trim() ? '' : clipboardText
+      setRequestClipboard((current) => (clipboardOnlyQuestion ? '' : (current ?? context)))
+      try {
+        if (await submitText([prompt, requestText].filter(Boolean).join('\n\n'))) {
+          setUserInputText((current) => (current === draft ? '' : current))
+        }
+      } catch (streamError) {
         const resolvedError = streamError instanceof Error ? streamError : new Error('An error occurred')
+        setIsPreparing(false)
         setFlowError(resolvedError.message)
         logger.error('Error fetching result:', resolvedError)
-      })
+      }
     },
-    [isTopicReady, requestText, submitText, temporaryTopicId]
+    [clipboardText, isTopicReady, requestText, submitText, temporaryTopicId, userInputText]
   )
 
   const handlePause = useCallback(() => {
@@ -484,7 +518,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
             featureMenusRef.current?.useFeature()
           } else {
             setRoute('chat')
-            handleSendMessage()
+            void handleSendMessage()
             focusInput()
           }
         }
@@ -531,9 +565,9 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       return t('quickAssistant.input.placeholder.title')
     }
     return t('quickAssistant.input.placeholder.empty', {
-      model: quickAssistantId ? (currentAssistant?.name ?? '') : (currentModel?.name ?? '')
+      model: currentAssistant?.name ?? currentModel?.name ?? ''
     })
-  }, [clipboardText, route, t, quickAssistantId, currentAssistant, currentModel])
+  }, [clipboardText, route, t, currentAssistant, currentModel])
 
   const baseFooterProps = useMemo(
     () => ({
@@ -582,7 +616,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
               draggable={draggable}
               route={route}
               assistant={currentAssistant ?? null}
-              isOutputted={isOutputted}
+              isOutputted={isOutputted || Boolean(flowError)}
               messages={messageItems}
               partsByMessageId={partsByMessageId}
               sendMessage={submitText}
@@ -643,7 +677,13 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
           {/* Padding keeps the feature rows' halos inside this clip; the margin cancels it. */}
           <main className="-m-[3px] flex flex-1 flex-col overflow-hidden p-[3px]">
             <FeatureMenus
-              setRoute={setRoute}
+              setRoute={(nextRoute) => {
+                if (nextRoute === 'translate') {
+                  submittedReadId.current = clipboardReadId.current
+                  setTranslationClipboard(clipboardText)
+                }
+                setRoute(nextRoute)
+              }}
               onSendMessage={handleSendMessage}
               text={requestText}
               ref={featureMenusRef}

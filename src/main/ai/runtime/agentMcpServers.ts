@@ -7,55 +7,95 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
-import { resolveAgentCapabilities, resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { type BuiltinMcpContext, resolveBuiltinMcpExposure } from '@main/ai/agents/builtin/builtinMcpContext'
 import { createMcpBridgeServer } from '@main/ai/mcp/createMcpBridgeServer'
-import { createAgentMemoryServer } from '@main/ai/mcp/servers/agentMemory'
-import { createAssistantServer } from '@main/ai/mcp/servers/assistant'
-import { createAssistantFileToolsServer } from '@main/ai/mcp/servers/AssistantFileToolsServer'
+import { bindHostedMount } from '@main/ai/mcp/hostedMount'
+import { createAppServer } from '@main/ai/mcp/servers/appServer'
 import { createAutomationReplServer } from '@main/ai/mcp/servers/automationRepl'
-import { createCherryToolsServer } from '@main/ai/mcp/servers/cherryBuiltinTools'
-import { createDoctorServer } from '@main/ai/mcp/servers/doctor'
-import { createMcpManagerServer } from '@main/ai/mcp/servers/mcpManager'
-import { createSkillsServer } from '@main/ai/mcp/servers/skills'
-import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { createExtensionsServer } from '@main/ai/mcp/servers/extensionsServer'
+import { createFilesServer } from '@main/ai/mcp/servers/filesServer'
+import { createGenUiServer } from '@main/ai/mcp/servers/genUiServer'
+import { createImageGenerationServer } from '@main/ai/mcp/servers/imageGenerationServer'
+import { createKnowledgeServer } from '@main/ai/mcp/servers/knowledgeServer'
+import { createSchedulesServer } from '@main/ai/mcp/servers/schedulesServer'
+import { createWebSearchServer } from '@main/ai/mcp/servers/webSearchServer'
+import { createWorkspaceServer } from '@main/ai/mcp/servers/workspaceServer'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { CHERRY_MCP_SERVER, type CherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
+import { type McpConnector, resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
-import { BuiltinMcpServerNames, isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
+import { BuiltinMcpServerNames, isHostedMcpServer, isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
 
-import { resolveLinkedNotifyChannel, type LinkedChannelSnapshot, type NotifyChannel } from './linkedNotifyChannel'
+import {
+  type AgentNotificationContext,
+  resolveLinkedNotifyChannel,
+  type LinkedChannelSnapshot
+} from './linkedNotifyChannel'
 
 const logger = loggerService.withContext('AgentMcpServers')
 
 export interface AgentMcpServer {
+  connector?: McpConnector
   id?: string
   name: string
+  /** Human-readable server name for namespace descriptions when `name` is an opaque ID. */
+  displayName?: string
+  /** Optional server description surfaced alongside pending/ready namespaces. */
+  description?: string
   /** Serves this server over `transport`; closing the transport ends it. */
   connect(transport: Transport): Promise<unknown>
 }
 
+export type McpToolCallAuthorizer = (
+  serverId: string,
+  toolName: string,
+  args: unknown,
+  meta?: Readonly<Record<string, unknown>>,
+  signal?: AbortSignal
+) => void
+
 /** One protocol instance per connection, so each runtime transport gets its own server. */
-function serveAgentMcpServer(createServer: () => McpServer | Server): AgentMcpServer['connect'] {
-  return async (transport) => serveStdio(createServer, { transport })
+function serveAgentMcpServer(
+  createServer: (modernTransport?: Transport) => McpServer | Server | Promise<Server>,
+  serverId?: string,
+  authorizeCall?: McpToolCallAuthorizer
+): AgentMcpServer['connect'] {
+  return async (transport) =>
+    serveStdio(
+      async ({ era }) => {
+        const instance = await createServer(era === 'modern' ? transport : undefined)
+        if (authorizeCall && serverId) {
+          const protocol = 'server' in instance ? instance.server : instance
+          protocol.use('tools/call', async (request, ctx, next) => {
+            const params = request.params
+            const name = typeof params?.name === 'string' ? params.name : ''
+            const meta =
+              params?._meta && typeof params._meta === 'object'
+                ? (params._meta as Readonly<Record<string, unknown>>)
+                : undefined
+            authorizeCall(serverId, name, params?.arguments, meta, ctx.mcpReq.signal)
+            return next(request, ctx)
+          })
+        }
+        return instance
+      },
+      { transport }
+    )
 }
 
 export type McpServerSnapshotMap = ReadonlyMap<string, McpServerEntity | undefined>
-export { resolveLinkedNotifyChannel, type LinkedChannelSnapshot, type NotifyChannel } from './linkedNotifyChannel'
-
-export interface AgentNotificationContext {
-  /**
-   * Never read directly — it is hashed into the connection rebuild signature so that binding or
-   * unbinding a Session's channel rebuilds the connection (channel-linked sessions mount a
-   * different MCP server set). Dropping it silently strands a session on the wrong tool surface.
-   */
-  sourceChannel: NotifyChannel | null
-  channels: readonly NotifyChannel[]
-  allowAnyOwnedChannel: boolean
-}
+export {
+  type AgentNotificationContext,
+  resolveLinkedNotifyChannel,
+  type LinkedChannelSnapshot,
+  type NotifyChannel
+} from './linkedNotifyChannel'
 
 /** Build the complete MCP server set exposed by an agent session, independent of runtime transport. */
 export function buildAgentMcpServers(
@@ -64,26 +104,33 @@ export function buildAgentMcpServers(
   mountedServers: ReadonlySet<string>,
   mcpServerSnapshots?: McpServerSnapshotMap,
   linkedChannelSnapshot?: LinkedChannelSnapshot,
-  agentDataPath = session.workspace.path,
+  agentDataPath = getSessionWorkingDirectory(session),
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot),
-  effectiveModelId?: UniqueModelId | null
+  effectiveModelId?: UniqueModelId | null,
+  contextId?: string,
+  resolvedGuidance?: string,
+  builtin?: BuiltinMcpContext,
+  authorizeCall?: McpToolCallAuthorizer,
+  resolvedGuidanceByServer?: Readonly<Record<string, string>>
 ): Record<string, AgentMcpServer> {
+  const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
   const interactionContext = {
+    agentId: agent.id,
     sessionId: session.id,
     topicId: buildAgentSessionTopicId(session.id),
     model: modelId,
-    roots: [{ uri: pathToFileURL(session.workspace.path).toString(), name: session.workspace.name }]
+    roots: [
+      { uri: pathToFileURL(workingDirectory).toString(), name: session.environment?.name ?? session.workspace.name }
+    ]
   }
   const servers: Record<string, AgentMcpServer> = {}
   const channelLinked =
     linkedChannelSnapshot === undefined ? notificationContext.sourceChannel !== null : linkedChannelSnapshot !== null
-  const { hostTools, resourceCreateEnabled, selfConfigEnabled, genUiEnabled } = resolveAgentMcpToolExposure(agent, {
-    channelLinked,
-    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
-  })
+  const exposure = builtin?.exposure ?? resolveBuiltinMcpExposure(agent, channelLinked)
 
+  const mountedMcpServerIds = new Map<string, string>()
   for (const mcpId of agent.mcps ?? []) {
     try {
       const serverSnapshot = mcpServerSnapshots?.get(mcpId)
@@ -97,12 +144,43 @@ export function buildAgentMcpServers(
       if (mcpServerSnapshots && !serverSnapshot) {
         throw new Error(`MCP server not found in request snapshot: ${mcpId}`)
       }
+      if (legacyServer?.isActive === false) continue
       if (!legacyServer) throw new Error(`MCP server not found: ${mcpId}`)
+      const hosted = isHostedMcpServer(legacyServer)
+      const mount = hosted ? bindHostedMount(legacyServer, session.id, agent.id) : undefined
+      if (hosted && (legacyServer.id !== mcpId || !mount || mount.scope.workspacePath !== workingDirectory)) continue
+      const existingMount = mountedMcpServerIds.get(legacyServer.id)
+      if (existingMount !== undefined) {
+        logger.warn('Skipping duplicate MCP server mount with the same server id', {
+          serverId: legacyServer.id,
+          mcpId,
+          existingMount
+        })
+        continue
+      }
+      mountedMcpServerIds.set(legacyServer.id, mcpId)
       servers[mcpId] = {
         id: legacyServer.id,
         name: mcpId,
-        connect: serveAgentMcpServer(() =>
-          createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' })
+        displayName: legacyServer.name,
+        ...(legacyServer.description ? { description: legacyServer.description } : {}),
+        connector: resolveMcpConnector(legacyServer),
+        connect: serveAgentMcpServer(
+          async (modernTransport) => {
+            if (mount) {
+              if (!mount.live()) throw new Error('Hosted MCP mount expired')
+              if (!application.get('McpRuntimeService').getConnectedServerCapabilities(mcpId))
+                await warmAgentMcpToolCatalogs([mcpId], { timeoutMs: DEFAULT_AGENT_MCP_WARM_TIMEOUT_MS })
+            }
+            return createMcpBridgeServer(mcpId, legacyServer, {
+              interactionContext,
+              audience: 'model',
+              mount,
+              modernTransport
+            })
+          },
+          legacyServer.id,
+          authorizeCall
         )
       }
     } catch (error) {
@@ -110,79 +188,105 @@ export function buildAgentMcpServers(
     }
   }
 
-  if (mountedServers.has(CHERRY_MCP_SERVER.AUTOMATION)) {
-    servers.automation = {
-      name: CHERRY_MCP_SERVER.AUTOMATION,
-      connect: serveAgentMcpServer(() => createAutomationReplServer(session.id, agent.id))
-    }
-  }
-
   const workspaceSource = toWorkspaceSource(session)
-  servers['cherry-tools'] = {
-    name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
-    connect: serveAgentMcpServer(() =>
-      createCherryToolsServer({
-        agentId: agent.id,
-        agentDataPath,
-        sessionId: session.id,
-        workspaceSource,
-        workspacePath: session.workspace.path,
-        trustedNotifyChannels: notificationContext.channels,
-        allowAnyOwnedNotifyChannel: notificationContext.allowAnyOwnedChannel,
-        resourceCreateEnabled,
-        selfConfigEnabled,
-        genUiEnabled,
+  const autonomyContext = {
+    disabledTools: agent.disabledTools,
+    genUiEnabled: exposure.genUiEnabled,
+    agentId: agent.id,
+    agentDataPath,
+    sessionId: session.id,
+    contextId,
+    workspaceSource,
+    workspacePath: workingDirectory,
+    trustedNotifyChannels: notificationContext.channels,
+    allowAnyOwnedNotifyChannel: notificationContext.allowAnyOwnedChannel,
+    resourceCreateEnabled: exposure.resourceCreateEnabled,
+    selfConfigEnabled: exposure.selfConfigEnabled
+  }
+  const serverGuidance = (serverId: string) =>
+    resolvedGuidanceByServer?.[serverId] ??
+    (serverId === CHERRY_MCP_SERVER.WORKSPACE && !resolvedGuidanceByServer ? resolvedGuidance : undefined)
+  const allowedToolsFor = (serverId: string) => builtin?.serverScopeByServer.get(serverId)
+
+  // Exhaustive across `CherryMcpServerId` so adding a new built-in domain server fails compilation until wired here.
+  const builtinFactories: Readonly<Record<CherryMcpServerId, () => McpServer | Server>> = {
+    [CHERRY_MCP_SERVER.AUTOMATION]: () => createAutomationReplServer(session.id, agent.id),
+    [CHERRY_MCP_SERVER.WORKSPACE]: () =>
+      createWorkspaceServer({
+        ...autonomyContext,
+        defaultModel: modelId,
+        hostWorkspaceTools: exposure.hostWorkspaceTools,
+        memoryInstructions: agent.configuration?.prompt_overrides?.memories,
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.WORKSPACE),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.WORKSPACE)
+      }),
+    [CHERRY_MCP_SERVER.KNOWLEDGE]: () =>
+      createKnowledgeServer({
         getKnowledgeAccess: () => {
           const liveAgent = agentService.getAgent(agent.id)
           return {
             allKnowledgeBases: resolveAgentCapabilities(liveAgent).allKnowledgeBases,
             baseIds: liveAgent ? resolveKnowledgeBaseScope(liveAgent.knowledgeBaseIds, selectedKnowledgeBaseIds) : []
           }
-        }
+        },
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.KNOWLEDGE),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.KNOWLEDGE)
+      }),
+    [CHERRY_MCP_SERVER.SCHEDULES]: () =>
+      createSchedulesServer({
+        ...autonomyContext,
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.SCHEDULES),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.SCHEDULES)
+      }),
+    [CHERRY_MCP_SERVER.EXTENSIONS]: () =>
+      createExtensionsServer({
+        ...autonomyContext,
+        openEnvironment: exposure.openEnvironment,
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.EXTENSIONS),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.EXTENSIONS)
+      }),
+    [CHERRY_MCP_SERVER.FILES]: () =>
+      createFilesServer({
+        agentId: agent.id,
+        agentDataPath,
+        sessionId: session.id,
+        workspacePath: workingDirectory,
+        workspaceType: session.workspace.type,
+        hostFiles: exposure.hostFiles,
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.FILES),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.FILES)
+      }),
+    [CHERRY_MCP_SERVER.APP]: () =>
+      createAppServer({
+        sessionId: session.id,
+        hostAppTools: exposure.hostAppTools,
+        doctor: exposure.doctor,
+        redaction: exposure.redaction,
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.APP),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.APP)
+      }),
+    [CHERRY_MCP_SERVER.WEB_SEARCH]: () =>
+      createWebSearchServer({
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.WEB_SEARCH),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.WEB_SEARCH)
+      }),
+    [CHERRY_MCP_SERVER.IMAGE_GENERATION]: () =>
+      createImageGenerationServer({
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.IMAGE_GENERATION),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.IMAGE_GENERATION)
+      }),
+    [CHERRY_MCP_SERVER.GEN_UI]: () =>
+      createGenUiServer({
+        allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.GEN_UI),
+        resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.GEN_UI)
       })
-    )
-  }
-  if (mountedServers.has(CHERRY_MCP_SERVER.AGENT_MEMORY)) {
-    servers['agent-memory'] = {
-      name: CHERRY_MCP_SERVER.AGENT_MEMORY,
-      connect: serveAgentMcpServer(() => createAgentMemoryServer({ agentId: agent.id, agentDataPath }))
-    }
-  }
-  if (mountedServers.has(CHERRY_MCP_SERVER.SKILLS)) {
-    servers.skills = {
-      name: CHERRY_MCP_SERVER.SKILLS,
-      connect: serveAgentMcpServer(() => createSkillsServer(agent.id, session.id))
-    }
-  }
-  if (mountedServers.has(CHERRY_MCP_SERVER.MCP_MANAGER)) {
-    servers['mcp-manager'] = {
-      name: CHERRY_MCP_SERVER.MCP_MANAGER,
-      connect: serveAgentMcpServer(() => createMcpManagerServer(agent.id))
-    }
   }
 
-  if (mountedServers.has(CHERRY_MCP_SERVER.ASSISTANT)) {
-    servers.assistant = {
-      name: CHERRY_MCP_SERVER.ASSISTANT,
-      connect: serveAgentMcpServer(() => createAssistantServer(modelId, hostTools))
-    }
-  }
-  if (mountedServers.has(CHERRY_MCP_SERVER.ASSISTANT_FILES)) {
-    servers['assistant-files'] = {
-      name: CHERRY_MCP_SERVER.ASSISTANT_FILES,
-      connect: serveAgentMcpServer(() =>
-        createAssistantFileToolsServer({
-          sessionId: session.id,
-          workspacePath: session.workspace.path,
-          workspaceType: session.workspace.type
-        })
-      )
-    }
-  }
-  if (mountedServers.has(CHERRY_MCP_SERVER.DOCTOR)) {
-    servers.doctor = {
-      name: CHERRY_MCP_SERVER.DOCTOR,
-      connect: serveAgentMcpServer(() => createDoctorServer(session.id))
+  for (const serverId of Object.values(CHERRY_MCP_SERVER)) {
+    if (!mountedServers.has(serverId)) continue
+    servers[serverId] = {
+      name: serverId,
+      connect: serveAgentMcpServer(builtinFactories[serverId], serverId, authorizeCall)
     }
   }
 
@@ -229,17 +333,88 @@ function resolveSourceChannelSafely(sessionId: string, agentId: string): LinkedC
   }
 }
 
+export const DEFAULT_AGENT_MCP_WARM_TIMEOUT_MS = 200
+export const MAX_AGENT_MCP_WARM_TIMEOUT_MS = 10_000
+
+export interface WarmAgentMcpCatalogsOptions {
+  /** Maximum time in ms to wait for cold/slow MCP catalogs before returning pending server IDs (0..10_000). */
+  timeoutMs: number
+}
+
+export interface WarmAgentMcpCatalogsResult {
+  /** Resolved MCP server IDs whose warm did not settle before `timeoutMs`. */
+  pendingServerIds: ReadonlySet<string>
+  /** Single-flighted per-server warm promises that keep running past `timeoutMs`. */
+  warmPromises: ReadonlyMap<string, Promise<void>>
+  /** True when every resolvable server settled within `timeoutMs`. */
+  completedInTime: boolean
+}
+
 /**
- * Warm configured catalogs before a runtime snapshots their tool schemas. Single-flighted and
- * cache-respecting, so a warm cache costs nothing and a dead server waits out its retry backoff.
+ * Warm configured catalogs with a mandatory latency cap before a runtime snapshots tool schemas.
+ * Single-flighted and cache-respecting: warm caches return immediately, while slow or unreachable
+ * servers continue in the background and are reported in `pendingServerIds` instead of stalling startup.
  */
-export async function warmAgentMcpToolCatalogs(mcpIds: readonly string[]): Promise<void> {
+export async function warmAgentMcpToolCatalogs(
+  mcpIds: readonly string[],
+  options: WarmAgentMcpCatalogsOptions
+): Promise<WarmAgentMcpCatalogsResult> {
+  const { timeoutMs } = options
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_AGENT_MCP_WARM_TIMEOUT_MS) {
+    throw new RangeError(
+      `warmAgentMcpToolCatalogs timeoutMs must be between 0 and ${MAX_AGENT_MCP_WARM_TIMEOUT_MS}ms (received ${String(timeoutMs)})`
+    )
+  }
+
   const catalog = application.get('McpCatalogService')
-  await Promise.allSettled(
-    mcpIds.flatMap((idOrName) => {
-      const server = mcpServerService.findByIdOrName(idOrName)
-      if (!server) logger.warn('Skipping unresolvable MCP server referenced by agent', { idOrName })
-      return server ? [catalog.warmToolsCache(server.id)] : []
-    })
-  )
+  const warmPromises = new Map<string, Promise<void>>()
+  const settled = new Set<string>()
+
+  for (const idOrName of mcpIds) {
+    const server = mcpServerService.findByIdOrName(idOrName)
+    if (!server) {
+      logger.warn('Skipping unresolvable MCP server referenced by agent', { idOrName })
+      continue
+    }
+    if (server.isActive === false || warmPromises.has(server.id)) continue
+    const warm = Promise.resolve()
+      .then(() => catalog.warmToolsCache(server.id))
+      .then(
+        () => {
+          settled.add(server.id)
+        },
+        (error) => {
+          settled.add(server.id)
+          logger.warn('Failed to warm MCP tools cache', { serverId: server.id, error })
+        }
+      )
+    warmPromises.set(server.id, warm)
+  }
+
+  if (warmPromises.size === 0) {
+    return { pendingServerIds: new Set(), warmPromises, completedInTime: true }
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Promise.all(warmPromises.values()),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs)
+        timer.unref?.()
+      })
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+
+  const pendingServerIds = new Set<string>()
+  for (const serverId of warmPromises.keys()) {
+    if (!settled.has(serverId)) pendingServerIds.add(serverId)
+  }
+  return {
+    pendingServerIds,
+    warmPromises,
+    completedInTime: pendingServerIds.size === 0
+  }
 }

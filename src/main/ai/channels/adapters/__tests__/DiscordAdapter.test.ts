@@ -23,6 +23,7 @@ vi.mock('ws', () => {
 })
 
 import { createDiscordAdapter } from '../discord/DiscordAdapter'
+import { connectWithRuntime } from './connectWithRuntime'
 
 function createAdapter() {
   return createDiscordAdapter({
@@ -145,8 +146,83 @@ describe('DiscordAdapter gateway handshake', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     expect(unexpectedFetches).toEqual([])
+  })
+
+  it('keeps inbound order while a slash command acknowledgement is pending', async () => {
+    const adapter = createAdapter()
+    try {
+      await adapter.connect()
+      const socket = sockets[0]
+      socket.open()
+      ready(socket)
+      const order: string[] = []
+      adapter.on('command', ({ command }) => order.push(command))
+      adapter.on('message', ({ text }) => order.push(text))
+      const ack = Promise.withResolvers<Response>()
+      mockNetFetch.mockReturnValueOnce(ack.promise)
+      const user = { id: 'alice' }
+      socket.receive({ op: 0, t: 'INTERACTION_CREATE', d: { type: 2, channel_id: 'a', user, data: { name: 'new' } } })
+      socket.receive({ op: 0, t: 'MESSAGE_CREATE', d: { channel_id: 'a', author: user, content: 'follow-up' } })
+      ack.resolve(new Response())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(order).toEqual(['new', 'follow-up'])
+    } finally {
+      await adapter.disconnect()
+      vi.useRealTimers()
+    }
+  })
+
+  it('aborts a stalled gateway request and starts one new attempt after backoff', async () => {
+    let request: AbortSignal | null | undefined
+    mockNetFetch.mockImplementationOnce((_url: string, init: RequestInit) => {
+      request = init.signal
+      return new Promise((_resolve, reject) => {
+        request?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+    })
+    const connecting = connectWithRuntime(createAdapter())
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(request?.aborted).toBe(true)
+    await connecting
+    expect(sockets).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(mockNetFetch).toHaveBeenCalledTimes(2)
+    expect(sockets).toHaveLength(1)
+  })
+
+  it('closes a silent socket after 30 seconds and ignores a late READY', async () => {
+    const adapter = createAdapter()
+    await connectWithRuntime(adapter)
+    const stalled = sockets[0]
+    stalled.open()
+    await vi.advanceTimersByTimeAsync(29_999)
+    expect(stalled.readyState).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(stalled.readyState).toBe(3)
+    ready(stalled)
+    expect(adapter.connected).toBe(false)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(sockets).toHaveLength(2)
+    sockets[1].open()
+    ready(sockets[1])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(adapter.connected).toBe(true)
+    expect(sockets).toHaveLength(2)
+  })
+
+  it('stops on a rejected bot token and retries only after explicit reconciliation', async () => {
+    mockNetFetch.mockResolvedValueOnce(new Response('Unauthorized', { status: 401 }))
+    const runtime = await connectWithRuntime(createAdapter())
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(mockNetFetch).toHaveBeenCalledOnce()
+    runtime.retryNow()
+    await runtime.flush()
+    expect(sockets).toHaveLength(0)
+    await runtime.reconcile()
+    expect(sockets).toHaveLength(1)
   })
 
   it('explicitly requests online presence on a cold IDENTIFY with the existing intents and properties', async () => {
@@ -222,7 +298,7 @@ describe('DiscordAdapter gateway handshake', () => {
   it.each([42, 0])('resumes the retained session with sequence %i after the reconnect delay', async (seq) => {
     const adapter = createAdapter()
     try {
-      await adapter.connect()
+      await connectWithRuntime(adapter)
       const socket = sockets[0]
       socket.open()
       socket.receive({ op: 10, d: { heartbeat_interval: 60000 } })
@@ -231,7 +307,7 @@ describe('DiscordAdapter gateway handshake', () => {
       socket.close(4000)
       expect(adapter.connected).toBe(false)
 
-      await vi.advanceTimersByTimeAsync(999)
+      await vi.advanceTimersByTimeAsync(949)
       expect(sockets).toHaveLength(1)
       await vi.advanceTimersByTimeAsync(1)
       expect(sockets).toHaveLength(2)
@@ -323,7 +399,7 @@ describe('DiscordAdapter gateway reconnect lifecycle', () => {
     })
     const adapter = createAdapter()
     try {
-      await adapter.connect()
+      await connectWithRuntime(adapter)
       const ws1 = sockets[0] as DeferredCloseWebSocket
       ws1.open()
       ws1.receive({ op: 10, d: { heartbeat_interval: 30_000 } })
@@ -362,7 +438,7 @@ describe('DiscordAdapter gateway reconnect lifecycle', () => {
     })
     const adapter = createAdapter()
     try {
-      await adapter.connect()
+      await connectWithRuntime(adapter)
       const ws1 = sockets[0] as DeferredCloseWebSocket
       ws1.open()
       ws1.receive({ op: 10, d: { heartbeat_interval: 30_000 } })
@@ -394,27 +470,159 @@ describe('DiscordAdapter gateway reconnect lifecycle', () => {
     }
   })
 
-  it('clears heartbeat timers without reconnecting on auth failure 4004', async () => {
+  it.each([4004, 4010, 4011, 4012, 4013, 4014])(
+    'clears heartbeat timers without reconnecting on fatal gateway close code %i',
+    async (code) => {
+      const adapter = createAdapter()
+      try {
+        await connectWithRuntime(adapter)
+        const ws1 = sockets[0]
+        ws1.open()
+        ws1.receive({ op: 10, d: { heartbeat_interval: 30_000 } })
+        ready(ws1)
+
+        await vi.advanceTimersByTimeAsync(15_000)
+        expect(ws1.frames.filter((frame) => frame.op === 1)).toHaveLength(1)
+
+        ws1.frames = []
+        ws1.close(code, `Fatal close ${code}`)
+        const closeSpy = vi.spyOn(ws1, 'close')
+        expect(adapter.connected).toBe(false)
+
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect(sockets).toHaveLength(1)
+        expect(ws1.frames.filter((frame) => frame.op === 1)).toEqual([])
+        expect(closeSpy).not.toHaveBeenCalled()
+      } finally {
+        await adapter.disconnect()
+      }
+    }
+  )
+
+  it.each([1000, 1001, 4007, 4009])(
+    'clears stale session state and re-identifies via /gateway/bot after non-resumable close code %i',
+    async (code) => {
+      const adapter = createAdapter()
+      try {
+        await connectWithRuntime(adapter)
+        const ws1 = sockets[0]
+        ws1.open()
+        ws1.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+        ws1.receive({
+          op: 0,
+          t: 'READY',
+          s: 42,
+          d: {
+            session_id: 'old-session',
+            resume_gateway_url: 'wss://resume-edge.example',
+            user: { id: 'bot', username: 'test-bot' },
+            application: { id: 'application' }
+          }
+        })
+        expect(adapter.connected).toBe(true)
+
+        mockNetFetch.mockClear()
+        mockWebSocket.mockClear()
+        ws1.close(code, `Non-resumable ${code}`)
+
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(mockNetFetch).toHaveBeenCalledWith('https://discord.com/api/v10/gateway/bot', expect.any(Object))
+        expect(mockWebSocket).toHaveBeenCalledWith('wss://gateway.example?v=10&encoding=json')
+        const ws2 = sockets[1]
+        ws2.open()
+        ws2.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+        expect(ws2.frames.filter((frame) => frame.op === 2)).toHaveLength(1)
+        expect(ws2.frames.filter((frame) => frame.op === 6)).toEqual([])
+      } finally {
+        await adapter.disconnect()
+      }
+    }
+  )
+
+  it('clears prior session state on disconnect so a subsequent connect re-identifies via /gateway/bot', async () => {
     const adapter = createAdapter()
     try {
       await adapter.connect()
       const ws1 = sockets[0]
       ws1.open()
-      ws1.receive({ op: 10, d: { heartbeat_interval: 30_000 } })
-      ready(ws1)
+      ws1.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+      ws1.receive({
+        op: 0,
+        t: 'READY',
+        s: 42,
+        d: {
+          session_id: 'old-session',
+          resume_gateway_url: 'wss://resume-edge.example',
+          user: { id: 'bot', username: 'test-bot' },
+          application: { id: 'application' }
+        }
+      })
+      expect(adapter.connected).toBe(true)
 
-      await vi.advanceTimersByTimeAsync(15_000)
-      expect(ws1.frames.filter((frame) => frame.op === 1)).toHaveLength(1)
+      await adapter.disconnect()
+      mockNetFetch.mockClear()
+      mockWebSocket.mockClear()
 
-      ws1.frames = []
-      ws1.close(4004, 'Authentication failed')
-      const closeSpy = vi.spyOn(ws1, 'close')
-      expect(adapter.connected).toBe(false)
+      await adapter.connect()
+      expect(mockNetFetch).toHaveBeenCalledWith('https://discord.com/api/v10/gateway/bot', expect.any(Object))
+      expect(mockWebSocket).toHaveBeenCalledWith('wss://gateway.example?v=10&encoding=json')
+      const ws2 = sockets[1]
+      ws2.open()
+      ws2.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+      expect(ws2.frames.filter((frame) => frame.op === 2)).toHaveLength(1)
+      expect(ws2.frames.filter((frame) => frame.op === 6)).toEqual([])
+    } finally {
+      await adapter.disconnect()
+    }
+  })
 
-      await vi.advanceTimersByTimeAsync(120_000)
-      expect(sockets).toHaveLength(1)
-      expect(ws1.frames.filter((frame) => frame.op === 1)).toEqual([])
-      expect(closeSpy).not.toHaveBeenCalled()
+  it.each(['close', 'timeout'])('falls back to /gateway/bot on resume edge %s before RESUMED', async (failure) => {
+    const adapter = createAdapter()
+    try {
+      await connectWithRuntime(adapter)
+      const ws1 = sockets[0]
+      ws1.open()
+      ws1.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+      ws1.receive({
+        op: 0,
+        t: 'READY',
+        s: 42,
+        d: {
+          session_id: 'live-session',
+          resume_gateway_url: 'wss://resume-edge.example',
+          user: { id: 'bot', username: 'test-bot' },
+          application: { id: 'application' }
+        }
+      })
+
+      mockNetFetch.mockClear()
+      mockWebSocket.mockClear()
+      // Resumable drop -> first reconnect tries resume_gateway_url.
+      ws1.close(1006, 'network drop')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(mockWebSocket).toHaveBeenLastCalledWith('wss://resume-edge.example?v=10&encoding=json')
+
+      // Regional resume_gateway_url fails before RESUMED -> next reconnect falls back to /gateway/bot.
+      const edge = sockets[1]
+      if (failure === 'timeout') {
+        const closeSpy = vi.spyOn(edge, 'close')
+        edge.open()
+        edge.receive({ op: 10, d: { heartbeat_interval: 1_000 } })
+        expect(edge.frames.some((frame) => frame.op === 6)).toBe(true)
+        await vi.advanceTimersByTimeAsync(1_500)
+        expect(closeSpy).toHaveBeenCalledWith(4000, 'Heartbeat timeout')
+      } else {
+        edge.close(1006, 'resume edge unreachable')
+      }
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(mockNetFetch).toHaveBeenCalledWith('https://discord.com/api/v10/gateway/bot', expect.any(Object))
+      expect(mockWebSocket).toHaveBeenLastCalledWith('wss://gateway.example?v=10&encoding=json')
+      const ws3 = sockets[2]
+      ws3.open()
+      ws3.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+      expect(ws3.frames.filter((frame) => frame.op === 6)).toEqual([
+        { op: 6, d: { token: 'token', session_id: 'live-session', seq: 42 } }
+      ])
     } finally {
       await adapter.disconnect()
     }
@@ -423,7 +631,7 @@ describe('DiscordAdapter gateway reconnect lifecycle', () => {
   it('cancels pending OP_INVALID_SESSION wait when the socket closes before re-identifying', async () => {
     const adapter = createAdapter()
     try {
-      await adapter.connect()
+      await connectWithRuntime(adapter)
       const ws1 = sockets[0]
       ws1.open()
       ws1.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
@@ -450,7 +658,7 @@ describe('DiscordAdapter gateway reconnect lifecycle', () => {
   it('schedules only one reconnect when OP_RECONNECT closes the socket synchronously', async () => {
     const adapter = createAdapter()
     try {
-      await adapter.connect()
+      await connectWithRuntime(adapter)
       const ws1 = sockets[0]
       ws1.open()
       ws1.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
@@ -468,6 +676,203 @@ describe('DiscordAdapter gateway reconnect lifecycle', () => {
 
       await vi.advanceTimersByTimeAsync(5_000)
       expect(sockets).toHaveLength(2)
+    } finally {
+      await adapter.disconnect()
+    }
+  })
+
+  it('aborts the in-flight /gateway/bot reconnect fetch on disconnect() and abortConnect()', async () => {
+    const baseFetch = mockNetFetch.getMockImplementation()!
+    const adapter1 = createAdapter()
+    try {
+      await connectWithRuntime(adapter1)
+      sockets[0].open()
+
+      let capturedSignal: AbortSignal | undefined
+      mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'GET' && url === 'https://discord.com/api/v10/gateway/bot') {
+          capturedSignal = init?.signal ?? undefined
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              'abort',
+              () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })),
+              { once: true }
+            )
+          })
+        }
+        return baseFetch(url, init)
+      })
+
+      sockets[0].close(1006, 'drop')
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(capturedSignal).toBeInstanceOf(AbortSignal)
+      expect(capturedSignal!.aborted).toBe(false)
+
+      const logSpy = vi.fn()
+      adapter1.on('log', logSpy)
+      await adapter1.disconnect()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(capturedSignal!.aborted).toBe(true)
+      expect(logSpy).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+      expect(vi.getTimerCount()).toBe(0)
+      expect(sockets).toHaveLength(1)
+    } finally {
+      await adapter1.disconnect()
+    }
+
+    mockNetFetch.mockImplementation(baseFetch)
+    const adapter2 = createAdapter()
+    try {
+      await connectWithRuntime(adapter2)
+      sockets[1].open()
+
+      let capturedSignal: AbortSignal | undefined
+      mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'GET' && url === 'https://discord.com/api/v10/gateway/bot') {
+          capturedSignal = init?.signal ?? undefined
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              'abort',
+              () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })),
+              { once: true }
+            )
+          })
+        }
+        return baseFetch(url, init)
+      })
+
+      sockets[1].close(1006, 'drop')
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(capturedSignal).toBeInstanceOf(AbortSignal)
+      expect(capturedSignal!.aborted).toBe(false)
+
+      const logSpy = vi.fn()
+      adapter2.on('log', logSpy)
+      adapter2.abortConnect()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(capturedSignal!.aborted).toBe(true)
+      expect(logSpy).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+      expect(vi.getTimerCount()).toBe(0)
+      expect(sockets).toHaveLength(2)
+    } finally {
+      await adapter2.disconnect()
+    }
+  })
+
+  it('allows a fresh connect() after disconnect() while an earlier reconnect fetch is still unsettled and keeps a newer reconnect abortable', async () => {
+    const baseFetch = mockNetFetch.getMockImplementation()!
+    const adapter = createAdapter()
+    try {
+      await adapter.connect()
+      sockets[0].open()
+
+      let staleSignal: AbortSignal | undefined
+      let resolveStaleFetch!: (response: Response) => void
+      mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'GET' && url === 'https://discord.com/api/v10/gateway/bot') {
+          staleSignal = init?.signal ?? undefined
+          return new Promise((resolve) => {
+            resolveStaleFetch = resolve
+          })
+        }
+        return baseFetch(url, init)
+      })
+
+      sockets[0].close(1006, 'drop')
+      void adapter.reconnect()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(staleSignal).toBeInstanceOf(AbortSignal)
+      expect(staleSignal!.aborted).toBe(false)
+
+      await adapter.disconnect()
+      expect(staleSignal!.aborted).toBe(true)
+
+      mockNetFetch.mockImplementation(baseFetch)
+      await adapter.connect()
+      expect(sockets).toHaveLength(2)
+      const ws2 = sockets[1]
+      ws2.open()
+
+      let signal2: AbortSignal | undefined
+      mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'GET' && url === 'https://discord.com/api/v10/gateway/bot') {
+          signal2 = init?.signal ?? undefined
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              'abort',
+              () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })),
+              { once: true }
+            )
+          })
+        }
+        return baseFetch(url, init)
+      })
+
+      ws2.close(1006, 'drop-2')
+      void adapter.reconnect()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(signal2).toBeInstanceOf(AbortSignal)
+      expect(signal2!.aborted).toBe(false)
+
+      const logSpy = vi.fn()
+      adapter.on('log', logSpy)
+      resolveStaleFetch(new Response(JSON.stringify({ url: 'wss://stale.example' }), { status: 200 }))
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(sockets).toHaveLength(2)
+
+      await adapter.disconnect()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(signal2!.aborted).toBe(true)
+      expect(logSpy).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+      expect(vi.getTimerCount()).toBe(0)
+      expect(sockets).toHaveLength(2)
+    } finally {
+      await adapter.disconnect()
+    }
+  })
+
+  it('resets backoff after a stable gateway connection following a prolonged outage', async () => {
+    const baseFetch = mockNetFetch.getMockImplementation()!
+    const adapter = createAdapter()
+    const statusEvents: Array<{ connected: boolean; error?: string }> = []
+    adapter.on('statusChange', (event) => statusEvents.push({ connected: event.connected, error: event.error }))
+
+    try {
+      const runtime = await connectWithRuntime(adapter)
+      sockets[0].open()
+
+      mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'GET' && url === 'https://discord.com/api/v10/gateway/bot') {
+          return Promise.reject(new Error('gateway unavailable'))
+        }
+        return baseFetch(url, init)
+      })
+
+      sockets[0].close(1006, 'drop')
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(statusEvents.at(-1)).toEqual({ connected: false, error: 'gateway unavailable' })
+
+      mockNetFetch.mockImplementation(baseFetch)
+      runtime.retryNow()
+      await runtime.flush()
+      expect(sockets).toHaveLength(2)
+      const ws2 = sockets[1]
+      ws2.open()
+      ready(ws2)
+      expect(adapter.connected).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      ws2.close(1006, 'drop-after-reconnect')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(sockets).toHaveLength(3)
     } finally {
       await adapter.disconnect()
     }

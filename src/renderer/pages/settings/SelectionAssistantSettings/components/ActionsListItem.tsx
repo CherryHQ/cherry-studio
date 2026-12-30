@@ -5,6 +5,7 @@ import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
+import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { SELECTION_AGENT_ISSUE_LABEL_KEYS } from '@renderer/utils/selectionAction'
 import { cn } from '@renderer/utils/style'
 import { SELECTION_BUILTIN_ACTION_ID, type SelectionAction } from '@shared/types/selection'
@@ -41,7 +42,9 @@ const ActionsListItem = memo(
           )}
           {agentInfo?.agent && (
             <ItemDescription>
-              <span aria-hidden="true">{agentInfo.agent.emoji}</span>
+              <span aria-hidden="true">
+                <AssistantAvatarImage alt="" size={16} animated={false} fallback={agentInfo.agent.emoji} />
+              </span>
               <span className="truncate">{agentInfo.agent.name}</span>
             </ItemDescription>
           )}

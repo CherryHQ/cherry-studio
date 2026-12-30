@@ -1,4 +1,5 @@
 import { setupTestDatabase, withRoot } from '@test-helpers/db'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,6 +11,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { assistantDataService } from '@data/services/AssistantService'
 import { fileRefService } from '@data/services/FileRefService'
 import { messageService } from '@data/services/MessageService'
+import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { topicService } from '@data/services/TopicService'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
@@ -17,12 +19,15 @@ import type { FileEntryId } from '@shared/data/types/file'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 
+import { toModelMessages } from '../../../messages/messageRules'
 import { startAiChildTurnSpan } from '../../../observability'
 import { AiStreamAdmissionError } from '../../admission'
 import { PersistenceListener } from '../../listeners/PersistenceListener'
 import type { StreamListener } from '../../types'
 import type { MainSteerContinuationRequest } from '../dispatch'
+import type * as ModelResolution from '../modelResolution'
 import { resolveAssistantModelId, resolveModels, resolvePersistentSiblingsGroupId } from '../modelResolution'
+import { TemporaryChatContextProvider } from '../TemporaryChatContextProvider'
 
 // Stub model resolution + tracing so the test drives the REAL DB history path
 // (`createUserMessageWithPlaceholders` → `getPathToNode`) without provider/model
@@ -81,7 +86,9 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
 
   beforeEach(async () => {
     const [providerKey, modelKey] = generateOrderKeySequence(2)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'openai', name: 'OpenAI', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values({
       id: MODEL_ID,
       providerId: 'openai',
@@ -146,6 +153,62 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
       { role: 'assistant', text: PARTIAL },
       { role: 'user', text: 'actually, change direction' }
     ])
+  })
+
+  it.each([{ parts: [] }, { parts: [{ type: 'step-start' as const }] }])(
+    'does not replay a question stopped before an answer when the next user message arrives (%j)',
+    async ({ parts }) => {
+      messageService.finalizeAssistantMessage('a1', { status: 'paused', data: { parts } })
+      const prepared = await provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId: 'a1',
+          userMessageParts: [{ type: 'text', text: 'Say hello in one short sentence.' }]
+        },
+        { hasLiveStream: false }
+      )
+
+      expect(await toModelMessages(prepared.models[0].request.messages!)).toEqual([
+        { role: 'user', content: [{ type: 'text', text: 'Say hello in one short sentence.' }] }
+      ])
+      expect(messageService.getById('u1').data.parts).toEqual([{ type: 'text', text: 'first question' }])
+      expect(messageService.getById('a1').status).toBe('paused')
+    }
+  )
+
+  it('omits a cold-stopped question from temporary chat requests without deleting its transcript', async () => {
+    const topic = temporaryChatService.createTopic({ name: 'Stopped temporary chat' })
+    try {
+      temporaryChatService.appendMessage(topic.id, {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Describe twenty road-trip stops.' }] }
+      })
+      temporaryChatService.appendMessage(topic.id, { role: 'assistant', status: 'paused', data: { parts: [] } })
+      const prepared = await new TemporaryChatContextProvider().prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: topic.id,
+          mentionedModelIds: [MODEL_ID],
+          userMessageParts: [{ type: 'text', text: 'Say hello in one short sentence.' }]
+        },
+        { hasLiveStream: false }
+      )
+
+      expect(await toModelMessages(prepared.models[0].request.messages!)).toEqual([
+        { role: 'user', content: [{ type: 'text', text: 'Say hello in one short sentence.' }] }
+      ])
+      expect(temporaryChatService.listMessages(topic.id).map((entry) => entry.status)).toEqual([
+        'success',
+        'paused',
+        'success'
+      ])
+    } finally {
+      temporaryChatService.deleteTopic(topic.id)
+    }
   })
 
   it('rejects duplicate mentioned models before reserving any rows', async () => {
@@ -478,10 +541,131 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     ])
   })
 
+  describe('persisted assistant model resolution', () => {
+    const modelB = createUniqueModelId('openai', 'model-b')
+    const modelC = createUniqueModelId('openai', 'model-c')
+    const regenerate = { trigger: 'regenerate-message', topicId: 'topic-1', parentAnchorId: 'u1' } as const
+
+    beforeEach(async () => {
+      const actual = await vi.importActual<typeof ModelResolution>('../modelResolution')
+      vi.mocked(resolveAssistantModelId).mockImplementation(actual.resolveAssistantModelId)
+      vi.mocked(resolveModels).mockImplementation(actual.resolveModels)
+      return () => {
+        vi.mocked(resolveAssistantModelId).mockReset()
+        vi.mocked(resolveModels).mockReset()
+        MockMainPreferenceServiceUtils.resetMocks()
+      }
+    })
+
+    function attachAssistant(modelId: typeof MODEL_ID | null) {
+      const config = { providerId: 'openai', capabilities: [], supportsStreaming: true, isEnabled: true }
+      const assistant = assistantDataService.create({ name: 'Topic assistant', modelId })
+      dbh.db.update(topicTable).set({ assistantId: assistant.id }).where(eq(topicTable.id, 'topic-1')).run()
+      dbh.db.update(messageTable).set({ status: 'success' }).where(eq(messageTable.id, 'a1')).run()
+      dbh.db
+        .insert(userModelTable)
+        .values([
+          { ...config, id: modelB, modelId: 'model-b', name: 'Model B', orderKey: 'b0' },
+          { ...config, id: modelC, modelId: 'model-c', name: 'Model C', orderKey: 'b1' }
+        ])
+        .run()
+      return assistant
+    }
+
+    it('regenerates with the picked model repeatedly without binding the assistant', async () => {
+      const assistant = attachAssistant(null)
+      const request = { ...regenerate, appendToLiveGroupMessageId: 'a1', mentionedModelIds: [modelB] }
+      const prepared = await provider.prepareDispatch(makeSubscriber(), request, { hasLiveStream: false })
+
+      expect(prepared.models).toMatchObject([
+        { modelId: modelB, request: { uniqueModelId: modelB, assistantId: assistant.id } }
+      ])
+      const id = prepared.models[0].request.messageId!
+      expect(messageService.getById(id)).toMatchObject({
+        parentId: 'u1',
+        role: 'assistant',
+        status: 'pending',
+        modelId: modelB,
+        data: { modelSelection: 'explicit' },
+        messageSnapshot: {
+          id: assistant.id,
+          name: assistant.name,
+          model: { id: 'model-b', name: 'Model B', provider: 'openai' }
+        }
+      })
+      expect(assistantDataService.getById(assistant.id).modelId).toBeNull()
+
+      const listener = prepared.listeners.find((entry) => entry instanceof PersistenceListener)!
+      await listener.onDone({
+        status: 'success',
+        modelId: modelB,
+        finalMessage: { id, role: 'assistant', parts: [{ type: 'text', text: 'answer B' }] }
+      })
+      const next = await provider.prepareDispatch(
+        makeSubscriber(),
+        { ...request, appendToLiveGroupMessageId: id, mentionedModelIds: [modelC] },
+        { hasLiveStream: false }
+      )
+      expect(next.models[0].request.uniqueModelId).toBe(modelC)
+      expect(assistantDataService.getById(assistant.id).modelId).toBeNull()
+    })
+
+    it.each([{}, { mentionedModelIds: [] }])(
+      'rejects selection %j without borrowing the global default',
+      async (selection) => {
+        const assistant = attachAssistant(null)
+        MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', MODEL_ID)
+        const children = messageService.getChildrenByParentId('u1')
+        await expect(
+          provider.prepareDispatch(makeSubscriber(), { ...regenerate, ...selection }, { hasLiveStream: false })
+        ).rejects.toThrow(new Error(`Assistant ${assistant.id} has no model configured`))
+        expect(messageService.getChildrenByParentId('u1')).toEqual(children)
+      }
+    )
+
+    it.each([
+      { selection: [modelB], expected: modelB },
+      { selection: undefined, expected: MODEL_ID }
+    ])('keeps the bound default on the user row when submitting with $selection', async ({ selection, expected }) => {
+      const assistant = attachAssistant(MODEL_ID)
+      const prepared = await provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId: 'a1',
+          mentionedModelIds: selection,
+          userMessageParts: [{ type: 'text', text: 'next question' }]
+        },
+        { hasLiveStream: false }
+      )
+      expect(prepared.models[0].request.uniqueModelId).toBe(expected)
+      expect(messageService.getChildrenByParentId('a1')).toMatchObject([{ role: 'user', modelId: MODEL_ID }])
+      expect(assistantDataService.getById(assistant.id).modelId).toBe(MODEL_ID)
+    })
+
+    it('reserves replies in selection order without a bound default', async () => {
+      const assistant = attachAssistant(null)
+      const prepared = await provider.prepareDispatch(
+        makeSubscriber(),
+        { ...regenerate, mentionedModelIds: [modelB, modelC] },
+        { hasLiveStream: false }
+      )
+      expect(prepared.models.map(({ request }) => request.uniqueModelId)).toEqual([modelB, modelC])
+      expect(prepared.models.map(({ request }) => messageService.getById(request.messageId!).modelId)).toEqual([
+        modelB,
+        modelC
+      ])
+      expect(assistantDataService.getById(assistant.id).modelId).toBeNull()
+    })
+  })
+
   it('uses an explicit assistant-less model without reading the default preference', async () => {
     const selectedModelId = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
     const [providerKey, modelKey] = generateOrderKeySequence(2)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'Anthropic', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values({
       id: selectedModelId,
       providerId: 'anthropic',
@@ -614,7 +798,7 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     const [bProviderKey, bModelKey] = generateOrderKeySequence(2)
     await dbh.db
       .insert(userProviderTable)
-      .values({ providerId: 'anthropic', name: 'Anthropic', orderKey: bProviderKey })
+      .values({ providerId: 'anthropic', name: 'Anthropic', isEnabled: true, orderKey: bProviderKey })
     await dbh.db.insert(userModelTable).values({
       id: MODEL_B,
       providerId: 'anthropic',
@@ -697,7 +881,9 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     const appendedModelId = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
     const settledSiblingModelId = createUniqueModelId('openai', 'gpt-4.1')
     const [providerKey, modelKey, settledSiblingModelKey] = generateOrderKeySequence(3)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'Anthropic', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values([
       {
         id: appendedModelId,
@@ -870,7 +1056,9 @@ describe('PersistentChatContextProvider — prepareContinueDispatch (resume-afte
   beforeEach(async () => {
     vi.clearAllMocks()
     const [providerKey, modelKey, anchorModelKey] = generateOrderKeySequence(3)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'openai', name: 'OpenAI', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values([
       {
         id: MODEL_ID,
@@ -1058,5 +1246,57 @@ describe('PersistentChatContextProvider — prepareContinueDispatch (resume-afte
     const lastAssistant = history?.[history.length - 1]
     const toolPart = lastAssistant?.parts.find((p) => p.type === 'tool-fetch_url') as { state: string } | undefined
     expect(toolPart?.state).toBe('approval-responded')
+  })
+
+  it('rejects submit and live-stream steer with a genuinely disabled provider without persisting any rows (#29970)', async () => {
+    const actualModelResolution = await vi.importActual<typeof ModelResolution>('../modelResolution')
+    dbh.db.update(userProviderTable).set({ isEnabled: false }).where(eq(userProviderTable.providerId, 'openai')).run()
+
+    const topicRowIds = () =>
+      dbh.db
+        .select({ id: messageTable.id })
+        .from(messageTable)
+        .where(eq(messageTable.topicId, 'topic-1'))
+        .all()
+        .map((row) => row.id)
+    const beforeRowIds = topicRowIds()
+    const beforeChildren = messageService.getChildrenByParentId('a1')
+    const beforeActiveNodeId = topicService.getById('topic-1').activeNodeId
+
+    vi.mocked(resolveModels).mockImplementationOnce(actualModelResolution.resolveModels)
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId: 'a1',
+          userMessageParts: [{ type: 'text', text: 'Hello' }]
+        },
+        { hasLiveStream: false }
+      )
+    ).rejects.toThrow(AiStreamAdmissionError)
+
+    expect(topicRowIds()).toEqual(beforeRowIds)
+    expect(messageService.getChildrenByParentId('a1')).toEqual(beforeChildren)
+    expect(topicService.getById('topic-1').activeNodeId).toBe(beforeActiveNodeId)
+
+    vi.mocked(resolveModels).mockImplementationOnce(actualModelResolution.resolveModels)
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId: 'a1',
+          userMessageParts: [{ type: 'text', text: 'Steer hello' }]
+        },
+        { hasLiveStream: true }
+      )
+    ).rejects.toMatchObject({ reason: aiStreamAdmissionReasons.PROVIDER_DISABLED })
+
+    expect(topicRowIds()).toEqual(beforeRowIds)
+    expect(messageService.getChildrenByParentId('a1')).toEqual(beforeChildren)
+    expect(topicService.getById('topic-1').activeNodeId).toBe(beforeActiveNodeId)
   })
 })

@@ -2,6 +2,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { knowledgeBaseTable, knowledgeItemTable } from '@data/db/schemas/knowledge'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
@@ -13,6 +14,7 @@ import { FileProcessingWaitManager } from '../../ingestion/FileProcessingWaitMan
 import { KnowledgeService } from '../../KnowledgeService'
 import { createDeleteSubtreeJobHandler } from '../deleteSubtreeJobHandler'
 import type { KnowledgeDeleteSubtreePayload } from '../jobTypes'
+import { assertReindexDirectorySafe, DirectoryRebuildBlockedError } from '../utils/directoryRebuildSafety'
 
 const { recoveredInputs } = vi.hoisted(() => ({ recoveredInputs: [] as KnowledgeDeleteSubtreePayload[] }))
 
@@ -219,6 +221,50 @@ describe('knowledge deletion transaction and job retry', () => {
       expect(row(PARENT_ID)).toMatchObject({ status: 'completed', error: null })
     })
   }
+
+  it('clears a blocked rebuild only after the last independent note is successfully deleted', async () => {
+    const handler = createDeleteSubtreeJobHandler(new KeyedMutex(), new FileProcessingWaitManager())
+    const cache = application.get('CacheService')
+    const key = `knowledge.item.reindex_blocked.${PARENT_ID}` as const
+    seedItem({ id: SECOND_CHILD_ID, groupId: PARENT_ID, status: 'completed' })
+    const parent = knowledgeItemService.getById(PARENT_ID)
+    expect(() =>
+      assertReindexDirectorySafe(parent, knowledgeItemService.getSubtreeItems(BASE_ID, [PARENT_ID]))
+    ).toThrow(DirectoryRebuildBlockedError)
+
+    await handler.execute(createContext(1))
+    expect(cache.getShared(key)).toBeTruthy()
+
+    const input = { baseId: BASE_ID, rootItemIds: [SECOND_CHILD_ID] }
+    knowledgeItemService.setSubtreeStatus(BASE_ID, input.rootItemIds, 'deleting')
+    failRollup()
+    await expect(handler.execute(createContext(1, input))).rejects.toThrow(ROLLUP_ERROR)
+    expect(cache.getShared(key)).toBeTruthy()
+
+    clearFault()
+    await handler.execute(createContext(2, input))
+    expect(row(SECOND_CHILD_ID)).toBeUndefined()
+    expect(cache.getShared(key)).toBeUndefined()
+  })
+
+  it('clears a blocked ancestor when only a scanned subdirectory remains', async () => {
+    seedItem({ id: OUTER_ID, type: 'directory', data: { source: '/outer' }, status: 'completed' })
+    dbh.db
+      .update(knowledgeItemTable)
+      .set({ groupId: OUTER_ID, data: { source: '/outer/fixture' } })
+      .where(eq(knowledgeItemTable.id, PARENT_ID))
+      .run()
+    const outer = knowledgeItemService.getById(OUTER_ID)
+    expect(() => assertReindexDirectorySafe(outer, knowledgeItemService.getSubtreeItems(BASE_ID, [OUTER_ID]))).toThrow(
+      DirectoryRebuildBlockedError
+    )
+
+    const handler = createDeleteSubtreeJobHandler(new KeyedMutex(), new FileProcessingWaitManager())
+    await handler.execute(createContext(1))
+
+    expect(row(PARENT_ID)).toMatchObject({ groupId: OUTER_ID, status: 'completed' })
+    expect(application.get('CacheService').getShared(`knowledge.item.reindex_blocked.${OUTER_ID}`)).toBeUndefined()
+  })
 
   it('keeps deleting rows discoverable by startup recovery and completes the recovered job', async () => {
     const handler = createDeleteSubtreeJobHandler(new KeyedMutex(), new FileProcessingWaitManager())

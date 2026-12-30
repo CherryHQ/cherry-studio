@@ -6,6 +6,38 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.15.0
+
+### Minor Changes
+
+- [#30708](https://github.com/CherryHQ/cherry-studio/pull/30708) [`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Agent detail and runtime control RPCs (`agent.agents.get`, `agent.agents.updateControls`, `agent.sessions.setModel`, `agent.sessions.setEffort`, `agent.sessions.setConfigOption`, `agent.sessions.prepareControls`), enriched Agent/model metadata, optional session-creation `effort`, and bounded `session.controls` snapshots.
+
+- [#30710](https://github.com/CherryHQ/cherry-studio/pull/30710) [`d0eff33`](https://github.com/CherryHQ/cherry-studio/commit/d0eff33fa57f78f7d3151ac3d1ab6dfffcbdcd33) Thanks [@DeJeune](https://github.com/DeJeune)! - Add `agent.attention.list`, O(1) `agent.catalog.sync`, and optional `sessionSchema.pendingInteractionCount` for cross-session attention discovery and incremental catalog sync.
+
+- [#30711](https://github.com/CherryHQ/cherry-studio/pull/30711) [`b7a8dc9`](https://github.com/CherryHQ/cherry-studio/commit/b7a8dc9d8b6bb3692832d24ae8e44a28f2ffe392) Thanks [@DeJeune](https://github.com/DeJeune)! - Add `agent.followups.{list,enqueue,steer,edit,reorder,withdraw,setPaused}` RPC contracts and lightweight `sessionSchema.followups` summaries for in-flight follow-up queue management and steering.
+
+- [#30709](https://github.com/CherryHQ/cherry-studio/pull/30709) [`c5e2da9`](https://github.com/CherryHQ/cherry-studio/commit/c5e2da9230dc61c120f18d204969faa4ca695861) Thanks [@DeJeune](https://github.com/DeJeune)! - Add remote session lifecycle and organization contracts (`agent.sessions.update`, `agent.sessions.delete`, `agent.sessions.restore`, and `agent.sessions.setWorkspace`), `search` and `inTrash` list filters, and additive `sessionSchema` metadata fields (`pinned`, `completedAt`, `linkedSource`, `lastActivityAt`, `deletedAt`).
+
+- [#30712](https://github.com/CherryHQ/cherry-studio/pull/30712) [`9814f4d`](https://github.com/CherryHQ/cherry-studio/commit/9814f4d8a380b1fad737b1c8060528b12ea3f7ad) Thanks [@DeJeune](https://github.com/DeJeune)! - Add scheduled task mutations (`agent.tasks.create`, `agent.tasks.update`, `agent.tasks.delete`) and execution controls (`agent.tasks.pause`, `agent.tasks.resume`, `agent.tasks.run`, `agent.tasks.runs.cancel`).
+
+## 0.14.2
+
+### Patch Changes
+
+- [#30706](https://github.com/CherryHQ/cherry-studio/pull/30706) [`9484a1d`](https://github.com/CherryHQ/cherry-studio/commit/9484a1d692c50424d6c1208175ceb8dc00788df9) Thanks [@DeJeune](https://github.com/DeJeune)! - Modularize Agent RPC primitives and derive `AgentMutation` automatically from command method descriptors while preserving all existing wire schemas and exports.
+
+## 0.14.1
+
+### Patch Changes
+
+- [`273d46e`](https://github.com/CherryHQ/cherry-studio/commit/273d46e3842dc9a9749c9cabb6b9373f980a0a74) Thanks [@DeJeune](https://github.com/DeJeune)! - Document that a cancelled scheduled task run's `finishedAt` timestamp records when its stop was requested, since job recovery may settle the Job only at the next launch.
+
+## 0.14.0
+
+### Minor Changes
+
+- [#27214](https://github.com/CherryHQ/cherry-studio/pull/27214) [`1ea723c`](https://github.com/CherryHQ/cherry-studio/commit/1ea723c336c983f2ccc064f1841b4077272194d7) Thanks [@zhangjiadi225](https://github.com/zhangjiadi225)! - Advertise content-addressed Local Agent avatars and return exact user turn counts on the first page of remote session history.
+
 ## 0.13.0
 
 ### Minor Changes

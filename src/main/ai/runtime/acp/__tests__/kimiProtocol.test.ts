@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import {
   connectAcpStdio,
-  type AcpDesktopEvents,
+  type AcpSessionEvents,
   type AcpSessionNotification,
   type AcpSessionUpdate,
   type AcpSubagentUpdate
@@ -307,6 +307,69 @@ describe('kimiProtocol', () => {
     }
   })
 
+  it('keeps surrogate pairs intact when truncating long child tool titles', async () => {
+    const kimiHome = await mkdtemp(path.join(os.tmpdir(), 'cherry-kimi-surrogate-'))
+    const sessionId = 'session_33333333-3333-4333-8333-333333333333'
+    const sessionDir = path.join(kimiHome, 'sessions', 'wd_demo_abcdef012345', sessionId)
+    const mainDir = path.join(sessionDir, 'agents', 'main')
+    const agentDir = path.join(sessionDir, 'agents', 'agent-0')
+
+    try {
+      await mkdir(mainDir, { recursive: true })
+      await mkdir(agentDir, { recursive: true })
+      await writeFile(
+        path.join(mainDir, 'wire.jsonl'),
+        JSON.stringify({
+          type: 'subagent.spawned',
+          subagentId: 'agent-0',
+          subagentName: 'explore',
+          parentToolCallId: 'raw_tc_1',
+          description: 'Long command'
+        }) + '\n'
+      )
+      await writeFile(
+        path.join(agentDir, 'wire.jsonl'),
+        JSON.stringify({
+          type: 'context.append_loop_event',
+          event: {
+            type: 'tool.call',
+            toolCallId: 'child_bash_1',
+            name: 'Bash',
+            args: { command: `${'a'.repeat(94)}😀tail` }
+          }
+        }) + '\n'
+      )
+
+      const notifications: AcpSessionNotification[] = []
+      const bridge = new KimiSubagentBridge(
+        sessionId,
+        (note) => notifications.push(note),
+        createKimiSubagentWatcher(kimiHome, 25)
+      )
+      bridge.observeUpdate({
+        sessionUpdate: 'tool_call',
+        toolCallId: '0:raw_tc_1',
+        title: 'Agent',
+        kind: 'other',
+        status: 'in_progress'
+      })
+
+      await vi.waitFor(() => {
+        expect(notifications).toContainEqual({
+          sessionId: `${sessionId}:agent-0`,
+          update: expect.objectContaining({
+            sessionUpdate: 'tool_call',
+            toolCallId: 'child_bash_1',
+            title: `${'a'.repeat(94)}…`
+          })
+        })
+      })
+      bridge.close()
+    } finally {
+      await rm(kimiHome, { recursive: true, force: true })
+    }
+  })
+
   it('rejects unsafe sessionIds and disables watching when native subagent_update arrives', () => {
     const watchMock = vi.fn(() => vi.fn())
     const adapter = createKimiAcpAdapter({ watchSubagents: watchMock })
@@ -382,7 +445,7 @@ describe('kimiProtocol', () => {
 
     const subagents: AcpSubagentUpdate[] = []
     const childUpdates: Array<{ sessionId: string; update: AcpSessionUpdate }> = []
-    const events: AcpDesktopEvents = {
+    const events: AcpSessionEvents = {
       opened() {},
       subagent(update) {
         subagents.push(update)

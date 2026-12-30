@@ -27,6 +27,7 @@ vi.mock('@data/dataApiDataChange', () => ({
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { CreateMessageSchema } from '@shared/data/api/schemas/messages'
 import {
+  type CherryMessagePart,
   type MessageData,
   type MessageRole,
   toContentRole,
@@ -495,6 +496,43 @@ describe('MessageService', () => {
     }
   })
 
+  it('records the model a Cherry Cloud Auto turn answered on, keeping the Auto name from the turn start', async () => {
+    const rootId = await seedTopicWithRoot('topic-auto')
+    const autoSnapshot = {
+      id: 'assistant-1',
+      name: 'Helper',
+      model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+    }
+    const answered = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+    const failed = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+
+    messageService.finalizeAssistantMessage(answered.id, {
+      data: mainText('done'),
+      status: 'success',
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    // Every attempt failed, so no model answered.
+    messageService.finalizeAssistantMessage(failed.id, { data: mainText('failed'), status: 'error' })
+
+    expect(messageService.getById(answered.id).messageSnapshot).toEqual({
+      ...autoSnapshot,
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    expect(messageService.getById(failed.id).messageSnapshot).toEqual(autoSnapshot)
+  })
+
   /**
    * Build a small message tree with a multi-model siblings group.
    *
@@ -930,6 +968,39 @@ describe('MessageService', () => {
       expect(await statusOf('m-b')).toBe('error')
       expect(await statusOf('m-keep')).toBe('success')
       expect(topicService.getById('topic-e').lastActivityAt).toBe('1970-01-01T00:00:00.120Z')
+
+      expect(messageService.getById('m-a').data.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.orphaned_by_restart', errorSource: 'local' })
+          })
+        ])
+      )
+      // Calling again must not append a duplicate sentinel.
+      messageService.markMessagesError(['m-a'])
+      expect(messageService.getById('m-a').data.parts?.filter((p) => p.type === 'data-error')).toHaveLength(1)
+    })
+
+    it('attaches turn.persist_failed sentinel in markAssistantMessageTerminalError and allows retry reset', async () => {
+      await seedStatuses()
+
+      messageService.markAssistantMessageTerminalError('m-a')
+
+      const marked = messageService.getById('m-a')
+      expect(marked.status).toBe('error')
+      expect(marked.data.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.persist_failed', errorSource: 'local' })
+          })
+        ])
+      )
+      // A downgraded/terminalized error row remains eligible for in-place retry.
+      const reset = messageService.resetAssistantForRetry('m-a')
+      expect(reset.status).toBe('pending')
+      expect(reset.data.parts).toEqual([])
     })
 
     it('is a no-op for an empty id list', async () => {
@@ -950,7 +1021,6 @@ describe('MessageService', () => {
       await seedMultiModelTree()
       const source = dbh.db.select().from(messageTable).where(eq(messageTable.id, 'm-a1')).get()!
       const { ftsRowid: _ftsRowid, ...sibling } = source
-      void _ftsRowid
       dbh.db
         .insert(messageTable)
         .values({ ...sibling, id: 'm-a3', createdAt: 220 })
@@ -970,7 +1040,6 @@ describe('MessageService', () => {
       await seedMultiModelTree()
       const source = dbh.db.select().from(messageTable).where(eq(messageTable.id, 'm-a1')).get()!
       const { ftsRowid: _ftsRowid, ...sibling } = source
-      void _ftsRowid
       dbh.db
         .insert(messageTable)
         .values([
@@ -1237,9 +1306,94 @@ describe('MessageService', () => {
       expect(page('c2')).toEqual({ ids: ['c1'], nextCursor: undefined })
       expect(() => page('side')).toThrowError(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
     })
+
+    it('returns no nextCursor when the newest page already reaches the first turn', async () => {
+      await dbh.db.insert(topicTable).values({ id: 'topic-full', activeNodeId: 'f2', orderKey: 'full' })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-full', [
+          { id: 'f1', parentId: null, topicId: 'topic-full', role: 'user', data: mainText('f1'), status: 'success' },
+          {
+            id: 'f2',
+            parentId: 'f1',
+            topicId: 'topic-full',
+            role: 'assistant',
+            data: mainText('f2'),
+            status: 'success'
+          }
+        ])
+      )
+
+      const result = messageService.getBranchMessages('topic-full', { limit: 2, includeSiblings: false })
+
+      expect(result.items.map((item) => item.message.id)).toEqual(['f1', 'f2'])
+      expect(result.nextCursor).toBeUndefined()
+    })
   })
 
   describe('search', () => {
+    it('finds code in a fenced example by component name', async () => {
+      const message = messageService.create('topic-code', {
+        parentId: await seedTopicWithRoot('topic-code'),
+        role: 'user',
+        data: partsText('```tsx\n<CheckoutForm />\n```'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'CheckoutForm' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<CheckoutForm />') }
+      ])
+    })
+
+    it('finds code in a quoted fenced example by component name', async () => {
+      const message = messageService.create('topic-quoted-code', {
+        parentId: await seedTopicWithRoot('topic-quoted-code'),
+        role: 'user',
+        data: partsText('> ```jsx\n> <MCV_QuotedCheckout />\n> ```'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'MCV_QuotedCheckout' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<MCV_QuotedCheckout />') }
+      ])
+    })
+
+    it('finds code in a fenced example with a longer closing fence', async () => {
+      const message = messageService.create('topic-long-fence-code', {
+        parentId: await seedTopicWithRoot('topic-long-fence-code'),
+        role: 'user',
+        data: partsText('```jsx\n<MCV_LongFenceCheckout />\n````'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'MCV_LongFenceCheckout' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<MCV_LongFenceCheckout />') }
+      ])
+    })
+
+    it.each([
+      {
+        label: 'bare JSX tag via search_regexp path',
+        topicId: 'topic-raw-bare-underscore',
+        text: 'Render <MCV_RawCheckout /> here.',
+        q: 'MCV_RawCheckout'
+      },
+      {
+        label: 'bare JSX tag via FTS MATCH path',
+        topicId: 'topic-raw-bare-tag',
+        text: 'Render <RawCheckoutTag /> here.',
+        q: 'RawCheckoutTag'
+      }
+    ])('retains raw-only matches for $label', async ({ topicId, text, q }) => {
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id }])
+    })
+
     it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
       const topicId = 'topic-unicode'
       const text = 'Москва — столица России.'
@@ -2498,6 +2652,128 @@ describe('MessageService', () => {
       const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-sibling-status')).limit(1)
       expect(topic.activeNodeId).toBe(sibling.id)
     })
+
+    it('rejects before mutating sibling grouping or inserting a row when the inherited resend provider is disabled (#29970)', async () => {
+      const [providerKey, modelKey] = generateOrderKeySequence(2)
+      const disabledModelId = createUniqueModelId('aimock', 'gpt-4o-mini')
+      await dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'aimock', name: 'aimock', isEnabled: false, orderKey: providerKey })
+      await dbh.db.insert(userModelTable).values({
+        id: disabledModelId,
+        providerId: 'aimock',
+        modelId: 'gpt-4o-mini',
+        presetModelId: 'gpt-4o-mini',
+        name: 'gpt-4o-mini',
+        orderKey: modelKey
+      })
+      await dbh.db.insert(topicTable).values({
+        id: 'topic-disabled-sibling',
+        name: 'Disabled Sibling',
+        activeNodeId: 'a-disabled',
+        orderKey: 'a0'
+      })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-disabled-sibling', [
+          {
+            id: 'u-disabled',
+            parentId: null,
+            topicId: 'topic-disabled-sibling',
+            role: 'user',
+            data: mainText('original prompt'),
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          },
+          {
+            id: 'a-disabled',
+            parentId: 'u-disabled',
+            topicId: 'topic-disabled-sibling',
+            role: 'assistant',
+            data: mainText('original answer'),
+            status: 'success',
+            modelId: disabledModelId,
+            siblingsGroupId: 0,
+            createdAt: 200,
+            updatedAt: 200
+          }
+        ])
+      )
+
+      const beforeRows = await dbh.db
+        .select()
+        .from(messageTable)
+        .where(eq(messageTable.topicId, 'topic-disabled-sibling'))
+
+      expect(() => messageService.createSibling('u-disabled', mainText('edited prompt'))).toThrow(
+        expect.objectContaining({
+          code: ErrorCode.INVALID_OPERATION,
+          message: expect.stringContaining('PROVIDER_DISABLED')
+        })
+      )
+
+      const afterRows = await dbh.db
+        .select()
+        .from(messageTable)
+        .where(eq(messageTable.topicId, 'topic-disabled-sibling'))
+      expect(afterRows.map((row) => row.id)).toEqual(beforeRows.map((row) => row.id))
+      expect(afterRows.find((row) => row.id === 'u-disabled')?.siblingsGroupId).toBe(0)
+      const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-disabled-sibling')).limit(1)
+      expect(topic.activeNodeId).toBe('a-disabled')
+    })
+
+    it('falls back to messageSnapshot.model when assistant modelId FK was nulled by model deletion (#29970)', async () => {
+      const [providerKey] = generateOrderKeySequence(1)
+      await dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'aimock-deleted', name: 'aimock-deleted', isEnabled: false, orderKey: providerKey })
+      await dbh.db.insert(topicTable).values({
+        id: 'topic-disabled-snapshot',
+        name: 'Disabled Snapshot',
+        activeNodeId: 'a-snapshot-disabled',
+        orderKey: 'a1'
+      })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-disabled-snapshot', [
+          {
+            id: 'u-snapshot-disabled',
+            parentId: null,
+            topicId: 'topic-disabled-snapshot',
+            role: 'user',
+            data: mainText('original prompt'),
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          },
+          {
+            id: 'a-snapshot-disabled',
+            parentId: 'u-snapshot-disabled',
+            topicId: 'topic-disabled-snapshot',
+            role: 'assistant',
+            data: mainText('original answer'),
+            status: 'success',
+            modelId: null,
+            messageSnapshot: {
+              id: 'assistant-snap',
+              name: 'Assistant',
+              model: { id: 'deleted-model', name: 'Deleted Model', provider: 'aimock-deleted' }
+            },
+            siblingsGroupId: 0,
+            createdAt: 200,
+            updatedAt: 200
+          }
+        ])
+      )
+
+      expect(() => messageService.createSibling('u-snapshot-disabled', mainText('edited prompt'))).toThrow(
+        expect.objectContaining({
+          code: ErrorCode.INVALID_OPERATION,
+          message: expect.stringContaining('PROVIDER_DISABLED')
+        })
+      )
+    })
   })
 
   describe('getPathToNode — regression for raw SQL casing bug', () => {
@@ -2616,6 +2892,41 @@ describe('MessageService', () => {
       expect(copiedLeaf[0].parentId).toBe(targetContent[0].id)
       expect(copiedLeaf[0].data.parts?.[0]).toEqual({ type: 'text', text: 'child' })
       expect(copiedLeaf[0].stats).toEqual({ timeCompletionMs: 250 })
+    })
+
+    it('attaches turn.interrupted sentinel when terminalizing a copied pending row', async () => {
+      await dbh.db.insert(topicTable).values([
+        { id: 'source-pending', orderKey: 'a2' },
+        { id: 'target-pending', orderKey: 'a3' }
+      ])
+      await dbh.db.insert(messageTable).values(
+        withRoot('source-pending', [
+          {
+            id: 'pending-assistant',
+            parentId: null,
+            topicId: 'source-pending',
+            role: 'assistant',
+            data: { parts: [] },
+            status: 'pending',
+            siblingsGroupId: 0
+          }
+        ])
+      )
+      messageService.createRootMessageTx(dbh.db, 'target-pending')
+      const pathRows = messageService.getPathRowsToNodeTx(dbh.db, 'pending-assistant', { topicId: 'source-pending' })
+
+      const { copiedActiveNodeId } = dbh.db.transaction((tx) =>
+        messageService.copyPathRowsTx(tx, pathRows, { topicId: 'target-pending' })
+      )
+
+      const copied = messageService.getById(copiedActiveNodeId)
+      expect(copied.status).toBe('error')
+      expect(copied.data.parts).toEqual([
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.interrupted', errorSource: 'local' })
+        })
+      ])
     })
   })
 
@@ -4230,6 +4541,36 @@ describe('MessageService', () => {
       expect(path[path.length - 1].id).toBe('m-deep')
     })
 
+    it('keeps a shared ancestor on the selected older branch across persisted navigation', async () => {
+      await seedPathTree()
+      topicService.setActiveNode('topic-1', 'm-b1')
+      const before = dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()
+      const path = messageService.getPathThrough('topic-1', 'm-q1')
+      expect(path.map((message) => message.id)).toEqual(['m-root', 'm-a1', 'm-q1', 'm-b1'])
+      expect(dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()).toEqual(before)
+      topicService.setActiveNode('topic-1', path.at(-1)!.id)
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-b1')
+      expect(messageService.getBranchMessages('topic-1').items.map((item) => item.message.id)).toContain('m-b1')
+      expect(messageService.getById('m-deep').data).toEqual(mainText('deep'))
+    })
+
+    it('still locates an exclusive message on another branch and preserves explicit switching', async () => {
+      await seedPathTree()
+      topicService.setActiveNode('topic-1', 'm-b1')
+      const path = messageService.getPathThrough('topic-1', 'm-b2')
+      expect(path.at(-1)?.id).toBe('m-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-b1')
+      topicService.setActiveNode('topic-1', 'm-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-deep')
+    })
+
+    it('uses the newest live path when no branch is selected', async () => {
+      await seedPathTree()
+      dbh.db.update(topicTable).set({ activeNodeId: null }).where(eq(topicTable.id, 'topic-1')).run()
+      expect(messageService.getPathThrough('topic-1', 'm-root').at(-1)?.id).toBe('m-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBeNull()
+    })
+
     it('throws NOT_FOUND for unknown nodeId', async () => {
       await seedPathTree()
       expect(() => messageService.getPathThrough('topic-1', 'm-nope')).toThrow(DataApiError)
@@ -4454,6 +4795,20 @@ describe('MessageService', () => {
       expect(duplicate?.alreadySettledApprovalIds).toEqual(['ap-a'])
       expect(stateOf(duplicate?.parts, 'ap-a')).toBe('approval-responded')
     })
+
+    it('reverts only the specified applied approval decisions back to approval-requested', async () => {
+      await seedAnchorWithTwoApprovals()
+      messageService.applyToolApprovalDecisions('anchor', [
+        { approvalId: 'ap-a', approved: true },
+        { approvalId: 'ap-b', approved: false }
+      ])
+
+      expect(messageService.revertToolApprovalDecisions('anchor', ['ap-a'])).toBe(true)
+
+      const reverted = messageService.getById('anchor')
+      expect(stateOf(reverted.data.parts, 'ap-a')).toBe('approval-requested')
+      expect(stateOf(reverted.data.parts, 'ap-b')).toBe('approval-responded')
+    })
   })
 
   it('keeps frozen author refs through placeholder, edit, finalization and retry, then cascades on delete', async () => {
@@ -4497,5 +4852,121 @@ describe('MessageService', () => {
     expect(messageService.getById(id).messageSnapshot).toEqual(snapshot)
     messageService.delete(id)
     expect(readRefs(id)).toEqual([])
+  })
+
+  it('preserves searchable_text bucket ordering across mixed text and code parts', async () => {
+    const topicId = 'fts-bucket-order'
+    await seedTopicWithRoot(topicId)
+    const msg = messageService.create(topicId, {
+      role: 'assistant',
+      data: {
+        parts: [
+          { type: 'text', text: 'alpha' },
+          { type: 'data-code', data: { content: 'code123', language: 'ts' } },
+          { type: 'text', text: 'omega' }
+        ]
+      }
+    })
+    const row = dbh.sqlite.prepare('SELECT searchable_text FROM message WHERE id = ?').get(msg.id) as {
+      searchable_text: string
+    }
+    expect(row.searchable_text).toBe('alpha omega code123')
+  })
+
+  it.each([
+    'QA BEFORE\u0000QA AFTER visible text',
+    '\n  \u0000QA AFTER visible text \u3000',
+    'a'.repeat(49) + '\u0000',
+    'a'.repeat(50) + '\u0000after',
+    '\u0000' + '中'.repeat(70),
+    'a\u0000' + '😀'.repeat(52)
+  ])('preserves NUL and applies the tree preview limit to %j', async (text) => {
+    const topicId = 'tree-nul'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, { role: 'user', data: mainText(text) })
+
+    const trimmed = text.trim()
+    expect(messageService.getTree(topicId).nodes[0].preview).toBe(
+      trimmed.length > 50 ? trimmed.slice(0, 50) + '...' : trimmed
+    )
+  })
+
+  it.each<CherryMessagePart>([
+    { type: 'text', text: 'first\u0000visible' },
+    { type: 'data-code', data: { content: 'first\u0000visible', language: 'ts' } },
+    { type: 'data-translation', data: { content: 'first\u0000visible', targetLanguage: 'en' } },
+    { type: 'data-compact', data: { content: 'first\u0000visible', compactedContent: 'secondary' } },
+    { type: 'data-compact', data: { compactedContent: 'first\u0000visible' } } as CherryMessagePart,
+    { type: 'data-error', data: { message: 'first\u0000visible' } }
+  ])('preserves NUL in the first nonblank $type preview ($#)', async (part) => {
+    const topicId = 'tree-fallback'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, {
+      role: 'assistant',
+      data: { parts: [{ type: 'text', text: '\n\t' }, part, { type: 'text', text: 'later' }] }
+    })
+
+    expect(messageService.getTree(topicId).nodes[0].preview).toBe('first\u0000visible')
+  })
+
+  it.each([
+    { data: mainText(' \t\n'), awaiting: undefined },
+    { data: { parts: [] }, awaiting: true }
+  ])('keeps empty previews with awaiting input set to $awaiting', async ({ data, awaiting }) => {
+    const topicId = 'tree-empty'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, { role: 'user', status: 'success', data })
+
+    expect(messageService.getTree(topicId).nodes[0]).toMatchObject({ preview: '', isAwaitingInput: awaiting })
+  })
+
+  it('skips JS whitespace-only parts when computing getTree previews', async () => {
+    const topicId = 'tree-whitespace-preview'
+    await seedTopicWithRoot(topicId)
+    const msg = messageService.create(topicId, {
+      role: 'assistant',
+      data: {
+        parts: [
+          { type: 'text', text: '\n\t  \u00a0' },
+          { type: 'text', text: '\n  Actual message  ' }
+        ]
+      }
+    })
+    const tree = messageService.getTree(topicId)
+    expect(tree.nodes.find((node) => node.id === msg.id)?.preview).toBe('Actual message')
+  })
+
+  it('getBranchMessages excludes unrelated sibling groups under the same parent', async () => {
+    const topicId = 'branch-siblings-filter'
+    const rootId = await seedTopicWithRoot(topicId)
+    const userMsg = messageService.create(topicId, {
+      parentId: rootId,
+      role: 'user',
+      data: mainText('Prompt')
+    })
+    const group1a = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 1,
+      data: mainText('Group 1 A')
+    })
+    const group1b = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 1,
+      data: mainText('Group 1 B')
+    })
+    const unrelated = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 2,
+      data: mainText('Unrelated Group 2')
+    })
+    topicService.setActiveNode(topicId, group1a.id)
+
+    const result = messageService.getBranchMessages(topicId, { includeSiblings: true })
+    const entry = result.items.find((item) => item.message.id === group1a.id)
+    expect(entry?.siblingsGroup?.map((s) => s.id)).toEqual([group1b.id])
+    expect(entry?.siblingsGroup?.some((s) => s.id === unrelated.id)).toBe(false)
   })
 })

@@ -37,7 +37,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Cache, KeyedMutator, ScopedMutator, SWRConfiguration } from 'swr'
-import useSWR, { preload, unstable_serialize, useSWRConfig } from 'swr'
+import useSWR, { mutate as defaultSwrMutate, preload, SWRConfig, unstable_serialize, useSWRConfig } from 'swr'
 import { createCacheHelper } from 'swr/_internal'
 import type { SWRInfiniteConfiguration, SWRInfiniteKeyedMutator } from 'swr/infinite'
 import useSWRInfinite, { unstable_serialize as unstable_serialize_infinite } from 'swr/infinite'
@@ -63,6 +63,8 @@ import {
   type OffsetPaginationResponse,
   type PaginationResponse
 } from '@shared/data/api/types'
+
+import { getActiveRootDataApiSwrTarget } from '../BoundedSwrCache'
 
 export { useDataChange } from './useDataChange'
 export { resolveTemplate } from '@renderer/data/utils/dataApiPath'
@@ -655,6 +657,29 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
   }
 }
 
+async function invalidateSwrCache(
+  cache: Cache,
+  mutateFn: ScopedMutator,
+  keys?: string | string[] | boolean
+): Promise<void> {
+  if (keys === true || keys === undefined) {
+    await mutateFn(() => true)
+    return
+  }
+  if (keys === false) return
+  const patterns = typeof keys === 'string' ? [keys] : keys
+  await invalidatePathPatterns(cache, mutateFn, patterns)
+}
+
+/**
+ * Invalidate SWR cache entries from non-React modules using the active root cache
+ * (or SWR's default global cache when no `DataApiSwrProvider` is mounted).
+ */
+export async function invalidateDataApiCache(keys?: string | string[] | boolean): Promise<void> {
+  const target = getActiveRootDataApiSwrTarget() ?? { cache: SWRConfig.defaultValue.cache, mutate: defaultSwrMutate }
+  await invalidateSwrCache(target.cache, target.mutate, keys)
+}
+
 /**
  * Hook to invalidate SWR cache entries and trigger revalidation.
  *
@@ -689,13 +714,7 @@ export function useInvalidateCache() {
 
   const invalidate = useCallback(
     async (keys?: string | string[] | boolean): Promise<void> => {
-      if (keys === true || keys === undefined) {
-        await mutate(() => true)
-        return
-      }
-      if (keys === false) return
-      const patterns = typeof keys === 'string' ? [keys] : keys
-      await invalidatePathPatterns(cache, mutate, patterns)
+      await invalidateSwrCache(cache, mutate, keys)
     },
     [cache, mutate]
   )

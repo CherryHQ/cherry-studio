@@ -7,6 +7,20 @@ import type { ChannelEventSchemas } from '@shared/ipc/schemas/channel'
 
 import type { ChannelLogEntry, ChannelLogLevel, ChannelStatusEvent } from './types'
 
+export const CHANNEL_HANDSHAKE_TIMEOUT_MS = 30_000
+
+export type ChannelReconnectMode = 'resume' | 'restart'
+export type ChannelRecovery = ChannelReconnectMode | 'manual'
+
+type ChannelStatusOptions = { recovery: ChannelRecovery }
+
+/** Only for an explicit rejection of configured credentials, never a temporary session token. */
+export class ChannelAuthError extends Error {}
+
+export function channelFailureRecovery(error: unknown, retry: ChannelReconnectMode): ChannelRecovery {
+  return error instanceof ChannelAuthError ? 'manual' : retry
+}
+
 export type ChannelMessageEvent = {
   chatId: string
   /** Stable external conversation identity. Defaults to chatId for platforms without threads. */
@@ -51,7 +65,6 @@ export type SendMessageOptions = {
 }
 
 export type ChannelStreamOutcome = { status: 'success' | 'paused' }
-export type ChannelStreamErrorOptions = { suppressDelivery: boolean }
 
 export type ChannelQrLoginEvent =
   | { type: 'wechat'; data: ChannelEventSchemas['channel.wechat.qr_login'] }
@@ -84,9 +97,10 @@ export type ChannelAdapterConfig<T extends AgentChannelType = AgentChannelType> 
  *     ├─ aborts any in-progress performConnect via AbortSignal
  *     └─ calls performDisconnect()
  *
- * Subclasses implement three hooks:
+ * Lifecycle hooks:
  *   - checkReady()         — can we connect right now? (e.g. credentials cached)
  *   - performConnect(signal) — do the actual connection (login, QR flow, WebSocket, etc.)
+ *   - performReconnect(signal) — retry without resetting the session (defaults to performConnect)
  *   - performDisconnect()  — tear down connection resources
  */
 export abstract class ChannelAdapter extends EventEmitter {
@@ -99,7 +113,9 @@ export abstract class ChannelAdapter extends EventEmitter {
    */
   notifyChatIds: string[] = []
 
+  private readonly inbound = new Map<string, Promise<void>>()
   private connectAbort: AbortController | null = null
+  private handshakeTimer?: ReturnType<typeof setTimeout>
   private _connected = false
 
   /**
@@ -132,7 +148,7 @@ export abstract class ChannelAdapter extends EventEmitter {
     )
   }
 
-  /** Whether the adapter has completed performConnect successfully and not since disconnected. */
+  /** Whether the transport has confirmed readiness and has not since disconnected. */
   get connected(): boolean {
     return this._connected
   }
@@ -142,22 +158,57 @@ export abstract class ChannelAdapter extends EventEmitter {
     return this.connected
   }
 
-  /**
-   * Mark the adapter as disconnected when the underlying connection drops unexpectedly.
-   * Subclasses should call this from error handlers (e.g. WebSocket close, polling failure).
-   */
-  protected markDisconnected(error?: string): void {
-    this._connected = false
-    this.emitStatusChange(false, error)
+  /** Bound gateway discovery and the socket handshake together, until protocol readiness. */
+  protected watchHandshake(signal: AbortSignal, onTimeout: () => void): AbortSignal {
+    clearTimeout(this.handshakeTimer)
+    const timeout = new AbortController()
+    this.handshakeTimer = setTimeout(() => {
+      timeout.abort()
+      onTimeout()
+    }, CHANNEL_HANDSHAKE_TIMEOUT_MS)
+    this.handshakeTimer.unref?.()
+    return AbortSignal.any([signal, timeout.signal])
   }
 
-  /**
-   * Mark the adapter as connected after a successful reconnection.
-   * Subclasses with auto-reconnect logic should call this when the connection is re-established.
-   */
+  /** Leave recovery unspecified while an SDK or an interactive login still owns the attempt. */
+  protected markDisconnected(error?: string, recovery?: ChannelRecovery): void {
+    clearTimeout(this.handshakeTimer)
+    this._connected = false
+    this.emitStatusChange(false, error, recovery && this.connectAbort ? { recovery } : undefined)
+  }
+
   protected markConnected(): void {
+    clearTimeout(this.handshakeTimer)
     this._connected = true
     this.emitStatusChange(true)
+  }
+
+  async reconnect(): Promise<void> {
+    const signal = this.connectAbort?.signal
+    if (signal) await this.performReconnect(signal)
+  }
+
+  protected performReconnect(signal: AbortSignal): Promise<void> {
+    return this.performConnect(signal)
+  }
+
+  /** Reserve before async preparation. An idle chat can still dispatch synchronously. */
+  protected reserveInbound(chatId: string) {
+    const previous = this.inbound.get(chatId)
+    const { promise, resolve } = Promise.withResolvers<void>()
+    this.inbound.set(chatId, promise)
+    const release = () => {
+      if (this.inbound.get(chatId) === promise) this.inbound.delete(chatId)
+      resolve()
+    }
+    return {
+      previous,
+      // A skipped or failed message must not let later events overtake an earlier download.
+      [Symbol.dispose]() {
+        if (previous) void previous.then(release)
+        else release()
+      }
+    }
   }
 
   /** Emit a log event for this channel. */
@@ -165,10 +216,11 @@ export abstract class ChannelAdapter extends EventEmitter {
     this.emit('log', { timestamp: Date.now(), level, message, channelId: this.channelId })
   }
 
-  private emitStatusChange(connected: boolean, error?: string): void {
+  private emitStatusChange(connected: boolean, error?: string, options?: ChannelStatusOptions): void {
     const event: ChannelStatusEvent = { channelId: this.channelId, connected }
     if (error) event.error = error
-    this.emit('statusChange', event)
+    if (options) this.emit('statusChange', event, options)
+    else this.emit('statusChange', event)
   }
 
   /**
@@ -205,12 +257,15 @@ export abstract class ChannelAdapter extends EventEmitter {
 
   /** Abort in-progress connection work before the owning runtime reconciles a newer target. */
   abortConnect(): void {
+    clearTimeout(this.handshakeTimer)
     this.connectAbort?.abort()
     this.connectAbort = null
   }
 
-  /** Allow adapters to recover transports invalidated while the system was suspended. */
-  handleSystemResume(): void {}
+  /** Return true when the transport handles the wake itself, including an ongoing restart. */
+  handleSystemResume(): boolean {
+    return false
+  }
 
   /**
    * Check if the adapter has everything it needs to connect immediately.
@@ -278,12 +333,7 @@ export abstract class ChannelAdapter extends EventEmitter {
    * Called when the stream errors out. The adapter can update the streaming
    * UI to show an error state. Return true when error delivery is handled.
    */
-  async onStreamError(
-    _chatId: string,
-    _error: string,
-    _opts?: SendMessageOptions,
-    _options?: ChannelStreamErrorOptions
-  ): Promise<boolean> {
+  async onStreamError(_chatId: string, _error: string, _opts?: SendMessageOptions): Promise<boolean> {
     return false
   }
 
@@ -296,7 +346,7 @@ export abstract class ChannelAdapter extends EventEmitter {
   override emit(event: 'qrLogin', data: ChannelQrLoginEvent): boolean
   override emit(event: 'credentials', data: { appId: string; appSecret: string }): boolean
   override emit(event: 'log', data: ChannelLogEntry): boolean
-  override emit(event: 'statusChange', data: ChannelStatusEvent): boolean
+  override emit(event: 'statusChange', data: ChannelStatusEvent, options?: ChannelStatusOptions): boolean
   override emit(event: string, ...args: unknown[]): boolean {
     return super.emit(event, ...args)
   }
@@ -307,7 +357,7 @@ export abstract class ChannelAdapter extends EventEmitter {
   override on(event: 'qrLogin', listener: (data: ChannelQrLoginEvent) => void): this
   override on(event: 'credentials', listener: (data: { appId: string; appSecret: string }) => void): this
   override on(event: 'log', listener: (data: ChannelLogEntry) => void): this
-  override on(event: 'statusChange', listener: (data: ChannelStatusEvent) => void): this
+  override on(event: 'statusChange', listener: (data: ChannelStatusEvent, options?: ChannelStatusOptions) => void): this
   override on(event: string, listener: (...args: any[]) => void): this {
     return super.on(event, listener)
   }

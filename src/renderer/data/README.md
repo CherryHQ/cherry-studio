@@ -13,13 +13,14 @@ This directory contains the renderer process data services.
 
 ```
 src/renderer/data/
+├── BoundedSwrCache.ts      # Bounded LRU SWR cache with mounted-key pinning
 ├── DataApiService.ts       # User Data API service
 ├── InfiniteQueryCacheManager.ts # Bounded retention for inactive infinite-query groups
 ├── PreferenceService.ts    # Preferences management
-├── CacheService.ts         # Three-tier caching system
+├── CacheService.ts         # Three-tier caching system (bounded LRU for inactive memory entries)
 └── hooks/
     ├── createInfiniteQueryRetentionMiddleware.ts # Configurable bounded retention for infinite-query consumers
-    ├── useDataApi.ts       # useQuery, useMutation, useInfiniteQuery, useInfiniteFlatItems, usePaginatedQuery, useDataChange, useReadCache, useWriteCache, useInvalidateCache, prefetch
+    ├── useDataApi.ts       # useQuery, useMutation, useInfiniteQuery, useInfiniteFlatItems, usePaginatedQuery, useDataChange, useReadCache, useWriteCache, useInvalidateCache, invalidateDataApiCache, prefetch
     ├── useReorder.ts       # optimistic drag-and-drop reordering
     ├── usePreference.ts    # usePreference, useMultiplePreferences
     └── useCache.ts         # useCache, useSharedCache, useSharedCacheValue, usePersistCache

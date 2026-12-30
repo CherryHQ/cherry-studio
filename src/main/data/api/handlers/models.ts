@@ -7,7 +7,7 @@
  */
 
 import { modelService } from '@data/services/ModelService'
-import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { providerRegistryService, type ReasoningProviderContext } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { CreateModelDto } from '@shared/data/api/schemas/models'
@@ -47,40 +47,46 @@ const parseOrValidationError = (uniqueModelId: string) => {
 }
 
 async function enrichCreateItems(dtos: CreateModelDto[]) {
-  return await Promise.all(
-    dtos.map(async (dto) => {
-      try {
-        return {
-          dto,
-          registryData: providerRegistryService.lookupModel(dto.providerId, dto.modelId)
-        }
-      } catch (error) {
-        if (!(isDataApiError(error) && error.code === ErrorCode.NOT_FOUND)) {
-          logger.error('Registry lookup failed during create', {
-            providerId: dto.providerId,
-            modelId: dto.modelId,
-            error
-          })
-          throw error
-        }
+  const providerContextCache = new Map<string, ReasoningProviderContext>()
 
-        logger.warn(
-          dtos.length === 1
-            ? 'Registry lookup missed during create, falling back to custom'
-            : 'Registry lookup missed during batch create, falling back to custom',
-          {
-            providerId: dto.providerId,
-            modelId: dto.modelId,
-            error
-          }
-        )
-        return {
-          dto,
-          registryData: undefined
-        }
+  return dtos.map((dto) => {
+    try {
+      let providerContext = providerContextCache.get(dto.providerId)
+      if (!providerContext) {
+        providerContext = providerRegistryService.getEffectiveProviderContext(dto.providerId)
+        providerContextCache.set(dto.providerId, providerContext)
       }
-    })
-  )
+      const registryData = providerRegistryService.resolveModel(providerContext, dto.modelId)
+      return {
+        dto,
+        registryData
+      }
+    } catch (error) {
+      if (!(isDataApiError(error) && error.code === ErrorCode.NOT_FOUND)) {
+        logger.error('Registry lookup failed during create', {
+          providerId: dto.providerId,
+          modelId: dto.modelId,
+          error
+        })
+        throw error
+      }
+
+      logger.warn(
+        dtos.length === 1
+          ? 'Registry lookup missed during create, falling back to custom'
+          : 'Registry lookup missed during batch create, falling back to custom',
+        {
+          providerId: dto.providerId,
+          modelId: dto.modelId,
+          error
+        }
+      )
+      return {
+        dto,
+        registryData: undefined
+      }
+    }
+  })
 }
 
 export const modelHandlers: HandlersFor<ModelSchemas> = {
@@ -151,20 +157,18 @@ export const modelHandlers: HandlersFor<ModelSchemas> = {
           })
         }
       }
-      for (const uniqueModelId of parsed.toRemove) {
-        const { providerId } = parseOrValidationError(uniqueModelId)
-        if (providerId !== params.providerId) {
-          throw DataApiErrorFactory.validation({
-            toRemove: [`'${uniqueModelId}' providerId does not match URL providerId '${params.providerId}'`]
-          })
+      for (const field of ['toRemove', 'ollamaVisionIds'] as const) {
+        for (const uniqueModelId of parsed[field] ?? []) {
+          const { providerId } = parseOrValidationError(uniqueModelId)
+          if (providerId !== params.providerId) {
+            throw DataApiErrorFactory.validation({
+              [field]: [`'${uniqueModelId}' providerId does not match URL providerId '${params.providerId}'`]
+            })
+          }
         }
       }
-
       const items = await enrichCreateItems(parsed.toAdd)
-      const models = modelService.reconcileForProvider(params.providerId, {
-        toAdd: items,
-        toRemove: parsed.toRemove
-      })
+      const models = modelService.reconcileForProvider(params.providerId, { ...parsed, toAdd: items })
       // Override the default POST → 201: the response is the resulting
       // collection state for the provider, not a newly-created single resource.
       return { data: models, status: SuccessStatus.OK }

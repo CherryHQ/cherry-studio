@@ -1,12 +1,95 @@
-import type { LanguageModelV3StreamPart, SharedV3ProviderMetadata } from '@ai-sdk/provider'
+import type { LanguageModelV3Prompt, LanguageModelV3StreamPart, SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
+import { hasGeminiSignature, hasGeminiThought } from '@main/ai/messages/geminiTextSignature'
+
+import { type ResponsesStoreObserver, runWithResponsesStoreObserver } from '../utils/responsesSseNormalizer'
 import { isReplayUserMessage } from './routePolicy'
-import type { ReplayBinding, ReplayContract } from './types'
+import type { AssistantPart, ReplayBinding, ReplayContract } from './types'
 
 interface ReasoningBlockState {
   hasText: boolean
   hasOpaque: boolean
+}
+
+const RESPONSES_ITEM_NOT_FOUND_PATTERN = /\bitem with id ['"][^'"]+['"] not found\b/i
+
+function readResponseBodyStore(body: unknown): boolean | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined
+  const store = (body as { store?: unknown }).store
+  return typeof store === 'boolean' ? store : undefined
+}
+
+function isResponsesItemReferenceNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const candidate = error as { statusCode?: unknown; message?: unknown; responseBody?: unknown }
+  if (candidate.statusCode !== 404) return false
+  return (
+    (typeof candidate.message === 'string' && RESPONSES_ITEM_NOT_FOUND_PATTERN.test(candidate.message)) ||
+    (typeof candidate.responseBody === 'string' && RESPONSES_ITEM_NOT_FOUND_PATTERN.test(candidate.responseBody))
+  )
+}
+
+function hasProviderResponsesItemId(part: AssistantPart, optionsKey: string): boolean {
+  if (!part.providerOptions) return false
+  for (const key of new Set(['openai', 'xai', optionsKey])) {
+    const options = part.providerOptions[key] as Record<string, unknown> | undefined
+    if (!options || typeof options !== 'object') continue
+    if (typeof options.itemId === 'string' && !options.itemId.startsWith('cherry-local:')) return true
+  }
+  return false
+}
+
+function hasProviderResponsesReference(
+  part: AssistantPart,
+  optionsKey: string,
+  allowStoreFallbackRef: boolean
+): boolean {
+  if (hasProviderResponsesItemId(part, optionsKey)) return true
+  if (!allowStoreFallbackRef) return false
+  return part.type === 'tool-result' || (part.type === 'tool-call' && part.providerExecuted === true)
+}
+
+function prepareResponsesInlineRetry(
+  prompt: LanguageModelV3Prompt,
+  optionsKey: string,
+  allowStoreFallbackRef: boolean
+): { prompt: LanguageModelV3Prompt; retryable: boolean } {
+  let retryable = false
+  const next = prompt.map((message) => {
+    if (message.role !== 'assistant') return message
+    let messageChanged = false
+    const content = message.content.map((part) => {
+      if (hasProviderResponsesReference(part, optionsKey, allowStoreFallbackRef)) {
+        retryable = true
+      }
+      if (!hasProviderResponsesItemId(part, optionsKey)) return part
+      messageChanged = true
+      return omitResponsesItemId(part, optionsKey)
+    })
+    return messageChanged ? { ...message, content } : message
+  })
+  return { prompt: next, retryable }
+}
+
+const omitResponsesItemId = <T extends AssistantPart>(part: T, optionsKey: string | undefined): T => {
+  if (!optionsKey || !part.providerOptions) return part
+  const providerOptions: Record<string, unknown> = { ...part.providerOptions }
+  let changed = false
+  for (const key of new Set(['openai', 'xai', optionsKey])) {
+    const options = providerOptions[key] as Record<string, unknown> | undefined
+    if (!options || typeof options !== 'object' || !('itemId' in options)) continue
+    const copy: Record<string, unknown> = { ...options }
+    if (part.type === 'reasoning' && typeof copy.itemId === 'string') {
+      // Keep SDK grouping across split reasoning parts without emitting a provider item id.
+      copy.itemId = `cherry-local:${copy.itemId}`
+    } else {
+      delete copy.itemId
+    }
+    providerOptions[key] = copy
+    changed = true
+  }
+  return changed ? { ...part, providerOptions } : part
 }
 
 /** Create one unified AI SDK replay middleware driven by a resolved `ReplayContract`. */
@@ -35,11 +118,42 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
 
   return {
     specificationVersion: 'v3',
-    wrapGenerate: async ({ doGenerate, params }) => {
-      const result = await doGenerate()
-      const store = contract.responsesOptionsKey
-        ? params.providerOptions?.[contract.responsesOptionsKey]?.store !== false
+    wrapGenerate: async ({ doGenerate, params, model }) => {
+      const responsesOptionsKey = contract.responsesOptionsKey
+      let effectiveRequestStore = responsesOptionsKey
+        ? params.providerOptions?.[responsesOptionsKey]?.store !== false
         : undefined
+      let observer: ResponsesStoreObserver = { responseStore: undefined }
+      let result
+      try {
+        result = responsesOptionsKey ? await runWithResponsesStoreObserver(observer, doGenerate) : await doGenerate()
+      } catch (error) {
+        if (!responsesOptionsKey || !isResponsesItemReferenceNotFoundError(error)) throw error
+        const retry = prepareResponsesInlineRetry(params.prompt, responsesOptionsKey, effectiveRequestStore === true)
+        if (!retry.retryable) throw error
+        effectiveRequestStore = false
+        observer = { responseStore: undefined }
+        result = await runWithResponsesStoreObserver(observer, () =>
+          model.doGenerate({
+            ...params,
+            prompt: retry.prompt,
+            providerOptions: {
+              ...params.providerOptions,
+              [responsesOptionsKey]: {
+                ...params.providerOptions?.[responsesOptionsKey],
+                store: false
+              }
+            }
+          })
+        )
+      }
+      const bodyStore = readResponseBodyStore(result.response?.body)
+      const store =
+        effectiveRequestStore === undefined
+          ? undefined
+          : effectiveRequestStore === false || bodyStore === false || observer.responseStore === false
+            ? false
+            : true
       return {
         ...result,
         content: result.content.map((part) => {
@@ -54,25 +168,78 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
         })
       }
     },
-    wrapStream: async ({ doStream, params }) => {
-      const result = await doStream()
-      const store = contract.responsesOptionsKey
-        ? params.providerOptions?.[contract.responsesOptionsKey]?.store !== false
+    wrapStream: async ({ doStream, params, model }) => {
+      const responsesOptionsKey = contract.responsesOptionsKey
+      let effectiveRequestStore = responsesOptionsKey
+        ? params.providerOptions?.[responsesOptionsKey]?.store !== false
         : undefined
+      let observer: ResponsesStoreObserver = { responseStore: undefined }
+      let result
+      try {
+        result = responsesOptionsKey ? await runWithResponsesStoreObserver(observer, doStream) : await doStream()
+      } catch (error) {
+        if (!responsesOptionsKey || !isResponsesItemReferenceNotFoundError(error)) throw error
+        const retry = prepareResponsesInlineRetry(params.prompt, responsesOptionsKey, effectiveRequestStore === true)
+        if (!retry.retryable) throw error
+        effectiveRequestStore = false
+        observer = { responseStore: undefined }
+        result = await runWithResponsesStoreObserver(observer, () =>
+          model.doStream({
+            ...params,
+            prompt: retry.prompt,
+            providerOptions: {
+              ...params.providerOptions,
+              [responsesOptionsKey]: {
+                ...params.providerOptions?.[responsesOptionsKey],
+                store: false
+              }
+            }
+          })
+        )
+      }
+      const activeObserver = observer
+      const currentStore = () =>
+        effectiveRequestStore === undefined
+          ? undefined
+          : effectiveRequestStore === false || activeObserver.responseStore === false
+            ? false
+            : true
       const blocks = new Map<string, ReasoningBlockState>()
+      const deferred: Array<(store: boolean | undefined) => LanguageModelV3StreamPart> = []
+      const shouldDeferFinalPart = () => effectiveRequestStore === true && activeObserver.responseStore === undefined
+      const flushDeferred = (controller: TransformStreamDefaultController<LanguageModelV3StreamPart>) => {
+        if (!deferred.length) return
+        const store = currentStore()
+        for (const build of deferred.splice(0)) {
+          controller.enqueue(build(store))
+        }
+      }
+      const emitOrDefer = (
+        controller: TransformStreamDefaultController<LanguageModelV3StreamPart>,
+        defer: boolean,
+        build: (store: boolean | undefined) => LanguageModelV3StreamPart
+      ) => {
+        if (shouldDeferFinalPart() && (defer || deferred.length > 0)) {
+          deferred.push(build)
+          return
+        }
+        flushDeferred(controller)
+        controller.enqueue(build(currentStore()))
+      }
       return {
         ...result,
         stream: result.stream.pipeThrough(
           new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
             transform(part, controller) {
               if (part.type === 'finish') {
+                flushDeferred(controller)
                 controller.enqueue(part)
                 return
               }
               if (part.type === 'reasoning-start') {
                 const hasOpaque = contract.hasOpaqueState(part.providerMetadata)
                 blocks.set(part.id, { hasText: false, hasOpaque })
-                controller.enqueue(
+                emitOrDefer(controller, false, (store) =>
                   stamp(part, store, hasOpaque ? 'opaque-state' : 'none', contract.tracksPlainReasoning)
                 )
                 return
@@ -85,7 +252,7 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
                 blocks.set(part.id, state)
                 const hasMeta = part.providerMetadata !== undefined
                 if (chunkHasOpaque || (hasMeta && (state.hasOpaque || contract.tracksPlainReasoning))) {
-                  controller.enqueue(
+                  emitOrDefer(controller, false, (store) =>
                     stamp(
                       part,
                       store,
@@ -94,7 +261,7 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
                     )
                   )
                 } else {
-                  controller.enqueue(part)
+                  emitOrDefer(controller, false, () => part)
                 }
                 return
               }
@@ -104,41 +271,76 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
                 const isOpaque = (state?.hasOpaque ?? false) || contract.hasOpaqueState(part.providerMetadata)
                 const hasText = state?.hasText ?? false
                 const hasMeta = part.providerMetadata !== undefined
-                if (isOpaque) {
-                  controller.enqueue(hasMeta ? stamp(part, store, 'opaque-state', false) : part)
-                } else if (contract.requiresPlainToolReasoning && hasText) {
-                  controller.enqueue(stamp(part, store, 'plain-reasoning', false))
-                } else if (contract.tracksPlainReasoning && hasMeta) {
-                  controller.enqueue(stamp(part, store, 'none', false))
-                } else {
-                  controller.enqueue(part)
-                }
+                emitOrDefer(controller, true, (store) => {
+                  if (isOpaque) return hasMeta ? stamp(part, store, 'opaque-state', false) : part
+                  if (contract.requiresPlainToolReasoning && hasText)
+                    return stamp(part, store, 'plain-reasoning', false)
+                  if (contract.tracksPlainReasoning && hasMeta) return stamp(part, store, 'none', false)
+                  return part
+                })
                 return
               }
               const metadata =
                 'providerMetadata' in part ? (part.providerMetadata as SharedV3ProviderMetadata) : undefined
-              controller.enqueue(stamp(part, store, contract.hasOpaqueState(metadata) ? 'opaque-state' : 'none', false))
+              const defer = part.type === 'text-end' || part.type === 'tool-call' || part.type === 'tool-result'
+              emitOrDefer(controller, defer, (store) =>
+                stamp(part, store, contract.hasOpaqueState(metadata) ? 'opaque-state' : 'none', false)
+              )
+            },
+            flush(controller) {
+              flushDeferred(controller)
             }
           })
         )
       }
     },
     transformParams: async ({ params }) => {
+      const classifyPart = (part: AssistantPart) => {
+        const source = part.providerOptions?.cherry?.replayRouteId
+        const foreign = typeof source === 'string' ? source !== routeId : contract.isLegacyForeign?.(part)
+        const responsesOptionsKey = contract.responsesOptionsKey
+        const unstored = responsesOptionsKey !== undefined && part.providerOptions?.cherry?.responsesStore === false
+        return { foreign, unstored, responsesOptionsKey }
+      }
       const currentTurn = params.prompt.findLastIndex(
         (message) =>
           isReplayUserMessage(message) && message.content.some((part) => part.type !== 'text' || part.text.trim())
       )
       if (currentTurn < 0 && !contract.filterCurrentTurn) return params
       const prompt = params.prompt.map((message, index) => {
-        if (message.role !== 'assistant' || (!contract.filterCurrentTurn && index >= currentTurn)) return message
+        if (message.role !== 'assistant') return message
+        if (!contract.filterCurrentTurn && index >= currentTurn) {
+          let changed = false
+          const content = message.content.map((part) => {
+            const { foreign, unstored, responsesOptionsKey } = classifyPart(part)
+            if (!foreign && unstored) {
+              changed = true
+              return omitResponsesItemId(part, responsesOptionsKey)
+            }
+            return part
+          })
+          return changed ? { ...message, content } : message
+        }
         const content = message.content.flatMap((part) => {
-          const source = part.providerOptions?.cherry?.replayRouteId
-          const foreign = typeof source === 'string' ? source !== routeId : contract.isLegacyForeign?.(part)
+          const { foreign: foreignPart, unstored, responsesOptionsKey } = classifyPart(part)
+          // Older previews lack a route stamp. A signed image in the same turn identifies their source.
+          const foreign =
+            foreignPart ||
+            (part.type === 'file' &&
+              typeof part.providerOptions?.cherry?.replayRouteId !== 'string' &&
+              hasGeminiThought(part.providerOptions) &&
+              !hasGeminiSignature(part.providerOptions) &&
+              message.content.some(
+                (other) =>
+                  other.type === 'file' && hasGeminiSignature(other.providerOptions) && classifyPart(other).foreign
+              ))
           const unaddressable =
-            contract.responsesOptionsKey &&
-            part.providerOptions?.cherry?.responsesStore === false &&
-            params.providerOptions?.[contract.responsesOptionsKey]?.store !== false
-          if (!foreign && !unaddressable) return [part]
+            unstored &&
+            responsesOptionsKey !== undefined &&
+            params.providerOptions?.[responsesOptionsKey]?.store !== false
+          if (!foreign && !unaddressable) {
+            return [unstored ? omitResponsesItemId(part, responsesOptionsKey) : part]
+          }
           if (part.type === 'reasoning') return []
           if (part.type === 'text' && !part.text.trim()) return []
           return [contract.omitOpaqueState?.(part) ?? part]
