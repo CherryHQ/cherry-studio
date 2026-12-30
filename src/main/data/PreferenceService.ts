@@ -618,7 +618,7 @@ export class PreferenceService extends BaseService {
             if (isSensitivePreference(key)) {
               if (isEqual(previous, value)) continue
               const vault = application.get('VaultService')
-              oldRuntime = this.readStored(key, previous, tx)
+              oldRuntime = vault.canAccessSecrets ? this.readStored(key, previous, tx) : undefined
               stored = transformPreferenceForStorage(DefaultScope, key, value, previous, (secretKey, next, prior) =>
                 vault.setSecretTx(
                   tx,
