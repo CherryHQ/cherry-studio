@@ -58,7 +58,7 @@ A catalog entry, an installation and a loaded model answer different questions.
 
 For example, the Ryzen Qwen3.5 4B definition lists one GGUF and one engine binding. Generation expands it into separate Linux and Windows x64 release IDs. Both reference the same weight digest. Compatible installations on the same machine can share a verified standalone GGUF across engine bindings. Each binding keeps its own manifest, load options and worker state.
 
-Updating the runtime can reuse verified weights. Loading creates or reuses resident state. Offloading releases that state and keeps the installation available for the next request. Removing the bundle deletes its installation. See [Local chat](#local-chat) for worker behavior and the [execution architecture proposal](../../../../.agents/notes/proposed/architecture/2026-12-25-local-inference-execution.md#deployment-and-instance-boundaries) for the proposed separation of model selection, execution and shared storage.
+Updating the runtime can reuse verified weights. Loading creates or reuses resident state. Offloading releases that state and keeps the installation available for the next request. Removing the bundle deletes its installation. See [Local chat](#local-chat) for worker behavior and the [execution architecture proposal](../../../../.agents/notes/implemented/architecture/2026-12-25-local-inference-execution.md#deployment-and-instance-boundaries) for the proposed separation of model selection, execution and shared storage.
 
 ## Layout
 
@@ -231,8 +231,10 @@ Storage invalidates the previous receipt before replacing files. It atomically
 publishes `.runtime.json` after verifying every installed file. The receipt binds
 the artifact ID, version, platform, install directory and archive digest to each
 file's identity and SHA-256. A status check compares nonempty files against the
-recorded size, inode and timestamps. Startup rehashes files whose identity changed
-and refreshes their metadata only when their contents still match.
+recorded size, inode and modification time (ignoring `ctimeMs` while still accepting
+legacy 4-part receipts). Startup and one-shot post-startup recovery rehash files whose
+identity changed, refresh their metadata only when their contents still match, and
+refresh affected model statuses.
 
 The preflight credits validated chunks of each runtime archive and separately
 accounts for the extracted files, even when the archive is fully downloaded.
@@ -449,7 +451,9 @@ runtime profile; `UtilityProcessManager` owns spawning, cancellation, idle relea
   instance with no other coordination. A streamed execution retains its slot until `closed`,
   including cancellation cleanup; returning its handle does not release the queue.
 - **Terminate cancellation** for inference, so aborting a native call cannot leave it running.
-- **Idle release** after 60s and process teardown during application shutdown.
+- **Idle release** after 10 minutes for ASR so successive dictations can reuse the recognizer.
+  Embedding, OCR and TTS processes exit after 60 seconds of inactivity. All four processes
+  stop during application shutdown.
 
 ### Protocol
 

@@ -69,6 +69,7 @@ const mockWindowManager = {
   focus: vi.fn(() => true),
   onWindowCreated: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowDestroyed: vi.fn(() => ({ dispose: vi.fn() })),
+  onWindowRendererReset: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowCreatedByType: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowDestroyedByType: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowReleasedToPool: vi.fn(() => ({ dispose: vi.fn() })),
@@ -115,6 +116,9 @@ export const MockApplicationUtils = {
   setService(name: string, service: unknown): void {
     serviceOverrides.set(name, service)
   },
+  clearService(name: string): void {
+    serviceOverrides.delete(name)
+  },
   resetServices(): void {
     serviceOverrides.clear()
   }
@@ -122,6 +126,17 @@ export const MockApplicationUtils = {
 
 /** Default service instances from existing mock files */
 export const defaultServiceInstances = {
+  // Tests that need encrypted storage use setupTestDatabase({ vault: true }).
+  VaultService: {
+    isLocked: false,
+    canAccessSecrets: true,
+    assertWritable: vi.fn(),
+    getSecretTx: vi.fn((_tx, _target, value: string) => value),
+    setSecretTx: vi.fn((_tx, _target, value, previous) => (value === undefined ? previous : (value ?? undefined))),
+    getMaskedHintTx: vi.fn(() => null),
+    deleteSecretTx: vi.fn(),
+    deleteSecretScopeTx: vi.fn()
+  },
   PreferenceService: MockMainPreferenceServiceExport.preferenceService,
   CacheService: MockMainCacheServiceExport.cacheService,
   DataApiService: MockMainDataApiServiceExport.dataApiService,
@@ -179,12 +194,17 @@ export const defaultServiceInstances = {
     assertSessionEditable: vi.fn(),
     closeSessionForArchive: vi.fn(async () => {}),
     resolveOriginatingReplyId: vi.fn(() => undefined),
-    getInteractionState: vi.fn(() => ({ currentTurn: 'none', userResponse: 'unavailable' }))
+    getInteractionState: vi.fn(() => ({ currentTurn: 'none', userResponse: 'unavailable' })),
+    onFollowupsChanged: vi.fn(() => ({ dispose: vi.fn() })),
+    getFollowupQueueRevision: vi.fn(() => 0),
+    canSteerFollowups: vi.fn(() => false),
+    editFollowupAtomic: vi.fn(async () => ({ ok: false as const, reason: 'unavailable' as const }))
   },
   ComposerFollowupQueueService: {
     hasQueuedItemsForSession: vi.fn(() => false),
     hasRunnableItemsForSession: vi.fn(() => false),
     listQueuedAgentSessionIds: vi.fn(() => []),
+    getSnapshot: vi.fn(() => ({ items: [], paused: false, queueRevision: 0 })),
     onSessionChanged: vi.fn(() => ({ dispose: vi.fn() }))
   },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },

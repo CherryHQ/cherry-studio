@@ -1,3 +1,4 @@
+import { APICallError } from '@ai-sdk/provider'
 import type * as AiSdkProviderUtils from '@ai-sdk/provider-utils'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -49,13 +50,14 @@ const {
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
     getRotatedApiKey: getRotatedApiKeyMock,
-    getAuthConfig: getAuthConfigMock
+    getAuthConfigForRuntime: getAuthConfigMock
   }
 }))
 
 vi.mock('@main/data/services/ProviderRegistryService', async (importOriginal) => {
   const actual = await importOriginal<typeof ProviderRegistryModule>()
   return {
+    projectRuntimeReasoning: actual.projectRuntimeReasoning,
     providerRegistryService: {
       resolveModel: actual.providerRegistryService.resolveModel.bind(actual.providerRegistryService),
       isRegistryProvider: isRegistryProviderMock,
@@ -578,15 +580,28 @@ describe('listModels — Ollama capabilities', () => {
     })
   })
 
-  it('still lists a model whose /api/show call fails', async () => {
+  it('keeps vision from /api/show alongside tools from /api/tags without enabling it for text models', async () => {
     aiSdkGetFromApiMock.mockResolvedValueOnce({
-      value: { models: [{ name: 'qwen3:32b', capabilities: ['completion'] }] }
+      value: { models: [{ name: 'photo-review:latest', capabilities: ['tools'] }, { name: 'writer:latest' }] }
+    })
+    aiSdkPostJsonToApiMock.mockResolvedValueOnce({ value: { capabilities: ['completion', 'vision'] } })
+
+    const { models } = await listModels(makeOllamaProvider())
+
+    expect(models[0].capabilities).toEqual([MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION])
+    expect(models[1].capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+  })
+
+  it('keeps vision from /api/tags when /api/show fails', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: { models: [{ name: 'gemma4:latest', capabilities: ['completion', 'vision'] }] }
     })
     aiSdkPostJsonToApiMock.mockRejectedValueOnce(new Error('connection refused'))
 
     const { models } = await listModels(makeOllamaProvider())
 
     expect(models).toHaveLength(1)
+    expect(models[0].capabilities).toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
     expect(models[0].contextWindow).toBeUndefined()
   })
 
@@ -1007,7 +1022,134 @@ describe('listModels — ppioFetcher capability mapping', () => {
     expect(rerankerModel?.name).toBe('ppio-reranker')
     expect(rerankerModel?.description).toBeUndefined()
     expect(rerankerModel?.group).toBe('ppio')
+
+    const copy = await listModels({ ...provider, id: 'ppio-copy', presetProviderId: 'ppio' })
+    expect(copy.models.map((m) => m.apiModelId)).toEqual(models.map((m) => m.apiModelId))
+    expect(copy.models.find((m) => m.apiModelId === 'ppio-reranker')?.capabilities).toContain(MODEL_CAPABILITY.RERANK)
   })
+
+  function makeCopiedPpioProvider(baseUrl = 'https://gateway.example/v1') {
+    return makeProvider({
+      id: 'b8c9d0e1-f2a3-4b5c-8d9e-0f1a2b3c4d5e',
+      presetProviderId: 'ppio',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl }
+      }
+    })
+  }
+
+  function makeApiCallError(statusCode: number, url: string, secret = '') {
+    const detail = secret ? ` for ${secret}` : ''
+    return new APICallError({
+      message: `HTTP ${statusCode}${detail}`,
+      url: secret ? `${url}?token=${secret}` : url,
+      requestBodyValues: undefined,
+      statusCode,
+      responseBody: JSON.stringify({ error: { message: `status ${statusCode}${detail}` } })
+    })
+  }
+
+  it('keeps primary models in strict mode when optional catalogs return 404 on a copied PPIO instance', async () => {
+    const apiKey = 'sk-ppio-secret-must-not-log'
+    const provider = makeCopiedPpioProvider()
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/models?model_type=embedding') || url.endsWith('/models?model_type=reranker')) {
+        return Promise.reject(makeApiCallError(404, url, apiKey))
+      }
+      return Promise.resolve({ value: { data: [{ id: 'gpt-4o-mini', owned_by: 'gateway' }] } })
+    })
+
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(models.map((m) => m.apiModelId)).toEqual(['gpt-4o-mini'])
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-embedding-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-reranker-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+    expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(apiKey)
+  })
+
+  it('keeps primary models and logs statusCode 404 in non-strict mode when optional catalogs return 404', async () => {
+    const provider = makeCopiedPpioProvider()
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/models?model_type=embedding') || url.endsWith('/models?model_type=reranker')) {
+        return Promise.reject(makeApiCallError(404, url))
+      }
+      return Promise.resolve({ value: { data: [{ id: 'gpt-4o-mini' }] } })
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models.map((m) => m.apiModelId)).toEqual(['gpt-4o-mini'])
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-embedding-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-reranker-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+  })
+
+  it.each([
+    { label: '401', createError: (url: string) => makeApiCallError(401, url) },
+    { label: '403', createError: (url: string) => makeApiCallError(403, url) },
+    { label: '500', createError: (url: string) => makeApiCallError(500, url) },
+    { label: 'network error', createError: () => new Error('ECONNRESET') }
+  ])('rethrows optional catalog $label in strict mode on a copied PPIO instance', async ({ createError }) => {
+    const provider = makeCopiedPpioProvider()
+    let thrownError: unknown
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/models?model_type=embedding')) {
+        thrownError = createError(url)
+        return Promise.reject(thrownError)
+      }
+      return Promise.resolve({ value: { data: [{ id: 'gpt-4o-mini' }] } })
+    })
+
+    await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toBe(thrownError)
+  })
+
+  it.each([401, 404, 500])(
+    'rethrows primary /models %i in strict mode on a copied PPIO instance',
+    async (statusCode) => {
+      const provider = makeCopiedPpioProvider()
+      const primaryError = makeApiCallError(statusCode, 'https://gateway.example/v1/models')
+      aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+        if (url.endsWith('/models')) {
+          return Promise.reject(primaryError)
+        }
+        return Promise.resolve({ value: { data: [] } })
+      })
+
+      await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toBe(primaryError)
+    }
+  )
 })
 
 describe('listModels — openRouterFetcher image models', () => {
@@ -1033,6 +1175,26 @@ describe('listModels — openRouterFetcher image models', () => {
       }
     })
   }
+
+  it('uses the extra catalogs on a copied OpenRouter provider until its base URL changes', async () => {
+    const provider = { ...makeOpenRouterProvider(), id: 'openrouter-copy', presetProviderId: 'openrouter' }
+    const config = provider.endpointConfigs![ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]!
+    config.baseUrl = 'https://openrouter.example/v1/'
+    config.modelsApiUrls = {
+      default: 'https://openrouter.example/v1/models',
+      embedding: 'https://openrouter.example/v1/embeddings/models',
+      image: 'https://openrouter.example/v1/images/models',
+      reranker: 'https://openrouter.example/v1/models?output_modalities=rerank'
+    }
+    aiSdkGetFromApiMock.mockResolvedValue({ value: { data: [] } })
+    await listModels(provider)
+    expect(aiSdkGetFromApiMock.mock.calls.map(([request]) => request.url)).toEqual(Object.values(config.modelsApiUrls))
+
+    aiSdkGetFromApiMock.mockClear()
+    config.baseUrl = 'https://relay.example/v1'
+    await listModels(provider)
+    expect(aiSdkGetFromApiMock.mock.calls.map(([request]) => request.url)).toEqual(['https://relay.example/v1/models'])
+  })
 
   it('unions the dedicated image catalog and marks duplicate image models for image routing', async () => {
     const provider = makeOpenRouterProvider()
@@ -1079,6 +1241,89 @@ describe('listModels — openRouterFetcher image models', () => {
       endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
       name: 'Sourceful: Riverflow V2.5 Fast'
     })
+  })
+
+  it('keeps the declared effort vocabulary and reasoning capability of an unregistered OpenRouter model', async () => {
+    const provider = makeOpenRouterProvider()
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/rerank/models') || url.endsWith('/embeddings/models') || url.endsWith('/images/models')) {
+        return Promise.resolve({ value: { data: [] } })
+      }
+      return Promise.resolve({
+        value: {
+          data: [
+            {
+              id: 'stealth/crouton-alpha',
+              supported_parameters: ['reasoning', 'reasoning_effort'],
+              reasoning: {
+                mandatory: true,
+                supported_efforts: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'],
+                default_effort: 'max'
+              }
+            },
+            {
+              id: 'liquid/lfm-3-1.7b',
+              supported_parameters: ['reasoning'],
+              reasoning: { mandatory: true }
+            }
+          ]
+        }
+      })
+    })
+
+    const { models } = await listModels(provider)
+    const model = models.find((candidate) => candidate.apiModelId === 'stealth/crouton-alpha')
+    const fixedReasoner = models.find((candidate) => candidate.apiModelId === 'liquid/lfm-3-1.7b')
+
+    expect(model?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
+    expect(model?.reasoning).toMatchObject({
+      controls: [{ kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }],
+      selectableEfforts: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'],
+      defaultEffort: 'max'
+    })
+    expect(fixedReasoner?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
+    expect(fixedReasoner?.reasoning).toBeUndefined()
+  })
+
+  it('parses reasoning metadata on cloned OpenRouter preset instances without dropping non-OpenRouter gateways with boolean reasoning', async () => {
+    const clonedOpenRouter = {
+      ...makeOpenRouterProvider(),
+      id: 'openrouter-custom',
+      presetProviderId: 'openrouter'
+    }
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: OpenAIModelsResponseSchema.parse({
+        data: [
+          {
+            id: 'stealth/crouton-alpha',
+            reasoning: { mandatory: false, supported_efforts: ['high', 'low'], default_effort: 'high' }
+          }
+        ]
+      })
+    })
+
+    const { models: clonedModels } = await listModels(clonedOpenRouter)
+    expect(clonedModels[0]).toMatchObject({
+      apiModelId: 'stealth/crouton-alpha',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: expect.objectContaining({
+        controls: [{ kind: 'effort', values: ['high', 'low'], default: 'high' }, { kind: 'toggle' }]
+      })
+    })
+
+    // A non-OpenRouter gateway returning boolean `reasoning` or object `supported_parameters` must stay parseable.
+    const genericGateway = {
+      ...makeOpenRouterProvider(),
+      id: 'custom-gateway',
+      presetProviderId: undefined
+    }
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: OpenAIModelsResponseSchema.parse({
+        data: [{ id: 'vendor/model-x', reasoning: true, supported_parameters: { reasoning: true } }]
+      })
+    })
+    const { models: genericModels } = await listModels(genericGateway)
+    expect(genericModels.map((m) => m.apiModelId)).toEqual(['vendor/model-x'])
   })
 
   it('keeps the primary and embedding catalogs when the image catalog fails in strict sync mode', async () => {
@@ -1503,6 +1748,14 @@ describe('listModels — Radeon Cloud source header', () => {
 })
 
 describe('listModels — newApiFetcher endpoint types', () => {
+  it.each(['cherryin', 'aionly'])('keeps declared endpoints for a copied %s provider', async (presetProviderId) => {
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: { data: [{ id: 'gemini-4-neon', supported_endpoint_types: ['gemini'] }] }
+    })
+    const { models } = await listModels(makeProvider({ id: 'provider-copy', presetProviderId }))
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT])
+  })
+
   it('maps supported_endpoint_types from NewAPI model responses', async () => {
     const provider = makeProvider({
       id: 'new-api',
@@ -1646,9 +1899,10 @@ describe('listModels — gatewayFetcher (Vercel AI Gateway /v3/ai/config)', () =
 })
 
 describe('listModels — aiHubMixFetcher (configured base URL)', () => {
-  it('builds the models URL from the configured base URL, stripping a trailing /v1', async () => {
+  it.each(['aihubmix', 'aihubmix-copy'])('uses the configured AiHubMix catalog for %s', async (id) => {
     const provider = makeProvider({
-      id: 'aihubmix',
+      id,
+      presetProviderId: 'aihubmix',
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       endpointConfigs: {
         [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://custom.example.com/v1' }
@@ -1970,7 +2224,7 @@ describe('listModels — ovmsFetcher config endpoint', () => {
 
   // All models registered in OVMS config are listed regardless of their server-side
   // loading state, so users see every downloaded model in the model manager.
-  it('lists all configured servables regardless of loading state', async () => {
+  it.each(['ovms', 'ovms-copy'])('lists all configured servables for %s regardless of loading state', async (id) => {
     aiSdkGetFromApiMock.mockResolvedValue({
       value: {
         'Qwen3-4B-int4-ov': { model_version_status: [{ state: 'AVAILABLE' }] },
@@ -1981,7 +2235,11 @@ describe('listModels — ovmsFetcher config endpoint', () => {
       }
     })
 
-    const { models } = await listModels(makeOvmsProvider('http://localhost:8000/v3/'))
+    const { models } = await listModels({
+      ...makeOvmsProvider('http://localhost:8000/v3/'),
+      id,
+      presetProviderId: 'ovms'
+    })
 
     expect(models.map((m) => m.apiModelId)).toEqual([
       'Qwen3-4B-int4-ov',
@@ -2572,5 +2830,75 @@ describe('GenMagic model listing', () => {
       ownedBy: 'Qwen',
       contextWindow: 1048576
     })
+  })
+
+  it('keeps audio and video input, cache-write rates and long-prompt tiers from the catalog', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'openai/gpt-6.3-astra',
+            category: 'text',
+            input_modalities: ['file', 'image', 'text', 'audio', 'video'],
+            capabilities: { vision: true, tools: true, reasoning: true },
+            pricing: {
+              prompt_usd_per_million: 12,
+              completion_usd_per_million: 60,
+              cache_read_usd_per_million: 0.6,
+              cache_write_usd_per_million: 15,
+              tiers: [
+                {
+                  min_prompt_tokens: 272000,
+                  prompt_usd_per_million: 24,
+                  completion_usd_per_million: 90,
+                  cache_read_usd_per_million: 1.2,
+                  cache_write_usd_per_million: 30
+                }
+              ]
+            }
+          }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models[0].capabilities).toEqual([
+      MODEL_CAPABILITY.IMAGE_RECOGNITION,
+      MODEL_CAPABILITY.AUDIO_RECOGNITION,
+      MODEL_CAPABILITY.VIDEO_RECOGNITION,
+      MODEL_CAPABILITY.FUNCTION_CALL,
+      MODEL_CAPABILITY.REASONING
+    ])
+    expect(models[0].pricing).toEqual({
+      input: { perMillionTokens: 12, currency: 'USD' },
+      output: { perMillionTokens: 60, currency: 'USD' },
+      cacheRead: { perMillionTokens: 0.6, currency: 'USD' },
+      cacheWrite: { perMillionTokens: 15, currency: 'USD' },
+      inputTokenTiers: [
+        {
+          minInputTokens: 272000,
+          input: { perMillionTokens: 24, currency: 'USD' },
+          output: { perMillionTokens: 90, currency: 'USD' },
+          cacheRead: { perMillionTokens: 1.2, currency: 'USD' },
+          cacheWrite: { perMillionTokens: 30, currency: 'USD' }
+        }
+      ]
+    })
+  })
+
+  it('keeps an explicit denial of every capability as an empty list', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'writer/palmyra-x5',
+            category: 'text',
+            input_modalities: ['text'],
+            capabilities: { vision: false, tools: false, reasoning: false }
+          }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models[0].capabilities).toEqual([])
   })
 })

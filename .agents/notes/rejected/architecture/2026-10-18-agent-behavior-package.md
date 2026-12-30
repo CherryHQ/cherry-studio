@@ -4,7 +4,7 @@ Status: rejected — standalone packages/agent-behavior retired in #29029 (d6164
 
 English | [中文](2026-10-18-agent-behavior-package.zh.md)
 
-The [native compaction proposal](../../proposed/simplification/2026-11-12-native-agent-compaction.md) would partially supersede this note's summary-generation and mandatory acceptance decisions if approved.
+The [native compaction proposal](../../implemented/simplification/2026-11-12-native-agent-compaction.md) would partially supersede this note's summary-generation and mandatory acceptance decisions if approved.
 
 ## Problem
 
@@ -28,10 +28,10 @@ Cherry host -> adapters (coding-agent, Durable, fake) -> agent-behavior -> agent
 inside agent-behavior: orchestration -> core, orchestration -> ports; core imports neither
 ```
 
-- Dependencies point one way. The package imports no adapter, Pi or host code, and the adapters do not depend on each other ([harness boundaries](../../proposed/architecture/2026-10-17-agent-harness-boundaries.md) AC1).
+- Dependencies point one way. The package imports no adapter, Pi or host code, and the adapters do not depend on each other ([harness boundaries](../../implemented/architecture/2026-10-17-agent-harness-boundaries.md) AC1).
 - Each adapter implements both the common `AgentRuntime` access and our harness ports in its own package. It translates native facts and executes the decided operations; it never re-implements a rule.
 - The relation to `@cherrystudio/agent-runtime` is one-directional. We import types only: the opaque ids, `JsonValue` and `ContentPart`. `MessageItem` and `ToolCallItem` are an observation protocol with completeness and without usage, so the history model is ours. We export `delegationStatus()`, `subagentViews()` and `turnOrigin()`; adapters call them when projecting a child run's `Delegation` status, the background children the host shows and the origin of a turn, instead of deriving any of these from native state. One child run maps to one `DelegationId`.
-- Model-side child operations use this package's tools. A managed child's public `input.submit` reaches `entries.messageSubagent`, sharing the tool's admission, same-child continuation and reporting rules; it never starts a raw child turn. Host input correlation remains adapter metadata, including when a report job delivers that input. If the `spawn` and `cancel` controls proposed in [subagent control](../../proposed/architecture/2026-10-18-agent-runtime-subagent-control.md) land, adapters route them to our entry points and the semantics stay here.
+- Model-side child operations use this package's tools. A managed child's public `input.submit` reaches `entries.messageSubagent`, sharing the tool's admission, same-child continuation and reporting rules; it never starts a raw child turn. Host input correlation remains adapter metadata, including when a report job delivers that input. If the `spawn` and `cancel` controls proposed in [subagent control](../../implemented/architecture/2026-10-18-agent-runtime-subagent-control.md) land, adapters route them to our entry points and the semantics stay here.
 
 ### Facts, decisions and records
 
@@ -138,6 +138,6 @@ This note is retained as `rejected` to preserve the harness-capability analysis 
 
 ## Related notes
 
-- The [goal note](../../proposed/feature/2026-10-11-agent-runtime-goal.md) and [background subagent note](../../proposed/feature/2026-10-14-agent-runtime-background-subagent.md) keep owning the Pi-specific behavior until the PR-3 series updates them. This note reverses two of their decisions: moving a running foreground child to the background, and counting background usage once at delivery.
-- [Harness boundaries](../../proposed/architecture/2026-10-17-agent-harness-boundaries.md), the [runtime contract](../../proposed/architecture/2026-10-17-agent-runtime-contract.md) and [subagent control](../../proposed/architecture/2026-10-18-agent-runtime-subagent-control.md) own the common access layer this package builds on.
+- The [goal note](../../implemented/feature/2026-10-11-agent-runtime-goal.md) and [background subagent note](../../implemented/feature/2026-10-14-agent-runtime-background-subagent.md) keep owning the Pi-specific behavior until the PR-3 series updates them. This note reverses two of their decisions: moving a running foreground child to the background, and counting background usage once at delivery.
+- [Harness boundaries](../../implemented/architecture/2026-10-17-agent-harness-boundaries.md), the [runtime contract](../../implemented/architecture/2026-10-17-agent-runtime-contract.md) and [subagent control](../../implemented/architecture/2026-10-18-agent-runtime-subagent-control.md) own the common access layer this package builds on.
 - The current rule contracts now live in [Pi Durable behavior](../../../../packages/agent-runtime-pi-durable/src/behavior/README.md); the standalone `packages/agent-behavior/` package was retired in commit `d6164b0a41ab` (#29029).

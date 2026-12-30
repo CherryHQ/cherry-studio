@@ -1,6 +1,6 @@
 import type { Transport } from '@modelcontextprotocol/client'
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/core'
-import { AppBridge } from '@modelcontextprotocol/ext-apps/app-bridge'
+import { AppBridge, type McpUiHostContext } from '@modelcontextprotocol/ext-apps/app-bridge'
 import { app, nativeTheme, session, webContents, type WebContents, type WebPreferences } from 'electron'
 
 import { application } from '@application'
@@ -16,11 +16,30 @@ import { mcpAppGuestMessage, mcpAppHostMessage } from '@shared/types/mcpApp'
 import { loadMcpApp } from './mcpAppLaunch'
 import { installMcpAppNetworkPolicy } from './mcpAppNetwork'
 import { MCP_APP_PARTITION_PREFIX, MCP_APP_SCHEME, MCP_APP_SHELL_URL, MCP_APP_VIEW_URL } from './mcpAppResource'
+import { MCP_APP_HOST_STYLE_VARIABLES, MCP_APP_SHELL_BACKGROUND } from './mcpAppStyles'
 
 const logger = loggerService.withContext('McpAppView')
-const shell = `<!doctype html><meta charset="utf-8">
-<style>:root{color-scheme:light dark}html,body,iframe{width:100%;height:100%;margin:0;border:0;display:block;overflow:hidden}iframe{background:Canvas}</style>
+
+function buildShellHtml(prefersBorder: boolean): string {
+  const background = prefersBorder ? MCP_APP_SHELL_BACKGROUND.bordered : MCP_APP_SHELL_BACKGROUND.borderless
+  // `iframe { color-scheme: normal }` keeps frames without a color-scheme declaration transparent over the host surface.
+  return `<!doctype html><meta charset="utf-8">
+<style>:root{color-scheme:light dark;background:${background}}html,body,iframe{width:100%;height:100%;margin:0;border:0;display:block;overflow:hidden}body{background:transparent}iframe{background:transparent;color-scheme:normal}</style>
 <iframe title="MCP App" sandbox="allow-scripts allow-forms" src="${MCP_APP_VIEW_URL}"></iframe>`
+}
+
+function hostContext(): McpUiHostContext {
+  return {
+    displayMode: 'inline',
+    availableDisplayModes: ['inline'],
+    locale: getAppLanguage(),
+    platform: 'desktop',
+    theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+    styles: {
+      variables: MCP_APP_HOST_STYLE_VARIABLES
+    }
+  }
+}
 
 type View = {
   windowId: WindowId
@@ -31,6 +50,7 @@ type View = {
   guest?: WebContents
   transport?: Transport
   bridge?: AppBridge
+  initialized?: boolean
   removeOwnerListeners: () => void
   removeNetworkPolicy: () => void
   payload: Awaited<ReturnType<typeof loadMcpApp>>
@@ -44,6 +64,13 @@ export class McpAppViewService extends BaseService {
 
   protected onInit() {
     this.registerAttachmentGate()
+    const onThemeUpdated = () => {
+      for (const view of this.views.values()) {
+        if (view.initialized) view.bridge?.setHostContext(hostContext())
+      }
+    }
+    nativeTheme.on('updated', onThemeUpdated)
+    this.registerDisposable(() => nativeTheme.removeListener('updated', onThemeUpdated))
     this.registerDisposable(
       assistantDataService.onChanged((ids) => {
         for (const [id, view] of this.views) {
@@ -135,13 +162,15 @@ export class McpAppViewService extends BaseService {
       removeNetworkPolicy()
       throw error
     }
+    const prefersBorder = payload.resource.prefersBorder !== false
+    const shellHtml = buildShellHtml(prefersBorder)
     guestSession.setPermissionCheckHandler(() => false)
     guestSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     guestSession.on('will-download', (event) => event.preventDefault())
     guestSession.protocol.handle(MCP_APP_SCHEME, ({ url }) => {
       if (!this.views.has(id)) return new Response(null, { status: 410 })
       if (url === MCP_APP_SHELL_URL) {
-        return new Response(shell, {
+        return new Response(shellHtml, {
           headers: {
             'content-type': 'text/html; charset=utf-8',
             'content-security-policy':
@@ -183,7 +212,7 @@ export class McpAppViewService extends BaseService {
     })
     owner.once('destroyed', onOwnerDestroyed)
     owner.on('did-attach-webview', onGuestAttached)
-    return { id, src: MCP_APP_SHELL_URL, partition, origins: payload.resource.origins }
+    return { id, src: MCP_APP_SHELL_URL, partition, origins: payload.resource.origins, prefersBorder }
   }
 
   private authorizeAttachment(owner: WebContents, prefs: WebPreferences, params: Record<string, string>) {
@@ -239,19 +268,7 @@ export class McpAppViewService extends BaseService {
       if (isMainFrame && errorCode !== -3) void this.dispose(id, 'error')
     })
 
-    const bridge = new AppBridge(
-      null,
-      { name: 'Cherry Studio', version: '1' },
-      {},
-      {
-        hostContext: {
-          displayMode: 'inline',
-          availableDisplayModes: ['inline'],
-          locale: getAppLanguage(),
-          theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
-        }
-      }
-    )
+    const bridge = new AppBridge(null, { name: 'Cherry Studio', version: '1' }, {}, { hostContext: hostContext() })
     const transport: Transport = {
       async start() {},
       async send(message) {
@@ -270,6 +287,9 @@ export class McpAppViewService extends BaseService {
     bridge.oninitialized = () => {
       void (async () => {
         if (!this.canUseView(id, view)) return
+        view.initialized = true
+        // The theme may have changed since the app read it in ui/initialize.
+        bridge.setHostContext(hostContext())
         await bridge.sendToolInput({ arguments: view.payload.args })
         if (!this.canUseView(id, view)) return
         await bridge.sendToolResult(view.payload.result)

@@ -1,6 +1,6 @@
-import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { XIcon } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
+import * as DialogPrimitive from 'radix-ui/dialog'
 import * as React from 'react'
 import { useCallback, useRef } from 'react'
 import { createPortal } from 'react-dom'

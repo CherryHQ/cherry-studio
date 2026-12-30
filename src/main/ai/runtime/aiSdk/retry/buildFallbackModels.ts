@@ -26,6 +26,7 @@ import { modelRouterRegistry } from '@main/ai/routing'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { isAbortError } from '@main/utils/error'
+import { unsupportedOpenAIChatAudio } from '@shared/ai/nativeAudio'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { Assistant } from '@shared/data/types/assistant'
 import {
@@ -39,10 +40,11 @@ import type { Provider } from '@shared/data/types/provider'
 import { isAudioModel, isFunctionCallingModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
 import type { AiChatRequest, AppProviderSettingsMap } from '../../../types'
+import type { PromptProgressSink } from '../../../utils/promptProgressFetch'
 import type { AgentOptions } from '../loop/types'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
-import { supportsOpenAIResponsesMedia, type NativeFileSupport } from '../params/nativeFileSupport'
+import { type RequiredNativeFileSupport, supportsOpenAIResponsesMedia } from '../params/nativeFileSupport'
 import { canRepairAutoToolChoice } from './chatAutoToolChoiceRetry'
 import type { FallbackCallOptions, FallbackResolver, RetryFallback } from './createRetryableWrap'
 import type { RetryPolicy } from './retryPolicy'
@@ -60,7 +62,8 @@ export interface BuildFallbackModelsArgs {
   /** Whether the active request resolved tools (gates non-function-calling fallbacks). */
   primaryHasTools: boolean
   /** Native attachment shapes preserved for the primary and replayed to fallbacks. */
-  requiredNativeFileSupport: NativeFileSupport
+  requiredNativeFileSupport: RequiredNativeFileSupport
+  promptProgressSink?: PromptProgressSink
   extraFeatures: readonly RequestFeature[]
   retryPolicy: RetryPolicy
   createUsagePlugin: (input: {
@@ -204,6 +207,7 @@ async function resolveFallback(
       model,
       assistant: args.assistant,
       extraFeatures: args.extraFeatures,
+      promptProgressSink: args.promptProgressSink,
       getRepairUsagePlugins: () => repairUsagePlugins.current ?? []
     })
   const unsupportedNativeType = (['image', 'pdf', 'audio', 'video'] as const).find(
@@ -214,6 +218,15 @@ async function resolveFallback(
       uniqueModelId,
       fileType: unsupportedNativeType
     })
+    return null
+  }
+
+  // A fallback reuses the primary's native parts without running attachment routing again.
+  if (
+    nativeFileSupport.audioInputPolicy === 'openai-chat' &&
+    required.audioMediaTypes?.some(unsupportedOpenAIChatAudio)
+  ) {
+    logger.info('skipping Chat Completions fallback with unsupported audio', { uniqueModelId })
     return null
   }
 

@@ -178,7 +178,8 @@ const MessageErrorInfo: React.FC<{
     openErrorDetail,
     navigateErrorTarget,
     notifyError,
-    renderLocalAgentUpgrade
+    renderLocalAgentUpgrade,
+    renderCompactionRecoveryActions
   } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
@@ -226,6 +227,8 @@ const MessageErrorInfo: React.FC<{
     errorProviderId ??
     getMessageListItemModel(message)?.provider ??
     attributedFailureProviderId
+  // A custom provider id is not a translation key; its configured name comes from settings.
+  const providerDisplayName = useProviderDisplayName(providerId)
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
   // rejection; surface both numbers in the heading instead of the generic text.
@@ -277,7 +280,11 @@ const MessageErrorInfo: React.FC<{
         affordable: String(creditReservation.affordable)
       })
     }
-    return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
+    if (!providerId) return t(classification.i18nKey)
+    const labelKey = getProviderLabelKey(providerId, '')
+    return t(classification.i18nKey, {
+      provider: providerDisplayName || (labelKey ? t(labelKey) : providerId)
+    })
   }, [
     cherryCloudQuotaRejection,
     useAppOwnedHeading,
@@ -286,6 +293,7 @@ const MessageErrorInfo: React.FC<{
     creditReservation,
     error,
     localModelFailure,
+    providerDisplayName,
     providerId,
     t
   ])
@@ -410,6 +418,8 @@ const MessageErrorInfo: React.FC<{
       {/* Footer */}
       <div className="mt-2.5 ml-5.75 flex flex-wrap items-center gap-2">
         {classification.i18nKey === 'error.diagnosis.codex_model_unsupported' && renderLocalAgentUpgrade?.()}
+        {classification.i18nKey === 'error.diagnosis.compaction_content_filtered' &&
+          renderCompactionRecoveryActions?.(message)}
         {canDiagnose && (
           <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>
             {t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button')}

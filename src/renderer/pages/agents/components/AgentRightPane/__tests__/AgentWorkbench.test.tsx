@@ -24,6 +24,7 @@ import { FileEditSessionProvider } from '@renderer/components/FileEditSessionPro
 import { useCommandContextKey } from '@renderer/hooks/command'
 import { TabIdContext, TabRouteActiveContext, TabsContext, type TabsContextValue } from '@renderer/hooks/tab'
 import enUs from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
 import type * as RendererIpc from '@renderer/ipc'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
@@ -425,6 +426,14 @@ const testPluginHostBridge: PluginUiHostBridge = {
   invokeRpc: async () => null,
   subscribeEvent: () => () => {},
   usePersistCache: (_pluginId, _key, initialValue) => [initialValue, () => {}] as const,
+  useSharedCache: (_pluginId, _key, initialValue) => [initialValue, () => {}] as const,
+  useQuery: () => ({
+    data: undefined,
+    error: undefined,
+    isLoading: false,
+    isFetching: false,
+    refresh: async () => undefined
+  }),
   useContextKey: () => {},
   useTranslation: () => ({ t: (key) => key })
 }
@@ -848,6 +857,26 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     fireEvent.click(screen.getByTestId('agent-resources-plus'))
     expect(screen.getByTestId('probe-right-active')).toHaveTextContent('new-tab:right')
     expect(overlay).toHaveFocus()
+  })
+
+  it('focuses the bottom launcher while the right terminal dock hint stays open', async ({ onTestFinished }) => {
+    onTestFinished(() => browserRuntime.close('session-wb'))
+    const user = userEvent.setup()
+    render(<TestWorkbenchHarness />)
+    await user.click(screen.getByTestId('agent-workbench-bottom-toggle'))
+    await user.click(within(screen.getByTestId('bottom-pane')).getByTestId('workbench-tool-tile-browser'))
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
+    const hint = await screen.findByTestId('workbench-terminal-dock-hint')
+
+    screen.getByTestId('agent-bottom-resources-plus').focus()
+    await user.keyboard('{Enter}')
+    const launcher = within(screen.getByTestId('bottom-pane')).getByTestId('agent-workbench-launcher')
+    expect(hint).toBeVisible()
+    expect(launcher).toHaveFocus()
+    await user.keyboard('b')
+    expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent(/^browser:/)
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent(/^terminal:/)
   })
 
   it('hands focus to New tab when leaving the terminal dock hint', async () => {
@@ -1307,20 +1336,24 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     }
   )
 
-  it('retains the same sandboxed frame while its workbench tab is hidden', async () => {
+  it('retains the same sandboxed frame while its workbench tab is hidden', async ({ onTestFinished }) => {
     const user = userEvent.setup()
-    customPluginDisposables.push(
-      uiPluginRegistry.registerManifest({
-        id: 'fixture.web',
-        engines: { cherry: 1 },
-        execution: 'sandboxed-ui',
-        contributes: {
-          panels: [
-            { id: 'preview', title: 'Preview', view: { mode: 'webview', entry: '<p>Preview</p>', whenHidden: 'keep' } }
-          ]
-        }
-      })
-    )
+    const id = 'fixture.web'
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValueOnce({
+      id,
+      engines: { cherry: 1 },
+      execution: 'sandboxed-ui',
+      contributes: {
+        panels: [
+          { id: 'preview', title: 'Preview', view: { mode: 'webview', entry: '<p>Preview</p>', whenHidden: 'keep' } }
+        ]
+      }
+    })
+    onTestFinished(async () => {
+      request.mockRestore()
+      await uiPluginRegistry.sync({ id, installState: 'installed-disabled' })
+    })
+    await uiPluginRegistry.sync({ id, installState: 'installed-enabled' })
     render(<TestWorkbenchHarness />)
     await user.click(screen.getByTestId('agent-workbench-toggle'))
     await user.click(screen.getByTestId('workbench-tool-tile-plugin.fixture.web.preview'))

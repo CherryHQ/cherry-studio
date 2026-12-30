@@ -52,7 +52,7 @@ import type { AgentWorkbenchSessionMaximizedState } from '@shared/data/cache/cac
 import type { AgentWorkbenchConfig, AgentWorkbenchHintsConfig } from '@shared/data/preference/preferenceTypes'
 import type { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
-import type { AgentRunTask } from './agentRightPaneProjection'
+import type { AgentRunTask, AgentTaskFlowKind } from './agentRightPaneProjection'
 import {
   computeToolbarPinOverflow,
   DEFAULT_AGENT_WORKBENCH_CONFIG,
@@ -149,9 +149,14 @@ function translatePluginTitleKey(
   return String(i18n?.t ? i18n.t(titleKey, { ns: namespaces }) : t(titleKey, { ns: namespaces }))
 }
 
+export type WorkbenchFlowTabKind = AgentTaskFlowKind
+
 export interface WorkbenchFlowTabMeta {
   readonly toolCallId: string
   readonly title: string
+  readonly agentId?: string
+  readonly role?: string
+  readonly flowKind: WorkbenchFlowTabKind
   readonly status?: AgentRunTask['status']
 }
 
@@ -184,6 +189,9 @@ export type WorkbenchOpenTab =
       readonly key: string
       readonly toolCallId: string
       readonly label: string
+      readonly agentId?: string
+      readonly role?: string
+      readonly flowKind: WorkbenchFlowTabKind
       readonly status?: AgentRunTask['status']
     }
   | {
@@ -976,6 +984,9 @@ export function AgentWorkbenchProvider({
         key: `flow:${flowTab.toolCallId}`,
         toolCallId: flowTab.toolCallId,
         label: flowTab.title,
+        agentId: flowTab.agentId,
+        role: flowTab.role,
+        flowKind: flowTab.flowKind,
         status: flowTab.status
       })
     }
@@ -1039,6 +1050,7 @@ export function AgentWorkbenchProvider({
     seq: -1
   })
   const prevActiveFileKeyRef = useRef<string | null>(null)
+  const prevTerminalShowSeqRef = useRef(terminal?.showSeq ?? 0)
 
   // Promote saved restorable tool tabs once async startup capabilities (developerMode, plugins) finish hydrating.
   useLayoutEffect(() => {
@@ -1306,7 +1318,11 @@ export function AgentWorkbenchProvider({
     const fileSelectionChanged = prevActiveFileKeyRef.current !== activeFileKey
     prevActiveFileKeyRef.current = activeFileKey
 
+    const terminalShowSeq = terminal?.showSeq ?? 0
     const sessionChanged = prevObservedPanelRef.current.sessionId !== sessionId
+    const terminalShowChanged = !sessionChanged && prevTerminalShowSeqRef.current !== terminalShowSeq
+    prevTerminalShowSeqRef.current = terminalShowSeq
+
     const prevObservedOpen = prevObservedPanelRef.current.open
     const panelChanged =
       prevObservedOpen !== panel.presentationOpen ||
@@ -1321,6 +1337,7 @@ export function AgentWorkbenchProvider({
 
     const expected = expectedPanelSyncRef.current
     if (
+      !terminalShowChanged &&
       panelChanged &&
       expected &&
       expected.open === panel.presentationOpen &&
@@ -1402,10 +1419,21 @@ export function AgentWorkbenchProvider({
 
       if (targetKey) {
         const next = ensureAndActivateWorkbenchTab(dockStateRef.current, targetKey, 'right')
+        if (getTabGroup(next, targetKey) === 'right') claimRightWorkbench()
         dockStateRef.current = next
         setDockState(next)
         persistDockState(next)
       }
+      return
+    }
+
+    if (terminalShowChanged && terminal?.tabs.selectedTerminalId) {
+      const targetKey = `terminal:${terminal.tabs.selectedTerminalId}`
+      const next = ensureAndActivateWorkbenchTab(dockStateRef.current, targetKey, 'right')
+      if (getTabGroup(next, targetKey) === 'right') claimRightWorkbench()
+      dockStateRef.current = next
+      setDockState(next)
+      persistDockState(next)
       return
     }
 
@@ -1423,6 +1451,7 @@ export function AgentWorkbenchProvider({
       }
     }
   }, [
+    claimRightWorkbench,
     fileTabs,
     pages,
     panel.activePanelId,

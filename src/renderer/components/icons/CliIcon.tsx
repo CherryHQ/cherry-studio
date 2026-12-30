@@ -4,6 +4,7 @@ import type { IconComponent } from '@cherrystudio/ui/icons'
 import {
   ClineCli,
   KiloCli,
+  MimocodeCli,
   GooseCli,
   CodebuddyCodeCli,
   CommandCodeCli,
@@ -67,6 +68,7 @@ const CLI_ARTWORK_COMPONENTS: Record<CliIconAsset, IconComponent> = {
   'providers/minimax': Minimax,
   'general/cline-cli': ClineCli,
   'general/kilo-cli': KiloCli,
+  'general/mimocode-cli': MimocodeCli,
   'general/goose-cli': GooseCli,
   'general/codebuddy-code-cli': CodebuddyCodeCli,
   'general/command-code-cli': CommandCodeCli,

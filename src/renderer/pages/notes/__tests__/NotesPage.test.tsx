@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryStudioUi from '@cherrystudio/ui'
 import {
   addDir,
   addDirInDirectory,
@@ -109,7 +110,8 @@ vi.mock('i18next', () => {
   }
 })
 
-vi.mock('@cherrystudio/ui', async () => {
+vi.mock('@cherrystudio/ui', async (importActual) => {
+  const actual = await importActual<typeof CherryStudioUi>()
   const React = await import('react')
   const withoutDomOnlyProps = (props: Record<string, unknown>) => {
     const domProps = { ...props }
@@ -165,38 +167,7 @@ vi.mock('@cherrystudio/ui', async () => {
     RowFlex: passthrough('div'),
     Skeleton: (props: any) => React.createElement('div', { ...props, 'data-testid': 'skeleton' }),
     Tooltip: ({ children }: any) => children,
-    ConfirmDialog: ({
-      open,
-      title,
-      description,
-      confirmText,
-      confirmLoading,
-      cancelText,
-      onConfirm,
-      onOpenChange
-    }: any) =>
-      open
-        ? React.createElement(
-            'div',
-            { role: 'dialog' },
-            React.createElement('div', null, title),
-            React.createElement('div', null, description),
-            React.createElement('button', { type: 'button', onClick: () => onOpenChange?.(false) }, cancelText),
-            React.createElement(
-              'button',
-              {
-                type: 'button',
-                disabled: confirmLoading,
-                // Mirrors the real ConfirmDialog: close after onConfirm unless it returns false.
-                onClick: () =>
-                  Promise.resolve(onConfirm?.()).then((result) => {
-                    if (result !== false) onOpenChange?.(false)
-                  })
-              },
-              confirmText
-            )
-          )
-        : null
+    ConfirmDialog: actual.ConfirmDialog
   }
 })
 
@@ -810,11 +781,14 @@ describe('NotesPage print payloads', () => {
     expect(mocks.setActiveFilePath).not.toHaveBeenCalledWith('/notes/note.md')
   })
 
-  it('keeps the draft when the conflict dialog is dismissed without reloading', async () => {
+  it('keeps the draft only after an explicit choice in the conflict dialog', async () => {
     mocks.sessionConflict = true
 
     await renderReadyNotesPage()
     expect(screen.getByRole('dialog')).toHaveTextContent('notes.conflict.title')
+    await userEvent.keyboard('{Escape}')
+    expect(mocks.keepDraftSession).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'notes.conflict.keep_draft' }))
 

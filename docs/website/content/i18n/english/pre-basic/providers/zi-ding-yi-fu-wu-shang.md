@@ -119,6 +119,29 @@ Providers that need no key can be used even after you add keys. Some free tiers 
     *   **Endpoint settings → Anthropic:** `https://api.inference.net/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `moonshotai/kimi-k3.1-pro`, `kimi-k3.1-pro-cyber`, `deepseek-v4.1-flash`, `deepseek-v4.1-flash-1017-cyber`, or `glm-5.3`. See the live catalog at [https://inference.net/models.json](https://inference.net/models.json).
 
+## Using Wafer as a Custom AI Service Provider
+
+[Wafer](https://wafer.ai/) provides hosted OpenAI-compatible and Anthropic-compatible inference endpoints for open-weight models.
+
+1.  **Get an API Key:** Sign in at [app.wafer.ai](https://app.wafer.ai/), add credits, and create an API key.
+2.  **Add Wafer in Cherry Studio:**
+    *   **Provider Name:** `Wafer`
+    *   **API Key:** Paste your Wafer API key.
+    *   **Endpoint settings → OpenAI:** `https://pass.wafer.ai/v1`
+    *   **Endpoint settings → Anthropic:** `https://pass.wafer.ai/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `GLM-5.3`, `Kimi-K3.1-Pro`, or `DeepSeek-V4.1-Flash`. See the live model list at [https://pass.wafer.ai/v1/models](https://pass.wafer.ai/v1/models) and the [Wafer model documentation](https://docs.wafer.ai/serverless/models).
+
+## Using Router.dog as a Custom AI Service Provider
+
+[Router.dog](https://router.dog/) is a third-party gateway that serves models from several makers through an OpenAI-compatible API.
+
+1.  **Get an API Key:** Sign in at [Router.dog](https://router.dog/) and create a key on the API Keys page.
+2.  **Add Router.dog in Cherry Studio:**
+    *   **Provider Name:** `Router.dog`
+    *   **API Key:** Paste your Router.dog API key.
+    *   **Endpoint settings → OpenAI:** `https://api.router.dog/v1`
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `gpt-6.2-sol`, `claude-sonnet-5.6`, or `deepseek-v4.1-flash`. See the full model list and prices at [https://router.dog/pricing](https://router.dog/pricing).
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.

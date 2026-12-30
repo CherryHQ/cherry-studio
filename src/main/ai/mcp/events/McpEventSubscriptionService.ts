@@ -8,6 +8,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import {
@@ -499,12 +500,25 @@ export class McpEventSubscriptionService extends BaseService {
 
     this.stopRunner(subscriptionId)
     this.clearDebounceTimer(subscriptionId)
-    const deleted = application.get('DbService').withWriteTx((tx) => {
-      agentSessionService.clearTaskScheduleTx(tx, subscriptionId)
-      return jobScheduleService.deleteTx(tx, subscriptionId)
+    const { deleted, affectedSessionIds } = application.get('DbService').withWriteTx((tx) => {
+      const linkedSessionIds = agentTaskConversationService.listLinkedSessionIdsTx(tx, subscriptionId)
+      const previousBoundSessionId = agentTaskConversationService.getBoundSessionIdTx(tx, subscriptionId)
+      const unbound = agentSessionService.clearTaskScheduleTx(tx, subscriptionId)
+      const deleted = jobScheduleService.deleteTx(tx, subscriptionId)
+      return {
+        deleted,
+        affectedSessionIds: deleted
+          ? linkedSessionIds
+          : unbound && previousBoundSessionId
+            ? [previousBoundSessionId]
+            : []
+      }
     })
     if (deleted) {
       this.emitUpdated({ ...existing, status: 'completed' })
+    }
+    for (const sessionId of affectedSessionIds) {
+      agentSessionService.notifySessionUpdated(sessionId, false)
     }
     return deleted
   }
@@ -519,6 +533,7 @@ export class McpEventSubscriptionService extends BaseService {
   }
 
   public recoverActiveSubscriptions(): void {
+    if (application.getExisting('VaultService')?.canAccessSecrets === false) return
     if (this.stopping || this.isWriteQuiesced) return
     const activeRows = this.listAllRecords(true).filter((record) => record.status === 'active')
 
@@ -940,16 +955,21 @@ export class McpEventSubscriptionService extends BaseService {
       'conversation'
     )
     if (row.reuseSession) {
-      application.get('DbService').withWriteTx((tx) => {
+      const previousBoundSessionId = application.get('DbService').withWriteTx((tx) => {
         const schedule = jobScheduleService.getByIdTx(tx, row.id)
-        if (!schedule) return
+        if (!schedule) return undefined
+        const previousBoundSessionId = agentTaskConversationService.getBoundSessionIdTx(tx, row.id)
         agentSessionService.clearTaskScheduleTx(tx, row.id)
         agentSessionService.bindTaskScheduleTx(tx, {
           sessionId: created.id,
           taskScheduleId: row.id,
           expectedAgentId: row.agentId
         })
+        return previousBoundSessionId
       })
+      if (previousBoundSessionId && previousBoundSessionId !== created.id) {
+        agentSessionService.notifySessionUpdated(previousBoundSessionId, false)
+      }
     }
     return created.id
   }
@@ -1010,9 +1030,14 @@ export class McpEventSubscriptionService extends BaseService {
     try {
       attempt = await attemptStart(targetSessionId)
       if (attempt.started.mode === 'not-started' && attempt.started.reason === 'session-invalid' && row.reuseSession) {
-        application.get('DbService').withWriteTx((tx) => {
-          agentSessionService.clearTaskScheduleTx(tx, row.id)
+        const clearedSessionId = application.get('DbService').withWriteTx((tx) => {
+          const previousBoundSessionId = agentTaskConversationService.getBoundSessionIdTx(tx, row.id)
+          const cleared = agentSessionService.clearTaskScheduleTx(tx, row.id)
+          return cleared ? previousBoundSessionId : undefined
         })
+        if (clearedSessionId) {
+          agentSessionService.notifySessionUpdated(clearedSessionId, false)
+        }
         targetSessionId = this.createStandingSession(row)
         attempt = await attemptStart(targetSessionId)
       }
@@ -1217,6 +1242,7 @@ export class McpEventSubscriptionService extends BaseService {
   }
 
   private handleServerConfigChanged(serverId: string): void {
+    if (application.getExisting('VaultService')?.canAccessSecrets === false) return
     if (this.stopping || this.isWriteQuiesced) return
     const activeForServer = this.listAllRecords(true).filter(
       (record) => record.status === 'active' && record.serverId === serverId

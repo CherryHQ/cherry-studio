@@ -54,4 +54,4 @@ export type {
   CliConfigWriteArgs,
   ResolvedCliConfigContext
 } from './types'
-export { asRecord, firstApiKey, normalizeUrl, safeCreateUniqueModelId, stringValue } from './values'
+export { cliFallbackToken, asRecord, firstApiKey, normalizeUrl, safeCreateUniqueModelId, stringValue } from './values'

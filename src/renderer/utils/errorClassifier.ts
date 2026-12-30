@@ -1,10 +1,15 @@
 import type { SerializedError } from '@renderer/types/error'
-import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
+import {
+  isSerializedAiSdkInvalidToolInputError,
+  isSerializedAiSdkRetryError,
+  isSerializedAiSdkToolCallRepairError
+} from '@renderer/types/error'
 import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 import {
   classifyProviderErrorCodes,
   getSafeProviderErrorMessage,
-  isAutoToolChoiceUnsupported
+  isAutoToolChoiceUnsupported,
+  isCompactionContentFilterError
 } from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -324,6 +329,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
 
   const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
+  if (isCompactionContentFilterError(error) || (providerError && isCompactionContentFilterError(providerError))) {
+    return {
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    }
+  }
   if (
     providerError?.providerErrorCode === 'reasoning_off_unsupported' &&
     readStructuredStatus(providerError) === 422 &&
@@ -345,6 +357,16 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       return {
         category: 'bad_request',
         i18nKey: 'error.diagnosis.auto_tool_choice_unsupported',
+        navTarget: navTargetFor('bad_request', providerId)
+      }
+    }
+    if (
+      /\bunsupported tool schema keyword\b/i.test(detail) ||
+      /\btools\[\d+\]\.function\.parameters\S* contains unsupported field propertyNames\b/i.test(detail)
+    ) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.invalid_tool_schema',
         navTarget: navTargetFor('bad_request', providerId)
       }
     }
@@ -477,6 +499,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
     return model
   }
+  if (isSerializedAiSdkInvalidToolInputError(error)) return classify('parse')
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''

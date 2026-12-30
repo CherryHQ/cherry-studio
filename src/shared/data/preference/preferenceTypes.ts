@@ -49,6 +49,9 @@ export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
 /** Side of a wide Agent file pane that holds the file tree. */
 export type AgentFilePaneTreePosition = 'left' | 'right'
 
+/** Layout mode for rendering file diffs in the Agent diff pane. */
+export type AgentDiffPaneStyle = 'unified' | 'split'
+
 export type AgentDetailsSectionConfig = { id: string; visible: boolean }
 
 export type AgentWorkbenchDockPosition = 'right' | 'bottom'
@@ -153,6 +156,8 @@ export type LanguageVarious =
   | 'vi-VN'
 
 export type WindowStyle = 'transparent' | 'opaque'
+
+export type ComposerHistoryRecall = 'arrow' | 'ctrl_arrow' | 'off'
 
 /**
  * A composer key binding (send / line break / steer). Stored as a token array so the
@@ -373,7 +378,7 @@ export type WebSearchProviderOverride = {
   capabilities?: WebSearchProviderCapabilityOverrides
   engines?: string[]
   basicAuthUsername?: string
-  basicAuthPassword?: string
+  basicAuthPassword?: string | null
 }
 
 export type WebSearchProviderOverrides = Partial<Record<WebSearchProviderId, WebSearchProviderOverride>>
@@ -499,7 +504,9 @@ export const FILE_PROCESSOR_IDS = [
   'ovocr',
   'mineru',
   'doc2x',
+  'minicpm',
   'mistral',
+  'jina',
   'open-mineru'
 ] as const
 

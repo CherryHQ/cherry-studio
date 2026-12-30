@@ -267,7 +267,8 @@ class FeishuAdapter extends ChannelAdapter {
       const unsubscribe = channel.on({
         message: (message) => {
           if (!isCurrent()) return
-          void this.handleMessage(message, isCurrent).catch((error) => {
+          // The SDK waits for this handler before delivering the next message in the same chat.
+          return this.handleMessage(message, isCurrent).catch((error) => {
             this.log.error('Failed to handle Feishu message', {
               chatId: message.chatId,
               messageId: message.messageId,
@@ -369,7 +370,8 @@ class FeishuAdapter extends ChannelAdapter {
       }
       if (this.connectAttemptId === attemptId) {
         this.isConnecting = false
-        if (this.reconnectAbort?.signal === signal) {
+        // Keep the retry signal live so disconnect can cancel downloads while the SDK drains its queue.
+        if (!this.channel && this.reconnectAbort?.signal === signal) {
           this.reconnectAbort = null
         }
       }
@@ -452,7 +454,7 @@ class FeishuAdapter extends ChannelAdapter {
         this.appId = result.appId
         this.appSecret = result.appSecret
         this.emit('credentials', { appId: result.appId, appSecret: result.appSecret })
-        this.emitQrLogin('', 'confirmed', result.appId, result.appSecret)
+        this.emitQrLogin('', 'confirmed', result.appId)
         this.log.info('Feishu app registration completed')
       })
       .catch((error) => {
@@ -463,10 +465,10 @@ class FeishuAdapter extends ChannelAdapter {
       })
   }
 
-  private emitQrLogin(url: string, status: ChannelQrStatus, appId?: string, appSecret?: string): void {
+  private emitQrLogin(url: string, status: ChannelQrStatus, appId?: string): void {
     this.emit('qrLogin', {
       type: 'feishu',
-      data: { channelId: this.channelId, url, status, appId, appSecret }
+      data: { channelId: this.channelId, url, status, appId }
     } satisfies ChannelQrLoginEvent)
   }
 

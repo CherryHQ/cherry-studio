@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   BackupActiveWritersError: class extends Error {},
   BackupOperationBusyError: class extends Error {},
   applicationGet: vi.fn(),
+  getVault: vi.fn(),
   applicationGetPath: vi.fn((key: string) => (key === 'app.userdata' ? '/mock/userData' : '/mock/install')),
   broadcastToType: vi.fn(),
   decryptToken: vi.fn(async () => ({ username: 'user', access_token: 'token' })),
@@ -47,7 +48,9 @@ const mocks = vi.hoisted(() => ({
     .mockResolvedValue({ result: true, cleanupError: null })
 }))
 
-vi.mock('@application', () => ({ application: { get: mocks.applicationGet, getPath: mocks.applicationGetPath } }))
+vi.mock('@application', () => ({
+  application: { get: mocks.applicationGet, getPath: mocks.applicationGetPath, getExisting: mocks.getVault }
+}))
 
 vi.mock('@logger', () => ({
   loggerService: {
@@ -119,6 +122,7 @@ describe('AutoBackupService', () => {
   beforeEach(async () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
+    mocks.getVault.mockReset()
     MockMainCacheServiceUtils.resetMocks()
     BaseService.resetInstances()
     preferences = { ...enabledPreferences }
@@ -172,6 +176,28 @@ describe('AutoBackupService', () => {
     preferences[key] = value
     preferenceListener?.(key, value, oldValue)
   }
+
+  it('waits for a replacement S3 secret after a target change', async () => {
+    setPreference('data.backup.s3.endpoint', 'https://new.example.com')
+    setPreference('data.backup.s3.secret_access_key', '')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.backupToS3).not.toHaveBeenCalled()
+    setPreference('data.backup.s3.secret_access_key', 'replacement')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.backupToS3).toHaveBeenCalledOnce()
+  })
+  it('skips local and remote jobs when credentials are unavailable at startup', async () => {
+    mocks.getVault.mockReturnValue({ canAccessSecrets: false })
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new AutoBackupService()
+    await service._doInit()
+    await service._doAllReady()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.backupToLocalDir).not.toHaveBeenCalled()
+    expect(mocks.backupToS3).not.toHaveBeenCalled()
+    expect(mocks.backupToWebdav).not.toHaveBeenCalled()
+  })
 
   it('records automatic backup results independently of renderer delivery', async () => {
     await vi.advanceTimersByTimeAsync(60_000)
@@ -242,6 +268,31 @@ describe('AutoBackupService', () => {
     expect(legacyBackupManager.backupToLocalDir).toHaveBeenCalledOnce()
     expect(mocks.decryptToken).toHaveBeenCalledOnce()
   })
+
+  it.each([
+    { elapsedHours: 16, remainingMs: 8 * 3_600_000 },
+    { elapsedHours: 25, remainingMs: 60_000 }
+  ])(
+    'keeps the first daily backup due after restarting $elapsedHours hours later',
+    async ({ elapsedHours, remainingMs }) => {
+      for (const type of ['local', 'webdav', 's3', 'nutstore']) {
+        setPreference(`data.backup.${type}.sync_interval`, 1440)
+      }
+      vi.setSystemTime(Date.now() + elapsedHours * 3_600_000)
+      await recreateService()
+
+      await vi.advanceTimersByTimeAsync(remainingMs - 1)
+      expect(legacyBackupManager.backupToLocalDir).not.toHaveBeenCalled()
+      expect(legacyBackupManager.backupToS3).not.toHaveBeenCalled()
+      expect(legacyBackupManager.backupToWebdav).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(legacyBackupManager.backupToLocalDir).toHaveBeenCalledOnce()
+      expect(legacyBackupManager.backupToS3).toHaveBeenCalledOnce()
+      expect(legacyBackupManager.backupToWebdav).toHaveBeenCalledTimes(2)
+      expect(mocks.decryptToken).toHaveBeenCalledOnce()
+    }
+  )
 
   it('preserves a remaining interval that is longer than the startup grace period', async () => {
     setPreference('data.backup.webdav.sync_interval', 5)

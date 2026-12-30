@@ -23,7 +23,8 @@ it('inserts the prompt from a server enabled while the panel was closed', async 
   const Runtime = mcpPromptTool.composer?.runtime
   if (!Runtime) throw new Error('Missing MCP prompt runtime')
   const server = { id: 's1', name: 'Docs', isActive: false }
-  MockDataApiUtils.setCustomResponse('/mcp-servers', 'GET', { items: [server] })
+  const hosted = { id: 'review', name: 'Review', isActive: true, type: 'inMemory', sourcePluginId: 'cherry.github' }
+  MockDataApiUtils.setCustomResponse('/mcp-servers', 'GET', { items: [server, hosted] })
   const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
     if (route === 'mcp.server.list_prompts') return [{ serverId: 's1', serverName: 'Docs', name: 'Summarize' }]
     if (route === 'mcp.server.get_prompt') return { messages: [{ content: { type: 'text', text: 'Summarize this.' } }] }
@@ -62,7 +63,8 @@ it('inserts the prompt from a server enabled while the panel was closed', async 
   act(() => result.current.close('esc'))
   expect(currentLauncher()?.rootSearchLoading).toBe(false)
 
-  MockDataApiUtils.setCustomResponse('/mcp-servers', 'GET', { items: [{ ...server, isActive: true }] })
+  expect(request).not.toHaveBeenCalledWith('mcp.server.list_prompts', expect.objectContaining({ serverId: 'review' }))
+  MockDataApiUtils.setCustomResponse('/mcp-servers', 'GET', { items: [{ ...server, isActive: true }, hosted] })
   act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/mcp-servers', kind: 'membership', entityIds: ['s1'] }]))
   open()
   await waitFor(() => expect(result.current.list[0]?.label).toBe('Summarize'))

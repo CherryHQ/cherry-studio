@@ -9,6 +9,7 @@ import en from '@renderer/i18n/locales/en-us.json'
 import zh from '@renderer/i18n/locales/zh-cn.json'
 import type { AgentTaskRunListItem } from '@shared/data/api/schemas/agents'
 import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import type { Provider } from '@shared/data/types/provider'
 
 import { RunProcessDialog, TaskRunList } from '../ScheduledTaskRuns'
 
@@ -135,6 +136,34 @@ it('shows failed provider runs as a localized cause and keeps the raw body in th
     </I18nextProvider>
   )
   expect(screen.getByRole('listitem')).toHaveTextContent(unavailable)
+})
+
+// BUG-20799: a custom provider id is not a translation key, so the row must use the configured name.
+it('names a custom provider in a sign-in failure without a translation lookup of its id', async () => {
+  const providerId = '0b6f6f0e-6c3d-4f0a-9d53-2f4f0d7c9a11'
+  const missingKeys: string[] = []
+  const instance = createInstance()
+  await instance.init({
+    lng: 'en',
+    resources: { en: { translation: en } },
+    keySeparator: false,
+    saveMissing: true,
+    missingKeyHandler: (_languages, _namespace, key) => missingKeys.push(key)
+  })
+  MockUseDataApiUtils.mockQueryData('/providers/:providerId', {
+    id: providerId,
+    name: 'Acme Gateway'
+  } as unknown as Provider)
+  const failed = run('expired', {
+    status: 'failed',
+    result: null,
+    error: `Authentication required for provider "${providerId}".`
+  })
+
+  render(runList([failed], false, instance))
+
+  expect(screen.getByText('Sign in to Acme Gateway again in Model Providers, then retry.')).toBeVisible()
+  expect(missingKeys).toEqual([])
 })
 
 it.each([true, false])('groups delayed runs by local start day as history grows (showTask=%s)', (showTask) => {
@@ -387,3 +416,64 @@ it('keeps a fitting run process task name out of the tab order and skips the too
   await user.hover(name)
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
 })
+
+it.each([
+  { lng: 'en-US', catalog: en, showTask: false },
+  { lng: 'en-US', catalog: en, showTask: true },
+  { lng: 'zh-CN', catalog: zh, showTask: false },
+  { lng: 'zh-CN', catalog: zh, showTask: true }
+])(
+  'shows execution-limit timeout instead of a network error in run history ($lng, showTask=$showTask) (#29901)',
+  async ({ lng, catalog, showTask }) => {
+    const instance = createInstance()
+    await instance.init({ lng, resources: { [lng]: { translation: catalog } }, keySeparator: false })
+    const timedOut = run('timed-out', {
+      status: 'failed',
+      reasonCode: 'timeout',
+      sessionId: 'timed-out-session',
+      result: null,
+      error: 'Task timed out after 1 minute(s)'
+    })
+    const fractionalTimedOut = run('fractional-timed-out', {
+      status: 'failed',
+      reasonCode: 'timeout',
+      sessionId: 'fractional-session',
+      result: null,
+      error: 'Task timed out after 1.5 minute(s)'
+    })
+    const genericTimedOut = run('generic-timed-out', {
+      status: 'failed',
+      reasonCode: 'timeout',
+      sessionId: 'generic-session',
+      result: null,
+      error: 'Timed out'
+    })
+    const upstreamTimeout = run('upstream-timeout', {
+      status: 'failed',
+      reasonCode: null,
+      sessionId: 'upstream-session',
+      result: null,
+      error: 'Task timed out after 1 minute(s)'
+    })
+    const view = render(runList([timedOut, fractionalTimedOut, genericTimedOut, upstreamTimeout], showTask, instance))
+
+    const rows = screen.getAllByRole('button')
+    expect(rows).toHaveLength(4)
+    expect(rows[0]).not.toHaveTextContent(catalog['error.diagnosis.network'])
+    expect(rows[0]).toHaveTextContent(instance.t('scheduledTasks.run.timeoutReason', { minutes: 1 }))
+    expect(rows[1]).not.toHaveTextContent(catalog['error.diagnosis.network'])
+    expect(rows[1]).toHaveTextContent(instance.t('scheduledTasks.run.timeoutReason', { minutes: 1.5 }))
+    expect(rows[2]).not.toHaveTextContent(catalog['error.diagnosis.network'])
+    expect(rows[2]).toHaveTextContent(catalog['scheduledTasks.run.timeoutReasonGeneric'])
+    // Provider errors without reasonCode === 'timeout' keep standard diagnosis even if wording matches.
+    expect(rows[3]).toHaveTextContent(catalog['error.diagnosis.network'])
+
+    MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', { data: { steps: [], clearsAt: null } })
+    view.rerender(
+      <I18nextProvider i18n={instance}>
+        <RunProcessDialog run={timedOut} onClose={vi.fn()} />
+      </I18nextProvider>
+    )
+    expect(screen.getByRole('listitem')).toHaveTextContent('Task timed out after 1 minute(s)')
+  }
+)

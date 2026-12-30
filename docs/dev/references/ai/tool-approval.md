@@ -21,6 +21,7 @@ sources:
   - src/main/ai/toolApproval/nativeInspection.ts
   - src/main/ai/toolApproval/pathContainment.ts
   - src/main/ai/toolApproval/mcpAccess.ts
+  - src/main/ai/mcp/hostedMount.ts
   - src/main/ai/toolApproval/mcpApproval.ts
   - src/main/ai/toolApproval/claudeGate.ts
   - src/main/ai/toolApproval/chatGate.ts
@@ -500,6 +501,10 @@ server settings.
 
 ### MCP approval contract
 
+[Official plugin tools](../plugin/README.md#mount-a-plugins-mcp-tools) require a mount on the calling Agent. Main checks the same live registration, mount, session workspace and tool switches before dispatch, including after approval. Removing and reselecting a server invalidates outstanding approvals. A plugin's own read-only annotation cannot grant automatic approval.
+
+Pi and [Claude Code subagents](https://code.claude.com/docs/en/sub-agents#available-tools) inherit their Agent's mounts and tool restrictions by default, just as they do for other MCP servers. Each call needs its own approval decision. In Claude Code, `PreToolUse` covers automatic approvals and `canUseTool` handles requests that need confirmation. The bridge consumes a matching, single-use grant before dispatch.
+
 The host resolves the mounted tool by its original identity in
 `toolApproval/mcpAccess.ts`. Main passes the resulting facts to `authorizeTool` in
 `toolApproval/toolDecision.ts`. The decision has no tool name or source input.
@@ -675,7 +680,7 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 | Manual MCP tool | Uses the shared [MCP approval contract](#mcp-approval-contract). |
 | Full Access | Skips ordinary prompts. PreToolUse still enforces disabled tools and interaction requirements when the SDK skips the callback. |
 | Accept Edits | Native edits escalated by the SDK require a response. MCP tools retain their saved choice. |
-| No interactive responder | Manual calls that require a response are denied even for background agents. |
+| No interactive responder | An approval is denied when no responder is available (`userResponse === 'unavailable'`), when an ordinary main-agent request arrives after its turn ended, or when no approval emitter is bound. Only ordinary headless-turn requests auto-allow through the attendance shortcut. Subagent calls that reach the callback follow the root session's permission mode. When a subagent call needs approval and an interactive responder is available, the prompt appears as an independent message. |
 | `disabledTools` | Applies to discovery and warm calls, including aliases and wildcards. |
 | Explicit `updatedInput` | A changed MCP argument invalidates the grant. Other tool types have their own validation. |
 | OAuth authentication challenge | The URL transport can resend a request rejected before acceptance after credentials are reloaded or authorization completes, within the same approval (`src/main/ai/mcp/connections/ExternalMcpConnection.ts:260`). |

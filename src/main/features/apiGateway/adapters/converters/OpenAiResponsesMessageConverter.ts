@@ -22,6 +22,7 @@ import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { openAiOutput } from './openAiOutput'
 import type { ReasoningEffort } from './providerOptionsMapper'
 import { mapReasoningEffortToProviderOptions } from './providerOptionsMapper'
+import { ReplayToolIds } from './replayToolIds'
 import { isBlankToolName } from './toolName'
 
 const logger = loggerService.withContext('OpenAiResponsesMessageConverter')
@@ -235,6 +236,7 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
     const inputArray = params.input
 
     // function_call items (callId → name + raw arguments) and their outputs.
+    const ids = new ReplayToolIds()
     const functionCalls = new Map<string, { name: string; input: unknown }>()
     const functionOutputs = new Map<string, FunctionOutputConversion>()
     for (const item of inputArray) {
@@ -253,9 +255,10 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
         } catch {
           input = { raw: funcCall.arguments }
         }
-        functionCalls.set(funcCall.call_id, { name: resolvedName, input })
+        functionCalls.set(ids.call(item, funcCall.call_id), { name: resolvedName, input })
       } else if ('type' in item && item.type === 'function_call_output') {
-        functionOutputs.set(item.call_id, functionOutputToConversion(item.call_id, item.output))
+        const id = ids.result(item, item.call_id)
+        functionOutputs.set(id, functionOutputToConversion(id, item.output))
       }
     }
 
@@ -306,11 +309,11 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
       }
       // function_call → assistant dynamic-tool part (pair with output if present)
       if ('type' in item && item.type === 'function_call' && 'call_id' in item) {
-        const funcCall = item
-        const call = functionCalls.get(funcCall.call_id)
+        const toolCallId = ids.get(item)
+        const call = functionCalls.get(toolCallId)
         if (!call) continue
-        const result = functionOutputs.get(funcCall.call_id)
-        const base = { type: 'dynamic-tool' as const, toolName: call.name, toolCallId: funcCall.call_id }
+        const result = functionOutputs.get(toolCallId)
+        const base = { type: 'dynamic-tool' as const, toolName: call.name, toolCallId }
         const part: DynamicToolUIPart = result
           ? { ...base, state: 'output-available', input: call.input, output: result.output }
           : { ...base, state: 'input-available', input: call.input }
@@ -324,7 +327,7 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
       // function_call_output: the string output is folded into its function_call
       // above; relocated tool-output media surface here as a user message.
       if ('type' in item && item.type === 'function_call_output') {
-        const relocatedParts = functionOutputs.get(item.call_id)?.relocatedParts
+        const relocatedParts = functionOutputs.get(ids.get(item))?.relocatedParts
         if (relocatedParts?.length) {
           messages.push({ id: nextUIMessageId(), role: 'user', parts: [...relocatedParts] })
         }
@@ -499,31 +502,57 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
     return Object.keys(aiSdkTools).length > 0 ? aiSdkTools : undefined
   }
 
+  private extractToolChoice(params: ResponsesCreateParams): Pick<StreamTextOptions, 'toolChoice' | 'activeTools'> {
+    const choice = params.tool_choice
+    if (choice === 'auto' || choice === 'none' || choice === 'required') {
+      return { toolChoice: choice }
+    }
+    if (!choice || typeof choice !== 'object') return {}
+
+    let toolsIndexed = false
+    const resolveToolName = (name: string, namespace: unknown): string => {
+      const ns = typeof namespace === 'string' && !isBlankToolName(namespace) ? namespace : undefined
+      if (!ns) return name
+      if (!toolsIndexed) {
+        this.indexTools(params.tools)
+        toolsIndexed = true
+      }
+      return this.scopedToolNames.get(`${ns}\0${name}`) ?? `${ns}__${name}`
+    }
+
+    if (choice.type === 'function') {
+      if (typeof choice.name !== 'string' || isBlankToolName(choice.name)) return {}
+      const namespace = 'namespace' in choice ? choice.namespace : undefined
+      return { toolChoice: { type: 'tool', toolName: resolveToolName(choice.name, namespace) } }
+    }
+
+    if (choice.type === 'allowed_tools' && (choice.mode === 'auto' || choice.mode === 'required')) {
+      const allowedNames = new Set<string>()
+      if (Array.isArray(choice.tools)) {
+        for (const entry of choice.tools) {
+          if (entry && typeof entry === 'object' && entry.type === 'function' && typeof entry.name === 'string') {
+            if (isBlankToolName(entry.name)) continue
+            allowedNames.add(resolveToolName(entry.name, entry.namespace))
+          }
+        }
+      }
+      if (allowedNames.size === 0) return {}
+      return { toolChoice: choice.mode, activeTools: [...allowedNames] }
+    }
+
+    return {}
+  }
+
   /**
    * Extract stream/generation options from Responses API params
    */
   extractStreamOptions(params: ResponsesCreateParams): StreamTextOptions {
-    const choice = params.tool_choice
-    let toolChoice: StreamTextOptions['toolChoice']
-    if (choice === 'auto' || choice === 'none' || choice === 'required') {
-      toolChoice = choice
-    } else if (
-      typeof choice === 'object' &&
-      choice !== null &&
-      'type' in choice &&
-      choice.type === 'function' &&
-      'name' in choice &&
-      typeof choice.name === 'string'
-    ) {
-      toolChoice = { type: 'tool', toolName: choice.name }
-    }
-
     return {
       maxOutputTokens: params.max_output_tokens ?? undefined,
       temperature: params.temperature ?? undefined,
       topP: params.top_p ?? undefined,
-      ...(toolChoice && { toolChoice }),
-      ...(params.text?.format && { output: openAiOutput(params.text.format) })
+      ...(params.text?.format && { output: openAiOutput(params.text.format) }),
+      ...this.extractToolChoice(params)
     }
   }
 

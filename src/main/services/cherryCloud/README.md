@@ -37,7 +37,7 @@ Closing that sender prevents the portal without cancelling shared
 authentication. A submitted browser action is not replayed after an uncertain
 result.
 
-The [ownership Spec](../../../../.agents/notes/proposed/architecture/2026-11-08-cherry-cloud-ownership-convergence.md)
+The [ownership Spec](../../../../.agents/notes/implemented/architecture/2026-11-08-cherry-cloud-ownership-convergence.md)
 records the preservation boundary, deliberate fixes and offline verification limits.
 
 ## Returning to the desktop
@@ -127,7 +127,12 @@ it for chat and translation; by contract it is free for every signed-in user.
 After a browser sign-in, the main window waits for the first fresh model facts
 of the new account and, if they report a default, silently moves the chat,
 quick assistant and translate defaults that are still on a Cherry-provided
-model to it and fills unset chat and translate defaults. If the user changed
+model to it and fills unset chat and translate defaults. Assistants on
+`cherryai::qwen`, and built-in Agents that are unset or on it, move too; Agents
+only when the model is in `availableModelIds.agent` and not in
+`quotaExhaustedModelIds`. The assistants move in one write transaction.
+Onboarding treats an adopted model like the shipped one: the Agent model it
+picks, or a provider model the user chooses there, replaces it. If the user changed
 any of those defaults while the facts were pending, that sign-in adopts nothing.
 Plan activation does not adopt the catalog default. This relies on the server
 keeping `is_default` on `/v1/models` per the free default contract; Cloud API
@@ -145,13 +150,14 @@ is global or plan-scoped. If it marks `auto_model.is_default` and offers Auto,
 and none of the three defaults changed meanwhile, the main window silently
 moves the chat, quick assistant and translate defaults that are still on a
 Cherry-provided model to `cherryai-subscription::auto` and fills unset chat and
-translate defaults. Otherwise, including a disabled policy, it adopts nothing
+translate defaults. Assistants and built-in Agents on the catalog default move
+with them. Otherwise, including a disabled policy, it adopts nothing
 and stops waiting. A sign-out seen after a sign-in, or another account, drops
 the pending decision; a signed-out first receipt does not, because a restored
 session may follow one. Main checks and writes those defaults in one synchronous
 step, so a choice the user saves meanwhile is never overwritten. See the
 [default model note](../../../../.agents/notes/archived/feature/2026-12-07-cloud-default-model-on-subscription.md)
-and the [Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
+and the [Auto policy Spec](../../../../.agents/notes/implemented/feature/2026-12-16-cloud-auto-model-policy.md).
 
 ## Auto model policy
 
@@ -180,7 +186,7 @@ started after the latest plans read answered. Main republishes the receipt with
 its current reason when that read answers, even with an unchanged policy, so
 the renderer can tell a policy read after a plan change from an older one. A
 failed, backed-off or aborted read leaves it false. See the
-[Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
+[Auto policy Spec](../../../../.agents/notes/implemented/feature/2026-12-16-cloud-auto-model-policy.md).
 
 While the policy is enabled, the virtual `cherryai-subscription::auto` model
 is offered like a Cloud model. A read that returns an enabled policy keeps a
@@ -210,7 +216,7 @@ before the sync deadline (which starts when the sync reaches the head of the
 queue), sets the field
 to null. That opens no Cloud model to the gateway without failing or delaying
 the rest of the sync beyond that bound. See the
-[gateway catalog Spec](../../../../.agents/notes/proposed/feature/2026-12-06-cloud-gateway-model-catalog.md).
+[gateway catalog Spec](../../../../.agents/notes/implemented/feature/2026-12-06-cloud-gateway-model-catalog.md).
 
 ## Signed-out request signing
 

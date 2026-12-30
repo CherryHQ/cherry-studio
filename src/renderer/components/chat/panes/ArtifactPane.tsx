@@ -853,7 +853,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     const overlayActions = (
       <>
         {/* Plugin toolbars (e.g. an attachment's Markdown/HTML preview-source toggle) portal into this slot. */}
-        <FilePreviewToolbarPortalHost />
+        <FilePreviewToolbarPortalHost className="max-w-full" />
         {pickerToggle}
         <ArtifactPaneRefreshButton
           key={`${previewKey}:${editMode}`}
@@ -941,7 +941,11 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
                 </span>
               </Tooltip>
             )}
-            <div className="ml-auto flex shrink-0 items-center gap-1">{overlayActions}</div>
+            <div
+              data-testid="artifact-file-preview-actions"
+              className="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1">
+              {overlayActions}
+            </div>
           </div>
           {editMode === 'edit' && observation.coverage === 'unavailable' && (
             <div
@@ -1167,6 +1171,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
         )}
       </div>
       <ConfirmDialog
+        guardDismiss
         open={staleConflictOpen}
         onOpenChange={(open) => {
           setStaleConflictOpen(open)

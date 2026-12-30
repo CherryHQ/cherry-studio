@@ -81,3 +81,49 @@ it.each(['server', 'ui'] as const)('keeps only the %s host imports external', as
   if (!('output' in bundle)) throw new Error('Expected a Vite bundle')
   expect(new Set(bundle.output[0].imports)).toEqual(new Set(names))
 })
+
+it('builds a TSX server producer that links and runs without React or a compiler service', async () => {
+  const { build } = await import('vite')
+  const { linkPluginEntry, serverHostModules } =
+    await import('../../../src/main/features/plugins/package/official/link')
+  const { instantiatePluginModule } = await import('../../../src/shared/utils/officialPluginModule')
+  const root = tempDir()
+  const entry = join(root, 'checks.tsx')
+  writeFileSync(join(root, 'package.json'), '{}')
+  writeFileSync(
+    entry,
+    `/** @jsxImportSource @cherrystudio/plugin-sdk/gen-ui */
+    import {genUi, ui} from '@cherrystudio/plugin-sdk/gen-ui'
+    const list = { id: 'tasks' }
+    const title = { id: 'title', text: 'Build' }
+    const action = { key: 'button', id: 'action', actionRef: 'open' }
+    export default (label) => genUi(
+      <ui.List {...list} key="list">
+        <ui.Text {...title} key="heading" />
+        <ui.Button {...action} label={label} />
+      </ui.List>
+    )`
+  )
+  const [bundle] = [
+    await build({
+      root,
+      mode: 'server',
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [cherryPlugin()],
+      build: { write: false, lib: { entry, formats: ['es'], fileName: 'checks' } }
+    })
+  ].flat()
+  if (!('output' in bundle)) throw new Error('Expected a Vite bundle')
+  const linked = linkPluginEntry(bundle.output[0].code)
+  const produce = instantiatePluginModule(linked, new Map(Object.entries(serverHostModules))) as (
+    label: string
+  ) => unknown
+  expect(produce('Open')).toEqual({
+    elements: [
+      { id: 'tasks', type: 'List', props: {}, children: ['title', 'action'] },
+      { id: 'title', type: 'Text', props: { text: 'Build' } },
+      { id: 'action', type: 'Button', props: { label: 'Open', actionRef: 'open' } }
+    ]
+  })
+})

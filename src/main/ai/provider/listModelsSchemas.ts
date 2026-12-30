@@ -128,6 +128,7 @@ export const OllamaTagsResponseSchema = z.object({
  * read first — `/api/tags` carries no context length at all.
  */
 export const OllamaShowResponseSchema = z.looseObject({
+  capabilities: z.array(z.string()).optional().catch(undefined),
   model_info: z.record(z.string(), z.unknown()).optional()
 })
 
@@ -266,6 +267,13 @@ export const TokenDanceModelsResponseSchema = z.object({
 
 // === GenMagic (OpenAI-compatible unified media and LLM API) ===
 
+export const GenMagicRatesSchema = z.looseObject({
+  prompt_usd_per_million: z.number().nonnegative().optional(),
+  completion_usd_per_million: z.number().nonnegative().optional(),
+  cache_read_usd_per_million: z.number().nonnegative().optional(),
+  cache_write_usd_per_million: z.number().nonnegative().optional()
+})
+
 export const GenMagicModelsResponseSchema = z.object({
   data: z.array(
     z.looseObject({
@@ -282,13 +290,11 @@ export const GenMagicModelsResponseSchema = z.object({
           reasoning: z.boolean().optional()
         })
         .optional(),
-      pricing: z
-        .looseObject({
-          prompt_usd_per_million: z.number().nonnegative().optional(),
-          completion_usd_per_million: z.number().nonnegative().optional(),
-          cache_read_usd_per_million: z.number().nonnegative().optional()
-        })
-        .optional()
+      input_modalities: z.array(z.string()).optional(),
+      pricing: GenMagicRatesSchema.extend({
+        // From `min_prompt_tokens` up, the whole request is billed at the tier's rates.
+        tiers: z.array(GenMagicRatesSchema.extend({ min_prompt_tokens: z.number().int().positive() })).optional()
+      }).optional()
     })
   )
 })

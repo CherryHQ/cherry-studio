@@ -31,13 +31,16 @@ describe('local Agent model selection', () => {
   setupTestDatabase()
   let home: string
   const service = new CodeCliService()
+  const originalRead = application.get('CodeCliService').readConfigFiles
   const originalWrite = application.get('CodeCliService').writeConfigFiles
   beforeAll(async () => {
     home = await mkdtemp(path.join(tmpdir(), 'cherry-global-model-'))
     vi.mocked(application.getPath).mockImplementation((_key, filename) => path.join(home, filename ?? ''))
+    application.get('CodeCliService').readConfigFiles = service.readConfigFiles.bind(service)
     application.get('CodeCliService').writeConfigFiles = service.writeConfigFiles.bind(service)
   })
   afterAll(async () => {
+    application.get('CodeCliService').readConfigFiles = originalRead
     application.get('CodeCliService').writeConfigFiles = originalWrite
     await rm(home, { recursive: true, force: true })
   })

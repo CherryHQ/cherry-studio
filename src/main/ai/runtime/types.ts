@@ -25,7 +25,12 @@ import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { ExecutionId } from '@shared/ai/executionIdentity'
-import type { LocalAgentNotice, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type {
+  LocalAgentModelSelection,
+  LocalAgentNotice,
+  LocalAgentRuntime,
+  LocalAgentSessionInfo
+} from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { ToolTerminalDelta } from '@shared/ai/messageProjection'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -40,7 +45,7 @@ import type {
   MessageStats
 } from '@shared/data/types/message'
 import type { ServiceTierSelection } from '@shared/data/types/model'
-import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
+import type { AgentTaskEventPartData, RuntimeStatusPartData } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import type { LocalLaunchTarget } from '../agentSession/localContext'
@@ -151,6 +156,8 @@ export interface AgentRuntimeConnectInput {
   onSteerInjected?: (inputIds: readonly string[]) => void
   /** The failed attempt launched nothing or confirmed that its partial connection closed. */
   onStartupReleased?: () => void
+  /** Transient startup progress reported while spawning, handshaking, or restoring a runtime session. */
+  onConnectionStage?: (stage: NonNullable<RuntimeStatusPartData>) => void
   /**
    * Host-owned retry of another connection's failed close that blocks this connect, so the host's close
    * bookkeeping for `sessionId` and its close deadline apply.
@@ -168,6 +175,8 @@ export interface AgentRuntimeUserInput {
   message: AgentSessionMessageEntity
   /** Model-only context; the original product message remains unchanged. */
   context?: CherryUIMessage['parts']
+  /** Selective context-window delta sync vs one-shot product-history seed. Required by Pi Durable seeds. */
+  contextMode?: 'seed' | 'delta'
   /** True when this message arrived mid-turn (a steer) — the driver wraps it in a system-reminder
    *  so the model treats it as a redirect rather than a fresh prompt (invariant 7). */
   systemReminder?: boolean
@@ -176,7 +185,12 @@ export interface AgentRuntimeUserInput {
   messageSnapshot?: MessageSnapshot
 }
 
-export type AgentRuntimeCommand = Pick<AgentRuntimeUserInput, 'message' | 'systemReminder' | 'context'>
+export type AgentRuntimeCommand = Pick<AgentRuntimeUserInput, 'message' | 'systemReminder' | 'context' | 'contextMode'>
+
+/** Per-turn facts the connection reports back so the host does not announce a skipped seed as delivered. */
+export interface AgentRuntimeSendReceipt {
+  readonly handoffSuppressed?: boolean
+}
 
 export type AgentRuntimeInput = ThreadInput<AgentRuntimeCommand & { readonly inputId: InputId }>
 
@@ -225,7 +239,7 @@ export type AgentControlChunk =
   | { type: 'start' }
   | Extract<
       CherryUIMessageChunk,
-      { type: 'tool-approval-request' | 'data-compaction-anchor' | 'data-agent-task-event' }
+      { type: 'tool-approval-request' | 'data-compaction-anchor' | 'data-agent-task-event' | 'data-runtime-status' }
     >
 
 export interface NativeRunCompletion {
@@ -379,6 +393,7 @@ export interface AgentRuntimeConnection {
   readonly localRuntime?: LocalAgentRuntime
   readonly localSessionInfo?: LocalAgentSessionInfo
   selectModel?(modelId: string): Promise<LocalAgentSessionInfo>
+  syncLocalModelTarget?(selection: LocalAgentModelSelection): void
   setConfigOption?(configId: string, value: string | boolean): Promise<LocalAgentSessionInfo>
   setMode?(configId: string, value: string): Promise<LocalAgentSessionInfo>
   applyPermissionMode?(mode: AgentPermissionMode): Promise<AgentRuntimeReconcileResult>
@@ -389,11 +404,11 @@ export interface AgentRuntimeConnection {
   refreshTraceContext?(context: AgentRuntimeTraceContext): void | Promise<void>
   /** Connection-route-owned usage capture policy and non-secret credential receipt. */
   readonly usageCapture?: AgentSessionUsageCapture
-  send(input: AgentRuntimeCommand): void | Promise<void>
+  send(input: AgentRuntimeCommand): void | Promise<void | AgentRuntimeSendReceipt>
   readonly threadInput?: AgentRuntimeInput
   readonly compact?: (
     instructions?: string
-  ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string }>>
+  ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string; firstKeptMessageId?: string }>>
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>

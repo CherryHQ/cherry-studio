@@ -364,8 +364,7 @@ describe('FeishuAdapter', () => {
           channelId: 'ch-1',
           url: 'https://accounts.feishu.cn/device/qr',
           status: 'pending',
-          appId: undefined,
-          appSecret: undefined
+          appId: undefined
         }
       })
       expect(onLogin).toHaveBeenCalledWith({
@@ -374,8 +373,7 @@ describe('FeishuAdapter', () => {
           channelId: 'ch-1',
           url: '',
           status: 'confirmed',
-          appId: 'new-app-id',
-          appSecret: 'new-app-secret'
+          appId: 'new-app-id'
         }
       })
     })
@@ -544,34 +542,58 @@ describe('FeishuAdapter', () => {
     expect(mockSetContent).not.toHaveBeenCalled()
   })
 
+  it('cancels a resource request when disconnecting after a successful retry', async () => {
+    vi.useFakeTimers()
+    const adapter = createAdapter()
+    mockConnect.mockRejectedValueOnce(new Error('offline'))
+    await adapter.connect()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(adapter.connected).toBe(true)
+
+    const download = deferred<Response>()
+    vi.stubGlobal('fetch', (_url: string, { signal }: RequestInit) => {
+      signal?.addEventListener('abort', () => download.reject(signal.reason), { once: true })
+      return download.promise
+    })
+    try {
+      const request = channelOptions!.httpInstance.get('https://open.feishu.cn/resource')
+      await adapter.disconnect()
+      download.resolve(new Response('late'))
+      await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('logs callback failures instead of leaving a rejected SDK handler promise', async () => {
     const adapter = createAdapter()
     await adapter.connect()
     vi.spyOn(adapter, 'downloadResources').mockRejectedValueOnce(new Error('download failed'))
 
-    expect(channelHandlers.message(incomingMessage())).toBeUndefined()
-    await vi.waitFor(() => {
-      expect(loggerMocks.error).toHaveBeenCalledWith(
-        'Failed to handle Feishu message',
-        expect.objectContaining({ chatId: 'oc_123', messageId: 'msg-in-1', error: 'download failed' })
-      )
-    })
+    await channelHandlers.message(incomingMessage())
+    expect(loggerMocks.error).toHaveBeenCalledWith(
+      'Failed to handle Feishu message',
+      expect.objectContaining({ chatId: 'oc_123', messageId: 'msg-in-1', error: 'download failed' })
+    )
   })
 
-  it('emits normalized text, sender identity, and reply message id', async () => {
+  it.each(['Hello agent', '/compact:notes weekly', '/help.md'])('emits %s with sender and reply ID', async (text) => {
     const adapter = createAdapter()
     const onMessage = vi.fn()
+    const onCommand = vi.fn()
     adapter.on('message', onMessage)
+    adapter.on('command', onCommand)
     await adapter.connect()
 
-    await channelHandlers.message(incomingMessage())
+    await channelHandlers.message(incomingMessage({ content: text }))
 
+    expect(onCommand).not.toHaveBeenCalled()
     expect(onMessage).toHaveBeenCalledWith({
       chatId: 'oc_123',
       userId: 'ou_user1',
       userName: 'Alice',
       messageId: 'msg-in-1',
-      text: 'Hello agent'
+      text
     })
   })
 
@@ -658,10 +680,12 @@ describe('FeishuAdapter', () => {
     expect(mockWsClose.mock.invocationCallOrder[0]).toBeLessThan(mockDisconnect.mock.invocationCallOrder[0])
   })
 
-  it('downloads normalized image and file resources for the agent', async () => {
+  it('delivers images and files before the next /new in the SDK chat queue', async () => {
     const adapter = createAdapter()
     const onMessage = vi.fn()
+    const onCommand = vi.fn()
     adapter.on('message', onMessage)
+    adapter.on('command', onCommand)
     await adapter.connect()
     const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
     const pdf = Buffer.from('%PDF-1.7')
@@ -677,7 +701,8 @@ describe('FeishuAdapter', () => {
         }
       })
 
-    channelHandlers.message(
+    // The SDK awaits each handler before dispatching the next message from the same chat.
+    await channelHandlers.message(
       incomingMessage({
         content: '<image>\n<file name="report.pdf">',
         resources: [
@@ -686,7 +711,10 @@ describe('FeishuAdapter', () => {
         ]
       })
     )
-    await vi.waitFor(() => expect(mockMessageResourceGet).toHaveBeenCalledTimes(2))
+    await channelHandlers.message(incomingMessage({ messageId: 'msg-in-2', content: '/new' }))
+
+    expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({ command: 'new' }))
+    expect(onMessage).toHaveBeenCalledBefore(onCommand)
 
     expect(mockMessageResourceGet).toHaveBeenNthCalledWith(1, {
       path: { message_id: 'msg-in-1', file_key: 'img-1' },

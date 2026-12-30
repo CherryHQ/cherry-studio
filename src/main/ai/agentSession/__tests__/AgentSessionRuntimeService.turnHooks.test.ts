@@ -73,7 +73,6 @@ describe('AgentSessionRuntimeService plugin turn hooks', () => {
     await registry.registerPlugin(
       defineServerPlugin({
         id: 'fixture.turn-order',
-        hooks: [agentTurnBeforeHook, agentTurnAfterHook].map(({ id }) => ({ id, onError: 'pass' })),
         setup: (ctx) => {
           ctx.hooks.tap(agentTurnBeforeHook, async (input) => {
             const idx = beforeIndex++
@@ -251,7 +250,6 @@ describe('AgentSessionRuntimeService plugin turn hooks', () => {
     await registry.registerPlugin(
       defineServerPlugin({
         id: 'fixture.turn-system-isolation',
-        hooks: [agentTurnBeforeHook, agentTurnAfterHook].map(({ id }) => ({ id, onError: 'pass' })),
         setup: (ctx) => {
           ctx.hooks.tap(agentTurnBeforeHook, async (input) => {
             beforeInputs.push(input)

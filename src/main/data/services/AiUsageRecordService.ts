@@ -27,6 +27,7 @@ import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
+import { type AgentSessionStats, EMPTY_AGENT_SESSION_STATS } from '@shared/ai/agentSessionStats'
 import {
   LocalAgentTurnUsageSchema,
   type LocalAgentUsageAgentSummary,
@@ -971,10 +972,19 @@ type UnifiedRawRow = {
   created_at: number
 }
 
-function parseJsonColumn<T>(value: string | T | null): T | null {
+function parseJsonColumn<T>(value: string | T | null, column: string, rowId: string): T | null {
   if (value === null) return null
   if (typeof value !== 'string') return value
-  return JSON.parse(value) as T
+  try {
+    return JSON.parse(value) as T
+  } catch (error) {
+    logger.warn('Failed to parse JSON column in ai_usage_record row', {
+      rowId,
+      column,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return null
+  }
 }
 
 function unifiedRawToRow(raw: UnifiedRawRow): AiUsageRecordReadModelRow {
@@ -1010,8 +1020,8 @@ function unifiedRawToRow(raw: UnifiedRawRow): AiUsageRecordReadModelRow {
     cost: raw.cost,
     costCurrency: raw.cost_currency,
     costSource: raw.cost_source,
-    costBreakdown: parseJsonColumn<AiUsageCostBreakdown>(raw.cost_breakdown),
-    pricingSnapshot: parseJsonColumn<AiUsagePricingSnapshot>(raw.pricing_snapshot),
+    costBreakdown: parseJsonColumn<AiUsageCostBreakdown>(raw.cost_breakdown, 'cost_breakdown', raw.id),
+    pricingSnapshot: parseJsonColumn<AiUsagePricingSnapshot>(raw.pricing_snapshot, 'pricing_snapshot', raw.id),
     timeFirstTokenMs: raw.time_first_token_ms,
     timeCompletionMs: raw.time_completion_ms,
     timeThinkingMs: raw.time_thinking_ms,
@@ -2201,7 +2211,10 @@ function rebuildMessageUsageProjectionTx(
     const nextStats = mergeMessageUsageProjection(row.stats, projection)
     const changed = !isDeepStrictEqual(row.stats, nextStats)
     if (changed) {
-      db.update(agentSessionMessageTable).set({ stats: nextStats }).where(eq(agentSessionMessageTable.id, ref.id)).run()
+      db.update(agentSessionMessageTable)
+        .set({ stats: nextStats, updatedAt: agentSessionMessageTable.updatedAt })
+        .where(eq(agentSessionMessageTable.id, ref.id))
+        .run()
     }
     return { changed, target: { ...ref, containerId: row.sessionId } }
   }
@@ -2487,6 +2500,13 @@ function messageReadModelEffects(refs: readonly MessageReadModelTarget[]): DataA
           entityIds
         }) as const
     ),
+    ...[...agentIdsBySession.keys()].map(
+      (sessionId) =>
+        ({
+          endpoint: '/agent-sessions/:sessionId/stats',
+          routeParams: { sessionId }
+        }) as const
+    ),
     ...(agentIds.length > 0
       ? [{ endpoint: '/agent-sessions/:sessionId/messages/:messageId', entityIds: agentIds } as const]
       : [])
@@ -2588,6 +2608,168 @@ export class AiUsageRecordService {
 
   timeline(query: AiUsageRecordTimelineServiceQuery): AiUsageRecordTimelineResponse {
     return getAiUsageRecordTimeline(query)
+  }
+
+  getAgentSessionStats(sessionId: string): AgentSessionStats {
+    const db = application.get('DbService').getDb()
+    const providerRow = db.get<{
+      invocation_count: number
+      cache_read_tokens: number
+      cache_write_tokens: number
+      no_cache_tokens: number
+      measured_output_tokens: number
+      generation_duration_ms: number
+      total_ttft_ms: number
+      ttft_invocation_count: number
+    }>(sql`
+      SELECT
+        COALESCE(SUM(r.request_count), 0) AS invocation_count,
+        COALESCE(SUM(COALESCE(r.cache_read_tokens, 0)), 0) AS cache_read_tokens,
+        COALESCE(SUM(COALESCE(r.cache_write_tokens, 0)), 0) AS cache_write_tokens,
+        COALESCE(SUM(
+          CASE
+            WHEN r.no_cache_tokens IS NOT NULL THEN r.no_cache_tokens
+            WHEN r.cache_read_tokens IS NOT NULL OR r.cache_write_tokens IS NOT NULL
+              THEN MAX(
+                0,
+                COALESCE(r.input_tokens, 0)
+                - COALESCE(r.cache_read_tokens, 0)
+                - COALESCE(r.cache_write_tokens, 0)
+              )
+            ELSE 0
+          END
+        ), 0) AS no_cache_tokens,
+        COALESCE(SUM(
+          CASE
+            WHEN r.output_tokens IS NOT NULL
+              AND r.time_completion_ms IS NOT NULL
+              AND r.time_completion_ms > 0
+              AND (
+                CASE
+                  WHEN r.time_first_token_ms IS NOT NULL AND r.time_first_token_ms < r.time_completion_ms
+                    THEN r.time_completion_ms - r.time_first_token_ms
+                  ELSE r.time_completion_ms
+                END
+              ) > 0
+              THEN r.output_tokens
+            ELSE 0
+          END
+        ), 0) AS measured_output_tokens,
+        COALESCE(SUM(
+          CASE
+            WHEN r.output_tokens IS NOT NULL
+              AND r.time_completion_ms IS NOT NULL
+              AND r.time_completion_ms > 0
+              AND (
+                CASE
+                  WHEN r.time_first_token_ms IS NOT NULL AND r.time_first_token_ms < r.time_completion_ms
+                    THEN r.time_completion_ms - r.time_first_token_ms
+                  ELSE r.time_completion_ms
+                END
+              ) > 0
+              THEN (
+                CASE
+                  WHEN r.time_first_token_ms IS NOT NULL AND r.time_first_token_ms < r.time_completion_ms
+                    THEN r.time_completion_ms - r.time_first_token_ms
+                  ELSE r.time_completion_ms
+                END
+              )
+            ELSE 0
+          END
+        ), 0) AS generation_duration_ms,
+        COALESCE(SUM(CASE WHEN r.time_first_token_ms IS NOT NULL THEN r.time_first_token_ms ELSE 0 END), 0) AS total_ttft_ms,
+        COUNT(r.time_first_token_ms) AS ttft_invocation_count
+      FROM agent_session_message m
+      CROSS JOIN ai_usage_record r
+      WHERE m.session_id = ${sessionId}
+        AND r.message_kind = 'agent-session'
+        AND r.message_id = m.id
+    `)
+
+    // CROSS JOIN locks agent_session_message as the outer loop so SQLite scans only this session
+    // instead of every agent-session row in ai_usage_record when ANALYZE stats are absent.
+    const latestTtftRow = db.get<{ latest_ttft_ms: number | null }>(sql`
+      SELECT r.time_first_token_ms AS latest_ttft_ms
+      FROM agent_session_message m
+      CROSS JOIN ai_usage_record r
+      WHERE m.session_id = ${sessionId}
+        AND r.message_kind = 'agent-session'
+        AND r.message_id = m.id
+        AND r.time_first_token_ms IS NOT NULL
+      ORDER BY r.created_at DESC, r.id DESC
+      LIMIT 1
+    `)
+
+    const localRow = db.get<{
+      turn_count: number
+      cache_read_tokens: number
+      cache_write_tokens: number
+      no_cache_tokens: number
+    }>(sql`
+      SELECT
+        COUNT(*) AS turn_count,
+        COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)), 0) AS cache_read_tokens,
+        COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)), 0) AS cache_write_tokens,
+        COALESCE(SUM(
+          CASE
+            WHEN json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') IS NOT NULL
+              THEN CAST(json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') AS INTEGER)
+            WHEN json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
+              OR json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL
+              THEN MAX(
+                0,
+                COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.inputTokens') AS INTEGER), 0)
+                - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)
+                - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)
+              )
+            ELSE 0
+          END
+        ), 0) AS no_cache_tokens
+      FROM agent_session_message m
+      WHERE m.session_id = ${sessionId}
+        AND json_valid(m.data)
+        AND json_type(m.data, '$.localTurnUsage') = 'object'
+        AND COALESCE(json_extract(m.data, '$.localTurnUsage.correlation'), 'unknown') != 'gateway'
+        AND NOT EXISTS (
+          SELECT 1
+          FROM ai_usage_record r
+          WHERE r.message_kind = 'agent-session'
+            AND r.message_id = m.id
+        )
+    `)
+
+    const invocationCount = (providerRow?.invocation_count ?? 0) + (localRow?.turn_count ?? 0)
+    if (invocationCount === 0) return EMPTY_AGENT_SESSION_STATS
+
+    const cacheReadTokens = (providerRow?.cache_read_tokens ?? 0) + (localRow?.cache_read_tokens ?? 0)
+    const cacheWriteTokens = (providerRow?.cache_write_tokens ?? 0) + (localRow?.cache_write_tokens ?? 0)
+    const noCacheTokens = (providerRow?.no_cache_tokens ?? 0) + (localRow?.no_cache_tokens ?? 0)
+    const observableCacheTokens = noCacheTokens + cacheReadTokens + cacheWriteTokens
+    const cacheHitRate = observableCacheTokens > 0 ? cacheReadTokens / observableCacheTokens : null
+
+    const measuredOutputTokens = providerRow?.measured_output_tokens ?? 0
+    const generationDurationMs = providerRow?.generation_duration_ms ?? 0
+    const tokensPerSecond =
+      measuredOutputTokens > 0 && generationDurationMs > 0 ? measuredOutputTokens / (generationDurationMs / 1000) : null
+
+    const ttftInvocationCount = providerRow?.ttft_invocation_count ?? 0
+    const avgTimeFirstTokenMs =
+      ttftInvocationCount > 0 ? Math.round((providerRow?.total_ttft_ms ?? 0) / ttftInvocationCount) : null
+    const latestTimeFirstTokenMs = latestTtftRow?.latest_ttft_ms ?? null
+
+    return {
+      invocationCount,
+      cacheHitRate,
+      cacheReadTokens,
+      cacheWriteTokens,
+      noCacheTokens,
+      tokensPerSecond,
+      measuredOutputTokens,
+      generationDurationMs,
+      avgTimeFirstTokenMs,
+      latestTimeFirstTokenMs,
+      ttftInvocationCount
+    }
   }
 }
 
