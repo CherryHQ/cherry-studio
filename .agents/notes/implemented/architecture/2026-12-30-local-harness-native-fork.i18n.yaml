@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-30-local-harness-native-fork.md
+2026-12-30-local-harness-native-fork.md: 4177a4c9f8e7d9e8cce3aa78a392e37f2675b53c
+2026-12-30-local-harness-native-fork.zh.md: ee60e3024acd1508a8da29d74688e35368b1e422
