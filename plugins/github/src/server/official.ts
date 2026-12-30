@@ -3,9 +3,9 @@ import * as z from 'zod'
 import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 
 import { definition } from './index'
+import { createReviewServer } from './reviewMcp'
 import { createReviewSurfaces, reviewSelection, reviewTarget } from './surfaces'
 
-declare const __GITHUB_LIVE__: boolean
 declare const __GITHUB_LABELS__: Record<string, Record<string, string>>
 
 const savedReview = z.object({ account: z.string(), target: reviewTarget })
@@ -14,6 +14,7 @@ export default defineServerPlugin({
   ...definition,
   setup(ctx) {
     definition.setup(ctx, (adapter) => {
+      ctx.registerMcpServer('review', () => createReviewServer(adapter, ctx.version))
       const surfaces = createReviewSurfaces(
         adapter,
         async (session, account) => {
@@ -21,8 +22,7 @@ export default defineServerPlugin({
           const saved = savedReview.safeParse(record?.value)
           return saved.success && saved.data.account === account ? [saved.data.target] : []
         },
-        __GITHUB_LABELS__,
-        __GITHUB_LIVE__
+        __GITHUB_LABELS__
       )
       ctx.registerSurfaces({
         ...surfaces,

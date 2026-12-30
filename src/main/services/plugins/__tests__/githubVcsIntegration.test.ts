@@ -263,6 +263,7 @@ describe('Official GitHub + official Git real-Git integration', () => {
         events: { emit: () => {} },
         hooks: { tap: () => noopDispose },
         registerSurfaces: () => noopDispose,
+        registerMcpServer: () => noopDispose,
         registerRpcRouter: (router) => {
           routers.set(pluginId, router)
           return noopDispose

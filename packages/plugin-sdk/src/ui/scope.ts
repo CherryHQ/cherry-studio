@@ -1,6 +1,14 @@
 import { type ClientLink, type ClientOptions, createORPCClient } from '@orpc/client'
 import type { AnyContractRouter, ContractRouterClient } from '@orpc/contract'
-import { type ComponentType, createContext, createElement, type ReactNode, use, useMemo } from 'react'
+import {
+  type ComponentType,
+  createContext,
+  createElement,
+  type ReactNode,
+  use,
+  useMemo,
+  useSyncExternalStore
+} from 'react'
 
 import type { DiffLineAnnotation, DiffLineRange, DiffViewSource } from '@cherrystudio/protocol/ui/diff'
 
@@ -37,7 +45,14 @@ export interface PluginDiffViewProps<TAnnotation = unknown> {
 export interface PluginUiHostBridge {
   getApi?(pluginId: string): PluginApi | undefined
   subscribeApi?(listener: () => void): () => void
-  invokeRpc(pluginId: string, path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
+  getGeneration?(pluginId: string): number | undefined
+  invokeRpc(
+    pluginId: string,
+    path: readonly string[],
+    input: unknown,
+    signal?: AbortSignal,
+    generation?: number
+  ): Promise<unknown>
   subscribeEvent<TPayload>(
     pluginId: string,
     event: string,
@@ -91,11 +106,14 @@ export function getPluginContextKey(pluginId: string, key: string): `plugin.${st
 
 export function createPluginRpcClient<TContract extends AnyContractRouter>(
   pluginId: string,
-  invokeRpc: PluginUiHostBridge['invokeRpc']
+  invokeRpc: PluginUiHostBridge['invokeRpc'],
+  generation?: number
 ): ContractRouterClient<TContract> {
   const link: ClientLink<Record<string, never>> = {
     call: (path: readonly string[], input: unknown, options: ClientOptions<Record<string, never>>) =>
-      invokeRpc(pluginId, path, input, options.signal)
+      generation === undefined
+        ? invokeRpc(pluginId, path, input, options.signal)
+        : invokeRpc(pluginId, path, input, options.signal, generation)
   }
   return createORPCClient<ContractRouterClient<TContract>>(link)
 }
@@ -118,6 +136,12 @@ export function PluginScopeProvider({
   readonly children: ReactNode
 }): ReactNode {
   const bridge = use(HostBridgeContext)
+  const readGeneration = () => bridge?.getGeneration?.(pluginId)
+  const generation = useSyncExternalStore(
+    bridge?.subscribeApi ?? (() => noopUnsubscribe),
+    readGeneration,
+    readGeneration
+  )
   // Bind `pluginId` in closure so plugin components only receive frozen, capability-scoped handles.
   const scope = useMemo<BoundPluginScope>(() => {
     const requireBridge = (): PluginUiHostBridge => {
@@ -177,7 +201,10 @@ export function PluginScopeProvider({
         return bridge?.subscribeApi?.(listener) ?? noopUnsubscribe
       },
       invokeRpc(path: readonly string[], input: unknown, signal?: AbortSignal) {
-        return requireBridge().invokeRpc(pluginId, path, input, signal)
+        const host = requireBridge()
+        return generation === undefined
+          ? host.invokeRpc(pluginId, path, input, signal)
+          : host.invokeRpc(pluginId, path, input, signal, generation)
       },
       subscribeEvent,
       usePersistCache<T>(key: string, initialValue: T) {
@@ -199,7 +226,7 @@ export function PluginScopeProvider({
         return bridge?.DiffViewComponent
       }
     })
-  }, [bridge, pluginId])
+  }, [bridge, pluginId, generation])
 
   const content = createElement(BoundPluginScopeContext, { value: scope }, children)
   return bridge?.wrapScope ? bridge.wrapScope(content) : content

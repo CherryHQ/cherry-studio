@@ -27,7 +27,6 @@ export default defineConfig({
   publicDir: false,
   envDir: false,
   define: {
-    __GITHUB_LIVE__: 'false',
     __GITHUB_LABELS__: JSON.stringify(languages)
   },
   plugins: [
@@ -46,13 +45,11 @@ export default defineConfig({
             fileName: namespace + '/assets/' + name,
             source: readFileSync('src/ui/assets/' + source)
           })
-        for (const route of ['detail', 'inbox', 'issues', 'create']) {
-          this.emitFile({
-            type: 'asset',
-            fileName: namespace + '/apps/' + route + '.html',
-            source: readFileSync('src/page.html')
-          })
-        }
+        this.emitFile({
+          type: 'asset',
+          fileName: namespace + '/apps/index.html',
+          source: readFileSync('src/page.html')
+        })
       }
     }
   ],

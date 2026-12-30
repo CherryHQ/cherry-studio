@@ -1,4 +1,4 @@
-import * as DialogPrimitive from '@radix-ui/react-dialog'
+import * as DialogPrimitive from 'radix-ui/dialog'
 import * as React from 'react'
 import { Drawer as DrawerPrimitive } from 'vaul'
 

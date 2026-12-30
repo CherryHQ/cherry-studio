@@ -1,3 +1,4 @@
+import type { McpServerFactory } from '@modelcontextprotocol/server'
 import { ORPCError } from '@orpc/client'
 import { type AnyContractRouter, eventIterator, oc } from '@orpc/contract'
 import { type AnyRouter, call, implement, isProcedure, os } from '@orpc/server'
@@ -262,9 +263,12 @@ export interface ServerPluginContext {
   readonly hooks: {
     tap<TInput, TOutput, TMode extends HookMode>(
       token: HookToken<TInput, TOutput, TMode>,
-      handler: HookHandler<TInput, TOutput>
+      handler: HookHandler<TInput, TOutput>,
+      options?: { readonly onError?: HookOnErrorMode }
     ): Disposable
   }
+  /** Register during official package setup. The key preserves mounts across releases. */
+  registerMcpServer(key: string, factory: McpServerFactory): Disposable
   registerSurfaces(provider: SurfaceProvider): void
   registerRpcRouter(router: AnyRouter): Disposable
   registerProvider<TProvider>(token: ProviderToken<TProvider>, provider: TProvider): Disposable
@@ -274,7 +278,6 @@ export interface ServerPluginContext {
 
 export interface ServerPluginModule {
   readonly execution?: ExecutionProfile
-  readonly hooks?: readonly { readonly id: string; readonly onError: HookOnErrorMode }[]
   readonly id: string
   readonly version?: string
   readonly setup?: (

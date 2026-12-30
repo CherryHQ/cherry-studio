@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { getI18n } from 'react-i18next'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -16,35 +16,73 @@ afterEach(() => {
   Object.assign(window.api, { backup: originalBackup })
 })
 
-it.each([
+const managers = [
   [
     'listLocalBackupFiles',
     'deleteLocalBackupFile',
-    () => <LocalBackupManager visible onClose={vi.fn()} localBackupDir="/backups" />
+    (path = '/backups', visible = true) => (
+      <LocalBackupManager visible={visible} onClose={vi.fn()} localBackupDir={path} />
+    )
   ],
   [
     'listWebdavFiles',
     'deleteWebdavFile',
-    () => <WebdavBackupManager visible onClose={vi.fn()} webdavConfig={{ webdavHost: 'https://example.com' }} />
+    (path = '/backups', visible = true) => (
+      <WebdavBackupManager
+        visible={visible}
+        onClose={vi.fn()}
+        webdavConfig={{ webdavHost: 'https://example.com', webdavPath: path }}
+      />
+    )
   ],
   [
     'listS3Files',
     'deleteS3File',
-    () => (
+    (path = '/backups', visible = true) => (
       <S3BackupManager
-        visible
+        visible={visible}
         onClose={vi.fn()}
         s3Config={{
           endpoint: 'https://example.com',
           region: 'us-east-1',
           bucket: 'backups',
+          root: path,
           accessKeyId: 'test',
           secretAccessKey: 'test'
         }}
       />
     )
   ]
-] as const)('%s keeps only remaining files selected after a partial deletion', async (list, remove, manager) => {
+] as const
+
+it.each(managers)('%s ignores a late listing from the previous backup location', async (list, _, manager) => {
+  const file = { fileName: 'Work.zip', modifiedTime: '2026-01-05T10:00:00Z', size: 128 }
+  const old = Promise.withResolvers<(typeof file)[]>()
+  Object.assign(window.api, { backup: { [list]: vi.fn().mockReturnValueOnce(old.promise).mockResolvedValue([file]) } })
+
+  const view = render(manager('/home'))
+  view.rerender(manager('/home', false))
+  view.rerender(manager('/work'))
+  await screen.findByText('Work.zip')
+  await act(async () => old.resolve([{ ...file, fileName: 'Home.zip' }]))
+
+  expect(screen.queryByText('Home.zip')).toBeNull()
+  expect(screen.getByText('Work.zip')).toBeVisible()
+})
+
+it.each(managers)('%s clears old files even when the new location fails to load', async (list, _, manager) => {
+  const files = [{ fileName: 'Home.zip', modifiedTime: '2026-01-05T10:00:00Z', size: 128 }]
+  const read = vi.fn().mockResolvedValueOnce(files).mockRejectedValueOnce(new Error('Storage unavailable'))
+  Object.assign(window.api, { backup: { [list]: read } })
+
+  const view = render(manager('/home'))
+  await screen.findByText('Home.zip')
+  view.rerender(manager('/work'))
+  await screen.findByText(getI18n().t('common.no_results'))
+  expect(screen.queryByText('Home.zip')).toBeNull()
+})
+
+it.each(managers)('%s keeps only remaining files selected after a partial deletion', async (list, remove, manager) => {
   await getI18n().changeLanguage('en-us')
   const files = ['Monday.zip', 'Tuesday.zip'].map((fileName) => ({
     fileName,

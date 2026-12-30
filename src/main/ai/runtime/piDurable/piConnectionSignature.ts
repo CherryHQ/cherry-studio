@@ -8,6 +8,7 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
+import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
   DEFAULT_AGENT_MCP_WARM_TIMEOUT_MS,
@@ -148,7 +149,7 @@ export async function capturePiConnectionSnapshot(
       ? [{ serverId: server.id, tools: catalog.listTools(server.id, { audience: 'model', includeDisabled: false }) }]
       : []
   )
-  const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
+  const apiKeys = providerService.getApiKeysForRuntime(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const compactionPercent = globalCompactionPercent()
@@ -171,7 +172,11 @@ export async function capturePiConnectionSnapshot(
     enabledSkills,
     workspaceSkillPaths,
     // The filtered catalog below captures enablement. Keep live approval choices out of the key.
-    mcpServers: mcpServers.map((server) => ('id' in server ? { ...server, toolSettings: undefined } : server)),
+    mcpServers: mcpServers.map((server) =>
+      'id' in server
+        ? { ...server, toolSettings: undefined, mount: hostedRegistration(server)?.mountKey(agent.id) }
+        : server
+    ),
     mcpInstructions,
     linkedChannel,
     notificationContext,

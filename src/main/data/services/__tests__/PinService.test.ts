@@ -382,4 +382,78 @@ describe('PinService', () => {
       expect(remaining[1].orderKey).toBe(c.orderKey)
     })
   })
+
+  describe('onPinsChanged', () => {
+    it('emits membership and order events for pin, unpin, reorder, and reorderBatch without firing on idempotent repeat pins', () => {
+      const events: Array<{ kind: 'membership' | 'order'; entityType: string; entityIds: readonly string[] }> = []
+      const sub = pinService.onPinsChanged((event) => events.push(event))
+
+      try {
+        const first = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+        // Repeat pin is idempotent and must not fire another event.
+        pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+        const second = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_2 })
+
+        pinService.reorder(second.id, { before: first.id })
+        pinService.reorderBatch([{ id: first.id, anchor: { before: second.id } }])
+        pinService.unpin(first.id)
+
+        expect(events).toEqual([
+          { kind: 'membership', entityType: 'session', entityIds: [ENTITY_ID_1] },
+          { kind: 'membership', entityType: 'session', entityIds: [ENTITY_ID_2] },
+          { kind: 'order', entityType: 'session', entityIds: [ENTITY_ID_2] },
+          { kind: 'order', entityType: 'session', entityIds: [ENTITY_ID_1] },
+          { kind: 'membership', entityType: 'session', entityIds: [ENTITY_ID_1] }
+        ])
+      } finally {
+        sub.dispose()
+      }
+    })
+  })
+
+  describe('unpinByEntity, batch lookup, and onPinChanged', () => {
+    it('unpins idempotently by (entityType, entityId) and emits read-model and onPinChanged events', () => {
+      const events: Array<{ entityType: string; entityId: string; pinned: boolean }> = []
+      const sub = pinService.onPinChanged((event) => events.push(event))
+      try {
+        const created = pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+        // Repeat pin is idempotent and must not emit a duplicate event.
+        pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+        expect(events).toEqual([{ entityType: 'session', entityId: ENTITY_ID_1, pinned: true }])
+
+        notifyDataApiDataChangeMock.mockClear()
+        expect(pinService.unpinByEntity('session', ENTITY_ID_1)).toBe(true)
+        expect(pinService.isPinned('session', ENTITY_ID_1)).toBe(false)
+        expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+          { endpoint: '/pins', kind: 'membership', entityIds: [created.id] },
+          { endpoint: '/pins/:id', entityIds: [created.id] },
+          { endpoint: '/agent-sessions', kind: 'membership', dimension: 'pinned', entityIds: [ENTITY_ID_1] }
+        ])
+        expect(events).toEqual([
+          { entityType: 'session', entityId: ENTITY_ID_1, pinned: true },
+          { entityType: 'session', entityId: ENTITY_ID_1, pinned: false }
+        ])
+
+        notifyDataApiDataChangeMock.mockClear()
+        expect(pinService.unpinByEntity('session', ENTITY_ID_1)).toBe(false)
+        expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+        expect(events).toHaveLength(2)
+      } finally {
+        sub.dispose()
+      }
+    })
+
+    it('batch-checks pinned entity IDs scoped by entityType', () => {
+      pinService.pin({ entityType: 'session', entityId: ENTITY_ID_1 })
+      pinService.pin({ entityType: 'session', entityId: ENTITY_ID_3 })
+      pinService.pin({ entityType: 'topic', entityId: ENTITY_ID_2 })
+
+      expect(pinService.getPinnedEntityIds('session', [])).toEqual(new Set())
+      expect(pinService.getPinnedEntityIds('session', [ENTITY_ID_1, ENTITY_ID_2, ENTITY_ID_3, ENTITY_ID_1])).toEqual(
+        new Set([ENTITY_ID_1, ENTITY_ID_3])
+      )
+      expect(pinService.isPinned('session', ENTITY_ID_1)).toBe(true)
+      expect(pinService.isPinned('session', ENTITY_ID_2)).toBe(false)
+    })
+  })
 })

@@ -2,6 +2,36 @@ import type { StandardJSONSchemaV1, StandardSchemaV1 } from '@standard-schema/sp
 
 import type { PluginEventMeta, PluginEventSource } from '@cherrystudio/protocol/domain/plugin-event'
 
+export type {
+  McpServer,
+  McpServerType,
+  McpServerInstallSource,
+  McpServerOrigin,
+  McpSessionOwner,
+  McpServerInstructions,
+  McpServerLogEntry,
+  McpProgressEvent,
+  McpTool,
+  McpPrompt,
+  McpPromptArguments,
+  McpResource,
+  McpResourceTemplate,
+  McpSkill,
+  McpSkillEntry,
+  McpEventDescriptor,
+  McpEventDeliveryMode,
+  McpEventSubscriptionScope,
+  McpEventSubscriptionLifecycle,
+  McpEventPermissionProfile,
+  McpEventSubscriptionStatus,
+  McpEventSubscriptionReasonCode,
+  McpEventCatalogItem,
+  McpEventSubscriptionSummary,
+  McpTaskStatus,
+  McpTaskSummary,
+  McpTaskDetail
+} from '@cherrystudio/protocol/domain/mcp'
+
 export type { PluginEventMeta, PluginEventSource, StandardJSONSchemaV1, StandardSchemaV1 }
 
 export interface SettingsFieldSchema {
@@ -532,6 +562,7 @@ export interface PluginDescriptorSummary {
 }
 
 export interface PluginRpcCallRequest {
+  readonly generation?: number
   readonly pluginId: string
   readonly path: readonly string[]
   readonly input: unknown

@@ -21,6 +21,7 @@ sources:
   - src/main/ai/toolApproval/nativeInspection.ts
   - src/main/ai/toolApproval/pathContainment.ts
   - src/main/ai/toolApproval/mcpAccess.ts
+  - src/main/ai/mcp/hostedMount.ts
   - src/main/ai/toolApproval/mcpApproval.ts
   - src/main/ai/toolApproval/claudeGate.ts
   - src/main/ai/toolApproval/chatGate.ts
@@ -499,6 +500,10 @@ automation surface. An external tool named `mcp__browser__click` follows its own
 server settings.
 
 ### MCP approval contract
+
+[Official plugin tools](../plugin/README.md#mount-a-plugins-mcp-tools) require a mount on the calling Agent. Main rechecks the registration, mount, session, tool name, arguments and switches after approval and before dispatch. Only a request for roots needs a worktree. Skill reads and event watches retain the selected server’s identity across their own approval prompts. Removing and reselecting a server invalidates outstanding approvals. A plugin's own read-only annotation cannot grant automatic approval.
+
+Pi and [Claude Code subagents](https://code.claude.com/docs/en/sub-agents#available-tools) inherit their Agent's mounts and tool restrictions by default, just as they do for other MCP servers. Each call needs its own approval decision. In Claude Code, `PreToolUse` covers automatic approvals and `canUseTool` handles requests that need confirmation. The bridge consumes a matching, single-use grant before dispatch.
 
 The host resolves the mounted tool by its original identity in
 `toolApproval/mcpAccess.ts`. Main passes the resulting facts to `authorizeTool` in

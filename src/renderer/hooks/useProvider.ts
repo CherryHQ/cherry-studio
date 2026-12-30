@@ -173,9 +173,12 @@ export function useProviderMutations(providerId: string) {
   const enableProvider = useCallback(() => updateProvider({ isEnabled: true }), [updateProvider])
 
   const updateAuthConfig = useCallback(
-    async (authConfig: AuthConfig) => {
+    async (authConfig: AuthConfig, clearAuthCredentials?: boolean) => {
       try {
-        await patchTrigger({ params: { providerId }, body: { authConfig } })
+        await patchTrigger({
+          params: { providerId },
+          body: { authConfig, ...(clearAuthCredentials && { clearAuthCredentials }) }
+        })
       } catch (error) {
         logger.error('Failed to update auth config', { providerId, error })
         throw error
@@ -260,7 +263,6 @@ export function useProviderAuthConfig(providerId: string) {
     params: { providerId },
     enabled: !!providerId
   })
-  // Schema: GET /providers/:id/auth-config -> AuthConfig | null
   return { ...result, data: result.data }
 }
 

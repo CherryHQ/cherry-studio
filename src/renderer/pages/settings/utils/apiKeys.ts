@@ -1,4 +1,6 @@
-import { compact, uniq } from 'es-toolkit/compat'
+import { compact } from 'es-toolkit/compat'
+
+import { isCredentialPlaceholder, preferenceAddress, revealCredential } from '@renderer/utils/vaultCredentials'
 
 export type ApiKeyValidity =
   | {
@@ -11,7 +13,9 @@ export type ApiKeyValidity =
     }
 
 export function normalizeApiKeys(keys: string[]): string[] {
-  return uniq(compact(keys.map((key) => key.trim())))
+  return compact(keys.map((key) => key.trim())).filter(
+    (key, i, all) => isCredentialPlaceholder(key) || all.indexOf(key) === i
+  )
 }
 
 export function validateApiKey(
@@ -49,4 +53,13 @@ export function removeApiKey(keys: string[], index: number): string[] | null {
   }
 
   return normalizeApiKeys(keys.filter((_, itemIndex) => itemIndex !== index))
+}
+
+// Vault slots use array indexes. Move only the last key into a deleted slot.
+export async function removeStoredApiKey(keys: string[], index: number, name: string, id: string) {
+  const last = keys.length - 1
+  if (index < 0 || index >= last || !isCredentialPlaceholder(keys[last])) return removeApiKey(keys, index)
+  const next = keys.slice(0, last)
+  next[index] = await revealCredential(preferenceAddress(name, id, 'apiKeys', String(last)))
+  return next
 }

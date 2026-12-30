@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-28-official-plugin-contract-v1.md) | 中文
 
+[在线更新决策](../architecture/2026-12-29-official-plugin-online-updates.md)接受同一主版本内兼容的 Schema 标签。服务端入口、显式插槽和离线校验要求保持不变。
+
 ## 问题
 
 过去，生成的示例能打包，安装器却会拒绝它的入口。宿主还会为服务端自动添加未声明的面板。首发时需要统一入口格式，由插件明确声明展示位置。
@@ -38,7 +40,7 @@ CLI 与宿主使用同一套离线清单校验。检查包时绝不执行其中�
 
 ## 决策
 
-官方 `schema-v1.0.0` 扩展要求服务端入口，拒绝 `native.ui` 和托管 MCP 声明。可选的 Worker 使用同一份 Schema，必须声明 `ui.worker` 权限、协议版本 1、插槽 ID 和对应入口。执行审批仍绑定具体归档。路由只声明页面 ID，服务端分别声明 `panel` 和 `launchpad`。
+官方 v1 扩展要求服务端入口，拒绝 `native.ui` 和托管 MCP 声明。可选的 Worker 使用同一份 Schema，必须声明 `ui.worker` 权限、协议版本 1、插槽 ID 和对应入口。执行审批仍绑定具体归档。服务端分别声明 `panel` 和 `launchpad`，两者共用[一个页面入口](2026-12-30-official-plugin-page-entry.md)。
 
 ## 兼容与迁移
 
@@ -46,7 +48,7 @@ CLI 与宿主使用同一套离线清单校验。检查包时绝不执行其中�
 
 ## 后果
 
-在插槽中使用 `label` 或在路由上设置标记的开发样包需要改用 `labelKey` 并明确声明展示位置。通过结构校验的示例仍需有效的服务端导出、已签名的目录记录和用户批准。页面样式保留在 WebView 内。
+在插槽中使用 `label` 或使用 `routes` 表的开发样包需要改用 `labelKey` 并明确声明展示位置。通过结构校验的示例仍需有效的服务端导出、已签名的目录记录和用户批准。页面样式保留在 WebView 内。
 
 ## 验证
 

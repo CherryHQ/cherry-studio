@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-27-diff-review-state-layout-and-performance.md
+2026-12-27-diff-review-state-layout-and-performance.md: 57f99df5df29b16201f86d5d2b5beb903e4d191b
+2026-12-27-diff-review-state-layout-and-performance.zh.md: a7b9180319565ab9f6504ecb7be691fe821569b0

@@ -358,6 +358,8 @@ export class CherryCloudService extends BaseService {
     syncedAt: number
     result: CherryCloudModelSyncResult
   } | null = null
+  /** Counts snapshot drops, so a refresh that was reading during one does not cache what it read. */
+  private modelSnapshotDrops = 0
   private autoPolicyCache: {
     generation: number
     origin: string
@@ -983,6 +985,7 @@ export class CherryCloudService extends BaseService {
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
       if (!this.cloudState.session) return { outcome: 'signed-out', status: this.currentStatus() }
       const generation = this.sessionGeneration
+      const snapshotDrops = this.modelSnapshotDrops
       const plansRead = this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline })
       // The policy is read again once the plans answer, so it sees any plan they show. Only the policy waits for
       // them; this refresh and the syncs queued behind it never wait for the policy.
@@ -1052,7 +1055,8 @@ export class CherryCloudService extends BaseService {
       this.accountFact = nextAccount
       this.modelFact = nextModels
       this.plansFact = nextPlans
-      this.modelSyncCache = nextCache
+      // A refusal or a resume dropped the snapshot while these reads ran, so the next check reads again.
+      this.modelSyncCache = snapshotDrops === this.modelSnapshotDrops ? nextCache : null
       const receipt = this.publishAccountReceipt(reason)
       return { outcome: succeeded ? 'refreshed' : 'failed', receipt }
     })
@@ -1196,6 +1200,7 @@ export class CherryCloudService extends BaseService {
     this.autoPolicyRead?.controller.abort()
     this.autoPolicyRead = null
     this.modelSyncCache = null
+    this.modelSnapshotDrops += 1
     if (this.autoPolicyCache) this.autoPolicyCache = { ...this.autoPolicyCache, fetchedAt: Number.NEGATIVE_INFINITY }
     this.autoPolicyCommittedSeq = this.autoPolicySeq
   }

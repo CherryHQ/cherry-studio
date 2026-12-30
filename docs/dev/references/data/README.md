@@ -60,6 +60,7 @@ Cherry Studio divides persistence and runtime state across four primary data sys
 | [Cache Overview](./cache-overview.md) / [Usage](./cache-usage.md) / [Schema Guide](./cache-schema-guide.md) | Three-tier cache architecture, hooks/service APIs, and fixed/template cache keys |
 | [Preference Overview](./preference-overview.md) / [Usage](./preference-usage.md) / [Schema Guide](./preference-schema-guide.md) | User preference architecture, `usePreference`/`PreferenceService`, and adding keys |
 | [DataApi Overview](./data-api-overview.md) / [In Renderer](./data-api-in-renderer.md) / [In Main](./data-api-in-main.md) | RESTful IPC architecture, `useQuery`/`useMutation`, handlers, services, and data change notifications |
+| [Credential vault](../security/credential-vault.md) | Storage, migration and recovery of credentials |
 | [App State Overview](./app-state-overview.md) | Owner-private continuity markers (`app_state`) rules and key registry |
 
 ### Database, API standards & testing

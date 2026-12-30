@@ -1,52 +1,64 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 
-import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   createPluginCache,
   invokePluginRpc,
   isDefinedServerPlugin,
+  type ServerPluginContext,
   resolveRouterProcedure
 } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 
 import type { ReviewSummaryProps } from '../src/reviewSummary'
 
-async function load() {
-  const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
-  const path = join(output, manifest.extensions['com.cherryai.studio'].native.server)
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  execFile: vi.fn()
+}))
+
+async function load(dir = output) {
+  const manifest = JSON.parse(readFileSync(join(dir, 'plugin.json'), 'utf8'))
+  const path = join(dir, manifest.extensions['com.cherryai.studio'].native.server)
   const entry = (await import(/* @vite-ignore */ path)).default
   expect(entry).toMatchObject({ id: manifest.name, version: manifest.version })
   return entry
 }
 
+function build(cwd: string, dir: string) {
+  execFileSync(process.execPath, ['--run', 'build'], {
+    cwd,
+    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: dir, NODE_ENV: 'production' }
+  })
+}
+
 let output: string
 beforeAll(() => {
-  // Build once inside the workspace so the entry resolves the same host SDK as the test.
+  // Build inside the workspace so the entry resolves the same host SDK as the test.
   output = mkdtempSync(join(process.cwd(), '.plugin-test-'))
-  execFileSync(process.execPath, ['--run', 'build'], {
-    cwd: 'plugins/github',
-    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: output, NODE_ENV: 'production' }
-  })
+  build('plugins/github', output)
 }, 60000)
 
 afterAll(() => {
   if (output) rmSync(output, { recursive: true, force: true })
 })
 
-it('ships one server and only isolated HTML for the GitHub pages', async () => {
+it('ships one server, its summary Worker and one isolated GitHub page from the checked-in manifest', async () => {
   const manifest = readFileSync('plugins/github/plugin.json')
   expect(readFileSync(join(output, 'plugin.json'))).toEqual(manifest)
   const { name, version, extensions } = JSON.parse(manifest.toString())
   const root = join(output, 'com.cherryai.studio')
   expect(Object.keys(extensions['com.cherryai.studio'].native)).toEqual(['server'])
-  expect(extensions['com.cherryai.studio'].hostAccess).toEqual(['agent.context.provide'])
-  expect(readdirSync(root).sort()).toEqual(['apps', 'assets', 'server'])
+  expect(extensions['com.cherryai.studio'].hostAccess).toEqual(['agent.context.provide', 'ui.worker'])
+  expect(readdirSync(root).sort()).toEqual(['apps', 'assets', 'server', 'workers'])
   const artwork = readdirSync(join(root, 'assets')).sort()
   expect(artwork).toEqual(['icon.svg', 'issues.svg', 'pr-review.svg'])
   expect(new Set(artwork.map((file) => readFileSync(join(root, 'assets', file), 'utf8'))).size).toBe(3)
@@ -56,19 +68,42 @@ it('ships one server and only isolated HTML for the GitHub pages', async () => {
   expect(server).toContain(version)
   expect(server).toContain('vcs.repository')
   expect(server).toContain('@cherrystudio/plugin-sdk/server')
+  expect(server).toContain('@modelcontextprotocol/server')
   expect(server).not.toMatch(/@cherrystudio\/(plugin-vcs|plugin-sdk\/ui|ui)|from ['"]react/)
   const registerSurfaces = vi.fn()
+  const registerMcpServer = vi.fn()
   await (
     await load()
-  ).setup({ system: {}, paths: {}, storage: {}, registerRpcRouter: vi.fn(), registerSurfaces, hooks: { tap: vi.fn() } })
+  ).setup({
+    system: {},
+    paths: {},
+    storage: {},
+    registerRpcRouter: vi.fn(),
+    registerSurfaces,
+    registerMcpServer,
+    hooks: { tap: vi.fn() }
+  })
+  expect(registerMcpServer).toHaveBeenCalledExactlyOnceWith('review', expect.any(Function))
+  expect(extensions['com.cherryai.studio'].contributes?.mcpServers).toBeUndefined()
   expect(registerSurfaces).toHaveBeenCalledOnce()
   const { declaration } = registerSurfaces.mock.calls[0][0]
-  expect(declaration.routes.map(({ id }: { id: string }) => id)).toEqual(['detail', 'inbox', 'issues', 'create'])
-  for (const { id } of declaration.routes) {
-    const page = readFileSync(join(root, 'apps', id + '.html'), 'utf8')
-    expect(page).toContain('/model')
-    expect(page).not.toMatch(/<script[^>]+src=|@cherrystudio|window\.api/)
-  }
+  expect(declaration.summary.id).toBe(extensions['com.cherryai.studio'].workers.summary.id)
+  expect(declaration).toMatchObject({
+    launchpad: [
+      { id: 'pr-review', route: 'inbox', artwork: 'pr-review.svg' },
+      { id: 'issues', route: 'issues', artwork: 'issues.svg' }
+    ],
+    header: { id: 'github-header-actions' },
+    badge: { id: 'pr-status', defaultVisible: false },
+    workspace: { id: 'github-repo' },
+    panel: { id: 'github-pr', requiresWorkspace: true }
+  })
+  expect(readdirSync(join(root, 'apps'))).toEqual(['index.html'])
+  expect(declaration).not.toHaveProperty('routes')
+  const page = readFileSync(join(root, 'apps/index.html'), 'utf8')
+  expect(page).toBe(readFileSync('plugins/github/src/page.html', 'utf8'))
+  expect(page).toContain('/model')
+  expect(page).not.toMatch(/<script[^>]+src=|@cherrystudio|window\.api/)
   const locales = 'plugins/github/src/locales'
   const sources = readdirSync(locales).filter((file) => file.endsWith('.json'))
   expect(Object.keys(declaration.i18n)).toHaveLength(sources.length)
@@ -86,16 +121,152 @@ it('ships one server and only isolated HTML for the GitHub pages', async () => {
   }
 })
 
-it('runs the packaged React filter in independent Workers and rejects retired handlers', async ({ onTestFinished }) => {
-  const folder = mkdtempSync(join(process.cwd(), '.plugin-test-'))
-  onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
-  execFileSync(process.execPath, ['--run', 'build:live'], {
-    cwd: 'plugins/github',
-    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: folder, NODE_ENV: 'production' }
+it('scopes the packaged review tool to one repository and credential per call without opening a page', async () => {
+  const plugin = await load()
+  const registerMcpServer = vi.fn()
+  const remote = (name: string, host = 'github.com') => ({ name: 'origin', url: `https://${host}/trial/${name}.git` })
+  const remotes = new Map([
+    ['/one', [remote('widgets'), { name: 'mirror', url: 'git@github.com:TRIAL/widgets.git' }]],
+    ['/two', [remote('tools', 'trial.ghe.com')]],
+    ['/ambiguous', [remote('widgets'), { ...remote('fork'), name: 'upstream' }]]
+  ])
+  const vcs = { id: 'cherry.git', detectRepository: async (path: string) => ({ remotes: remotes.get(path) ?? [] }) }
+  await plugin.setup({
+    system: { findExecutable: async () => 'fixture-gh', shellEnv: async () => ({}) },
+    paths: {},
+    storage: { kv: { list: async () => [{ key: 'settings.github.host', record: { value: 'trial.ghe.com' } }] } },
+    getProviders: () => [vcs],
+    registerRpcRouter: vi.fn(),
+    registerSurfaces: vi.fn(),
+    registerMcpServer,
+    hooks: { tap: vi.fn() }
   })
-  const manifest = JSON.parse(readFileSync(join(folder, 'plugin.json'), 'utf8'))
+  const factory: Parameters<ServerPluginContext['registerMcpServer']>[1] = registerMcpServer.mock.calls[0][1]
+  const connect = async (...paths: string[]) => {
+    const [transport, wire] = InMemoryTransport.createLinkedPair()
+    const server = serveStdio(factory, { transport: wire, legacy: 'reject' })
+    const client = new Client(
+      { name: 'review-test', version: '1' },
+      {
+        capabilities: { roots: {} },
+        versionNegotiation: { mode: { pin: '2026-07-28' } },
+        inputRequired: { autoFulfill: true }
+      }
+    )
+    client.setRequestHandler('roots/list', async () => ({
+      roots: paths.map((path) => ({ uri: pathToFileURL(path).href }))
+    }))
+    onTestFinished(async () => {
+      await client.close()
+      await server.close()
+    })
+    await client.connect(transport)
+    return client
+  }
+  const [one, two] = await Promise.all([connect('/one'), connect('/two')])
+  const call = (client: Client, signal?: AbortSignal, args: Record<string, unknown> = { number: 42 }) =>
+    client.callTool({ name: 'get_pull_request', arguments: args }, { signal })
+  const { tools } = await one.listTools()
+  expect(tools.map((tool) => tool.name)).toEqual(['get_pull_request'])
+  expect(tools[0].inputSchema).toMatchObject({ required: ['number'], additionalProperties: false })
+  for (const args of [{ number: 0 }, { number: 1.5 }, { number: 2 ** 31 }, { number: 42, workspacePath: '/two' }]) {
+    await expect(call(one, undefined, args)).resolves.toMatchObject({ isError: true })
+  }
+  for (const roots of [[], ['/one', '/two'], ['/ambiguous'], ['/missing']]) {
+    await expect(call(await connect(...roots))).resolves.toMatchObject({ isError: true })
+  }
+  expect(execFile).not.toHaveBeenCalled()
+
+  let token = 'first'
+  let viewer = 'alice'
+  const pending = new Map<string, () => void>()
+  vi.mocked(execFile).mockImplementation((_file, args, options: any, done: any) => {
+    const host = options.env.GH_HOST
+    if (args[0] === '--version') done(null, 'gh version 2.80.0', '')
+    else if (args[0] === 'auth' && args[1] === 'status') done(null, `Logged in to ${host} account alice`, '')
+    else if (args[0] === 'auth' && args[1] === 'token') done(null, token, '')
+    else {
+      const name = args.find((arg) => arg.startsWith('name='))?.slice(5)
+      if (!name) throw new Error('Missing repository name')
+      expect(args).toEqual(expect.arrayContaining(['api', 'graphql', 'owner=trial', 'number=42']))
+      expect(host).toBe(name === 'tools' ? 'trial.ghe.com' : 'github.com')
+      expect(options.env.GH_TOKEN).toBe(token)
+      expect(options.env.GH_ENTERPRISE_TOKEN).toBe(token)
+      const repository = {
+        nameWithOwner: `trial/${name}`,
+        pullRequest: { number: 42, title: name, state: 'OPEN', body: 'private' }
+      }
+      pending.set(name, () => done(null, JSON.stringify({ data: { viewer: { login: viewer }, repository } }), ''))
+      options.signal.addEventListener('abort', () => done(new DOMException('Cancelled', 'AbortError')), { once: true })
+    }
+    return {} as ReturnType<typeof execFile>
+  })
+  const first = call(one)
+  const second = call(two)
+  await vi.waitFor(() => expect(pending.size).toBe(2))
+  pending.get('tools')!()
+  pending.get('widgets')!()
+  const [a, b] = await Promise.all([first, second])
+  if (a.content[0].type !== 'text' || b.content[0].type !== 'text') throw new Error('Missing review result')
+  expect(JSON.parse(a.content[0].text)).toEqual({ number: 42, title: 'widgets', state: 'OPEN' })
+  expect(JSON.parse(b.content[0].text)).toEqual({ number: 42, title: 'tools', state: 'OPEN' })
+
+  pending.clear()
+  const abort = new AbortController()
+  const cancelled = call(one, abort.signal)
+  const other = call(two)
+  await vi.waitFor(() => expect(pending.size).toBe(2))
+  abort.abort()
+  pending.get('tools')!()
+  await expect(cancelled).rejects.toThrow()
+  await expect(other).resolves.toEqual(b)
+  for (const change of ['login', 'viewer', 'repository']) {
+    pending.clear()
+    const stale = call(one)
+    await vi.waitFor(() => expect(pending.has('widgets')).toBe(true))
+    if (change === 'login') token = 'new-login'
+    if (change === 'viewer') viewer = 'bob'
+    if (change === 'repository') remotes.set('/one', [remote('other')])
+    pending.get('widgets')!()
+    await expect(stale).resolves.toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining('Cannot verify') }]
+    })
+    viewer = 'alice'
+  }
+})
+
+it('uses the Worker ID from the manifest in the packaged summary', async ({ onTestFinished }) => {
+  const fixture = mkdtempSync(join(process.cwd(), 'plugins/github/.plugin-test-'))
+  onTestFinished(() => rmSync(fixture, { recursive: true, force: true }))
+  for (const path of ['package.json', 'build.mjs', 'vite.config.ts', 'src']) {
+    cpSync(join('plugins/github', path), join(fixture, path), { recursive: true })
+  }
+  const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
+  manifest.extensions['com.cherryai.studio'].workers.summary.id = 'review-fixture'
+  writeFileSync(join(fixture, 'plugin.json'), JSON.stringify(manifest))
+  const dir = join(fixture, 'dist')
+  build(fixture, dir)
+  const registerSurfaces = vi.fn()
+  await (
+    await load(dir)
+  ).setup({
+    system: {},
+    paths: {},
+    storage: {},
+    registerRpcRouter: vi.fn(),
+    registerSurfaces,
+    registerMcpServer: vi.fn(),
+    hooks: { tap: vi.fn() }
+  })
+  const { declaration } = registerSurfaces.mock.calls[0][0]
+  expect(declaration.summary.id).toBe('review-fixture')
+}, 60000)
+
+it('runs the packaged React filter in independent Workers and rejects retired handlers', async ({ onTestFinished }) => {
+  const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
   const { workers } = manifest.extensions['com.cherryai.studio']
-  const entry = pathToFileURL(join(folder, workers.summary.entry))
+  const entry = pathToFileURL(join(output, workers.summary.entry))
   // Supply the two Web Worker endpoints to the unmodified production bundle.
   function mount(mountId: string) {
     const bridge = `
@@ -167,6 +338,7 @@ it('preserves GitHub actions and Agent context preferences in the built server',
     getProviders,
     registerRpcRouter,
     registerSurfaces: vi.fn(),
+    registerMcpServer: vi.fn(),
     hooks: { tap },
     cache,
     storage: { kv: { list: async () => [{ key: 'settings.agent.injectContext', record: { value: inject } }] } }
@@ -207,6 +379,7 @@ it('restores a validated review only for the account that selected it in the ses
     cache,
     registerRpcRouter: vi.fn(),
     registerSurfaces,
+    registerMcpServer: vi.fn(),
     hooks: { tap: vi.fn() }
   })
   const { rememberSelection, read } = registerSurfaces.mock.calls[0][0]
@@ -231,7 +404,11 @@ it('restores a validated review only for the account that selected it in the ses
     target
   })
   const scope = { sessionId: 's', workspaceId: 'w', workspacePath: null, environmentId: null, locale: 'en-us' }
-  expect((await read(scope, signal)).actions).toMatchObject([action])
+  const snapshot = await read(scope, signal)
+  expect(snapshot.actions).toMatchObject([action])
+  expect(snapshot.viewProps.summary.items).toMatchObject([
+    { label: expect.stringContaining('Saved review'), openRef: snapshot.actions[0].ref }
+  ])
   expect(get).toHaveBeenCalledWith('session', 's', 'review', 'last')
   signIn('bob')
   expect((await read(scope, signal)).actions).toEqual([])
