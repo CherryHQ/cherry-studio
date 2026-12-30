@@ -2,6 +2,7 @@ import { Check, Copy } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import type { Citation } from '@renderer/types/message'
@@ -72,10 +73,14 @@ export const CopyButton: React.FC<{ content: string; actions?: CitationCopyActio
   if (!copyText) return null
 
   return (
-    <div
-      className="text-muted-foreground absolute top-1/2 right-0 flex -translate-y-1/2 cursor-pointer items-center justify-center rounded p-1 opacity-0 transition-opacity duration-300 group-hover:opacity-100 hover:bg-muted hover:opacity-100"
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      aria-label={t('common.copy')}
+      className="absolute top-1/2 right-0 size-5.5 -translate-y-1/2 p-1 text-muted-foreground opacity-0 transition-opacity duration-300 group-hover:opacity-100 hover:bg-muted focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
       onClick={handleCopy}>
-      {copied ? <Check size={14} /> : <Copy size={14} />}
-    </div>
+      {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+    </Button>
   )
 }
