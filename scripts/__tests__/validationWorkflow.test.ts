@@ -94,6 +94,64 @@ describe('Nightly CI repair', () => {
     expect(run(failed).status).toBe(1)
     expect(readFileSync(output, 'utf8')).not.toContain('ready=true')
   })
+
+  it.each([
+    { available: 'true', status: 0 },
+    { available: 'false', status: 1 }
+  ])('handles unavailable Nightly logs when another failed job is readable: $available', ({ available, status }) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-nightly-logs-'))
+    directories.push(cwd)
+    const gh = join(cwd, 'gh')
+    writeFileSync(
+      gh,
+      `#!/bin/bash
+case "$*" in
+  'run view 123 --attempt 2 --log-failed --repo CherryHQ/cherry-studio')
+    echo "log not found: 41" >&2
+    exit 1
+    ;;
+  'api --paginate repos/CherryHQ/cherry-studio/actions/runs/123/attempts/2/jobs?per_page=100 '*)
+    printf '%s\\t%s\\n' 41 'main-test (2/2)' 42 package-test
+    ;;
+  'run view 123 --attempt 2 --repo CherryHQ/cherry-studio --job 41 --log-failed')
+    exit 1
+    ;;
+  'run view 123 --attempt 2 --repo CherryHQ/cherry-studio --job 42 --log-failed')
+    if [[ "$PACKAGE_LOG_AVAILABLE" == true ]]; then
+      echo "FAIL retained nightly regression"
+    fi
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+`,
+      { mode: 0o755 }
+    )
+    const logStep = repairWorkflow.jobs.repair.steps.find(
+      (step: { name?: string }) => step.name === 'Get failed Nightly logs'
+    )
+    const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', logStep.run], {
+      cwd,
+      env: {
+        ...process.env,
+        PATH: `${cwd}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: 'CherryHQ/cherry-studio',
+        FAILED_RUN: '123',
+        FAILED_ATTEMPT: '2',
+        RUNNER_TEMP: cwd,
+        PACKAGE_LOG_AVAILABLE: available
+      }
+    })
+    const log = readFileSync(join(cwd, 'nightly-failures.log'), 'utf8')
+    expect(result.status).toBe(status)
+    expect(log).toContain('main-test (2/2)')
+    if (status === 0) {
+      expect(log).toContain('FAIL retained nightly regression')
+    } else {
+      expect(log).not.toContain('FAIL retained nightly regression')
+    }
+  })
 })
 
 describe('full CI validation', () => {
