@@ -177,6 +177,27 @@ const EMPTY_PROVIDERS: readonly Provider[] = []
 const isChatModel = (model: Model) => !isNonChatModel(model)
 const resolveCurrentModelRecord = (candidate: Model, currentModels: readonly Model[]) =>
   currentModels.find((current) => current.id === candidate.id) ?? candidate
+const getBlockedDisabledProviderForPayload = (
+  payload: ComposerQueuedMessagePayload,
+  providers: readonly Provider[],
+  queueModels: readonly Model[],
+  runtimeModel: Model | undefined
+) => {
+  if (payload.mentionedModels?.length) {
+    for (const modelId of payload.mentionedModels) {
+      const provider = providers.find((candidate) => candidate.id === parseUniqueModelId(modelId).providerId)
+      if (provider?.isEnabled === false) return provider
+    }
+  }
+  const payloadModels = payload.mentionedModels?.length
+    ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
+    : runtimeModel
+      ? [resolveCurrentModelRecord(runtimeModel, queueModels)]
+      : EMPTY_MODELS
+  return payloadModels
+    .map((candidate) => providers.find((provider) => provider.id === candidate.providerId))
+    .find((provider) => provider?.isEnabled === false)
+}
 const openChatMcpStatusPanel = ({
   unifiedPanelControl
 }: {
@@ -1060,27 +1081,6 @@ function createChatComposerActions(depsRef: { current: ChatComposerActionsDeps }
     }
   }
 
-  const getBlockedDisabledProviderForPayload = (
-    payload: ComposerQueuedMessagePayload,
-    deps: Pick<ChatComposerActionsDeps, 'providers' | 'queueModels' | 'runtimeModel'> = depsRef.current
-  ) => {
-    const { providers, queueModels, runtimeModel } = deps
-    if (payload.mentionedModels?.length) {
-      for (const modelId of payload.mentionedModels) {
-        const provider = providers.find((candidate) => candidate.id === parseUniqueModelId(modelId).providerId)
-        if (provider?.isEnabled === false) return provider
-      }
-    }
-    const payloadModels = payload.mentionedModels?.length
-      ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
-      : runtimeModel
-        ? [resolveCurrentModelRecord(runtimeModel, queueModels)]
-        : EMPTY_MODELS
-    return payloadModels
-      .map((candidate) => providers.find((provider) => provider.id === candidate.providerId))
-      .find((provider) => provider?.isEnabled === false)
-  }
-
   const canSubmitPayload = (
     payload: ComposerQueuedMessagePayload,
     deps: Pick<
@@ -1088,9 +1088,9 @@ function createChatComposerActions(depsRef: { current: ChatComposerActionsDeps }
       'areModelsLoading' | 'providers' | 'queueModels' | 'runtimeModel'
     > = depsRef.current
   ) => {
-    const { areModelsLoading, queueModels, runtimeModel } = deps
+    const { areModelsLoading, providers, queueModels, runtimeModel } = deps
     if (payload.mentionedModels?.length && areModelsLoading) return false
-    if (getBlockedDisabledProviderForPayload(payload, deps)) return false
+    if (getBlockedDisabledProviderForPayload(payload, providers, queueModels, runtimeModel)) return false
     const payloadModels = payload.mentionedModels?.length
       ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
       : runtimeModel
@@ -1486,7 +1486,6 @@ function createChatComposerActions(depsRef: { current: ChatComposerActionsDeps }
     handleStartNewContext,
     handleSurfaceActionsChange,
     buildQueuedPayload,
-    getBlockedDisabledProviderForPayload,
     canSubmitPayload,
     isActiveQueueScope,
     restoreFollowupDraft,
@@ -2898,7 +2897,12 @@ const ChatComposerInner = ({
           if (areModelsLoading) return
           const item = queuedFollowups.find((entry) => entry.id === id)
           if (item && !chatActions.canSubmitPayload(item.payload)) {
-            const blockedProvider = chatActions.getBlockedDisabledProviderForPayload(item.payload)
+            const blockedProvider = getBlockedDisabledProviderForPayload(
+              item.payload,
+              providers,
+              queueModels,
+              runtimeModel
+            )
             if (blockedProvider) {
               toast.error(t('error.chat.provider_disabled', { provider: getProviderDisplayName(blockedProvider) }))
             }
