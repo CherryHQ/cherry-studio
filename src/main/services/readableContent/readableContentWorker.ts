@@ -15,6 +15,7 @@ export type ReadableContentWorkerInput =
       readonly format: 'markdown'
       readonly inputKind: 'html'
       readonly source: string
+      readonly baseUrl?: string
     }
   | {
       readonly format: 'preview'
@@ -84,7 +85,9 @@ try {
   let content = input.source
 
   if (input.inputKind === 'html') {
-    const dom = new JSDOM(input.source, { url: SAFE_JSDOM_URL })
+    // Readability makes relative links absolute against the document URL.
+    const url = input.format === 'markdown' && input.baseUrl ? input.baseUrl : SAFE_JSDOM_URL
+    const dom = new JSDOM(input.source, { url })
 
     try {
       const article = new Readability(dom.window.document).parse()
