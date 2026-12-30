@@ -1,248 +1,144 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import { createGitHubAgentContextProvider } from '../agentContext'
-import type { GitHubAdapter } from '../githubAdapter'
-import type { WorkspaceGitHubStatus } from '../rpcContract'
+import type { GhCliRunner } from '../cli'
+import { createGhCliGitHubAdapter } from '../githubAdapter'
 import { DEFAULT_GITHUB_SETTINGS } from '../settings'
+import { createMockVcs } from './mockVcs'
 
-function status(overrides?: Partial<WorkspaceGitHubStatus>): WorkspaceGitHubStatus {
-  return {
-    isGitRepo: true,
-    isGitHubRepo: true,
-    host: 'github.com',
-    owner: 'CherryHQ',
-    repo: 'cherry-studio',
-    branch: 'feat/test',
-    defaultBranch: 'main',
-    targetBranch: 'main',
-    isDefaultBranch: false,
-    hasUpstream: true,
-    ahead: 0,
-    behind: 0,
-    dirtyCount: 0,
-    workingTreeClean: true,
-    hasConflicts: false,
-    ghInstalled: true,
-    ghAuthenticated: true,
-    pr: {
-      number: 7,
-      title: 'Support gh CLI',
-      state: 'OPEN',
-      isDraft: false,
-      url: 'https://github.com/CherryHQ/cherry-studio/pull/7',
-      headRefName: 'feat/test',
-      baseRefName: 'main',
-      reviewDecision: null,
-      checksTotal: 1,
-      checksPassed: 0,
-      checksFailed: 1,
-      checksPending: 0
-    },
-    ...overrides
+const workspacePath = '/repo'
+const review = { host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio', number: 7 }
+function fixture() {
+  const { provider } = createMockVcs()
+  const server = pluginServerFixture()
+  const settings = { ...DEFAULT_GITHUB_SETTINGS }
+  const getSettings = async () => settings
+  const account = { login: 'alice', title: 'Support gh CLI' }
+  const readTitle = vi.fn(async (_signal?: AbortSignal) => account.title)
+  const cli: GhCliRunner = {
+    findGh: async () => '/gh',
+    async runGh(args, opts) {
+      if (args[0] === '--version') return { stdout: 'gh version 2', stderr: '' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account ' + account.login, stderr: '' }
+      const pr = {
+        number: review.number,
+        title: await readTitle(opts?.signal),
+        state: 'OPEN',
+        url: 'https://github.com/CherryHQ/cherry-studio/pull/7',
+        headRefName: 'feat/test-pr',
+        baseRefName: 'main',
+        headRepositoryOwner: { login: 'CherryHQ' },
+        statusCheckRollup: {
+          contexts: { nodes: [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'FAILURE' }] }
+        }
+      }
+      return { stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: [pr] } } } }), stderr: '' }
+    }
   }
+  const adapter = createGhCliGitHubAdapter(cli, { ...server, getVcsProvider: () => provider, getSettings })
+  const inject = createGitHubAgentContextProvider(adapter, { getSettings })
+  const turn = (signal = new AbortController().signal) =>
+    inject({ workspacePath }, { pluginId: 'cherry.github', generation: 1, signal })
+  return { turn, adapter, account, settings, readTitle, server }
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  let reject!: (error: unknown) => void
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res
-    reject = rej
-  })
-  return { promise, resolve, reject }
-}
+describe('GitHub context from the workspace status', () => {
+  afterEach(() => vi.useRealTimers())
 
-const callCtx = {
-  signal: new AbortController().signal,
-  pluginId: 'builtin.github',
-  generation: 1
-}
-
-describe('createGitHubAgentContextProvider', () => {
-  it('does not block the first slow lookup and serves the cached PR on the next turn', async () => {
-    const pending = deferred<WorkspaceGitHubStatus>()
-    const getWorkspaceStatus = vi.fn(() => pending.promise)
-    const provider = createGitHubAgentContextProvider(
-      { getWorkspaceStatus, getCacheIdentity: () => 'epoch-1' } as unknown as GitHubAdapter,
-      {
-        initialWaitMs: 5
-      }
-    )
-
-    const first = await provider({ workspacePath: '/repo' }, callCtx)
-    expect(first).toBeNull()
-    expect(getWorkspaceStatus).toHaveBeenCalledTimes(1)
-
-    pending.resolve(status())
-    const second = await vi.waitFor(async () => {
-      const item = await provider({ workspacePath: '/repo' }, callCtx)
-      if (!item) throw new Error('Expected cached PR context')
-      expect(item.id).toBe('github.pr')
-      return item
-    })
-    expect(second.content).toContain('#7 "Support gh CLI"')
-    expect(second.content).toContain('1 failed')
-    expect(getWorkspaceStatus).toHaveBeenCalledTimes(1)
+  it('waits at most 400ms on a cold read and reuses the result in the slot and the next turn', async () => {
+    vi.useFakeTimers()
+    const { turn, readTitle, adapter } = fixture()
+    const pending = Promise.withResolvers<string>()
+    readTitle.mockReturnValueOnce(pending.promise)
+    const finished = vi.fn()
+    const result = turn().then(finished)
+    await vi.advanceTimersByTimeAsync(399)
+    expect(finished).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    await result
+    expect(finished).toHaveBeenCalledWith(null)
+    pending.resolve('Ready')
+    expect((await adapter.getWorkspaceStatus(workspacePath)).pr?.title).toBe('Ready')
+    const item = await turn()
+    expect(item?.id).toBe('github.pr')
+    expect(item?.content).toContain('#7 "Ready"')
+    expect(item?.content).toContain('1 failed')
+    expect(readTitle).toHaveBeenCalledOnce()
   })
 
-  it('serves a stale item immediately while refreshing in the background', async () => {
-    let now = 1_000
-    const first = deferred<WorkspaceGitHubStatus>()
-    const second = deferred<WorkspaceGitHubStatus>()
-    const getWorkspaceStatus = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
-    const provider = createGitHubAgentContextProvider(
-      { getWorkspaceStatus, getCacheIdentity: () => 'epoch-1' } as unknown as GitHubAdapter,
-      {
-        freshTtlMs: 100,
-        staleTtlMs: 500,
-        initialWaitMs: 5,
-        now: () => now
-      }
-    )
-
-    await provider({ workspacePath: '/repo' }, callCtx)
-    first.resolve(status())
-    const initial = await vi.waitFor(async () => {
-      const item = await provider({ workspacePath: '/repo' }, callCtx)
-      if (!item) throw new Error('Expected cached PR context')
-      expect(item.id).toBe('github.pr')
-      return item
-    })
-
-    now += 200
-    const stale = await provider({ workspacePath: '/repo' }, callCtx)
-    expect(stale).toBe(initial)
-    expect(getWorkspaceStatus).toHaveBeenCalledTimes(2)
-
-    second.resolve(status({ pr: { ...status().pr!, number: 8, title: 'Fresh PR' } }))
-    const refreshed = await vi.waitFor(async () => {
-      const item = await provider({ workspacePath: '/repo' }, callCtx)
-      if (!item) throw new Error('Expected refreshed PR context')
-      expect(item.content).toContain('#8 "Fresh PR"')
-      return item
-    })
-    expect(refreshed.content).toContain('#8 "Fresh PR"')
-    expect(getWorkspaceStatus).toHaveBeenCalledTimes(2)
+  it('serves a stale item for up to ten minutes, refreshing it only after a minute', async () => {
+    vi.useFakeTimers()
+    const { turn, account, readTitle } = fixture()
+    const first = await turn()
+    expect(first?.content).toContain(account.title)
+    account.title = 'Updated'
+    await vi.advanceTimersByTimeAsync(59_000)
+    expect(await turn()).toEqual(first)
+    expect(readTitle).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(2_000)
+    const pending = Promise.withResolvers<string>()
+    readTitle.mockReturnValueOnce(pending.promise)
+    expect(await turn()).toEqual(first)
+    expect(readTitle).toHaveBeenCalledTimes(2)
+    pending.resolve(account.title)
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await turn())?.content).toContain('Updated')
+    await vi.advanceTimersByTimeAsync(600_001)
+    readTitle.mockRejectedValueOnce(new Error('Network unavailable'))
+    expect(await turn()).toBeNull()
   })
 
-  it('invalidates cached context when adapter cache identity changes', async () => {
-    let identity = 'epoch-1:0'
-    const getWorkspaceStatus = vi
-      .fn()
-      .mockResolvedValueOnce(status())
-      .mockResolvedValueOnce(status({ pr: { ...status().pr!, number: 8, title: 'Fresh PR' } }))
-    const provider = createGitHubAgentContextProvider(
-      { getWorkspaceStatus, getCacheIdentity: () => identity } as unknown as GitHubAdapter,
-      { initialWaitMs: 5 }
-    )
-
-    const first = await provider({ workspacePath: '/repo' }, callCtx)
-    expect(first?.content).toContain('#7 "Support gh CLI"')
-
-    identity = 'epoch-1:1'
-    const second = await provider({ workspacePath: '/repo' }, callCtx)
-    expect(second?.content).toContain('#8 "Fresh PR"')
-    expect(getWorkspaceStatus).toHaveBeenCalledTimes(2)
+  it('can use the last complete status on a transient failure but not after an explicit invalidation', async () => {
+    vi.useFakeTimers()
+    const { turn, adapter, readTitle } = fixture()
+    const first = await turn()
+    expect(first).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(61_000)
+    readTitle.mockRejectedValue(new Error('Read failed'))
+    expect(await turn()).toEqual(first)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await turn()).toEqual(first)
+    adapter.invalidatePullRequest(review)
+    expect(await turn()).toBeNull()
   })
 
-  it('isolates cached context across settings changes', async () => {
-    let githubHost = 'github.com'
-    const getWorkspaceStatus = vi
-      .fn()
-      .mockResolvedValueOnce(status())
-      .mockResolvedValueOnce(status({ pr: { ...status().pr!, number: 9, title: 'Host PR' } }))
-    const provider = createGitHubAgentContextProvider(
-      { getWorkspaceStatus, getCacheIdentity: () => 'epoch-1' } as unknown as GitHubAdapter,
-      {
-        initialWaitMs: 5,
-        getSettings: async () => ({ ...DEFAULT_GITHUB_SETTINGS, githubHost })
-      }
-    )
-
-    const first = await provider({ workspacePath: '/repo' }, callCtx)
-    expect(first?.content).toContain('#7 "Support gh CLI"')
-
-    githubHost = 'ghe.example.com'
-    const second = await provider({ workspacePath: '/repo' }, callCtx)
-    expect(second?.content).toContain('#9 "Host PR"')
-    expect(getWorkspaceStatus).toHaveBeenCalledTimes(2)
+  it('does not carry an answer across cache clear, settings or identity changes', async () => {
+    const { turn, adapter, account, settings, server } = fixture()
+    expect((await turn())?.content).toContain('Support gh CLI')
+    account.title = 'After clear'
+    server.clearCache()
+    expect((await turn())?.content).toContain(account.title)
+    settings.ghExecutablePath = '/alternative/gh'
+    account.title = 'Other CLI'
+    expect((await turn())?.content).toContain(account.title)
+    account.login = 'bob'
+    account.title = 'Other user'
+    await adapter.getAuthStatus(undefined, true)
+    expect((await turn())?.content).toContain(account.title)
   })
 
-  it('keeps a usable stale summary when a refresh resolves with prError', async () => {
-    let now = 1_000
-    const failure = deferred<WorkspaceGitHubStatus>()
-    const recovery = deferred<WorkspaceGitHubStatus>()
-    const getWorkspaceStatus = vi
-      .fn()
-      .mockResolvedValueOnce(status())
-      .mockReturnValueOnce(failure.promise)
-      .mockReturnValueOnce(recovery.promise)
-    const provider = createGitHubAgentContextProvider(
-      { getWorkspaceStatus, getCacheIdentity: () => 'epoch-1' } as unknown as GitHubAdapter,
-      {
-        freshTtlMs: 100,
-        staleTtlMs: 500,
-        initialWaitMs: 5,
-        now: () => now
-      }
-    )
-
-    const initial = await provider({ workspacePath: '/repo' }, callCtx)
-    expect(initial?.content).toContain('#7 "Support gh CLI"')
-
-    now += 200
-    const stale = await provider({ workspacePath: '/repo' }, callCtx)
-    expect(stale?.content).toContain('#7 "Support gh CLI"')
-    expect(getWorkspaceStatus).toHaveBeenCalledTimes(2)
-
-    failure.resolve(status({ pr: null, prError: 'temporary network error' }))
-    await new Promise((resolve) => setTimeout(resolve, 10))
-
-    const afterFailure = await provider({ workspacePath: '/repo' }, callCtx)
-    expect(afterFailure?.content).toContain('#7 "Support gh CLI"')
-    expect(getWorkspaceStatus).toHaveBeenCalledTimes(3)
-
-    recovery.resolve(status({ pr: { ...status().pr!, number: 8, title: 'Recovered PR' } }))
-    const recovered = await vi.waitFor(async () => {
-      const item = await provider({ workspacePath: '/repo' }, callCtx)
-      if (!item) throw new Error('Expected recovered PR context')
-      expect(item.content).toContain('#8 "Recovered PR"')
-      return item
-    })
-    expect(recovered.content).toContain('#8 "Recovered PR"')
-  })
-
-  it('propagates the hook abort signal to the background refresh', async () => {
-    let capturedSignal: AbortSignal | undefined
-    const pending = deferred<WorkspaceGitHubStatus>()
-    const getWorkspaceStatus = vi.fn((_workspacePath: string, options?: { signal?: AbortSignal }) => {
-      capturedSignal = options?.signal
-      return pending.promise
-    })
-    const provider = createGitHubAgentContextProvider(
-      { getWorkspaceStatus, getCacheIdentity: () => 'epoch-1' } as unknown as GitHubAdapter,
-      { initialWaitMs: 5 }
-    )
+  it('cancels an abandoned sole reader and never reuses its late result', async () => {
+    vi.useFakeTimers()
+    const { turn, readTitle } = fixture()
+    const pending = Promise.withResolvers<string>()
+    readTitle.mockReturnValueOnce(pending.promise)
     const controller = new AbortController()
-
-    expect(await provider({ workspacePath: '/repo' }, { ...callCtx, signal: controller.signal })).toBeNull()
-    expect(capturedSignal?.aborted).toBe(false)
-
+    const result = turn(controller.signal)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(await result).toBeNull()
+    const signal = readTitle.mock.calls[0][0]
+    expect(signal?.aborted).toBe(false)
     controller.abort()
-    expect(capturedSignal?.aborted).toBe(true)
-    pending.resolve(status())
+    expect(signal?.aborted).toBe(true)
+    pending.resolve('Abandoned')
+    expect((await turn())?.content).toContain('Support gh CLI')
   })
 
-  it('skips lookup when context injection is disabled', async () => {
-    const getWorkspaceStatus = vi.fn()
-    const provider = createGitHubAgentContextProvider(
-      { getWorkspaceStatus, getCacheIdentity: () => 'epoch-1' } as unknown as GitHubAdapter,
-      {
-        getSettings: async () => ({ ...DEFAULT_GITHUB_SETTINGS, agentInjectContext: false })
-      }
-    )
-
-    expect(await provider({ workspacePath: '/repo' }, callCtx)).toBeNull()
-    expect(getWorkspaceStatus).not.toHaveBeenCalled()
+  it('skips the read when injection is disabled', async () => {
+    const { turn, readTitle, settings } = fixture()
+    settings.agentInjectContext = false
+    expect(await turn()).toBeNull()
+    expect(readTitle).not.toHaveBeenCalled()
   })
 })

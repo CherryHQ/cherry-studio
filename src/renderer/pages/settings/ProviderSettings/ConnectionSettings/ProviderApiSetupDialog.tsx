@@ -118,32 +118,37 @@ interface ProviderApiSetupDeps {
   updateProvider: ReturnType<typeof useProvider>['updateProvider']
 }
 
-function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps }) {
-  let closeTimer: ReturnType<typeof setTimeout> | null = null
-  const persistedModels = new Map<UniqueModelId, Model>()
-  let modelsPersisted = false
-  let probeSucceededModelId: string | null = null
+class ProviderApiSetupController {
+  private readonly depsRef: { current: ProviderApiSetupDeps }
+  private closeTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly persistedModels = new Map<UniqueModelId, Model>()
+  private modelsPersisted = false
+  private probeSucceededModelId: string | null = null
 
-  const clearCloseTimer = () => {
-    if (closeTimer === null) {
+  constructor(depsRef: { current: ProviderApiSetupDeps }) {
+    this.depsRef = depsRef
+  }
+
+  clearCloseTimer = () => {
+    if (this.closeTimer === null) {
       return
     }
 
-    clearTimeout(closeTimer)
-    closeTimer = null
+    clearTimeout(this.closeTimer)
+    this.closeTimer = null
   }
 
-  const requestClose = () => {
-    clearCloseTimer()
-    depsRef.current.setDialogOpen(false)
-    closeTimer = setTimeout(() => {
-      closeTimer = null
-      depsRef.current.onClose()
+  requestClose = () => {
+    this.clearCloseTimer()
+    this.depsRef.current.setDialogOpen(false)
+    this.closeTimer = setTimeout(() => {
+      this.closeTimer = null
+      this.depsRef.current.onClose()
     }, DIALOG_UNMOUNT_DELAY_MS)
   }
 
-  const createError = (kind: SetupErrorKind, fallbackKey: string, cause: unknown): SetupError => {
-    const { apiKey, apiKeysDataKeys, provider, storedApiKeyEntries, t } = depsRef.current
+  private createError(kind: SetupErrorKind, fallbackKey: string, cause: unknown): SetupError {
+    const { apiKey, apiKeysDataKeys, provider, storedApiKeyEntries, t } = this.depsRef.current
     const fallback = t(fallbackKey)
     const apiKeySecrets = [...parseProviderApiKeys(apiKey), ...storedApiKeyEntries.map((entry) => entry.key)]
     const hasUnmaskableApiKey = apiKeySecrets.some((key) => {
@@ -186,14 +191,14 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
     return { kind, message: [fallback, diagnosis, summary].filter(Boolean).join(' ') }
   }
 
-  const keepProviderDisabled = async () => {
-    const { provider, updateProvider } = depsRef.current
+  private async keepProviderDisabled() {
+    const { provider, updateProvider } = this.depsRef.current
     if (provider?.isEnabled) {
       await updateProvider({ isEnabled: false })
     }
   }
 
-  const loadModels = async () => {
+  loadModels = async () => {
     const {
       localModelIds,
       reloadModels,
@@ -205,7 +210,7 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
       setSelectedModelIds,
       setSetupSucceeded,
       t
-    } = depsRef.current
+    } = this.depsRef.current
     setBusyState('loading-models')
     setError(null)
     setRequiresManualConfirmation(false)
@@ -213,29 +218,29 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
     setCompletedVerificationSteps(new Set())
     setSelectedModelIds(new Set(localModelIds))
     setModelViewResetVersion((version) => version + 1)
-    modelsPersisted = false
-    probeSucceededModelId = null
+    this.modelsPersisted = false
+    this.probeSucceededModelId = null
 
     try {
-      await keepProviderDisabled()
+      await this.keepProviderDisabled()
       const result = await reloadModels()
       if (!result) {
         return
       }
       if (result.error) {
-        setError(createError('models', 'settings.models.manage.sync_pull_failed', result.error))
+        setError(this.createError('models', 'settings.models.manage.sync_pull_failed', result.error))
       } else if (result.models.length === 0 && localModelIds.size === 0) {
         setError({ kind: 'models', message: t('settings.provider.api_setup.no_models') })
       }
     } catch (cause) {
       setSelectedModelIds(new Set())
-      setError(createError('models', 'settings.models.manage.sync_pull_failed', cause))
+      setError(this.createError('models', 'settings.models.manage.sync_pull_failed', cause))
     } finally {
       setBusyState(null)
     }
   }
 
-  const saveApiKey = async (action: 'close' | 'next') => {
+  saveApiKey = async (action: 'close' | 'next') => {
     const {
       apiKey,
       hasStoredApiKey,
@@ -247,14 +252,14 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
       setStep,
       storedApiKeyEntries,
       updateApiKeys
-    } = depsRef.current
+    } = this.depsRef.current
     const parsedApiKeys = parseProviderApiKeys(apiKey)
     if (isBusy) return
     if (!parsedApiKeys.length && hasStoredApiKey) {
-      if (action === 'close') requestClose()
+      if (action === 'close') this.requestClose()
       else {
         setStep('models')
-        await loadModels()
+        await this.loadModels()
       }
       return
     }
@@ -265,7 +270,7 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
     setBusyState(action === 'close' ? 'saving-key-close' : 'saving-key-next')
     setError(null)
     try {
-      await keepProviderDisabled()
+      await this.keepProviderDisabled()
       if (parsedApiKeys.some((key) => [...key].some((character) => character.charCodeAt(0) > 0xff))) {
         throw new Error('API key contains characters unsupported by HTTP headers')
       }
@@ -280,21 +285,21 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
       setApiKey('')
 
       if (action === 'close') {
-        requestClose()
+        this.requestClose()
         return
       }
 
       setStep('models')
-      await loadModels()
+      await this.loadModels()
     } catch (cause) {
-      setError(createError('api-key', 'settings.provider.api_key.save_failed', cause))
+      setError(this.createError('api-key', 'settings.provider.api_key.save_failed', cause))
     } finally {
       setBusyState(null)
     }
   }
 
-  const setModelSelection = (modelIds: UniqueModelId[], selected: boolean) => {
-    depsRef.current.setSelectedModelIds((current) => {
+  setModelSelection = (modelIds: UniqueModelId[], selected: boolean) => {
+    this.depsRef.current.setSelectedModelIds((current) => {
       const next = new Set(current)
       for (const modelId of modelIds) {
         if (selected) {
@@ -307,8 +312,8 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
     })
   }
 
-  const toggleAllFiltered = () => {
-    const { filteredModels, setSelectedModelIds } = depsRef.current
+  toggleAllFiltered = () => {
+    const { filteredModels, setSelectedModelIds } = this.depsRef.current
     setSelectedModelIds((current) => {
       const next = new Set(current)
       if (filteredModels.length > 0 && filteredModels.every((model) => next.has(model.id))) {
@@ -324,7 +329,7 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
     })
   }
 
-  const runVerifyAndEnable = async (targetProbeModel: Model) => {
+  private async runVerifyAndEnable(targetProbeModel: Model) {
     const {
       enableProvider,
       setBusyState,
@@ -332,22 +337,22 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
       setError,
       setRequiresManualConfirmation,
       setSetupSucceeded
-    } = depsRef.current
+    } = this.depsRef.current
     setError(null)
     setRequiresManualConfirmation(false)
     setSetupSucceeded(false)
 
-    const shouldCheckModel = probeSucceededModelId !== targetProbeModel.id
+    const shouldCheckModel = this.probeSucceededModelId !== targetProbeModel.id
     if (shouldCheckModel) {
       setBusyState('checking')
       try {
         await checkApi(targetProbeModel.id, {
           timeout: 15000
         })
-        probeSucceededModelId = targetProbeModel.id
+        this.probeSucceededModelId = targetProbeModel.id
       } catch (cause) {
         setBusyState(null)
-        setError(createError('check', 'settings.provider.api_setup.check_failed', cause))
+        setError(this.createError('check', 'settings.provider.api_setup.check_failed', cause))
         return
       }
     }
@@ -365,19 +370,19 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
       setSetupSucceeded(true)
     } catch (cause) {
       setBusyState(null)
-      setError(createError('enable', 'settings.provider.api_setup.enable_failed', cause))
+      setError(this.createError('enable', 'settings.provider.api_setup.enable_failed', cause))
     }
   }
 
-  const verifyAndEnable = async () => {
-    const { isBusy, probeModel } = depsRef.current
-    if (!probeModel || !modelsPersisted || isBusy) {
+  verifyAndEnable = async () => {
+    const { isBusy, probeModel } = this.depsRef.current
+    if (!probeModel || !this.modelsPersisted || isBusy) {
       return
     }
-    await runVerifyAndEnable(probeModel)
+    await this.runVerifyAndEnable(probeModel)
   }
 
-  const addSelectedModels = async () => {
+  addSelectedModels = async () => {
     const {
       createModels,
       isBusy,
@@ -392,7 +397,7 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
       setSetupSucceeded,
       setStep,
       updateModels
-    } = depsRef.current
+    } = this.depsRef.current
     if (!provider || selectedModels.length === 0 || isBusy) {
       return
     }
@@ -402,26 +407,26 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
     setRequiresManualConfirmation(false)
     setSetupSucceeded(false)
     setCompletedVerificationSteps(new Set())
-    modelsPersisted = false
-    probeSucceededModelId = null
+    this.modelsPersisted = false
+    this.probeSucceededModelId = null
 
     try {
-      await keepProviderDisabled()
+      await this.keepProviderDisabled()
       await persistProviderModels({
         provider,
         selectedModels,
         localModels,
-        knownModels: persistedModels.values(),
+        knownModels: this.persistedModels.values(),
         createModels,
         updateModels,
         onPersisted: (models) => {
-          for (const model of models) persistedModels.set(model.id, model)
+          for (const model of models) this.persistedModels.set(model.id, model)
         }
       })
-      modelsPersisted = true
+      this.modelsPersisted = true
     } catch (cause) {
       setBusyState(null)
-      setError(createError('create', 'settings.models.manage.operation_failed', cause))
+      setError(this.createError('create', 'settings.models.manage.operation_failed', cause))
       return
     }
 
@@ -432,10 +437,10 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
       setBusyState(null)
       return
     }
-    await runVerifyAndEnable(probeModel)
+    await this.runVerifyAndEnable(probeModel)
   }
 
-  const returnToModels = () => {
+  returnToModels = () => {
     const {
       isBusy,
       setCompletedVerificationSteps,
@@ -443,7 +448,7 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
       setRequiresManualConfirmation,
       setSetupSucceeded,
       setStep
-    } = depsRef.current
+    } = this.depsRef.current
     if (isBusy) {
       return
     }
@@ -452,21 +457,21 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
     setRequiresManualConfirmation(false)
     setSetupSucceeded(false)
     setCompletedVerificationSteps(new Set())
-    modelsPersisted = false
-    probeSucceededModelId = null
+    this.modelsPersisted = false
+    this.probeSucceededModelId = null
     setStep('models')
   }
 
-  const handleManualModelSuccess = (modelIds: UniqueModelId[]) => {
-    depsRef.current.setManualModelDialogOpen(false)
-    depsRef.current.setPendingManualModelIds(modelIds)
+  handleManualModelSuccess = (modelIds: UniqueModelId[]) => {
+    this.depsRef.current.setManualModelDialogOpen(false)
+    this.depsRef.current.setPendingManualModelIds(modelIds)
   }
 
-  const openManualModelDialog = () => depsRef.current.setManualModelDialogOpen(true)
+  openManualModelDialog = () => this.depsRef.current.setManualModelDialogOpen(true)
 
-  const closeManualModelDialog = () => depsRef.current.setManualModelDialogOpen(false)
+  closeManualModelDialog = () => this.depsRef.current.setManualModelDialogOpen(false)
 
-  const editSavedKey = () => {
+  editSavedKey = () => {
     const {
       revealHide,
       setApiKey,
@@ -475,39 +480,22 @@ function createProviderApiSetupActions(depsRef: { current: ProviderApiSetupDeps 
       setRequiresManualConfirmation,
       setSetupSucceeded,
       setStep
-    } = depsRef.current
+    } = this.depsRef.current
     setError(null)
     setRequiresManualConfirmation(false)
     setSetupSucceeded(false)
     setCompletedVerificationSteps(new Set())
-    modelsPersisted = false
-    probeSucceededModelId = null
+    this.modelsPersisted = false
+    this.probeSucceededModelId = null
     revealHide()
     setApiKey('')
     setStep('api-key')
   }
 
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen && depsRef.current.canDismissDialog) {
-      requestClose()
+  handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && this.depsRef.current.canDismissDialog) {
+      this.requestClose()
     }
-  }
-
-  return {
-    addSelectedModels,
-    clearCloseTimer,
-    closeManualModelDialog,
-    editSavedKey,
-    handleManualModelSuccess,
-    handleOpenChange,
-    loadModels,
-    openManualModelDialog,
-    requestClose,
-    returnToModels,
-    saveApiKey,
-    setModelSelection,
-    toggleAllFiltered,
-    verifyAndEnable
   }
 }
 
@@ -691,7 +679,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
     updateModels,
     updateProvider
   ])
-  const [actions] = useState(() => createProviderApiSetupActions(depsRef))
+  const [actions] = useState(() => new ProviderApiSetupController(depsRef))
 
   useEffect(() => actions.clearCloseTimer, [actions])
 

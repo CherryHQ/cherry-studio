@@ -1,5 +1,5 @@
 import { ArrowUpRight, Bot, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
-import { type ComponentType, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type ComponentType, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWRImmutable from 'swr/immutable'
 
@@ -661,7 +661,7 @@ export default function PermissionRequestComposer({
   const actionsRef = useRef<HTMLDivElement>(null)
   const [actionsWidth, setActionsWidth] = useState(0)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     // Measure the available row, since the buttons change width when a denial is typed.
     const el = actionsRef.current?.parentElement
     if (!el) return

@@ -1,4 +1,4 @@
-import { type CSSProperties, type FC, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, type FC, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -55,7 +55,7 @@ const PaintingImageSkeleton: FC<{
   const topBarObserverRef = useRef<ResizeObserver | null>(null)
   const [topBarHeight, setTopBarHeight] = useState(0)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const el = wrapperRef.current
     if (!el) return
     const measure = () => setContainer({ width: el.clientWidth, height: el.clientHeight })

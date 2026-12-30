@@ -58,6 +58,7 @@ describe('@cherrystudio/protocol package boundary', () => {
       './domain/plugin-event',
       './domain/plugin-slots',
       './ui/diff',
+      './domain/version-control',
       './ui/right-panel',
       './domain/command-target',
       './ui/menu'
@@ -72,7 +73,9 @@ describe('@cherrystudio/protocol package boundary', () => {
       '../../src/domain/mcp.ts',
       '../../src/domain/pluginEvent.ts',
       '../../src/domain/pluginSlots.ts',
+      '../../src/domain/diff.ts',
       '../../src/ui/diff.ts',
+      '../../src/domain/versionControl.ts',
       '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'
     ]) {
@@ -93,7 +96,9 @@ describe('@cherrystudio/protocol package boundary', () => {
       '../../src/domain/mcp.ts',
       '../../src/domain/pluginEvent.ts',
       '../../src/domain/pluginSlots.ts',
+      '../../src/domain/diff.ts',
       '../../src/ui/diff.ts',
+      '../../src/domain/versionControl.ts',
       '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'
     ]) {

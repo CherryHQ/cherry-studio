@@ -30,6 +30,10 @@
       "types": "./src/ui/diff.ts",
       "default": "./src/ui/diff.ts"
     },
+    "./domain/version-control": {
+      "types": "./src/domain/versionControl.ts",
+      "default": "./src/domain/versionControl.ts"
+    },
     "./ui/right-panel": {
       "types": "./src/ui/rightPanel.ts",
       "default": "./src/ui/rightPanel.ts"

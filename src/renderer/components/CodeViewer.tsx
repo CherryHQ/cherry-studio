@@ -435,7 +435,7 @@ const CodeViewer = ({
   const [scrollMargin, setScrollMargin] = useState(0)
   const hasMeasuredScrollMarginRef = useRef(false)
   const resolvedScrollParentRef = useRef<HTMLElement | null | undefined>(undefined)
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!expanded) {
       hasMeasuredScrollMarginRef.current = false
       resolvedScrollParentRef.current = undefined
@@ -636,7 +636,7 @@ const CodeViewer = ({
 
   // Observe a zero-height width probe, never the scroller itself: syncing the list height
   // inside the callback must not resize the observed element (that trips the RO loop error).
-  useLayoutEffect(() => {
+  useEffect(() => {
     const scroller = scrollerRef.current
     const probe = widthProbeRef.current
     if (!scroller || !probe) return
@@ -669,7 +669,7 @@ const CodeViewer = ({
     remeasureRows()
   }, [expanded, fontSize, gutterDigits, json, lineNumbers, remeasureRows, wrapped])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!wrapped) {
       previousRawLinesRef.current = rawLines
       return
@@ -832,11 +832,11 @@ const CodeViewer = ({
   }, [value])
 
   // Report scrollHeight when it might change
-  useLayoutEffect(() => {
+  useEffect(() => {
     onHeightChange?.(scrollerRef.current?.scrollHeight ?? 0)
   }, [visibleCount, onHeightChange])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const scroller = scrollerRef.current
     if (!scroller || !autoScrollToBottom || expanded || !shouldStickToBottomRef.current) return
 

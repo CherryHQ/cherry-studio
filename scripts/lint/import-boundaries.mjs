@@ -194,7 +194,7 @@ const BAN_PLUGIN_SERVER_IN_RENDERER = {
     '@cherrystudio/plugin-sdk/server',
     '@cherrystudio/plugin-sdk/server/**'
   ],
-  message: 'Renderer code must import only @cherrystudio/plugin-sdk or @cherrystudio/plugin-sdk/ui.'
+  message: 'Use the SDK root or /api in the renderer. React slots and providers live in the renderer.'
 }
 
 const BAN_CONCRETE_PLUGINS_IN_RENDERER = [
@@ -243,8 +243,13 @@ const PLUGIN_BASE_PATTERNS = [
     message: PLUGIN_ISOLATION_MESSAGE
   },
   {
-    group: ['@cherrystudio/plugin-sdk/host', '@cherrystudio/plugin-sdk/host/**'],
-    message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of host assembly APIs.'
+    group: [
+      '@cherrystudio/plugin-sdk/host',
+      '@cherrystudio/plugin-sdk/host/**',
+      '@cherrystudio/plugin-sdk/ui',
+      '@cherrystudio/plugin-sdk/ui/**'
+    ],
+    message: 'Renderer slots and providers are private. Register surfaces in the Server and use GenUI for slot content.'
   },
   {
     regex: '^(?:(?:\\.\\./){2,})?plugins/',
@@ -267,12 +272,10 @@ const PLUGIN_CONTRACT_SHARED_BAN = {
     '@cherrystudio/ui/**',
     '@cherrystudio/plugin-sdk/server',
     '@cherrystudio/plugin-sdk/server/**',
-    '@cherrystudio/plugin-sdk/ui',
-    '@cherrystudio/plugin-sdk/ui/**',
     'electron'
   ],
   message:
-    'Contract and shared plugin modules must stay runtime-neutral (no Node, React, UI, server/ui SDK, or Electron imports).'
+    'Contract and shared plugin modules must stay runtime-neutral (no Node, React, UI, Server SDK, or Electron imports).'
 }
 
 const PLUGIN_SERVER_BAN = {
@@ -283,8 +286,6 @@ const PLUGIN_SERVER_BAN = {
     '@cherrystudio/ui/**',
     '@pierre/diffs',
     '@pierre/diffs/**',
-    '@cherrystudio/plugin-sdk/ui',
-    '@cherrystudio/plugin-sdk/ui/**',
     '@cherrystudio/protocol/ui/**'
   ],
   message: 'Server plugin code must not import React, UI, diff renderer, or UI protocol packages.'
@@ -303,8 +304,12 @@ const PLUGIN_SERVER_CHILD_PROCESS_PATHS = [
   }
 ]
 
-const PLUGIN_UI_BAN = {
+const PLUGIN_WORKER_BAN = {
   group: [
+    'react-dom',
+    'react-dom/**',
+    '@cherrystudio/ui',
+    '@cherrystudio/ui/**',
     'node:*',
     'child_process',
     'fs',
@@ -322,7 +327,7 @@ const PLUGIN_UI_BAN = {
     '../../server/**'
   ],
   allowTypeImports: true,
-  message: 'Plugin UI code must not import Node, server entries, sandbox, or Zod runtime into Renderer bundles.'
+  message: 'Keep desktop UI, Node, server, sandbox and Zod runtime imports out of GenUI Workers.'
 }
 
 const baseRendererImportPatterns = [
@@ -336,8 +341,8 @@ const baseRendererImportPatterns = [
   BAN_PLUGIN_SERVER_IN_RENDERER
 ]
 const rendererImports = [...baseRendererImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_RENDERER]
-const commandIsolation = {
-  regex: '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*(?:^|/)services/plugins(?:/|$)|(?:[.]+/)+plugins(?:/|$))',
+const pluginBridgeIsolation = {
+  regex: '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*/plugins(?:/|$)|.*/(?:pluginUi|agentPluginSlots)(?:[.]ts)?$)',
   message: 'Keep the host command kernel and workspace catalog independent of plugin implementations and the SDK.'
 }
 const commandWriter = {
@@ -1475,7 +1480,7 @@ export const overrides = [
       'no-restricted-imports': [
         'error',
         {
-          patterns: [...rendererImportPatterns, BAN_RENDERER_CHECKPOINT, commandIsolation]
+          patterns: [...rendererImportPatterns, BAN_RENDERER_CHECKPOINT, pluginBridgeIsolation]
         }
       ]
     }
@@ -1489,8 +1494,9 @@ export const overrides = [
           patterns: [
             ...rendererImportPatterns,
             BAN_RENDERER_CHECKPOINT,
+            pluginBridgeIsolation,
             {
-              regex: '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*/(?:command|plugins)(?:/|$))',
+              regex: '(?:^|/)command(?:/|$)',
               message: 'The workspace catalog depends only on IPC and domain data.'
             }
           ]
@@ -1501,33 +1507,16 @@ export const overrides = [
   {
     files: ['src/renderer/services/command/index.ts', 'src/renderer/services/command/__tests__/fixtures.ts'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [...rendererImports, BAN_RENDERER_CHECKPOINT, commandIsolation] }]
+      'no-restricted-imports': [
+        'error',
+        { patterns: [...rendererImports, BAN_RENDERER_CHECKPOINT, pluginBridgeIsolation] }
+      ]
     }
   },
   {
     files: ['src/renderer/services/plugins/uiPluginRegistry.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: [...rendererImports, BAN_RENDERER_CHECKPOINT] }]
-    }
-  },
-  {
-    files: ['src/renderer/components/plugins/versionControl/contract.ts'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            ...baseRendererImportPatterns,
-            commandWriter,
-            BAN_RENDERER_CHECKPOINT,
-            BAN_CONCRETE_PLUGINS_IN_RENDERER[1],
-            {
-              regex: `^@cherrystudio/plugin-(?:${regexNotWord('vcs')}(?:/|$)|vcs(?:/(?:${regexNotWord('controls')}(?:/.*)?|controls/.*))?$)`,
-              message: 'The version control adapter may import only @cherrystudio/plugin-vcs/controls.'
-            }
-          ]
-        }
-      ]
     }
   },
   {
@@ -1545,12 +1534,12 @@ export const overrides = [
         {
           object: 'window',
           property: 'api',
-          message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.api.'
+          message: 'Use scoped plugin APIs instead of window.api.'
         },
         {
           object: 'window',
           property: 'electron',
-          message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.electron.'
+          message: 'Use scoped plugin APIs instead of window.electron.'
         }
       ]
     }
@@ -1583,12 +1572,12 @@ export const overrides = [
         {
           object: 'window',
           property: 'api',
-          message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.api.'
+          message: 'Use scoped plugin APIs instead of window.api.'
         },
         {
           object: 'window',
           property: 'electron',
-          message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.electron.'
+          message: 'Use scoped plugin APIs instead of window.electron.'
         },
         {
           object: 'window',
@@ -1598,7 +1587,7 @@ export const overrides = [
         {
           object: 'window',
           property: 'localStorage',
-          message: 'Plugins must use usePersistCache or plugin storage instead of window.localStorage.'
+          message: 'Use plugin storage instead of window.localStorage.'
         }
       ]
     }
@@ -1687,21 +1676,17 @@ export const overrides = [
     }
   },
   {
-    env: {
-      browser: true
-    },
-    files: ['plugins/*/src/ui/**/*.{ts,tsx}'],
+    files: ['plugins/*/src/worker/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
           patterns: [
             ...PLUGIN_COMMON_ISOLATION_PATTERNS,
-            PLUGIN_UI_BAN,
+            PLUGIN_WORKER_BAN,
             {
               group: ['@pierre/diffs', '@pierre/diffs/**'],
-              message:
-                'Plugins must not import @pierre/diffs directly. Contribute a DiffSourceProvider through agentDiffSourcePoint instead.'
+              message: 'Diff rendering belongs to the host or an isolated page.'
             }
           ]
         }
@@ -1709,29 +1694,12 @@ export const overrides = [
     }
   },
   {
-    env: {
-      browser: true
-    },
-    files: ['packages/plugin-sdk/src/ui/**/*.{ts,tsx}'],
+    files: ['packages/plugin-sdk/src/worker/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
-          patterns: [...workspaceImportPatterns, PLUGIN_UI_BAN]
-        }
-      ]
-    }
-  },
-  {
-    env: {
-      browser: true
-    },
-    files: ['packages/plugin-sdk/src/host/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [...workspaceImportPatterns, PLUGIN_UI_BAN]
+          patterns: [...workspaceImportPatterns, PLUGIN_WORKER_BAN]
         }
       ]
     }

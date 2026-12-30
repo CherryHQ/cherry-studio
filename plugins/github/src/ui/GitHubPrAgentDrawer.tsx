@@ -15,19 +15,9 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { PluginError } from '@cherrystudio/plugin-sdk'
 import type { AgentSessionSummary, AgentSummary, WorkspaceSummary } from '@cherrystudio/plugin-sdk/api'
-import {
-  usePersistCache,
-  usePluginApi,
-  usePluginRpcClient,
-  usePluginTranslation,
-  useWindow
-} from '@cherrystudio/plugin-sdk/ui'
-import { AgentConversation, formatWorkspaceEnvironmentName } from '@cherrystudio/plugin-sdk/ui/agent'
-import { gitReviewWorktree, gitWorktreeHeadMoved } from '@cherrystudio/plugin-vcs/contract'
 import {
   Badge,
   Button,
@@ -45,7 +35,9 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
-import type { AccountPullRequestDetail, GitHubRpcContract } from '../server/rpcContract'
+import type { AccountPullRequestDetail } from '../server/rpcContract'
+import { buildPrWorktreeBranchName } from '../worktree'
+import { useGitHubClient, usePluginTranslation, useWindow } from './pageApi'
 
 export const MATCH_WORKSPACE_BATCH_SIZE = 200
 
@@ -61,22 +53,6 @@ export function extractHostFromPrKey(prKey: string): string | null {
   if (hostSep <= 0) return null
   const host = identity.slice(0, hostSep).trim().toLowerCase()
   return host || null
-}
-
-export function buildPrWorktreeBranchName(prNumber: number, headRefName: string): string {
-  let slug = headRefName
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/\.{2,}/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^[.-]+|[.-]+$/g, '')
-    .slice(0, 48)
-    .replace(/[.-]+$/g, '')
-  // Git forbids any ref component ending with `.lock` (e.g. lowercased `fix.LOCK`).
-  while (slug.endsWith('.lock')) {
-    slug = `${slug.slice(0, -'.lock'.length)}-lock`.replace(/^[.-]+|[.-]+$/g, '')
-  }
-  return slug ? `pr/${prNumber}-${slug}` : `pr/${prNumber}`
 }
 
 async function matchWorkspacesInBatches(
@@ -129,8 +105,12 @@ function mergeSessionsByStoredOrder(
   return ordered
 }
 
+type StatePair<T> = [T, Dispatch<SetStateAction<T>>]
+
 export function GitHubPrAgentDrawer({
   prKey,
+  sessions,
+  workspaceSelections,
   owner,
   repo,
   detail,
@@ -138,6 +118,8 @@ export function GitHubPrAgentDrawer({
   onClose
 }: {
   readonly prKey: string
+  readonly sessions: StatePair<Record<string, readonly string[]>>
+  readonly workspaceSelections: StatePair<Record<string, string>>
   readonly owner: string
   readonly repo: string
   readonly detail: Pick<AccountPullRequestDetail, 'number' | 'title' | 'headRefName'> & {
@@ -146,8 +128,9 @@ export function GitHubPrAgentDrawer({
   readonly onRefreshDetail?: () => Promise<void> | void
   readonly onClose: () => void
 }) {
-  const api = usePluginApi()
-  const client = usePluginRpcClient<GitHubRpcContract>()
+  const target = useMemo(() => ({ owner, repo, number: detail.number }), [owner, repo, detail.number])
+  const client = useGitHubClient()
+  const api = client.agent
   const windowApi = useWindow()
   const notify = useCallback(
     (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
@@ -161,8 +144,8 @@ export function GitHubPrAgentDrawer({
   )
   const { t } = usePluginTranslation()
 
-  const [sessionsByPr, setSessionsByPr] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
-  const [workspaceByRepo, setWorkspaceByRepo] = usePersistCache<Record<string, string>>('pr_repo_workspaces', {})
+  const [sessionsByPr, setSessionsByPr] = sessions
+  const [workspaceByRepo, setWorkspaceByRepo] = workspaceSelections
 
   const prHost = useMemo(() => extractHostFromPrKey(prKey), [prKey])
   const repoKey = `${prHost ? `${prHost}/` : ''}${owner}/${repo}`.toLowerCase()
@@ -231,7 +214,7 @@ export function GitHubPrAgentDrawer({
       targetPrKey: string,
       opts?: { readonly switchToChatOnFound?: boolean }
     ): Promise<void> => {
-      if (!api || ids.length === 0) return
+      if (ids.length === 0) return
       const idsToFetch = [...new Set(ids)].filter((id) => !inFlightSessionLoadsRef.current.has(`${targetPrKey}\0${id}`))
       if (idsToFetch.length === 0) return
 
@@ -240,7 +223,7 @@ export function GitHubPrAgentDrawer({
         const outcomes = await Promise.all(
           idsToFetch.map(async (id) => {
             try {
-              const session = await api.agent.sessions.get(id)
+              const session = await api.session({ ...target, id })
               return session ? ({ status: 'found', id, session } as const) : ({ status: 'missing', id } as const)
             } catch (error) {
               return { status: 'failed', id, error } as const
@@ -294,12 +277,11 @@ export function GitHubPrAgentDrawer({
         for (const id of idsToFetch) inFlightSessionLoadsRef.current.delete(`${targetPrKey}\0${id}`)
       }
     },
-    [api, isCurrentPr, setSessionsByPr]
+    [target, api, isCurrentPr, setSessionsByPr]
   )
 
   const refreshWorkspacesAndMatches = useCallback(
     async (preferredWorkspaceId?: string) => {
-      if (!api) return
       const targetPrKey = prKey
       const targetRepoKey = repoKey
       const seq = ++workspaceRefreshSeqRef.current
@@ -308,7 +290,7 @@ export function GitHubPrAgentDrawer({
         setWorkspaceMatchError(null)
       }
 
-      const wsList = await api.workspace.list()
+      const wsList = await api.workspaces(target)
       if (!isCurrentPr(targetPrKey) || workspaceRefreshSeqRef.current !== seq) return
       setWorkspaces(wsList)
 
@@ -380,7 +362,7 @@ export function GitHubPrAgentDrawer({
         setSelectedWorkspaceId('')
       }
     },
-    [api, client.inbox, isCurrentPr, owner, prKey, repo, repoKey, setWorkspaceByRepo, workspaceByRepo]
+    [target, api, client.inbox, isCurrentPr, owner, prKey, repo, repoKey, setWorkspaceByRepo, workspaceByRepo]
   )
 
   const latestInitDepsRef = useRef({
@@ -420,17 +402,13 @@ export function GitHubPrAgentDrawer({
     setWorkspaceMatchState('idle')
     setWorkspaceMatchError(null)
 
-    if (!currentApi) {
-      setLoadingInit(false)
-      return
-    }
     let cancelled = false
     setLoadingInit(true)
 
     void (async () => {
       try {
         const [agentList] = await Promise.all([
-          currentApi.agent.list(),
+          currentApi.list(target),
           loadSessions(initialSessionIds, targetPrKey, { switchToChatOnFound: true })
         ])
         if (cancelled || !isCurrentPr(targetPrKey)) return
@@ -451,11 +429,11 @@ export function GitHubPrAgentDrawer({
     return () => {
       cancelled = true
     }
-  }, [isCurrentPr, prKey])
+  }, [target, isCurrentPr, prKey])
 
   // Load any newly linked session IDs that arrive in persist cache while this PR drawer is open.
   useEffect(() => {
-    if (loadingInit || !api) return
+    if (loadingInit) return
     const liveIds = new Set(liveSessions.map((s) => s.id))
     const failedIds = new Set(failedSessionIds)
     const missingFromView = storedSessionIds.filter(
@@ -464,10 +442,10 @@ export function GitHubPrAgentDrawer({
     if (missingFromView.length > 0) {
       void loadSessionsByIds(missingFromView, prKey, { switchToChatOnFound: liveSessions.length === 0 })
     }
-  }, [api, failedSessionIds, liveSessions, loadSessionsByIds, loadingInit, prKey, storedSessionIds])
+  }, [failedSessionIds, liveSessions, loadSessionsByIds, loadingInit, prKey, storedSessionIds])
 
   const handleRetryFailedSessions = async () => {
-    if (!api || failedSessionIds.length === 0 || retryingSessions) return
+    if (failedSessionIds.length === 0 || retryingSessions) return
     const targetPrKey = prKey
     setRetryingSessions(true)
     try {
@@ -492,14 +470,11 @@ export function GitHubPrAgentDrawer({
   }
 
   const handlePickFolder = async () => {
-    if (!api) return
     const targetPrKey = prKey
     setErrorMsg(null)
     setHeadMovedError(false)
     try {
-      const picked = await api.files.pickDirectory()
-      if (!picked || !isCurrentPr(targetPrKey)) return
-      const registered = await api.workspace.register(picked)
+      const registered = await api.pick(target)
       if (!isCurrentPr(targetPrKey)) return
       await refreshWorkspacesAndMatches(registered.id)
     } catch (err) {
@@ -511,14 +486,12 @@ export function GitHubPrAgentDrawer({
   }
 
   const handleCloneRepo = async () => {
-    if (!api) return
     const targetPrKey = prKey
     setCloning(true)
     setErrorMsg(null)
     setHeadMovedError(false)
     try {
-      const cloned = await client.inbox.cloneRepo({ owner, repo })
-      const registered = await api.workspace.register(cloned.path, `${owner}/${repo}`)
+      const registered = await api.clone(target)
       if (!isCurrentPr(targetPrKey)) return
       await refreshWorkspacesAndMatches(registered.id)
       if (!isCurrentPr(targetPrKey)) return
@@ -552,7 +525,7 @@ export function GitHubPrAgentDrawer({
   }
 
   const handleCreateSession = async () => {
-    if (!api || !selectedAgentId || !selectedWorkspaceId) return
+    if (!selectedAgentId || !selectedWorkspaceId) return
     const targetPrKey = prKey
     const targetRepoKey = repoKey
     const targetWorkspaceId = selectedWorkspaceId
@@ -598,28 +571,21 @@ export function GitHubPrAgentDrawer({
         )
       }
 
-      const created = await api.agent.sessions.create(
-        {
-          agentId: selectedAgentId,
-          name: `PR #${detail.number}: ${detail.title}`.slice(0, 120),
-          workspaceId: targetWorkspaceId,
-          provisioner:
-            targetUseWorktree && verifiedRemote
-              ? gitReviewWorktree({
-                  branch: targetBranch,
-                  remote: verifiedRemote,
-                  ref: `refs/pull/${detail.number}/head`,
-                  expectedCommitOid
-                })
-              : undefined
-        },
-        {
-          onProgress: (prog) => {
-            if (isCurrentPr(targetPrKey)) setProgressStageKey(prog.stageKey)
-          }
-        }
-      )
+      const created = await api.create({
+        ...target,
+        agentId: selectedAgentId,
+        workspaceId: targetWorkspaceId,
+        worktree: targetUseWorktree,
+        headRefOid: expectedCommitOid
+      })
 
+      if ('headMoved' in created) {
+        if (isCurrentPr(targetPrKey)) {
+          setHeadMovedError(true)
+          setErrorMsg(t('pr.agent.head_moved'))
+        }
+        return
+      }
       // Persist the created session under its originating PR even if the user switched PRs while awaiting.
       if (verifiedRemote) {
         setWorkspaceByRepo((prev) => ({ ...prev, [targetRepoKey]: targetWorkspaceId }))
@@ -634,12 +600,10 @@ export function GitHubPrAgentDrawer({
       setLiveSessions((prev) => [created, ...prev.filter((s) => s.id !== created.id)])
       setActiveSessionId(created.id)
       setViewMode('chat')
+      onClose()
     } catch (err) {
       if (!isCurrentPr(targetPrKey)) return
-      const rawMsg = err instanceof Error ? err.message : String(err)
-      const moved = err instanceof PluginError && err.code === gitWorktreeHeadMoved
-      const displayMsg = moved ? t('pr.agent.head_moved') : rawMsg
-      setHeadMovedError(moved)
+      const displayMsg = err instanceof Error ? err.message : String(err)
       setErrorMsg(displayMsg)
       notify({ level: 'error', title: t('pr.agent.create_failed'), description: displayMsg })
     } finally {
@@ -654,12 +618,12 @@ export function GitHubPrAgentDrawer({
   const matchedWorkspaces = workspaces.filter((w) => Boolean(remoteByWorkspaceId[w.id]))
 
   const handleCleanupActiveSession = useCallback(async () => {
-    if (!api || !activeSession || cleaningUp) return
+    if (!activeSession || cleaningUp) return
     const targetPrKey = prKey
     const targetSessionId = activeSession.id
     setCleaningUp(true)
     try {
-      const deleted = await api.agent.sessions.requestDeletion(targetSessionId)
+      const deleted = await api.delete({ ...target, id: targetSessionId })
       if (!deleted) return
       setSessionsByPr((prev) => {
         const cur = (prev[targetPrKey] ?? []).filter((id) => id !== targetSessionId)
@@ -688,7 +652,7 @@ export function GitHubPrAgentDrawer({
     } finally {
       if (isCurrentPr(targetPrKey)) setCleaningUp(false)
     }
-  }, [activeSession, api, cleaningUp, isCurrentPr, notify, prKey, setSessionsByPr, t])
+  }, [target, activeSession, api, cleaningUp, isCurrentPr, notify, prKey, setSessionsByPr, t])
 
   const selectedWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId) ?? null
   const isSelectedMatched = Boolean(selectedWorkspace && remoteByWorkspaceId[selectedWorkspace.id])
@@ -727,16 +691,6 @@ export function GitHubPrAgentDrawer({
       </div>
     ) : null
 
-  if (!api) {
-    return (
-      <div
-        data-testid="github-pr-agent-drawer"
-        className="flex h-full flex-col items-center justify-center p-6 text-center text-xs text-muted-foreground">
-        {t('pr.agent.unavailable')}
-      </div>
-    )
-  }
-
   if (viewMode === 'chat' && activeSession) {
     const drawerToolbar = (
       <div className="flex h-10 w-full items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3">
@@ -762,9 +716,7 @@ export function GitHubPrAgentDrawer({
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium">{session.name}</div>
                     {session.environmentName && (
-                      <div className="truncate text-[10px] text-muted-foreground">
-                        {formatWorkspaceEnvironmentName(session.environmentName)}
-                      </div>
+                      <div className="truncate text-[10px] text-muted-foreground">{session.environmentName}</div>
                     )}
                   </div>
                   {session.id === activeSession.id && <Check className="size-3.5 shrink-0 text-muted-foreground" />}
@@ -800,7 +752,7 @@ export function GitHubPrAgentDrawer({
                 variant="outline"
                 className="hidden h-5 max-w-[130px] shrink-0 gap-1 truncate px-1.5 text-[10px] sm:inline-flex">
                 <GitBranch className="size-2.5 shrink-0" />
-                <span className="truncate">{formatWorkspaceEnvironmentName(activeSession.environmentName)}</span>
+                <span className="truncate">{activeSession.environmentName}</span>
               </Badge>
             </Tooltip>
           )}
@@ -833,7 +785,11 @@ export function GitHubPrAgentDrawer({
               variant="ghost"
               size="icon-sm"
               aria-label={t('pr.agent.open_in_host')}
-              onClick={() => api.agent.sessions.open(activeSession.id)}
+              onClick={() =>
+                void api
+                  .open({ ...target, id: activeSession.id })
+                  .catch(() => notify({ level: 'error', title: t('toast.action_failed') }))
+              }
               className="text-muted-foreground">
               <ExternalLink className="size-3.5" />
             </Button>
@@ -856,24 +812,21 @@ export function GitHubPrAgentDrawer({
     return (
       <div data-testid="github-pr-agent-drawer" className="flex h-full min-h-0 flex-col bg-background">
         {failedSessionsBanner && <div className="shrink-0 px-3 pt-2">{failedSessionsBanner}</div>}
-        <AgentConversation
-          getContext={() => [
-            {
-              id: prKey,
-              content: JSON.stringify({
-                ...(prHost ? { host: prHost } : {}),
-                owner,
-                repo,
-                number: detail.number,
-                title: detail.title,
-                head: detail.headRefName
-              })
-            }
-          ]}
-          key={`${prKey}:${activeSession.id}`}
-          sessionId={activeSession.id}
-          toolbar={drawerToolbar}
-        />
+        {drawerToolbar}
+        <div className="flex flex-1 flex-col items-center justify-center gap-3">
+          <Bot className="size-6 text-muted-foreground" />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void api
+                .chat({ ...target, id: activeSession.id })
+                .then(onClose)
+                .catch(() => notify({ level: 'error', title: t('toast.action_failed') }))
+            }>
+            {t('pr.agent.back_to_chat')}
+          </Button>
+        </div>
       </div>
     )
   }
