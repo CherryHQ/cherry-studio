@@ -5,6 +5,7 @@ import type { DefaultValues, UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import type { McpServerType } from '@cherrystudio/protocol/domain/mcp'
 import {
   Accordion,
   AccordionContent,
@@ -34,12 +35,7 @@ import { toast } from '@renderer/services/toast'
 import { parseKeyValueString } from '@renderer/utils/env'
 import { cn } from '@renderer/utils/style'
 import { vaultMask } from '@renderer/utils/vaultCredentials'
-import {
-  type McpOAuthConfig,
-  type McpServer,
-  type McpServerType,
-  McpServerTypeSchema
-} from '@shared/data/types/mcpServer'
+import { type McpOAuthConfig, type McpServer, McpServerTypeSchema } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 const DEFAULT_OAUTH_CALLBACK_PORT = 12346

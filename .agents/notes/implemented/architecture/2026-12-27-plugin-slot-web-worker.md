@@ -114,7 +114,7 @@ The server produces both fallback and display props from one set of facts. Only 
 
 `pnpm plugin:schemas <directory>` generates the same extension schema for static and interactive packages. Both use host SDK 1.0.0. Invalid packages, including those declaring `native.ui`, fail admission. A compatible host without separate Worker approval serves the validated fallback.
 
-The [GitHub build](../../../../plugins/github/build.mjs) always includes the summary Worker declared in [plugin.json](../../../../plugins/github/plugin.json). The [isolated trial](../../../../scripts/official-plugins/trial.sh) signs approvals with a temporary key. `--static` withholds Worker approval for the same archive. Production reads `approvals.json` next to the signed catalog. Expiry or withdrawal stops active Workers. A later matching approval can restore interaction without restarting the plugin.
+The [GitHub build](../../../../plugins/github/vite.config.ts) always includes the summary Worker declared in [plugin.json](../../../../plugins/github/plugin.json). The [isolated trial](../../../../scripts/official-plugins/trial.sh) signs approvals with a temporary key. `--static` withholds Worker approval for the same archive. Production reads `approvals.json` next to the signed catalog. Expiry or withdrawal stops active Workers. A later matching approval can restore interaction without restarting the plugin.
 
 ## Consequences
 

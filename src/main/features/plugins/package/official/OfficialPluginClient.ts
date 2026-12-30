@@ -1,7 +1,7 @@
 import type { KeyObject } from 'node:crypto'
 import { lstat, readFile, mkdir } from 'node:fs/promises'
 
-import { Mutex } from 'async-mutex'
+import { Mutex, Semaphore } from 'async-mutex'
 import semver from 'semver'
 import * as z from 'zod'
 
@@ -9,7 +9,11 @@ import { application } from '@application'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
+import { previewPluginManifest } from '../parser'
+import { npmPackage } from './archive'
 import type { Release, ExecutionApprovals } from './contracts'
+import { listingFiles, maxReadmeBytes, officialDirectory, readIntroduction } from './listing'
+import { readOfficialJson } from './manifest'
 import {
   approvalsUrl,
   catalogUrl,
@@ -37,6 +41,16 @@ export interface DownloadOptions {
   signal?: AbortSignal
   progress?: (received: number, total: number) => void
 }
+
+const maxMetadataBytes = 1024 * 1024
+const maxManifestBytes = 256 * 1024
+const listingMetadata = z.object({
+  name: z.string(),
+  version: z.string(),
+  dist: z.object({ integrity: z.string() }),
+  cherrySource: z.string(),
+  repository: z.object({ directory: z.string().regex(officialDirectory) })
+})
 
 const snapshot = z.strictObject({ etag: z.string().max(512).nullable(), signed: z.string() })
 const checkpoint = () =>
@@ -112,6 +126,7 @@ export interface VerifiedPackage extends OfficialPayload {
 export class OfficialPluginClient {
   private readonly policy = new Mutex()
   private readonly transfer = new Mutex()
+  private readonly listingSlots = new Semaphore(4)
   private session: {
     stop: AbortController
     refreshing?: Promise<Release[]>
@@ -192,6 +207,46 @@ export class OfficialPluginClient {
         (release) => releaseAvailable(catalog, release, this.host) && compatible(this.host, release)
       )
     })
+  }
+
+  /** Registry metadata can identify a directory for display only. The host fixes all origins and filenames. */
+  async listing(release: Release, language: keyof typeof listingFiles, signal: AbortSignal) {
+    return this.listingSlots
+      .runExclusive(async () => {
+        const name = npmPackage(release)
+        const url = 'https://registry.npmjs.org/' + name.replace('/', '%2f') + '/' + release.version
+        const response = await download(this.request, url, maxMetadataBytes, signal)
+        if (!response) return
+        const metadata = listingMetadata.parse(readOfficialJson(response.raw, maxMetadataBytes))
+        if (
+          metadata.name !== name ||
+          metadata.version !== release.version ||
+          metadata.dist.integrity !== release.integrity ||
+          metadata.cherrySource !== release.sourceSha
+        )
+          return
+        const { readme, changelog } = listingFiles[language]
+        const path = release.sourceSha + '/' + metadata.repository.directory + '/'
+        const raw = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path
+        const base = 'https://github.com/CherryHQ/cherry-studio/blob/' + path
+        const [introduction, icon, manifest] = await Promise.all([
+          download(this.request, raw + readme, maxReadmeBytes, signal)
+            .then((file) => file && readIntroduction(file.raw))
+            .catch(() => undefined),
+          download(this.request, raw + 'src/assets/icon.svg', 32 * 1024, signal).catch(() => undefined),
+          download(this.request, raw + 'plugin.json', maxManifestBytes, signal)
+            .then((file) => file && previewPluginManifest(readOfficialJson(file.raw, maxManifestBytes)))
+            .catch(() => undefined)
+        ])
+        return {
+          ...(manifest?.name === release.pluginId && manifest.version === release.version && { manifest }),
+          ...(introduction && {
+            introduction: { ...introduction, readme: base + readme, changelog: base + changelog }
+          }),
+          ...(icon?.raw.length && { logoDataUrl: 'data:image/svg+xml;base64,' + icon.raw.toString('base64') })
+        }
+      })
+      .catch(() => undefined)
   }
 
   async download(pluginId: string, version: string, options: DownloadOptions = {}) {

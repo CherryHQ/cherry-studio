@@ -2035,6 +2035,42 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(request?.options.env?.ANTHROPIC_CUSTOM_HEADERS).toBeUndefined()
   })
 
+  it('keeps CLI default effort undefined for always-on adaptive models while honoring explicit selections', async () => {
+    const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+    mocks.getProviderByProviderId.mockReturnValue({
+      id: 'provider-1',
+      authMethods: ['external-cli'],
+      endpointConfigs: { 'anthropic-messages': { baseUrl: 'https://api.anthropic.com' } }
+    })
+    mocks.getModelByKey.mockReturnValue({
+      id: 'model-1',
+      apiModelId: 'claude-fable-5-2',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: [...efforts], default: 'high' }],
+        selectableEfforts: [...efforts],
+        defaultEffort: 'high'
+      }
+    })
+    mocks.resolveReasoningProfile.mockReturnValue({
+      format: 'anthropic',
+      wire: REASONING_FORMAT_PROFILES.anthropic.alwaysOnWire
+    })
+
+    const defaultRequest = await buildClaudeCodeQueryRequestForAgentSession(
+      'session-1',
+      undefined,
+      undefined,
+      'default'
+    )
+    expect(defaultRequest?.options.effort).toBeUndefined()
+    expect(defaultRequest?.options.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+
+    const explicitRequest = await buildClaudeCodeQueryRequestForAgentSession('session-1', undefined, undefined, 'high')
+    expect(explicitRequest?.options.effort).toBe('high')
+    expect(explicitRequest?.options.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+  })
+
   it('carries Codex Fast through the internal gateway header', async () => {
     mocks.getAgent.mockReturnValue({ id: 'agent-1', model: 'openai-codex::gpt-5-4' })
     mocks.getProviderByProviderId.mockReturnValue({
@@ -2549,15 +2585,18 @@ describe('deriveConnectionConfig', () => {
   it('ignores changes to unmounted knowledge and doctor tools', async () => {
     const signature = async () => (await deriveSignature()).rebuildSignature
     const before = await signature()
-    mockBuiltinPlugins(['builtin.app', 'builtin.knowledge'])
+    mockBuiltinPlugins(['builtin.knowledge'], { 'builtin.app': { tools: { mcp: { doctor_fix: { enabled: false } } } } })
     expect(await signature()).toBe(before)
   })
 
-  it.each(['builtin.files', 'builtin.schedules'])('rebuilds a warm connection when %s is disabled', async (id) => {
-    const enabled = await deriveSignature()
-    mockBuiltinPlugins([id])
-    expect((await deriveSignature()).rebuildSignature).not.toBe(enabled.rebuildSignature)
-  })
+  it.each(['builtin.app', 'builtin.files', 'builtin.schedules'])(
+    'rebuilds a warm connection when %s is disabled',
+    async (id) => {
+      const enabled = await deriveSignature()
+      mockBuiltinPlugins([id])
+      expect((await deriveSignature()).rebuildSignature).not.toBe(enabled.rebuildSignature)
+    }
+  )
 
   // Catches a warm connection that keeps offering, or keeps hiding, render_ui after the switch flips.
   it('changes the rebuild signature when the inline UI switch changes', async () => {

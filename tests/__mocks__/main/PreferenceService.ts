@@ -69,6 +69,8 @@ export class MockMainPreferenceService {
     }
   )
 
+  public clearDeletedProviderExemptionsTx = vi.fn()
+
   // Mock syncCommittedValue method
   public syncCommittedValue = vi.fn(
     async <K extends UnifiedPreferenceKeyType>(key: K, value: UnifiedPreferenceType[K]): Promise<void> => {

@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.13.9
+
+### Patch Changes
+
+- [#31086](https://github.com/CherryHQ/cherry-studio/pull/31086) [`979fc30`](https://github.com/CherryHQ/cherry-studio/commit/979fc301ef5ee50b282ff75acfb4528349ac254d) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Pair Anthropic always-on and between-tools adaptive thinking default mode with resolved `effort` so default-tier requests emit `output_config.effort` alongside `thinking.type="adaptive"`.
+
 ## 0.13.8
 
 ### Patch Changes

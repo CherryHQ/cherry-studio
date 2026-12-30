@@ -10,9 +10,9 @@ A user sees a failed check for PR 42, opens its diff and asks the Agent about se
 
 ## Current behavior and evidence
 
-The former built-in [GitHub registration](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/index.ts) combined launchpad pages, header actions, session details, badges, a panel and workspace selection. The [drawer](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx) embeds a host conversation. The [workspace picker](../../../../plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) supplies preflight and preparation callbacks. Neither dependency travels as JSON.
+The former built-in [GitHub registration](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/index.ts) combined launchpad pages, header actions, session details, badges, a panel and workspace selection. The [drawer](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrAgentDrawer.tsx) embedded a host conversation. The [workspace picker](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) supplied preflight and preparation callbacks. Neither dependency travels as JSON.
 
-The [badge](../../../../plugins/github/src/ui/GitHubPrSidebarBadge.tsx) and [summary](../../../../plugins/github/src/ui/GitHubPrSummarySection.tsx) use the same session and workspace cache key but both manage refreshes. An external page cannot be the only owner of these results because both must update before that page exists.
+The [badge](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrSidebarBadge.tsx) and [summary](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrSummarySection.tsx) used the same session and workspace cache key but managed refreshes independently. An external page cannot be the only owner of these results because both must update before that page exists.
 
 ## Bounded context and domain model
 

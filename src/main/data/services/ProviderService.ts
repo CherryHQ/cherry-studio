@@ -19,7 +19,7 @@ import type { DbOrTx, DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import {
   clearDeletedCompressionModelsTx,
-  clearSessionsUsingLocalModelsTx,
+  clearDeletedLocalAgentModelsTx,
   type CompressionModelChanges,
   getUserDefaultModelIds,
   notifyModelsDeleted,
@@ -1261,7 +1261,8 @@ class ProviderService {
     const providerModelIds: string[] = []
     let affectedSessionIds: string[] = []
     const compressionChanges: CompressionModelChanges = { assistantIds: [] }
-    const deletedModelCount = application.get('DbService').withWriteTx((tx) => {
+    const preferences = application.get('PreferenceService')
+    const { deletedModelCount, redactionSettings } = application.get('DbService').withWriteTx((tx) => {
       const [provider] = tx
         .select(providerAvailabilityColumns)
         .from(userProviderTable)
@@ -1304,7 +1305,7 @@ class ProviderService {
       // cascade clears agent_session.model (via user_model) inside this same tx.
       affectedSessionIds = [
         ...selectSessionsUsingModelsTx(tx, providerModelIds),
-        ...clearSessionsUsingLocalModelsTx(tx, providerModelIds)
+        ...clearDeletedLocalAgentModelsTx(tx, providerModelIds)
       ]
       clearDeletedCompressionModelsTx(tx, providerModelIds, compressionChanges)
 
@@ -1324,9 +1325,17 @@ class ProviderService {
       }
 
       application.get('VaultService').deleteSecretScopeTx(tx, 'providers', [providerId])
-      return models.length
+      return {
+        deletedModelCount: models.length,
+        redactionSettings: preferences.clearDeletedProviderExemptionsTx(tx, providerId)
+      }
     })
 
+    if (redactionSettings) {
+      void preferences
+        .syncCommittedValue('feature.redaction.settings', redactionSettings)
+        .catch(() => logger.warn('Failed to sync redaction exemptions after provider deletion'))
+    }
     if (deletedModelCount > 0) pinService.notifyPurged()
     notifyModelsDeleted(providerModelIds, affectedSessionIds, compressionChanges)
 

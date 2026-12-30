@@ -1,5 +1,5 @@
 import { Check, ChevronLeft, ChevronRight, CircleHelp, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd } from '@cherrystudio/ui'
@@ -100,7 +100,7 @@ export default function AskUserQuestionComposer({
   const rootRef = useRef<HTMLDivElement>(null)
   const [panelMaxHeight, setPanelMaxHeight] = useState<number | null>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const stage = rootRef.current?.closest<HTMLElement>('[data-composer-stage]')
     if (!stage) return
 

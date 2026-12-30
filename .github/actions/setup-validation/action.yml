@@ -60,6 +60,7 @@ runs:
           packages/agent-runtime*/dist
           packages/remote-protocol/dist
           packages/gen-ui-protocol/dist
+          packages/ui/dist
           packages/remote-transport/dist
           packages/sandbox/dist
           native/system-speech/dist
@@ -83,6 +84,7 @@ runs:
           packages/agent-runtime*/dist
           packages/remote-protocol/dist
           packages/gen-ui-protocol/dist
+          packages/ui/dist
           packages/remote-transport/dist
           packages/sandbox/dist
           native/system-speech/dist

@@ -35,11 +35,11 @@ interface RelayConnectionOptions {
 
 class RelayGrantRefused extends Error {}
 
-// Only local classifications and numeric codes are safe to log from a socket failure.
+// Only allowlisted classifications and numeric codes are safe to log from a socket failure.
 class RelayListenerError extends Error {
   constructor(
     readonly reason: string,
-    readonly codes?: { closeCode?: number; httpStatus?: number }
+    readonly codes?: { closeCode?: number; closeReason?: string; httpStatus?: number }
   ) {
     super(reason)
   }
@@ -196,7 +196,13 @@ function listen(
           : new RelayListenerError('upgrade_failed', { httpStatus: response.statusCode })
       )
     })
-    socket.on('close', (closeCode) => finish(new RelayListenerError('socket_closed', { closeCode })))
+    socket.on('close', (closeCode, reason) => {
+      const closeReason = reason?.toString()
+      const knownReason = ['RESOURCE_EXHAUSTED', 'TARGET_BUSY', 'RELAY_UNAVAILABLE', 'CANCELLED', 'STALLED'].includes(
+        closeReason
+      )
+      finish(new RelayListenerError('socket_closed', { closeCode, ...(knownReason ? { closeReason } : {}) }))
+    })
     socket.on('pong', () => {
       alive = true
     })

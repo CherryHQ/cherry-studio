@@ -3,18 +3,17 @@ import ignore from 'ignore'
 import { Map as PersistentMap, OrderedMap, Set as PersistentSet } from 'immutable'
 
 import type {
-  AgentDiffSourceContext,
-  AgentDiffSourceContribution,
   DiffFileChangeKind,
   DiffFileContent,
   DiffFileFullContents,
   DiffFileHunk,
   DiffFileSummary,
   DiffScopeDescriptor
-} from '@cherrystudio/plugin-sdk/ui/agent'
+} from '@cherrystudio/protocol/ui/diff'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import { isToolCallError, getToolCallRawOutput } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { projectFileEdits, loadRecordedEdits, getCanonicalDiffBlocks } from '@renderer/services/agentDiff'
+import type { AgentDiffSourceContext, AgentDiffSourceContribution } from '@renderer/utils/agentPluginSlots'
 import { PartOverrides, messagePartsAt, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 

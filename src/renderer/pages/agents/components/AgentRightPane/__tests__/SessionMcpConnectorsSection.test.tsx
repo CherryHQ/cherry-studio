@@ -1,18 +1,17 @@
-import '@testing-library/jest-dom/vitest'
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
+import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { McpEventSubscriptionSummary, McpTaskDetail, McpTaskSummary } from '@cherrystudio/protocol/domain/mcp'
 import { dataApiService } from '@data/DataApiService'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
-import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
-import type { McpTaskDetail, McpTaskSummary } from '@shared/types/mcpTasks'
 
 import { AgentSessionDetailsSections } from '../AgentSessionDetailsSections'
 import { getAutomationsIndicator } from '../SessionAutomationsSection'
@@ -439,6 +438,7 @@ describe('SessionMcpConnectorsSection', () => {
 
       expect(requestSpy).toHaveBeenCalledWith('mcp.task.respond_input', {
         taskId: 'task-1',
+        sessionId: 'sess-1',
         decision: 'accept',
         value: { interpretation: 'programming' },
         responses: {

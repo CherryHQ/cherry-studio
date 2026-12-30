@@ -89,14 +89,16 @@ sequenceDiagram
 `ctx.registerMcpServer(key, factory)` 是托管 MCP 唯一的服务端注册入口。[GitHub 入口](../../../../plugins/github/src/server/official.ts)在 `setup(ctx)` 期间注册一次 `review`，与评审页面共用同一个适配器。
 
 ```ts
-ctx.registerMcpServer('review', () => createReviewServer(adapter))
+ctx.registerMcpServer('review', () => createReviewServer(adapter, ctx.version))
 ```
 
 宿主从已验证的激活实例取得 `pluginId`。服务键保持稳定，工具集可以变化。注册方法返回由本次激活管理的释放句柄。主进程查找当前有效的工厂，复用[进程内传输](../../../../src/main/ai/mcp/connections/InProcessMcpConnection.ts)，按需为每条连接创建一个实例。只有宿主能提供调用范围与取消信号。共享适配器中禁止保存可变的当前会话。无需另起进程、监听端口或运行 UI Worker。
 
 每个工具只在服务端定义一次。官方清单和内置工具目录都不登记托管服务键或工具列表。`tools/list` 失败时保留挂载，重试时向当前注册的服务查询。禁止沿用上一次激活时缓存的工具列表。
 
-GitHub 的[只读工具](../../../../plugins/github/src/server/reviewMcp.ts) `get_pull_request` 只接受 PR 编号。根据会话工作区确定仓库和 Git 主机，通过 [GitHub 适配器](../../../../plugins/github/src/server/githubAdapter.ts)核验账号，返回 PR 编号、标题和状态。仓库不明确或账号变化时拒绝调用。页面 RPC 独立工作。官方包暂缓支持 Resources、Prompts、Apps、Tasks 和 Events。
+GitHub 的[只读工具](../../../../plugins/github/src/server/reviewMcp.ts) `get_pull_request` 只接受 PR 编号。在处理器中请求根目录，根据会话工作树确定仓库和 Git 主机，通过 [GitHub 适配器](../../../../plugins/github/src/server/githubAdapter.ts)核验账号，返回 PR 编号、标题和状态。仓库不明确或账号变化时拒绝调用。页面 RPC 独立工作。本次接入不包含 MCP Apps。
+
+[标准 Server 决策](./2026-12-30-official-plugin-mcp-server.md)定义共享的 MCP 类型，以及工具、事件、技能、任务、资源和提示词的协商方式。本决策继续负责注册、智能体选择、继承、审批和撤销。
 
 ## 兼容性与迁移
 

@@ -43,6 +43,20 @@ function publishAgent(agent: AgentEntity) {
   MockUseDataApiUtils.mockQueryData('/agents', { items: [agent], total: 1, page: 1 })
 }
 
+function directoryActions() {
+  return within(screen.getByRole('complementary')).getByRole('button', { name: '更多' })
+}
+
+async function openDirectoryMenu() {
+  await userEvent.click(directoryActions())
+  return within(await screen.findByRole('menu'))
+}
+
+async function detectAgain() {
+  const menu = await openDirectoryMenu()
+  await userEvent.click(menu.getByRole('menuitem', { name: '重新检测' }))
+}
+
 const navigation = vi.hoisted(() => ({
   search: { id: 'claude' } as { id?: string; tool?: CodeCli },
   navigate: vi.fn()
@@ -452,8 +466,9 @@ describe('local agent settings navigation', () => {
       return { models: [] }
     })
     render(<LocalAgentDirectory />)
-    const retry = screen.getByRole('button', { name: '重新检测' })
-    await waitFor(() => expect(retry).toBeEnabled())
+    const menu = await openDirectoryMenu()
+    const retry = menu.getByRole('menuitem', { name: '重新检测' })
+    await waitFor(() => expect(retry).not.toHaveAttribute('aria-disabled', 'true'))
     expect(toast.error).not.toHaveBeenCalled()
     await userEvent.click(retry)
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('discovery unavailable'))
@@ -473,7 +488,7 @@ describe('local agent settings navigation', () => {
     expect(await screen.findByRole('button', { name: '检查连接' })).toBeEnabled()
 
     detection = rows
-    await userEvent.click(screen.getByRole('button', { name: '重新检测' }))
+    await detectAgain()
     const retry = await screen.findByRole('button', { name: /^重试$/ })
     expect(screen.getByRole('button', { name: '检查连接' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: /^安装$/ })).not.toBeInTheDocument()
@@ -1003,7 +1018,7 @@ describe('local agent settings navigation', () => {
       render(<LocalAgentDirectory />)
 
       await user.click(await screen.findByRole('button', { name: '安装' }))
-      await user.click(screen.getByRole('button', { name: '重新检测' }))
+      await detectAgain()
 
       expect(await screen.findByRole('button', { name: 'Claude Code · 已安装' })).toBeVisible()
       expect(screen.getByText(/Installed executable failed verification/)).toBeVisible()
@@ -1018,7 +1033,7 @@ describe('local agent settings navigation', () => {
           expectedPath: launcherPath,
           expectedComponents: components
         })
-        await user.click(screen.getByRole('button', { name: '重新检测' }))
+        await detectAgain()
         await user.click(await screen.findByRole('button', { name: '安装' }))
       }
       expect(await screen.findByText(/已找到安装/)).toBeVisible()
@@ -1456,7 +1471,6 @@ describe('local agent settings navigation', () => {
     const user = userEvent.setup()
     render(<LocalAgentDirectory />)
     const codex = await screen.findByRole('button', { name: /^Codex ·/ })
-    await waitFor(() => expect(screen.getByRole('button', { name: '重新检测' })).toBeEnabled())
     codex.focus()
     await user.keyboard('{Enter}')
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex'))
@@ -1500,6 +1514,10 @@ describe('local agent settings navigation', () => {
       return Promise.resolve({}) as never
     })
     render(<LocalAgentDirectory />)
+    expect(directoryActions()).not.toHaveAttribute('aria-busy', 'true')
+    const menu = await openDirectoryMenu()
+    const retry = menu.getByRole('menuitem', { name: '重新检测' })
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
     const handler = vi
       .mocked(useIpcOn)
       .mock.calls.find(([name]) => name === 'binary.availability_changed')![1] as () => void
@@ -1514,7 +1532,7 @@ describe('local agent settings navigation', () => {
       finishOld([])
     })
     expect(screen.getByRole('button', { name: 'Claude Code · 已安装' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '重新检测' })).toBeEnabled()
+    expect(retry).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('rejects invalid draft JSON before saving and retains the draft for correction', async () => {
@@ -1670,7 +1688,7 @@ describe('local agent settings navigation', () => {
     expect(screen.queryByText('已检测到')).not.toBeInTheDocument()
   })
 
-  it('defaults the global CLI auto-update checkbox to checked, toggles cleanly across multiple KeepAlive instances, and toasts persistence failures', async () => {
+  it('keeps global CLI updates in the visible directory menu across KeepAlive instances and reports save failures', async () => {
     const user = userEvent.setup()
     const { rerender } = render(
       <>
@@ -1680,28 +1698,30 @@ describe('local agent settings navigation', () => {
         <LocalAgentDirectory routePath="/app/local-agents" />
       </>
     )
-    const checkbox = await screen.findByRole('checkbox', { name: '自动更新 CLI' })
-    expect(checkbox).toBeChecked()
-    expect(checkbox).toHaveAttribute('aria-description')
-
-    // Clicking the visible label text toggles the visible tab's checkbox rather than colliding with a hidden tab ID
-    const visibleLabels = screen.getAllByText('自动更新 CLI')
-    await user.click(visibleLabels[visibleLabels.length - 1])
+    expect(screen.queryAllByText('自动更新 CLI')).toHaveLength(0)
+    const menu = await openDirectoryMenu()
+    const toggle = () => screen.getByRole('menuitemcheckbox', { name: '自动更新 CLI' })
+    expect(toggle()).toBeChecked()
+    expect(toggle()).toHaveAttribute('aria-description')
+    expect(toggle()).toHaveTextContent(/^自动更新 CLI$/)
+    await user.click(menu.getByText('自动更新 CLI'))
     await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.auto_update')).toBe(false))
+    await user.keyboard('{Escape}')
     rerender(<LocalAgentDirectory />)
-    expect(screen.getByRole('checkbox', { name: '自动更新 CLI' })).not.toBeChecked()
+    await openDirectoryMenu()
+    expect(toggle()).not.toBeChecked()
 
-    await user.click(screen.getByRole('checkbox', { name: '自动更新 CLI' }))
+    await user.click(toggle())
     await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.auto_update')).toBe(true))
     rerender(<LocalAgentDirectory />)
-    expect(screen.getByRole('checkbox', { name: '自动更新 CLI' })).toBeChecked()
+    expect(toggle()).toBeChecked()
 
     const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
     const defaultImpl = mockUsePreference.getMockImplementation()!
     try {
       MockUsePreferenceUtils.mockPreferenceError('feature.code_cli.auto_update', new Error('Disk write failed'))
       rerender(<LocalAgentDirectory />)
-      await user.click(screen.getByRole('checkbox', { name: '自动更新 CLI' }))
+      await user.click(toggle())
       await waitFor(() => expect(toastErrorSpy).toHaveBeenCalledWith('Disk write failed'))
     } finally {
       mockUsePreference.mockImplementation(defaultImpl)
