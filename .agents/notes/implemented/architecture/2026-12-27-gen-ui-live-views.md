@@ -100,6 +100,8 @@ The Worker entry bundles React and a matching custom renderer. After each React 
 
 ### Route one gesture
 
+The [layout proposal](../../proposed/architecture/2026-12-30-gen-ui-layout-composition.md) would let a Worker group the same approved content inside a bound action. The current host still rejects supplied children. Frame replacement, gesture routing and callback retirement remain as described here.
+
 | Author input | Accepted representation and effect |
 | --- | --- |
 | `onClick` | The Worker sends the button ID and an `eventId` in the transient table. The button has no business reference or message. A real activation sends only the scoped event back to the Worker. React may commit another frame. |

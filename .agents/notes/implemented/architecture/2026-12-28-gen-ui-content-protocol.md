@@ -83,6 +83,8 @@ A GitHub row type or an asset resolver in the catalog would make portable reader
 
 ### Keep the content portable
 
+The [layout proposal](../../proposed/architecture/2026-12-30-gen-ui-layout-composition.md) addresses how an action can reflow while keeping its approved content. This decision still separates document content from placement and governs compact read-only views.
+
 Reuse the same display nodes in chat, Agent and plugin slots. For a sidebar badge or setup hint, the host accepts read-only content within the available space. Keep that check at the slot boundary. The plugin composes the layout and supplies localized text. The host applies the theme, spacing limits and accessible control semantics. If a reading contains unsupported status content, show its text projection without actions. Summaries and dynamic headers remain interactive. No slot ID or plugin-specific node enters the document.
 
 ### Use the existing document and event path
