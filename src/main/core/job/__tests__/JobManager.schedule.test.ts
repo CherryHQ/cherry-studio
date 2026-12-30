@@ -411,6 +411,37 @@ describe('JobManager schedule control APIs', () => {
       armSpy.mockRestore()
     })
 
+    it.each(['direct', 'transactional'])(
+      'removes an interval when a %s update switches to an external trigger',
+      async (mode) => {
+        vi.useFakeTimers()
+        try {
+          const { id } = jobManager.registerJobSchedule({
+            type: DUMMY_TYPE,
+            trigger: baseTrigger,
+            jobInputTemplate: {},
+            catchUpPolicy: { kind: 'skip-missed' }
+          })
+          const key = `schedule:${id}`
+          expect(scheduler.has(key)).toBe(true)
+          const trigger: Trigger = { kind: 'external', driver: 'mcp_event', config: {} }
+          if (mode === 'direct') jobManager.updateJobSchedule(id, { trigger })
+          else {
+            dbh.db.transaction((tx) => jobManager.updateJobScheduleTx(tx, id, { trigger }))
+            expect(scheduler.has(key)).toBe(true)
+            jobManager.syncJobScheduleTimerById(id)
+          }
+
+          expect(jobScheduleService.getById(id)).toMatchObject({ enabled: true, trigger, nextRun: null })
+          expect.soft(scheduler.has(key)).toBe(false)
+          await vi.advanceTimersByTimeAsync(baseTrigger.ms)
+          expect(jobService.list({ scheduleId: id })).toEqual([])
+        } finally {
+          vi.useRealTimers()
+        }
+      }
+    )
+
     it('(b) trigger + enabled false: disposes and does not re-arm', async () => {
       const snap = jobManager.registerJobSchedule({
         type: DUMMY_TYPE,

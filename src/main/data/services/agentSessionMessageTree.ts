@@ -1,5 +1,5 @@
 import { isToolUIPart } from 'ai'
-import { and, asc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, inArray, lt, or, sql } from 'drizzle-orm'
 import * as z from 'zod'
 
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -513,13 +513,18 @@ export function getAgentSessionHead(db: DbOrTx, sessionId: string): string | nul
   return session.activeNodeId
 }
 
-export function agentSessionPathIds(sessionId: string, head: string) {
+export function agentSessionPathIds(sessionId: string, head: string, options?: { stopAtContextBoundary?: boolean }) {
+  const boundary = options?.stopAtContextBoundary
+    ? sql`and not exists (
+        select 1 from agent_session_message_part as part where part.message_id = p.id and part.type = 'data-clear'
+      )`
+    : sql``
   return sql`(with recursive path(id, parent_id) as (
     select id, parent_id from agent_session_message where session_id = ${sessionId} and id = ${head}
       and json_extract(data, '$.stagedFollowup') is null
     union
     select m.id, m.parent_id from agent_session_message m join path p on m.id = p.parent_id
-      where m.session_id = ${sessionId}
+      where m.session_id = ${sessionId} ${boundary}
   ) select id from path)`
 }
 
@@ -582,12 +587,31 @@ export function orderAgentSessionPath<T extends { id: string; parentId: string |
   return path.reverse()
 }
 
-export function validateAgentSessionParent(db: DbOrTx, sessionId: string, parentId: string): void {
+export function validateAgentSessionParent(
+  db: DbOrTx,
+  sessionId: string,
+  parentId: string,
+  privateContextId?: string
+): void {
   if (
     !db
       .select({ id: messages.id })
       .from(messages)
-      .where(and(eq(messages.sessionId, sessionId), eq(messages.id, parentId)))
+      .where(
+        and(
+          eq(messages.sessionId, sessionId),
+          eq(messages.id, parentId),
+          privateContextId
+            ? or(
+                eq(messages.role, 'root'),
+                and(
+                  eq(messages.contextId, privateContextId),
+                  sql`json_type(${messages.data}, '$.managedScheduleRunId') = 'text'`
+                )
+              )
+            : sql`json_type(${messages.data}, '$.managedScheduleRunId') IS NULL`
+        )
+      )
       .get()
   ) {
     throw DataApiErrorFactory.notFound('Message parent', parentId)

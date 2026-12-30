@@ -11,7 +11,7 @@ const logger = loggerService.withContext('SchedulerService')
  * would turn a chained interval into a hot loop and a far-future once into an
  * early fire. `validateTrigger` rejects intervals beyond this bound.
  */
-const MAX_TIMER_DELAY_MS = 2 ** 31 - 1
+export const MAX_TIMER_DELAY_MS = 2 ** 31 - 1
 
 export type ScheduleCallback = () => void | Promise<void>
 

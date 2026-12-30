@@ -469,6 +469,27 @@
       "when": 1798105414017,
       "tag": "0066_agent_session_message_pos_index",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1798390003298,
+      "tag": "0067_personal_assistant",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1798424161242,
+      "tag": "0068_pa_project_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1798433706363,
+      "tag": "0069_pa_project_rule_proposals",
+      "breakpoints": true
     }
   ],
   "version": "7"
