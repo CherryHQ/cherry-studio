@@ -508,22 +508,8 @@
     {
       "idx": 72,
       "version": "6",
-      "when": 1798603294731,
+      "when": 1798610563833,
       "tag": "0072_redaction_audit",
-      "breakpoints": true
-    },
-    {
-      "idx": 73,
-      "version": "6",
-      "when": 1798603295753,
-      "tag": "0073_redaction_entries",
-      "breakpoints": true
-    },
-    {
-      "idx": 74,
-      "version": "6",
-      "when": 1798603296692,
-      "tag": "0074_migrate_redaction_entries",
       "breakpoints": true
     }
   ],

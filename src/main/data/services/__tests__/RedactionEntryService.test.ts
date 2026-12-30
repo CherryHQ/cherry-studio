@@ -19,7 +19,7 @@ const rule = { name: 'Project', pattern: ' project ', isRegex: false, category: 
 const item = { id: 'existing', value: 'sample', note: 'keep', createdAt: 123 }
 
 describe('redaction policy upgrade', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0073_redaction_entries' })
+  const dbh = setupTestDatabase({ beforeMigration: '0072_redaction_audit' })
 
   it('moves populated records in original order exactly once and keeps only settings in preferences', () => {
     const customRules = [
@@ -41,9 +41,9 @@ describe('redaction policy upgrade', () => {
 })
 
 describe('redaction policy rollback', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0074_migrate_redaction_entries' })
+  const dbh = setupTestDatabase({ beforeMigration: '0072_redaction_audit' })
 
-  it('rolls back earlier inserts and keeps the original preference if a record conflicts', () => {
+  it('rolls back table creation and keeps the original preference if a record conflicts', () => {
     const value = {
       ...preferences,
       customRules: [{ ...rule, id: 'one' }],
@@ -51,8 +51,9 @@ describe('redaction policy rollback', () => {
     }
     dbh.db.insert(preferenceTable).values({ key, value }).run()
     expect(() => applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))).toThrow()
-    expect(dbh.db.select().from(redactionRuleTable).all()).toEqual([])
-    expect(dbh.db.select().from(redactionWhitelistTable).all()).toEqual([])
+    expect(
+      dbh.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name GLOB 'redaction_*'").all()
+    ).toEqual([])
     expect(dbh.db.select().from(preferenceTable).get()?.value).toEqual(value)
   })
 })
