@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-29-recognition-language-preparation.md
+2026-12-29-recognition-language-preparation.md: f5cfeca838f8b737f16fa6895664900f997c4edd
+2026-12-29-recognition-language-preparation.zh.md: bca804e7731fa3ef663144c49787ac498d4aa1d1
