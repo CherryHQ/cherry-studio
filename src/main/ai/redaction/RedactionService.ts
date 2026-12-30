@@ -7,13 +7,13 @@ import {
   DEFAULT_REDACTION_SETTINGS,
   type RedactionLiveEvent,
   type RedactionPreferences,
-  type RedactionRetentionDays,
   type RedactionSettings,
   RedactionWhitelistItemSchema
 } from '@shared/data/types/redaction'
 import type { InputFor } from '@shared/ipc/types'
 
 import { filterLocalModelSpans } from './filters/localModelPostFilter'
+import { redactionPlaceholderPattern } from './placeholders'
 import { RedactionBlockedError } from './RedactionBlockedError'
 import { redactTextWithSession, type RedactionHitSummary, SessionMapperRegistry } from './sessionMapper'
 import type { DetectedSpan, RedactionDetector } from './types'
@@ -187,6 +187,7 @@ export class RedactionService {
     options: {
       timeoutMs?: number
       extraDetectors?: readonly RedactionDetector[]
+      fieldDetectors?: ReadonlyMap<number, RedactionDetector>
       localModelDetector?: LocalModelBatchOptions['detector']
     } = {}
   ): Promise<{
@@ -203,13 +204,23 @@ export class RedactionService {
       timeoutMs: options.timeoutMs,
       detector: options.localModelDetector
     })
+    // A literal in a later message must not collide with a token allocated for an earlier one.
+    const reserved = new Set(texts.flatMap((text) => text.match(redactionPlaceholderPattern()) ?? []))
+    const regexDeadline =
+      settings.layers.rules && settings.customRules.some((rule) => rule.enabled && rule.isRegex)
+        ? performance.now() + (options.timeoutMs ?? 150)
+        : undefined
     const results = texts.map((text, index) => {
       const l3Spans = l3.spansByText[index] ?? []
-      const extraDetectors =
-        l3Spans.length > 0 ? [...(options.extraDetectors ?? []), () => l3Spans] : options.extraDetectors
+      const extraDetectors = [...(options.extraDetectors ?? [])]
+      const fieldDetector = options.fieldDetectors?.get(index)
+      if (fieldDetector) extraDetectors.push(fieldDetector)
+      if (l3Spans.length > 0) extraDetectors.push(() => l3Spans)
       const res = this.redactTextSafe(text, sessionId, settings, {
         timeoutMs: options.timeoutMs,
-        extraDetectors
+        extraDetectors,
+        regexDeadline,
+        reserved
       })
       return {
         ...res,
@@ -224,37 +235,38 @@ export class RedactionService {
 
   /**
    * Runs session redaction under a time budget.
-   * In `fail-open` mode (default), exceptions or slow executions return original
-   * text and mark `degraded = true`. In `fail-closed` mode, throws RedactionBlockedError.
+   * Keep partial matches on budget exhaustion in fail-open mode. Fail-closed blocks the request.
    */
   redactTextSafe(
     text: string,
     sessionId: string,
     settings: DetectionSettings,
-    options: { timeoutMs?: number; extraDetectors?: readonly RedactionDetector[] } = {}
+    options: {
+      timeoutMs?: number
+      extraDetectors?: readonly RedactionDetector[]
+      reserved?: ReadonlySet<string>
+      regexDeadline?: number
+    } = {}
   ): { redactedText: string; hits: RedactionHitSummary[]; degraded: boolean; degradedReason: string | null } {
     const budgetMs = options.timeoutMs ?? 150
     const mapper = this.sessions.getOrCreate(sessionId)
     const startMs = performance.now()
 
     try {
-      const result = redactTextWithSession(text, settings, mapper, options.extraDetectors)
+      let degradedReason: string | null = settings.entriesUnavailable ? 'Redaction entries unavailable' : null
+      const result = redactTextWithSession(text, settings, mapper, {
+        ...options,
+        regexDeadline: options.regexDeadline ?? startMs + budgetMs,
+        onIncomplete: (reason) => {
+          degradedReason = reason
+        }
+      })
       const elapsedMs = performance.now() - startMs
       if (elapsedMs > budgetMs) {
-        logger.warn('Privacy redaction exceeded latency budget', {
-          sessionId,
-          elapsedMs: Math.round(elapsedMs),
-          budgetMs
-        })
+        degradedReason ??= 'Privacy redaction exceeded latency budget'
       }
-      if (settings.entriesUnavailable && settings.failureMode === 'fail-closed')
-        throw new Error('Redaction entries unavailable')
-      return {
-        redactedText: result.redactedText,
-        hits: result.hits,
-        degraded: !!settings.entriesUnavailable,
-        degradedReason: settings.entriesUnavailable ? 'Redaction entries unavailable' : null
-      }
+      if (degradedReason && settings.failureMode === 'fail-closed') throw new Error(degradedReason)
+      return { ...result, degraded: degradedReason !== null, degradedReason }
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       logger.warn('Privacy redaction failed', {
@@ -339,11 +351,6 @@ export class RedactionService {
   clearLogs(): number {
     this.sessions.clearAll()
     return redactionAuditService.clearAll()
-  }
-
-  cleanupExpired(retentionDays?: RedactionRetentionDays): number {
-    const days = retentionDays ?? this.getSettings().retentionDays
-    return redactionAuditService.cleanupExpired(days)
   }
 }
 

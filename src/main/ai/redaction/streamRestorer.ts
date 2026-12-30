@@ -1,10 +1,14 @@
 import {
   REDACTION_MAX_PLACEHOLDER_LENGTH,
   REDACTION_PLACEHOLDER_PREFIX,
-  REDACTION_PLACEHOLDER_RE
-} from '@shared/data/types/redaction'
+  redactionPlaceholderPattern
+} from './placeholders'
 
-import type { RedactionSessionMapper } from './sessionMapper'
+/** Only the placeholders sent on the current provider call may be resolved. */
+type PlaceholderLookup = ReadonlyMap<string, string>
+
+// If a signature is still unknown beyond this limit, stream the block verbatim.
+const MAX_PENDING_REASONING_LENGTH = 8192
 
 const COMPLETE_PLACEHOLDER_RE = /^\[CS_[A-Z_]+_\d+\]$/
 const PARTIAL_PLACEHOLDER_RE = /^\[CS_[A-Z_]*(?:\d*)?$/
@@ -36,21 +40,28 @@ export interface StreamRestorerStats {
 
 /**
  * Streaming prefix-buffered placeholder restorer.
- * Ordinary text without a trailing `[CS_` prefix passes through immediately;
- * calling `flush()` on end, error, or abort guarantees zero swallowed bytes.
+ * Ordinary text and unsigned reasoning stream immediately. For possible late
+ * signatures, hold a bounded suffix from the first known token. Flush on
+ * completion, error or abort to preserve any unfinished tokens.
  */
 export class StreamRestorer {
   private buffer = ''
+  private preserve = false
   private restoredCount = 0
   private unrestoredCount = 0
   private readonly restoredByPlaceholder: Record<string, number> = {}
 
   constructor(
-    private readonly mapper: RedactionSessionMapper,
+    private readonly mapper: PlaceholderLookup,
     private readonly transformRestored: (original: string) => string = (original) => original
   ) {}
 
-  push(chunk: string): string {
+  preservePlaceholders(): void {
+    this.preserve = true
+  }
+
+  push(chunk: string, waitForSignature = false): string {
+    if (this.preserve) return this.flush() + chunk
     if (!chunk) return ''
     if (!this.buffer && !chunk.includes(REDACTION_PLACEHOLDER_PREFIX) && !chunk.includes('[')) {
       return chunk
@@ -59,20 +70,28 @@ export class StreamRestorer {
     const combined = this.buffer + chunk
     this.buffer = ''
 
-    const holdLen = findTrailingPrefixLength(combined)
-    const ready = holdLen > 0 ? combined.slice(0, combined.length - holdLen) : combined
-    if (holdLen > 0) {
-      this.buffer = combined.slice(combined.length - holdLen)
+    let end = combined.length - findTrailingPrefixLength(combined)
+    if (waitForSignature && this.mapper.size) {
+      // Anthropic can send the signature only after the last reasoning text delta.
+      for (const match of combined.matchAll(redactionPlaceholderPattern())) {
+        if (!this.mapper.has(match[0])) continue
+        if (combined.length - match.index > MAX_PENDING_REASONING_LENGTH) {
+          this.preservePlaceholders()
+          return combined
+        }
+        end = match.index
+        break
+      }
     }
-
-    return this.replaceKnownTokens(ready)
+    this.buffer = combined.slice(end)
+    return this.replaceKnownTokens(combined.slice(0, end))
   }
 
   flush(): string {
     if (!this.buffer) return ''
     const remaining = this.buffer
     this.buffer = ''
-    return this.replaceKnownTokens(remaining)
+    return this.preserve ? remaining : this.replaceKnownTokens(remaining)
   }
 
   getStats(): StreamRestorerStats {
@@ -85,10 +104,9 @@ export class StreamRestorer {
 
   private replaceKnownTokens(text: string): string {
     if (!text.includes(REDACTION_PLACEHOLDER_PREFIX)) return text
-    REDACTION_PLACEHOLDER_RE.lastIndex = 0
-    return text.replace(REDACTION_PLACEHOLDER_RE, (token) => {
+    return text.replace(redactionPlaceholderPattern(), (token) => {
       if (!COMPLETE_PLACEHOLDER_RE.test(token)) return token
-      const original = this.mapper.resolveOriginal(token)
+      const original = this.mapper.get(token)
       if (original === undefined) {
         this.unrestoredCount += 1
         return token
@@ -114,7 +132,7 @@ function mergeCounts(target: Record<string, number>, delta: Record<string, numbe
 }
 
 /** Recursively restores placeholders in string leaves while keeping object/array structure intact. */
-export function restoreUnknownValue<T>(input: T, mapper: RedactionSessionMapper): RestoreValueResult<T> {
+export function restoreUnknownValue<T>(input: T, mapper: PlaceholderLookup): RestoreValueResult<T> {
   if (input === null || input === undefined) {
     return { value: input, restoredCount: 0, unrestoredCount: 0, restoredByPlaceholder: {} }
   }
@@ -126,9 +144,8 @@ export function restoreUnknownValue<T>(input: T, mapper: RedactionSessionMapper)
   const visit = (val: unknown): unknown => {
     if (typeof val === 'string') {
       if (!val.includes(REDACTION_PLACEHOLDER_PREFIX)) return val
-      REDACTION_PLACEHOLDER_RE.lastIndex = 0
-      return val.replace(REDACTION_PLACEHOLDER_RE, (token) => {
-        const original = mapper.resolveOriginal(token)
+      return val.replace(redactionPlaceholderPattern(), (token) => {
+        const original = mapper.get(token)
         if (original === undefined) {
           if (COMPLETE_PLACEHOLDER_RE.test(token)) unrestoredCount += 1
           return token
@@ -161,7 +178,7 @@ export function restoreUnknownValue<T>(input: T, mapper: RedactionSessionMapper)
  * Restores placeholders inside serialized tool-call JSON arguments without breaking JSON syntax.
  * Escapes quotes/newlines safely when falling back to raw string substitution.
  */
-export function restoreJsonArguments(rawArgs: string, mapper: RedactionSessionMapper): RestoreValueResult<string> {
+export function restoreJsonArguments(rawArgs: string, mapper: PlaceholderLookup): RestoreValueResult<string> {
   if (!rawArgs || !rawArgs.includes(REDACTION_PLACEHOLDER_PREFIX)) {
     return { value: rawArgs, restoredCount: 0, unrestoredCount: 0, restoredByPlaceholder: {} }
   }
@@ -187,9 +204,8 @@ export function restoreJsonArguments(rawArgs: string, mapper: RedactionSessionMa
     const restoredByPlaceholder: Record<string, number> = {}
     let restoredCount = 0
     let unrestoredCount = 0
-    REDACTION_PLACEHOLDER_RE.lastIndex = 0
-    const escaped = rawArgs.replace(REDACTION_PLACEHOLDER_RE, (token) => {
-      const original = mapper.resolveOriginal(token)
+    const escaped = rawArgs.replace(redactionPlaceholderPattern(), (token) => {
+      const original = mapper.get(token)
       if (original === undefined) {
         if (COMPLETE_PLACEHOLDER_RE.test(token)) unrestoredCount += 1
         return token

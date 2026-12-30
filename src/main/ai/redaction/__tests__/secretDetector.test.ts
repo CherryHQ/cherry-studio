@@ -33,6 +33,21 @@ describe('secretDetector (L1)', () => {
     expect(spans.find((s) => s.category === 'connection_string')?.value).toBe(conn)
   })
 
+  it('recognizes the same secret names in serialized tool results without matching unrelated keys', () => {
+    const text = JSON.stringify({ secret: 'orchid demo 123', clientSecret: 'private value', secretHint: 'public hint' })
+    expect(detectSecrets(text, ctx).map((span) => span.value)).toEqual(['orchid demo 123', 'private value'])
+  })
+
+  it.each(['"', "'"])('masks quoted assignment fragments at the end of an attachment page (%s)', (quote) => {
+    const prefix = 'PASSWORD=' + quote
+    for (const value of ['partial', 'partial with spaces', 'partial\\', 'escaped\\' + quote + 'quote']) {
+      expect(detectSecrets(prefix + value, ctx)).toEqual([
+        expect.objectContaining({ start: prefix.length, end: prefix.length + value.length, value })
+      ])
+    }
+    expect(detectSecrets(prefix + 'partial\npublic text', ctx).map((span) => span.value)).toEqual(['partial'])
+  })
+
   it('captures only the secret value in config assignments and skips obvious placeholders', () => {
     const text = 'PASSWORD=my_real_password_99\nAPI_KEY=changeme\nDB_PASS=${DB_PASSWORD}'
     const spans = detectSecrets(text, ctx)

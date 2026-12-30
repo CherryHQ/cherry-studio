@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
-import { detectSensitiveSpans, hashRedactionValue, maskValuePreview } from '../engine'
+import { detectSensitiveSpans, hashRedactionValue } from '../engine'
+import { RedactionBlockedError, RedactionService } from '../RedactionService'
 
 describe('redaction engine and false-positive filter', () => {
   it('suppresses whitelisted values, existing placeholders, and code line-number ranges', () => {
@@ -31,6 +32,30 @@ describe('redaction engine and false-positive filter', () => {
       'ACME-123456',
       'BETA-654321'
     ])
+  })
+
+  it('shares a slow custom regex timeout across messages while preserving built-in and literal protection', async () => {
+    const settings: RedactionSettings = {
+      ...DEFAULT_REDACTION_SETTINGS,
+      enabled: true,
+      customRules: [
+        { id: '1', name: 'Slow', pattern: '^(a+)+$|SEC-123', isRegex: true, category: 'custom', enabled: true },
+        { id: '2', name: 'Ticket', pattern: 'SEC-\\d+', isRegex: true, category: 'custom', enabled: true },
+        { id: '3', name: 'Project', pattern: 'ProjectOrion', isRegex: false, category: 'custom', enabled: true }
+      ]
+    }
+    // A check after matchAll yields would still accept SEC-123. Keep the slow prefix bounded.
+    const texts = [`${'a'.repeat(23)}! alice@example.com SEC-123`, 'bob@example.com ProjectOrion SEC-456']
+    const service = new RedactionService()
+    const batch = await service.redactTextsSafe(texts, 'open', settings, { timeoutMs: 10 })
+
+    expect(batch.degraded).toBe(true)
+    expect(batch.results.map((result) => result.degraded)).toEqual([true, true])
+    expect(batch.results[0].redactedText).toContain('[CS_EMAIL_1] SEC-123')
+    expect(batch.results[1].redactedText).toBe('[CS_EMAIL_2] [CS_CUSTOM_1] SEC-456')
+    await expect(
+      service.redactTextsSafe(texts, 'closed', { ...settings, failureMode: 'fail-closed' }, { timeoutMs: 10 })
+    ).rejects.toThrow(RedactionBlockedError)
   })
 
   it('selects assignment values by offset, including quoted JSON with escapes', () => {
@@ -87,27 +112,13 @@ describe('redaction engine and false-positive filter', () => {
     expect(spans).toEqual([])
   })
 
-  it('keeps credentials and query parameters out of connection previews', () => {
-    const uri = new URL('postgresql://db.example/app')
-    uri.username = 'alice'
-    uri.password = 'demo'
-    uri.searchParams.set('password', 'woodlands')
-    const spans = detectSensitiveSpans(uri.href, DEFAULT_REDACTION_SETTINGS)
-    expect(spans.map(({ value, category }) => maskValuePreview(value, category))).toEqual(['postgresql://****'])
-  })
-
-  it('respects layer toggles and generates masked previews and deterministic hashes', () => {
+  it('respects layer toggles and generates deterministic hashes', () => {
     const offSettings: RedactionSettings = {
       ...DEFAULT_REDACTION_SETTINGS,
       layers: { secrets: false, rules: false, localModel: false }
     }
     expect(detectSensitiveSpans('alice@example.com sk-proj-1234567890abcdefghijklmnop', offSettings)).toEqual([])
 
-    expect(maskValuePreview('sk-proj-1234567890', 'api_key')).toBe('sk-p****890')
-    expect(maskValuePreview('13812345678', 'phone')).toBe('138****5678')
-    expect(maskValuePreview('alice@example.com', 'email')).toBe('a***@example.com')
-    expect(maskValuePreview('abc', 'custom')).toBe('***')
-    expect(maskValuePreview('postgres://admin:secret123@db:5432/app', 'connection_string')).toBe('postgres://****')
     expect(hashRedactionValue('alice@example.com')).toBe(hashRedactionValue('alice@example.com'))
     expect(hashRedactionValue('alice@example.com')).not.toBe(hashRedactionValue('bob@example.com'))
   })

@@ -11,6 +11,9 @@ export interface DetectedSpan {
 
 export interface DetectionContext {
   settings: RedactionSettings
+  onIncomplete?: (reason: string) => void
+  /** Monotonic deadline shared by all custom regexes in this batch. */
+  regexDeadline?: number
 }
 
 export type RedactionDetector = (text: string, context: DetectionContext) => DetectedSpan[]

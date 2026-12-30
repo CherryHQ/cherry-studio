@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-redaction-request-isolation.md
+2026-12-25-redaction-request-isolation.md: 5d696d159025c61fb6783bdc9cfd11976976f0ba
+2026-12-25-redaction-request-isolation.zh.md: edf6d2b9df4cc08d8876381bb864df0ea2c9253f

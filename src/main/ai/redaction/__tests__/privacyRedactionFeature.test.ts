@@ -1,8 +1,12 @@
 import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { streamText, wrapLanguageModel, type LanguageModelMiddleware } from 'ai'
+import { MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
+import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
 import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
 const { mockAuditEnqueue, mockBroadcastLive } = vi.hoisted(() => ({
@@ -14,8 +18,7 @@ vi.mock('@data/services/RedactionAuditService', () => ({
   redactionAuditService: {
     enqueueRequestAudit: mockAuditEnqueue,
     revealOriginalByHash: vi.fn(() => null),
-    clearAll: vi.fn(() => 0),
-    cleanupExpired: vi.fn(() => 0)
+    clearAll: vi.fn(() => 0)
   }
 }))
 
@@ -55,6 +58,22 @@ function makeStream(parts: LanguageModelV3StreamPart[]): ReadableStream<Language
   })
 }
 
+const enabled = { ...DEFAULT_REDACTION_SETTINGS, enabled: true }
+
+function message(text: string): LanguageModelV3CallOptions {
+  return { prompt: [{ role: 'user', content: [{ type: 'text', text }] }] }
+}
+
+async function collect(stream: ReadableStream<LanguageModelV3StreamPart>) {
+  const reader = stream.getReader()
+  const parts: LanguageModelV3StreamPart[] = []
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) return parts
+    parts.push(value)
+  }
+}
+
 describe('privacyRedactionFeature', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -66,6 +85,16 @@ describe('privacyRedactionFeature', () => {
   })
 
   afterEach(() => MockApplicationUtils.resetServices())
+
+  it('uses saved protection while the gateway accepts requests before application readiness', () => {
+    MockApplicationUtils.setService('PreferenceService', { get: () => enabled })
+    const ready = vi.spyOn(application, 'isReady').mockReturnValue(false)
+    try {
+      expect(redactionService.isEnabled()).toBe(true)
+    } finally {
+      ready.mockRestore()
+    }
+  })
 
   it('bypasses immediately when disabled and exempts local or configured providers', () => {
     vi.spyOn(redactionService, 'getSettings').mockReturnValue({ ...DEFAULT_REDACTION_SETTINGS, enabled: false })
@@ -130,18 +159,427 @@ describe('privacyRedactionFeature', () => {
     expect(applies('second', 'second::shared')).toBe(true)
   })
 
+  it('reserves literals across the prompt and only restores values present on that call', async () => {
+    const provider = new MockLanguageModelV3({
+      doStream: async ({ prompt }) => ({
+        stream: makeStream([{ type: 'text-delta', id: 'one', delta: JSON.stringify(prompt) }])
+      })
+    })
+    const model = wrapLanguageModel({
+      model: provider,
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const first = await model.doStream(message('alice@example.test'))
+    const cleared = await model.doStream(message('literal [CS_EMAIL_1]'))
+    const mixed = await model.doStream({
+      prompt: [...message('bob@example.test').prompt, ...message('[CS_EMAIL_2]').prompt]
+    })
+    expect.soft(JSON.stringify(await collect(cleared.stream))).not.toContain('alice@example.test')
+    expect.soft(JSON.stringify(await collect(mixed.stream))).toContain('[CS_EMAIL_2]')
+    expect(JSON.stringify(await collect(first.stream))).toContain('alice@example.test')
+    expect(mockAuditEnqueue.mock.calls.at(-1)?.[0].hits[0].original).toBe('alice@example.test')
+  })
+
+  it('keeps layer and category counts separate for a repeated value and attributes each restoration once', async () => {
+    const email = 'alice@example.test'
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({
+        doStream: { stream: makeStream([{ type: 'text-delta', id: 'one', delta: '[CS_PASSWORD_1]' }]) }
+      }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const { stream } = await model.doStream({
+      prompt: [...message(`${email} PASSWORD="${email}"`).prompt, ...message(`PASSWORD="${email}"`).prompt]
+    })
+    expect(await collect(stream)).toEqual([{ type: 'text-delta', id: 'one', delta: email }])
+    expect(mockAuditEnqueue.mock.calls[0][0]).toMatchObject({
+      restoredCount: 1,
+      hits: [
+        { layer: 'rule', category: 'email', occurrences: 1, restoredOccurrences: 0 },
+        { layer: 'secret', category: 'password', occurrences: 2, restoredOccurrences: 1 }
+      ]
+    })
+    expect(mockBroadcastLive.mock.calls[0][0]).toMatchObject({
+      redactedCount: 3,
+      distinctValueCount: 1,
+      secretHits: 2,
+      ruleHits: 1,
+      restoredCount: 1
+    })
+  })
+
+  it('masks decoded credentials in nested tool inputs and error results while respecting literals and exemptions', async () => {
+    const password = 'two "words"\nthird'
+    const allowed = 'public example'
+    const input = { rows: [{ password, clientSecret: allowed, note: 'leave me' }], enabled: true }
+    const params: LanguageModelV3CallOptions = {
+      prompt: [
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'lookup', toolName: 'lookup', input }] },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'lookup',
+              toolName: 'lookup',
+              output: { type: 'error-json', value: { secret: password, password: '[CS_PASSWORD_1]' } }
+            }
+          ]
+        }
+      ]
+    }
+    const settings = { ...enabled, whitelist: [{ id: 'demo', createdAt: 1, value: allowed }] }
+    const provider = new MockLanguageModelV3({
+      doStream: async () => ({
+        stream: makeStream([
+          { type: 'tool-call', toolName: 'lookup', toolCallId: 'next', input: '{"password":"[CS_PASSWORD_2]"}' }
+        ])
+      })
+    })
+    const model = wrapLanguageModel({
+      model: provider,
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => settings)
+    })
+    const { stream } = await model.doStream(params)
+    expect(provider.doStreamCalls[0].prompt).toMatchObject([
+      {
+        content: [
+          { input: { rows: [{ password: '[CS_PASSWORD_2]', clientSecret: allowed, note: 'leave me' }], enabled: true } }
+        ]
+      },
+      { content: [{ output: { value: { secret: '[CS_PASSWORD_2]', password: '[CS_PASSWORD_1]' } } }] }
+    ])
+    expect(await collect(stream)).toMatchObject([{ input: JSON.stringify({ password }) }])
+    expect(input.rows[0].password).toBe(password)
+    settings.layers = { ...settings.layers, secrets: false }
+    await collect((await model.doStream(params)).stream)
+    expect(provider.doStreamCalls[1].prompt).toEqual(params.prompt)
+  })
+
+  it('continues pulling when multiple deltas contain only a pending placeholder', async () => {
+    const parts: LanguageModelV3StreamPart[] = ['[CS_', 'EMAI', 'L_1]'].map((delta) => ({
+      type: 'text-delta',
+      id: 'text',
+      delta
+    }))
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({ doStream: { stream: makeStream(parts) } }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const { stream } = await model.doStream(message('alice@example.test'))
+    expect(await collect(stream)).toEqual([{ type: 'text-delta', id: 'text', delta: 'alice@example.test' }])
+    expect(mockAuditEnqueue).toHaveBeenCalledTimes(1)
+  }, 1500)
+
+  it('finishes an abandoned stream on signal abort even without downstream cancellation', async () => {
+    const controller = new AbortController()
+    const upstream = new ReadableStream<LanguageModelV3StreamPart>()
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({ doStream: { stream: upstream } }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const { stream } = await model.doStream({ ...message('alice@example.test'), abortSignal: controller.signal })
+    controller.abort()
+    expect(mockAuditEnqueue).toHaveBeenCalledTimes(1)
+    await stream.cancel()
+    expect(mockAuditEnqueue).toHaveBeenCalledTimes(1)
+  })
+
+  it('delivers a pending tail to an open reader on signal abort and closes it exactly once', async () => {
+    const abort = new AbortController()
+    const cancel = vi.fn()
+    const upstream = new ReadableStream<LanguageModelV3StreamPart>({
+      start(controller) {
+        controller.enqueue({ type: 'text-delta', id: 't', delta: 'partial [CS_' })
+      },
+      cancel
+    })
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({ doStream: { stream: upstream } }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const { stream } = await model.doStream({ ...message('alice@example.test'), abortSignal: abort.signal })
+    const reader = stream.getReader()
+    expect((await reader.read()).value).toMatchObject({ delta: 'partial ' })
+    const tail = reader.read()
+    abort.abort('stopped')
+    expect((await tail).value).toEqual({ type: 'text-delta', id: 't', delta: '[CS_' })
+    expect((await reader.read()).done).toBe(true)
+    expect(cancel).toHaveBeenCalledWith('stopped')
+    expect(mockAuditEnqueue).toHaveBeenCalledTimes(1)
+  })
+
+  it('flushes pending text before a transport error and audits once', async () => {
+    const error = new Error('transport closed')
+    let sent = false
+    const upstream = new ReadableStream<LanguageModelV3StreamPart>({
+      pull(controller) {
+        if (sent) return controller.error(error)
+        sent = true
+        controller.enqueue({ type: 'text-delta', id: 't', delta: 'partial text [CS_' })
+      }
+    })
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({ doStream: { stream: upstream } }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const { stream } = await model.doStream(message('alice@example.test'))
+    const parts = await collect(stream)
+    expect(parts.at(-1)).toEqual({ type: 'error', error })
+    expect(parts.flatMap((p) => (p.type === 'text-delta' ? [p.delta] : [])).join('')).toBe('partial text [CS_')
+    expect(mockAuditEnqueue).toHaveBeenCalledTimes(1)
+  })
+
+  it('forwards cancellation to the provider and completes the audit', async () => {
+    const cancel = vi.fn()
+    const upstream = new ReadableStream<LanguageModelV3StreamPart>({
+      start(controller) {
+        controller.enqueue({ type: 'text-delta', id: 't', delta: 'partial [CS_' })
+      },
+      cancel
+    })
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({ doStream: { stream: upstream } }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const { stream } = await model.doStream(message('alice@example.test'))
+    const reader = stream.getReader()
+    expect((await reader.read()).value).toMatchObject({ delta: 'partial ' })
+    await reader.cancel('user stopped')
+    expect(cancel).toHaveBeenCalledWith('user stopped')
+    expect(mockAuditEnqueue).toHaveBeenCalledTimes(1)
+  })
+
+  it('round-trips readable reasoning separately from signed text and encrypted provider metadata', async () => {
+    const signature = { anthropic: { signature: 'signed-data' } }
+    const encrypted = { openaiCompatible: { reasoningEncryptedContent: 'opaque@example.test' } }
+    const token = '[CS_EMAIL_1]'
+    const email = 'alice@example.test'
+    const provider = new MockLanguageModelV3({
+      doGenerate: {
+        content: [
+          { type: 'reasoning', text: token, providerMetadata: signature },
+          { type: 'reasoning', text: token, providerMetadata: encrypted }
+        ],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: 1, text: 0, reasoning: 1 }
+        },
+        warnings: []
+      }
+    })
+    const model = wrapLanguageModel({
+      model: provider,
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const result = await model.doGenerate({
+      prompt: [
+        ...message(email).prompt,
+        {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'unchanged@example.test', providerOptions: signature },
+            { type: 'reasoning', text: email, providerOptions: encrypted }
+          ]
+        }
+      ]
+    })
+    expect(provider.doGenerateCalls[0].prompt[1]).toEqual({
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: 'unchanged@example.test', providerOptions: signature },
+        { type: 'reasoning', text: token, providerOptions: encrypted }
+      ]
+    })
+    expect(result.content).toEqual([
+      { type: 'reasoning', text: token, providerMetadata: signature },
+      { type: 'reasoning', text: email, providerMetadata: encrypted }
+    ])
+    expect(mockAuditEnqueue.mock.calls[0][0]).toMatchObject({ restoredCount: 1, hits: [{ occurrences: 2 }] })
+  })
+
+  it('keeps restored DeepSeek reasoning in the Chat snapshot when stopped before reasoning-end', async () => {
+    const abort = new AbortController()
+    const upstream = new ReadableStream<LanguageModelV3StreamPart>({
+      start(controller) {
+        controller.enqueue({ type: 'reasoning-start', id: 'r' })
+        controller.enqueue({ type: 'reasoning-delta', id: 'r', delta: 'Checking [CS_EM' })
+        controller.enqueue({ type: 'reasoning-delta', id: 'r', delta: 'AIL_1] now' })
+      }
+    })
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({ provider: 'deepseek.chat', doStream: { stream: upstream } }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const result = streamText({ model, prompt: 'alice@example.test', abortSignal: abort.signal })
+    let visible = ''
+    const loop = pipeStreamLoop(result.toUIMessageStream(), abort.signal, {
+      onChunk(chunk) {
+        if (chunk.type === 'reasoning-delta') visible += chunk.delta
+      }
+    })
+    try {
+      await vi.waitFor(() => expect(visible).toBe('Checking alice@example.test now'))
+    } finally {
+      abort.abort()
+    }
+    const { finalMessage } = await loop
+    expect(finalMessage?.parts).toContainEqual(expect.objectContaining({ type: 'reasoning', text: visible }))
+  })
+
+  it('preserves signed reasoning even when the provider signs only after the last text delta', async () => {
+    const google = { google: { thoughtSignature: 'opaque' } }
+    const anthropic = { anthropic: { signature: 'late' } }
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({
+        doStream: {
+          stream: makeStream([
+            { type: 'reasoning-start', id: 'a', providerMetadata: google },
+            { type: 'reasoning-delta', id: 'a', delta: '[CS_EMAIL_1]' },
+            { type: 'reasoning-end', id: 'a' },
+            { type: 'reasoning-start', id: 'b' },
+            { type: 'reasoning-delta', id: 'b', delta: '[CS_EM' },
+            { type: 'reasoning-delta', id: 'b', delta: 'AIL_1]' },
+            { type: 'reasoning-delta', id: 'b', delta: '', providerMetadata: anthropic },
+            { type: 'reasoning-end', id: 'b' },
+            { type: 'reasoning-start', id: 'c' },
+            { type: 'reasoning-delta', id: 'c', delta: '[CS_EMAIL_1]' },
+            { type: 'reasoning-end', id: 'c' }
+          ])
+        }
+      }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const parts = await collect((await model.doStream(message('alice@example.test'))).stream)
+    const reasoning = (id: string) =>
+      parts.flatMap((part) => (part.type === 'reasoning-delta' && part.id === id ? [part.delta] : [])).join('')
+    expect(reasoning('a')).toBe('[CS_EMAIL_1]')
+    expect(reasoning('b')).toBe('[CS_EMAIL_1]')
+    expect(reasoning('c')).toBe('alice@example.test')
+    expect(parts).toContainEqual(expect.objectContaining({ id: 'b', providerMetadata: anthropic }))
+    expect(mockAuditEnqueue.mock.calls[0][0]).toMatchObject({ restoredCount: 1, unrestoredCount: 0 })
+  })
+
+  it('keeps structured output valid and forwards metadata-only deltas', async () => {
+    const providerMetadata = { google: { thoughtSignature: 'opaque' } }
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({
+        doStream: {
+          stream: makeStream([
+            { type: 'reasoning-delta', id: 'r', delta: '', providerMetadata },
+            { type: 'text-delta', id: 't', delta: '{"value":"[CS_PASSWORD_1]"}' }
+          ])
+        }
+      }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const { stream } = await model.doStream({
+      ...message(`PASSWORD='pass "word" 123'`),
+      responseFormat: { type: 'json' }
+    })
+    const [signature, output] = await collect(stream)
+    expect(signature).toMatchObject({ providerMetadata })
+    expect(output.type === 'text-delta' && JSON.parse(output.delta)).toEqual({ value: 'pass "word" 123' })
+  })
+
+  it('counts tool deltas and the completed call once', async () => {
+    const input = '{"to":"[CS_EMAIL_1]"}'
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({
+        doStream: {
+          stream: makeStream([
+            { type: 'tool-input-delta', id: 'one', delta: input },
+            { type: 'tool-input-end', id: 'one' },
+            { type: 'tool-call', toolCallId: 'one', toolName: 'mail', input }
+          ])
+        }
+      }),
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => enabled)
+    })
+    const { stream } = await model.doStream(message('alice@example.test'))
+    const parts = await collect(stream)
+    expect(parts.at(-1)).toMatchObject({ input: '{"to":"alice@example.test"}' })
+    expect(mockAuditEnqueue.mock.calls[0][0]).toMatchObject({ restoredCount: 1, hits: [{ restoredOccurrences: 1 }] })
+  })
+
+  it('blocks incomplete scans in strict mode and flags partial masking in fail-open mode', async () => {
+    const text = 'a@unit.test '.repeat(5000) + 'tail@example.test'
+    const provider = new MockLanguageModelV3({ doStream: { stream: makeStream([]) } })
+    const model = wrapLanguageModel({
+      model: provider,
+      middleware: createPrivacyRedactionMiddleware(baseContext, () => ({ ...enabled, failureMode: 'fail-closed' }))
+    })
+    await expect(model.doStream(message(text))).rejects.toThrow(RedactionBlockedError)
+    expect(provider.doStreamCalls).toHaveLength(0)
+    const result = redactionService.redactTextSafe(text, 's', enabled)
+    expect(result.degraded).toBe(true)
+    expect(result.degradedReason).toMatch(/limit/i)
+    expect(result.hits[0].occurrences).toBe(5000)
+  })
+
+  it.each([
+    { origin: {}, sourceType: 'chat', sourceName: 'Travel Agent', sessionId: 'topic' },
+    {
+      origin: { contextOwner: 'caller', source: { type: 'mini-app', id: 'app-1', name: 'Travel Notes', icon: null } },
+      sourceType: 'chat',
+      sourceName: 'Travel Notes',
+      sessionId: 'topic'
+    },
+    { origin: { contextOwner: 'caller' }, sourceType: 'gateway', sourceName: 'Unified Gateway', sessionId: 'topic' },
+    {
+      origin: {
+        contextOwner: 'caller',
+        verifiedAgentSessionId: 'verified',
+        conversation: { id: 'codex-thread', topicId: 'gateway-object-stream' }
+      },
+      sourceType: 'agent',
+      sourceName: 'Travel Agent',
+      sessionId: 'verified'
+    },
+    {
+      origin: {
+        contextOwner: 'caller',
+        verifiedAgentSessionId: 'verified',
+        usageContext: { agentSessionId: 'session' }
+      },
+      sourceType: 'agent',
+      sourceName: 'Travel Agent',
+      sessionId: 'session'
+    }
+  ])(
+    'attributes $sourceType to $sessionId independently of the assistant name',
+    async ({ origin, sourceType, sourceName, sessionId }) => {
+      const [adapter] = privacyRedactionFeature.contributeModelAdapters!({
+        request: { conversation: { id: 'chat', topicId: 'topic' }, ...origin },
+        assistant: { name: 'Travel Agent' },
+        provider: { id: 'provider' },
+        model: { id: 'model' }
+      } as never)
+      const middlewares: LanguageModelMiddleware[] = []
+      await adapter.configureContext!({ middlewares } as never)
+      vi.spyOn(redactionService, 'getSettings').mockReturnValue(enabled)
+      const model = wrapLanguageModel({
+        model: new MockLanguageModelV3({ doStream: { stream: makeStream([]) } }),
+        middleware: middlewares
+      })
+      await collect((await model.doStream(message('hello'))).stream)
+      expect(mockAuditEnqueue.mock.calls[0][0]).toMatchObject({ sourceType, sourceName, sessionId })
+    }
+  )
+
   it('masks outbound text while preserving encrypted provider metadata and restores split stream + tool calls', async () => {
     const settings: RedactionSettings = { ...DEFAULT_REDACTION_SETTINGS, enabled: true }
     const middleware = createPrivacyRedactionMiddleware(baseContext, () => settings)
     const secretEmail = 'alice@example.com'
-    const secretPass = 'pass"word\n123'
+    const secretPass = 'long "word" 123'
 
     const originalParams: LanguageModelV3CallOptions = {
       prompt: [
         { role: 'system', content: `Notify ${secretEmail}` },
         {
           role: 'user',
-          content: [{ type: 'text', text: `Use PASSWORD=${secretPass}` }]
+          content: [{ type: 'text', text: `Use PASSWORD='${secretPass}'` }]
         },
         {
           role: 'assistant',
@@ -174,10 +612,12 @@ describe('privacyRedactionFeature', () => {
     expect(serialized).toContain('CIPHERTEXT_KEEP_INTACT')
     expect(serialized).toContain('[CS_EMAIL_1]')
 
-    const mapper = redactionService.sessions.getOrCreate(baseContext.sessionId)
-    const passToken = mapper.getOrCreatePlaceholder(secretPass, 'password')
+    const passToken = '[CS_PASSWORD_1]'
+    expect(serialized).toContain(passToken)
 
     const { stream } = await middleware.wrapStream!({
+      model: new MockLanguageModelV3(),
+      params: transformed,
       doStream: async () => ({
         stream: makeStream([
           { type: 'text-start', id: 't1' },
@@ -358,6 +798,8 @@ describe('privacyRedactionFeature', () => {
     expect(outText).not.toContain('张三')
 
     const { stream } = await middleware.wrapStream!({
+      model: new MockLanguageModelV3(),
+      params: transformed,
       doStream: async () => ({
         stream: makeStream([
           { type: 'text-start', id: 't1' },
@@ -414,7 +856,7 @@ describe('privacyRedactionFeature', () => {
     )
 
     // Historical message contains secrets that the new reply will not echo.
-    await middleware.transformParams!({
+    const transformed = await middleware.transformParams!({
       params: {
         prompt: [
           { role: 'user', content: [{ type: 'text', text: 'old alice@example.com 13800138000' }] },
@@ -425,6 +867,8 @@ describe('privacyRedactionFeature', () => {
     } as never)
 
     const { stream } = await middleware.wrapStream!({
+      model: new MockLanguageModelV3(),
+      params: transformed,
       doStream: async () => ({
         stream: makeStream([
           { type: 'text-start', id: 't1' },

@@ -1,3 +1,5 @@
+import { Script } from 'node:vm'
+
 import { validateCustomRulePattern } from '@shared/data/types/redaction'
 
 import type { DetectedSpan, DetectionContext } from '../types'
@@ -56,11 +58,20 @@ function isValidIpv4(value: string, fullText: string, start: number): boolean {
   return true
 }
 
-function scanRegex(text: string, regex: RegExp, onMatch: (value: string, start: number) => void): void {
-  let count = 0
-  for (const match of text.matchAll(regex)) {
-    if (++count > 5000) break
-    if (match[0]) onMatch(match[0], match.index)
+const MATCH_LIMIT = 5000
+
+// Interrupt even a first match that never returns. Only the fixed callback invocation is script source.
+const scanScript = new Script('scan()')
+
+function scanBeforeDeadline(scan: () => void, deadline: number): boolean {
+  const timeout = Math.ceil(deadline - performance.now())
+  if (timeout <= 0) return false
+  try {
+    scanScript.runInNewContext({ scan }, { timeout })
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw error
+    return false
   }
 }
 
@@ -71,42 +82,59 @@ function escapeRegExp(literal: string): string {
 export function detectRules(text: string, context: DetectionContext): DetectedSpan[] {
   if (!text) return []
   const spans: DetectedSpan[] = []
+  function incomplete(reason: string) {
+    if (!context.onIncomplete) throw new Error(reason)
+    context.onIncomplete(reason)
+  }
 
-  scanRegex(text, EMAIL_RE, (value, start) => {
+  function scanRegex(regex: RegExp, onMatch: (value: string, start: number) => void): void {
+    let count = 0
+    for (const match of text.matchAll(regex)) {
+      if (++count > MATCH_LIMIT) {
+        incomplete('Privacy redaction rule match limit exceeded')
+        break
+      }
+      if (match[0]) onMatch(match[0], match.index)
+    }
+  }
+
+  scanRegex(EMAIL_RE, (value, start) => {
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'email', confidence: 0.96 })
   })
 
-  scanRegex(text, CN_PHONE_RE, (value, start) => {
+  scanRegex(CN_PHONE_RE, (value, start) => {
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'phone', confidence: 0.92 })
   })
 
-  scanRegex(text, INTL_PHONE_RE, (value, start) => {
+  scanRegex(INTL_PHONE_RE, (value, start) => {
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'phone', confidence: 0.9 })
   })
 
-  scanRegex(text, CN_ID_CARD_RE, (value, start) => {
+  scanRegex(CN_ID_CARD_RE, (value, start) => {
     if (!isValidChinaIdCard(value)) return
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'id_card', confidence: 0.97 })
   })
 
-  scanRegex(text, BANK_CARD_RE, (value, start) => {
+  scanRegex(BANK_CARD_RE, (value, start) => {
     if (!passesLuhnCheck(value)) return
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'bank_card', confidence: 0.9 })
   })
 
-  scanRegex(text, IPV4_RE, (value, start) => {
+  scanRegex(IPV4_RE, (value, start) => {
     if (!isValidIpv4(value, text, start)) return
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'ip_address', confidence: 0.85 })
   })
 
-  // Apply user-defined literal terms and guarded custom regexes.
+  // Keep literal terms active even when the batch has exhausted its regex budget.
+  let deadline = context.regexDeadline
+  let timedOut = false
   for (const rule of context.settings.customRules) {
-    if (!rule.enabled) continue
+    if (!rule.enabled || (timedOut && rule.isRegex)) continue
     if (validateCustomRulePattern(rule.pattern, rule.isRegex) !== null) continue
-    try {
-      const source = rule.isRegex ? rule.pattern : escapeRegExp(rule.pattern)
-      const regex = new RegExp(source, rule.isRegex ? 'gu' : 'giu')
-      scanRegex(text, regex, (value, start) => {
+    const source = rule.isRegex ? rule.pattern : escapeRegExp(rule.pattern)
+    const regex = new RegExp(source, rule.isRegex ? 'gu' : 'giu')
+    const scan = () =>
+      scanRegex(regex, (value, start) => {
         spans.push({
           start,
           end: start + value.length,
@@ -116,9 +144,11 @@ export function detectRules(text: string, context: DetectionContext): DetectedSp
           confidence: 0.95
         })
       })
-    } catch {
-      // Invalid or failing custom rule must never disrupt redaction or the chat path.
-      continue
+    if (!rule.isRegex) {
+      scan()
+    } else if (!scanBeforeDeadline(scan, (deadline ??= performance.now() + 150))) {
+      timedOut = true
+      incomplete('Privacy redaction custom regex timed out')
     }
   }
 

@@ -1,17 +1,28 @@
 import type {
   LanguageModelV3CallOptions,
   LanguageModelV3Content,
-  LanguageModelV3Prompt,
-  LanguageModelV3StreamPart
+  LanguageModelV3ToolResultOutput,
+  LanguageModelV3StreamPart,
+  SharedV3ProviderMetadata
 } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
 import { redactionAuditService, type RecordRedactionHitInput } from '@data/services/RedactionAuditService'
 import { loggerService } from '@logger'
+import { hasAnthropicThinkingCredential } from '@main/ai/messages/anthropicThinking'
+import { hasGeminiSignature } from '@main/ai/messages/geminiTextSignature'
+import { secretFieldDetector } from '@main/ai/redaction/detectors/secretDetector'
 import { redactionService } from '@main/ai/redaction/RedactionService'
 import type { RedactionHitSummary } from '@main/ai/redaction/sessionMapper'
-import { restoreJsonArguments, restoreUnknownValue, StreamRestorer } from '@main/ai/redaction/streamRestorer'
+import {
+  restoreJsonArguments,
+  restoreUnknownValue,
+  StreamRestorer,
+  type StreamRestorerStats
+} from '@main/ai/redaction/streamRestorer'
+import type { RedactionDetector } from '@main/ai/redaction/types'
+import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { RedactionRequestSourceType, RedactionSettings } from '@shared/data/types/redaction'
 
 import type { RequestFeature } from '../feature'
@@ -27,15 +38,26 @@ export interface PrivacyRedactionContext {
   providerId: string
   providerName: string
   modelId: string
+  /** A repair request carries its arguments separately as the only user message. */
+  repairInput?: boolean
 }
 
-function resolveSourceAttribution(scope: RequestScope): Pick<PrivacyRedactionContext, 'sourceType' | 'sourceName'> {
+type RedactionScope = Pick<RequestScope, 'request' | 'assistant' | 'provider' | 'model' | 'sdkConfig'>
+
+function resolveSourceAttribution(
+  scope: RedactionScope,
+  agentSessionId: string | undefined
+): Pick<PrivacyRedactionContext, 'sourceType' | 'sourceName'> {
+  const conversation = scope.request.conversation
+  if (agentSessionId || isAgentSessionTopic(conversation.topicId ?? conversation.id)) {
+    return { sourceType: 'agent', sourceName: scope.assistant?.name || 'Agent' }
+  }
+  const source = scope.request.source
+  if (source?.type === 'mini-app') {
+    return { sourceType: 'chat', sourceName: source.name || source.id }
+  }
   if (scope.request.contextOwner === 'caller') {
     return { sourceType: 'gateway', sourceName: 'Unified Gateway' }
-  }
-  const convId = scope.request.conversation?.id ?? ''
-  if (convId.startsWith('agent:') || scope.assistant?.name?.toLowerCase().includes('agent')) {
-    return { sourceType: 'agent', sourceName: scope.assistant?.name || 'Agent' }
   }
   return { sourceType: 'chat', sourceName: scope.assistant?.name || 'Cherry Chat' }
 }
@@ -57,163 +79,126 @@ function mergeCounts(target: Record<string, number>, delta: Record<string, numbe
   }
 }
 
-function collectJsonStrings(value: unknown, out: string[]): void {
-  if (typeof value === 'string') {
-    out.push(value)
-    return
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) collectJsonStrings(item, out)
-    return
-  }
-  if (typeof value === 'object' && value !== null) {
-    for (const v of Object.values(value)) collectJsonStrings(v, out)
-  }
+function hasSignedReasoning(metadata: SharedV3ProviderMetadata | undefined): boolean {
+  return (
+    hasAnthropicThinkingCredential(metadata) ||
+    hasGeminiSignature(metadata) ||
+    typeof metadata?.google?.signature === 'string'
+  )
 }
 
-function collectPromptStrings(prompt: LanguageModelV3Prompt): string[] {
-  const strings: string[] = []
-  for (const message of prompt) {
-    if (message.role === 'system') {
-      strings.push(message.content)
-      continue
-    }
-    if (message.role === 'user' || message.role === 'assistant') {
-      for (const part of message.content) {
-        if (part.type === 'text') strings.push(part.text)
-      }
-      continue
-    }
-    if (message.role === 'tool') {
-      for (const part of message.content) {
-        if (part.type !== 'tool-result') continue
-        if (part.output.type === 'text') strings.push(part.output.value)
-        else if (part.output.type === 'json') collectJsonStrings(part.output.value, strings)
-      }
-    }
-  }
-  return strings
-}
+type TextVisitor = (text: string, field?: string) => string
 
-function redactJsonValue(value: unknown, maskText: (text: string) => string): unknown {
-  if (typeof value === 'string') {
-    return maskText(value)
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => redactJsonValue(item, maskText))
-  }
+function mapJson(value: unknown, visit: TextVisitor, field?: string): unknown {
+  if (typeof value === 'string') return visit(value, field)
+  if (Array.isArray(value)) return value.map((item) => mapJson(item, visit, field))
   if (typeof value === 'object' && value !== null) {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value)) {
-      out[k] = redactJsonValue(v, maskText)
-    }
-    return out
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapJson(item, visit, key)]))
   }
   return value
 }
 
-/**
- * Walks AI SDK v3 prompt messages and masks only readable text and tool-result payloads.
- * Strictly preserves binary/file parts and provider encrypted/signed metadata.
- */
-async function redactPromptMessages(
-  prompt: LanguageModelV3Prompt,
-  ctx: PrivacyRedactionContext,
-  settings: RedactionSettings
-): Promise<{
-  prompt: LanguageModelV3Prompt
-  hits: RedactionHitSummary[]
-  degraded: boolean
-  degradedReason: string | null
-}> {
-  const collected = new Map<string, RedactionHitSummary>()
-  const state = { degraded: false, degradedReason: null as string | null }
-
-  // Run optional L3 local ONNX NER once across all readable prompt strings.
-  const allStrings = settings.layers.localModel ? collectPromptStrings(prompt) : []
-  const l3 = settings.layers.localModel
-    ? await redactionService.detectLocalModelSpansBatch(allStrings, settings)
-    : { spansByText: [], degraded: false, degradedReason: null }
-  if (l3.degraded) {
-    state.degraded = true
-    state.degradedReason = l3.degradedReason
+function mapToolResult(output: LanguageModelV3ToolResultOutput, visit: TextVisitor): LanguageModelV3ToolResultOutput {
+  switch (output.type) {
+    case 'text':
+    case 'error-text':
+      return { ...output, value: visit(output.value) }
+    case 'json':
+    case 'error-json':
+      return { ...output, value: mapJson(output.value, visit) as typeof output.value }
+    case 'content':
+      return {
+        ...output,
+        value: output.value.map((item) => (item.type === 'text' ? { ...item, text: visit(item.text) } : item))
+      }
+    case 'execution-denied':
+      return output.reason ? { ...output, reason: visit(output.reason) } : output
   }
-  let slotCursor = 0
+}
 
-  const maskText = (text: string): string => {
-    const l3Spans = settings.layers.localModel ? (l3.spansByText[slotCursor++] ?? []) : []
-    const extraDetectors = l3Spans.length > 0 ? [() => l3Spans] : undefined
-    const res = redactionService.redactTextSafe(text, ctx.sessionId, settings, { extraDetectors })
-    mergeHitSummary(collected, res.hits)
-    if (res.degraded) {
-      state.degraded = true
-      state.degradedReason = res.degradedReason
-    }
-    return res.redactedText
+function mapRepairInput(text: string, visit: TextVisitor): string {
+  let input: unknown
+  try {
+    input = JSON.parse(text)
+  } catch {
+    // A malformed tool call may still contain detectable sensitive text.
+    return visit(text)
   }
+  return JSON.stringify(mapJson(input, visit))
+}
 
-  const nextPrompt = prompt.map((message) => {
-    if (message.role === 'system') {
-      return { ...message, content: maskText(message.content) }
-    }
-
+// Reuse one traversal for batched detection and replacement so slots cannot drift between fields.
+function mapReadableText(
+  params: LanguageModelV3CallOptions,
+  visit: TextVisitor,
+  repairInput = false
+): LanguageModelV3CallOptions {
+  const prompt = params.prompt.map((message) => {
+    if (message.role === 'system') return { ...message, content: visit(message.content) }
     if (message.role === 'user') {
       return {
         ...message,
         content: message.content.map((part) => {
-          if (part.type === 'text') {
-            return { ...part, text: maskText(part.text) }
-          }
-          return part
+          if (part.type !== 'text') return part
+          return { ...part, text: repairInput ? mapRepairInput(part.text, visit) : visit(part.text) }
         })
       }
     }
-
     if (message.role === 'assistant') {
       return {
         ...message,
         content: message.content.map((part) => {
-          if (part.type === 'text') {
-            return { ...part, text: maskText(part.text) }
-          }
-          // Skip provider-signed/encrypted reasoning & opaque replay items.
+          if (part.type === 'reasoning' && hasSignedReasoning(part.providerOptions)) return part
+          if (part.type === 'text' || part.type === 'reasoning') return { ...part, text: visit(part.text) }
+          if (part.type === 'tool-call') return { ...part, input: mapJson(part.input, visit) }
+          if (part.type === 'tool-result') return { ...part, output: mapToolResult(part.output, visit) }
           return part
         })
       }
     }
-
-    if (message.role === 'tool') {
-      return {
-        ...message,
-        content: message.content.map((part) => {
-          if (part.type !== 'tool-result') return part
-          const output = part.output
-          if (output.type === 'text') {
-            return { ...part, output: { ...output, value: maskText(output.value) } }
-          }
-          if (output.type === 'json') {
-            return {
-              ...part,
-              output: {
-                ...output,
-                value: redactJsonValue(output.value, maskText) as typeof output.value
-              }
-            }
-          }
-          return part
-        })
-      }
+    return {
+      ...message,
+      content: message.content.map((part) => {
+        if (part.type === 'tool-result') return { ...part, output: mapToolResult(part.output, visit) }
+        return part.reason ? { ...part, reason: visit(part.reason) } : part
+      })
     }
+  })
 
-    return message
-  }) as LanguageModelV3Prompt
-
-  return {
-    prompt: nextPrompt,
-    hits: [...collected.values()],
-    degraded: state.degraded,
-    degradedReason: state.degradedReason
+  // Responses can remove the system message in favor of a provider-specific instructions field.
+  let providerOptions = params.providerOptions
+  for (const [key, options] of Object.entries(params.providerOptions ?? {})) {
+    if (typeof options?.instructions === 'string') {
+      providerOptions = { ...providerOptions, [key]: { ...options, instructions: visit(options.instructions) } }
+    }
   }
+  return { ...params, prompt, providerOptions }
+}
+
+interface CallState {
+  hits: RedactionHitSummary[]
+  degraded: boolean
+  degradedReason: string | null
+}
+
+async function maskCall(params: LanguageModelV3CallOptions, ctx: PrivacyRedactionContext, settings: RedactionSettings) {
+  const read = (visit: TextVisitor) => mapReadableText(params, visit, ctx.repairInput)
+  const texts: string[] = []
+  const fieldDetectors = new Map<number, RedactionDetector>()
+  read((text, field) => {
+    const detector = field && secretFieldDetector(field)
+    if (detector) fieldDetectors.set(texts.length, detector)
+    texts.push(text)
+    return text
+  })
+  const { results, degraded, degradedReason } = await redactionService.redactTextsSafe(texts, ctx.sessionId, settings, {
+    fieldDetectors
+  })
+  const hits = new Map<string, RedactionHitSummary>()
+  for (const result of results) mergeHitSummary(hits, result.hits)
+  let index = 0
+  const masked = read(() => results[index++].redactedText)
+  return { masked, state: { hits: [...hits.values()], degraded, degradedReason } }
 }
 
 export function formatAuditModelId(modelId: string, providerId?: string): string {
@@ -235,7 +220,6 @@ function finalizeAudit(
   const hitInputs: RecordRedactionHitInput[] = hits.map((hit) => ({
     valueHash: hit.valueHash,
     original: hit.original,
-    maskedPreview: hit.maskedPreview,
     placeholder: hit.placeholder,
     layer: hit.layer,
     category: hit.category,
@@ -288,263 +272,283 @@ function finalizeAudit(
   }
 }
 
+function createRestoration(ctx: PrivacyRedactionContext, state: CallState, jsonOutput: boolean) {
+  // Snapshot only this provider call. A different step can reuse or change the session map concurrently.
+  const mapper = new Map(state.hits.map((hit) => [hit.placeholder, hit.original]))
+  const restoredByPlaceholder: Record<string, number> = {}
+  const toolStats = new Map<string, StreamRestorerStats>()
+  let unrestoredCount = 0
+  let finalized = false
+
+  function count(stats: StreamRestorerStats) {
+    mergeCounts(restoredByPlaceholder, stats.restoredByPlaceholder)
+    unrestoredCount += stats.unrestoredCount
+  }
+
+  function restorePart<T extends LanguageModelV3Content | LanguageModelV3StreamPart>(part: T): T {
+    if (part.type === 'reasoning' && hasSignedReasoning(part.providerMetadata)) return part
+    if (part.type === 'text' || part.type === 'reasoning') {
+      const restored =
+        jsonOutput && part.type === 'text'
+          ? restoreJsonArguments(part.text, mapper)
+          : restoreUnknownValue(part.text, mapper)
+      count(restored)
+      return restored.restoredCount ? { ...part, text: restored.value } : part
+    }
+    if (part.type === 'tool-call') {
+      const { value, ...restored } = restoreJsonArguments(part.input, mapper)
+      // Providers may send the same arguments as deltas and as one complete call.
+      toolStats.set(part.toolCallId, restored)
+      return restored.restoredCount ? { ...part, input: value } : part
+    }
+    return part
+  }
+
+  function finish() {
+    if (finalized) return
+    finalized = true
+    for (const stats of toolStats.values()) count(stats)
+    finalizeAudit(ctx, state.hits, restoredByPlaceholder, unrestoredCount, state.degraded, state.degradedReason)
+    mapper.clear()
+    state.hits = []
+  }
+
+  return { mapper, count, toolStats, restorePart, finish, jsonOutput }
+}
+
+type DeltaType = 'text-delta' | 'reasoning-delta' | 'tool-input-delta'
+
+// Stop cuts off Chat forwarding before an abort flush can arrive. Stream known unsigned
+// adapters immediately, retaining the late-signature safeguard for unknown routes.
+const unsignedReasoningProviders = new Set([
+  'deepseek.chat',
+  'openai.responses',
+  'azure.responses',
+  'xai.responses',
+  'xai.chat'
+])
+
+function restoreStream(
+  stream: ReadableStream<LanguageModelV3StreamPart>,
+  call: ReturnType<typeof createRestoration>,
+  waitForSignature: boolean,
+  signal?: AbortSignal
+) {
+  const reader = stream.getReader()
+  const pending = new Map<string, { type: DeltaType; id: string; restorer: StreamRestorer }>()
+  let cancelled = false
+  let downstream: ReadableStreamDefaultController<LanguageModelV3StreamPart>
+
+  function getRestorer(type: DeltaType, id: string) {
+    const key = `${type}:${id}`
+    const existing = pending.get(key)
+    if (existing) return existing.restorer
+    const escape =
+      type === 'tool-input-delta' || (call.jsonOutput && type === 'text-delta')
+        ? (value: string) => JSON.stringify(value).slice(1, -1)
+        : undefined
+    const restorer = new StreamRestorer(call.mapper, escape)
+    pending.set(key, { type, id, restorer })
+    return restorer
+  }
+
+  function flush(key: string, controller?: ReadableStreamDefaultController<LanguageModelV3StreamPart>) {
+    const entry = pending.get(key)
+    if (!entry) return
+    pending.delete(key)
+    const { type, id, restorer } = entry
+    const delta = restorer.flush()
+    if (type === 'tool-input-delta') {
+      if (!call.toolStats.has(id)) call.toolStats.set(id, restorer.getStats())
+    } else {
+      call.count(restorer.getStats())
+    }
+    if (delta) controller?.enqueue({ type, id, delta })
+  }
+
+  function finish(controller?: ReadableStreamDefaultController<LanguageModelV3StreamPart>) {
+    signal?.removeEventListener('abort', onAbort)
+    for (const key of pending.keys()) flush(key, controller)
+    call.finish()
+  }
+
+  // The SDK can abandon a stream on abort without cancelling the downstream reader.
+  function onAbort() {
+    cancelled = true
+    finish(downstream)
+    downstream.close()
+    void reader.cancel(signal?.reason).catch(() => {})
+  }
+
+  // TransformStream.flush is skipped on upstream failure and on downstream cancellation.
+  return new ReadableStream<LanguageModelV3StreamPart>({
+    start(controller) {
+      downstream = controller
+      if (signal?.aborted) onAbort()
+      else signal?.addEventListener('abort', onAbort, { once: true })
+    },
+    async pull(controller) {
+      try {
+        while (true) {
+          const { done, value: chunk } = await reader.read()
+          if (cancelled) return
+          if (done) {
+            finish(controller)
+            controller.close()
+            return
+          }
+          if (
+            (chunk.type === 'reasoning-start' || chunk.type === 'reasoning-delta' || chunk.type === 'reasoning-end') &&
+            hasSignedReasoning(chunk.providerMetadata)
+          ) {
+            getRestorer('reasoning-delta', chunk.id).preservePlaceholders()
+          }
+          switch (chunk.type) {
+            case 'text-delta':
+            case 'reasoning-delta':
+            case 'tool-input-delta': {
+              const restorer = getRestorer(chunk.type, chunk.id)
+              const delta = restorer.push(chunk.delta, waitForSignature && chunk.type === 'reasoning-delta')
+              if (!delta && !chunk.providerMetadata) continue
+              controller.enqueue({ ...chunk, delta })
+              return
+            }
+            case 'text-end':
+              flush(`text-delta:${chunk.id}`, controller)
+              break
+            case 'reasoning-end':
+              flush(`reasoning-delta:${chunk.id}`, controller)
+              break
+            case 'tool-input-end':
+              flush(`tool-input-delta:${chunk.id}`, controller)
+              break
+            case 'finish':
+            case 'error':
+              finish(controller)
+              break
+          }
+          controller.enqueue(call.restorePart(chunk))
+          return
+        }
+      } catch (error) {
+        if (cancelled) return
+        finish(controller)
+        // An SDK error part preserves the queued prefix. controller.error() would discard it.
+        controller.enqueue({ type: 'error', error })
+        controller.close()
+      }
+    },
+    cancel(reason) {
+      cancelled = true
+      finish()
+      return reader.cancel(reason)
+    }
+  })
+}
+
 export function createPrivacyRedactionMiddleware(
   ctx: PrivacyRedactionContext,
   getSettings: () => RedactionSettings = () => redactionService.getSettings()
 ): LanguageModelMiddleware {
-  let turnHits: RedactionHitSummary[] = []
-  let turnDegraded = false
-  let turnDegradedReason: string | null = null
-
+  // The SDK passes each transformed options object back to its corresponding wrapper.
+  const calls = new WeakMap<LanguageModelV3CallOptions, CallState>()
   return {
     specificationVersion: 'v3',
-
-    transformParams: async ({ params }: { params: LanguageModelV3CallOptions }) => {
+    transformParams: async ({ params }) => {
       const settings = getSettings()
       if (!settings.enabled) return params
-
       try {
-        const result = await redactPromptMessages(params.prompt, ctx, settings)
-        turnHits = result.hits
-        turnDegraded = result.degraded
-        turnDegradedReason = result.degradedReason
-        return { ...params, prompt: result.prompt }
+        const { masked, state } = await maskCall(params, ctx, settings)
+        calls.set(masked, state)
+        return masked
       } catch (error) {
         if (settings.failureMode === 'fail-closed') throw error
-        turnDegraded = true
-        turnDegradedReason = error instanceof Error ? error.message : String(error)
-        logger.warn('Privacy redaction transformParams failed; falling back to original prompt', {
-          requestId: ctx.requestId,
-          error: turnDegradedReason
-        })
-        return params
+        const degradedReason = error instanceof Error ? error.message : String(error)
+        logger.warn('Privacy redaction transform failed', { requestId: ctx.requestId, error: degradedReason })
+        const fallback = { ...params }
+        calls.set(fallback, { hits: [], degraded: true, degradedReason })
+        return fallback
       }
     },
 
-    wrapGenerate: async ({ doGenerate }) => {
-      const result = await doGenerate()
-      const mapper = redactionService.sessions.getOrCreate(ctx.sessionId)
-      const restoredByPlaceholder: Record<string, number> = {}
-      let unrestoredCount = 0
-
-      const content: LanguageModelV3Content[] = result.content.map((part) => {
-        if (part.type === 'text') {
-          const restored = restoreUnknownValue(part.text, mapper)
-          mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
-          unrestoredCount += restored.unrestoredCount
-          return restored.restoredCount > 0 ? { ...part, text: restored.value } : part
-        }
-        if (part.type === 'reasoning') {
-          const restored = restoreUnknownValue(part.text, mapper)
-          mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
-          unrestoredCount += restored.unrestoredCount
-          return restored.restoredCount > 0 ? { ...part, text: restored.value } : part
-        }
-        if (part.type === 'tool-call') {
-          if (typeof part.input === 'string') {
-            const restored = restoreJsonArguments(part.input, mapper)
-            mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
-            unrestoredCount += restored.unrestoredCount
-            return restored.restoredCount > 0 ? { ...part, input: restored.value } : part
-          }
-          const restored = restoreUnknownValue(part.input, mapper)
-          mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
-          unrestoredCount += restored.unrestoredCount
-          return restored.restoredCount > 0 ? { ...part, input: restored.value } : part
-        }
-        return part
-      })
-
-      finalizeAudit(ctx, turnHits, restoredByPlaceholder, unrestoredCount, turnDegraded, turnDegradedReason)
-      return { ...result, content }
+    wrapGenerate: async ({ doGenerate, params }) => {
+      const state = calls.get(params)
+      if (!state) return doGenerate()
+      calls.delete(params)
+      const call = createRestoration(ctx, state, params.responseFormat?.type === 'json')
+      try {
+        const result = await doGenerate()
+        return { ...result, content: result.content.map(call.restorePart) }
+      } finally {
+        call.finish()
+      }
     },
 
-    wrapStream: async ({ doStream }) => {
-      const { stream, ...rest } = await doStream()
-      const mapper = redactionService.sessions.getOrCreate(ctx.sessionId)
-      const textRestorers = new Map<string, StreamRestorer>()
-      const reasoningRestorers = new Map<string, StreamRestorer>()
-      const toolInputRestorers = new Map<string, StreamRestorer>()
-      const restoredByPlaceholder: Record<string, number> = {}
-      let unrestoredCount = 0
-      let finalized = false
-
-      const getRestorer = (map: Map<string, StreamRestorer>, id: string, escapeJson = false): StreamRestorer => {
-        let restorer = map.get(id)
-        if (!restorer) {
-          restorer = new StreamRestorer(
-            mapper,
-            escapeJson ? (original) => JSON.stringify(original).slice(1, -1) : undefined
-          )
-          map.set(id, restorer)
-        }
-        return restorer
+    wrapStream: async ({ doStream, params, model }) => {
+      const state = calls.get(params)
+      if (!state) return doStream()
+      calls.delete(params)
+      const call = createRestoration(ctx, state, params.responseFormat?.type === 'json')
+      try {
+        const result = await doStream()
+        const waitForSignature = !unsignedReasoningProviders.has(model.provider)
+        return { ...result, stream: restoreStream(result.stream, call, waitForSignature, params.abortSignal) }
+      } catch (error) {
+        call.finish()
+        throw error
       }
-
-      const flushRestorer = (map: Map<string, StreamRestorer>, id: string, emit: (text: string) => void): void => {
-        const restorer = map.get(id)
-        if (!restorer) return
-        const flushed = restorer.flush()
-        const stats = restorer.getStats()
-        mergeCounts(restoredByPlaceholder, stats.restoredByPlaceholder)
-        unrestoredCount += stats.unrestoredCount
-        map.delete(id)
-        if (flushed) emit(flushed)
-      }
-
-      const flushAll = (controller: TransformStreamDefaultController<LanguageModelV3StreamPart>): void => {
-        for (const [id, restorer] of textRestorers) {
-          const flushed = restorer.flush()
-          const stats = restorer.getStats()
-          mergeCounts(restoredByPlaceholder, stats.restoredByPlaceholder)
-          unrestoredCount += stats.unrestoredCount
-          if (flushed) controller.enqueue({ type: 'text-delta', id, delta: flushed })
-        }
-        textRestorers.clear()
-
-        for (const [id, restorer] of reasoningRestorers) {
-          const flushed = restorer.flush()
-          const stats = restorer.getStats()
-          mergeCounts(restoredByPlaceholder, stats.restoredByPlaceholder)
-          unrestoredCount += stats.unrestoredCount
-          if (flushed) controller.enqueue({ type: 'reasoning-delta', id, delta: flushed })
-        }
-        reasoningRestorers.clear()
-
-        for (const [id, restorer] of toolInputRestorers) {
-          const flushed = restorer.flush()
-          const stats = restorer.getStats()
-          mergeCounts(restoredByPlaceholder, stats.restoredByPlaceholder)
-          unrestoredCount += stats.unrestoredCount
-          if (flushed) controller.enqueue({ type: 'tool-input-delta', id, delta: flushed })
-        }
-        toolInputRestorers.clear()
-      }
-
-      const finishOnce = (): void => {
-        if (finalized) return
-        finalized = true
-        finalizeAudit(ctx, turnHits, restoredByPlaceholder, unrestoredCount, turnDegraded, turnDegradedReason)
-      }
-
-      const transformed = stream.pipeThrough(
-        new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
-          transform(chunk, controller) {
-            if (chunk.type === 'text-delta') {
-              const out = getRestorer(textRestorers, chunk.id).push(chunk.delta)
-              if (out) controller.enqueue({ ...chunk, delta: out })
-              return
-            }
-            if (chunk.type === 'text-end') {
-              flushRestorer(textRestorers, chunk.id, (text) =>
-                controller.enqueue({ type: 'text-delta', id: chunk.id, delta: text })
-              )
-              controller.enqueue(chunk)
-              return
-            }
-            if (chunk.type === 'reasoning-delta') {
-              const out = getRestorer(reasoningRestorers, chunk.id).push(chunk.delta)
-              if (out) controller.enqueue({ ...chunk, delta: out })
-              return
-            }
-            if (chunk.type === 'reasoning-end') {
-              flushRestorer(reasoningRestorers, chunk.id, (text) =>
-                controller.enqueue({ type: 'reasoning-delta', id: chunk.id, delta: text })
-              )
-              controller.enqueue(chunk)
-              return
-            }
-            if (chunk.type === 'tool-input-delta') {
-              const out = getRestorer(toolInputRestorers, chunk.id, true).push(chunk.delta)
-              if (out) {
-                controller.enqueue({ ...chunk, delta: out })
-              }
-              return
-            }
-            if (chunk.type === 'tool-input-end') {
-              flushRestorer(toolInputRestorers, chunk.id, (text) =>
-                controller.enqueue({ type: 'tool-input-delta', id: chunk.id, delta: text })
-              )
-              controller.enqueue(chunk)
-              return
-            }
-            if (chunk.type === 'tool-call') {
-              if (typeof chunk.input === 'string') {
-                const restored = restoreJsonArguments(chunk.input, mapper)
-                mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
-                unrestoredCount += restored.unrestoredCount
-                controller.enqueue(restored.restoredCount > 0 ? { ...chunk, input: restored.value } : chunk)
-                return
-              }
-              const restored = restoreUnknownValue(chunk.input, mapper)
-              mergeCounts(restoredByPlaceholder, restored.restoredByPlaceholder)
-              unrestoredCount += restored.unrestoredCount
-              controller.enqueue(restored.restoredCount > 0 ? { ...chunk, input: restored.value } : chunk)
-              return
-            }
-            if (chunk.type === 'finish' || chunk.type === 'error') {
-              flushAll(controller)
-              controller.enqueue(chunk)
-              finishOnce()
-              return
-            }
-            controller.enqueue(chunk)
-          },
-          flush(controller) {
-            flushAll(controller)
-            finishOnce()
-          }
-        })
-      )
-
-      return { ...rest, stream: transformed }
     }
   }
 }
 
+function shouldRedact(scope: RedactionScope): boolean {
+  // Fast zero-overhead path when disabled globally.
+  if (!redactionService.isEnabled()) return false
+
+  const settingsObj = scope.sdkConfig?.providerSettings
+  const baseUrl =
+    settingsObj && 'baseURL' in settingsObj && typeof settingsObj.baseURL === 'string' ? settingsObj.baseURL : undefined
+  return !redactionService.shouldExempt({
+    providerId: scope.provider.id,
+    providerType: scope.provider.presetProviderId,
+    modelId: scope.model.id,
+    baseUrl
+  })
+}
+
+function createPrivacyRedactionPlugin(scope: RedactionScope, options?: { repairInput?: boolean }) {
+  const requestId = `red-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const agentSessionId = scope.request.usageContext?.agentSessionId ?? scope.request.verifiedAgentSessionId
+  const sessionId = agentSessionId ?? scope.request.conversation?.topicId ?? scope.request.conversation?.id ?? requestId
+  const { sourceType, sourceName } = resolveSourceAttribution(scope, agentSessionId)
+  const ctx: PrivacyRedactionContext = {
+    ...options,
+    requestId,
+    sessionId,
+    sourceType,
+    sourceName,
+    providerId: scope.provider.id,
+    providerName: scope.provider.name || scope.provider.id,
+    modelId: formatAuditModelId(scope.model.id, scope.provider.id)
+  }
+
+  return definePlugin({
+    name: 'privacy-redaction',
+    enforce: 'pre',
+    configureContext: (context) => {
+      context.middlewares = context.middlewares || []
+      context.middlewares.push(createPrivacyRedactionMiddleware(ctx))
+    }
+  })
+}
+
+/** Apply the same destination policy when a secondary executor runs outside the regular feature pipeline. */
+export function maybeCreatePrivacyRedactionPlugin(scope: RedactionScope, options?: { repairInput?: boolean }) {
+  return shouldRedact(scope) ? createPrivacyRedactionPlugin(scope, options) : undefined
+}
+
 export const privacyRedactionFeature: RequestFeature = {
   name: 'privacy-redaction',
-
-  applies: (scope) => {
-    // Fast zero-overhead path when disabled globally.
-    if (!redactionService.isEnabled()) return false
-
-    const settingsObj = scope.sdkConfig?.providerSettings
-    const baseUrl =
-      settingsObj && 'baseURL' in settingsObj && typeof settingsObj.baseURL === 'string'
-        ? settingsObj.baseURL
-        : undefined
-    return !redactionService.shouldExempt({
-      providerId: scope.provider.id,
-      providerType: scope.provider.presetProviderId,
-      modelId: scope.model.id,
-      baseUrl
-    })
-  },
-
-  contributeModelAdapters: (scope) => {
-    const requestId = `red-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    const sessionId = scope.request.conversation?.topicId ?? scope.request.conversation?.id ?? requestId
-    const { sourceType, sourceName } = resolveSourceAttribution(scope)
-    const ctx: PrivacyRedactionContext = {
-      requestId,
-      sessionId,
-      sourceType,
-      sourceName,
-      providerId: scope.provider.id,
-      providerName: scope.provider.name || scope.provider.id,
-      modelId: formatAuditModelId(scope.model.id, scope.provider.id)
-    }
-
-    return [
-      definePlugin({
-        name: 'privacy-redaction',
-        enforce: 'pre',
-        configureContext: (context) => {
-          context.middlewares = context.middlewares || []
-          context.middlewares.push(createPrivacyRedactionMiddleware(ctx))
-        }
-      })
-    ]
-  }
+  applies: shouldRedact,
+  contributeModelAdapters: (scope) => [createPrivacyRedactionPlugin(scope)]
 }
