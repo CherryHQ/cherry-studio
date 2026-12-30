@@ -219,6 +219,38 @@ describe('classifyError', () => {
     }
   })
 
+  describe('indexed content Base64 rejection (#25606)', () => {
+    const detail = 'messages.193.content.2: base64 decode error'
+    const failure = serializeError(new Error(`API Error: 400 ${detail}`))
+    const key = 'error.diagnosis.content_decode_failed'
+
+    it.each([
+      failure,
+      makeCopiedRetry(detail, [failure]),
+      makeApiCallAttempt({
+        statusCode: 400,
+        message: 'Bad Request',
+        responseBody: JSON.stringify({ error: { message: detail, type: 'invalid_request_error' } })
+      })
+    ])('offers content recovery for the provider rejection', (error) => {
+      expect(classifyError(error, 'deepseek')).toEqual({
+        category: 'bad_request',
+        i18nKey: key,
+        navTarget: null
+      })
+    })
+
+    it.each([
+      makeError({ message: detail }),
+      makeError({ statusCode: 400, message: 'base64 decode error' }),
+      makeError({ statusCode: 400, message: detail, errorSource: 'local' }),
+      makeError({ statusCode: 429, message: detail }),
+      makeError({ statusCode: 500, message: detail })
+    ])('requires an indexed content rejection with HTTP 400', (error) => {
+      expect(classifyError(error).i18nKey).not.toBe(key)
+    })
+  })
+
   describe('image-only file_data rejection (#27613)', () => {
     const detail =
       'input[9].content[1]: file_data only accepts images; upload documents and text files through the Files API'

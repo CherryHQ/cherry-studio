@@ -2085,6 +2085,7 @@
   "error.diagnosis.codex_model_unsupported": "現在のアカウントまたは CLI バージョンでは、Codex でこのモデルを使用できません。モデルを切り替えるか、エージェントサービスで CLI を更新して再試行してください。",
   "error.diagnosis.compaction_content_filtered": "プロバイダーのコンテンツフィルターにより、コンテキスト自動圧縮の要約リクエストがブロックされました",
   "error.diagnosis.content": "コンテンツがセキュリティシステムによりブロックされました。修正して再試行してください",
+  "error.diagnosis.content_decode_failed": "プロバイダーがコンテンツの一部をデコードできませんでした。エラーの詳細で messages/content のインデックスを確認し、該当するコンテンツを削除するか再添付してから、もう一度お試しください。",
   "error.diagnosis.context_length": "入力またはコンテキストの上限を超えたため、プロバイダーがリクエストを拒否しました。入力を短くするか、新しいチャットを開始してください。",
   "error.diagnosis.default_model_unavailable": "AI 診断をデフォルトモデルで実行できませんでした。設定でモデルを確認し、もう一度お試しください。",
   "error.diagnosis.deprecated": "このモデルは廃止されました。別のモデルに切り替えてください。",

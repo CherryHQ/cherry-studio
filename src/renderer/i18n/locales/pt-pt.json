@@ -2085,6 +2085,7 @@
   "error.diagnosis.codex_model_unsupported": "O Codex não pode utilizar este modelo com a conta ou versão da CLI atual. Mude de modelo ou atualize a CLI em Serviços de agentes e tente novamente.",
   "error.diagnosis.compaction_content_filtered": "O filtro de conteúdo do fornecedor bloqueou o resumo automático de compactação de contexto",
   "error.diagnosis.content": "Conteúdo bloqueado pelo sistema de segurança, modifique e tente novamente",
+  "error.diagnosis.content_decode_failed": "O fornecedor não conseguiu descodificar uma parte do conteúdo. Verifique o índice messages/content nos detalhes do erro e remova ou volte a anexar esse conteúdo antes de tentar novamente.",
   "error.diagnosis.context_length": "O fornecedor rejeitou o pedido por exceder o limite de entrada ou de contexto. Encurte o texto ou inicie uma nova conversa.",
   "error.diagnosis.default_model_unavailable": "Não foi possível executar o diagnóstico por IA com o modelo predefinido. Verifique o modelo nas definições e tente novamente.",
   "error.diagnosis.deprecated": "Este modelo foi descontinuado; por favor, mude para outro modelo.",

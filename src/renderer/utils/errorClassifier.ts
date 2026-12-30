@@ -353,6 +353,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     isProviderBadRequest(providerError)
   ) {
     const detail = getSafeProviderErrorMessage(providerError)
+    if (/\bmessages\.\d+\.content\.\d+:\s*base64 decode error\b/i.test(detail)) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.content_decode_failed',
+        navTarget: null
+      }
+    }
     if (isAutoToolChoiceUnsupported(detail)) {
       return {
         category: 'bad_request',

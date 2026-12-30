@@ -2085,6 +2085,7 @@
   "error.diagnosis.codex_model_unsupported": "Codex non può utilizzare questo modello con l’account o la versione CLI attuale. Cambia modello oppure aggiorna la CLI in Servizi degli agenti e riprova.",
   "error.diagnosis.compaction_content_filtered": "Il filtro dei contenuti del provider ha bloccato il riepilogo automatico di compattazione del contesto",
   "error.diagnosis.content": "Contenuto bloccato dal sistema di sicurezza, modificalo e riprova",
+  "error.diagnosis.content_decode_failed": "Il fornitore non è riuscito a decodificare una parte del contenuto. Controlla l’indice messages/content nei dettagli dell’errore, quindi rimuovi o allega di nuovo quel contenuto prima di riprovare.",
   "error.diagnosis.context_length": "Il fornitore ha rifiutato la richiesta perché supera il limite di input o di contesto. Accorcia il testo o avvia una nuova chat.",
   "error.diagnosis.default_model_unavailable": "La diagnosi IA non è riuscita con il modello predefinito. Controlla il modello nelle impostazioni e riprova.",
   "error.diagnosis.deprecated": "Questo modello è stato ritirato, passa a un altro modello",
