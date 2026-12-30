@@ -329,6 +329,7 @@ async function buildWindowsRustInstallerForArch({ repoRoot, distDir, arch, versi
   const bundlePath = path.join(distDir, `${baseName}-update.csbundle`)
   const manifestPath = path.join(distDir, `${channel}-win-${arch}-manifest.json`)
   const setupOutputPath = path.join(distDir, `${baseName}-setup.exe`)
+  const portableOutputPath = path.join(distDir, `${baseName}-portable.exe`)
 
   execFileSync(
     packagerBin,
@@ -375,10 +376,28 @@ async function buildWindowsRustInstallerForArch({ repoRoot, distDir, arch, versi
     { stdio: 'inherit' }
   )
 
-  // Sign the final assembled offline setup executable (trailer reader is Authenticode PE-aware).
-  await signIfEnabled(setupOutputPath)
+  // Reuse `cherry-launcher.exe` (~445 KB) as the self-extracting Rust Portable stub (eliminates NSIS completely).
+  execFileSync(
+    packagerBin,
+    [
+      'build-setup',
+      '--setup-stub',
+      launcherBin,
+      '--bundle',
+      bundlePath,
+      '--manifest',
+      manifestPath,
+      '--output',
+      portableOutputPath
+    ],
+    { stdio: 'inherit' }
+  )
 
-  return { bundlePath, manifestPath, setupOutputPath }
+  // Sign the final assembled offline setup and portable executables (trailer reader is Authenticode PE-aware).
+  await signIfEnabled(setupOutputPath)
+  await signIfEnabled(portableOutputPath)
+
+  return { bundlePath, manifestPath, setupOutputPath, portableOutputPath }
 }
 
 function parseCliArgs(argv) {

@@ -180,6 +180,7 @@ describe('build-win-rust-installer', () => {
     const bundlePath = path.join(distDir, 'Cherry-Studio-2.3.0-win-x64-update.csbundle')
     const manifestPath = path.join(distDir, 'latest-win-x64-manifest.json')
     const setupPath = path.join(distDir, 'Cherry-Studio-2.3.0-win-x64-setup.exe')
+    const portablePath = path.join(distDir, 'Cherry-Studio-2.3.0-win-x64-portable.exe')
 
     execFileSync(debugPackager, [
       'pack',
@@ -217,12 +218,32 @@ describe('build-win-rust-installer', () => {
       setupPath
     ])
 
+    execFileSync(debugPackager, [
+      'build-setup',
+      '--setup-stub',
+      launcherBin,
+      '--bundle',
+      bundlePath,
+      '--manifest',
+      manifestPath,
+      '--output',
+      portablePath
+    ])
+
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
     expect(manifest.schemaVersion).toBe(1)
     expect(manifest.version).toBe('2.3.0')
     expect(manifest.files.length).toBeGreaterThanOrEqual(2)
     expect(Buffer.from(manifest.signature.sig, 'base64').length).toBe(64)
     expect(statSync(setupPath).size).toBeGreaterThan(statSync(setupStub).size)
+    expect(statSync(portablePath).size).toBeGreaterThan(statSync(launcherBin).size)
+  })
+
+  it('removes all NSIS and electron-builder portable targets from electron-builder.yml', () => {
+    const repoRoot = path.resolve(__dirname, '../..')
+    const yml = readFileSync(path.join(repoRoot, 'electron-builder.yml'), 'utf8')
+    expect(yml).not.toMatch(/^\s*-\s*target:\s*(nsis|portable)\b/m)
+    expect(yml).not.toMatch(/^(nsis|portable):/m)
   })
 
   it('parses CLI architecture and preview options', () => {

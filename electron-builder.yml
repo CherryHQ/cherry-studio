@@ -156,18 +156,12 @@ win:
       to: "app.asar.unpacked/node_modules/@aiany/sqlite-vec-windows-${arch}/vec0.dll"
   target:
     - target: dir
-    - target: portable
   signtoolOptions:
     sign: scripts/packaging/win-sign.js
     signingHashAlgorithms: [sha256]
   signExts:
     - .node
   verifyUpdateCodeSignature: false
-portable:
-  artifactName: ${productName}-${version}-${arch}-portable.${ext}
-  buildUniversalInstaller: false
-  # electron-builder 26.15.6 uses true for a unique $PLUGINSDIR on every launch.
-  unpackDirName: true
 mac:
   # Keep unchanged renderer assets reusable across macOS ZIP updates.
   asarUnpack:
