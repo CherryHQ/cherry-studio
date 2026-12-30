@@ -1,4 +1,4 @@
-import { useCallback, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 
 import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
 import { appUpdateCheckService } from '@renderer/services/AppUpdateCheckService'
@@ -22,7 +22,9 @@ export function updateCheckLabelKey(
 export function useAppUpdateCheck() {
   const { appUpdateState, updateAppUpdateState } = useAppUpdateState()
   const stateRef = useRef(appUpdateState)
-  stateRef.current = appUpdateState
+  useLayoutEffect(() => {
+    stateRef.current = appUpdateState
+  }, [appUpdateState])
   const noticeKey = useSyncExternalStore(
     appUpdateCheckService.subscribeUpdateNotice,
     appUpdateCheckService.readUpdateNotice,

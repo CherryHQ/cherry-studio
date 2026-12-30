@@ -576,7 +576,7 @@ async function buildToolPermissions(
   const cwd = session.environment?.path ?? session.workspace?.path
   const conditionContext: ClaudeToolContext | undefined = cwd ? { cwd } : undefined
   const disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext)
-  const gate = createClaudeGate(mountedServers)
+  const gate = createClaudeGate(mountedServers, session.id)
   const allowedMcpTools = automaticMcpNames(visible, disallowedTools)
 
   const toolPolicySnapshot = await sessionState().ensureToolPolicySnapshot(session.id, agent, {

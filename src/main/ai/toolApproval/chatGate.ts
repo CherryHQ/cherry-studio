@@ -4,11 +4,11 @@ import type { ToolExecutionOptions } from '@ai-sdk/provider-utils'
 import { getToolName, isToolUIPart, type Tool, type UIMessage } from 'ai'
 
 import { application } from '@application'
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
 import type { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { MCP_RESOURCE_READ_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpTool } from '@shared/types/mcp'
 
 import { externalToolAccess, liveExternalToolAccess, sessionToolAccess, unavailableMcpTool } from './mcpAccess'
 import { authorizeTool, toolExposure, type McpAccess } from './toolDecision'

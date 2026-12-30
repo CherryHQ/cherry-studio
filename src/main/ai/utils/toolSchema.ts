@@ -159,6 +159,298 @@ function isObjectCompatibleSchema(
   return true
 }
 
+export interface StripTopLevelObjectKeywordsOptions {
+  /** Called when a top-level keyword cannot be represented as an object schema and collapses to `{}`. */
+  onUnrepresentable?: () => void
+}
+
+const TOP_LEVEL_DISALLOWED_OBJECT_KEYWORDS = ['oneOf', 'anyOf', 'allOf', 'enum', 'const', 'not'] as const
+const TOP_LEVEL_DISALLOWED_OBJECT_KEYWORD_SET = new Set<string>(TOP_LEVEL_DISALLOWED_OBJECT_KEYWORDS)
+
+function hasTopLevelDisallowedObjectKeyword(node: Record<string, unknown>): boolean {
+  return TOP_LEVEL_DISALLOWED_OBJECT_KEYWORDS.some((keyword) => Object.hasOwn(node, keyword))
+}
+
+function safeJsonStringify(value: unknown): string | undefined {
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return undefined
+  }
+}
+
+function truncateConstraintSummary(text: string, maxLength = 500): string {
+  return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text
+}
+
+function setEnumerableProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  })
+}
+
+function collectRequiredFields(
+  node: Record<string, unknown>,
+  root: Record<string, unknown>,
+  seen: Set<string> = new Set()
+): string[] {
+  let target: Record<string, unknown> = node
+  let nextSeen = seen
+  if (typeof node.$ref === 'string') {
+    const refResult = resolveRefTarget(node, root, seen)
+    if (!isPlainObject(refResult.resolved)) return []
+    target = refResult.resolved
+    nextSeen = refResult.nextVisited
+  }
+  if (!isObjectCompatibleSchema(target, root, nextSeen)) return []
+
+  const required = new Set<string>()
+  if (Array.isArray(target.required)) {
+    for (const key of target.required) {
+      if (typeof key === 'string') required.add(key)
+    }
+  }
+
+  if (Array.isArray(target.allOf)) {
+    for (const branch of target.allOf) {
+      if (!isPlainObject(branch)) continue
+      for (const key of collectRequiredFields(branch, root, nextSeen)) {
+        required.add(key)
+      }
+    }
+  }
+
+  for (const combinator of ['oneOf', 'anyOf'] as const) {
+    const branches = target[combinator]
+    if (!Array.isArray(branches)) continue
+    const objectBranches = branches.filter((branch) => isObjectCompatibleSchema(branch, root, nextSeen))
+    if (objectBranches.length === 0) continue
+
+    const branchSets = objectBranches.map((branch) =>
+      branch === true
+        ? new Set<string>()
+        : new Set(collectRequiredFields(branch as Record<string, unknown>, root, nextSeen))
+    )
+    const [first, ...rest] = branchSets
+    for (const key of first) {
+      if (rest.every((set) => set.has(key))) required.add(key)
+    }
+  }
+
+  return [...required]
+}
+
+function allObjectBranchesDisallowAdditionalProperties(
+  node: Record<string, unknown>,
+  root: Record<string, unknown>,
+  seen: Set<string> = new Set()
+): boolean {
+  let target: Record<string, unknown> = node
+  let nextSeen = seen
+  if (typeof node.$ref === 'string') {
+    const refResult = resolveRefTarget(node, root, seen)
+    if (!isPlainObject(refResult.resolved)) return false
+    target = refResult.resolved
+    nextSeen = refResult.nextVisited
+  }
+  if (!isObjectCompatibleSchema(target, root, nextSeen)) return true
+
+  if (target.additionalProperties !== false) return false
+  if (isPlainObject(target.patternProperties) && Object.keys(target.patternProperties).length > 0) return false
+
+  for (const combinator of ['allOf', 'anyOf', 'oneOf'] as const) {
+    const branches = target[combinator]
+    if (!Array.isArray(branches)) continue
+    for (const branch of branches) {
+      if (branch === true) return false
+      if (!isPlainObject(branch)) continue
+      if (!allObjectBranchesDisallowAdditionalProperties(branch, root, nextSeen)) return false
+    }
+  }
+
+  return true
+}
+
+type InferredKind = 'null' | 'boolean' | 'integer' | 'number' | 'string' | 'array' | 'object'
+
+function inferValueKind(value: unknown): InferredKind | undefined {
+  if (value === null) return 'null'
+  if (Array.isArray(value)) return 'array'
+  if (typeof value === 'boolean') return 'boolean'
+  if (typeof value === 'string') return 'string'
+  if (typeof value === 'number') return Number.isInteger(value) ? 'integer' : 'number'
+  if (isPlainObject(value)) return 'object'
+  return undefined
+}
+
+function inferPropertySchemaFromValues(values: unknown[]): JSONSchema7 {
+  const kinds = new Set<InferredKind>()
+  for (const value of values) {
+    const kind = inferValueKind(value)
+    if (!kind) return {}
+    kinds.add(kind)
+  }
+  if (kinds.has('integer') && kinds.has('number')) {
+    kinds.delete('integer')
+  }
+  if (kinds.size !== 1) return {}
+
+  const [kind] = kinds
+  if (kind === 'string') {
+    const unique = [...new Set(values as string[])]
+    return { type: 'string', enum: unique }
+  }
+  if (kind === 'object') return { type: 'object', properties: {} }
+  // OpenAI rejects `{ type: 'array' }` without an `items` schema.
+  if (kind === 'array') return { type: 'array', items: {} }
+  return { type: kind }
+}
+
+function inferPropertiesFromObjectValues(entries: Record<string, unknown>[]): Record<string, JSONSchema7Definition> {
+  const valuesByKey = new Map<string, unknown[]>()
+  for (const entry of entries) {
+    for (const [key, value] of Object.entries(entry)) {
+      const list = valuesByKey.get(key)
+      if (list) list.push(value)
+      else valuesByKey.set(key, [value])
+    }
+  }
+
+  const properties: Record<string, JSONSchema7Definition> = {}
+  for (const [key, values] of valuesByKey) {
+    setEnumerableProperty(properties, key, inferPropertySchemaFromValues(values))
+  }
+  return properties
+}
+
+function describeOneOfVariants(branches: unknown[], root: Record<string, unknown>): string | undefined {
+  const labels = new Set<string>()
+  for (const branch of branches) {
+    if (!isPlainObject(branch)) continue
+    let target: Record<string, unknown> = branch
+    let seen = new Set<string>()
+    if (typeof branch.$ref === 'string') {
+      const refResult = resolveRefTarget(branch, root, seen)
+      if (!isPlainObject(refResult.resolved)) continue
+      target = refResult.resolved
+      seen = refResult.nextVisited
+    }
+    if (!isObjectCompatibleSchema(target, root, seen)) continue
+
+    const requiredKeys = Array.isArray(target.required)
+      ? target.required.filter((key): key is string => typeof key === 'string')
+      : []
+    const propertyKeys = isPlainObject(target.properties) ? Object.keys(target.properties) : []
+    const label =
+      requiredKeys.length > 0
+        ? `(${requiredKeys.join(', ')})`
+        : propertyKeys.length > 0
+          ? `(${propertyKeys.join(', ')})`
+          : typeof target.title === 'string' && target.title.trim()
+            ? target.title.trim()
+            : ''
+    if (label) labels.add(label)
+  }
+
+  if (labels.size < 2) return undefined
+  return `Provide parameters matching exactly one option: ${truncateConstraintSummary([...labels].join(' OR '), 300)}.`
+}
+
+/**
+ * Strip provider-disallowed top-level keywords (`oneOf`, `anyOf`, `allOf`,
+ * `enum`, `const`, `not`) from a function-tool root schema, hoisting object
+ * branch properties and merged `required` constraints without mutating input.
+ */
+export function stripTopLevelObjectKeywords(
+  schema: unknown,
+  options: StripTopLevelObjectKeywordsOptions = {}
+): JSONSchema7 {
+  if (!isPlainObject(schema)) return fallbackObjectSchema()
+
+  const resolved = resolveRootRef(schema)
+  if (!resolved) return fallbackObjectSchema(schema)
+
+  if (!hasTopLevelDisallowedObjectKeyword(resolved)) {
+    return normalizeRootObjectSchema(resolved)
+  }
+
+  const hasCombinator = Array.isArray(resolved.oneOf) || Array.isArray(resolved.anyOf) || Array.isArray(resolved.allOf)
+  if (!hasObjectCompatibleType(resolved.type) || !isObjectCompatibleSchema(resolved, resolved)) {
+    options.onUnrepresentable?.()
+    return fallbackObjectSchema(resolved)
+  }
+
+  let properties: Record<string, JSONSchema7Definition> = hasCombinator
+    ? collectObjectProperties(resolved, resolved)
+    : isPlainObject(resolved.properties)
+      ? { ...(resolved.properties as Record<string, JSONSchema7Definition>) }
+      : {}
+
+  const hasEnum = Object.hasOwn(resolved, 'enum')
+  const hasConst = Object.hasOwn(resolved, 'const')
+  const enumValues = Array.isArray(resolved.enum) ? resolved.enum : undefined
+  const enumObjects = enumValues?.filter(isPlainObject) ?? []
+  const constObject = isPlainObject(resolved.const) ? resolved.const : undefined
+
+  if (Object.keys(properties).length === 0) {
+    if (hasEnum && enumValues && enumValues.length > 0 && enumObjects.length === enumValues.length) {
+      properties = inferPropertiesFromObjectValues(enumObjects)
+    } else if (hasConst && constObject) {
+      properties = inferPropertiesFromObjectValues([constObject])
+    } else if (!hasCombinator && ((hasEnum && enumObjects.length === 0) || (hasConst && !constObject))) {
+      options.onUnrepresentable?.()
+      return fallbackObjectSchema(resolved)
+    }
+  }
+
+  const output: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(resolved)) {
+    if (TOP_LEVEL_DISALLOWED_OBJECT_KEYWORD_SET.has(key)) continue
+    setEnumerableProperty(output, key, value)
+  }
+  output.type = 'object'
+  output.properties = properties
+
+  if (hasCombinator) {
+    const mergedRequired = collectRequiredFields(resolved, resolved)
+    if (mergedRequired.length > 0) output.required = mergedRequired
+    else delete output.required
+
+    if (resolved.additionalProperties === false && !allObjectBranchesDisallowAdditionalProperties(resolved, resolved)) {
+      delete output.additionalProperties
+    }
+  }
+
+  const notes: string[] = []
+  if (typeof resolved.description === 'string' && resolved.description.trim()) {
+    notes.push(resolved.description.trim())
+  }
+  if (Array.isArray(resolved.oneOf)) {
+    const variantHint = describeOneOfVariants(resolved.oneOf, resolved)
+    if (variantHint) notes.push(variantHint)
+  }
+  if (hasEnum && resolved.enum !== undefined) {
+    const serialized = safeJsonStringify(resolved.enum)
+    if (serialized) notes.push(`Allowed input values (JSON): ${truncateConstraintSummary(serialized)}.`)
+  }
+  if (hasConst && resolved.const !== undefined) {
+    const serialized = safeJsonStringify(resolved.const)
+    if (serialized) notes.push(`Required input value (JSON): ${truncateConstraintSummary(serialized)}.`)
+  }
+  if (Object.hasOwn(resolved, 'not') && resolved.not !== undefined) {
+    const serialized = safeJsonStringify(resolved.not)
+    if (serialized) notes.push(`Disallowed input schema constraint (JSON): ${truncateConstraintSummary(serialized)}.`)
+  }
+  if (notes.length > 0) {
+    output.description = notes.join(' ')
+  }
+
+  return output
+}
+
 function collectObjectProperties(
   node: Record<string, unknown>,
   root: Record<string, unknown>
@@ -204,7 +496,7 @@ function collectObjectProperties(
       if (!deduped.has(signature)) deduped.set(signature, variant)
     }
     const unique = [...deduped.values()]
-    properties[key] = unique.length === 1 ? unique[0] : { anyOf: unique }
+    setEnumerableProperty(properties, key, unique.length === 1 ? unique[0] : { anyOf: unique })
   }
   return properties
 }

@@ -18,7 +18,7 @@ import {
   toFeaturedMcpId
 } from '@renderer/utils/resourceCatalog'
 import type { AgentType } from '@shared/data/types/agent'
-import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { canSelectMcpServer } from '@shared/utils/mcp'
 
 /** What a streaming auto create has produced so far, named for display. */
 export type AutoConfigProgressView = {
@@ -50,7 +50,7 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
       knowledgeBases: bases.map(({ id, name }) => ({ id, name })),
       mcpServers: [
         ...mcpServers
-          .filter((server) => server.isActive && !isBrowserMcpServer(server))
+          .filter((server) => server.isActive && canSelectMcpServer(server, 'auto'))
           .map(({ id, name, description }) => ({ id, name, description })),
         ...featured.map((preset) => ({
           id: toFeaturedMcpId(preset.name),

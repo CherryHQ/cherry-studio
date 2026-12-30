@@ -14,6 +14,7 @@ import { projectOpenCodeToolCall } from './tools'
 
 export const openCodeModelProfile = jsonModelField('opencode-config', 'model')
 export const kiloModelProfile = jsonModelField('kilo-config', 'model')
+export const mimoCodeModelProfile = jsonModelField('mimocode-config', 'model')
 
 const kiloSkills = z.array(z.object({ name: z.string(), description: z.string() }))
 
@@ -43,6 +44,19 @@ export const kiloAcpAdapter: AcpHarnessAdapter = {
     describeCommand: ({ name }) => {
       if (name === 'compact') return { argsAsMessage: true }
       if (kiloMessageCommands.has(name)) return { submitAsMessage: true }
+      return undefined
+    }
+  })
+}
+
+const mimoCodeMessageCommands = new Set(['init', 'review'])
+
+export const mimoCodeAcpAdapter: AcpHarnessAdapter = {
+  projectToolCall: projectOpenCodeToolCall,
+  bind: () => ({
+    describeCommand: ({ name }) => {
+      if (name === 'compact') return { argsAsMessage: true }
+      if (mimoCodeMessageCommands.has(name)) return { submitAsMessage: true }
       return undefined
     }
   })

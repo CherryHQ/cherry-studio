@@ -10,7 +10,7 @@ const input = {
   config: { client_id: 'bot', robot_code: 'robot', client_secret: 'secret', allowed_chat_ids: [], allowed_user_ids: [] }
 }
 describe('DingTalk bot exclusivity', () => {
-  setupTestDatabase()
+  setupTestDatabase({ vault: true })
 
   it('rejects duplicate activation across create/update while preserving drafts and existing rows', () => {
     const first = agentChannelService.createChannel(input)
@@ -33,7 +33,7 @@ describe('DingTalk bot exclusivity', () => {
         allowed_user_ids: [' alice ', 'alice']
       }
     })
-    expect(created.config).toEqual({
+    expect(agentChannelService.getChannelWithSecrets(created.id)?.config).toEqual({
       client_id: 'bot',
       robot_code: 'robot',
       client_secret: ' secret ',

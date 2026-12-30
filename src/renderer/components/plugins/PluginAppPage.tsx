@@ -2,14 +2,14 @@ import type { ReactNode } from 'react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import {
   type UiPluginRegistry,
   uiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 
 function PluginPageErrorFallback(): ReactNode {
   const { t } = useTranslation()

@@ -142,7 +142,7 @@ it('atomically enables the transparent preset, preserves it on edits, and unlock
           onClick={() =>
             void canonicalGenerate({
               painting: draft,
-              provider: { id: 'doubao', name: 'Doubao', isEnabled: true, apiHost: '', getApiKey: async () => 'key' },
+              provider: { id: 'doubao', name: 'Doubao', isEnabled: true, apiHost: '' },
               tab: 'default',
               abortController: new AbortController()
             })

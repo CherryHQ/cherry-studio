@@ -1,6 +1,6 @@
 import { defaultRangeExtractor, type Range, useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { type KeyboardEvent, memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
@@ -196,6 +196,8 @@ const TraceTree = ({ model, revision, handleClick, handleToggle }: TraceTreeProp
     anchorRef.current = row ? { id: row.id, offset: scroller.scrollTop - topIndex * TRACE_ROW_HEIGHT } : null
   }, [model])
 
+  const followedAppendRef = useRef(false)
+
   useLayoutEffect(() => {
     const mutation = model.lastMutation
     let followedAppend = false
@@ -220,8 +222,12 @@ const TraceTree = ({ model, revision, handleClick, handleToggle }: TraceTreeProp
     }
 
     previousRevisionRef.current = revision
-    if (!followedAppend) captureScrollState()
-  }, [captureScrollState, model, revision, rowVirtualizer])
+    followedAppendRef.current = followedAppend
+  }, [model, revision, rowVirtualizer])
+
+  useEffect(() => {
+    if (!followedAppendRef.current) captureScrollState()
+  }, [captureScrollState, model, revision])
 
   return (
     <div

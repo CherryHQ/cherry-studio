@@ -94,7 +94,8 @@ function getDefaultValues(
     name: initialName,
     description: '',
     agentType,
-    permissionMode: AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
+    permissionMode:
+      kind === 'agent' ? 'bypassPermissions' : AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
     modelId: null,
     prompt: '',
     knowledgeBaseIds: [],
@@ -262,7 +263,7 @@ function WizardFooter({
   return (
     <>
       <RootErrorNotice message={rootError} submitFault={submitFault} kind={kind} />
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-border-subtle border-t px-5 py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle px-5 py-3">
         <Button
           type="button"
           variant="ghost"
@@ -798,7 +799,7 @@ export function ResourceCreateWizard({
                 <>
                   <div className="flex min-h-0 flex-1">
                     {/* Step rail */}
-                    <ol className="w-44 shrink-0 space-y-1 overflow-y-auto border-border-subtle border-r-[0.5px] bg-background-subtle p-2">
+                    <ol className="w-44 shrink-0 space-y-1 overflow-y-auto border-r-[0.5px] border-border-subtle bg-background-subtle p-2">
                       {steps.map((step, index) => {
                         const active = index === stepIndex
                         const done = index < stepIndex
@@ -808,7 +809,7 @@ export function ResourceCreateWizard({
                               icon={
                                 <span
                                   className={cn(
-                                    'flex size-5 shrink-0 items-center justify-center rounded-full font-medium text-[11px]',
+                                    'flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium',
                                     active
                                       ? 'bg-foreground text-background'
                                       : done

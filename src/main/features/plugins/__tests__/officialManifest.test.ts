@@ -108,6 +108,42 @@ describe('official plugin manifest', () => {
     }
   })
 
+  it('accepts additive v1 schema tags offline only at the canonical extension path', () => {
+    const at = (tag: string) => extension.$schema.replace('schema-v1.0.0', tag)
+    for (const tag of ['schema-v1.0.1', 'schema-v1.15.2']) {
+      const $schema = at(tag)
+      expect(parseOfficialManifest(manifest({ $schema })).extension.$schema).toBe($schema)
+    }
+    for (const $schema of [
+      at('schema-v2.0.0'),
+      at('schema-v1.01.0'),
+      at('schema-v1.0.0-rc.1'),
+      extension.$schema.replace('refs/tags', 'refs/heads'),
+      extension.$schema + '?tag=v1'
+    ]) {
+      expect(() => parseOfficialManifest(manifest({ $schema }))).toThrow(
+        expect.objectContaining({ pointer: path + '/$schema' })
+      )
+    }
+  })
+
+  it('reports the missing permission list before evaluating Worker dependencies', () => {
+    expect(() => parseOfficialManifest(manifest({ hostAccess: undefined }))).toThrow(
+      expect.objectContaining({ pointer: path + '/hostAccess' })
+    )
+  })
+
+  it('distinguishes empty version sets from target incompatibility, including alternative ranges', () => {
+    for (const sdk of ['1.2.3.4', '>=3 <2', '>1.0.0 <1.0.1', '>2 <1 || <0']) {
+      expect(() => parseOfficialManifest(manifest({ engines: { ...extension.engines, sdk } }))).toThrow(
+        expect.objectContaining({ stage: 'extension', pointer: path + '/engines/sdk' })
+      )
+    }
+    const either = manifest({ engines: { ...extension.engines, sdk: '>=3 <2 || ^4' } })
+    expect(parseOfficialManifest(either).version).toBe(root.version)
+    expect(() => parseOfficialManifest(either, target)).toThrow(expect.objectContaining({ stage: 'compatibility' }))
+  })
+
   it('checks host and SDK engines against the selected target', () => {
     for (const [change, pointer] of [
       [{ engines: { ...extension.engines, sdk: '^2' } }, '/engines/sdk'],

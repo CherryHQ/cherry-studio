@@ -31,6 +31,10 @@ async function fixture(name: string, channel: 'community' | 'official') {
   mkdirSync(entry, { recursive: true })
   writeFileSync(join(entry, 'index.mjs'), 'throw new Error("inspection executed a plugin"); export default {}')
   writeFileSync(join(build, 'plugin.json'), example(name, channel === 'community'))
+  if (channel === 'community') {
+    mkdirSync(join(build, 'com.cherryai.studio/apps'))
+    writeFileSync(join(build, 'com.cherryai.studio/apps/notes.html'), '<main />')
+  }
   const packed = await packageDirectory(build, join(root, 'out'), channel)
   return { bytes: readFileSync(packed.path), integrity: packed.integrity }
 }
@@ -40,6 +44,7 @@ it('round-trips a community npm tarball without granting official identity or ru
   const data = readCommunityArchive(bytes, { integrity })
   expect(data.metadata).toEqual({ name: '@alice/cherry-plugin-notes', version: '1.0.0' })
   expect(data.manifest.pluginId).toBe('alice.notes')
+  expect(data.files['com.cherryai.studio/apps/notes.html'].toString()).toBe('<main />')
   expect(() => readOfficialArchive(bytes, { integrity })).toThrow()
   expect(() => readCommunityArchive(bytes, { integrity: integrity + 'x' })).toThrow('integrity')
   expect(() => readCommunityArchive(bytes, { target: { sdk: '1.0.0', cherry: '1.0.0' } })).toThrow('Incompatible')

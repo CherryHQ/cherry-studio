@@ -6,8 +6,6 @@ import {
   Download,
   Ellipsis,
   ArrowUpRight,
-  Eye,
-  EyeOff,
   FileText,
   FolderOpen,
   Github,
@@ -44,10 +42,6 @@ import {
   FieldLabel,
   HelpTooltip,
   Input,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
   Tooltip
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
@@ -64,12 +58,14 @@ import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import { SettingDivider, SettingGroup, SettingRow, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { VaultSecretInput } from '@renderer/components/vault/VaultSecretInput'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { interpretBinarySnapshot } from '@renderer/utils/binarySnapshot'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
+import { preferenceAddress } from '@renderer/utils/vaultCredentials'
 import type { BinaryInstallSettings, CustomToolDefinition } from '@shared/data/preference/preferenceTypes'
 import {
   BABELDOC_MINIMUM_VERSION,
@@ -1595,13 +1591,10 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
   // resynced mid-session, so one field's commit can't clobber another field's
   // in-progress edit. // ceiling: a cold cache would show defaults until reopen.
   const [draft, setDraft] = useState(settings)
-  const [showToken, setShowToken] = useState(false)
   // The open dialog traps focus, so a failed write is shown inside it; the window toast is unreachable.
   const [saveError, setSaveError] = useState<unknown>(null)
   // A fresh token per open session; a write that settles once it is gone reports through the toast.
   const sessionRef = useRef<object | null>(null)
-  const tokenId = useId()
-  const tokenDescriptionId = useId()
   const settingsRef = useRef(settings)
   const draftRef = useRef(settings)
   const commitQueueRef = useRef(Promise.resolve())
@@ -1619,7 +1612,6 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
     if (open) {
       draftRef.current = settingsRef.current
       setDraft(settingsRef.current)
-      setShowToken(false)
       setSaveError(null)
       sessionRef.current = {}
     }
@@ -1628,9 +1620,17 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
     }
   }, [open])
 
-  const requestClose = (nextOpen: boolean) => {
-    if (!nextOpen) setShowToken(false)
-    onOpenChange(nextOpen)
+  const commitToken = (githubToken: string | null) => {
+    // Only an explicit null clears the vault slot. Empty input preserves it.
+    const next = { ...draftRef.current, githubToken } as BinaryInstallSettings
+    const session = sessionRef.current
+    const pending = commitQueueRef.current
+      .then(() => setSettings(next))
+      .then(() => {
+        if (session && session === sessionRef.current) setSaveError(null)
+      })
+    commitQueueRef.current = pending.catch(() => undefined)
+    return pending
   }
   const commit = (updates: Partial<BinaryInstallSettings>) => {
     const next = { ...draftRef.current, ...updates }
@@ -1638,7 +1638,7 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
     setDraft(next)
     const session = sessionRef.current
     commitQueueRef.current = commitQueueRef.current
-      .then(() => setSettings(next))
+      .then(() => setSettings({ ...next, githubToken: '' }))
       .then(
         () => {
           if (session && session === sessionRef.current) setSaveError(null)
@@ -1664,7 +1664,7 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
   }
 
   return (
-    <Dialog open={open} onOpenChange={requestClose}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{t('settings.dependencies.installSettings.title')}</DialogTitle>
@@ -1706,38 +1706,14 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
             onCommit={(value) => commitUrl('pipIndexUrl', value)}
           />
           <Field>
-            <FieldLabel htmlFor={tokenId}>{t('settings.dependencies.installSettings.githubToken.label')}</FieldLabel>
-            <InputGroup>
-              <InputGroupInput
-                id={tokenId}
-                type={showToken ? 'text' : 'password'}
-                autoComplete="off"
-                placeholder={t('settings.dependencies.installSettings.githubToken.placeholder')}
-                aria-describedby={tokenDescriptionId}
-                value={draft.githubToken}
-                onChange={(event) => updateDraft('githubToken', event.target.value)}
-                onBlur={() => {
-                  if (draftRef.current.githubToken !== settingsRef.current.githubToken) {
-                    commit({ githubToken: draftRef.current.githubToken })
-                  }
-                }}
-              />
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-xs"
-                  onClick={() => setShowToken((current) => !current)}
-                  aria-label={t(
-                    showToken
-                      ? 'settings.dependencies.installSettings.githubToken.hide'
-                      : 'settings.dependencies.installSettings.githubToken.show'
-                  )}>
-                  {showToken ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                </InputGroupButton>
-              </InputGroupAddon>
-            </InputGroup>
-            <FieldDescription id={tokenDescriptionId}>
-              {t('settings.dependencies.installSettings.githubToken.help')}
-            </FieldDescription>
+            <FieldLabel>{t('settings.dependencies.installSettings.githubToken.label')}</FieldLabel>
+            <VaultSecretInput
+              label={t('settings.dependencies.installSettings.githubToken.label')}
+              saved={settings.githubToken}
+              address={preferenceAddress(BINARY_INSTALL_PREFERENCE_KEY, 'githubToken')}
+              onCommit={commitToken}
+            />
+            <FieldDescription>{t('settings.dependencies.installSettings.githubToken.help')}</FieldDescription>
           </Field>
           <DescriptionSwitch
             descriptionDisplay="tooltip"

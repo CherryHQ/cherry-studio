@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { VcsProvider, VcsRepository } from '@cherrystudio/plugin-vcs/contract'
 
+import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import type { CliRunOptions, GhCliRunner } from '../cli'
 import { createGhCliGitHubAdapter } from '../githubAdapter'
 import { DEFAULT_GITHUB_SETTINGS, type GitHubPluginSettings } from '../settings'
@@ -88,6 +89,7 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
 
     let settings: GitHubPluginSettings = { ...DEFAULT_GITHUB_SETTINGS, githubHost: 'ghe.corp.internal' }
     const adapter = createGhCliGitHubAdapter(runner, {
+      ...pluginServerFixture(),
       getVcsProvider: () => vcs,
       getSettings: async () => settings
     })
@@ -108,6 +110,11 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
       '/ws/enterprise'
     ])
     expect(publicMatches).toEqual([{ path: '/ws/public', remoteName: 'origin' }])
+
+    // An Agent drawer may still be showing an enterprise PR when the default changes.
+    await expect(
+      adapter.matchLocalWorkspaces('org', 'app', ['/ws/public', '/ws/enterprise'], undefined, 'ghe.corp.internal')
+    ).resolves.toEqual(enterpriseMatches)
   })
 
   it('isolates enterprise clones under host-scoped paths and never reuses a different host clone', async () => {
@@ -128,6 +135,7 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
       const { runner, calls } = createMockGh()
 
       const adapter = createGhCliGitHubAdapter(runner, {
+        ...pluginServerFixture(),
         getVcsProvider: () => vcs,
         reposDir: tmpReposDir,
         getSettings: async () => ({ ...DEFAULT_GITHUB_SETTINGS, githubHost: 'ghe.corp.internal' })
@@ -166,6 +174,7 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
       const vcs = createMockVcs({})
       const { runner, calls } = createMockGh()
       const adapter = createGhCliGitHubAdapter(runner, {
+        ...pluginServerFixture(),
         getVcsProvider: () => vcs,
         reposDir: tmpReposDir,
         getSettings: async () => ({ ...DEFAULT_GITHUB_SETTINGS, githubHost: '../evil/host' })

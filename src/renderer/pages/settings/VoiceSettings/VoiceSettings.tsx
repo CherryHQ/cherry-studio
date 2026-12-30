@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { Download, Mic, Play, Square } from 'lucide-react'
+import { Download, LoaderCircle, Mic, Play, Square } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -13,7 +13,8 @@ import {
   SelectSeparator,
   SelectTrigger,
   SelectValue,
-  Switch
+  Switch,
+  Tooltip
 } from '@cherrystudio/ui'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
@@ -264,6 +265,29 @@ function VoiceFailureDetail({
       title={<span id={id}>{message}</span>}
       detail={<ErrorDetailAction error={error} message={message} operation={operation} source="voice" />}
     />
+  )
+}
+
+// The label truncates so a long name never pushes the mark out of the indicator column.
+const RESOURCE_OPTION_CLASS =
+  'group/resource cursor-pointer hover:bg-accent data-[highlighted]:bg-accent [&>span:last-child]:min-w-0 [&>span:last-child]:truncate'
+
+/**
+ * Marks a dropdown row whose resource is not on this device yet. It sits in the column of the
+ * selection check; choosing the row starts the download, so the mark is not a control itself.
+ */
+function ResourceOptionMark({ busy = false, label }: { busy?: boolean; label: string }) {
+  const Icon = busy ? LoaderCircle : Download
+  return (
+    <Tooltip content={label} asChild>
+      <span
+        data-slot="resource-option-mark"
+        data-state={busy ? 'busy' : 'idle'}
+        className="absolute right-2 flex size-3.5 items-center justify-center text-muted-foreground group-data-[highlighted]/resource:text-inherit">
+        <Icon aria-hidden="true" className={cn('size-4 shrink-0', busy && 'motion-safe:animate-spin')} />
+        <span className="sr-only">{label}</span>
+      </span>
+    </Tooltip>
   )
 }
 
@@ -1178,19 +1202,19 @@ function VoiceSettings() {
                     key={model.id}
                     value={needsDownload ? `${DOWNLOAD_MODEL_PREFIX}${model.id}` : model.id}
                     disabled={downloadable && !status}
-                    className="group/model cursor-pointer hover:bg-accent data-[highlighted]:bg-accent [&>span:last-child]:flex-1">
-                    <span>{t(MODEL_LABEL_KEYS[model.id])}</span>
+                    className={RESOURCE_OPTION_CLASS}>
+                    {t(MODEL_LABEL_KEYS[model.id])}
                     {downloadable && status?.status !== 'ready' ? (
-                      <span className="ml-auto inline-flex items-center gap-1 text-link group-hover/model:underline group-data-[highlighted]/model:underline">
-                        <Download className="size-3" aria-hidden="true" />
-                        {t(
+                      <ResourceOptionMark
+                        busy={!status || status.status === 'installing'}
+                        label={t(
                           !status
                             ? 'common.loading'
                             : status.status === 'installing'
                               ? 'settings.dependencies.localModels.status.downloading'
                               : 'settings.dependencies.localModels.download'
                         )}
-                      </span>
+                      />
                     ) : null}
                   </SelectItem>
                 )
@@ -1235,17 +1259,14 @@ function VoiceSettings() {
                 recognitionLanguageOptions.map((option) => (
                   <SelectItem
                     key={option.value}
-                    className="group/locale cursor-pointer hover:bg-accent data-[highlighted]:bg-accent"
+                    className={RESOURCE_OPTION_CLASS}
                     value={
                       needsLocaleInstallation(option.value) ? `${INSTALL_LOCALE_PREFIX}${option.value}` : option.value
                     }
                     disabled={option.disabled}>
-                    <span>{option.label}</span>
+                    {option.label}
                     {needsLocaleInstallation(option.value) ? (
-                      <span className="inline-flex items-center gap-1 text-link group-hover/locale:underline group-data-[highlighted]/locale:underline">
-                        <Download className="size-3" aria-hidden="true" />
-                        {t('settings.dependencies.localModels.download')}
-                      </span>
+                      <ResourceOptionMark label={t('settings.dependencies.localModels.download')} />
                     ) : null}
                   </SelectItem>
                 ))
@@ -1336,17 +1357,18 @@ function VoiceSettings() {
                     <SelectItem
                       key={model.id}
                       value={needsDownload ? `${DOWNLOAD_MODEL_PREFIX}${model.id}` : model.id}
-                      disabled={downloadable && !status}>
+                      disabled={downloadable && !status}
+                      className={RESOURCE_OPTION_CLASS}>
                       {t(MODEL_LABEL_KEYS[model.id])}
                       {needsDownload ? (
-                        <span className="ml-2 inline-flex items-center gap-1 text-link">
-                          <Download className="size-3" aria-hidden="true" />
-                          {t(
+                        <ResourceOptionMark
+                          busy={status?.status === 'installing'}
+                          label={t(
                             status?.status === 'installing'
                               ? 'settings.dependencies.localModels.status.downloading'
                               : 'settings.dependencies.localModels.download'
                           )}
-                        </span>
+                        />
                       ) : null}
                     </SelectItem>
                   )

@@ -1,4 +1,5 @@
-import { type EmitEventOptions, type EventDescriptor, InMemoryEventBus } from '@main/ai/mcp/extensions/events'
+import type { McpEventDescriptor } from '@cherrystudio/protocol/domain/mcp'
+import { type EmitEventOptions, InMemoryEventBus } from '@main/ai/mcp/extensions/events'
 import type { Disposable } from '@main/core/lifecycle'
 
 /**
@@ -49,7 +50,7 @@ export class InternalEventRegistry {
   }
 
   public registerEvent<K extends CherryInternalEventName>(
-    descriptor: EventDescriptor & { name: K }
+    descriptor: McpEventDescriptor & { name: K }
   ): CherryInternalEventPublisher<CherryInternalEventPayloadOf<K>> {
     this.bus.registerEvent(descriptor)
     let disposed = false
@@ -67,7 +68,7 @@ export class InternalEventRegistry {
   }
 
   public registerEventSource<K extends CherryInternalEventName>(
-    descriptor: EventDescriptor & { name: K },
+    descriptor: McpEventDescriptor & { name: K },
     source: CherryInternalEventSource<CherryInternalEventPayloadOf<K>>
   ): Disposable {
     this.bus.registerSource(descriptor, {

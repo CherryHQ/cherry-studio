@@ -15,11 +15,10 @@ import {
   ModelCheckCredentialsError
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { enableProviderWhenModelsAvailable } from '@renderer/pages/settings/ProviderSettings/utils/providerEnablement'
-import { providerRequestSecrets } from '@renderer/pages/settings/ProviderSettings/utils/providerModelSetup'
 import { toast } from '@renderer/services/toast'
 import { LocalizedToastError } from '@renderer/utils/errorToast'
 import type { Model } from '@shared/data/types/model'
-import { redactSecretLiterals } from '@shared/utils/redaction'
+import { providerRequestSecrets, redactSecretLiterals } from '@shared/utils/redaction'
 
 import { PROVIDER_SETTINGS_MODEL_SWR_OPTIONS } from './constants'
 import { ModelCheckCredentialsSaveError, type ModelCheckCredentialsState } from './useModelCheckCredentials'

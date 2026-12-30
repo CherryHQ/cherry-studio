@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Trash2, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -91,7 +91,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
   const viewportRef = useRef<HTMLDivElement>(null)
   const pairingHeadingRef = useRef<HTMLDivElement>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const viewport = viewportRef.current
     if (!resetScrollOnPairing || step !== 'connect' || !viewport) return
 
@@ -623,8 +623,8 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
             aria-label={t('deviceConnections.claims.title')}
             className="flex flex-col gap-3 rounded-lg border border-border p-3">
             <div className="min-w-0">
-              <div className="truncate font-medium text-sm">{claim.deviceName}</div>
-              <div className="text-muted-foreground text-xs">{claim.platform}</div>
+              <div className="truncate text-sm font-medium">{claim.deviceName}</div>
+              <div className="text-xs text-muted-foreground">{claim.platform}</div>
             </div>
             <div className="font-mono text-2xl tracking-[0.3em]">{claim.verificationCode}</div>
             <div className="text-foreground-tertiary text-xs leading-5">{t('deviceConnections.claims.codeHint')}</div>

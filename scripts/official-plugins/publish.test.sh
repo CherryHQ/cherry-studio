@@ -50,7 +50,7 @@ esac
 STUB
 chmod +x "$fixture/bin/"*
 export PATH="$fixture/bin:$PATH"
-unset GH_TOKEN GITHUB_TOKEN
+unset GH_TOKEN GITHUB_TOKEN PLUGIN_APPROVALS
 node <<'NODE'
 const {generateKeyPairSync}=require('node:crypto')
 const {writeFileSync}=require('node:fs')
@@ -154,6 +154,7 @@ touch "$fixture/unavailable"
 expect_failure run_step push
 rm "$fixture/unavailable"
 first=$(git -C "$fixture/remote" rev-parse refs/heads/catalog)
+git -C "$fixture/remote" cat-file -e "$first:approvals.json"
 
 stage bootstrap-retry
 run_step verify-npm "$package"
@@ -161,6 +162,7 @@ sign_catalog
 run_step push
 [[ $(git -C "$fixture/remote" rev-parse refs/heads/catalog) == "$first" ]]
 cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
+cmp "$RUNNER_TEMP/published-approvals.json" "$RUNNER_TEMP/previous-approvals.json"
 
 export BOOTSTRAP=false
 stage interrupted
@@ -176,6 +178,7 @@ sign_catalog
 run_step push
 [[ $(git -C "$fixture/remote" rev-parse refs/heads/catalog) == "$first" ]]
 cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
+cmp "$RUNNER_TEMP/published-approvals.json" "$RUNNER_TEMP/previous-approvals.json"
 
 export ACTION=renew
 stage delayed
@@ -194,6 +197,7 @@ stage revoke-retry
 sign_catalog
 run_step push
 cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
+cmp "$RUNNER_TEMP/published-approvals.json" "$RUNNER_TEMP/previous-approvals.json"
 [[ $(git -C "$fixture/remote" rev-parse refs/heads/catalog) == "$winner" ]]
 export RUNNER_TEMP="$delayed"
 expect_failure run_step push

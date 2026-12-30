@@ -42,6 +42,16 @@ vi.mock('@renderer/components/chat/messages/tools/agent', () => ({
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   MessageListProvider: ({ value, children }: { value: any; children: ReactNode }) => (
     <div data-testid="message-list-provider">
+      {value.state.inFlightHandoff ? (
+        <div
+          data-testid="inflight-handoff-anchor"
+          data-message-id={value.state.inFlightHandoff.messageId}
+          data-mode={value.state.inFlightHandoff.handoff.mode}
+          data-from={value.state.inFlightHandoff.handoff.fromAgent?.name}
+          data-to={value.state.inFlightHandoff.handoff.toAgent?.name}
+          data-delta={value.state.inFlightHandoff.handoff.deltaMessageCount ?? ''}
+        />
+      ) : null}
       {value.state.afterMessages}
       {children}
     </div>
@@ -54,7 +64,7 @@ vi.mock('@renderer/components/chat/messages/MessageList', () => ({
 
 vi.mock('../messages/agentMessageListAdapter', () => ({
   useAgentMessageListProviderValue: (params: any) => ({
-    state: { afterMessages: params.afterMessages },
+    state: { afterMessages: params.afterMessages, inFlightHandoff: params.inFlightHandoff },
     actions: {},
     meta: {}
   })
@@ -143,6 +153,140 @@ describe('AgentSessionMessages pending handoff divider', () => {
     rerender(view())
     expect(screen.queryByTestId('pending-handoff-divider')).not.toBeInTheDocument()
     expect(requestSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('anchors a matching in-flight handoff onto the triggering user message before data-handoff persists', async () => {
+    const fromAgent = { id: 'agent-a', name: 'Agent A' }
+    const toAgent = { id: 'agent-b', name: 'Agent B' }
+    requestSpy.mockResolvedValue({ kind: 'full', fromAgent, toAgent })
+
+    const messages = [
+      { id: 'u1', role: 'user' as const, parts: [{ type: 'text' as const, text: 'earlier' }] },
+      {
+        id: 'r1',
+        role: 'assistant' as const,
+        parts: [{ type: 'text' as const, text: 'earlier reply' }],
+        metadata: { status: 'success' as const, parentId: 'u1', messageSnapshot: fromAgent }
+      },
+      {
+        id: 'u2',
+        role: 'user' as const,
+        parts: [{ type: 'text' as const, text: 'check this plan' }],
+        metadata: { parentId: 'r1' }
+      },
+      {
+        id: 'r2',
+        role: 'assistant' as const,
+        parts: [],
+        metadata: { status: 'pending' as const, parentId: 'u2', messageSnapshot: toAgent }
+      }
+    ]
+
+    const { rerender } = render(
+      <AgentSessionMessages
+        agentId="agent-b"
+        sessionId="session-1"
+        messages={messages}
+        partsByMessageId={{ u2: [{ type: 'text', text: 'check this plan' }], r2: [] }}
+        isLoading={false}
+      />
+    )
+
+    const anchor = await screen.findByTestId('inflight-handoff-anchor')
+    expect(anchor).toHaveAttribute('data-message-id', 'u2')
+    expect(anchor).toHaveAttribute('data-mode', 'full')
+    expect(anchor).toHaveAttribute('data-from', 'Agent A')
+    expect(anchor).toHaveAttribute('data-to', 'Agent B')
+    expect(screen.queryByTestId('pending-handoff-divider')).not.toBeInTheDocument()
+
+    // Once data-handoff persists on the user message, the optimistic anchor yields without re-showing afterMessages.
+    rerender(
+      <AgentSessionMessages
+        agentId="agent-b"
+        sessionId="session-1"
+        messages={messages}
+        partsByMessageId={{
+          u2: [
+            { type: 'text', text: 'check this plan' },
+            createContextHandoffPart({ mode: 'full', fromAgent, toAgent })
+          ],
+          r2: []
+        }}
+        isLoading={false}
+      />
+    )
+
+    expect(screen.queryByTestId('inflight-handoff-anchor')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('pending-handoff-divider')).not.toBeInTheDocument()
+  })
+
+  it('keeps the pending divider in afterMessages when switching to a third agent while a reply is pending', async () => {
+    const fromAgent = { id: 'agent-a', name: 'Agent A' }
+    const runningAgent = { id: 'agent-b', name: 'Agent B' }
+    const nextAgent = { id: 'agent-c', name: 'Agent C' }
+    sessionMock.value = { id: 'session-1', agentId: 'agent-c', name: 'Session', createdAt: '', updatedAt: '' }
+    requestSpy.mockResolvedValue({ kind: 'delta', fromAgent, toAgent: nextAgent, deltaMessageCount: 2 })
+
+    render(
+      <AgentSessionMessages
+        agentId="agent-c"
+        sessionId="session-1"
+        messages={[
+          { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'check this plan' }] },
+          {
+            id: 'r2',
+            role: 'assistant',
+            parts: [],
+            metadata: { status: 'pending', parentId: 'u2', messageSnapshot: runningAgent }
+          }
+        ]}
+        partsByMessageId={{ u2: [{ type: 'text', text: 'check this plan' }], r2: [] }}
+        isLoading={false}
+      />
+    )
+
+    const divider = await screen.findByTestId('pending-handoff-divider')
+    expect(divider).toHaveAttribute('data-state', 'pending')
+    expect(divider).toHaveAttribute('data-to', 'Agent C')
+    expect(screen.queryByTestId('inflight-handoff-anchor')).not.toBeInTheDocument()
+  })
+
+  it('keeps the in-flight handoff anchored to the turn input when a steered user message follows the pending reply', async () => {
+    const fromAgent = { id: 'agent-a', name: 'Agent A' }
+    const toAgent = { id: 'agent-b', name: 'Agent B' }
+    requestSpy.mockResolvedValue({ kind: 'full', fromAgent, toAgent })
+
+    render(
+      <AgentSessionMessages
+        agentId="agent-b"
+        sessionId="session-1"
+        messages={[
+          { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'initial turn' }] },
+          {
+            id: 'r2',
+            role: 'assistant',
+            parts: [],
+            metadata: { status: 'pending', parentId: 'u2', messageSnapshot: toAgent }
+          },
+          {
+            id: 'u3',
+            role: 'user',
+            parts: [{ type: 'text', text: 'steer note' }],
+            timeline: { pos: 1, replyId: 'r2' }
+          }
+        ]}
+        partsByMessageId={{
+          u2: [{ type: 'text', text: 'initial turn' }],
+          r2: [],
+          u3: [{ type: 'text', text: 'steer note' }]
+        }}
+        isLoading={false}
+      />
+    )
+
+    const anchor = await screen.findByTestId('inflight-handoff-anchor')
+    expect(anchor).toHaveAttribute('data-message-id', 'u2')
+    expect(screen.queryByTestId('pending-handoff-divider')).not.toBeInTheDocument()
   })
 
   it('does not mount the pending divider when transition preview returns kind none', async () => {

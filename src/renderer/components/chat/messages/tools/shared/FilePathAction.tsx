@@ -26,6 +26,8 @@ import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
 import { isMac, isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
+import { fileErrorCodes } from '@shared/ipc/errors/file'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
@@ -56,6 +58,17 @@ export interface FilePathContextValue {
 }
 
 const FilePathContext = createContext<FilePathContextValue | null>(null)
+
+function isMissingOpenTargetError(error: unknown): boolean {
+  return (
+    error instanceof IpcError &&
+    error.code === fileErrorCodes.OPEN_TARGET_UNAVAILABLE &&
+    typeof error.data === 'object' &&
+    error.data !== null &&
+    'reason' in error.data &&
+    error.data.reason === 'missing'
+  )
+}
 
 function useFilePathContext(componentName: string): FilePathContextValue {
   const context = use(FilePathContext)
@@ -101,8 +114,11 @@ function FilePathContextMenuContent() {
   const handleReveal = async () => {
     try {
       await ipcApi.request('file.show_in_folder', createFilePathHandle(AbsoluteFilePathSchema.parse(targetPath)))
-    } catch {
-      notifyError?.(t('chat.input.tools.open_file_error', { path: targetPath }))
+    } catch (error) {
+      const messageKey = isMissingOpenTargetError(error)
+        ? 'chat.input.tools.file_not_found'
+        : 'chat.input.tools.open_file_error'
+      notifyError?.(t(messageKey, { path: targetPath }))
     }
   }
 

@@ -12,6 +12,7 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import ProviderApiSetupDialog from '../ProviderApiSetupDialog'
 
+vi.mock('@renderer/ipc', () => ({ ipcApi: { on: vi.fn(), request: vi.fn(async () => ({ value: 'sk-original' })) } }))
 const updateApiKeysMock = vi.fn()
 const updateProviderMock = vi.fn()
 const enableProviderMock = vi.fn()
@@ -108,7 +109,16 @@ vi.mock('@renderer/hooks/useProvider', () => ({
     enableProvider: enableProviderMock
   }),
   useProviderApiKeys: () => ({
-    data: storedApiKeysUnavailable ? undefined : { keys: storedApiKeys },
+    data: storedApiKeysUnavailable
+      ? undefined
+      : {
+          keys: storedApiKeys.map(({ id, isEnabled, key }) => ({
+            id,
+            isEnabled,
+            maskedKey: '••••••••' + (key.length >= 12 ? key.slice(-4) : ''),
+            hasKey: true
+          }))
+        },
     isLoading: storedApiKeysLoading
   })
 }))
@@ -275,6 +285,39 @@ describe('ProviderApiSetupDialog', () => {
     expect(enableProviderMock).not.toHaveBeenCalled()
   })
 
+  it('keeps the disabled key suffix on the second save', async () => {
+    storedApiKeys = [
+      { id: 'one', key: 'sk-active', isEnabled: true },
+      { id: 'two', key: 'sk-disabled-abcd', isEnabled: false }
+    ]
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
+    for (const value of ['first', 'second']) {
+      fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value } })
+      fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.next' }))
+      await screen.findAllByText('alpha')
+      fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+    }
+    expect(updateApiKeysMock).toHaveBeenLastCalledWith([
+      { id: 'one', key: 'second', isEnabled: true },
+      { id: 'two', key: '••••••••abcd', isEnabled: false }
+    ])
+  })
+  it('preserves other enabled rotation keys when replacing the primary key from the masked input', async () => {
+    storedApiKeys = [
+      { id: 'one', key: 'sk-first-1111', isEnabled: true },
+      { id: 'two', key: 'sk-second-2222', isEnabled: true },
+      { id: 'three', key: 'sk-third-3333', isEnabled: true }
+    ]
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value: 'sk-replacement' } })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.save_and_close' }))
+    await waitFor(() => expect(updateApiKeysMock).toHaveBeenCalledTimes(1))
+    expect(updateApiKeysMock).toHaveBeenCalledWith([
+      { id: 'one', key: 'sk-replacement', isEnabled: true },
+      { id: 'two', key: '••••••••2222', isEnabled: true },
+      { id: 'three', key: '••••••••3333', isEnabled: true }
+    ])
+  })
   it('can save the key and close without loading models', async () => {
     const onClose = vi.fn()
     render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={onClose} />)
@@ -288,7 +331,7 @@ describe('ProviderApiSetupDialog', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   })
 
-  it('prefills saved keys when the key flow is opened for editing', async () => {
+  it('shows a placeholder when the key flow is opened for editing', async () => {
     storedApiKeys = [
       { id: 'saved-key', key: 'sk-existing', isEnabled: true },
       { id: 'disabled-key', key: 'sk-disabled', isEnabled: false }
@@ -296,14 +339,14 @@ describe('ProviderApiSetupDialog', () => {
 
     render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
 
-    const apiKeyInput = await screen.findByDisplayValue('sk-existing')
+    const apiKeyInput = await screen.findByPlaceholderText('••••••••')
     fireEvent.change(apiKeyInput, { target: { value: 'sk-replacement' } })
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.save_and_close' }))
 
     await waitFor(() =>
       expect(updateApiKeysMock).toHaveBeenCalledWith([
         { id: 'saved-key', key: 'sk-replacement', isEnabled: true },
-        { id: 'disabled-key', key: 'sk-disabled', isEnabled: false }
+        { id: 'disabled-key', key: '••••••••', isEnabled: false }
       ])
     )
     expect(fetchResolvedProviderModelsMock).not.toHaveBeenCalled()
@@ -333,6 +376,7 @@ describe('ProviderApiSetupDialog', () => {
   })
 
   it('can reveal and hide the API keys without saving them', async () => {
+    storedApiKeys = [{ id: 'key-1', key: 'sk-original', isEnabled: true }]
     const user = userEvent.setup()
     render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
 
@@ -340,6 +384,7 @@ describe('ProviderApiSetupDialog', () => {
     expect(apiKeyInput).toHaveAttribute('type', 'password')
 
     await user.click(screen.getByRole('button', { name: 'settings.provider.api_key.show_key' }))
+    expect(await screen.findByDisplayValue('sk-original')).toBe(apiKeyInput)
     expect(apiKeyInput).toHaveAttribute('type', 'text')
     expect(updateApiKeysMock).not.toHaveBeenCalled()
 
@@ -362,7 +407,7 @@ describe('ProviderApiSetupDialog', () => {
     expect(enableProviderMock).not.toHaveBeenCalled()
   })
 
-  it('uses only the first saved key for the single verification request', async () => {
+  it('verifies with the stored key without resending the draft', async () => {
     render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
 
     fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), {
@@ -374,9 +419,7 @@ describe('ProviderApiSetupDialog', () => {
     fireEvent.click(screen.getAllByLabelText('settings.provider.api_setup.select_model')[0])
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
 
-    await waitFor(() =>
-      expect(checkApiMock).toHaveBeenCalledWith('openai::alpha', { apiKey: 'sk-fresh', timeout: 15000 })
-    )
+    await waitFor(() => expect(checkApiMock).toHaveBeenCalledWith('openai::alpha', { timeout: 15000 }))
     expect(checkApiMock).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(enableProviderMock).toHaveBeenCalledTimes(1))
   })
@@ -525,7 +568,7 @@ describe('ProviderApiSetupDialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'common.back' }))
     const apiKeyInput = screen.getByLabelText('settings.provider.api_key.label')
-    expect(apiKeyInput).toHaveValue('sk-existing')
+    expect(apiKeyInput).toHaveValue('')
 
     await user.clear(apiKeyInput)
     await user.type(apiKeyInput, 'sk-replacement')
@@ -566,11 +609,10 @@ describe('ProviderApiSetupDialog', () => {
   // Model discovery also sends the custom headers, and a shorter typed key must not split a longer stored one.
   it('keeps every credential the request sent out of the diagnostic detail', async () => {
     const headerToken = 'hdr-Hd83kLq0ZpW1'
-    const storedKey = 'gw7Qx9LmZ2vR4nT8'
-    const typedKey = 'gw7Qx9Lm'
+    const typedKey = 'gw7Qx9LmZ2vR4nT8'
     provider = { ...provider, settings: { extraHeaders: { 'X-Gateway-Token': headerToken } } }
-    storedApiKeys = [{ id: 'saved-key', key: storedKey, isEnabled: true }]
-    const echo = `rejected ${storedKey} with token ${headerToken}`
+    storedApiKeys = []
+    const echo = `rejected ${typedKey} with token ${headerToken}`
     fetchResolvedProviderModelsMock.mockRejectedValueOnce(
       new IpcError(aiErrorCodes.AI_REQUEST_FAILED, echo, {
         name: 'AI_APICallError',
@@ -583,7 +625,6 @@ describe('ProviderApiSetupDialog', () => {
 
     render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
 
-    await waitFor(() => expect(screen.getByLabelText('settings.provider.api_key.label')).toHaveValue(storedKey))
     fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value: typedKey } })
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.next' }))
     await screen.findByRole('alert')
@@ -592,7 +633,7 @@ describe('ProviderApiSetupDialog', () => {
     await waitFor(() => expect(showErrorDetailPopup).toHaveBeenCalled())
     const report = JSON.stringify(showErrorDetailPopup.mock.calls[0]?.[0])
     expect(report).not.toContain(headerToken)
-    expect(report).not.toContain('Z2vR4nT8')
+    expect(report).not.toContain(typedKey)
     expect(report).toContain('rejected')
   })
 
@@ -742,12 +783,11 @@ describe('ProviderApiSetupDialog', () => {
       detail: 'Sonar is now the Agent API.'
     },
     {
-      scenario: 'masks the rejected key for HTTP 401',
+      scenario: 'offers no Details for HTTP 401 when a saved key reaches the window masked',
       statusCode: 401,
       message: 'Invalid API key: sk-existing',
       diagnosis: 'error.diagnosis.auth',
-      keysUnavailable: false,
-      detail: 'Invalid API key:'
+      keysUnavailable: false
     },
     {
       scenario: 'offers no Details for HTTP 401 when stored keys are unavailable',
@@ -776,7 +816,7 @@ describe('ProviderApiSetupDialog', () => {
   ])(
     '$scenario in the failed verification row',
     async ({ statusCode, message, diagnosis, keysUnavailable, savedKey = 'sk-existing', extraHeaders, detail }) => {
-      storedApiKeys = [{ id: 'saved-key', key: savedKey, isEnabled: true }]
+      storedApiKeys = detail ? [] : [{ id: 'saved-key', key: savedKey, isEnabled: true }]
       storedApiKeysUnavailable = keysUnavailable
       if (extraHeaders) provider.settings = { extraHeaders }
 
@@ -791,7 +831,6 @@ describe('ProviderApiSetupDialog', () => {
       }
       const report = await openedDiagnostic()
       expect(report).toContain(detail)
-      expect(report).not.toContain(savedKey)
     }
   )
 
@@ -799,7 +838,7 @@ describe('ProviderApiSetupDialog', () => {
     provider.settings = {
       extraHeaders: { 'X-Gateway-Token': 'gw-secret', Authorization: 'Bearer gw-bearer', 'X-Title': 'Cherry Studio' }
     }
-    storedApiKeys = [{ id: 'saved-key', key: 'sk-existing', isEnabled: true }]
+    storedApiKeys = []
     fetchResolvedProviderModelsMock.mockResolvedValue({ models: [{ ...createModel('alpha'), name: 'Cherry Studio' }] })
 
     await failVerification('Gateway rejected gw-secret, gw-bearer, and Cherry Studio', 403, 'Cherry Studio')
@@ -853,7 +892,7 @@ describe('ProviderApiSetupDialog', () => {
     }
   ])('$scenario in the verification Details', async ({ extraHeaders, echoedValue, preserveEcho }) => {
     provider.settings = { extraHeaders }
-    storedApiKeys = [{ id: 'saved-key', key: 'sk-existing', isEnabled: true }]
+    storedApiKeys = []
 
     await failVerification(preserveEcho ? echoedValue : `Gateway rejected ${echoedValue}`, 403)
 
@@ -897,7 +936,7 @@ describe('ProviderApiSetupDialog', () => {
   })
 
   it('shows an unrecognized check failure as the translated step summary with Details', async () => {
-    storedApiKeys = [{ id: 'saved-key', key: 'sk-existing', isEnabled: true }]
+    storedApiKeys = []
     checkApiMock.mockRejectedValueOnce(new Error('upstream returned gibberish'))
 
     render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
@@ -1000,4 +1039,15 @@ describe('ProviderApiSetupDialog', () => {
     expect(checkApiMock).not.toHaveBeenCalled()
     expect(enableProviderMock).not.toHaveBeenCalled()
   })
+})
+
+it('does not expose a newly saved key when returning to the editor', async () => {
+  render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
+  fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value: 'sk-fixture-new' } })
+  fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.next' }))
+  await screen.findAllByText('alpha')
+  fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+  const input = screen.getByLabelText('settings.provider.api_key.label')
+  expect(input).toHaveValue('')
+  expect(input).toHaveAttribute('placeholder', '••••••••')
 })

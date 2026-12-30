@@ -11,6 +11,7 @@ import { openClawCli } from '@cherrystudio/agent-runtime-openclaw-acp/cli'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
+import { resolveProviderHeaders } from '@main/ai/utils/provider'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { atomicWriteFile, remove, removeDir } from '@main/utils/file'
@@ -1764,7 +1765,7 @@ export class OpenClawService extends BaseService {
     const provider = providerService.getByProviderId(providerId)
     const primaryModel = modelService.getByKey(providerId, modelId)
     const models = modelService.list({ providerId, enabled: true })
-    const apiKeys = providerService.getApiKeys(providerId, { enabled: true })
+    const apiKeys = providerService.getApiKeysForRuntime(providerId, { enabled: true })
 
     this.ensureSyncProviderSupported(provider)
     if (isNonChatModel(primaryModel)) {
@@ -1798,7 +1799,7 @@ export class OpenClawService extends BaseService {
           )
           .map((model) => this.toOpenClawModel(model)),
         presetProviderId: provider.presetProviderId,
-        headers: provider.settings?.extraHeaders
+        headers: provider.settings.extraHeaders ? resolveProviderHeaders(provider) : undefined
       },
       primaryModel: this.toOpenClawModel(primaryModel)
     }
