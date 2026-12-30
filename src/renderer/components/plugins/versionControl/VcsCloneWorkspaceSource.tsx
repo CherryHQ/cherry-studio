@@ -1,5 +1,5 @@
 import { FolderGit2, GitBranch, Link2 } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { VersionControlContract } from '@cherrystudio/plugin-sdk'
 import type { VcsClonePreview, VcsCloneProgress } from '@cherrystudio/protocol/domain/version-control'
@@ -31,7 +31,9 @@ export function VcsCloneWorkspaceSource({
   const subscribeEvent = usePluginEventSubscriber()
   const { t } = usePluginTranslation()
   const tRef = useRef(t)
-  tRef.current = t
+  useLayoutEffect(() => {
+    tRef.current = t
+  }, [t])
 
   const urlInputId = useId()
   const branchInputId = useId()
@@ -43,7 +45,9 @@ export function VcsCloneWorkspaceSource({
   const [probeUrl, setProbeUrl] = useState(initial.url.trim())
   const [resolvedIcon, setResolvedIcon] = useState<{ key: string; icon: string }>()
   const resolvedIconRef = useRef(resolvedIcon)
-  resolvedIconRef.current = resolvedIcon
+  useLayoutEffect(() => {
+    resolvedIconRef.current = resolvedIcon
+  }, [resolvedIcon])
 
   useEffect(() => {
     const controller = new AbortController()
