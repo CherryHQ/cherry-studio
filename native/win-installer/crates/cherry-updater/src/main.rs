@@ -13,12 +13,13 @@ use installer_core::manifest::ReleaseManifest;
 use installer_core::staging::stage_version;
 use installer_core::state::InstallScope;
 use installer_core::switch::{
-    apply_staged_version, gc_stale_versions, migrate_nsis_install, perform_fresh_install,
-    uninstall_installation_with_ui,
+    apply_staged_version, gc_stale_versions, migrate_nsis_install,
+    migrate_nsis_install_with_shortcuts, perform_fresh_install, uninstall_installation_with_ui,
 };
 use installer_core::ui_contract::{InstallChoice, InstallDefaults, UiHost};
 use installer_core::win_shell::{
-    default_install_dir, is_directory_writable, launcher_exe_path, relaunch_elevated,
+    default_install_dir, detect_existing_installation, is_directory_writable,
+    is_legacy_nsis_install, launcher_exe_path, relaunch_elevated,
 };
 use installer_ui::{
     NshUiHost, OperationKind, run_setup_wizard_with_version, run_uninstall_flow,
@@ -285,16 +286,29 @@ fn execute_install_choice(
             )
         };
 
-    perform_fresh_install(
-        &choice.install_dir,
-        choice.scope,
-        choice.create_desktop_shortcut,
-        choice.create_start_menu_shortcut,
-        &manifest,
-        &public_key_b64,
-        source.as_ref(),
-        ui,
-    )?;
+    if is_legacy_nsis_install(&choice.install_dir) {
+        migrate_nsis_install_with_shortcuts(
+            &choice.install_dir,
+            choice.scope,
+            choice.create_desktop_shortcut,
+            choice.create_start_menu_shortcut,
+            &manifest,
+            &public_key_b64,
+            source.as_ref(),
+            ui,
+        )?;
+    } else {
+        perform_fresh_install(
+            &choice.install_dir,
+            choice.scope,
+            choice.create_desktop_shortcut,
+            choice.create_start_menu_shortcut,
+            &manifest,
+            &public_key_b64,
+            source.as_ref(),
+            ui,
+        )?;
+    }
 
     if choice.launch_after_install {
         let _ = Command::new(launcher_exe_path(&choice.install_dir)).spawn();
@@ -303,16 +317,31 @@ fn execute_install_choice(
 }
 
 fn run_setup_mode(cli: Cli) -> ExitCode {
+    let detected = if cli.install_dir.is_none() {
+        detect_existing_installation(if cli.per_machine {
+            Some(InstallScope::PerMachine)
+        } else {
+            None
+        })
+    } else {
+        None
+    };
+
     let default_scope = if cli.per_machine {
         InstallScope::PerMachine
+    } else if let Some(ref existing) = detected {
+        existing.scope
     } else {
         InstallScope::PerUser
     };
+    let install_dir = cli
+        .install_dir
+        .clone()
+        .or_else(|| detected.map(|d| d.install_dir))
+        .unwrap_or_else(|| default_install_dir(default_scope));
+
     let defaults = InstallDefaults {
-        install_dir: cli
-            .install_dir
-            .clone()
-            .unwrap_or_else(|| default_install_dir(default_scope)),
+        install_dir,
         scope: default_scope,
         create_desktop_shortcut: !cli.no_desktop_shortcut,
         create_start_menu_shortcut: !cli.no_start_menu_shortcut,
