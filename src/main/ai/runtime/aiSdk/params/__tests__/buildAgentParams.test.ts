@@ -1942,7 +1942,10 @@ describe('buildAgentParams standard model parameters', () => {
     const provider = makeProvider({
       id: providerId,
       presetProviderId: providerId === 'custom-deepseek' ? 'deepseek' : undefined,
-      defaultChatEndpoint: isOpenAI ? ENDPOINT_TYPE.OPENAI_RESPONSES : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      // This helper exercises the Responses path, so the provider default is Responses for both
+      // variants: under the supported-default rule the provider's configured endpoint decides,
+      // and the model declaring Responses first no longer overrides it.
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
       endpointConfigs:
         (isOpenAI ? providerRegistryService.getProviderPreset('openai', ['endpointConfigs']) : preset)
           .endpointConfigs ?? undefined
