@@ -56,20 +56,9 @@ function reportFailure(
   }
 }
 
-/**
- * Owns the visible / hidden list state for the mini-app display settings panel.
- *
- * The panel only ever sees the region-filtered subset of mini-apps, so we use
- * command-style writes (`updateAppStatus` / `setAppStatusBulk`) — every PATCH
- * names exactly the rows that should change. Region-hidden rows are simply not
- * referenced and therefore never touched. The previous declarative
- * `updateMiniApps(newList)` API tried to infer "rows to disable" from the
- * difference against the full enabled set and would sweep CN-only apps into
- * `disabled` whenever the user touched the Global view.
- */
-export function useMiniAppVisibility(open: boolean) {
+/** Keeps a failed change inside the open panel and hands it to the toast once the panel is closed. */
+function useVisibilityFailure(open: boolean) {
   const { t } = useTranslation()
-  const { miniApps, disabled, updateAppStatus, setAppStatusBulk, reorderMiniAppsByStatus } = useMiniApps()
   // The panel is modal and traps focus, so its failures stay inside it; once it closes they go to the toast.
   const [failure, setFailure] = useState<MiniAppVisibilityFailure | null>(null)
   const openRef = useRef(open)
@@ -93,6 +82,25 @@ export function useMiniAppVisibility(open: boolean) {
     },
     [t, showInline]
   )
+  const dismissFailure = useCallback(() => setFailure(null), [])
+
+  return { failure, report, dismissFailure }
+}
+
+/**
+ * Owns the visible / hidden list state for the mini-app display settings panel.
+ *
+ * The panel only ever sees the region-filtered subset of mini-apps, so we use
+ * command-style writes (`updateAppStatus` / `setAppStatusBulk`) — every PATCH
+ * names exactly the rows that should change. Region-hidden rows are simply not
+ * referenced and therefore never touched. The previous declarative
+ * `updateMiniApps(newList)` API tried to infer "rows to disable" from the
+ * difference against the full enabled set and would sweep CN-only apps into
+ * `disabled` whenever the user touched the Global view.
+ */
+export function useMiniAppVisibility(open: boolean) {
+  const { miniApps, disabled, updateAppStatus, setAppStatusBulk, reorderMiniAppsByStatus } = useMiniApps()
+  const { failure, report, dismissFailure } = useVisibilityFailure(open)
 
   const [visible, setVisible] = useState<MiniApp[]>(miniApps)
   const [hidden, setHidden] = useState<MiniApp[]>(disabled || [])
@@ -186,8 +194,6 @@ export function useMiniAppVisibility(open: boolean) {
     },
     [hidden, reorderMiniAppsByStatus, report]
   )
-
-  const dismissFailure = useCallback(() => setFailure(null), [])
 
   return { visible, hidden, swap, reset, hide, show, reorderVisible, reorderHidden, failure, dismissFailure }
 }
