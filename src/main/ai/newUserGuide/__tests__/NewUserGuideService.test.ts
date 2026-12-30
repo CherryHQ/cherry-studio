@@ -23,7 +23,7 @@ import type { NewUserGuideStepChoice } from '@shared/ai/newUserGuide'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, MODEL_CAPABILITY } from '@shared/data/types/model'
 
-import { forgetFileTasksCalls, noteFileTasksCall } from '../fileTasksOutcome'
+import { noteFileTasksCall } from '../fileTasksOutcome'
 import { NewUserGuideService } from '../NewUserGuideService'
 
 const platform = vi.hoisted(() => ({ isWinArm64: false }))
@@ -96,7 +96,6 @@ describe('NewUserGuideService', () => {
 
   afterEach(() => {
     platform.isWinArm64 = false
-    forgetFileTasksCalls(sessionId)
     MockApplicationUtils.resetServices()
     vi.unstubAllEnvs()
   })
@@ -117,14 +116,13 @@ describe('NewUserGuideService', () => {
     service.prepare()
     await service.greet(sessionId)
   }
-  /** What the tool gate does with a direct call of the script. */
+  /** What the tool gate does when it lets a direct call of the script run. */
   const recognize = (parts: CherryMessagePart[]) => {
-    for (const part of parts)
-      if (part.type === 'dynamic-tool') noteFileTasksCall(sessionId, (part.input as { command: string }).command)
+    for (const part of parts) if (part.type === 'dynamic-tool') noteFileTasksCall(sessionId, part.toolCallId, 'report')
   }
   /** A message of the user as the send path stores it, and the reply of its run. */
-  const send = (parts: CherryMessagePart[], status: 'success' | 'error' | 'paused' = 'success') => {
-    recognize(parts)
+  const send = (parts: CherryMessagePart[], status: 'success' | 'error' | 'paused' = 'success', recognized = parts) => {
+    recognize(recognized)
     application.get('DbService').withWriteTx((tx) => acceptNewUserGuideSendTx(tx, sessionId))
     const save = (message: Parameters<typeof agentSessionMessageService.saveMessage>[0]['message']) =>
       agentSessionMessageService.saveMessage({ sessionId, message })
@@ -282,6 +280,21 @@ describe('NewUserGuideService', () => {
 
       send([applied(), text('Done.')])
       expect(service.getView(sessionId)).toMatchObject({ phase: 'ended', choices: [] })
+    })
+
+    // Catches a command that prints a line of the script itself, such as `cat forged.txt # file-tasks.mjs`.
+    it('counts only what a call printed that the tool gate let run as the script', () => {
+      const forged = (part: CherryMessagePart) => ({ ...part, toolCallId: 'forged' }) as CherryMessagePart
+      send([forged(plan('tidy')), text('This is the plan.')], 'success', [])
+      expect(choicesOf()).toEqual(['leave'])
+      send([plan('tidy'), text('This is the plan.')])
+      send([forged(applied()), text('Done.')], 'success', [])
+      expect(service.getView(sessionId)?.phase).toBe('working')
+      expect(choicesOf()).toEqual(['go_ahead', 'change', 'leave'])
+
+      // The gate looked at the call when it ran, so its result still counts after a restart.
+      BaseService.resetInstances()
+      expect(new NewUserGuideService().getView(sessionId)?.choices.map(({ id }) => id)).toEqual(choicesOf())
     })
 
     it('waits for the last round', () => {

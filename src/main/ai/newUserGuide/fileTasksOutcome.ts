@@ -1,12 +1,23 @@
 import { isToolUIPart } from 'ai'
 import * as z from 'zod'
 
+import { application } from '@application'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { fileTasksCallSchema } from '@main/ai/messages/shownFileTasksPlan'
+import { type NewUserGuideProgress, recordFileTasksCallTx } from '@data/services/newUserGuideProgress'
+import { loggerService } from '@logger'
+import type { FileTasksCall } from '@main/ai/toolApproval/commandPolicy'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+const logger = loggerService.withContext('FileTasksOutcome')
+
 const PAGE_SIZE = 20
+
+const finishedCallSchema = z.object({
+  toolCallId: z.string(),
+  state: z.literal('output-available'),
+  output: z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) })
+})
 
 const resultSchema = z.discriminatedUnion('command', [
   z.object({ ok: z.literal(true), command: z.literal('plan'), plan: z.string(), task: z.enum(['tidy', 'rename']) }),
@@ -24,27 +35,26 @@ type FileTasksResult = z.infer<typeof resultSchema>
  * What the newest plan, `apply` or finished sheet of a conversation means for the user's next step.
  * `waiting` is a saved plan that was shown and not applied, `finished` leaves nothing to do.
  */
-export type FileTasksOutcome =
-  | { kind: 'waiting'; task: 'tidy' | 'rename' }
-  | { kind: 'finished'; command: string }
-  | { kind: 'other' }
+export type FileTasksOutcome = { kind: 'waiting'; task: 'tidy' | 'rename' } | { kind: 'finished' } | { kind: 'other' }
 
-/** Commands of each conversation that the tool gate took for a direct call of the script, since the app started. */
-const recognizedCalls = new Map<string, Set<string>>()
+type Guide = Pick<NewUserGuideProgress, 'sessionId' | 'fileTasksCalls'>
 
-export function noteFileTasksCall(sessionId: string, command: string): void {
-  recognizedCalls.set(sessionId, (recognizedCalls.get(sessionId) ?? new Set()).add(command))
+/**
+ * The tool gate let a call run that names the script. Only one that is `unknown` can print a text of its own that
+ * looks like a result, and only a `report` is sure to have left the files of the user in place.
+ */
+export function noteFileTasksCall(sessionId: string, toolCallId: string, kind: FileTasksCall['kind']): void {
+  try {
+    const call = { id: kind === 'unknown' ? undefined : toolCallId, mayMoveFiles: kind !== 'report' }
+    application.get('DbService').withWriteTx((tx) => recordFileTasksCallTx(tx, sessionId, call))
+  } catch (error) {
+    logger.warn('A call of the file tasks script could not be recorded', error as Error)
+  }
 }
 
-export const forgetFileTasksCalls = (sessionId: string) => recognizedCalls.delete(sessionId)
-
-/** Any other command can print a text that looks like a result of the script. */
-export const isFileTasksCallNoted = (sessionId: string, command: string) =>
-  recognizedCalls.get(sessionId)?.has(command) ?? false
-
-export function readFileTasksOutcome(sessionId: string): FileTasksOutcome {
-  for (const message of assistantMessages(sessionId)) {
-    const outcome = outcomeOf(message)
+export function readFileTasksOutcome(guide: Guide): FileTasksOutcome {
+  for (const message of assistantMessages(guide.sessionId)) {
+    const outcome = outcomeOf(message, guide)
     if (outcome) return outcome
   }
   return { kind: 'other' }
@@ -60,40 +70,33 @@ function* assistantMessages(sessionId: string) {
   } while (cursor)
 }
 
-/** What `apply` left behind in this conversation: whether it ran, and its lists of old and new places. */
-export function readAppliedFileTasks(sessionId: string): { isApplied: boolean; lists: string[] } {
-  const results = [...assistantMessages(sessionId)].flatMap(({ data }) =>
+/** The lists of old and new places that `apply` wrote in this conversation. */
+export const readFileTasksLists = (guide: Guide): string[] =>
+  [...assistantMessages(guide.sessionId)].flatMap(({ data }) =>
     (data.parts ?? []).flatMap((part) => {
-      const result = resultOf(part)
-      return result?.command === 'apply' ? [result] : []
+      const result = resultOf(part, guide)
+      return result?.command === 'apply' && result.list ? [result.list] : []
     })
   )
-  const isNoted = [...(recognizedCalls.get(sessionId) ?? [])].some((command) => /\sapply\s/.test(command))
-  return {
-    isApplied: isNoted || results.length > 0,
-    lists: results.flatMap(({ list, call }) => (list && isFileTasksCallNoted(sessionId, call) ? [list] : []))
-  }
-}
 
 /** Undefined when the reply holds no result of the script. A run that failed or was stopped settles nothing. */
-export function outcomeOf(message: AgentSessionMessageEntity): FileTasksOutcome | undefined {
+export function outcomeOf(message: AgentSessionMessageEntity, guide: Guide): FileTasksOutcome | undefined {
   const parts = message.data.parts ?? []
-  const index = parts.findLastIndex((part) => resultOf(part))
-  const result = index < 0 ? undefined : resultOf(parts[index])
+  const index = parts.findLastIndex((part) => resultOf(part, guide))
+  const result = index < 0 ? undefined : resultOf(parts[index], guide)
   if (!result) return undefined
   if (message.status !== 'success') return { kind: 'other' }
   if (result.command !== 'plan')
-    return result.ok && !(result.command === 'apply' && result.remaining)
-      ? { kind: 'finished', command: result.call }
-      : { kind: 'other' }
+    return result.ok && !(result.command === 'apply' && result.remaining) ? { kind: 'finished' } : { kind: 'other' }
   const hasReply = parts.slice(index + 1).some((part) => part.type === 'text' && part.text.trim())
   return hasReply ? { kind: 'waiting', task: result.task } : { kind: 'other' }
 }
 
-function resultOf(part: CherryMessagePart): (FileTasksResult & { call: string }) | undefined {
+function resultOf(part: CherryMessagePart, guide: Guide): FileTasksResult | undefined {
   if (!isToolUIPart(part)) return undefined
-  const call = fileTasksCallSchema.safeParse(part).data
-  const result = call?.output.content
+  const call = finishedCallSchema.safeParse(part).data
+  if (!call || !guide.fileTasksCalls?.includes(call.toolCallId)) return undefined
+  return call.output.content
     .flatMap(({ text }) => (text ?? '').split('\n'))
     .flatMap((line) => {
       if (!line.startsWith('{"ok":')) return []
@@ -105,5 +108,4 @@ function resultOf(part: CherryMessagePart): (FileTasksResult & { call: string })
       }
     })
     .at(-1)
-  return call && result && { ...result, call: call.input.command }
 }

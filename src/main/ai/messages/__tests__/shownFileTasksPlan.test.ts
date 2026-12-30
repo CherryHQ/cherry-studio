@@ -26,11 +26,12 @@ const shell = (command: string, output: string): CherryMessagePart => ({
   input: { command },
   output: { content: [{ type: 'text', text: output }], isError: false }
 })
+const PLAN_CALL = "bun '/skills/cherry-file-tasks/scripts/file-tasks.mjs' plan --scan 0123abcd"
+const LINE = `{"ok":true,"command":"plan","plan":"${FIRST}"}`
 const planned = (id: string) =>
-  shell(
-    "bun '/skills/cherry-file-tasks/scripts/file-tasks.mjs' plan --scan 0123abcd",
-    `{"ok":true,"command":"plan","plan":"${id}","task":"tidy","files":2}\n["Texts",2]`
-  )
+  shell(PLAN_CALL, `{"ok":true,"command":"plan","plan":"${id}","task":"tidy","files":2}\nBEGIN\nFiles to move: 2.\nEND`)
+
+const find = () => findShownFileTasksPlan(SESSION_ID, async (command) => command === PLAN_CALL)
 
 describe('findShownFileTasksPlan', () => {
   const dbh = setupTestDatabase()
@@ -65,50 +66,50 @@ describe('findShownFileTasksPlan', () => {
     return reply.id
   }
 
-  it('finds the plan that a finished run ended with, across any number of later messages', () => {
+  it('finds the plan that a finished run ended with, across any number of later messages', async () => {
     exchange([planned(FIRST), text('This is the plan.')])
-    expect(findShownFileTasksPlan(SESSION_ID)).toBeUndefined()
+    expect(await find()).toBeUndefined()
     for (let index = 0; index < 25; index++) exchange([text('Sure.')])
-    expect(findShownFileTasksPlan(SESSION_ID)).toBe(FIRST)
+    expect(await find()).toBe(FIRST)
   })
 
-  it('takes the newer of two shown plans', () => {
+  it('takes the newer of two shown plans', async () => {
     exchange([planned(FIRST), text('This is the plan.')])
     exchange([planned(SECOND), text('This is the new plan.')])
     exchange([], 'pending')
-    expect(findShownFileTasksPlan(SESSION_ID)).toBe(SECOND)
+    expect(await find()).toBe(SECOND)
   })
 
-  it('leaves out a plan that was saved after the latest message of the user', () => {
+  it('leaves out a plan that was saved after the latest message of the user', async () => {
     exchange([planned(FIRST), text('This is the plan.')])
     exchange([planned(SECOND), text('I changed the plan.')], 'pending')
-    expect(findShownFileTasksPlan(SESSION_ID)).toBe(FIRST)
+    expect(await find()).toBe(FIRST)
   })
 
-  it.each(['error', 'paused'] as const)('leaves out a plan from a run that ended as %s', (status) => {
+  it.each(['error', 'paused'] as const)('leaves out a plan from a run that ended as %s', async (status) => {
     exchange([planned(FIRST), text('This is the plan.')])
     exchange([planned(SECOND), text('This is the')], status)
     exchange([], 'pending')
-    expect(findShownFileTasksPlan(SESSION_ID)).toBe(FIRST)
+    expect(await find()).toBe(FIRST)
   })
 
-  it('counts no plan when the run saved its last one without saying anything after it', () => {
+  it('counts no plan when the run saved its last one without saying anything after it', async () => {
     exchange([planned(FIRST), text('This is the plan.'), planned(SECOND)])
     exchange([], 'pending')
-    expect(findShownFileTasksPlan(SESSION_ID)).toBeUndefined()
+    expect(await find()).toBeUndefined()
   })
 
-  it('does not take a message sent while the run was going as an answer to its plan', () => {
+  it('does not take a message sent while the run was going as an answer to its plan', async () => {
     const run = exchange([planned(FIRST), text('This is the plan.')])
     const during = save({ role: 'user', status: 'success', data: { parts: [text('Skip the PDFs')] } })
     agentSessionMessageService.linkReply(SESSION_ID, [during.id], run)
-    expect(findShownFileTasksPlan(SESSION_ID)).toBeUndefined()
+    expect(await find()).toBeUndefined()
   })
 
-  it('does not take a message from another session or from background work as the answer of the user', () => {
+  it('does not take a message from another session or from background work as the answer of the user', async () => {
     exchange([planned(FIRST), text('This is the plan.')])
     exchange([], 'pending', { wakeupKind: 'mcp-task' })
-    expect(findShownFileTasksPlan(SESSION_ID)).toBeUndefined()
+    expect(await find()).toBeUndefined()
 
     const delivered = save({ role: 'user', status: 'success', data: { parts: [text('Go ahead')] } })
     const address = { agentId: 'agent', sessionId: 'other' }
@@ -133,13 +134,17 @@ describe('findShownFileTasksPlan', () => {
       .where(eq(agentSessionMessageTable.id, delivered.id))
       .run()
     expect(agentSessionMessageService.getSessionMessage(SESSION_ID, delivered.id).delivery).toBeTruthy()
-    expect(findShownFileTasksPlan(SESSION_ID)).toBeUndefined()
+    expect(await find()).toBeUndefined()
   })
 
-  it('reads only what the script itself printed', () => {
-    const line = `{"ok":true,"command":"plan","plan":"${FIRST}"}`
-    exchange([shell('cat notes.txt', line), text(line)])
+  // Catches a model that prints the line itself, so that a plan nobody saw could be applied.
+  it.each([
+    ['a shell command that is not a call of the script', shell(`cat notes.txt # ${PLAN_CALL}`, LINE)],
+    ['another tool that takes a command', { ...shell(PLAN_CALL, LINE), toolName: 'write' } as CherryMessagePart],
+    ['the reply', text(LINE)]
+  ])('does not take the line from %s', async (_, part) => {
+    exchange([part, text('This is the plan.')])
     exchange([], 'pending')
-    expect(findShownFileTasksPlan(SESSION_ID)).toBeUndefined()
+    expect(await find()).toBeUndefined()
   })
 })

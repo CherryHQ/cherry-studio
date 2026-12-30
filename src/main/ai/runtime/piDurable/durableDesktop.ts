@@ -1,6 +1,7 @@
 import path from 'node:path'
 
 import type { AgentChange, Extension } from '@earendil-works/pi-durable'
+import type { BashToolOptions } from '@earendil-works/pi-durable/tools'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
@@ -15,9 +16,12 @@ import {
   upstreamBodyLimit
 } from '@main/ai/messages/outboundMediaBudget'
 import { findShownFileTasksPlan } from '@main/ai/messages/shownFileTasksPlan'
+import { noteFileTasksCall } from '@main/ai/newUserGuide/fileTasksOutcome'
+import { type FileTasksCall, namesFileTasksScript } from '@main/ai/toolApproval/commandPolicy'
 import { type ContentRuleCall, findContentQuestion } from '@main/ai/toolApproval/contentRule'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { terminalConversationId } from '@main/services/terminal/contracts'
+import { mergePathPrefixes } from '@main/utils/binaryEnv'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -174,6 +178,22 @@ export async function prepareDurableDesktop(
         }
       : {})
   }
+  // The script runs on the bundled Bun, because a mise shim first runs what a mise.toml in the folder names.
+  const fileTasksPath = Object.fromEntries(
+    Object.entries(mergePathPrefixes(shellEnv, [application.getPath('cherry.bin')])).filter(
+      ([key]) => key.toLowerCase() === 'path'
+    )
+  )
+  const withFileTasksPath = (options: BashToolOptions): BashToolOptions =>
+    assistantPlugins
+      ? {
+          ...options,
+          async prepare(execution, api, context) {
+            await options.prepare?.(execution, api, context)
+            if (namesFileTasksScript(execution.command)) Object.assign(execution.env, fileTasksPath)
+          }
+        }
+      : options
   const terminalTools = new TerminalTools(input.sessionId, cwd, shellEnv)
   let sandbox: DurableSandbox | undefined
   try {
@@ -190,7 +210,9 @@ export async function prepareDurableDesktop(
     const coding = tools.createCodingTools({ images: await images.createNodePiImages() })
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
-    const bashOptions = buildPiBashOptions(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+    const bashOptions = withFileTasksPath(
+      buildPiBashOptions(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+    )
     const canManage = () =>
       !sandbox &&
       !resolveAgentCapabilities(agent).hostTools?.doctor &&
@@ -234,8 +256,10 @@ export async function prepareDurableDesktop(
           ...(process.platform === 'win32'
             ? [
                 sandbox
-                  ? withDurableShellTimeout(tools.createPowerShellTool())
-                  : terminalTools.bindDurable(withDurableShellTimeout(tools.createPowerShellTool()))
+                  ? withDurableShellTimeout(tools.createPowerShellTool(withFileTasksPath({})))
+                  : terminalTools.bindDurable(
+                      withDurableShellTimeout(tools.createPowerShellTool(withFileTasksPath({})))
+                    )
               ]
             : []),
           ...(sandbox || resolveAgentCapabilities(agent).hostTools?.doctor ? [] : await terminalTools.durableTools())
@@ -458,6 +482,8 @@ export async function prepareDurableDesktop(
         builtinRole: agent.configuration?.builtin_role,
         ...(fileTasksSkill
           ? {
+              onFileTasksCall: (toolCallId: string, kind: FileTasksCall['kind']) =>
+                noteFileTasksCall(input.sessionId, toolCallId, kind),
               findContentQuestion: (call: ContentRuleCall) =>
                 findContentQuestion(
                   { sessionId: input.sessionId, workspacePath: cwd, agentDataPath, skillPath: fileTasksSkill },
@@ -466,13 +492,13 @@ export async function prepareDurableDesktop(
               fileTasks: {
                 scriptPath: path.join(fileTasksSkill, 'scripts/file-tasks.mjs'),
                 agentDataPath,
-                searchPath: getPathFromEnvironment(shellEnv),
-                shownPlan: () => {
+                searchPath: getPathFromEnvironment(fileTasksPath),
+                shownPlan: async (isPlanCall) => {
                   // Nobody reads along in a scheduled run or an event turn, so no plan counts as shown there.
                   const { autoApproveHeadlessTools, readonlyEventTurn } = getInteractionState()
                   return autoApproveHeadlessTools || readonlyEventTurn
                     ? undefined
-                    : findShownFileTasksPlan(input.sessionId)
+                    : findShownFileTasksPlan(input.sessionId, isPlanCall)
                 }
               }
             }

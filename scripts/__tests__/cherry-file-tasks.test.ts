@@ -112,6 +112,11 @@ const byType = (name: string, ...types: string[]) => ({ name, types })
 const tidy = (...folders: object[]) => makePlan({ task: 'tidy', folders })
 /** The arguments of the scan that `apply` names when files are left for another round. */
 const nextRound = ({ facts }: Result): string[] => facts.next.next_round?.match(/--after \w+$/)?.[0].split(' ') ?? []
+/** How a result names the list file that `apply` wrote. */
+const listLines = ({ facts }: Result) => [
+  `The list shows where each file was and where it is now: \`${path.basename(facts.list)}\``,
+  `Location: \`${facts.list}\``
+]
 const storedPlan = (id: string) => path.join(agentData, 'file-tasks', 'plans', `${id}.json`)
 const record = (id: string) => path.join(agentData, 'file-tasks', 'records', `${id}.jsonl`)
 
@@ -182,7 +187,7 @@ describe('tidying a folder', () => {
     put('Texts/a.txt', 'came later')
     const applied = run(['apply', '--plan', plan])
     expect(applied.facts).toMatchObject({ ok: true, moved: 1, not_moved: 1 })
-    expect(applied.rows).toContainEqual(['name_taken', 'a.txt'])
+    expect(applied.shown).toContain('- `a.txt`: the name is taken')
     expect(snapshot()).toMatchObject({ 'a.txt': 'file mine', 'Texts/a.txt': 'file came later' })
   })
 
@@ -205,7 +210,7 @@ for (const name of ['linkSync', 'renameSync', 'copyFileSync']) {
 syncBuiltinESMExports()`
     )
     const applied = run(['apply', '--plan', plan], ['--import', `file://${preload}`])
-    expect(applied.rows).toContainEqual(['name_taken', 'a.txt'])
+    expect(applied.shown).toContain('- `a.txt`: the name is taken')
     expect(snapshot()).toMatchObject({ 'a.txt': 'file mine', 'Texts/a.txt': 'file came first' })
   })
 
@@ -224,7 +229,7 @@ syncBuiltinESMExports()`
     const { plan } = run(['plan', '--scan', scan.facts.scan]).facts
     fs.writeFileSync(path.join(downloads, 'draft.txt'), 'second version')
     const applied = run(['apply', '--plan', plan])
-    expect(applied.rows).toContainEqual(['changed', 'draft.txt'])
+    expect(applied.shown).toContain('- `draft.txt`: changed after the plan')
     expect(snapshot()).toMatchObject({
       'Texts/done.txt': 'file done.txt',
       'draft.txt': 'file second version',
@@ -374,12 +379,17 @@ describe('the plan that the user sees', () => {
   it.skipIf(process.platform === 'win32')('marks the same names when it reports what did not move', () => {
     const file = put('a\nb.txt')
     put('c\td.txt')
+    put(' e.txt')
     const { plan } = tidy(byType('Texts', 'txt')).facts
     fs.writeFileSync(file, 'changed since the plan')
-    expect(run(['apply', '--plan', plan]).rows).toContainEqual(['changed', 'a↵b.txt'])
-    expect(run(['status', '--plan', plan]).rows).toContainEqual(['moved', 'c⇥d.txt', 'Texts/c⇥d.txt'])
+    const applied = run(['apply', '--plan', plan]).shown
+    expect(applied).toContain('- `a↵b.txt`: changed after the plan')
+    expect(applied.at(-1)).toMatch(/^In file names, /)
+    const { shown } = run(['status', '--plan', plan])
+    expect(shown).toContain('| `c⇥d.txt` | `Texts/c⇥d.txt` |')
+    expect(shown).toContain('| `␣e.txt` | `Texts/␣e.txt` |')
     put('c\td.txt', 'taken')
-    expect(run(['undo', '--plan', plan]).rows).toContainEqual(['name_taken', 'Texts/c⇥d.txt'])
+    expect(run(['undo', '--plan', plan]).shown).toContain('- `Texts/c⇥d.txt`: the name is taken')
   })
 
   it('stays below the shell output limit with the longest names in many subfolders', () => {
@@ -395,6 +405,61 @@ describe('the plan that the user sees', () => {
   })
 })
 
+// These lines end the reply. A name that the model writes from memory instead comes out wrong now and then.
+describe('the result that the user sees', () => {
+  it('counts what moved and names what did not, the list with its path, and what is put back', () => {
+    for (const name of ['a.txt', 'b.txt', 'c.jpg']) put(name)
+    const request = { task: 'tidy', lang: 'zh', folders: [byType('文本', 'txt'), byType('图片', 'jpg')] }
+    const { plan } = makePlan(request).facts
+    put('文本/a.txt', 'came later')
+    const applied = run(['apply', '--plan', plan])
+    expect(path.dirname(applied.facts.list)).toBe(workspace)
+    expect(applied.facts.next.now).toMatch(/^Deliver the file in `list`\. Copy everything between BEGIN and END /)
+    expect(applied.shown).toEqual([
+      '已把 2 个文件移到 2 个子文件夹。没有删除或覆盖任何文件。',
+      '**没有动的文件（1 个）**',
+      '- `a.txt`：名字已被占用',
+      `清单写明了每个文件原来在哪、现在在哪：\`${path.basename(applied.facts.list)}\``,
+      `位置：\`${applied.facts.list}\``,
+      '想放回原处时，说一声就行。'
+    ])
+    put('图片/later.jpg')
+    expect(run(['undo', '--plan', plan]).shown).toEqual([
+      '已把 2 个文件放回原处。没有删除或覆盖任何文件。',
+      '有 1 个子文件夹没有移除，里面可能还有别的文件。'
+    ])
+  })
+
+  // Root ignores permission bits, and Windows does not have them.
+  it.skipIf(!process.getuid?.())('says how many files are left, and that no list could be written', () => {
+    for (let index = 0; index < 501; index++) put(`f${index}.txt`)
+    const { plan } = makePlan({ task: 'rename', pattern: '{date}-{number}' }).facts
+    fs.chmodSync(workspace, 0o500)
+    const applied = run(['apply', '--plan', plan])
+    expect(applied.facts.next).toMatchObject({ now: expect.stringContaining('the next round') })
+    expect(applied.shown).toEqual([
+      'Files renamed: 500. Nothing was deleted or overwritten.',
+      'No list file could be written this time.',
+      'Files left for the next round: 1.',
+      'Say so if you want everything put back.'
+    ])
+  })
+
+  it('stays below the shell output limit when a run with the longest names stops at its end', () => {
+    for (let index = 0; index < 120; index++) put(`${'长'.repeat(80)}${index + 100}.txt`, `${index}`, 1)
+    put('last.jpg', 'last', 2)
+    const { plan } = tidy(byType('夹'.repeat(85), 'txt'), byType('Pictures', 'jpg')).facts
+    fs.writeFileSync(path.join(downloads, 'Pictures'), 'a file where the folder should go')
+    for (let index = 0; index < 20; index++) put(`${'长'.repeat(80)}${index + 100}.txt`, 'changed since the plan')
+    const applied = run(['apply', '--plan', plan])
+    expect(applied.facts).toMatchObject({ ok: false, moved: 100, not_moved: 21 })
+    expect(Buffer.byteLength(applied.text)).toBeLessThan(50_000)
+    const listed = applied.shown.filter((line) => line.startsWith('| `长')).length
+    expect(listed).toBeGreaterThan(0)
+    expect(applied.shown).toContain(`Not listed here: ${100 - listed} more.`)
+  })
+})
+
 describe('an interrupted run', () => {
   it('stops at the first unexpected failure, reports what moved, and undoes it', () => {
     put('1.txt', '1', 1)
@@ -403,11 +468,25 @@ describe('an interrupted run', () => {
     const before = snapshot()
     const { plan } = tidy(byType('Texts', 'txt'), byType('Pictures', 'jpg')).facts
     fs.writeFileSync(path.join(downloads, 'Pictures'), 'a file where the folder should go')
-    expect(run(['apply', '--plan', plan]).facts).toMatchObject({ ok: false, moved: 1, not_moved: 2 })
+    const applied = run(['apply', '--plan', plan])
+    expect(applied.facts).toMatchObject({ ok: false, moved: 1, not_moved: 2 })
+    expect(applied.facts.next.to_continue).toContain(`apply --plan ${plan}`)
+    const done = [
+      '**Files done so far**',
+      '| Old name | Current place |',
+      '| --- | --- |',
+      '| `1.txt` | `Texts/1.txt` |'
+    ]
+    expect(applied.shown).toEqual([
+      'This stopped halfway. Files done: 1. Files left alone: 2. Nothing was deleted or overwritten. Reason: the name of a subfolder is taken.',
+      ...done,
+      ...listLines(applied),
+      'Say so if you want everything put back.'
+    ])
 
     const status = run(['status', '--plan', plan])
     expect(status.facts).toMatchObject({ moved: 1, waiting: 2 })
-    expect(status.rows).toContainEqual(['moved', '1.txt', 'Texts/1.txt'])
+    expect(status.shown).toEqual(['Files in this plan: 3. Done: 1. Put back: 0. Not done yet: 2.', ...done])
 
     fs.rmSync(path.join(downloads, 'Pictures'))
     expect(run(['undo', '--plan', plan]).facts).toMatchObject({ ok: true, put_back: 1 })
@@ -447,7 +526,7 @@ describe('an interrupted run', () => {
     put('a.txt', 'newer')
     const undone = run(['undo', '--plan', plan])
     expect(undone.facts).toMatchObject({ put_back: 0, not_put_back: 1 })
-    expect(undone.rows).toContainEqual(['name_taken', 'Texts/a.txt'])
+    expect(undone.shown).toContain('- `Texts/a.txt`: the name is taken')
     expect(snapshot()).toMatchObject({ 'a.txt': 'file newer', 'Texts/a.txt': 'file mine' })
   })
 })
@@ -614,8 +693,9 @@ describe('the invoice sheet', () => {
     { file: 'a.pdf', date: '2026-03-01', item: '办公用品', total: 0.1, tax: 0.01 },
     { file: 'b.pdf', date: '2026-03-02', item: '=1+1', total: '¥1,234.20', tax: null },
     { file: 'c.pdf', date: null, item: null, total: null, tax: null },
-    { file: 'd.pdf', date: '2026-03-04', item: '餐费', total: 0.2, tax: 0.02, unclear: ['total'] }
+    { file: 'd.pdf', date: '2026-03-04', item: '餐费 *a|b*', total: 0.2, tax: 0.02, unclear: ['total'] }
   ]
+  const files = rows.map(({ file }) => file)
 
   function write(request: object, runtimeArgs?: string[]): Result {
     const { sheet, next } = run(['sheet']).facts
@@ -624,7 +704,20 @@ describe('the invoice sheet', () => {
   }
 
   it('writes one row per invoice, exact totals, and yellow for what needs checking', async () => {
-    const result = write({ files: rows.map(({ file }) => file), rows })
+    const result = write({ files, rows })
+    expect(result.shown).toEqual([
+      '表格做好了：4 张发票，合计 1234.50，税额 0.03。',
+      '看不清的金额没有算进去。',
+      '| 日期 | 项目 | 合计 | 税额 | 来源文件名 |',
+      '| --- | --- | --- | --- | --- |',
+      '| 2026-03-01 | 办公用品 | 0.10 | 0.01 | `a.pdf` |',
+      '| 2026-03-02 | =1+1 | 1234.20 | **需要核对** | `b.pdf` |',
+      '| **需要核对** | **需要核对** | **需要核对** | **需要核对** | `c.pdf` |',
+      '| 2026-03-04 | 餐费 \\*a\\|b\\* | 0.20 **需要核对** | 0.02 | `d.pdf` |',
+      '标黄的格子有 6 个，请对照发票核对。',
+      `表格：\`${path.basename(result.facts.file)}\``,
+      `位置：\`${result.facts.file}\``
+    ])
     expect(result.facts).toMatchObject({ ok: true, rows: 4, total: '1234.50', tax: '0.03', cells_to_check: 6 })
     const sheet = await readSheet(result.facts.file)
     const yellow: string[] = []
@@ -643,6 +736,7 @@ describe('the invoice sheet', () => {
 
   it.each([
     ['an invoice without a row', { files: ['a.pdf', 'x.pdf'], rows: [rows[0]] }, 'file_without_row'],
+    ['a name that is written in two ways', { files: ['a 1.pdf'], rows: [rows[0]] }, 'file_without_row'],
     ['two rows for one invoice', { files: ['a.pdf'], rows: [rows[0], rows[0]] }, 'one_row_per_file'],
     ['an amount that is not a number', { files: ['a.pdf'], rows: [{ ...rows[0], total: '12?4' }] }, 'bad_amount'],
     ['a date that does not exist', { files: ['a.pdf'], rows: [{ ...rows[0], date: '2026-02-30' }] }, 'bad_date']
@@ -670,8 +764,9 @@ import { syncBuiltinESMExports } from 'node:module'
 zlib.deflateRawSync = () => { throw new Error('${MARKER}') }
 syncBuiltinESMExports()`
       )
-      const result = write({ files: rows.map(({ file }) => file), rows }, ['--import', `file://${preload}`])
+      const result = write({ files, rows }, ['--import', `file://${preload}`])
       expect(result.facts).toMatchObject({ ok: true, format: 'csv', rows: 4 })
+      expect(result.shown).toContain('这次没有写成 Excel，是一个 CSV 文件；要核对的格子写在「需要核对」一列。')
       const lines = fs.readFileSync(result.facts.file, 'utf8').split('\r\n')
       expect(lines[2]).toBe("2026-03-02,'=1+1,1234.20,,b.pdf,税额")
       expect(lines[3]).toBe(',,,,c.pdf,日期 / 项目 / 合计 / 税额')

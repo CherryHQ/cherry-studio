@@ -303,16 +303,20 @@ The `file-tasks` rule covers the script of the Assistant's `cherry-file-tasks` s
 such a call does not show that it moves files. In `auto`, `scan`, `plan`, `status` and `sheet` run
 without a card, and every `apply`, `undo` and unrecognized call asks. Recognition only withholds this
 rule's own question, so `default` still asks for each command and Full Access still asks for none. A
-recognized call is one direct command with only literal words: a Bun that Cherry Studio manages, found
-first on the session's `PATH`; the installed script with unchanged contents; and no `bunfig.toml` in the
-working directory. The Pi Durable runtime passes these facts as `fileTasks`. Cherry Assistant on Claude
+recognized call is one direct command with only literal words: the Bun that ships with Cherry Studio, found
+first on the command's `PATH`; the installed script with unchanged contents; and no `bunfig.toml` in the
+working directory. The Pi Durable runtime passes these facts as `fileTasks` and puts the shipped Bun first
+on the `PATH` of every command that names the script. A Bun installed in the dependency settings is a mise
+shim, which would first run what a `mise.toml` in the working directory names. Cherry Assistant on Claude
 Code does not pass them and an open terminal can have its own shell state, so there each call asks.
 Reading the script file does not ask.
 
 The `file-tasks-unseen-plan` rule denies, in every permission mode, an `apply` of any plan but the newest
 one that the user saw before their latest message, or of a plan edited since. Main looks the plan up in
 the stored conversation, so the rule holds after a restart. A plan counts as seen once the run that saved
-it has finished with a reply; a run that failed, was stopped or is still going does not count. Messages
+it has finished with a reply; a run that failed, was stopped or is still going does not count. The plan's
+ID is read only from the output of a recognized `plan` call, so other tools and commands that print the
+same line do not count. Messages
 from other sessions and background work are not the user's, and scheduled runs have no plan that anyone
 saw.
 
@@ -352,19 +356,19 @@ While it is on, every call asks unless it is on a fixed list:
 
 - tools whose result holds no file contents, such as the to-do list, a question to the user and starting a
   subagent. The calls that a subagent or code mode makes pass the gate one by one;
-- one recognized call of the `cherry-file-tasks` script, unless its Bun sits behind a mise shim, which first
-  runs what a mise configuration in the working directory names;
+- one recognized call of the `cherry-file-tasks` script;
 - `write` for the plan that the script asks for. A file anywhere else could change what a later call of the
   script runs;
 - `read`, `read_file` and `to_markdown` for a file that the user attached to their own message, and `read` for
   its converted text, for the files of the skill, and for the plans, records and lists of the task. An
   attached folder does not count for the files in it. Files in the working directory are attached by their
-  place, so they ask again once the script has moved files. The check takes a path as it is written, like the
-  tools do.
+  place, so they ask again once a call ran that may have moved files. The check takes a path as it is written,
+  like the tools do.
 
-Any command can print a text that looks like a result of the script. A result therefore opens a list or ends
-the task only when the gate has recognized that same command since the app started. The rule also lasts until
-background subagents of the run are done.
+Any command can print a text that looks like a result of the script. The gate therefore reports each call
+that it lets run and that names the script through `onFileTasksCall`. The progress record keeps the IDs of the
+recognized ones, and only their results open a list, end the task or change the choices of the guide, also
+after a restart. The rule also lasts until background subagents of the run are done.
 
 An unknown tool asks. The question sets `alwaysAsk`, so it also shows in Full Access and for MCP tools set to
 Auto Approve, and it is never remembered. Without anyone to answer, the call is blocked. When another rule

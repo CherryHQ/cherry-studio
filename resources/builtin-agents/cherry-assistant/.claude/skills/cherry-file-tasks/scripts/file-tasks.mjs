@@ -19,10 +19,11 @@ const MAX_OUTPUT_BYTES = 40_000
 const MAX_INPUT_BYTES = 4_000_000
 const MAX_COMPARE_MS = 60_000
 const LARGE_FILE_BYTES = 10_000_000n
-/** How many names the plan writes out: per subfolder, per list and of a rename. The approval card has them all. */
+/** How many names the user reads: per subfolder, per list and in a table of old and new places. */
 const EXAMPLES = 5
 const MAX_LISTED = 20
-const MAX_RENAMES = 60
+const MAX_ROWS = 60
+const COPY = 'Copy everything between BEGIN and END into your reply, unchanged. Write no other file names or paths.'
 const isWindows = process.platform === 'win32'
 
 const DOWNLOADING =
@@ -43,7 +44,8 @@ const TEXT = {
     check: '需要核对',
     sum: '合计',
     plan: {
-      tidy: (files, subfolders) => `把 ${files} 个文件移到 ${subfolders} 个子文件夹。不删除，不覆盖，之后可以放回原处。`,
+      tidy: (files, subfolders) =>
+        `把 ${files} 个文件移到 ${subfolders} 个子文件夹。不删除，不覆盖，之后可以放回原处。`,
       rename: (files) => `给 ${files} 个文件改名。不删除，不覆盖，之后可以改回原来的名字。`,
       tidyHeader: ['子文件夹', '数量', '文件举例'],
       renameHeader: ['原来的名字', '新名字'],
@@ -51,11 +53,51 @@ const TEXT = {
       duplicates: (count) => `重复文件（${count} 个，内容和另一个更早的文件相同）`,
       staying: (count) => `留在原处的文件（${count} 个）`,
       unlisted: (count) => `还有 ${count} 个没有列在这里。`,
-      remaining: (files, count) => `这一轮只处理最早的 ${files} 个文件，还剩 ${count} 个。`,
-      marks: '文件名里的 `␣` 表示空格，`↵` 表示换行，`⇥` 表示制表符，`<U+…>` 表示看不见的字符。',
-      comma: '、',
-      more: ' 等'
-    }
+      remaining: (files, count) => `这一轮只处理最早的 ${files} 个文件，还剩 ${count} 个。`
+    },
+    result: {
+      tidied: (files, subfolders) => `已把 ${files} 个文件移到 ${subfolders} 个子文件夹。没有删除或覆盖任何文件。`,
+      renamed: (files) => `已给 ${files} 个文件改名。没有删除或覆盖任何文件。`,
+      putBack: (files) => `已把 ${files} 个文件放回原处。没有删除或覆盖任何文件。`,
+      stopped: (done, left, why) =>
+        `中途停下了：完成了 ${done} 个文件，还有 ${left} 个没有动。没有删除或覆盖任何文件。原因：${why}。`,
+      status: (files, moved, restored, waiting) =>
+        `这份计划一共 ${files} 个文件：已完成 ${moved} 个，已放回 ${restored} 个，还没处理 ${waiting} 个。`,
+      moved: '已经完成的文件',
+      movedHeader: ['原来的名字', '现在的位置'],
+      left: (count) => `没有动的文件（${count} 个）`,
+      foldersLeft: (count) => `有 ${count} 个子文件夹没有移除，里面可能还有别的文件。`,
+      remaining: (count) => `还有 ${count} 个文件要在下一轮处理。`,
+      undo: '想放回原处时，说一声就行。',
+      list: '清单写明了每个文件原来在哪、现在在哪',
+      noList: '这次没有写成清单文件。',
+      reasons: {
+        in_use: '正在被使用',
+        changed: '计划之后有改动',
+        name_taken: '名字已被占用',
+        still_downloading: '还在下载',
+        no_permission: '没有权限',
+        missing: '已经不在了',
+        disk_full: '磁盘满了',
+        read_only_volume: '这个磁盘不能写入',
+        path_too_long: '路径太长',
+        folder_name_taken: '子文件夹的名字已被占用',
+        unsupported_volume: '这个磁盘不支持安全地移动文件',
+        unexpected: '出现了意外的问题'
+      }
+    },
+    invoiceReply: {
+      done: (rows, total, tax) => `表格做好了：${rows} 张发票，合计 ${total}，税额 ${tax}。`,
+      missing: '看不清的金额没有算进去。',
+      check: (count) => `标黄的格子有 ${count} 个，请对照发票核对。`,
+      csv: '这次没有写成 Excel，是一个 CSV 文件；要核对的格子写在「需要核对」一列。',
+      sheet: '表格'
+    },
+    marks: '文件名里的 `␣` 表示空格，`↵` 表示换行，`⇥` 表示制表符，`<U+…>` 表示看不见的字符。',
+    location: '位置',
+    colon: '：',
+    comma: '、',
+    more: ' 等'
   },
   en: {
     tidyList: 'Tidy list',
@@ -78,12 +120,53 @@ const TEXT = {
       duplicates: (count) => `Duplicates (${count}, each with the same contents as an older file)`,
       staying: (count) => `Staying where they are (${count})`,
       unlisted: (count) => `Not listed here: ${count} more.`,
-      remaining: (files, count) => `This round covers the oldest ${files} files. Left for later: ${count}.`,
-      marks:
-        'In file names, `␣` stands for a space, `↵` for a line break, `⇥` for a tab and `<U+…>` for an invisible character.',
-      comma: ', ',
-      more: ', …'
-    }
+      remaining: (files, count) => `This round covers the oldest ${files} files. Left for later: ${count}.`
+    },
+    result: {
+      tidied: (files, subfolders) =>
+        `Files moved: ${files}. Subfolders: ${subfolders}. Nothing was deleted or overwritten.`,
+      renamed: (files) => `Files renamed: ${files}. Nothing was deleted or overwritten.`,
+      putBack: (files) => `Files put back: ${files}. Nothing was deleted or overwritten.`,
+      stopped: (done, left, why) =>
+        `This stopped halfway. Files done: ${done}. Files left alone: ${left}. Nothing was deleted or overwritten. Reason: ${why}.`,
+      status: (files, moved, restored, waiting) =>
+        `Files in this plan: ${files}. Done: ${moved}. Put back: ${restored}. Not done yet: ${waiting}.`,
+      moved: 'Files done so far',
+      movedHeader: ['Old name', 'Current place'],
+      left: (count) => `Files left alone (${count})`,
+      foldersLeft: (count) => `Subfolders not removed, because they may hold other files: ${count}.`,
+      remaining: (count) => `Files left for the next round: ${count}.`,
+      undo: 'Say so if you want everything put back.',
+      list: 'The list shows where each file was and where it is now',
+      noList: 'No list file could be written this time.',
+      reasons: {
+        in_use: 'in use',
+        changed: 'changed after the plan',
+        name_taken: 'the name is taken',
+        still_downloading: 'still downloading',
+        no_permission: 'no permission',
+        missing: 'no longer there',
+        disk_full: 'the disk is full',
+        read_only_volume: 'this disk cannot be written to',
+        path_too_long: 'the path is too long',
+        folder_name_taken: 'the name of a subfolder is taken',
+        unsupported_volume: 'this disk does not support moving files safely',
+        unexpected: 'something unexpected went wrong'
+      }
+    },
+    invoiceReply: {
+      done: (rows, total, tax) => `The sheet is ready. Invoices: ${rows}. Total: ${total}. Tax: ${tax}.`,
+      missing: 'Amounts that could not be read are not included.',
+      check: (count) => `Yellow cells to check against the invoices: ${count}.`,
+      csv: 'This is a CSV file, because no Excel file could be written. The cells to check are in the column "Needs checking".',
+      sheet: 'Sheet'
+    },
+    marks:
+      'In file names, `␣` stands for a space, `↵` for a line break, `⇥` for a tab and `<U+…>` for an invisible character.',
+    location: 'Location',
+    colon: ': ',
+    comma: ', ',
+    more: ', …'
   }
 }
 
@@ -148,6 +231,79 @@ function inlineCode(text) {
   const fence = '`'.repeat(Math.max(0, ...runs.map((run) => run.length)) + 1)
   const space = /^`|`$/.test(text) ? ' ' : ''
   return `${fence}${space}${text}${space}${fence}`
+}
+
+/** Text from a document, without what Markdown would read into it. */
+const plainText = (text) => visibleName(text).replace(/[\\`*_~[\]<>|$&!#]/g, '\\$&')
+
+/** Collects what the user reads. The model only copies it, because names that it writes out itself come out wrong. */
+class Reply {
+  #blocks = []
+  #budget = MAX_OUTPUT_BYTES
+  #hasMarks = false
+
+  constructor(lang) {
+    this.text = TEXT[lang]
+  }
+
+  /** A name, or a path whose parts are marked one by one. */
+  name(name) {
+    const visible = name.split('/').map(visibleName).join('/')
+    this.#hasMarks ||= visible !== name
+    return inlineCode(visible)
+  }
+
+  cell(name) {
+    return this.name(name).replaceAll('|', '\\|')
+  }
+
+  /** The lines that fit in what is left of the output limit. */
+  fit(lines) {
+    return lines.filter((line) => (this.#budget -= Buffer.byteLength(line)) >= 0)
+  }
+
+  add(...blocks) {
+    this.#blocks.push(...blocks)
+  }
+
+  #addUnlisted(count) {
+    if (count > 0) this.add(this.text.plan.unlisted(count))
+  }
+
+  addTable(header, rows) {
+    this.add([header, header.map(() => '---'), ...rows].map((cells) => `| ${cells.join(' | ')} |`).join('\n'))
+  }
+
+  /** A table of files that stops at the limit and says how many files are left out. */
+  addFiles(header, files, cellsOf) {
+    const rows = files.slice(0, MAX_ROWS).map(cellsOf)
+    const shown = rows.filter((cells) => this.fit([cells.join('')]).length)
+    this.addTable(header, shown)
+    this.#addUnlisted(files.length - shown.length)
+  }
+
+  /** Old and new places, each on one row. */
+  addPairs(header, pairs) {
+    this.addFiles(header, pairs, (names) => names.map((name) => this.cell(name)))
+  }
+
+  /** `entries` holds a name and what to say about it. */
+  addList(title, entries) {
+    const lines = this.fit(entries.slice(0, MAX_LISTED).map(([name, note = '']) => `- ${this.name(name)}${note}`))
+    this.add(`**${title}**`)
+    if (lines.length) this.add(lines.join('\n'))
+    this.#addUnlisted(entries.length - lines.length)
+  }
+
+  addFile(label, file) {
+    const { colon, location } = this.text
+    this.add(`${label}${colon}${this.name(path.basename(file))}`, `${location}${colon}${this.name(file)}`)
+  }
+
+  print() {
+    if (this.#hasMarks) this.add(this.text.marks)
+    process.stdout.write(`BEGIN\n${this.#blocks.join('\n\n')}\nEND\n`)
+  }
 }
 
 const quote = (text) => (text.includes("'") ? `"${text}"` : `'${text}'`)
@@ -762,60 +918,52 @@ function plan({ scan: scanId }) {
     staying: staying.length,
     ...(rest ? { remaining } : {})
   })
-  const shown = describePlan({ task: request.task, lang, moves, staying, copies, largest, scanned: files.length, remaining })
-  process.stdout.write(`BEGIN\n${shown}\nEND\n`)
+  printPlan({ task: request.task, lang, moves, staying, copies, largest, scanned: files.length, remaining })
   print({
     next: {
-      now: 'Copy everything between BEGIN and END into your reply, unchanged. Write no other file names. Ask whether the user agrees and end your reply. Nothing has been moved.',
+      now: `${COPY} Ask whether the user agrees and end your reply. Nothing has been moved.`,
       after_the_user_agrees: commandLine('apply', '--plan', id)
     }
   })
 }
 
-/** The plan as the user sees it. The model only copies it, because names that it writes out itself come out wrong. */
-function describePlan({ task, lang, moves, staying, copies, largest, scanned, remaining }) {
-  const text = TEXT[lang].plan
-  let hasMarks = false
-  const show = (name) => {
-    const visible = visibleName(name)
-    hasMarks ||= visible !== name
-    return inlineCode(visible)
-  }
-  const cell = (name) => show(name).replaceAll('|', '\\|')
-  const tableRow = (cells) => `| ${cells.join(' | ')} |`
-  let budget = MAX_OUTPUT_BYTES
-  const fitting = (lines) => lines.filter((line) => (budget -= Buffer.byteLength(line)) >= 0)
-  const unlisted = (count) => (count > 0 ? [text.unlisted(count)] : [])
-  const list = (title, names) => {
-    const lines = fitting(names.slice(0, MAX_LISTED).map((name) => `- ${show(name)}`))
-    return [`**${title}**`, ...(lines.length ? [lines.join('\n')] : []), ...unlisted(names.length - lines.length)]
-  }
-
-  const blocks = []
+function printPlan({ task, lang, moves, staying, copies, largest, scanned, remaining }) {
+  const reply = new Reply(lang)
+  const text = reply.text.plan
   if (task === 'tidy') {
-    const groups = Map.groupBy(moves, (move) => move.to)
-    for (const subfolder of groups.keys()) budget -= Buffer.byteLength(cell(subfolder))
-    const rows = [...groups].map(([subfolder, group]) => {
-      const examples = fitting(group.slice(0, EXAMPLES).map((move) => cell(move.from)))
-      const more = examples.length < group.length ? text.more : ''
-      return [cell(subfolder), group.length, examples.join(text.comma) + more]
+    const groups = [...Map.groupBy(moves, (move) => move.to)].map(([to, group]) => [reply.cell(to), group])
+    reply.fit(groups.map(([subfolder]) => subfolder))
+    const rows = groups.map(([subfolder, group]) => {
+      const examples = reply.fit(group.slice(0, EXAMPLES).map((move) => reply.cell(move.from)))
+      const more = examples.length < group.length ? reply.text.more : ''
+      return [subfolder, group.length, examples.join(reply.text.comma) + more]
     })
-    const table = [text.tidyHeader, ['---', '---', '---'], ...rows].map(tableRow)
-    blocks.push(text.tidy(moves.length, groups.size), table.join('\n'))
-    if (largest.length) {
-      const lines = fitting(largest.map(([name, size, date]) => `- ${show(name)} ${size}, ${date}`))
-      blocks.push(`**${text.largest}**`, lines.join('\n'))
-    }
-    if (copies.length) blocks.push(...list(text.duplicates(copies.length), copies))
+    reply.add(text.tidy(moves.length, groups.length))
+    reply.addTable(text.tidyHeader, rows)
+    if (largest.length)
+      reply.addList(
+        text.largest,
+        largest.map(([name, size, date]) => [name, ` ${size}, ${date}`])
+      )
+    if (copies.length)
+      reply.addList(
+        text.duplicates(copies.length),
+        copies.map((name) => [name])
+      )
   } else {
-    const rows = fitting(moves.slice(0, MAX_RENAMES).map((move) => tableRow([cell(move.from), cell(move.name)])))
-    const table = [tableRow(text.renameHeader), tableRow(['---', '---']), ...rows]
-    blocks.push(text.rename(moves.length), table.join('\n'), ...unlisted(moves.length - rows.length))
+    reply.add(text.rename(moves.length))
+    reply.addPairs(
+      text.renameHeader,
+      moves.map((move) => [move.from, move.name])
+    )
   }
-  if (staying.length) blocks.push(...list(text.staying(staying.length), staying))
-  if (remaining > 0) blocks.push(text.remaining(scanned, remaining))
-  if (hasMarks) blocks.push(text.marks)
-  return blocks.join('\n\n')
+  if (staying.length)
+    reply.addList(
+      text.staying(staying.length),
+      staying.map((name) => [name])
+    )
+  if (remaining > 0) reply.add(text.remaining(scanned, remaining))
+  reply.print()
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -862,16 +1010,31 @@ function apply({ plan: id }) {
     ...(current.rest ? { remaining: current.rest.files } : {}),
     ...list
   })
-  printRows(
-    skipped.map(([index, code]) => [code, visibleName(current.files[index].from)]),
-    8_000
-  )
-  if (stopped) printStates(current, states)
+  const reply = new Reply(current.lang)
+  const text = reply.text.result
+  const left = current.files.length - moved
+  if (stopped) reply.add(text.stopped(moved, left, reasonOf(text, stopped)))
+  else if (current.task === 'rename') reply.add(text.renamed(moved))
+  else reply.add(text.tidied(moved, new Set(movedPairs(current, states).map(([, place]) => path.dirname(place))).size))
+  addLeftAlone(reply, skipped, (index) => current.files[index].from)
+  if (stopped) addMoved(reply, current, states)
+  if (list.list) reply.addFile(text.list, list.list)
+  else if (moved > 0) reply.add(text.noList)
+  const hasNextRound = current.rest && !stopped
+  if (hasNextRound) reply.add(text.remaining(current.rest.files))
+  if (moved > 0) reply.add(text.undo)
+  reply.print()
   print({
     next: {
+      now: [
+        ...(list.list ? ['Deliver the file in `list`.'] : []),
+        COPY,
+        ...(stopped ? ['Ask whether to continue or to put everything back, and end your reply.'] : []),
+        ...(hasNextRound ? ['Ask whether to do the next round, and end your reply.'] : [])
+      ].join(' '),
       to_undo: commandLine('undo', '--plan', id),
       ...(stopped ? { to_continue: commandLine('apply', '--plan', id) } : {}),
-      ...(current.rest && !stopped ? { next_round: commandLine('scan', '--after', current.rest.scan) } : {})
+      ...(hasNextRound ? { next_round: commandLine('scan', '--after', current.rest.scan) } : {})
     }
   })
   if (stopped) process.exitCode = 1
@@ -924,24 +1087,42 @@ function undo({ plan: id }) {
     not_put_back: left,
     folders_left: foldersLeft
   })
-  printRows(
-    skipped.map(([index, code]) => [code, visibleName(targetLabel(current.files[index]))]),
-    8_000
+  const reply = new Reply(current.lang)
+  const text = reply.text.result
+  reply.add(
+    stopped ? text.stopped(moved.length - left, left, reasonOf(text, stopped)) : text.putBack(moved.length - left)
   )
-  if (stopped) {
-    printStates(current, states)
-    process.exitCode = 1
-  }
+  addLeftAlone(reply, skipped, (index) => targetLabel(current.files[index]))
+  if (stopped) addMoved(reply, current, states)
+  if (foldersLeft) reply.add(text.foldersLeft(foldersLeft))
+  reply.print()
+  print({
+    next: stopped
+      ? { now: `${COPY} Ask whether to go on, and end your reply.`, to_continue: commandLine('undo', '--plan', id) }
+      : { now: COPY }
+  })
+  if (stopped) process.exitCode = 1
 }
 
-function printStates(current, states) {
-  print(['state', 'old name', 'new place'])
-  printRows(
-    current.files.flatMap((file, index) =>
-      states[index].state === 'moved' ? [['moved', visibleName(file.from), visibleName(targetLabel(file))]] : []
-    ),
-    MAX_OUTPUT_BYTES / 2
-  )
+const reasonOf = (text, code) => text.reasons[code] ?? text.reasons.unexpected
+
+function addLeftAlone(reply, skipped, nameOf) {
+  const { result: text, colon } = reply.text
+  if (skipped.length)
+    reply.addList(
+      text.left(skipped.length),
+      skipped.map(([index, code]) => [nameOf(index), `${colon}${reasonOf(text, code)}`])
+    )
+}
+
+const movedPairs = (current, states) =>
+  current.files.flatMap((file, index) => (states[index].state === 'moved' ? [[file.from, targetLabel(file)]] : []))
+
+function addMoved(reply, current, states) {
+  const pairs = movedPairs(current, states)
+  if (!pairs.length) return
+  reply.add(`**${reply.text.result.moved}**`)
+  reply.addPairs(reply.text.result.movedHeader, pairs)
 }
 
 function status({ plan: id }) {
@@ -959,7 +1140,11 @@ function status({ plan: id }) {
       put_back: count('restored'),
       waiting: count('waiting')
     })
-    return printStates(current, states)
+    const reply = new Reply(current.lang)
+    reply.add(reply.text.result.status(states.length, count('moved'), count('restored'), count('waiting')))
+    addMoved(reply, current, states)
+    reply.print()
+    return print({ next: { now: COPY } })
   }
   const directory = path.dirname(storePath('plans', 'x'))
   const recent = fs
@@ -1007,6 +1192,8 @@ function readDate(value, where) {
   return match[0]
 }
 
+const amount = (cents) => (cents / 100).toFixed(2)
+
 function sheet({ id }) {
   if (!id) {
     const created = newId()
@@ -1017,7 +1204,8 @@ function sheet({ id }) {
   }
   if (!/^[0-9a-f]{8}$/.test(id)) throw new Stop('sheet_not_found')
   const { value: request } = readStored('requests', `${id}.json`, 'rows_not_written', 'rows_not_json')
-  const text = TEXT[Object.hasOwn(TEXT, request.lang) ? request.lang : 'en']
+  const reply = new Reply(Object.hasOwn(TEXT, request.lang) ? request.lang : 'en')
+  const { text } = reply
   const { files, rows } = request
   if (!Array.isArray(files) || !files.length || !files.every((file) => typeof file === 'string' && file))
     throw new Stop('bad_rows', { where: 'files' })
@@ -1066,16 +1254,36 @@ function sheet({ id }) {
     { value: null }
   ])
   const file = writeTable(text.invoices, text.sheetHeader, cells, text.check)
+  const [total, tax] = [amount(sum('total')), amount(sum('tax'))]
+  const cellsToCheck = entries.reduce((count, entry) => count + entry.unclear.size, 0)
+  const isCsv = file.endsWith('.csv')
   print({
     ok: true,
     command: 'sheet',
     file,
-    format: path.extname(file).slice(1),
+    format: isCsv ? 'csv' : 'xlsx',
     rows: entries.length,
-    total: (sum('total') / 100).toFixed(2),
-    tax: (sum('tax') / 100).toFixed(2),
-    cells_to_check: entries.reduce((count, entry) => count + entry.unclear.size, 0)
+    total,
+    tax,
+    cells_to_check: cellsToCheck
   })
+  const { invoiceReply } = text
+  reply.add(invoiceReply.done(entries.length, total, tax))
+  if (entries.some(({ values }) => values.total === null || values.tax === null)) reply.add(invoiceReply.missing)
+  reply.addFiles(text.sheetHeader, entries, ({ file, values, unclear }) => [
+    ...SHEET_FIELDS.map((field) => {
+      const value = values[field]
+      const shown =
+        value === null ? '' : field === 'item' ? plainText(value) : typeof value === 'number' ? amount(value) : value
+      return [shown, unclear.has(field) ? `**${text.check}**` : ''].filter(Boolean).join(' ')
+    }),
+    reply.cell(file)
+  ])
+  if (cellsToCheck) reply.add(invoiceReply.check(cellsToCheck))
+  if (isCsv) reply.add(invoiceReply.csv)
+  reply.addFile(invoiceReply.sheet, file)
+  reply.print()
+  print({ next: { now: `Deliver the file in \`file\`. ${COPY}` } })
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

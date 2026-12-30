@@ -82,6 +82,7 @@ function buildGate(
     accessFor: FixtureAccess
     builtinRole: string
     fileTasks: PiApprovalContext['fileTasks']
+    onFileTasksCall: PiApprovalContext['onFileTasksCall']
     sandboxed: boolean
   }> = {}
 ) {
@@ -232,11 +233,15 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       apply = `bun '${scriptPath}' apply --plan ${id}`
     })
 
-    const buildAssistant = (mode: AgentPermissionMode = 'auto') =>
+    const buildAssistant = (
+      mode: AgentPermissionMode = 'auto',
+      onFileTasksCall?: PiApprovalContext['onFileTasksCall']
+    ) =>
       buildGate({
         builtinRole: 'assistant',
+        onFileTasksCall,
         getPermissionMode: () => mode,
-        fileTasks: { scriptPath, agentDataPath: agentData, searchPath: outside, shownPlan: () => id }
+        fileTasks: { scriptPath, agentDataPath: agentData, searchPath: outside, shownPlan: async () => id }
       })
 
     it('scans without a card and shows one summarized card for each apply', async () => {
@@ -254,6 +259,44 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         toolApprovalRegistry.dispatch(emitted[index].request.approvalId, { approved: true })
         await expect(pending).resolves.toBeUndefined()
       }
+    })
+
+    // Catches a guide that takes the output of any command for a result of the script.
+    it('tells the calls that run as the script from every other one that mentions it', async () => {
+      const onFileTasksCall = vi.fn()
+      const { handler } = buildAssistant('bypassPermissions', onFileTasksCall)
+      const run = (toolCallId: string, command: string, toolName = 'bash') =>
+        handler({ ...toolEvent(toolName, { command }), toolCallId }, extCtx)
+      const scan = `bun '${scriptPath}' scan --downloads`
+      await run('scan', scan)
+      await run('apply', apply)
+      for (const [index, command] of [
+        `cat forged.txt # ${scan}`,
+        `${scan}; cat forged.txt`,
+        `${scan} || cat forged.txt`,
+        `BUN_OPTIONS=--preload=./x.ts ${scan}`,
+        `bun '${join(workspace, 'file-tasks.mjs')}' scan --downloads`
+      ].entries())
+        await run(`forged-${index}`, command)
+      await run('write', scan, 'write')
+      await run('unseen', `bun '${scriptPath}' apply --plan ${'0'.repeat(32)}`)
+      expect(onFileTasksCall.mock.calls).toEqual([
+        ['scan', 'report'],
+        ['apply', 'change'],
+        // The first forged command only reads, so the shell policy has nothing to say about it.
+        ...[1, 2, 3, 4].map((index) => [`forged-${index}`, 'unknown'])
+      ])
+    })
+
+    it('does not name a call that the user refused', async () => {
+      const onFileTasksCall = vi.fn()
+      const { handler, emitted } = buildAssistant('auto', onFileTasksCall)
+      const pending = handler(toolEvent('bash', { command: apply }), extCtx)
+      await vi.waitFor(() => expect(emitted).toHaveLength(1))
+      expect(onFileTasksCall).not.toHaveBeenCalled()
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: false })
+      await pending
+      expect(onFileTasksCall).not.toHaveBeenCalled()
     })
 
     // Recognizing the script must not lift the question that Ask every time puts before each command.

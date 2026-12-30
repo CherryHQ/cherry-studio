@@ -1,11 +1,11 @@
 import path from 'node:path'
 
 import { application } from '@application'
-import { isPromisedNoContents } from '@data/services/newUserGuideProgress'
+import { isPromisedNoContents, readNewUserGuideProgress } from '@data/services/newUserGuideProgress'
 import { loggerService } from '@logger'
 import { listConvertedAttachments } from '@main/ai/mcp/servers/convertedDocuments'
 import { listAgentSessionAttachments, listAttachedFilePaths } from '@main/ai/messages/agentSessionAttachments'
-import { noteFileTasksCall, readAppliedFileTasks } from '@main/ai/newUserGuide/fileTasksOutcome'
+import { readFileTasksLists } from '@main/ai/newUserGuide/fileTasksOutcome'
 import { t } from '@main/i18n'
 import { isSameOrInside } from '@main/utils/file'
 import { READ_FILE_TOOL_NAME, REPORT_ARTIFACTS_TOOL_NAME, TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -66,10 +66,7 @@ export async function findContentQuestion(
 ): Promise<string | undefined> {
   if (!isContentRuleOn(session.sessionId)) return undefined
   const { input, mcp, tool } = call
-  if (call.isFileTasksCall) {
-    if (typeof input.command === 'string') noteFileTasksCall(session.sessionId, input.command)
-    return undefined
-  }
+  if (call.isFileTasksCall) return undefined
   const fileTool = mcp?.cherryServer === CHERRY_MCP_SERVER.FILES ? mcp.name : undefined
   if ((!mcp && SILENT_TOOLS.has(tool)) || fileTool === REPORT_ARTIFACTS_TOOL_NAME) return undefined
   if (fileTool === READ_FILE_TOOL_NAME && isOwnHandle(session.sessionId, input.filename)) return undefined
@@ -101,12 +98,17 @@ const storeOf = (agentDataPath: string) => path.join(agentDataPath, 'file-tasks'
 const isRequestOfTask = ({ agentDataPath, workspacePath }: ContentRuleSession, file: string) =>
   isOneOf(workspacePath, file, () => [], [path.join(storeOf(agentDataPath), 'requests')], true)
 
+function readGuide(sessionId: string) {
+  const guide = readNewUserGuideProgress(application.get('DbService').getDb())
+  return guide?.sessionId === sessionId ? guide : undefined
+}
+
 /** Files in the working directory are attached by their place, which can hold another file once the script moved some. */
 function listAttachedFiles({ sessionId, workspacePath }: Pick<ContentRuleSession, 'sessionId' | 'workspacePath'>) {
   const files = listAttachedFilePaths(sessionId)
-  return isContentRuleOn(sessionId) && readAppliedFileTasks(sessionId).isApplied
-    ? files.filter((file) => !isSameOrInside(file, workspacePath))
-    : files
+  if (!isContentRuleOn(sessionId)) return files
+  const guide = readGuide(sessionId)
+  return guide && !guide.mayHaveMovedFiles ? files : files.filter((file) => !isSameOrInside(file, workspacePath))
 }
 
 /** Holds for a file, not for a folder or the files in it. */
@@ -118,11 +120,14 @@ const isPartOfTask = (session: ContentRuleSession, file: string) =>
   isOneOf(
     session.workspacePath,
     file,
-    () => [
-      ...listAttachedFiles(session),
-      ...listConvertedAttachments(session.agentDataPath, session.sessionId),
-      ...readAppliedFileTasks(session.sessionId).lists
-    ],
+    () => {
+      const guide = readGuide(session.sessionId)
+      return [
+        ...listAttachedFiles(session),
+        ...listConvertedAttachments(session.agentDataPath, session.sessionId),
+        ...(guide ? readFileTasksLists(guide) : [])
+      ]
+    },
     [session.skillPath, storeOf(session.agentDataPath)]
   )
 
