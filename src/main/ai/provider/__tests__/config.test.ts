@@ -58,7 +58,7 @@ const { buildCherryCloudProviderConfigMock, generateSignatureMock, getCopilotTok
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
     resolveApiKey: resolveApiKeyMock,
-    getAuthConfig: getAuthConfigMock,
+    getAuthConfigForRuntime: getAuthConfigMock,
     getByProviderId: getByProviderIdMock
   }
 }))

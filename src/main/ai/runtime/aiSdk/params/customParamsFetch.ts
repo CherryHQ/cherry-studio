@@ -77,6 +77,16 @@ export function createCustomParamsFetch(
 
       if (isRecord(body)) {
         let merged = { ...customParamsSnapshot, ...body }
+        if (
+          endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+          isRecord(customParamsSnapshot.output_config) &&
+          isRecord(body.output_config)
+        ) {
+          merged.output_config = {
+            ...customParamsSnapshot.output_config,
+            ...body.output_config
+          }
+        }
         if (chatCompletions) {
           if (merged.max_tokens != null) {
             merged = applyReasoningModelMaxTokensConversion(merged)

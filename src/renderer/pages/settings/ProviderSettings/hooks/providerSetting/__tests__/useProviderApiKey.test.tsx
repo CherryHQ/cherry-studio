@@ -33,54 +33,38 @@ describe('useProviderApiKey', () => {
       provider: { id: 'openai', isEnabled: true }
     })
     useProviderApiKeysMock.mockImplementation(() => ({
-      data: apiKeysData
+      data: { keys: apiKeysData?.keys.map(({ key, ...item }) => ({ ...item, hasKey: true, maskedKey: key })) }
     }))
     useProviderMutationsMock.mockReturnValue({
       updateApiKeys: updateApiKeysMock
     })
   })
 
-  it('keeps the local api key input when slower server echoes older values', () => {
+  it.each([false, true])('acknowledges only the submitted draft (edited=%s)', async (edited) => {
+    const pending = Promise.withResolvers<void>()
+    updateApiKeysMock.mockReturnValueOnce(pending.promise)
     const { result, rerender } = renderHook(() => useProviderApiKey('openai'))
-
-    expect(result.current.inputApiKey).toBe('')
-    expect(result.current.serverApiKey).toBe('')
-    expect(result.current.hasPendingSync).toBe(false)
-
-    act(() => {
-      result.current.setInputApiKey('sk-latest')
+    act(() => result.current.setInputApiKey('sk-original'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
     })
-
-    expect(result.current.inputApiKey).toBe('sk-latest')
+    if (edited) act(() => result.current.setInputApiKey('sk-new'))
+    apiKeysData = { keys: [{ id: 'one', key: '••••••••', isEnabled: true }] }
+    rerender()
     expect(result.current.hasPendingSync).toBe(true)
-
-    apiKeysData = {
-      keys: [{ id: 'k1', key: 'sk-partial', isEnabled: true }]
-    }
-    rerender()
-    expect(result.current.inputApiKey).toBe('sk-latest')
-    expect(result.current.hasPendingSync).toBe(true)
-
-    apiKeysData = {
-      keys: [{ id: 'k1', key: 'sk-latest', isEnabled: true }]
-    }
-    rerender()
-    expect(result.current.inputApiKey).toBe('sk-latest')
-    expect(result.current.hasPendingSync).toBe(false)
-
-    apiKeysData = {
-      keys: [{ id: 'k1', key: 'sk-remote-change', isEnabled: true }]
-    }
-    rerender()
-    expect(result.current.inputApiKey).toBe('sk-remote-change')
-    expect(result.current.serverApiKey).toBe('sk-remote-change')
+    await act(async () => {
+      pending.resolve()
+      await pending.promise
+    })
+    expect(result.current.inputApiKey).toBe(edited ? 'sk-new' : '')
+    expect(result.current.hasPendingSync).toBe(edited)
   })
 
   it('preserves disabled keys and labels when inline edits update enabled keys', async () => {
     apiKeysData = {
       keys: [
-        { id: 'k1', key: 'sk-one', isEnabled: true, label: 'Primary' },
-        { id: 'k2', key: 'sk-two', isEnabled: false, label: 'Backup' }
+        { id: 'k1', key: '••••••••1111', isEnabled: true, label: 'Primary' },
+        { id: 'k2', key: '••••••••2222', isEnabled: false, label: 'Backup' }
       ]
     }
 
@@ -97,13 +81,40 @@ describe('useProviderApiKey', () => {
     expect(updateApiKeysMock).toHaveBeenCalledTimes(1)
     expect(updateApiKeysMock.mock.calls[0][0]).toEqual([
       { id: 'k1', key: 'sk-updated', isEnabled: true, label: 'Primary' },
-      { id: 'k2', key: 'sk-two', isEnabled: false, label: 'Backup' }
+      { id: 'k2', key: '••••••••2222', isEnabled: false, label: 'Backup' }
+    ])
+  })
+
+  it('preserves other enabled rotation keys when inline editing replaces the primary key', async () => {
+    apiKeysData = {
+      keys: [
+        { id: 'k1', key: '••••••••1111', isEnabled: true, label: 'Primary' },
+        { id: 'k2', key: '••••••••2222', isEnabled: true, label: 'Secondary' },
+        { id: 'k3', key: '••••••••3333', isEnabled: false, label: 'Disabled' }
+      ]
+    }
+
+    const { result } = renderHook(() => useProviderApiKey('openai'))
+
+    act(() => {
+      result.current.setInputApiKey('sk-replacement')
+    })
+
+    await act(async () => {
+      vi.runAllTimers()
+    })
+
+    expect(updateApiKeysMock).toHaveBeenCalledTimes(1)
+    expect(updateApiKeysMock.mock.calls[0][0]).toEqual([
+      { id: 'k1', key: 'sk-replacement', isEnabled: true, label: 'Primary' },
+      { id: 'k2', key: '••••••••2222', isEnabled: true, label: 'Secondary' },
+      { id: 'k3', key: '••••••••3333', isEnabled: false, label: 'Disabled' }
     ])
   })
 
   it('filters blank and duplicate inline keys before persisting', async () => {
     apiKeysData = {
-      keys: [{ id: 'k1', key: 'sk-existing', isEnabled: true, label: 'Primary' }]
+      keys: [{ id: 'k1', key: '••••••••3333', isEnabled: true, label: 'Primary' }]
     }
 
     const { result } = renderHook(() => useProviderApiKey('openai'))
@@ -171,6 +182,13 @@ describe('useProviderApiKey', () => {
     expect(updateApiKeysMock).toHaveBeenCalledWith([{ id: expect.any(String), key: 'sk-now', isEnabled: true }])
   })
 
+  it('retains the saved key when the edit is blank', async () => {
+    apiKeysData = { keys: [{ id: 'one', key: '••••••••', isEnabled: true }] }
+    const { result } = renderHook(() => useProviderApiKey('openai'))
+    act(() => result.current.setInputApiKey('  '))
+    await act(async () => result.current.commitInputApiKeyNow())
+    expect(updateApiKeysMock).not.toHaveBeenCalled()
+  })
   it('reports immediate commit failures without clearing pending sync state', async () => {
     updateApiKeysMock.mockRejectedValueOnce(new Error('network down'))
     const { result } = renderHook(() => useProviderApiKey('openai'))

@@ -7,6 +7,7 @@ import { v7 as uuid } from 'uuid'
 
 import { application } from '@application'
 import { t } from '@main/i18n'
+import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 
@@ -23,12 +24,25 @@ const HEADER_SNIFF_BYTES = 4100
 // Stream-based detection avoids fileTypeFromFile's non-literal import('strtok3'),
 // which fails to resolve when file-type is bundled into the packaged main process.
 async function detectFileMediaType(filePath: string, signal?: AbortSignal): Promise<string> {
-  const stream = createReadStream(filePath)
+  // Cancelling a later attachment must not cancel a reader the detector has already released.
+  const stream = createReadStream(filePath, { signal })
   try {
-    const detected = await fileTypeFromStream(Readable.toWeb(stream) as AnyWebReadableStream<Uint8Array>, { signal })
+    const detected = await fileTypeFromStream(Readable.toWeb(stream) as AnyWebReadableStream<Uint8Array>)
     return detected?.mime ?? 'application/octet-stream'
   } finally {
     stream.destroy()
+  }
+}
+
+async function stagedMediaType(entryId: string, signal?: AbortSignal): Promise<string | undefined> {
+  try {
+    return await detectFileMediaType(application.get('FileManager').getPhysicalPath(entryId), signal)
+  } catch (error) {
+    // The user may have removed the staged copy while the import was stopped.
+    if (isDataApiResourceNotFoundError(error, 'FileEntry') || (error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return undefined
+    }
+    throw error
   }
 }
 
@@ -153,11 +167,9 @@ export async function deepseekContent(
             text(t('agent.import.missing_file', { name: file.file_name }))
             continue
           }
-          const manager = application.get('FileManager')
           let entryId = Object.hasOwn(files, file.id) ? files[file.id] : undefined
-          let mediaType: string
-          if (entryId) {
-            mediaType = await detectFileMediaType(manager.getPhysicalPath(entryId), signal)
+          let mediaType = entryId ? await stagedMediaType(entryId, signal) : undefined
+          if (entryId && mediaType) {
             if (file.is_image && !SUPPORTED_IMAGE_TYPES.has(mediaType)) {
               throw new Error('Unsupported DeepSeek image')
             }
@@ -167,7 +179,7 @@ export async function deepseekContent(
             mediaType = imported.mediaType
             saveFile(file.id, entryId)
           }
-          const url = manager.getUrl(entryId)
+          const url = application.get('FileManager').getUrl(entryId)
           parts.push(
             withCherryMeta({ type: 'file', url, filename: file.file_name, mediaType }, { fileEntryId: entryId })
           )

@@ -66,8 +66,7 @@ function makeInput(params: Record<string, unknown>, overrides: Partial<PaintingD
       id: 'dashscope',
       name: 'DashScope',
       apiHost: 'https://example.com',
-      isEnabled: true,
-      getApiKey: async () => 'api-key'
+      isEnabled: true
     },
     tab: 'default',
     abortController: new AbortController()

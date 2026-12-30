@@ -115,7 +115,8 @@ describe('cherry-tools mcp_events_*', () => {
         agentId: 'agent-1',
         sessionId: 'sess-1',
         permissionProfile: 'readonly_notify'
-      })
+      }),
+      expect.any(AbortSignal)
     )
 
     mocks.deleteSubscription.mockReset()

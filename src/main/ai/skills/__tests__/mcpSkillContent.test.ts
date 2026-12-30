@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto'
 
+import { SKILL_LIMITS, SkillSchema } from '@modelcontextprotocol/core/ext/skills'
 import { createMcpSkillsFixture } from '@test-helpers/mcpSkills'
 import { describe, expect, it } from 'vitest'
-
-import { MCP_SKILL_MAX_BYTES, McpSkillSchema } from '@shared/types/mcpSkills'
 
 import { validateMcpSkill, verifyMcpSkillFile } from '../mcpSkillContent'
 
@@ -18,7 +17,7 @@ describe('MCP skill content boundary', () => {
       const bytes = Buffer.from('Reference content')
       fixture.files.set(uri, bytes)
       fixture.refresh()
-      const skill = McpSkillSchema.parse(fixture.manifest())
+      const skill = SkillSchema.parse(fixture.manifest())
       expect(() => validateMcpSkill(skill)).not.toThrow()
       expect(() => verifyMcpSkillFile(skill, uri, bytes)).not.toThrow()
     }
@@ -29,7 +28,7 @@ describe('MCP skill content boundary', () => {
     (path) => {
       const skill = createMcpSkillsFixture().manifest()
       skill.resources.push({ uri: `skill://reports/${path}`, size: 0, digest: hash('') })
-      expect(() => validateMcpSkill(McpSkillSchema.parse(skill))).toThrow()
+      expect(() => validateMcpSkill(SkillSchema.parse(skill))).toThrow()
     }
   )
 
@@ -67,7 +66,7 @@ describe('MCP skill content boundary', () => {
         ...resource,
         uri: resource.uri.replace('skill://reports', `skill://${name}`)
       }))
-      expect(() => validateMcpSkill(McpSkillSchema.parse(skill))).toThrow('name')
+      expect(() => validateMcpSkill(SkillSchema.parse(skill))).toThrow('name')
     }
   )
 
@@ -76,14 +75,14 @@ describe('MCP skill content boundary', () => {
     const skill = fixture.manifest()
     skill.resources = [skill.resources[0]]
     for (let i = 1; i < 512; i++) skill.resources.push({ uri: `skill://reports/${i}`, size: 0, digest: hash('') })
-    const bytes = Buffer.alloc(MCP_SKILL_MAX_BYTES - skill.resources[0].size)
+    const bytes = Buffer.alloc(SKILL_LIMITS.bytes - skill.resources[0].size)
     skill.resources[1] = { ...skill.resources[1], size: bytes.length, digest: hash(bytes) }
-    expect(() => validateMcpSkill(McpSkillSchema.parse(skill))).not.toThrow()
+    expect(() => validateMcpSkill(SkillSchema.parse(skill))).not.toThrow()
     expect(() => verifyMcpSkillFile(skill, skill.resources[1].uri, bytes)).not.toThrow()
     skill.resources[2].size = 1
     expect(() => validateMcpSkill(skill)).toThrow('16 MiB')
     skill.resources.push({ uri: 'skill://reports/extra', size: 0, digest: hash('') })
-    expect(() => validateMcpSkill(McpSkillSchema.parse(skill))).toThrow('512 files')
+    expect(() => validateMcpSkill(SkillSchema.parse(skill))).toThrow('512 files')
   })
 
   it('checks all frontmatter fields, byte length, and content digest before accepting instructions', () => {
@@ -96,7 +95,7 @@ describe('MCP skill content boundary', () => {
     expect(() =>
       verifyMcpSkillFile(skill, skill.uri, Buffer.from(bytes.toString('utf8').replace('report', 'REPORT')))
     ).toThrow('verification')
-    const entry = McpSkillSchema.parse({ ...skill, frontmatter: { ...skill.frontmatter, 'allowed-tools': 'Bash' } })
+    const entry = SkillSchema.parse({ ...skill, frontmatter: { ...skill.frontmatter, 'allowed-tools': 'Bash' } })
     expect(() => verifyMcpSkillFile(entry, skill.uri, bytes)).toThrow('frontmatter')
   })
 })

@@ -24,7 +24,7 @@ sources:
 
 ## 配置发布权限
 
-- `official-plugin-npm` 使用 OIDC。在 [npm 可信发布](https://docs.npmjs.com/trusted-publishers/)中，允许 `CherryHQ/cherry-studio` 的 `plugin-release.yml` 工作流从 `official-plugin-npm` 环境执行 `npm publish`。每个包单独配置。[npm 要求包已存在](https://docs.npmjs.com/cli/v11/commands/npm-trust/)，首次注册需与作用域所有者协调。即使只[暂存新包](https://docs.npmjs.com/staged-publishing/)，也会公开发布 `0.0.0-stage` 占位版本。
+- `official-plugin-npm` 仅向 npm 发布步骤传入 `NPM_TOKEN` Actions 密钥。使用对 `@cherrystudio` 下相关包有写入权限的细粒度 npm 访问令牌（首次发布时还须有权创建这些包），并按 npm 要求配置无人值守发布。环境仍仅允许受保护的 `main`，并要求发布审批。作业保留 `id-token: write` 权限以生成 npm 来源证明。
 - `official-plugin-catalog` 保存 `PLUGIN_DISTRIBUTION_TOKEN`（仅对分发仓库有 Contents 写权限）和 `PLUGIN_CATALOG_SIGNING_KEY`（Ed25519 PEM）。将对应的 PEM 公钥写入仓库变量 `PLUGIN_CATALOG_PUBLIC_KEY`。只有发布者可以推进 `catalog` 或创建 `schema-v*` 标签。禁止强推或删除 `catalog`，禁止修改或删除已发布的标签，也禁止创建同名分支。
 
 npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥](../../../../src/main/features/plugins/package/official/trust.ts)是否一致。仅需导出公钥变量，即可在本地运行 `pnpm plugin:release verify-pin`。公钥不一致时停止发布。更换公钥需发布经过评审的宿主版本。上线前先演练密钥轮换和紧急撤销。

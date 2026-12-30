@@ -58,6 +58,7 @@ export function useDayjsLocaleSync(): void {
 /** Snapshot app paths into the inline file-path base + resources cache. Mount-time, non-blocking; failure logs. */
 export function useAppPathSnapshot(): void {
   useEffect(() => {
+    const release = cacheService.retain('app.path.resources')
     void ipcApi
       .request('app.get_info')
       .then((info) => {
@@ -65,6 +66,7 @@ export function useAppPathSnapshot(): void {
         cacheService.set('app.path.resources', info.resourcesPath)
       })
       .catch((error) => logger.error('Failed to snapshot app paths', error as Error))
+    return release
   }, [])
 }
 
