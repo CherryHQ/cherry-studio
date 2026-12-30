@@ -16,6 +16,7 @@ import { toast } from '@renderer/services/toast'
 import type { AgentDetail, ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 import { getAgentAvatarFromConfiguration, getAgentDescriptionForDisplay } from '@renderer/utils/agent'
 import { buildCreateAgentCommand } from '@shared/ai/agentCreateCommand'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import { AGENTS_MAX_LIMIT, AgentTypeSchema } from '@shared/data/api/schemas/agents'
 
 import { ResourceSelectorShell, type ResourceSelectorShellItem } from './ResourceSelectorShell'
@@ -111,7 +112,10 @@ export function AgentSelector(props: AgentSelectorProps) {
           id: agent.id,
           name: agent.name,
           description: getAgentDescriptionForDisplay(agent, t),
-          icon: agent.localRuntime ? <LocalAgentIcon presetId={agent.localRuntime.presetId} size={20} /> : undefined,
+          icon:
+            isBaseLocalAgent(agent) && agent.localRuntime ? (
+              <LocalAgentIcon presetId={agent.localRuntime.presetId} size={20} />
+            ) : undefined,
           emoji: getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id),
           avatarSrc: agent.avatarSrc
         })),

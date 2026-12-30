@@ -2204,7 +2204,7 @@ describe('edit dialogs', () => {
       ...AGENT,
       knowledgeBaseIds: ['kb-1', 'kb-deleted'],
       mcps: ['mcp-1', 'browser'],
-      // Browser control is its own group, so disabling it does not change the tool count.
+      // Group switches like Browser control are counted alongside categorized built-in tools.
       disabledTools: ['Bash', 'mcp__browser']
     }
     render(<AgentEditDialog open resource={agent} onOpenChange={vi.fn()} initialTab="advanced" />)
@@ -2215,7 +2215,7 @@ describe('edit dialogs', () => {
       return { on, total }
     }
     const withKnowledge = toolCount()
-    expect(withKnowledge.on).toBe(withKnowledge.total - 1)
+    expect(withKnowledge.on).toBe(withKnowledge.total - 2)
     expect(screen.getByRole('button', { name: '技能: Enabled 1 / 3' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Knowledge: Linked 1 / 2' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'MCP servers: Enabled 1 / 2' })).toBeInTheDocument()
@@ -2228,6 +2228,44 @@ describe('edit dialogs', () => {
     await user.click(screen.getByRole('switch', { name: 'Knowledge One' }))
     await back(user)
     expect(toolCount().total).toBeLessThan(withKnowledge.total)
+  })
+
+  it('hides session-MCP sub-pages for OpenClaw local profiles and hides env vars for Cursor local profiles', () => {
+    const openClawAgent = {
+      ...AGENT,
+      type: 'local' as const,
+      model: null,
+      configuration: { local_profile: true },
+      localRuntime: {
+        providerId: 'prov-openclaw',
+        presetId: 'openclaw' as const,
+        enabled: true,
+        args: [],
+        env: {}
+      }
+    }
+    const { rerender } = render(<AgentEditDialog open resource={openClawAgent} onOpenChange={vi.fn()} />)
+
+    expect(screen.queryByRole('button', { name: /^Built-in tools:/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^技能:/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Knowledge:/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^MCP servers:/ })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Environment variables')).toBeInTheDocument()
+
+    const cursorAgent = {
+      ...openClawAgent,
+      localRuntime: {
+        providerId: 'prov-cursor',
+        presetId: 'cursor' as const,
+        enabled: true,
+        args: [],
+        env: {}
+      }
+    }
+    rerender(<AgentEditDialog open resource={cursorAgent} onOpenChange={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: /^Built-in tools:/ })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Environment variables')).not.toBeInTheDocument()
   })
 
   // Catches a request queued in this window, which a detached window's main-window composer never receives.

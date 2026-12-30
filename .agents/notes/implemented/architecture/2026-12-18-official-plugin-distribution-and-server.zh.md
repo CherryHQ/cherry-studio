@@ -159,7 +159,7 @@ Calls
 
 ### 智能体输入、输出和 Harness 归属
 
-资源对话使用 `AgentChatSlot`，已知会话使用 `AgentConversation`，无界面命令使用 `api.agent.turns.submit`。提交只返回是否受理。当前后端通过 `agentContextProviderHook` 收集工作区上下文，而 [PR 抽屉](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx)与[无界面提交](../../../../src/main/ai/agents/agentPluginApi.ts)可将页面数据拼入用户正文。只关闭后端钩子仍会留下第二条路径。
+资源对话使用 `AgentChatSlot`，已知会话使用 `AgentConversation`，无界面命令使用 `api.agent.turns.submit`。提交只返回是否受理。在内置版中，后端通过 `agentContextProviderHook` 收集工作区上下文，[PR 抽屉](https://github.com/CherryHQ/cherry-studio/blob/dce0c7e904feea3a3b9ed938a31139f21df83c74/plugins/github/src/ui/GitHubPrAgentDrawer.tsx)与[无界面提交](../../../../src/main/ai/agents/agentPluginApi.ts)可将页面数据拼入用户正文。只关闭后端钩子仍会留下第二条路径。
 
 1. 用户提交时捕获 PR、选区和修订。宿主将结构化快照绑定到插件、代次、会话和输入 ID。禁止按正文或当前焦点重新匹配。动态工作区数据独立收集，限制预算并支持取消。按来源去重、限制大小并标明不可信内容。
 2. [Harness 适配器](2026-10-17-agent-harness-boundaries.md)在组装请求时检查权限，覆盖排队输入、重试和后台运行。撤权时取消收集，丢弃迟到数据，刷新缓存分区或在安全边界重建。已发送内容与历史无法撤回。分别验证 Claude Code 会话提示词与单次输入。Codex、ACP 或其他适配器缺少可靠边界时提供手动附加。

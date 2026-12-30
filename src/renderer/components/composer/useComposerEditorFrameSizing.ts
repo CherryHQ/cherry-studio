@@ -294,7 +294,7 @@ export function useComposerEditorFrameSizing({
   const [requestedManualHeight, setManualHeight] = useState<number | null>(null)
   const manualHeight = requestedManualHeight === null ? null : Math.min(requestedManualHeight, maxHeight)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const frame = frameRef.current
     if (!frame || !layerActive) return
     const stage = frame.closest<HTMLElement>('[data-composer-stage]')

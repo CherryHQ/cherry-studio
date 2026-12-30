@@ -210,39 +210,48 @@ describe('CI preparation and preflight', () => {
     }
   )
 
-  it('invalidates the workspace cache when an input is renamed without changing its bytes', () => {
-    const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-cache-key-'))
-    directories.push(cwd)
-    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
-    const pkg = 'packages/agent-runtime-example'
-    mkdirSync(join(cwd, pkg, 'src'), { recursive: true })
-    git('init', '-q')
-    const before = `${pkg}/src/cli.ts`
-    const after = `${pkg}/src/command.ts`
-    writeFileSync(join(cwd, before), 'export {}')
-    git('add', '.')
-    const script = join(process.cwd(), 'scripts/validation/workspaceCacheKey.mjs')
-    const key = () =>
-      execFileSync(process.execPath, [script], {
-        cwd,
-        encoding: 'utf8',
-        env: { ...process.env, RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64' }
-      }).trim()
-    const initial = key()
-    for (const dir of ['dist', 'node_modules']) {
-      mkdirSync(join(cwd, pkg, dir))
-      writeFileSync(join(cwd, pkg, dir, 'generated.js'), 'generated')
-    }
-    git('add', '.')
-    expect(key()).toBe(initial)
-    git('mv', before, after)
-    expect(readFileSync(join(cwd, after), 'utf8')).toBe('export {}')
-    expect(key()).not.toBe(initial)
-    git('mv', after, before)
-    expect(key()).toBe(initial)
-    writeFileSync(join(cwd, before), 'export const changed = true')
-    expect(key()).not.toBe(initial)
+  it('restores the same UI exports it saves on a cold build', () => {
+    const paths = (name: string) => step(name).with.path.trim().split('\n')
+    const saved = paths('Save workspace build cache')
+    expect(saved).toContain('packages/ui/dist')
+    expect(paths('Restore workspace build cache')).toEqual(saved)
   })
+
+  it.each(['packages/agent-runtime-example', 'packages/ui'])(
+    'invalidates the workspace cache when a %s input changes',
+    (pkg) => {
+      const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-cache-key-'))
+      directories.push(cwd)
+      const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+      mkdirSync(join(cwd, pkg, 'src'), { recursive: true })
+      git('init', '-q')
+      const before = `${pkg}/src/cli.ts`
+      const after = `${pkg}/src/command.ts`
+      writeFileSync(join(cwd, before), 'export {}')
+      git('add', '.')
+      const script = join(process.cwd(), 'scripts/validation/workspaceCacheKey.mjs')
+      const key = () =>
+        execFileSync(process.execPath, [script], {
+          cwd,
+          encoding: 'utf8',
+          env: { ...process.env, RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64' }
+        }).trim()
+      const initial = key()
+      for (const dir of ['dist', 'node_modules']) {
+        mkdirSync(join(cwd, pkg, dir))
+        writeFileSync(join(cwd, pkg, dir, 'generated.js'), 'generated')
+      }
+      git('add', '.')
+      expect(key()).toBe(initial)
+      git('mv', before, after)
+      expect(readFileSync(join(cwd, after), 'utf8')).toBe('export {}')
+      expect(key()).not.toBe(initial)
+      git('mv', after, before)
+      expect(key()).toBe(initial)
+      writeFileSync(join(cwd, before), 'export const changed = true')
+      expect(key()).not.toBe(initial)
+    }
+  )
 
   it('checks formatting without installing workspace dependencies', () => {
     const format = workflow.jobs.changes.steps.find((step: { name?: string }) => step.name === 'Check formatting')

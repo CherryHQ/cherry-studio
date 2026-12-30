@@ -8,8 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
-import { BaseService, Injectable, ServiceContainer } from '@main/core/lifecycle'
+import { BaseService, Emitter, Injectable, ServiceContainer } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
+import { t } from '@main/i18n'
 
 import { ChannelAdapter, type ChannelAdapterConfig } from '../ChannelAdapter'
 import { loadChannelAdapter } from '../channelAdapterLoader'
@@ -17,7 +18,8 @@ import { ChannelManager } from '../ChannelManager'
 import { channelMessageHandler } from '../ChannelMessageHandler'
 
 const mocks = vi.hoisted(() => ({
-  getLifecycleState: vi.fn(),
+  getAgent: vi.fn(),
+  onAgentUpdated: vi.fn(),
   resumeListeners: new Set<() => void>(),
   onResume: vi.fn((listener: () => void) => {
     mocks.resumeListeners.add(listener)
@@ -62,7 +64,8 @@ vi.mock('@logger', () => ({
 
 vi.mock('@data/services/AgentService', () => ({
   agentService: {
-    getLifecycleState: mocks.getLifecycleState
+    getAgent: mocks.getAgent,
+    onAgentUpdated: mocks.onAgentUpdated
   }
 }))
 
@@ -128,7 +131,8 @@ describe('ChannelManager', () => {
     BaseService.resetInstances()
     ServiceContainer.reset()
     vi.clearAllMocks()
-    mocks.getLifecycleState.mockReturnValue('active')
+    mocks.getAgent.mockReturnValue({ type: 'pi-durable' })
+    mocks.onAgentUpdated.mockReturnValue({ dispose: vi.fn() })
     mocks.resumeListeners.clear()
     vi.mocked(application.get).mockImplementation((name: string) => {
       if (name === 'PowerService') return { onResume: mocks.onResume } as never
@@ -186,6 +190,18 @@ describe('ChannelManager', () => {
     } finally {
       existing.mockRestore()
     }
+  })
+
+  it('does not activate a QR channel while its local runtime is disabled', async () => {
+    const window = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    vi.mocked(application.get('WindowManager').getWindow).mockReturnValueOnce(window as unknown as BrowserWindow)
+    rows = [makeChannel({ type: 'wechat', config: { token_path: '', allowed_chat_ids: [] }, isActive: false })]
+    mocks.getAgent.mockReturnValue({ type: 'local', localRuntime: { enabled: false } })
+    await manager.start()
+
+    expect(manager.beginQrLogin('first-window', 'ch-1', 'first-attempt')).toBe(false)
+    expect(channelService.updateChannel).not.toHaveBeenCalled()
+    expect(window.listenerCount('closed')).toBe(0)
   })
 
   it('routes each QR attempt to its sole owner and ignores other windows and stale cancellations', async () => {
@@ -253,7 +269,7 @@ describe('ChannelManager', () => {
 
   it('connects only when both channel intent and Agent lifecycle are active', async () => {
     rows = [makeChannel(), makeChannel({ id: 'ch-paused', isActive: false })]
-    mocks.getLifecycleState.mockImplementation((agentId) => (agentId === 'agent-1' ? 'active' : 'trashed'))
+    mocks.getAgent.mockImplementation((agentId) => (agentId === 'agent-1' ? { type: 'pi-durable' } : null))
 
     await manager.start()
     await vi.waitFor(() => expect(adapters).toHaveLength(1))
@@ -262,10 +278,36 @@ describe('ChannelManager', () => {
     expect(adapters[0].connect).toHaveBeenCalledOnce()
   })
 
+  it('follows effective local runtime availability without turning on manually paused channels', async () => {
+    const updates = new Emitter<{ agentId: string; updates: { localRuntime: { enabled: boolean } } }>()
+    mocks.onAgentUpdated.mockImplementation(updates.event)
+    const setEnabled = (enabled: boolean) => {
+      mocks.getAgent.mockReturnValue({ type: 'local', localRuntime: { enabled } })
+      updates.fire({ agentId: 'agent-1', updates: { localRuntime: { enabled } } })
+    }
+    rows = [makeChannel(), makeChannel({ id: 'ch-paused', isActive: false })]
+    setEnabled(false)
+    await manager._doInit()
+    await manager.reconcileChannel('ch-1')
+    expect(adapters).toHaveLength(0)
+
+    setEnabled(true)
+    await vi.waitFor(() => expect(adapters).toHaveLength(1))
+    expect(adapters[0].channelId).toBe('ch-1')
+    setEnabled(false)
+    await vi.waitFor(() => expect(adapters[0].disconnect).toHaveBeenCalledOnce())
+    expect(channelService.updateChannel).not.toHaveBeenCalled()
+    setEnabled(true)
+    await vi.waitFor(() => expect(adapters).toHaveLength(2))
+    expect(adapters[1].channelId).toBe('ch-1')
+    updates.dispose()
+  })
+
   it('forwards system resume to active adapters and unregisters on stop', async () => {
     rows = [makeChannel()]
     await manager._doInit()
     await vi.waitFor(() => expect(adapters).toHaveLength(1))
+    adapters[0].emit('statusChange', { channelId: 'ch-1', connected: true })
 
     expect(mocks.resumeListeners.size).toBe(1)
     for (const listener of mocks.resumeListeners) listener()
@@ -275,12 +317,214 @@ describe('ChannelManager', () => {
     expect(mocks.resumeListeners.size).toBe(0)
   })
 
+  it('wakes Telegram during polling startup and waits for the old poll before restarting', async () => {
+    const { loadChannelAdapter: loadRealAdapter } = await vi.importActual<{
+      loadChannelAdapter: typeof loadChannelAdapter
+    }>('../channelAdapterLoader')
+    vi.mocked(loadChannelAdapter).mockImplementation(loadRealAdapter)
+    rows = [makeChannel()]
+    const startup = Promise.withResolvers<Response>()
+    const registrations: AbortSignal[] = []
+    const ok = (result: unknown) => Response.json({ ok: true, result })
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.endsWith('/getMe')) return ok({ id: 1, is_bot: true, first_name: 'Test', username: 'test_bot' })
+      if (url.endsWith('/deleteWebhook')) {
+        registrations.push(init.signal!)
+        if (registrations.length === 1) return startup.promise
+      }
+      if (url.endsWith('/getUpdates')) {
+        if (!JSON.parse(String(init.body)).timeout) return ok([])
+        return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('stopped'))))
+      }
+      return ok(true)
+    })
+    try {
+      await manager._doInit()
+      await vi.waitFor(() => expect(registrations).toHaveLength(1))
+      expect(manager.getAdapter('ch-1')?.connected).toBe(false)
+      expect(registrations[0].aborted).toBe(false)
+      for (const listener of mocks.resumeListeners) {
+        listener()
+        listener()
+      }
+      expect(registrations[0].aborted).toBe(true)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(registrations).toHaveLength(1)
+      startup.resolve(ok(true))
+      await vi.waitFor(() => expect(manager.getAdapter('ch-1')?.connected).toBe(true))
+      expect(registrations).toHaveLength(2)
+      expect(loadChannelAdapter).toHaveBeenCalledOnce()
+    } finally {
+      startup.resolve(ok(true))
+      await manager._doStop()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  function simulateOutage() {
+    rows = [makeChannel()]
+    const connect = vi.fn().mockRejectedValue(new Error('offline'))
+    vi.mocked(loadChannelAdapter).mockImplementation(async (channel, agentId) => {
+      const adapter = new MockAdapter({
+        channelId: channel.id,
+        channelType: channel.type,
+        agentId,
+        channelConfig: channel.config
+      })
+      adapter.connect = connect
+      return adapter
+    })
+    return connect
+  }
+
+  it.each([
+    { signal: 'network', failures: 9 },
+    { signal: 'wake', failures: 10 }
+  ])('advances one pending retry on $signal without resetting backoff', async ({ signal, failures }) => {
+    vi.useFakeTimers()
+    try {
+      const connect = simulateOutage()
+      const cache = MockMainCacheServiceExport.cacheService
+      await manager._doInit()
+      await vi.advanceTimersByTimeAsync(0)
+      for (let i = 1; i < failures; i++) await vi.advanceTimersToNextTimerAsync()
+      expect(connect).toHaveBeenCalledTimes(failures)
+      expect(rows[0].isActive).toBe(true)
+      expect(cache.getShared('channel.status.ch-1')).toMatchObject({ connected: false, error: 'offline' })
+
+      const online = cache.subscribeSharedChange.mock.calls.find(([key]) => key === 'network.online')![1]
+      online(true, true, 'network.online')
+      online(false, true, 'network.online')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(connect).toHaveBeenCalledTimes(failures)
+      for (let i = 0; i < 2; i++) {
+        if (signal === 'network') {
+          online(true, false, 'network.online')
+        } else {
+          for (const listener of mocks.resumeListeners) listener()
+        }
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(connect).toHaveBeenCalledTimes(failures + 1)
+
+      connect.mockResolvedValue(undefined)
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1)
+      expect(connect).toHaveBeenCalledTimes(failures + 1)
+      await vi.advanceTimersByTimeAsync(2 * 60_000 + 1)
+      expect(connect).toHaveBeenCalledTimes(failures + 2)
+      online(true, false, 'network.online')
+      await vi.advanceTimersByTimeAsync(12 * 60_000)
+      expect(connect).toHaveBeenCalledTimes(failures + 2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['network', 'wake'])(
+    'remembers one %s signal during a slow retry until that attempt fails',
+    async (signal) => {
+      vi.useFakeTimers()
+      const attempt = Promise.withResolvers<void>()
+      try {
+        const connect = simulateOutage()
+        await manager._doInit()
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+        expect(connect).toHaveBeenCalledTimes(10)
+        connect.mockReturnValueOnce(attempt.promise)
+        await vi.advanceTimersToNextTimerAsync()
+        const cache = MockMainCacheServiceExport.cacheService
+        const online = cache.subscribeSharedChange.mock.calls.find(([key]) => key === 'network.online')![1]
+        for (let i = 0; i < 2; i++) {
+          if (signal === 'network') {
+            online(true, false, 'network.online')
+          } else {
+            for (const listener of mocks.resumeListeners) listener()
+          }
+        }
+        await vi.advanceTimersByTimeAsync(1)
+        expect(connect).toHaveBeenCalledTimes(11)
+
+        attempt.reject(new Error('stale request'))
+        await vi.advanceTimersByTimeAsync(1)
+        expect(connect).toHaveBeenCalledTimes(12)
+        await vi.advanceTimersByTimeAsync(9 * 60_000)
+        expect(connect).toHaveBeenCalledTimes(12)
+        await vi.advanceTimersByTimeAsync(3 * 60_000)
+        expect(connect).toHaveBeenCalledTimes(13)
+      } finally {
+        attempt.resolve()
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it('warns on the first failure after two hours without moving the next retry', async () => {
+    vi.useFakeTimers()
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    const pending = Promise.withResolvers<void>()
+    try {
+      const connect = simulateOutage()
+      const status = () => MockMainCacheServiceExport.cacheService.getShared('channel.status.ch-1')
+      await manager._doInit()
+      await vi.advanceTimersByTimeAsync(2 * 60 * 60_000)
+      expect(status()).toMatchObject({ connected: false, error: 'offline' })
+      const attempts = connect.mock.calls.length
+
+      connect.mockReturnValueOnce(pending.promise)
+      // The initial nine waits total 243 seconds. Ten-minute waits keep that offset.
+      await vi.advanceTimersByTimeAsync(243_000 - 1)
+      expect(connect).toHaveBeenCalledTimes(attempts)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(connect).toHaveBeenCalledTimes(attempts + 1)
+      expect(status()).toMatchObject({ error: 'offline' })
+      pending.reject(new Error('DNS unavailable'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(status()).toMatchObject({ error: t('common.channel_retry_attention', { error: 'DNS unavailable' }) })
+
+      await vi.advanceTimersByTimeAsync(23 * 60 * 60_000)
+      const afterOneDay = connect.mock.calls.length
+      connect.mockResolvedValue(undefined)
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(connect).toHaveBeenCalledTimes(afterOneDay + 1)
+      const adapter = manager.getAdapter('ch-1')!
+      expect(status()).toMatchObject({ error: t('common.channel_retry_attention', { error: 'offline' }) })
+      adapter.emit('statusChange', { channelId: 'ch-1', connected: true })
+      expect(status()).toEqual({ channelId: 'ch-1', connected: true })
+      await vi.advanceTimersByTimeAsync(30_000)
+      adapter.emit('statusChange', { channelId: 'ch-1', connected: false, error: 'dropped' }, { recovery: 'resume' })
+      expect(status()).toMatchObject({ connected: false, error: 'dropped' })
+    } finally {
+      pending.resolve()
+      random.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('rechecks agent lifecycle before retrying even when an archive event was missed', async () => {
+    vi.useFakeTimers()
+    try {
+      rows = [makeChannel()]
+      await manager._doInit()
+      await vi.advanceTimersByTimeAsync(0)
+      const adapter = adapters[0]
+      const reconnect = vi.spyOn(adapter, 'reconnect')
+      adapter.emit('statusChange', { channelId: 'ch-1', connected: false }, { recovery: 'resume' })
+      mocks.getAgent.mockReturnValue(null)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(adapter.disconnect).toHaveBeenCalledOnce()
+      expect(reconnect).not.toHaveBeenCalled()
+      expect(adapters).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('treats archive and restore events as hints and preserves channel intent', async () => {
     rows = [makeChannel()]
     await manager._doInit()
     await vi.waitFor(() => expect(adapters).toHaveLength(1))
 
-    mocks.getLifecycleState.mockReturnValue('trashed')
+    mocks.getAgent.mockReturnValue(null)
     manager.reconcileAgent('agent-1', true)
     await vi.waitFor(() => expect(adapters[0].disconnect).toHaveBeenCalledOnce())
 
@@ -289,7 +533,7 @@ describe('ChannelManager', () => {
     expect(channelService.updateChannel).not.toHaveBeenCalled()
     expect(channelMessageHandler.clearSessionTracker).toHaveBeenCalledWith('agent-1')
 
-    mocks.getLifecycleState.mockReturnValue('active')
+    mocks.getAgent.mockReturnValue({ type: 'pi-durable' })
     manager.reconcileAgent('agent-1')
     await vi.waitFor(() => expect(adapters).toHaveLength(2))
     expect(adapters[1].connect).toHaveBeenCalledOnce()

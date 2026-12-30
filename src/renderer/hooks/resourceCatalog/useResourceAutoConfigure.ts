@@ -8,8 +8,8 @@ import { getBuiltInMcpServerDescriptionLabelKey } from '@renderer/i18n/label'
 import { fetchGenerate } from '@renderer/utils/aiGeneration'
 import {
   type AutoConfigCatalogs,
-  type AutoConfigKind,
   type AutoConfigDraft,
+  type AutoConfigKind,
   buildAutoConfigInput,
   getFeaturedMcpName,
   parseAutoConfigDraft,
@@ -17,6 +17,8 @@ import {
   RESOURCE_AUTO_CONFIG_SYSTEM_PROMPT,
   toFeaturedMcpId
 } from '@renderer/utils/resourceCatalog'
+import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
+import type { LocalAgentBrowserControlMode } from '@shared/ai/localAgent'
 import type { AgentType } from '@shared/data/types/agent'
 import { canSelectMcpServer } from '@shared/utils/mcp'
 
@@ -28,6 +30,12 @@ export type AutoConfigProgressView = {
   tools: { done: boolean; picks: string[] }
   /** Agent only. */
   skills: { done: boolean; picks: string[] }
+}
+
+const EMPTY_CATALOGS: AutoConfigCatalogs = {
+  skills: [],
+  knowledgeBases: [],
+  mcpServers: []
 }
 
 /**
@@ -42,6 +50,14 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
   const mcpCatalog = useBuiltinMcpCatalog()
   const { mcpServers, featured, isLoading: mcpLoading } = mcpCatalog
 
+  const installedMcpCatalog = useMemo(
+    () =>
+      mcpServers
+        .filter((server) => server.isActive && canSelectMcpServer(server, 'auto'))
+        .map(({ id, name, description }) => ({ id, name, description })),
+    [mcpServers]
+  )
+
   const catalogs = useMemo<AutoConfigCatalogs>(
     () => ({
       skills: skills
@@ -49,9 +65,7 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
         .map(({ id, name, description }) => ({ id, name, description })),
       knowledgeBases: bases.map(({ id, name }) => ({ id, name })),
       mcpServers: [
-        ...mcpServers
-          .filter((server) => server.isActive && canSelectMcpServer(server, 'auto'))
-          .map(({ id, name, description }) => ({ id, name, description })),
+        ...installedMcpCatalog,
         ...featured.map((preset) => ({
           id: toFeaturedMcpId(preset.name),
           name: preset.name,
@@ -59,7 +73,18 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
         }))
       ]
     }),
-    [bases, featured, mcpServers, skills, t]
+    [bases, featured, installedMcpCatalog, skills, t]
+  )
+
+  const localSkills = useMemo(
+    () =>
+      skills.filter(
+        (skill) =>
+          skill.source !== 'builtin' &&
+          skill.isGlobalEnabled &&
+          (skill.folderName ?? '').toLowerCase() !== 'cherry-computer'
+      ),
+    [skills]
   )
 
   const generate = useCallback(
@@ -68,18 +93,43 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
       ...request
     }: {
       agentType: AgentType
+      localRuntime?: { presetId?: string; browserControl?: LocalAgentBrowserControlMode } | null
       purpose: string
       name: string
       signal: AbortSignal
       onProgress?: (progress: AutoConfigProgressView) => void
     }): Promise<AutoConfigDraft | null> => {
       const { onProgress, ...input } = request
+      const isLocal = kind === 'agent' && input.agentType === 'local'
+      const localCaps =
+        isLocal && input.localRuntime != null ? resolveEffectiveLocalRuntimeCapabilities(input.localRuntime) : undefined
+      const requestCatalogs: AutoConfigCatalogs = !isLocal
+        ? catalogs
+        : localCaps && !localCaps.supportsSessionMcp
+          ? EMPTY_CATALOGS
+          : {
+              skills: localSkills
+                .filter(
+                  (skill) =>
+                    (localCaps?.supportsBrowserMcp ?? true) ||
+                    (skill.folderName ?? '').toLowerCase() !== 'cherry-browser'
+                )
+                .map(({ id, name, description }) => ({ id, name, description })),
+              knowledgeBases: catalogs.knowledgeBases,
+              mcpServers: installedMcpCatalog
+            }
       const nameOf = (items: { id: string; name: string }[], ids: string[]) =>
         ids.flatMap((id) => items.find((item) => item.id === id)?.name ?? [])
       let streamed = ''
       const text = await fetchGenerate({
         prompt: RESOURCE_AUTO_CONFIG_SYSTEM_PROMPT,
-        content: buildAutoConfigInput({ kind, catalogs, purpose: input.purpose, name: input.name }),
+        content: buildAutoConfigInput({
+          kind,
+          agentType: input.agentType,
+          catalogs: requestCatalogs,
+          purpose: input.purpose,
+          name: input.name
+        }),
         throwOnError: true,
         signal,
         utilityTask: true,
@@ -93,18 +143,18 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
                 tools: {
                   done: tools.done,
                   picks: [
-                    ...nameOf(catalogs.mcpServers, tools.mcpServerIds),
+                    ...nameOf(requestCatalogs.mcpServers, tools.mcpServerIds),
                     ...(tools.enableWebSearch ? [t('library.config.dialogs.create.result.web_search')] : [])
                   ]
                 },
-                skills: { done: skills.done, picks: nameOf(catalogs.skills, skills.skillIds) }
+                skills: { done: skills.done, picks: nameOf(requestCatalogs.skills, skills.skillIds) }
               })
             }
           : undefined
       })
-      return parseAutoConfigDraft(text, { kind, catalogs })
+      return parseAutoConfigDraft(text, { kind, catalogs: requestCatalogs })
     },
-    [catalogs, kind, t]
+    [catalogs, installedMcpCatalog, kind, localSkills, t]
   )
 
   /** Installs the featured servers among `ids` and returns the IDs with their real server IDs; throws on a failed install. */

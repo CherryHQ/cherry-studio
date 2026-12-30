@@ -1,13 +1,13 @@
 import { type RefObject, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { AgentSessionSidebarBadgeSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button } from '@cherrystudio/ui'
 import type { SessionCustomGroupTarget } from '@renderer/components/chat/actions/sessionItemActions'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { useConversationListShortcuts } from '@renderer/components/chat/resourceList/useConversationListShortcuts'
 import { useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
+import type { AgentSessionSidebarBadgeSlotContribution } from '@renderer/utils/agentPluginSlots'
 import {
   type AgentSessionDisplayMode,
   isSystemWorkspaceSession,
@@ -218,7 +218,7 @@ export function SessionListBody({
         </ResourceList.ErrorState>
       }
       emptyFallback={
-        <div className="text-muted-foreground mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words">
+        <div className="mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words text-muted-foreground">
           {t('agent.session.empty.title')}
         </div>
       }

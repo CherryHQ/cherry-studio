@@ -1,7 +1,8 @@
 import * as z from 'zod'
 
 import { parseUnifiedDiffFiles } from '../diffFileTreeModel'
-import type { ReviewTarget } from './surfaces'
+import { quotePreview } from '../review'
+import type { ExpectedGitHubRepo } from './rpcContract'
 
 const line = z.object({ text: z.string(), left: z.int().positive().optional(), right: z.int().positive().optional() })
 const file = z.object({ path: z.string(), previous: z.string(), lines: z.array(line) })
@@ -64,20 +65,11 @@ export function reviewFiles(diff: string, truncated = false) {
   return { files, clipped: false }
 }
 
-export function quoteReview(target: ReviewTarget, model: unknown, intent: unknown) {
-  const { file: index, start, end, side } = selection.parse(intent)
-  const { headRefOid, baseRefOid, files } = comparison.parse(model)
-  const selected = files[index]
-  if (!selected || end < start || end - start >= 100) throw new Error('Invalid review range')
-  const lines = selected.lines.filter((row) => {
-    const n = row[side]
-    return n !== undefined && n >= start && n <= end
-  })
-  if (lines.length !== end - start + 1 || lines.some((row, i) => row[side] !== start + i))
-    throw new Error('Unavailable diff lines')
-  const path = side === 'left' ? selected.previous : selected.path
-  const ref = `${target.host}/${target.owner}/${target.repo}#${target.number}`
-  const source = `${ref} ${baseRefOid}...${headRefOid} ${JSON.stringify(path)} ${side.toUpperCase()} L${start}–${end}`
-  const preview = source + '\n' + lines.map((l) => l.text.slice(1)).join('\n')
+export type ReviewRange = z.infer<typeof selection>
+export type ReviewComparison = z.infer<typeof comparison>
+
+export function quoteReview(target: ExpectedGitHubRepo & { number: number }, model: unknown, intent: unknown) {
+  const preview = quotePreview(target, comparison.parse(model), selection.parse(intent))
+  if (preview === undefined) throw new Error('Unavailable diff lines')
   return { kind: 'quote' as const, preview }
 }

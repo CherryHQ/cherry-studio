@@ -12,6 +12,7 @@ import { application } from '@application'
 import { ToolApprovalPromptSchema, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import type { LocalAgentLeaseInput } from '@main/ai/mcp/LocalAgentMcpBridgeService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
@@ -52,6 +53,7 @@ import { finalObservedParts, observedParts } from './observedParts'
 vi.mock('../../agentSession/localContext', () => ({
   localContext: () => ({ id: 'local-context', runtimeKind: 'local', localProviderId: 'local-backend' }),
   localBindingMatches: () => true,
+  computeLocalAgentProfileSignature: () => '',
   bindLocalContext: (id: string, nativeThreadId: string) => ({
     id,
     runtimeKind: 'local',
@@ -325,6 +327,7 @@ describe('local protocol processes', () => {
     const bridge = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) =>
       name === 'LocalAgentMcpBridgeService'
         ? {
+            issueRedactionLease: async () => undefined,
             issueBrowserLease: async ({ sessionId }: { sessionId: string }) => ({
               url: 'http://127.0.0.1:45555/' + sessionId,
               token: sessionId,
@@ -4315,6 +4318,80 @@ describe('local protocol processes', () => {
     }
   })
 
+  it('rebuilds idle ACP sessions when a previously absent redaction endpoint becomes available', async () => {
+    let available = false
+    MockApplicationUtils.setService('LocalAgentMcpBridgeService', {
+      issueRedactionLease: async () => undefined,
+      canIssueRedactionLease: () => available
+    })
+    const { connection } = create('acp', 'normal')
+    const binding = vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
+      ...connection.localRuntime,
+      encryptedEnv: null
+    })
+    try {
+      await connection.start(cwd)
+      expect((await readWire()).find((frame) => frame.method === 'session/new')?.params.mcpServers).toEqual([])
+      expect(await connection.reconcile({ headless: false })).toBe('current')
+      available = true
+      expect(await connection.reconcile({ headless: false })).toBe('rebuild')
+    } finally {
+      binding.mockRestore()
+    }
+  })
+
+  it.each(['acp-http-mcp', 'normal'])(
+    'supplies an independent redaction endpoint for interactive custom ACP (%s)',
+    async (scenario) => {
+      const dispose = vi.fn(async () => {})
+      const issueRedactionLease = vi.fn(async (_input: LocalAgentLeaseInput) => ({
+        url: 'http://127.0.0.1:45555/redaction',
+        token: 'session-token',
+        dispose
+      }))
+      const bridge = vi
+        .spyOn(application, 'getExisting')
+        .mockImplementation(((name: string) =>
+          name === 'LocalAgentMcpBridgeService'
+            ? { issueRedactionLease }
+            : undefined) as typeof application.getExisting)
+      try {
+        const run = create('acp', scenario)
+        await run.connection.start(cwd)
+        const [{ signal }] = issueRedactionLease.mock.calls[0]
+        expect(signal.aborted).toBe(false)
+        const closing = run.closeAndDrain()
+        expect(signal.aborted).toBe(true)
+        await closing
+        const servers = (await readWire()).find((frame) => frame.method === 'session/new')?.params.mcpServers
+        expect(servers).toHaveLength(1)
+        expect(servers[0]).toMatchObject(
+          scenario === 'acp-http-mcp'
+            ? {
+                name: 'cherry_redaction',
+                type: 'http',
+                url: 'http://127.0.0.1:45555/redaction',
+                headers: [{ name: 'Authorization', value: 'Bearer session-token' }]
+              }
+            : {
+                name: 'cherry_redaction',
+                command: process.execPath,
+                env: expect.arrayContaining([{ name: 'CHERRY_MCP_TOKEN', value: 'session-token' }])
+              }
+        )
+        expect(dispose).toHaveBeenCalledTimes(1)
+        for (const preset of [undefined, 'openclaw']) {
+          const skipped = create('acp', 'normal', undefined, preset, undefined, !preset)
+          await skipped.connection.start(cwd)
+          await skipped.closeAndDrain()
+        }
+        expect(issueRedactionLease).toHaveBeenCalledTimes(1)
+      } finally {
+        bridge.mockRestore()
+      }
+    }
+  )
+
   it('injects HTTP or stdio shim MCP for ACP presets, skips custom ACP by default, auto-allows injected automation prompts, and disposes lease', async () => {
     const disposals: Array<ReturnType<typeof vi.fn>> = []
     const issueBrowserLease = vi.fn(async () => {
@@ -4328,7 +4405,8 @@ describe('local protocol processes', () => {
       }
     })
     const existingSpy = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) => {
-      if (name === 'LocalAgentMcpBridgeService') return { issueBrowserLease }
+      if (name === 'LocalAgentMcpBridgeService')
+        return { issueBrowserLease, issueRedactionLease: async () => undefined }
       if (name === 'PreferenceService') {
         return { get: (key: string) => key === 'app.browser.agent_control.enabled' }
       }

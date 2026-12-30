@@ -99,13 +99,16 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
   let liveInteraction: (() => ToolGuardInteractionState) | undefined
   const pending = new Map<string, { binding: string; result: Promise<PermissionResult> }>()
   const grants = new Map<string, Grant>()
-  const issueGrant = (id: string, grant: Grant) => {
-    if (grants.size >= 256 && !grants.has(id)) {
-      const oldest = grants.keys().next().value
-      if (oldest !== undefined) grants.delete(oldest)
+  // The permission callback gets no directory, so it reuses the one its hook reported.
+  const shellCwds = new Map<string, string>()
+  const setBounded = <T>(entries: Map<string, T>, id: string, value: T) => {
+    if (entries.size >= 256 && !entries.has(id)) {
+      const oldest = entries.keys().next().value
+      if (oldest !== undefined) entries.delete(oldest)
     }
-    grants.set(id, grant)
+    entries.set(id, value)
   }
+  const issueGrant = (id: string, grant: Grant) => setBounded(grants, id, grant)
   function review(
     name: string,
     input: ToolGuardContext['input'],
@@ -262,6 +265,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
       }
       const agentId = typeof opts.agentID === 'string' && opts.agentID.length > 0 ? opts.agentID : undefined
       const subagent = agentId !== undefined
+      const shellCwd = shellCwds.get(opts.toolUseID) ?? config.cwd
       config.onBeforeCall?.(toolName, input, opts.toolUseID)
 
       // acceptEdits edits inside SDK working directories never hit this callback; arriving here means escalation.
@@ -367,7 +371,9 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
           checkCommand({
             command,
             dialect: dialect ?? 'bash',
-            cwd: config.cwd,
+            cwd: shellCwd,
+            workspacePath: config.cwd,
+            agentDataPath: config.agentDataPath,
             builtinRole: config.builtinRole,
             permissionMode: mode
           })
@@ -380,6 +386,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
             builtinRole: config.builtinRole,
             pluginDirectories: config.pluginDirectories,
             cwd: config.cwd,
+            shellCwd,
             agentDataPath: config.agentDataPath,
             skillRoots: config.skillRoots,
             interaction: interactionState,
@@ -395,8 +402,9 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
               runtime: 'claude-code',
               toolName,
               args: input,
-              cwd: config.cwd,
+              cwd: shellCwd,
               workspacePath: config.cwd,
+              agentDataPath: config.agentDataPath,
               builtinRole: config.builtinRole,
               permissionMode,
               checkReadOnly: permissionMode === 'plan',
@@ -574,6 +582,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
       id?: string
     ) {
       if (id) grants.delete(id)
+      if (id && ctx.shellCwd) setBounded(shellCwds, id, ctx.shellCwd)
       const target = identity?.(ctx.toolName)
       const mount = hostedApproval(target, session, ctx.toolName, ctx.input)
       const native = await evaluateToolGuards(rules, ctx)

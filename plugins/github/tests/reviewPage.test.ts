@@ -1,55 +1,63 @@
 // @vitest-environment jsdom
-import { runInNewContext } from 'node:vm'
-
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
 import labels from '../src/locales/en-us.json'
-import html from '../src/page.html?raw'
 import { quoteReview } from '../src/server/reviewDraft'
+import { reviewModel } from '../src/ui/__tests__/reviewModel'
+import { openPage } from './pageFixture'
 
-async function openPage(route: string, data: object) {
-  const page = new DOMParser().parseFromString(html, 'text/html')
-  const fetch = async () => Response.json({ route, data: { labels, ...data } })
-  runInNewContext(page.querySelector('script[type=module]')!.textContent, { document: page, fetch })
-  await vi.waitFor(() => expect(page.querySelector('h1')).toBeTruthy())
-  return page
-}
+it('keeps the unsent review draft through a failed refresh and retry', async () => {
+  const page = openPage('detail', reviewModel(), vi.fn())
+  const draft = () => screen.findByPlaceholderText<HTMLTextAreaElement>(labels['pr.overview.add_comment_placeholder'])
+  fireEvent.change(await draft(), { target: { value: 'Review in progress' } })
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }))
+  act(() => page.invalidate())
+  fireEvent.click(await screen.findByRole('button', { name: 'GitHub' }))
+  await waitFor(async () => expect((await draft()).value).toBe('Review in progress'))
+})
 
-it('shows failed checks outside the loaded results and distinguishes row clipping from byte truncation', async () => {
-  const page = await openPage('detail', {
-    baseRefOid: 'a'.repeat(40),
-    headRefOid: 'b'.repeat(40),
-    checks: [{ name: 'Quick check', normalizedState: 'SUCCESS' }],
-    checksSummary: { state: 'FAILURE', total: 1001, truncated: true },
-    files: [{ path: 'build', lines: [{ text: 'new mode 100755' }] }],
-    rowLimit: 10000
+it('shows failures outside loaded checks and distinguishes row clipping from byte truncation', async () => {
+  const model = reviewModel({
+    checksSummary: { state: 'FAILURE', failed: 2, pending: 0, passed: 999, total: 1001, truncated: true }
   })
-  expect(page.querySelector('summary')!.textContent).toContain('Failed')
-  expect(page.body.textContent).toContain('Showing 1 of 1001 checks')
-  expect(page.body.textContent).toContain('10000')
-  expect(page.body.textContent).not.toContain('512 KiB')
-  expect(page.querySelector('pre')!.textContent).toContain('new mode 100755')
-  expect(page.querySelector('pre button')).toBeNull()
+  openPage(
+    'detail',
+    { ...model, files: [{ path: 'build', previous: 'build', lines: [{ text: 'new mode 100755' }] }], rowLimit: 10000 },
+    vi.fn()
+  )
+  await userEvent.click(await screen.findByText(labels['pr.tabs.checks']))
+  await screen.findByText(/Showing 1 of 1001 checks/)
+  expect(document.body.textContent).toContain('2 checks failed')
+  await userEvent.click(screen.getByText(labels['inbox.tabs.code']))
+  await screen.findByText('new mode 100755')
+  expect(document.body.textContent).toContain('10000')
+  expect(document.body.textContent).not.toContain('512 KiB')
+  expect(screen.queryByRole('button', { name: / L1$/ })).toBeNull()
 })
 
-it('identifies the open pull request instead of advising another push', async () => {
-  const page = await openPage('create', { ready: false, existing: 42 })
-  expect(page.body.textContent).toContain('#42')
-  expect(page.body.textContent).not.toContain(labels['dialog.create_pr.sync'])
-  expect(page.querySelector('form')).toBeNull()
+it('keeps the rollup failure visible even when none of the loaded rows failed', async () => {
+  const model = reviewModel({
+    checksSummary: { state: 'FAILURE', failed: 0, pending: 0, passed: 1, total: 1001, truncated: true }
+  })
+  openPage('detail', model, vi.fn())
+  await userEvent.click(await screen.findByText(labels['pr.tabs.checks']))
+  const summary = await screen.findByText(/Showing 1 of 1001 checks/)
+  expect(summary.textContent).toContain(labels['pr.checks.state.failure'])
+  expect(summary.textContent).not.toContain('0 checks failed')
 })
 
-it.each(['left', 'right'] as const)('limits the %s selection to the exact preview the host receives', async (side) => {
+it('identifies an existing pull request instead of advising another push', async () => {
+  openPage('create', { owner: 'demo', repo: 'app', ready: false, existing: 42 }, vi.fn())
+  await screen.findByText(/#42/)
+  expect(screen.queryByText(labels['dialog.create_pr.sync'])).toBeNull()
+  expect(document.querySelector('form')).toBeNull()
+})
+
+it.each(['left', 'right'] as const)('bounds the %s selection by the exact preview the host receives', async (side) => {
   const data = {
-    host: 'tenant.ghe.com',
-    owner: 'demo',
-    repo: 'app',
-    number: 42,
-    title: 'Rename',
-    labels,
-    checks: [],
-    baseRefOid: 'a'.repeat(40),
-    headRefOid: 'b'.repeat(40),
+    ...reviewModel({ host: 'tenant.ghe.com', owner: 'demo', repo: 'app', number: 42 }),
     files: [
       {
         path: 'src/new.ts',
@@ -59,30 +67,21 @@ it.each(['left', 'right'] as const)('limits the %s selection to the exact previe
     ]
   }
   const intent = { file: 0, side, start: 1, end: 2 }
-  const previewLimit = quoteReview(data, data, intent).preview.length
-  const model = { route: 'detail', data, modelId: 'model', previewLimit }
-  const fetch = vi
-    .fn()
-    .mockResolvedValueOnce(Response.json(model))
-    .mockResolvedValue(new Response(null, { status: 202 }))
-  const page = new DOMParser().parseFromString(html, 'text/html')
-  runInNewContext(page.querySelector('script[type=module]')!.textContent, { document: page, fetch })
-  await vi.waitFor(() => expect(page.querySelector('.action')).toBeTruthy())
-  const button = page.querySelector<HTMLButtonElement>('.action')!
-  const select = (line: number) => {
-    const label = (side === 'left' ? '−' : '+') + ' L' + line
-    const control = [...page.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label)!
-    control.dispatchEvent(new MouseEvent('click', { shiftKey: line !== 1 }))
-  }
+  const limit = quoteReview(data, data, intent).preview.length
+  const transport = vi.fn(() => ({ status: 'done' }))
+  openPage('detail', data, transport, limit)
+  await userEvent.click(await screen.findByText(labels['inbox.tabs.code']))
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: labels['inbox.code.quote'] })
+  const select = (line: number) =>
+    fireEvent.click(screen.getByRole('button', { name: (side === 'left' ? '−' : '+') + ' L' + line }), {
+      shiftKey: line !== 1
+    })
   select(1)
   select(3)
   expect(button.disabled).toBe(true)
-  expect(page.querySelector('.toolbar')!.textContent).toContain(previewLimit + 1 + ' / ' + previewLimit)
+  expect(document.body.textContent).toContain(limit + 1 + ' / ' + limit)
   select(2)
   expect(button.disabled).toBe(false)
-  button.click()
-  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ modelId: model.modelId, intent })
-  select(3)
-  await vi.waitFor(() => expect(button.hasAttribute('aria-busy')).toBe(false))
-  expect(button.disabled).toBe(true)
+  fireEvent.click(button)
+  await waitFor(() => expect(transport).toHaveBeenCalledExactlyOnceWith('/intent', intent))
 })

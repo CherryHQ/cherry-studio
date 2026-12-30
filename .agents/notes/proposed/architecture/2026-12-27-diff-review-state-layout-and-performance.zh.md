@@ -72,7 +72,7 @@ export interface DiffSessionReviewRecord {
 
 ### 协议与 SDK 契约扩展
 
-对 `@cherrystudio/protocol/ui/diff` 和 `@cherrystudio/plugin-sdk/ui/agent` 的全部新增字段严格保持领域中立（零 VCS 或代码托管平台术语）：
+对 `@cherrystudio/protocol/ui/diff` 和 `src/renderer/utils/agentPluginSlots.ts` 的全部新增字段严格保持领域中立（零 VCS 或代码托管平台术语）：
 
 - **`DiffScopeDescriptor.triggerLabel?: string`**：显示在左侧范围选择器触发器中的简短模式标签（如 `对比分支`），而 `label` 在下拉菜单内保留完整说明（如 `对比分支 · main`）。
 - **`DiffFileSummary.contentDigest?: string`**：内容敏感的版本摘要，只要文件 Diff 内容改变就会变化，绝不能仅由增删行数组成。
@@ -135,7 +135,7 @@ export interface DiffSessionReviewRecord {
 
 ### 1. 确定性范围收敛与延迟历史范围
 
-1. 在 [`packages/plugin-sdk/src/ui/agent/index.ts`](../../../../packages/plugin-sdk/src/ui/agent/index.ts) 的 `AgentDiffSourceContribution` 上增加可选 `listHistoryScopes?(ctx)`。
+1. 在 [`src/renderer/utils/agentPluginSlots.ts`](../../../../src/renderer/utils/agentPluginSlots.ts) 的 `AgentDiffSourceContribution` 上增加可选 `listHistoryScopes?(ctx)`。
 2. 重构 [`vcsDiffSource.ts`](../../../../src/renderer/components/plugins/versionControl/vcsDiffSource.ts)：
    - `listScopes(ctx)` 在单次 `Promise.all` 中并行执行 `status`、`resolveTargetBranch` 与 `getCurrentBranch`，只返回主范围（`comparison`、`working`、`staged`、`unstaged`）。
    - `listHistoryScopes(ctx)` 在用户展开范围下拉菜单（或直接请求某个历史范围）时延迟加载 `turns` 与 `commits`。

@@ -66,17 +66,9 @@
   body {
     display: flex;
     min-height: 100vh;
-    color: var(--foreground);
-    font-size: 14px;
-    line-height: 1.6;
     overflow: hidden;
-    font-family: var(--font-family);
-    text-rendering: optimizeLegibility;
     transition: background-color 0.3s linear;
     background-color: unset;
-
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
 
     -webkit-user-select: none;
     -moz-user-select: none;

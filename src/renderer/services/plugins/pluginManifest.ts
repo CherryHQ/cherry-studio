@@ -1,7 +1,7 @@
 import { COMMAND_REPLACEMENT_SETTING, assertValidPluginId, PLUGIN_ID_PATTERN } from '@cherrystudio/plugin-sdk'
-import { defineExtensionPoint, type ExtensionPoint } from '@cherrystudio/plugin-sdk/ui'
-import { agentRightPanelSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
-import type { PluginExtension } from '@renderer/types/plugin'
+import type { ExtensionPoint, PluginExtension } from '@renderer/types/plugin'
+import { agentRightPanelSlot, agentWorkspaceProvisionerOptionsSlot } from '@renderer/utils/agentPluginSlots'
+import { defineExtensionPoint } from '@renderer/utils/pluginUi'
 import { createPluginManifestSchema } from '@shared/utils/pluginManifest'
 
 const pluginManifestSchema = createPluginManifestSchema(PLUGIN_ID_PATTERN, COMMAND_REPLACEMENT_SETTING)

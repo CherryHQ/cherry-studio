@@ -69,7 +69,8 @@ const ErrorMessage: React.FC<{
   category: ErrorCategory
   providerId?: string
   headingUsesAppOwnedKey?: boolean
-}> = ({ error, category, providerId, headingUsesAppOwnedKey }) => {
+  diagnosisKey: string
+}> = ({ error, category, providerId, headingUsesAppOwnedKey, diagnosisKey }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
   // Custom providers have no built-in label, so fall back to the id only when settings have no name.
@@ -155,7 +156,8 @@ const ErrorMessage: React.FC<{
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
     !(errorStatus === 429 && category === 'quota') &&
-    !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category))
+    !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category)) &&
+    !(errorStatus === 400 && diagnosisKey === 'error.diagnosis.image_count_limit')
   ) {
     return (
       <span>
@@ -403,6 +405,7 @@ const MessageErrorInfo: React.FC<{
               error={error}
               providerId={providerId}
               category={classification.category}
+              diagnosisKey={classification.i18nKey}
               headingUsesAppOwnedKey={useAppOwnedHeading}
             />
           )}

@@ -425,12 +425,12 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       )
     })
 
-    it('installs a valid local directory via PluginManagerService and cleans up on uninstall', async () => {
+    it('installs distinct local directories via PluginManagerService and cleans up independently on uninstall', async () => {
       const first = path.join(tempRoot, 'local-a')
       const second = path.join(tempRoot, 'local-b')
       await Promise.all([fs.promises.mkdir(first, { recursive: true }), fs.promises.mkdir(second, { recursive: true })])
-      await fs.promises.writeFile(path.join(first, 'SKILL.md'), '---\nname: same-name\ndescription: First\n---')
-      await fs.promises.writeFile(path.join(second, 'SKILL.md'), '---\nname: same-name\ndescription: Second\n---')
+      await fs.promises.writeFile(path.join(first, 'SKILL.md'), '---\nname: skill-a\ndescription: First\n---')
+      await fs.promises.writeFile(path.join(second, 'SKILL.md'), '---\nname: skill-b\ndescription: Second\n---')
 
       const firstInstalled = await installSkillFromDirectory(manager, { directoryPath: first })
       const secondInstalled = await installSkillFromDirectory(manager, { directoryPath: second })
@@ -443,6 +443,131 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       await manager.uninstall(firstInstalled.sourcePluginId!)
       expect(agentGlobalSkillService.getById(firstInstalled.id)).toBeNull()
       expect(agentGlobalSkillService.getById(secondInstalled.id)).not.toBeNull()
+    })
+
+    it('updates the existing PluginsPackages entry in place when re-importing the same local skill across paths, renames, or entrypoints', async () => {
+      const first = path.join(tempRoot, 'copy-one', 'my-skill')
+      const second = path.join(tempRoot, 'copy-two', 'my-skill')
+      await Promise.all([fs.promises.mkdir(first, { recursive: true }), fs.promises.mkdir(second, { recursive: true })])
+      await fs.promises.writeFile(
+        path.join(first, 'SKILL.md'),
+        '---\nname: Same Skill\ndescription: Version 1\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(
+        path.join(second, 'SKILL.md'),
+        '---\nname: same skill\ndescription: Version 2\nversion: 2.0.0\n---\n# v2\n'
+      )
+
+      const pkgRoot = application.getPath('feature.plugins.packages')
+      const firstInstalled = await manager.installSkillFromDirectory({ directoryPath: first })
+      const secondInstalled = await manager.installSkillFromDirectory({ directoryPath: second })
+
+      expect(secondInstalled.id).toBe(firstInstalled.id)
+      expect(secondInstalled.sourcePluginId).toBe(firstInstalled.sourcePluginId)
+      expect(secondInstalled.description).toBe('Version 2')
+      expect(secondInstalled.sourceUrl).toBe(pathToFileURL(await fs.promises.realpath(second)).href)
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(fs.readdirSync(pkgRoot)).toEqual([firstInstalled.sourcePluginId!])
+
+      // Renaming SKILL.md inside the same directory still updates the same package in place.
+      await fs.promises.writeFile(
+        path.join(second, 'SKILL.md'),
+        '---\nname: Renamed Skill\ndescription: Version 3\nversion: 3.0.0\n---\n# v3\n'
+      )
+      const renamedInstalled = await manager.installSkillFromDirectory({ directoryPath: second })
+      expect(renamedInstalled.id).toBe(firstInstalled.id)
+      expect(renamedInstalled.sourcePluginId).toBe(firstInstalled.sourcePluginId)
+      expect(renamedInstalled.name).toBe('Renamed Skill')
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(fs.readdirSync(pkgRoot)).toEqual([firstInstalled.sourcePluginId!])
+
+      // Re-importing the same skill via previewInstall/confirmInstall (local_dir) detects an upgrade and reuses the same package.
+      const third = path.join(tempRoot, 'copy-three', 'my-skill')
+      await fs.promises.mkdir(third, { recursive: true })
+      await fs.promises.writeFile(
+        path.join(third, 'SKILL.md'),
+        '---\nname: Renamed Skill\ndescription: Version 4\nversion: 4.0.0\n---\n# v4\n'
+      )
+      const preview = await manager.previewInstall({ kind: 'local_dir', target: third }, 'win-1')
+      expect(preview.isUpgrade).toBe(true)
+      expect(preview.pluginId).toBe(firstInstalled.sourcePluginId)
+      expect(preview.existingVersion).toBe('3.0.0')
+
+      await manager.confirmInstall(preview.previewId, 'win-1', { minProjectedSkills: 1 })
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(fs.readdirSync(pkgRoot)).toEqual([firstInstalled.sourcePluginId!])
+      expect(agentGlobalSkillService.getById(firstInstalled.id)).toMatchObject({
+        name: 'Renamed Skill',
+        description: 'Version 4',
+        version: '4.0.0'
+      })
+
+      // Reverse cross-entrypoint: installing via previewInstall first, then installSkillFromDirectory updates in place.
+      const fourth = path.join(tempRoot, 'preview-first-skill')
+      const fifth = path.join(tempRoot, 'dir-after-preview-skill')
+      await Promise.all([fs.promises.mkdir(fourth, { recursive: true }), fs.promises.mkdir(fifth, { recursive: true })])
+      await fs.promises.writeFile(
+        path.join(fourth, 'SKILL.md'),
+        '---\nname: Cross Entry Skill\ndescription: Preview v1\n---\n# p1\n'
+      )
+      await fs.promises.writeFile(
+        path.join(fifth, 'SKILL.md'),
+        '---\nname: Cross Entry Skill\ndescription: Directory v2\n---\n# d2\n'
+      )
+      const previewFirst = await manager.previewInstall({ kind: 'local_dir', target: fourth }, 'win-1')
+      expect(previewFirst.isUpgrade).toBe(false)
+      const confirmedFirst = await manager.confirmInstall(previewFirst.previewId, 'win-1', { minProjectedSkills: 1 })
+      const updatedViaDir = await manager.installSkillFromDirectory({ directoryPath: fifth })
+
+      expect(updatedViaDir.sourcePluginId).toBe(confirmedFirst.id)
+      expect(updatedViaDir.description).toBe('Directory v2')
+      expect(pluginInstallationService.listAll()).toHaveLength(2)
+      expect(fs.readdirSync(pkgRoot).sort()).toEqual([confirmedFirst.id, firstInstalled.sourcePluginId!].sort())
+    })
+
+    it('serializes concurrent installSkillFromDirectory calls for the same skill into one package and does not overwrite a real plugin.json plugin', async () => {
+      const realPluginDir = path.join(tempRoot, 'real-plugin')
+      await fs.promises.mkdir(path.join(realPluginDir, 'skills', 'shared'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(realPluginDir, 'plugin.json'),
+        JSON.stringify({ name: 'real-local-plugin', version: '1.0.0' })
+      )
+      await fs.promises.writeFile(
+        path.join(realPluginDir, 'skills', 'shared', 'SKILL.md'),
+        '---\nname: Shared Name\ndescription: Owned by real plugin\n---\n# Real\n'
+      )
+      await manager.installPackageDirect({ kind: 'local_dir', target: realPluginDir })
+
+      const standaloneA = path.join(tempRoot, 'standalone-a')
+      const standaloneB = path.join(tempRoot, 'standalone-b')
+      await Promise.all([
+        fs.promises.mkdir(standaloneA, { recursive: true }),
+        fs.promises.mkdir(standaloneB, { recursive: true })
+      ])
+      await fs.promises.writeFile(
+        path.join(standaloneA, 'SKILL.md'),
+        '---\nname: Shared Name\ndescription: Standalone A\n---\n# A\n'
+      )
+      await fs.promises.writeFile(
+        path.join(standaloneB, 'SKILL.md'),
+        '---\nname: Shared Name\ndescription: Standalone B\n---\n# B\n'
+      )
+
+      const [resA, resB] = await Promise.all([
+        manager.installSkillFromDirectory({ directoryPath: standaloneA }),
+        manager.installSkillFromDirectory({ directoryPath: standaloneB })
+      ])
+
+      expect(resA.sourcePluginId).not.toBe('real-local-plugin')
+      expect(resB.sourcePluginId).toBe(resA.sourcePluginId)
+      expect(resB.id).toBe(resA.id)
+      expect(pluginInstallationService.getById('real-local-plugin')).not.toBeNull()
+      expect(
+        pluginInstallationService
+          .listAll()
+          .map((row) => row.id)
+          .sort()
+      ).toEqual(['real-local-plugin', resA.sourcePluginId!].sort())
     })
 
     it('imports a directory with root SKILL.md and metadata-only plugin.json without leaking an orphan plugin row', async () => {

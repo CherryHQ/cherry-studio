@@ -4,12 +4,13 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { Client, InMemoryTransport, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { McpServer as SdkServer, Server } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, onTestFinished, vi } from 'vitest'
 
@@ -33,8 +34,12 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
+import { createAgent } from '@main/ai/agents/createAgent'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
+import { resolveLocalLaunch } from '@main/ai/agentSession/localContext'
 import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
+import { acquireLocalAgentCapabilityLeases } from '@main/ai/mcp/localAgentCapabilityBridge'
+import { LocalAgentMcpBridgeService } from '@main/ai/mcp/LocalAgentMcpBridgeService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { registerRemoteMcpSkills } from '@main/ai/mcp/servers/skills'
@@ -42,6 +47,7 @@ import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { buildAgentMcpServers } from '@main/ai/runtime/agentMcpServers'
 import { buildClaudeCodeHooks } from '@main/ai/runtime/claudeCode/hooks'
 import { decisionToPermissionResult } from '@main/ai/runtime/claudeCode/ToolApprovalRegistry'
+import { LocalConnection } from '@main/ai/runtime/LocalConnection'
 import { createDurableMcp } from '@main/ai/runtime/piDurable/durableMcp'
 import { skillService } from '@main/ai/skills/SkillService'
 import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
@@ -159,19 +165,14 @@ describe('PluginManagerService (SQLite integration)', () => {
   let catalogServiceOverride: McpCatalogService | null
   const hostedServices = new Map<string, unknown>()
   const getToolPolicySnapshot = vi.fn<() => ClaudeAgentToolPolicySnapshot>()
-  let sharedCache: Map<string, unknown>
   let deniedAccess: Record<string, string[]>
-  let volatileCache: Map<string, unknown>
   let broadcastSpy: ReturnType<typeof vi.fn>
-  let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-manager-test-'))
-    persistStore = {}
-    sharedCache = new Map()
     deniedAccess = {}
-    volatileCache = new Map()
     catalogServiceOverride = null
     hostedServices.clear()
     getToolPolicySnapshot.mockReset()
@@ -208,7 +209,8 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (name === 'AgentSessionRuntimeService')
         return {
           getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
-          getMcpInteractionHost: () => undefined
+          getMcpInteractionHost: () => undefined,
+          getTurnTrustedNotifyChannels: () => undefined
         }
       if (name === 'PluginRegistryService') return registry
       if (name === 'PluginManagerService') return manager
@@ -218,25 +220,6 @@ describe('PluginManagerService (SQLite integration)', () => {
       }
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy, broadcastToType: vi.fn() }
-      }
-      if (name === 'CacheService') {
-        return {
-          has: (key: string) => volatileCache.has(key),
-          get: (key: string) => volatileCache.get(key),
-          set: (key: string, val: unknown) => {
-            volatileCache.set(key, val)
-          },
-          delete: (key: string) => volatileCache.delete(key),
-          getShared: (key: string) => sharedCache.get(key),
-          setShared: (key: string, val: unknown) => {
-            sharedCache.set(key, val)
-          },
-          deleteShared: (key: string) => sharedCache.delete(key),
-          getPersist: (key: string) => (key === 'plugin.persist_cache' ? persistStore : undefined),
-          setPersist: (key: string, val: typeof persistStore) => {
-            if (key === 'plugin.persist_cache') persistStore = val
-          }
-        }
       }
       if (name === 'PreferenceService') {
         return {
@@ -1935,6 +1918,102 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('serves selected plugin tools over local Agent HTTP leases only for the owning session and mount', async () => {
+    const { id, server, a, catalog, fetch } = await hostedBridge()
+    fetch.mockRestore()
+    const base = await createAgent({
+      type: 'local',
+      name: 'Codex',
+      model: null,
+      localRuntime: { presetId: 'codex', enabled: true }
+    })
+    const agent = await createAgent({
+      type: 'local',
+      name: 'Local reviewer',
+      model: null,
+      localRuntime: { providerId: base.localRuntime!.providerId, presetId: 'codex', enabled: true },
+      configuration: { local_profile: true },
+      mcps: [server.id]
+    })
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'local',
+        name: 'Review',
+        agentId: agent.id,
+        workspaceId: 'two',
+        orderKey: 'local'
+      })
+      .run()
+    const name = 'get_pull_request'
+    mcpServerService.update(server.id, { toolSettings: { [name]: { enabled: true, autoApprove: false } } })
+    await catalog.refreshTools(server.id)
+    const bridge = new LocalAgentMcpBridgeService()
+    await bridge._doInit()
+    const present = vi.fn()
+    MockApplicationUtils.setService('LocalAgentMcpBridgeService', bridge)
+    MockApplicationUtils.setService('McpCatalogService', catalog)
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      ...application.get('AgentSessionRuntimeService'),
+      presentLocalToolApproval: present
+    })
+    const acquire = (sessionId: string) =>
+      acquireLocalAgentCapabilityLeases({
+        sessionId,
+        agentId: agent.id,
+        headless: false,
+        signal: new AbortController().signal,
+        includeSkillBridge: false
+      })
+    const client = new Client({ name: 'local-reviewer', version: '1' })
+    try {
+      class Connection extends LocalConnection {
+        async send(): Promise<void> {}
+        protected async stop(): Promise<void> {}
+      }
+      const { config, target } = resolveLocalLaunch('local', agent.id)!
+      const connect = () => new Connection('local', agent.id, config, target)
+      const active = connect()
+      const { leases } = await acquire('local')
+      const lease = leases.find((item) => item.name.endsWith('review'))!
+      expect(lease).toBeDefined()
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(lease.url), { requestInit: { headers: { ...lease.headers } } })
+      )
+      const list = async () => (await client.listTools({}, { cacheMode: 'refresh' })).tools.map((tool) => tool.name)
+      expect(await list()).toEqual([name])
+      const reading = client.callTool({ name, arguments: { number: 42 } })
+      await vi.waitFor(() => expect(present).toHaveBeenCalledTimes(1))
+      const [sessionId, request] = present.mock.lastCall!
+      expect(sessionId).toBe('local')
+      toolApprovalRegistry.dispatch(request.approvalId, { approved: true })
+      expect(await reading).toMatchObject({
+        structuredContent: { pluginId: id, uri: pathToFileURL(path.join(tempRoot, 'two')).href, number: 42 }
+      })
+      agentService.updateAgent(a, { mcps: [server.id] })
+      expect((await acquire('one')).leases.map((item) => item.name)).not.toContain(lease.name)
+      const pending = client.callTool({ name, arguments: { number: 43 } })
+      await vi.waitFor(() => expect(present).toHaveBeenCalledTimes(2))
+      expect(await active.reconcile()).toBe('current')
+      agentService.updateAgent(agent.id, { mcps: [] })
+      agentService.updateAgent(agent.id, { mcps: [server.id] })
+      toolApprovalRegistry.dispatch(present.mock.lastCall![1].approvalId, { approved: true })
+      await expect(pending).rejects.toThrow()
+      expect(await list()).toEqual([])
+      expect(await active.reconcile()).toBe('rebuild')
+      const restored = connect()
+      expect(await restored.reconcile()).toBe('current')
+      await manager.setEnabled(id, false)
+      await manager.setEnabled(id, true)
+      expect(await restored.reconcile()).toBe('rebuild')
+    } finally {
+      await client.close()
+      await bridge._doStop()
+      MockApplicationUtils.resetServices()
+      await manager.setEnabled(id, false)
+    }
+  })
+
   it('cancels only the unmounted Agent and defers a live update until the other hosted call finishes', async () => {
     const { id, server, a, b, bridge, catalog, preview, confirm, retry } = await hostedBridge()
     const release = Promise.withResolvers<void>()
@@ -2199,7 +2278,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       serverImports
     )
     const [server] = mcpServerService.listBySourcePluginId(id)
-    const status = () => sharedCache.get(`mcp.status.${server.id}`)
+    const status = () => application.get('CacheService').getShared(`mcp.status.${server.id}`)
     expect(status()).toMatchObject({ state: 'ready' })
     const tools = () => catalog.listTools(server.id, { audience: 'model', includeDisabled: false }).map((t) => t.name)
     mcpServerService.update(server.id, { toolSettings: { unchanged: { enabled: false } } })
@@ -4379,7 +4458,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const serverId1 = installed1.mcpServers[0]?.installedServerId
     expect(serverId1).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
+      expect(application.get('CacheService').getShared(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
     })
 
     const zipV2 = new JSZip()
@@ -4401,7 +4480,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const serverId2 = installed2.mcpServers[0]?.installedServerId
     expect(serverId2).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
+      expect(application.get('CacheService').getShared(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
     })
   })
 
