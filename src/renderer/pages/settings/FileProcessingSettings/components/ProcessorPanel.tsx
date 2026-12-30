@@ -116,7 +116,7 @@ function createProcessorPanelActions(depsRef: { current: ProcessorPanelDeps }) {
 
   const handleApiKeysBlur = async () => {
     if (savingKeys) return savingKeys
-    const { apiKeysDraft, onSetApiKeys, processor, setApiKeysDraft } = depsRef.current
+    const { apiKeysDraft, entry, onSetApiKeys, processor, setApiKeysDraft } = depsRef.current
     if (!apiKeysDraft?.trim()) {
       setApiKeysDraft(undefined)
       return true
@@ -125,7 +125,9 @@ function createProcessorPanelActions(depsRef: { current: ProcessorPanelDeps }) {
     savingKeys = persist(() => onSetApiKeys(processor.id, keys), 'save API keys')
     const saved = await savingKeys
     savingKeys = undefined
-    if (saved) setApiKeysDraft(undefined)
+    if (saved && depsRef.current.entry.key === entry.key) {
+      setApiKeysDraft(undefined)
+    }
     return saved
   }
 
@@ -191,8 +193,8 @@ function createProcessorPanelActions(depsRef: { current: ProcessorPanelDeps }) {
       })
     },
     openApiKeyList: async () => {
-      if (!(await handleApiKeysBlur())) return
       const { onSetApiKeys, processor, processorName, t } = depsRef.current
+      if (!(await handleApiKeysBlur())) return
       await FileProcessingApiKeyListPopup.show({
         processorId: processor.id,
         apiKeys:

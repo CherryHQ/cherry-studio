@@ -519,6 +519,47 @@ describe('ProviderApiSetupDialog', () => {
     expect(updateApiKeysMock.mock.calls[1][0]).toEqual([{ id: firstSavedEntry.id, key: 'sk-second', isEnabled: true }])
   })
 
+  it('never leaks the submitted key when metadata refresh fails and model loading rejects in a later commit', async () => {
+    let rejectModels!: (reason: unknown) => void
+    fetchResolvedProviderModelsMock.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectModels = reject
+        })
+    )
+
+    const onClose = vi.fn()
+    const { rerender } = render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={onClose} />)
+
+    fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value: 'sk-first' } })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.next' }))
+
+    await waitFor(() => expect(updateApiKeysMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(fetchResolvedProviderModelsMock).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('heading', { name: /settings\.provider\.api_setup\.models_title/ })).toBeInTheDocument()
+
+    // Separate commit: key-metadata SWR revalidation fails and retains the previous empty key list.
+    storedApiKeys = []
+    rerender(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={onClose} />)
+
+    // Separate commit: delayed model-list request rejects echoing the submitted key.
+    await act(async () => {
+      rejectModels(new Error('401 rejected sk-first'))
+    })
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).not.toHaveTextContent('sk-first')
+
+    // Subsequent retry while metadata refresh still retains an empty list must also suppress unmasked echoes.
+    fetchResolvedProviderModelsMock.mockRejectedValueOnce(new Error('401 rejected sk-first'))
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+
+    await waitFor(() => expect(fetchResolvedProviderModelsMock).toHaveBeenCalledTimes(2))
+    const retryAlert = await screen.findByRole('alert')
+    expect(retryAlert).not.toHaveTextContent('sk-first')
+    expect(retryAlert).not.toHaveTextContent('401 rejected')
+  })
+
   it('waits for stored keys before loading models from an existing configuration', async () => {
     storedApiKeysLoading = true
     const { rerender } = render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)

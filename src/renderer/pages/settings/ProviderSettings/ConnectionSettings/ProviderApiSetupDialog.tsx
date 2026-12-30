@@ -81,6 +81,13 @@ interface SetupError {
   message: string
 }
 
+interface ErrorMaskingSnapshot {
+  apiKey: string
+  apiKeysDataKeys: NonNullable<ReturnType<typeof useProviderApiKeys>['data']>['keys'] | undefined
+  extraHeaders: Record<string, unknown> | undefined
+  storedApiKeyEntries: ApiKeyEntry[]
+}
+
 interface ProviderApiSetupDeps {
   apiKey: string
   apiKeysDataKeys: NonNullable<ReturnType<typeof useProviderApiKeys>['data']>['keys'] | undefined
@@ -147,41 +154,60 @@ class ProviderApiSetupController {
     }, DIALOG_UNMOUNT_DELAY_MS)
   }
 
-  private createError(kind: SetupErrorKind, fallbackKey: string, cause: unknown): SetupError {
-    const { apiKey, apiKeysDataKeys, provider, storedApiKeyEntries, t } = this.depsRef.current
+  private captureMaskingSnapshot(): ErrorMaskingSnapshot {
+    const { apiKey, apiKeysDataKeys, provider, storedApiKeyEntries } = this.depsRef.current
+    return {
+      apiKey,
+      apiKeysDataKeys,
+      extraHeaders: provider?.settings?.extraHeaders,
+      storedApiKeyEntries
+    }
+  }
+
+  private createError(
+    kind: SetupErrorKind,
+    fallbackKey: string,
+    cause: unknown,
+    maskingSnapshot: ErrorMaskingSnapshot = this.captureMaskingSnapshot()
+  ): SetupError {
+    const { t } = this.depsRef.current
+    const { apiKey, apiKeysDataKeys, extraHeaders, storedApiKeyEntries } = maskingSnapshot
     const fallback = t(fallbackKey)
     const apiKeySecrets = [...parseProviderApiKeys(apiKey), ...storedApiKeyEntries.map((entry) => entry.key)]
     const hasUnmaskableApiKey = apiKeySecrets.some((key) => {
       const length = key.trim().length
       return length > 0 && length < MIN_MASKABLE_SECRET_LENGTH
     })
-    const canSafelyShowSummary =
-      !hasUnmaskableApiKey && (apiKeysDataKeys?.length === 0 || (apiKey.trim().length > 0 && !apiKeysDataKeys?.length))
-    const headerSecrets = Object.entries(provider?.settings?.extraHeaders ?? {}).flatMap(
-      ([headerName, headerValue]) => {
-        let value: string
-        try {
-          value = String(headerValue ?? '').trim()
-        } catch {
-          return []
-        }
-        const segments = value.split(';')
-        const segmentValues = segments.flatMap((segment) => {
-          const separator = segment.indexOf('=')
-          return separator === -1 ? [] : [segment.slice(separator + 1).trim()]
-        })
-        const schemeRemainder =
-          isSensitiveKey(headerName) || /^(?:Bearer|Basic|Token|Bot)\s/i.test(value)
-            ? /^\S+\s+(.+)$/s.exec(value)?.[1]
-            : undefined
-        return [
-          value,
-          ...(segments.length > 1 ? segments : []),
-          ...segmentValues,
-          ...(schemeRemainder ? [schemeRemainder] : [])
-        ]
-      }
+    const hasRedactedStoredApiKey = storedApiKeyEntries.some(
+      (entry) => entry.isEnabled && (!entry.key.trim() || entry.key.startsWith(vaultMask))
     )
+    const canSafelyShowSummary =
+      !hasUnmaskableApiKey &&
+      !hasRedactedStoredApiKey &&
+      (apiKeysDataKeys?.length === 0 || (apiKey.trim().length > 0 && !apiKeysDataKeys?.length))
+    const headerSecrets = Object.entries(extraHeaders ?? {}).flatMap(([headerName, headerValue]) => {
+      let value: string
+      try {
+        value = String(headerValue ?? '').trim()
+      } catch {
+        return []
+      }
+      const segments = value.split(';')
+      const segmentValues = segments.flatMap((segment) => {
+        const separator = segment.indexOf('=')
+        return separator === -1 ? [] : [segment.slice(separator + 1).trim()]
+      })
+      const schemeRemainder =
+        isSensitiveKey(headerName) || /^(?:Bearer|Basic|Token|Bot)\s/i.test(value)
+          ? /^\S+\s+(.+)$/s.exec(value)?.[1]
+          : undefined
+      return [
+        value,
+        ...(segments.length > 1 ? segments : []),
+        ...segmentValues,
+        ...(schemeRemainder ? [schemeRemainder] : [])
+      ]
+    })
     const details = getProviderSetupErrorDetails(cause, [...apiKeySecrets, ...headerSecrets])
     const diagnosis = details.i18nKey ? t(details.i18nKey) : ''
     let summary = details.statusCode === undefined ? '' : `HTTP ${details.statusCode}`
@@ -198,7 +224,7 @@ class ProviderApiSetupController {
     }
   }
 
-  loadModels = async () => {
+  loadModels = async (maskingSnapshot?: ErrorMaskingSnapshot) => {
     const {
       localModelIds,
       reloadModels,
@@ -211,6 +237,7 @@ class ProviderApiSetupController {
       setSetupSucceeded,
       t
     } = this.depsRef.current
+    const snapshot = maskingSnapshot ?? this.captureMaskingSnapshot()
     setBusyState('loading-models')
     setError(null)
     setRequiresManualConfirmation(false)
@@ -228,13 +255,13 @@ class ProviderApiSetupController {
         return
       }
       if (result.error) {
-        setError(this.createError('models', 'settings.models.manage.sync_pull_failed', result.error))
+        setError(this.createError('models', 'settings.models.manage.sync_pull_failed', result.error, snapshot))
       } else if (result.models.length === 0 && localModelIds.size === 0) {
         setError({ kind: 'models', message: t('settings.provider.api_setup.no_models') })
       }
     } catch (cause) {
       setSelectedModelIds(new Set())
-      setError(this.createError('models', 'settings.models.manage.sync_pull_failed', cause))
+      setError(this.createError('models', 'settings.models.manage.sync_pull_failed', cause, snapshot))
     } finally {
       setBusyState(null)
     }
@@ -267,6 +294,7 @@ class ProviderApiSetupController {
       return
     }
 
+    const maskingSnapshot = this.captureMaskingSnapshot()
     setBusyState(action === 'close' ? 'saving-key-close' : 'saving-key-next')
     setError(null)
     try {
@@ -290,9 +318,9 @@ class ProviderApiSetupController {
       }
 
       setStep('models')
-      await this.loadModels()
+      await this.loadModels(maskingSnapshot)
     } catch (cause) {
-      setError(this.createError('api-key', 'settings.provider.api_key.save_failed', cause))
+      setError(this.createError('api-key', 'settings.provider.api_key.save_failed', cause, maskingSnapshot))
     } finally {
       setBusyState(null)
     }
@@ -338,6 +366,7 @@ class ProviderApiSetupController {
       setRequiresManualConfirmation,
       setSetupSucceeded
     } = this.depsRef.current
+    const maskingSnapshot = this.captureMaskingSnapshot()
     setError(null)
     setRequiresManualConfirmation(false)
     setSetupSucceeded(false)
@@ -352,7 +381,7 @@ class ProviderApiSetupController {
         this.probeSucceededModelId = targetProbeModel.id
       } catch (cause) {
         setBusyState(null)
-        setError(this.createError('check', 'settings.provider.api_setup.check_failed', cause))
+        setError(this.createError('check', 'settings.provider.api_setup.check_failed', cause, maskingSnapshot))
         return
       }
     }
@@ -370,7 +399,7 @@ class ProviderApiSetupController {
       setSetupSucceeded(true)
     } catch (cause) {
       setBusyState(null)
-      setError(this.createError('enable', 'settings.provider.api_setup.enable_failed', cause))
+      setError(this.createError('enable', 'settings.provider.api_setup.enable_failed', cause, maskingSnapshot))
     }
   }
 
@@ -402,6 +431,7 @@ class ProviderApiSetupController {
       return
     }
 
+    const maskingSnapshot = this.captureMaskingSnapshot()
     setBusyState('creating-models')
     setError(null)
     setRequiresManualConfirmation(false)
@@ -426,7 +456,7 @@ class ProviderApiSetupController {
       this.modelsPersisted = true
     } catch (cause) {
       setBusyState(null)
-      setError(this.createError('create', 'settings.models.manage.operation_failed', cause))
+      setError(this.createError('create', 'settings.models.manage.operation_failed', cause, maskingSnapshot))
       return
     }
 
