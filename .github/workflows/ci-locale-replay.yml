@@ -18,8 +18,10 @@ jobs:
       max-parallel: 2
       matrix:
         sample:
-          - label: Local storage B
-            sha: 8f45fbf5002a2cdd616dd9b078b0a3f7c8ae380f
+          - label: Web Search
+            sha: 366adbcfb79df67361a11aeb9ae5aa12315468b8
+          - label: Sign-in fallback
+            sha: 88cec44434bdd57eb7ac822420bb503cf323df02
           - label: Agent UI
             sha: 4b187d524c73f588e09d6de3d20a8e00cd62fea3
     steps:
@@ -32,8 +34,10 @@ jobs:
       - name: Install zsh
         run: |
           if ! command -v zsh >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq zsh
+            if ! sudo apt-get install -y -qq zsh; then
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq zsh
+            fi
           fi
       - name: Run one related-test pass without locale fan-out
         timeout-minutes: 5
@@ -46,8 +50,26 @@ jobs:
           const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).split('\0').filter(Boolean)
           const changed = git('diff', '--name-only', '-z', 'HEAD^1...HEAD')
           const locale = /^src\/renderer\/i18n\/locales\/[^/]+\.json$/
+          const catalogs = changed.filter((file) => locale.test(file))
           const code = changed.filter((file) => !locale.test(file))
-          if (!code.length || code.length === changed.length) throw new Error('Expected a mixed locale and code change')
+          if (!code.length || !catalogs.length) throw new Error('Expected a mixed locale and code change')
+          const markers = [/{{[^}]*}}/g, /<\/?[\w-]+(?:\s[^>]*)?\/?>/g, /\$t\([^)]*\)/g]
+          const contract = (value) => JSON.stringify(markers.map((pattern) => (value.match(pattern) ?? []).sort()))
+          const readCatalog = (ref, file) => {
+            const value = JSON.parse(execFileSync('git', ['cat-file', 'blob', `${ref}:${file}`], { encoding: 'utf8' }))
+            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.values(value).some((entry) => typeof entry !== 'string')) {
+              throw new Error(`Not a flat translation catalog: ${file}`)
+            }
+            return value
+          }
+          for (const file of catalogs) {
+            const before = readCatalog('HEAD^1', file)
+            const after = readCatalog('HEAD', file)
+            if (Object.entries(before).some(([key, value]) => !Object.hasOwn(after, key) || contract(after[key]) !== contract(value))) {
+              throw new Error(`Outside pilot scope (removed key or changed placeholder): ${file}`)
+            }
+          }
+          console.log(`Locale contract: ${catalogs.length} catalogs preserve keys and existing placeholder signatures`)
 
           const testFile = /\.(?:test|spec)\.tsx?$/
           const directReaders = git('ls-files', '-z', '--', 'src', 'tests', 'scripts')
@@ -62,6 +84,8 @@ jobs:
             ...directReaders,
             'src/renderer/i18n/__tests__/resolver.test.ts',
             'src/renderer/i18n/__tests__/label.test.ts',
+            'src/renderer/utils/doctor/__tests__/doctorContent.test.ts',
+            'scripts/__tests__/i18n-plurals.test.ts',
             'src/main/services/__tests__/TopicNamingService.test.ts'
           ])
           const sources = [...new Set([...code, ...required])]
@@ -80,7 +104,7 @@ jobs:
             }
           `)
           const start = performance.now()
-          const result = spawnSync('pnpm', ['exec', 'vitest', 'related', '--run', '--maxWorkers=3', '--silent=passed-only', '--reporter=default', '--reporter=json', `--reporter=${timingReporter}`, `--outputFile.json=${report}`, ...sources], {
+          const result = spawnSync('pnpm', ['exec', 'vitest', 'related', '--run', '--maxWorkers=4', '--silent=passed-only', '--reporter=default', '--reporter=json', `--reporter=${timingReporter}`, `--outputFile.json=${report}`, ...sources], {
             stdio: 'inherit',
             env: { ...process.env, REPLAY_START_MS: String(Date.now()) }
           })
