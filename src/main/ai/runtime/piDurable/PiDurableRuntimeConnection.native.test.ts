@@ -226,7 +226,10 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
     }
   }
 })
-vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', async (importOriginal) => ({
+  ...(await importOriginal<typeof GatewayBinding>()),
+  createPiGatewayModelBinding: mocks.binding
+}))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
@@ -450,7 +453,6 @@ describe('desktop Pi Durable connection', () => {
     })
     await registry.registerPlugin(
       defineServerPlugin({
-        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)
@@ -3203,12 +3205,9 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it.each([
-    { modelLimit: 0, summaryBudget: 13_107 },
-    { modelLimit: 4096, summaryBudget: 4096 }
-  ])(
+  it.each([{ modelLimit: 0 }, { modelLimit: 4096 }])(
     'writes a standalone compaction summary with a model limit of $modelLimit',
-    async ({ modelLimit, summaryBudget }) => {
+    async ({ modelLimit }) => {
       mocks.binding.mockImplementation(async () =>
         createTestBinding({
           model: { ...MODEL, contextWindow: 1_000_000, maxTokens: modelLimit },
@@ -3225,10 +3224,11 @@ describe('desktop Pi Durable connection', () => {
 
       await expect(connection.compact!()).resolves.toEqual({
         status: 'confirmed',
-        value: { compacted: true, summary: 'Compacted history' }
+        value: { compacted: true, summary: 'Compacted history', firstKeptMessageId: expect.any(String) }
       })
       expect(script.calls).toHaveLength(3)
-      expect(script.calls[2].maxTokens).toBe(summaryBudget)
+      // Pi Durable 1.12+ leaves summary maxTokens unset so the provider sizes output from the model limit (#13546).
+      expect(script.calls[2].maxTokens).toBeUndefined()
     }
   )
 
@@ -7164,7 +7164,7 @@ Instructions.
     }
   })
 
-  describe('/clear slash command', () => {
+  describe('session slash commands', () => {
     function setupServiceTurnHarness() {
       BaseService.resetInstances()
       const service = new AgentSessionRuntimeService()
@@ -7218,6 +7218,66 @@ Instructions.
       }
       return { service, sendTurn, persist, replies }
     }
+
+    it('compacts after a headless turn without requiring an interactive turn first', async () => {
+      const { service, sendTurn } = setupServiceTurnHarness()
+      try {
+        await service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+        input.headless = true
+        mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+        setScript([assistantReply('Headless answer'), assistantReply('Compacted history')])
+        await sendTurn('Headless task')
+
+        await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
+          accepted: true,
+          notice: { severity: 'info' }
+        })
+      } finally {
+        if (service.isReady) await service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    it('recovers an interactive responder after reusing the idle /compact connection', async () => {
+      let harness = setupServiceTurnHarness()
+      const interrupted = gate()
+      const resumed = gate()
+      try {
+        await harness.service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+        message('Short saved conversation')
+        await expect(harness.service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
+          accepted: true
+        })
+
+        script = respondingModel(() => interrupted.wait(assistantReply('Unfinished')))
+        const sending = harness.sendTurn('Continue interactively')
+        await interrupted.reached
+        await harness.service._doDestroy()
+        await sending
+
+        harness = setupServiceTurnHarness()
+        MockApplicationUtils.setService('AgentSessionRuntimeService', harness.service)
+        script = respondingModel(() => resumed.wait(assistantReply('Recovered')))
+        await harness.service._doInit()
+        await harness.service._doAllReady()
+        await resumed.reached
+        await expect
+          .poll(() => harness.service.getInteractionState(input.sessionId))
+          .toMatchObject({
+            currentTurn: 'interactive',
+            userResponse: 'stream'
+          })
+      } finally {
+        interrupted.open()
+        resumed.open()
+        if (harness.service.isReady) await harness.service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
 
     it('creates a data-clear boundary, clears caches, starts the next turn in a fresh context, and preserves pre-clear history', async () => {
       setScript([assistantReply('Remembered alpha'), assistantReply('Clean beta')])
