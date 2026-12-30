@@ -82,6 +82,7 @@ import { resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
 
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import { createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } from '../composerDraft'
+import { DictationFailureNotice } from '../DictationFailureNotice'
 import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
@@ -2436,6 +2437,7 @@ const ChatComposerInner = ({
     !!missingAssistantMessage ||
     !!missingModelMessage ||
     !!missingSelectedModelMessage
+  const voiceTargetId = `composer:chat:${streamScopeKey}`
 
   return (
     <ComposerToolDerivedStateProvider
@@ -2458,7 +2460,7 @@ const ChatComposerInner = ({
               <Alert type="warning" showIcon message={nonChatReason} />
             ) : undefined
           }
-          voiceTarget={{ targetId: `composer:chat:${streamScopeKey}`, sourceEntityId: streamScopeKey }}
+          voiceTarget={{ targetId: voiceTargetId, sourceEntityId: streamScopeKey }}
           text={text}
           onTextChange={(value) => handleDocumentChange({ text: value, tokens: draftTokens })}
           onDraftChange={handleDocumentChange}
@@ -2528,6 +2530,7 @@ const ChatComposerInner = ({
                 isMentionedModelSelectorLocked={isMentionedModelSelectorLocked}
                 onSelectSubscriptionModel={selectSubscriptionModel}
               />
+              <DictationFailureNotice targetId={voiceTargetId} focusInput={() => actionsRef.current.focus()} />
               {followupsDock}
               {codexSignInNotice}
             </>

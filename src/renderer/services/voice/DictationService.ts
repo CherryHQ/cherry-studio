@@ -41,6 +41,13 @@ export type DictationErrorCategory =
   | 'clipboard_failed'
   | 'preparation_failed'
 
+/** Failures before anything was recorded that starting again can clear. */
+export const DICTATION_RESTART_ERRORS: ReadonlySet<DictationErrorCategory> = new Set([
+  'asset_required',
+  'locale_limit_reached',
+  'preparation_failed'
+])
+
 export interface DictationSnapshot {
   readonly phase: DictationPhase
   readonly elapsedMs: number
