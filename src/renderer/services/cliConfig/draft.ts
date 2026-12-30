@@ -1,9 +1,10 @@
 import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import { getCliConfigTargets, isFileConfiguredCli } from '@shared/cliConfig'
+import { type MaskedApiKey, vaultMask, vaultAddress, revealCredential } from '@renderer/utils/vaultCredentials'
+import { cliFallbackToken, getCliConfigTargets, isFileConfiguredCli } from '@shared/cliConfig'
 import { getAdapter, resolveCliConfigOptionChanges, sanitizeCliConfigBlob } from '@shared/cliConfig'
-import { makeDraftFile, readDraftFileText, validateCliConfigDraftForWrite } from '@shared/cliConfig'
+import { createCliConfigDraftFiles, validateCliConfigDraftForWrite } from '@shared/cliConfig'
 import type {
   CliConfigDraftBuildArgs,
   CliConfigFileDraft,
@@ -11,12 +12,11 @@ import type {
   CliConfigWriteArgs,
   ResolvedCliConfigContext
 } from '@shared/cliConfig'
-import { firstApiKey } from '@shared/cliConfig'
 import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
+import type { Provider } from '@shared/data/types/provider'
 import { CodeCli, normalizeDeepSeekHarnessSettings } from '@shared/types/codeCli'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
-import { isOllamaProvider, OLLAMA_PLACEHOLDER_AUTH_TOKEN } from '@shared/utils/provider'
+import { isSensitiveKey } from '@shared/utils/redaction'
 
 import { isModelConfiguredCli } from './modelSupport'
 import { readConfigFiles } from './reader'
@@ -34,20 +34,7 @@ const logger = loggerService.withContext('writeCliConfigDraft')
  * OpenClawService, which owns its schema-validated write.
  */
 
-/**
- * File-configured tools Ollama can actually be selected for — it only exposes
- * an anthropic-messages endpoint (see modelSupport / descriptor `modelSupport`), so Codex/Gemini
- * CLI/Qwen Code/Kimi CLI never offer it as a provider option.
- */
-const OLLAMA_FALLBACK_TOOLS: string[] = [
-  CodeCli.CLAUDE_CODE,
-  CodeCli.OPEN_CODE,
-  CodeCli.PI,
-  CodeCli.OMP,
-  CodeCli.MINIMAX_CODE
-]
-
-async function resolveContext(args: CliConfigWriteArgs): Promise<ResolvedCliConfigContext | null> {
+async function resolveContext(args: CliConfigWriteArgs, writing = false): Promise<ResolvedCliConfigContext | null> {
   if (!isModelConfiguredCli(args.cliTool)) return null
   if (!isUniqueModelId(args.modelId)) {
     throw new Error(`Invalid model id: ${args.modelId}`)
@@ -68,7 +55,7 @@ async function resolveContext(args: CliConfigWriteArgs): Promise<ResolvedCliConf
       })
     return {
       provider: args.gateway.provider,
-      apiKey: args.gateway.apiKey,
+      apiKey: !writing && args.gateway.apiKey ? vaultMask : args.gateway.apiKey,
       model: formatGatewayModelId(providerId, modelRecord?.apiModelId ?? model),
       // The gateway addressing id is UUID-prefixed and unreadable; label with the model's
       // display name (falling back to the bare model id) for CLIs that show one.
@@ -81,7 +68,7 @@ async function resolveContext(args: CliConfigWriteArgs): Promise<ResolvedCliConf
   // on every advanced-field keystroke in the edit panel).
   const [provider, apiKeysRes, modelRecord] = await Promise.all([
     dataApiService.get(`/providers/${providerId}`) as Promise<Provider | undefined>,
-    dataApiService.get(`/providers/${providerId}/api-keys`) as Promise<{ keys?: ApiKeyEntry[] } | undefined>,
+    dataApiService.get(`/providers/${providerId}/api-keys`) as Promise<{ keys?: MaskedApiKey[] } | undefined>,
     // Model metadata only tunes optional fields (endpoint pick, context window),
     // so a fetch failure degrades the config quietly — leave a breadcrumb.
     dataApiService.get(`/models/${args.modelId}`).catch((error) => {
@@ -93,21 +80,31 @@ async function resolveContext(args: CliConfigWriteArgs): Promise<ResolvedCliConf
     throw new Error(`Provider not found: ${providerId}`)
   }
 
-  const apiKey = firstApiKey(apiKeysRes?.keys)
+  const selected = apiKeysRes?.keys?.find((item) => item.isEnabled && item.hasKey)
+  const apiKey = selected
+    ? writing
+      ? await revealCredential(vaultAddress('providers', providerId, 'api-keys', selected.id))
+      : vaultMask
+    : ''
+  let resolvedProvider = provider
+  if (writing && provider.settings?.extraHeaders) {
+    const entries = await Promise.all(
+      Object.entries(provider.settings.extraHeaders).map(async ([name, value]) => [
+        name,
+        isSensitiveKey(name) && typeof value === 'string' && value.startsWith(vaultMask)
+          ? await revealCredential(vaultAddress('providers', providerId, 'headers', name))
+          : value
+      ])
+    )
+    resolvedProvider = { ...provider, settings: { ...provider.settings, extraHeaders: Object.fromEntries(entries) } }
+  }
   // Keyless local servers (authOptional, e.g. Ollama, oMLX) need no real credential,
   // but the CLI SDKs still require a non-empty auth token — same per-provider
   // stand-in OpenClaw injects. Ollama-endpoint custom providers keep the
   // agentSessionWarmup fallback.
-  const effectiveApiKey =
-    apiKey ||
-    (provider.authOptional === true
-      ? (provider.presetProviderId ?? provider.id)
-      : OLLAMA_FALLBACK_TOOLS.includes(args.cliTool) && isOllamaProvider(provider)
-        ? OLLAMA_PLACEHOLDER_AUTH_TOKEN
-        : '')
-
+  const effectiveApiKey = apiKey || cliFallbackToken(resolvedProvider, args.cliTool)
   return {
-    provider,
+    provider: resolvedProvider,
     apiKey: effectiveApiKey,
     model: modelRecord?.apiModelId ?? model,
     modelLabel: modelRecord?.name ?? model,
@@ -116,14 +113,12 @@ async function resolveContext(args: CliConfigWriteArgs): Promise<ResolvedCliConf
   }
 }
 
-export async function readCliConfigFiles(
-  cliTool: string,
-  options: { includeEmpty?: boolean } = {}
-): Promise<CliConfigFileDraft[]> {
-  const targets = getCliConfigTargets(cliTool)
-  const read = await readConfigFiles(targets)
-  const files = targets.map((target) => makeDraftFile(target, readDraftFileText(target, undefined, read), read))
-  return options.includeEmpty || files.some((file) => file.content.trim()) ? files : []
+export async function readCliConfigFiles(cliTool: CodeCli, providerId: string): Promise<CliConfigFileDraft[]> {
+  const { files, preview } = await ipcApi.request('code_cli.read_config', {
+    targets: [...getCliConfigTargets(cliTool)],
+    preview: { cliTool, providerId }
+  })
+  return createCliConfigDraftFiles(files).map((file) => ({ ...file, preview }))
 }
 
 export async function readCliConfigDraft(args: CliConfigDraftBuildArgs): Promise<CliConfigFileDraft[]> {
@@ -132,7 +127,14 @@ export async function readCliConfigDraft(args: CliConfigDraftBuildArgs): Promise
   if (args.files && args.configBlob) {
     context.configBlob = resolveCliConfigOptionChanges(args.cliTool, args.files, context.configBlob)
   }
-  return buildCliConfigDraftFiles(args, context)
+  const drafts = await buildCliConfigDraftFiles(args, context)
+  const preview = args.files?.[0]?.preview
+  return preview
+    ? drafts.map((file) => ({
+        ...file,
+        preview: { ...preview, credentialMatchesProvider: context.apiKey === vaultMask ? true : undefined }
+      }))
+    : drafts
 }
 
 async function buildCliConfigDraftFiles(
@@ -180,6 +182,7 @@ export async function writeCliConfigDraft(args: {
     return
   }
   let files = args.files
+  const previewTargets = new Set(args.files?.filter((file) => file.preview).map((file) => file.target))
   if (args.modelId) {
     const writeArgs: CliConfigDraftBuildArgs = {
       cliTool: args.cliTool,
@@ -189,19 +192,17 @@ export async function writeCliConfigDraft(args: {
       gateway: args.gateway,
       files: args.files
     }
-    const context = await resolveContext(writeArgs)
+    const context = await resolveContext(writeArgs, true)
     if (!context) return
     assertCliConfigCredentials(args.cliTool, context)
-    // Gateway: always rebuild so the freshly-resolved gateway key/model is (re)injected — the preview
-    // draft may carry a stale/empty key built before the gateway started. Passing `args.files` as the
-    // merge base keeps the user's hand-edited unmanaged fields (managed credential/model are
-    // overwritten). Real providers keep writing an explicitly-supplied hand-edited draft through verbatim.
-    if (args.gateway || !files?.length) {
+    if (args.gateway || !files?.length || files.some((file) => file.content.includes(vaultMask))) {
       files = await buildCliConfigDraftFiles(writeArgs, context)
     }
   } else if (!files?.length) {
     throw new Error('Cannot write CLI config without a model id')
   }
+  if (files.some((file) => !previewTargets.has(file.target) && file.content.includes(vaultMask)))
+    throw new Error('Unresolved credential in CLI config')
   validateCliConfigDraftForWrite(files)
 
   if (!isFileConfiguredCli(args.cliTool)) {

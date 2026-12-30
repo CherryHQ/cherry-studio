@@ -503,6 +503,7 @@ export type AsInProcess<T extends AiRequest> = Omit<T, 'requestOptions'> & {
 /** Chat requests additionally carry the turn's correlation and the stream manager's sinks. */
 export type AsInProcessChat<T extends AiChatRequest> = AsInProcess<T> & {
   usageContext?: InProcessUsageContext
+  verifiedAgentSessionId?: string
   runtimeTimingSink?: MessageRuntimeTimingSink
   /**
    * Emits compaction lifecycle events as `data-compaction-anchor` chunks.
@@ -2229,11 +2230,18 @@ export class AiService extends BaseService {
 
   /** Dispatches rerank first, then prefers text for chat-primary models over embedding. */
   async checkModel(
-    request: AsInProcess<AiRequest> & { timeout?: number },
+    request: AsInProcess<AiRequest> & { timeout?: number; keyId?: string },
     options?: { chatOnly: boolean }
   ): Promise<{ latency: number }> {
     request.requestOptions?.signal?.throwIfAborted()
     const { provider, model } = this.getProviderAndModel(request)
+    if (request.keyId) {
+      const entry = providerService
+        .getApiKeysForRuntime(provider.id, { enabled: true })
+        .find((item) => item.id === request.keyId)
+      if (!entry) throw new Error('Selected API key is unavailable')
+      request = { ...request, apiKeyOverride: entry.key }
+    }
     const start = performance.now()
     const timeout = request.timeout ?? 15000
 

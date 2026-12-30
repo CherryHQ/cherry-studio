@@ -64,6 +64,7 @@ import {
   summaryRow
 } from './compaction'
 import type { MainContinueConversationRequest, MainDispatchRequest, MainSteerContinuationRequest } from './dispatch'
+import { omitEmptyPausedTurns } from './emptyPausedTurns'
 import { resolveAssistantModelId, resolveModels, resolvePersistentSiblingsGroupId } from './modelResolution'
 
 const logger = loggerService.withContext('PersistentChatContextProvider')
@@ -959,7 +960,14 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     const messagePath = messageService.getPathToNode(anchorMessageId)
     const lastClearIndex = messagePath.findLastIndex((message) => hasClearContextPart(message.data.parts))
     const clearContextMarkerId = messagePath[lastClearIndex]?.id
-    const rawMsgs = messagePath.slice(lastClearIndex + 1)
+    const { contextSettings, compressionModel } = await resolveRequestContextSettings(
+      models[0],
+      { id: topicId, topicId },
+      assistantContextOverride
+    )
+    const rawMsgs = omitEmptyPausedTurns(
+      applyMaxMessagesWindow(messagePath.slice(lastClearIndex + 1), contextSettings.maxMessages)
+    )
     // Capability state from the RAW path: compaction folds file parts and tool
     // outputs out of the served view, so scanning served messages downstream
     // would silently drop read_file for folded attachments (finding #2) and
@@ -985,18 +993,6 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       d >= 0 ? manifestPaths(d) : undefined
     )
 
-    // A user-drawn window, unlike a space-saving fold, must also revoke
-    // read_file / fs_read access to whatever slid out of it.
-    const retainedForWindow = (windowed: CompactionRow[]): RetainedContext => {
-      const servedIds = new Set(windowed.map((r) => r.id))
-      return collectRetainedContext(rawUI.filter((_, i) => servedIds.has(rawMsgs[i].id)))
-    }
-
-    const { contextSettings, compressionModel } = await resolveRequestContextSettings(
-      models[0],
-      { id: topicId, topicId },
-      assistantContextOverride
-    )
     const on = contextSettings.enabled && contextSettings.compress.enabled && Boolean(compressionModel)
     const serve = (rows_: typeof effective) => ({
       messages: rows_.map((r) => this.toServed(r)),
@@ -1009,11 +1005,10 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     if (contextSettings.maxMessages != null) {
       // RAW rows, no compaction state: a summary covers everything up to its
       // boundary, so serving one would carry pre-window content back in.
-      const windowed = applyMaxMessagesWindow(rows, contextSettings.maxMessages)
       return {
         clearContextMarkerId,
-        messages: windowed.map((r) => this.toServed(r)),
-        retainedContext: retainedForWindow(windowed)
+        messages: rows.map((r) => this.toServed(r)),
+        retainedContext
       }
     }
     if (!on) return serve(effective)

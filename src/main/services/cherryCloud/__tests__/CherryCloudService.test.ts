@@ -3413,6 +3413,31 @@ describe('CherryCloudService', () => {
       expect(requestCalls(catalogPath)).toHaveLength(1)
     })
 
+    it('asks for models again when a refusal drops the snapshot while the refresh ahead is reading', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => jsonResponse(accountSnapshot)),
+        jsonResponse(accountSnapshot)
+      )
+      mockCloudRoute(catalogPath, jsonResponse(cloudModelCatalog), jsonResponse(cloudModelCatalog))
+      mockCloudRoute(plansPath, accountPlansWith([]))
+      mockCloudRoute('/v1/messages', cloudErrorResponse(403, 'ENTITLEMENT_INACTIVE'))
+
+      const refresh = service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(requestCalls(catalogPath)).toHaveLength(1)
+      await service.authenticatedFetch('/v1/messages', { method: 'POST' })
+      const settled = Promise.allSettled([refresh, service.syncEntitledModelsIfStale()])
+      await vi.advanceTimersByTimeAsync(20_000)
+      const [refreshed, sync] = await settled
+
+      expect(refreshed).toMatchObject({ status: 'fulfilled', value: { outcome: 'refreshed' } })
+      expect(sync).toMatchObject({ status: 'fulfilled', value: { entitledModelIds } })
+      // The refresh read its catalog before the refusal, so the check cannot be answered from it.
+      expect(requestCalls(catalogPath)).toHaveLength(2)
+    })
+
     it('reads once for full refreshes that queue up before one starts', async () => {
       const service = await createSignedInService()
       const scopeId = service.getCurrentScopeId()

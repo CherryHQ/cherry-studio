@@ -1080,7 +1080,7 @@ describe('ComposerToken', () => {
     expect(screen.queryByTestId('composer-token-tooltip')).toBeNull()
   })
 
-  it('wraps quoted text inline in both editable and read-only tokens while unwrapping it for the tooltip fallback', () => {
+  it('truncates quoted text in both editable and read-only tokens while unwrapping it for the tooltip fallback', () => {
     const token = {
       id: 'quote:1',
       kind: 'quote' as const,
@@ -1089,25 +1089,23 @@ describe('ComposerToken', () => {
     }
     const { container, rerender } = render(<ComposerToken token={token} />)
 
-    // Regression: quote chips previously used inline-flex + truncate, keeping long quotes on one
-    // overflowing line instead of wrapping inline across lines.
-    const expectWrappingQuoteChip = () => {
+    // Regression: a long quote rendered in full and pushed the user's own text below it.
+    const expectTruncatedQuoteChip = () => {
       const chip = container.querySelector('[data-composer-token-kind="quote"]')
       const preview = container.querySelector('[data-composer-token-preview="quote"]')
-      expect(chip).toHaveClass('inline')
-      expect(chip).not.toHaveClass('inline-flex')
+      expect(chip).toHaveClass('inline-flex')
       expect(preview).toHaveTextContent('Selected message text')
-      expect(preview).toHaveClass('wrap-anywhere', 'whitespace-normal')
-      expect(preview).not.toHaveClass('truncate')
+      // Message prose makes descendants inherit white-space, so truncation needs the important variant.
+      expect(preview).toHaveClass('max-w-[20em]', 'min-w-0', 'truncate', 'whitespace-nowrap!')
     }
 
-    expectWrappingQuoteChip()
+    expectTruncatedQuoteChip()
     expect(container).not.toHaveTextContent('Quote')
     expect(screen.getByTestId('composer-token-tooltip-content')).toHaveTextContent('Selected message text')
     expect(screen.getByTestId('composer-token-tooltip-content')).not.toHaveTextContent('<blockquote>')
 
     rerender(<ComposerToken token={token} readOnly />)
-    expectWrappingQuoteChip()
+    expectTruncatedQuoteChip()
   })
 
   it('renders skill tokens without a popover and exposes inline remove on the icon', () => {

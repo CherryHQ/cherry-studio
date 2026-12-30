@@ -1,5 +1,5 @@
-import * as AccordionPrimitive from '@radix-ui/react-accordion'
 import { ChevronDownIcon } from 'lucide-react'
+import * as AccordionPrimitive from 'radix-ui/accordion'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

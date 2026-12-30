@@ -216,6 +216,7 @@
       "description": "Window height (from complex mapping) - Example, not active"
     },
     {
+      "sensitive": {"apiKeys": true},
       "targetKey": "feature.file_processing.overrides",
       "type": "PreferenceTypes.FileProcessorOverrides",
       "defaultValue": "VALUE: {}",
@@ -440,6 +441,7 @@
       "description": "Web search max results (from complex migration)"
     },
     {
+      "sensitive": {"apiKeys": true, "basicAuthPassword": true},
       "targetKey": "chat.web_search.provider_overrides",
       "type": "PreferenceTypes.WebSearchProviderOverrides",
       "defaultValue": {},
@@ -734,6 +736,7 @@
       "description": "Translate page target language (from complex migration)"
     },
     {
+      "sensitive": {"githubToken": true},
       "targetKey": "feature.binary.install_settings",
       "type": "PreferenceTypes.BinaryInstallSettings",
       "defaultValue": {
@@ -1561,6 +1564,62 @@
       "description": "Agent file pane: tab width in columns, one of 2, 4, or 8 (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "feature.agent.diff_pane.diff_style",
+      "type": "PreferenceTypes.AgentDiffPaneStyle",
+      "defaultValue": "unified",
+      "status": "classified",
+      "description": "Agent diff pane: unified or split diff rendering mode (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.word_wrap",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Agent diff pane: wrap long diff lines (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.tree_position",
+      "type": "PreferenceTypes.AgentFilePaneTreePosition",
+      "defaultValue": "left",
+      "status": "classified",
+      "description": "Agent diff pane: side of a wide pane that holds the changed-files tree (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.hide_tests",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Agent diff pane: hide test files from the changed-files tree and diff list (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.hide_ignored",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Agent diff pane: hide workspace-ignored files in session and turn diff scopes (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.hide_generated",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Agent diff pane: hide lockfiles, snapshots, and generated files (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.hide_reviewed",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Agent diff pane: hide files marked as reviewed for the current content digest (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.auto_collapse_reviewed",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Agent diff pane: automatically collapse file diff sections when marked as reviewed (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "app.notification.center.system.enabled",
       "type": "boolean",
       "defaultValue": true,
@@ -1596,6 +1655,7 @@
       "description": "Play a sound when a task completes"
     },
     {
+      "sensitive": false,
       "targetKey": "app.notification.daily_budget.tokens",
       "type": "number",
       "defaultValue": 0,
@@ -1956,6 +2016,25 @@
       },
       "status": "classified",
       "description": "Visible metadata fields and plugin badge slots on Agent session sidebar rows"
+    },
+    {
+      "targetKey": "feature.redaction.settings",
+      "type": "PreferenceTypes.RedactionPreferences",
+      "defaultValue": {
+        "enabled": false,
+        "layers": {
+          "secrets": true,
+          "rules": true,
+          "localModel": false
+        },
+        "exemptProviderIds": [],
+        "exemptModelIds": [],
+        "exemptLocalModels": true,
+        "retentionDays": 30,
+        "failureMode": "fail-open"
+      },
+      "status": "classified",
+      "description": "Configuration for local privacy redaction layers, custom rules, whitelist, exemptions, retention, and failure degradation mode"
     }
   ]
 }

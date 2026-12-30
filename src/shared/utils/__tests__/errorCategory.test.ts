@@ -77,6 +77,28 @@ describe('classifyErrorCategory unusable API responses', () => {
   })
 })
 
+describe('classifyErrorCategory Chinese model-not-found failures (#31126)', () => {
+  const text = '模型不存在: kimi-k3.1-pro-cloud，请调用 /v1/models 查看可用模型'
+
+  it.each([text, '400: ' + JSON.stringify({ error: { message: text, type: 'invalid_request_error', code: null } })])(
+    'recognizes the provider model rejection: %s',
+    (message) => {
+      expect(classifyErrorCategory({ text: message, status: 400 })).toBe('model')
+      expect(classifyErrorCategory({ text: message })).toBe('model')
+    }
+  )
+
+  it.each([
+    [401, text, 'auth'],
+    [503, text, 'server'],
+    [400, '模型参数不存在: temperature', 'bad_request'],
+    [400, '文件不存在，请检查模型配置', 'bad_request'],
+    [400, '模型存在，但请求参数无效', 'bad_request']
+  ] as const)('preserves the diagnosis for HTTP %s: %s', (status, message, category) => {
+    expect(classifyErrorCategory({ text: message, status })).toBe(category)
+  })
+})
+
 describe('classifyErrorCategory Chinese quota failures (#23588)', () => {
   it.each([
     'Failed to authenticate. API Error: 403 用户额度不足, 剩余额度: ＄0.000000',
@@ -865,6 +887,28 @@ describe('classifyErrorCategory invalid inline image', () => {
   })
 })
 
+describe('Groq token rate limits with billing links (#31113)', () => {
+  const text =
+    '413: {"error":{"message":"Request too large for model llama-3.3-70b-versatile on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+
+  it.each([undefined, 413, 429])('keeps a billing URL from overriding rate limiting at status %s', (status) => {
+    expect(classifyErrorCategory({ text, status })).toBe('rate_limit')
+    expect(isQuotaErrorMessage(text)).toBe(false)
+  })
+
+  it.each(['insufficient_quota', 'billing_hard_limit_reached', 'insufficient balance', 'Payment Required'])(
+    'preserves genuine exhaustion alongside rate-limit wording: %s',
+    (signal) => {
+      expect(classifyErrorCategory({ text: `${text}\n${signal}`, status: 429 })).toBe('quota')
+      expect(isQuotaErrorMessage(`${text}\n${signal}`)).toBe(true)
+    }
+  )
+
+  it('keeps payment-required status ahead of a rate-limit message', () => {
+    expect(classifyErrorCategory({ text, status: 402 })).toBe('quota')
+  })
+})
+
 describe('credit-balance rejection classification', () => {
   it.each([
     'Request rejected (429) · Your credit balance is running low for account <organization id>, please recharge immediately to avoid service disruption',
@@ -1388,5 +1432,86 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
 describe('classifyErrorCategory refusal finish reason', () => {
   it.each(['refusal', 'REFUSAL'])('classifies finishReason %j as content', (finishReason) => {
     expect(classifyErrorCategory({ finishReason })).toBe('content')
+  })
+})
+
+describe('classifyErrorCategory AI SDK tool-input parse failures (#25237, #25401)', () => {
+  it.each([
+    'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md", "content": "# Heading\\nUnclosed',
+    'Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "截断内容',
+    'Invalid input for tool write: JSON parsing failed.',
+    'Invalid input for tool write: Type validation failed: Value: {"path": 123}.\nError message: Expected string',
+    'JSON parsing failed: Text: {"partial": true'
+  ])('classifies tool-input parse wording as parse: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('parse')
+    expect(classifyErrorCategory({ text, status: 200 })).toBe('parse')
+  })
+
+  it('keeps the tool-input parse diagnosis when embedded payload prose mentions other error keywords', () => {
+    const text =
+      'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/guide.md", "content": "# Safety, Network Timeout, Unauthorized, Forbidden, Rate Limit, Quota, OCR, Embedding'
+
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it('classifies a retry-prefixed tool-input parse failure as parse', () => {
+    const text =
+      'Failed after 2 attempts. Last error: Invalid input for tool write: JSON parsing failed: Text: {"content": "network timeout"'
+
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it.each([
+    [400, 'bad_request'],
+    [401, 'auth'],
+    [429, 'rate_limit'],
+    [500, 'server']
+  ] as const)('keeps structured HTTP %i ahead of tool-input parse wording', (status, category) => {
+    expect(
+      classifyErrorCategory({
+        status,
+        text: 'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md"'
+      })
+    ).toBe(category)
+  })
+
+  it('keeps HTTP 400 request JSON parsing rejections as bad_request', () => {
+    expect(classifyErrorCategory({ status: 400, text: 'Request body JSON parsing failed' })).toBe('bad_request')
+    expect(classifyErrorCategory({ status: 400, text: 'JSON parsing failed: unexpected EOF' })).toBe('bad_request')
+  })
+
+  it('classifies large multiline whitespace-heavy errors in linear time', () => {
+    const text = `Claude Code failed:\n${' \n'.repeat(50_000)}unexpected exit`
+    const startedAt = performance.now()
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(performance.now() - startedAt).toBeLessThan(100)
+  })
+
+  it('keeps a content-filter finish reason ahead of tool-input parse wording', () => {
+    expect(
+      classifyErrorCategory({
+        finishReason: 'safety',
+        text: 'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md"'
+      })
+    ).toBe('content')
+  })
+
+  it('classifies JSON-serialized statusless tool-input diagnostics ahead of embedded transport prose', () => {
+    const serialized = JSON.stringify({
+      error: {
+        message: 'Invalid input for tool write: JSON parsing failed: Text: {"content": "connection reset"'
+      }
+    })
+    expect(classifyErrorCategory({ text: serialized })).toBe('parse')
+  })
+
+  it('keeps sanitized tool-less diagnostics as parse without status and bad_request on HTTP 400', () => {
+    for (const text of [
+      'Invalid input for tool: JSON parsing failed.',
+      'Invalid input for tool: Type validation failed.'
+    ]) {
+      expect(classifyErrorCategory({ text })).toBe('parse')
+      expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
+    }
   })
 })

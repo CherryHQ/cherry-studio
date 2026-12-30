@@ -80,4 +80,25 @@ describe('registerRuntimeDrivers', () => {
       expect(runtimeDriverRegistry.getAgentSessionDriver(type), `missing driver for agent type "${type}"`).toBeDefined()
     }
   })
+
+  it('forwards validateSession options including retryRuntime through the registered lazy Claude driver', async () => {
+    const implementation = {
+      type: 'claude-code',
+      validateSession: vi.fn().mockResolvedValue(undefined),
+      connect: vi.fn()
+    }
+    const load = vi.spyOn(claudeCode, 'createClaudeCodeRuntimeDriver').mockResolvedValue(implementation)
+    registerRuntimeDrivers()
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('claude-code')!
+    const session = { id: 'session-1' } as Parameters<typeof driver.validateSession>[0]
+
+    await driver.validateSession(session, { retryRuntime: true })
+    await driver.validateSession(session, { useAgentDefaultModel: true, retryRuntime: true })
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(implementation.validateSession).toHaveBeenNthCalledWith(1, session, { retryRuntime: true })
+    expect(implementation.validateSession).toHaveBeenNthCalledWith(2, session, {
+      useAgentDefaultModel: true,
+      retryRuntime: true
+    })
+  })
 })

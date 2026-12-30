@@ -64,13 +64,20 @@ describe('goal tools', () => {
     ]
     const report = (h: readonly HistoryEntry[]) => update(h, args)
     const first = report(history)
-    expect(first.result).toMatchObject({ isError: true, details: { blockedReport: { round: 1, count: 1 } } })
+    expect(first.result).toMatchObject({
+      isError: true,
+      text: expect.stringContaining('in round 2, report it again (1/3)'),
+      details: { blockedReport: { round: 1, count: 1 } }
+    })
     history = [
       ...history,
       assistant('x'),
       result('update_goal', { details: { blockedReport: { round: 1, count: 1 } } })
     ]
-    expect(report(history).result).toMatchObject({ details: { blockedReport: { round: 1, count: 1 } } })
+    expect(report(history).result).toMatchObject({
+      text: expect.stringContaining('in round 2, report it again (1/3)'),
+      details: { blockedReport: { round: 1, count: 1 } }
+    })
     for (const n of [2, 3]) {
       history = [
         ...history,
@@ -83,8 +90,41 @@ describe('goal tools', () => {
           phase: 'blocked',
           lastStop: { code: 'model_blocked' }
         })
-      else
+      else {
+        expect(outcome.result).toMatchObject({
+          isError: true,
+          text: expect.stringContaining(`in round ${n + 1}, report it again (${n}/3)`)
+        })
         history = [...history, result('update_goal', { details: (outcome.result as { details: JsonValue }).details })]
+      }
+    }
+  })
+
+  // Catches a blocked-report hint that tells the model to skip a round, resetting consecutive blockedStreak back to 1/3 (#29185).
+  it('follows the round named in the blocked hint across consecutive rounds to stop the goal', () => {
+    const args = { ...ref, action: 'blocked', blocked_reason: 'upstream quota exhausted' }
+    let round = 21
+    let history: HistoryEntry[] = []
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      history = [
+        ...history,
+        goalEntry(goal({ roundsStarted: round })),
+        roundEntry({ id: `r${round}`, goalId: 'g1', revision: 1, round, kind: 'work' })
+      ]
+      const outcome = update(history, args)
+      if (attempt < 3) {
+        const text = (outcome.result as { text: string }).text
+        const match = /in round (\d+), report it again \((\d+)\/3\)/.exec(text)
+        expect(match, text).not.toBeNull()
+        expect(Number(match![2])).toBe(attempt)
+        round = Number(match![1])
+        history = [...history, result('update_goal', { details: (outcome.result as { details: JsonValue }).details })]
+      } else {
+        expect(currentGoal(apply(history, outcome))).toMatchObject({
+          phase: 'blocked',
+          lastStop: { code: 'model_blocked', message: 'upstream quota exhausted' }
+        })
+      }
     }
   })
 })

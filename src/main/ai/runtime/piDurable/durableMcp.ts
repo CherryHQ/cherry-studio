@@ -11,8 +11,10 @@ import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnecti
 import { TasksClientExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
 import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
+import { extractGeneratedImagesMeta } from '@main/ai/mcp/servers/registerImageGenerationTools'
 import { consumePiDispatch } from '@main/ai/toolApproval/piToolGate'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER, type CherryMcpServerId, isCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import { mcpToolTitle } from '@shared/utils/mcp'
 
@@ -343,19 +345,34 @@ export async function createDurableMcp(servers: Record<string, AgentMcpServer>, 
                 )
               }
               if (!('content' in result)) throw new Error('MCP returned no tool content')
+              // Codemode nested calls have a 64 KiB cap; strip base64 images and keep FileEntry IDs in details.
+              const nestedGeneratedImages =
+                api.caller === 'tools' &&
+                serverId === CHERRY_MCP_SERVER.IMAGE_GENERATION &&
+                tool.name === GENERATE_IMAGE_TOOL_NAME &&
+                result.isError !== true
+                  ? extractGeneratedImagesMeta(result._meta)
+                  : undefined
               const content = result.content.flatMap<TextContent | ImageContent>((part) => {
                 if (part.type === 'text') return [{ type: 'text' as const, text: part.text }]
-                if (part.type === 'image') return [{ type: 'image' as const, data: part.data, mimeType: part.mimeType }]
+                if (part.type === 'image') {
+                  return nestedGeneratedImages
+                    ? []
+                    : [{ type: 'image' as const, data: part.data, mimeType: part.mimeType }]
+                }
                 return [{ type: 'text' as const, text: JSON.stringify(part) }]
               })
+              const details = nestedGeneratedImages
+                ? ({ generatedImages: nestedGeneratedImages } as JsonValue)
+                : result.structuredContent
+                  ? (result.structuredContent as JsonValue)
+                  : undefined
               return {
                 output: content,
                 isError: result.isError === true,
-                ...(result.structuredContent
-                  ? {
-                      details: result.structuredContent as JsonValue,
-                      ...(tool.outputSchema && { structuredOutput: result.structuredContent as JsonValue })
-                    }
+                ...(details !== undefined ? { details } : {}),
+                ...(result.structuredContent && tool.outputSchema
+                  ? { structuredOutput: result.structuredContent as JsonValue }
                   : {})
               }
             }

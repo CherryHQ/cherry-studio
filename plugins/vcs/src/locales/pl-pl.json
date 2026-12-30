@@ -45,6 +45,7 @@
   "changes.scope.branch": "Zmiany",
   "changes.scope.commit": "Commit",
   "changes.scope.commits": "Commity",
+  "changes.scope.compare_branch": "Porównaj gałąź",
   "changes.scope.latest_turn": "Ostatnia tura",
   "changes.scope.no_commits": "Nie znaleziono commitów",
   "changes.scope.no_turns": "Brak zapisanych tur",

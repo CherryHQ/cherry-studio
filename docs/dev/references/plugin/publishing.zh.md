@@ -24,7 +24,7 @@ sources:
 
 ## 配置发布权限
 
-- `official-plugin-npm` 使用 OIDC。在 [npm 可信发布](https://docs.npmjs.com/trusted-publishers/)中，允许 `CherryHQ/cherry-studio` 的 `plugin-release.yml` 工作流从 `official-plugin-npm` 环境执行 `npm publish`。每个包单独配置。[npm 要求包已存在](https://docs.npmjs.com/cli/v11/commands/npm-trust/)，首次注册需与作用域所有者协调。即使只[暂存新包](https://docs.npmjs.com/staged-publishing/)，也会公开发布 `0.0.0-stage` 占位版本。
+- `official-plugin-npm` 仅向 npm 发布步骤传入 `NPM_TOKEN` Actions 密钥。使用对 `@cherrystudio` 下相关包有写入权限的细粒度 npm 访问令牌（首次发布时还须有权创建这些包），并按 npm 要求配置无人值守发布。环境仍仅允许受保护的 `main`，并要求发布审批。作业保留 `id-token: write` 权限以生成 npm 来源证明。
 - `official-plugin-catalog` 保存 `PLUGIN_DISTRIBUTION_TOKEN`（仅对分发仓库有 Contents 写权限）和 `PLUGIN_CATALOG_SIGNING_KEY`（Ed25519 PEM）。将对应的 PEM 公钥写入仓库变量 `PLUGIN_CATALOG_PUBLIC_KEY`。只有发布者可以推进 `catalog` 或创建 `schema-v*` 标签。禁止强推或删除 `catalog`，禁止修改或删除已发布的标签，也禁止创建同名分支。
 
 npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥](../../../../src/main/features/plugins/package/official/trust.ts)是否一致。仅需导出公钥变量，即可在本地运行 `pnpm plugin:release verify-pin`。公钥不一致时停止发布。更换公钥需发布经过评审的宿主版本。上线前先演练密钥轮换和紧急撤销。
@@ -75,3 +75,5 @@ done
 启动时若无法刷新目录，即使上次签名的目录已过期，宿主也可以恢复原先已启用的版本。宿主会重新验证本地安装包、已知的撤销记录和最低安全版本。安装、重新启用和更新都需要有效的目录。如果宿主用过期目录离线恢复了原版本，已批准的更新会留到后续重启时再尝试。
 
 完成[打包试跑准备](README.md#run-the-packaged-github-trial)后，运行 `bash scripts/official-plugins/trial.sh --updates`，在同一桌面版本中回放本地签名的测试包。两个窗口会跳过不兼容的版本，等审查页关闭或克隆任务结束后一起切换页面和 Worker。最后一次更新需重启，摘要保持静态，直到匹配的审批到达。整个过程中，Git 始终使用原版本。
+
+同一次试跑还为一个 Agent 挂载 GitHub 的 `review` 服务器，在未打开插件页的情况下读取 PR 42。试跑让一次读取保持进行中，检查更新是否等待。切换后，原有挂载发现的工具从 `get_pull_request` 变为 `read_pull_request`。重启后，恢复原名的 `get_pull_request` 仍处于停用状态，测试记录中没有重放请求。工具改名仅用于签名测试包。
