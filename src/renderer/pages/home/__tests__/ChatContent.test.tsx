@@ -26,7 +26,7 @@ import type * as EventServiceModule from '@renderer/services/EventService'
 import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import type { ComposerChatTarget } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import type { AssistantTurnOptions, CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import ChatContent from '../ChatContent'
 
@@ -71,7 +71,15 @@ let capturedOnSend:
       options?: { userMessageParts?: CherryMessagePart[]; chatTarget?: ComposerChatTarget }
     ) => Promise<void> | void)
   | undefined
-let capturedControlsChange: ((snapshot: { submittedMentionedModels: Array<{ id: string }> } | null) => void) | undefined
+let capturedControlsChange:
+  | ((
+      snapshot: {
+        scopeKey?: string
+        submittedMentionedModels: Array<{ id: string }>
+        turnOptions?: AssistantTurnOptions
+      } | null
+    ) => void)
+  | undefined
 
 vi.mock('@renderer/hooks/useChatWithHistory', () => ({
   useChatWithHistory: (...args: unknown[]) => mockUseChatWithHistory(...args)
@@ -478,6 +486,112 @@ describe('ChatContent', () => {
         trigger: 'submit-message',
         mentionedModelIds: ['provider-b::model-b'],
         userMessageParts: [{ type: 'text', text: 'Book the 9:00 train' }]
+      })
+    )
+  })
+
+  it('uses composer turnOptions matching the current topic scope when regenerating a reply', async () => {
+    const historyUser = createUiMessage('history-user', 'user')
+    const historyAssistant = {
+      ...createUiMessage('history-assistant', 'assistant'),
+      parts: [{ type: 'text', text: 'old answer' }],
+      metadata: {
+        parentId: 'history-user',
+        createdAt: '2026-01-01T00:00:01.000Z',
+        status: 'success',
+        modelId: 'provider::model-a',
+        turnOptions: { reasoningEffort: 'low', serviceTier: 'standard', fastMode: false }
+      }
+    } as CherryUIMessage
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [historyUser, historyAssistant],
+      siblingsMap: {},
+      isLoading: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'history-assistant',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn().mockResolvedValue(undefined)
+    })
+
+    render(<ChatContent topic={topic} composerModelId="provider::model-a" />)
+    await screen.findByRole('button', { name: 'send' })
+    act(() =>
+      capturedControlsChange?.({
+        scopeKey: topic.id,
+        submittedMentionedModels: [{ id: 'provider::model-a' }],
+        turnOptions: { reasoningEffort: 'high', serviceTier: 'fast', fastMode: true }
+      })
+    )
+
+    await act(async () => {
+      await mockChatWriteValue.current?.regenerate('history-assistant')
+    })
+
+    expect(streamOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: 'regenerate-message',
+        topicId: topic.id,
+        parentAnchorId: 'history-user',
+        appendToLiveGroupMessageId: 'history-assistant',
+        mentionedModelIds: ['provider::model-a'],
+        reasoningEffort: 'high',
+        serviceTier: 'fast',
+        fastMode: true
+      })
+    )
+  })
+
+  it('ignores composer turnOptions from another topic scope when regenerating a reply', async () => {
+    const historyUser = createUiMessage('history-user', 'user')
+    const historyAssistant = {
+      ...createUiMessage('history-assistant', 'assistant'),
+      parts: [{ type: 'text', text: 'old answer' }],
+      metadata: {
+        parentId: 'history-user',
+        createdAt: '2026-01-01T00:00:01.000Z',
+        status: 'success',
+        modelId: 'provider::model-a',
+        turnOptions: { reasoningEffort: 'low', serviceTier: 'standard', fastMode: false }
+      }
+    } as CherryUIMessage
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [historyUser, historyAssistant],
+      siblingsMap: {},
+      isLoading: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'history-assistant',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn().mockResolvedValue(undefined)
+    })
+
+    render(<ChatContent topic={topic} composerModelId="provider::model-a" />)
+    await screen.findByRole('button', { name: 'send' })
+    act(() =>
+      capturedControlsChange?.({
+        scopeKey: 'other-topic',
+        submittedMentionedModels: [{ id: 'provider::model-a' }],
+        turnOptions: { reasoningEffort: 'high', serviceTier: 'fast', fastMode: true }
+      })
+    )
+
+    await act(async () => {
+      await mockChatWriteValue.current?.regenerate('history-assistant')
+    })
+
+    expect(streamOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: 'regenerate-message',
+        topicId: topic.id,
+        parentAnchorId: 'history-user',
+        appendToLiveGroupMessageId: 'history-assistant',
+        mentionedModelIds: ['provider::model-a'],
+        reasoningEffort: 'low',
+        serviceTier: 'standard',
+        fastMode: false
       })
     )
   })
