@@ -4601,6 +4601,7 @@
   "paintings.zhipu.custom_size_required": "กรุณาตั้งค่าความกว้างและความสูงแบบกำหนดเอง",
   "plugins.manage_skills": "จัดการสกิล",
   "plugins.skills": "สกิล",
+  "plugins.surface.unknown": "ไม่สามารถยืนยันผลการดำเนินการได้ โปรดตรวจสอบข้อมูลล่าสุดก่อนลองอีกครั้ง",
   "preview.close": "ปิดพรีวิว",
   "preview.copy.image": "คัดลอกเป็นรูปภาพ",
   "preview.copy.src": "คัดลอกแหล่งรูปภาพ",

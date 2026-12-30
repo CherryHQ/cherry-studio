@@ -4601,6 +4601,7 @@
   "paintings.zhipu.custom_size_required": "Please set custom width and height",
   "plugins.manage_skills": "Manage skills",
   "plugins.skills": "Skills",
+  "plugins.surface.unknown": "The result could not be confirmed. Check the updated information before trying again.",
   "preview.close": "Close Preview",
   "preview.copy.image": "Copy as image",
   "preview.copy.src": "Copy Image Source",

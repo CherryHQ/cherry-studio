@@ -4601,6 +4601,7 @@
   "paintings.zhipu.custom_size_required": "请设置自定义尺寸的宽度和高度",
   "plugins.manage_skills": "管理技能",
   "plugins.skills": "技能",
+  "plugins.surface.unknown": "无法确认操作结果。请先核对刷新后的内容，再决定是否重试。",
   "preview.close": "关闭预览",
   "preview.copy.image": "复制为图片",
   "preview.copy.src": "复制图片源",

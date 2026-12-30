@@ -4601,6 +4601,7 @@
   "paintings.zhipu.custom_size_required": "Παρακαλώ ορίστε προσαρμοσμένο πλάτος και ύψος",
   "plugins.manage_skills": "Διαχείριση δεξιοτήτων",
   "plugins.skills": "δεξιότητα",
+  "plugins.surface.unknown": "Δεν ήταν δυνατή η επιβεβαίωση του αποτελέσματος. Ελέγξτε τα ενημερωμένα στοιχεία πριν δοκιμάσετε ξανά.",
   "preview.close": "Κλείσιμο προεπισκόπησης",
   "preview.copy.image": "Αντιγραφή ως εικόνα",
   "preview.copy.src": "Αντιγραφή πηγής εικόνας",

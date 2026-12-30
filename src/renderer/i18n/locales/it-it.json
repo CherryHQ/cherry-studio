@@ -4601,6 +4601,7 @@
   "paintings.zhipu.custom_size_required": "Imposta larghezza e altezza personalizzate",
   "plugins.manage_skills": "Gestisci competenze",
   "plugins.skills": "Competenze",
+  "plugins.surface.unknown": "Impossibile confermare il risultato. Controlla i dati aggiornati prima di riprovare.",
   "preview.close": "Chiudi anteprima",
   "preview.copy.image": "Copia come immagine",
   "preview.copy.src": "Copia origine dell'immagine",

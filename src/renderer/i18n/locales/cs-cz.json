@@ -4606,6 +4606,7 @@
   "paintings.zhipu.custom_size_required": "Nastavte vlastní šířku a výšku",
   "plugins.manage_skills": "Spravovat dovednosti",
   "plugins.skills": "Dovednosti",
+  "plugins.surface.unknown": "Výsledek se nepodařilo ověřit. Před dalším pokusem zkontrolujte aktualizované údaje.",
   "preview.close": "Zavřít náhled",
   "preview.copy.image": "Kopírovat jako obrázek",
   "preview.copy.src": "Kopírovat zdroj obrázku",

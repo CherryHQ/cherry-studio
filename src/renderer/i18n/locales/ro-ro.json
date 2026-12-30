@@ -4606,6 +4606,7 @@
   "paintings.zhipu.custom_size_required": "Setează lățimea și înălțimea personalizate",
   "plugins.manage_skills": "Gestionează abilitățile",
   "plugins.skills": "Abilități",
+  "plugins.surface.unknown": "Rezultatul nu a putut fi confirmat. Verifică datele actualizate înainte de a încerca din nou.",
   "preview.close": "Închide previzualizare",
   "preview.copy.image": "Copiază ca imagine",
   "preview.copy.src": "Copiază sursa imaginii",

@@ -322,6 +322,7 @@ describe('PluginRegistryService', () => {
       pluginId: id,
       generation: 4,
       instance: crypto.randomUUID(),
+      demand: ['summary' as const],
       scope: { sessionId: 's', workspaceId: 'work', environmentId: null, workspacePath: null, locale: 'en-us' }
     }
     const load = (senderId: string | null) => pluginHandlers['plugin.surface.read'](input, { senderId })
@@ -330,17 +331,25 @@ describe('PluginRegistryService', () => {
     stage.publish(new Map())
     await expect(load(null)).rejects.toThrow()
     const view = await load('primary')
-    expect(view.refs).toEqual(['open'])
+    expect(view.bindings).toEqual([{ kind: 'page', slot: 'summary', ref: 'open' }])
     await expect(load('other')).rejects.toThrow()
-    const click = { pluginId: id, generation: 4, instance: input.instance, revision: view.revision, ref: 'open' }
-    await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'other' })).rejects.toThrow()
-    const token = await pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })
+    const click = {
+      pluginId: id,
+      generation: 4,
+      instance: input.instance,
+      revision: view.revision,
+      ref: 'open',
+      slot: 'summary' as const
+    }
+    await expect(pluginHandlers['plugin.surface.invoke'](click, { senderId: 'other' })).rejects.toThrow()
+    const result = await pluginHandlers['plugin.surface.invoke'](click, { senderId: 'primary' })
+    if (result.kind !== 'page') throw new Error('Expected a page')
+    const { token } = result
     const route = { kind: 'selection' as const, token, scope: input.scope }
     const open = () => service.getSurfaces(id, 4)!.openPage('primary', route, signal)
     await expect(open()).resolves.toMatchObject({ request: { target: { number: 42 } } })
-    const owner = { windowId: 'primary', instance: input.instance }
-    const resolve = () => service.getSurfaces(id, 4)!.resolve(owner, view.revision, 'open', signal)
-    await expect(resolve()).resolves.toMatchObject({ target: { number: 42 } })
+    const resolve = (revision = view.revision) =>
+      pluginHandlers['plugin.surface.invoke']({ ...click, revision }, { senderId: 'primary' })
     const gate = Promise.withResolvers<void>()
     const entered = Promise.withResolvers<AbortSignal>()
     read.mockImplementationOnce(async (_scope, signal) => {
@@ -360,11 +369,11 @@ describe('PluginRegistryService', () => {
     await expect(resolve()).rejects.toThrow()
     const reloaded = await load('primary')
     pooled.fire({ id: 'primary' })
-    await expect(service.getSurfaces(id, 4)!.resolve(owner, reloaded.revision, 'open', signal)).rejects.toThrow()
+    await expect(resolve(reloaded.revision)).rejects.toThrow()
     await load('primary')
     await stage.dispose()
     await expect(load('primary')).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
-    await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })).rejects.toMatchObject({
+    await expect(pluginHandlers['plugin.surface.invoke'](click, { senderId: 'primary' })).rejects.toMatchObject({
       code: PluginErrorCode.UNAVAILABLE
     })
     const replacement = await service.preparePlugin(mod, 6, signal, 'test')
@@ -372,7 +381,7 @@ describe('PluginRegistryService', () => {
     await expect(load('primary')).rejects.toThrow()
     await expect(
       pluginHandlers['plugin.surface.read']({ ...input, generation: 6 }, { senderId: 'primary' })
-    ).resolves.toMatchObject({ refs: ['open'] })
+    ).resolves.toMatchObject({ bindings: [{ kind: 'page', slot: 'summary', ref: 'open' }] })
     await replacement.dispose()
   })
 

@@ -311,7 +311,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       </Overlay>
     ),
     Menu: ({ props, children }) => (
-      <Overlay id={props.id} label={props.label} menu>
+      <Overlay id={props.id} label={props.label} menu compact={props.compact}>
         {children}
       </Overlay>
     ),
