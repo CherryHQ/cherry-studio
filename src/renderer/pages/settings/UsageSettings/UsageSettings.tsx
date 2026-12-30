@@ -1,5 +1,5 @@
 import { ArrowLeft, ChartColumn, ChartLine, ChartPie, ChevronRight, CircleAlert, type LucideIcon } from 'lucide-react'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { type Dispatch, memo, type SetStateAction, useCallback, useLayoutEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -105,6 +105,146 @@ interface UsageEntryFilter {
   range?: BoundedTimeRange
   groupFilter?: AiUsageRecordGroupFilter
   label: string
+}
+
+type ProviderLookup = ReadonlyMap<string, { name: string }>
+type UsageGroupBy = (typeof GROUP_BY_KEYS)[number]
+type UsageRollup = (typeof ROLLUP_KEYS)[number]
+
+function resolveProviderInfo(providerMap: ProviderLookup, id: string, snapshotName?: string | null) {
+  if (id.startsWith('local-agent:')) {
+    const preset = getLocalAgentPreset(id.slice('local-agent:'.length))
+    return { id, name: preset?.name ?? snapshotName ?? id }
+  }
+  const provider = providerMap.get(id)
+  return { id, name: snapshotName ?? provider?.name ?? id }
+}
+
+function formatApiKeyLabel(apiKey: UsageApiKeyDisplay, t: ReturnType<typeof useTranslation>['t']): string {
+  if (apiKey.apiKeyAttribution === 'auth') {
+    return apiKey.authMethod
+      ? `${t('settings.usage.cards.providerAuth')} · ${apiKey.authMethod}`
+      : t('settings.usage.cards.providerAuth')
+  }
+
+  if (!apiKey.apiKeyId) {
+    return t('settings.usage.cards.unattributedApiKey')
+  }
+
+  const keyLabel = apiKey.apiKeyLabel || apiKey.apiKeyMasked || apiKey.apiKeyId
+  const attributionLabel =
+    apiKey.apiKeyAttribution === 'matched'
+      ? t('settings.usage.cards.matchedApiKey')
+      : t('settings.usage.cards.explicitApiKey')
+  return `${keyLabel} · ${attributionLabel}`
+}
+
+function formatSourceLabel(bucket: AiUsageRecordGroupIdentity, t: ReturnType<typeof useTranslation>['t']): string {
+  if (!bucket.sourceType || !bucket.sourceId) {
+    return t('settings.usage.cards.unattributedSource')
+  }
+
+  return bucket.sourceName || bucket.sourceId
+}
+
+function formatBucketLabel(
+  bucket: AiUsageRecordGroupIdentity,
+  groupBy: UsageGroupBy,
+  providerMap: ProviderLookup,
+  t: ReturnType<typeof useTranslation>['t']
+): string {
+  if (groupBy === 'provider') {
+    return resolveProviderInfo(providerMap, bucket.providerId ?? '', bucket.providerName).name
+  }
+
+  if (groupBy === 'model') {
+    const modelName = displayModelId(bucket.modelId)
+    return modelName || t('settings.usage.cards.none')
+  }
+
+  if (groupBy === 'source') {
+    return formatSourceLabel(bucket, t)
+  }
+
+  return formatApiKeyLabel(
+    {
+      apiKeyId: bucket.apiKeyId ?? null,
+      apiKeyLabel: bucket.apiKeyLabel ?? null,
+      apiKeyMasked: bucket.apiKeyMasked ?? null,
+      apiKeyAttribution: bucket.apiKeyAttribution ?? 'unknown',
+      authMethod: bucket.authMethod ?? null
+    },
+    t
+  )
+}
+
+interface UsageSettingsDeps {
+  groupBy: UsageGroupBy
+  isExportingOverview: boolean
+  providerMap: ProviderLookup
+  rollup: UsageRollup
+  setActiveView: Dispatch<SetStateAction<'overview' | 'requests'>>
+  setEntryFilter: Dispatch<SetStateAction<UsageEntryFilter | undefined>>
+  setIsExportingOverview: Dispatch<SetStateAction<boolean>>
+  t: ReturnType<typeof useTranslation>['t']
+  usageScope: AiUsageRecordScope
+  windowRange: BoundedTimeRange
+  windowScope: string
+}
+
+function createUsageSettingsActions(depsRef: { current: UsageSettingsDeps }) {
+  return {
+    handleBackToOverview: () => {
+      depsRef.current.setEntryFilter(undefined)
+      depsRef.current.setActiveView('overview')
+    },
+    handleClearEntryFilter: () => {
+      depsRef.current.setEntryFilter(undefined)
+    },
+    handleExportOverview: async (format: UsageExportFormat) => {
+      const { isExportingOverview, providerMap, setIsExportingOverview, t, usageScope, windowRange } = depsRef.current
+      if (isExportingOverview) return
+      setIsExportingOverview(true)
+      try {
+        const result = await exportUsageRecords({
+          format,
+          query: {
+            sortBy: 'createdAt',
+            sortOrder: 'desc',
+            scope: usageScope,
+            ...toQueryRange(windowRange)
+          },
+          t,
+          getProviderInfo: (id, snapshotName) => resolveProviderInfo(providerMap, id, snapshotName)
+        })
+        if (result.savedPath) {
+          toast.success(t('settings.usage.export.success', { count: result.count }))
+        }
+      } catch (err) {
+        logger.error('Failed to export usage overview records', err as Error)
+        toast.error(t('settings.usage.export.failed'))
+      } finally {
+        setIsExportingOverview(false)
+      }
+    },
+    handleSelectChartPoint: (selection: UsageChartPointSelection) => {
+      const { groupBy, providerMap, rollup, setActiveView, setEntryFilter, t, windowRange, windowScope } =
+        depsRef.current
+      const range = selection.periodKey ? rangeFromPeriodKey(selection.periodKey, rollup, windowRange) : undefined
+      const groupFilter = selection.identity ? toUsageEntryGroupFilter(groupBy, selection.identity) : undefined
+      const groupLabel = selection.identity ? formatBucketLabel(selection.identity, groupBy, providerMap, t) : undefined
+      const label = [selection.periodLabel, groupLabel].filter(Boolean).join(' · ')
+      if (!range && !groupFilter) return
+      setEntryFilter({
+        selectionKey: selection.selectionKey,
+        windowScope,
+        range,
+        groupFilter,
+        label
+      })
+      setActiveView('requests')
+    }
+  }
 }
 
 const UsageEntriesSection = memo(function UsageEntriesSection({
@@ -460,99 +600,45 @@ function UsageSettings() {
   const totalExploreMetric = getMetricValue(exploreTotals, chartMetric)
 
   const getProviderInfo = useCallback(
-    (id: string, snapshotName?: string | null) => {
-      if (id.startsWith('local-agent:')) {
-        const preset = getLocalAgentPreset(id.slice('local-agent:'.length))
-        return { id, name: preset?.name ?? snapshotName ?? id }
-      }
-      const provider = providerMap.get(id)
-      return { id, name: snapshotName ?? provider?.name ?? id }
-    },
+    (id: string, snapshotName?: string | null) => resolveProviderInfo(providerMap, id, snapshotName),
     [providerMap]
   )
-  const getProviderName = useCallback(
-    (id: string, snapshotName?: string | null) => getProviderInfo(id, snapshotName).name,
-    [getProviderInfo]
-  )
-  const getApiKeyLabel = useCallback(
-    (apiKey: UsageApiKeyDisplay): string => {
-      if (apiKey.apiKeyAttribution === 'auth') {
-        return apiKey.authMethod
-          ? `${t('settings.usage.cards.providerAuth')} · ${apiKey.authMethod}`
-          : t('settings.usage.cards.providerAuth')
-      }
-
-      if (!apiKey.apiKeyId) {
-        return t('settings.usage.cards.unattributedApiKey')
-      }
-
-      const keyLabel = apiKey.apiKeyLabel || apiKey.apiKeyMasked || apiKey.apiKeyId
-      const attributionLabel =
-        apiKey.apiKeyAttribution === 'matched'
-          ? t('settings.usage.cards.matchedApiKey')
-          : t('settings.usage.cards.explicitApiKey')
-      return `${keyLabel} · ${attributionLabel}`
-    },
-    [t]
-  )
-  const getSourceLabel = useCallback(
-    (bucket: AiUsageRecordGroupIdentity): string => {
-      if (!bucket.sourceType || !bucket.sourceId) {
-        return t('settings.usage.cards.unattributedSource')
-      }
-
-      return bucket.sourceName || bucket.sourceId
-    },
-    [t]
-  )
   const getBucketLabel = useCallback(
-    (bucket: AiUsageRecordGroupIdentity): string => {
-      if (groupBy === 'provider') {
-        return getProviderName(bucket.providerId ?? '', bucket.providerName)
-      }
-
-      if (groupBy === 'model') {
-        const modelName = displayModelId(bucket.modelId)
-        return modelName || t('settings.usage.cards.none')
-      }
-
-      if (groupBy === 'source') {
-        return getSourceLabel(bucket)
-      }
-
-      return getApiKeyLabel({
-        apiKeyId: bucket.apiKeyId ?? null,
-        apiKeyLabel: bucket.apiKeyLabel ?? null,
-        apiKeyMasked: bucket.apiKeyMasked ?? null,
-        apiKeyAttribution: bucket.apiKeyAttribution ?? 'unknown',
-        authMethod: bucket.authMethod ?? null
-      })
-    },
-    [getApiKeyLabel, getProviderName, getSourceLabel, groupBy, t]
+    (bucket: AiUsageRecordGroupIdentity) => formatBucketLabel(bucket, groupBy, providerMap, t),
+    [groupBy, providerMap, t]
   )
-  const handleClearEntryFilter = useCallback(() => setEntryFilter(undefined), [])
-  const handleBackToOverview = useCallback(() => {
-    setEntryFilter(undefined)
-    setActiveView('overview')
-  }, [])
-  const handleSelectChartPoint = useCallback(
-    (selection: UsageChartPointSelection) => {
-      const range = selection.periodKey ? rangeFromPeriodKey(selection.periodKey, rollup, windowRange) : undefined
-      const groupFilter = selection.identity ? toUsageEntryGroupFilter(groupBy, selection.identity) : undefined
-      const groupLabel = selection.identity ? getBucketLabel(selection.identity) : undefined
-      const label = [selection.periodLabel, groupLabel].filter(Boolean).join(' · ')
-      if (!range && !groupFilter) return
-      setEntryFilter({
-        selectionKey: selection.selectionKey,
-        windowScope,
-        range,
-        groupFilter,
-        label
-      })
-      setActiveView('requests')
-    },
-    [getBucketLabel, groupBy, rollup, windowRange, windowScope]
-  )
+
+  const [depsRef] = useState<{ current: UsageSettingsDeps }>(() => ({
+    current: {
+      groupBy,
+      isExportingOverview,
+      providerMap,
+      rollup,
+      setActiveView,
+      setEntryFilter,
+      setIsExportingOverview,
+      t,
+      usageScope,
+      windowRange,
+      windowScope
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      groupBy,
+      isExportingOverview,
+      providerMap,
+      rollup,
+      setActiveView,
+      setEntryFilter,
+      setIsExportingOverview,
+      t,
+      usageScope,
+      windowRange,
+      windowScope
+    }
+  }, [depsRef, groupBy, isExportingOverview, providerMap, rollup, t, usageScope, windowRange, windowScope])
+  const [actions] = useState(() => createUsageSettingsActions(depsRef))
 
   const formatChartValue = (value: number) =>
     chartMetric === 'cost' ? formatCost(value, exploreTotals.costCurrency) : formatCompactNumber(value)
@@ -579,35 +665,6 @@ function UsageSettings() {
     </>
   )
 
-  const handleExportOverview = useCallback(
-    async (format: UsageExportFormat) => {
-      if (isExportingOverview) return
-      setIsExportingOverview(true)
-      try {
-        const result = await exportUsageRecords({
-          format,
-          query: {
-            sortBy: 'createdAt',
-            sortOrder: 'desc',
-            scope: usageScope,
-            ...toQueryRange(windowRange)
-          },
-          t,
-          getProviderInfo
-        })
-        if (result.savedPath) {
-          toast.success(t('settings.usage.export.success', { count: result.count }))
-        }
-      } catch (err) {
-        logger.error('Failed to export usage overview records', err as Error)
-        toast.error(t('settings.usage.export.failed'))
-      } finally {
-        setIsExportingOverview(false)
-      }
-    },
-    [getProviderInfo, isExportingOverview, t, usageScope, windowRange]
-  )
-
   const secondaryEntriesTitle = t(isLocalAgentScope ? 'settings.usage.local.turns' : 'settings.usage.explore.entries')
 
   if (activeView === 'requests') {
@@ -621,7 +678,7 @@ function UsageSettings() {
                 variant="ghost"
                 size="sm"
                 className="-ml-2 gap-1.5 text-muted-foreground hover:text-foreground"
-                onClick={handleBackToOverview}>
+                onClick={actions.handleBackToOverview}>
                 <ArrowLeft className="size-4" />
                 {t('common.back')}
               </Button>
@@ -639,7 +696,7 @@ function UsageSettings() {
             currency={costCurrency}
             groupFilter={entryFilter?.groupFilter}
             activeFilterLabel={entryFilter?.label}
-            onClearFilter={handleClearEntryFilter}
+            onClearFilter={actions.handleClearEntryFilter}
             getProviderInfo={getProviderInfo}
             dateFormatter={entryDateFormatter}
             timeFormatter={entryTimeFormatter}
@@ -827,7 +884,7 @@ function UsageSettings() {
                 disabled={overviewEntryCount === 0}
                 isExporting={isExportingOverview}
                 onExport={(format) => {
-                  void handleExportOverview(format)
+                  void actions.handleExportOverview(format)
                 }}
               />
               <Button
@@ -942,7 +999,7 @@ function UsageSettings() {
                 dateFormatter={dateFormatter}
                 monthFormatter={monthFormatter}
                 getBucketLabel={getBucketLabel}
-                onSelectPoint={handleSelectChartPoint}
+                onSelectPoint={actions.handleSelectChartPoint}
               />
             </UsagePanel>
           </div>

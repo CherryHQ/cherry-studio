@@ -38,11 +38,6 @@ const comboboxMockState = vi.hoisted(() => ({
   options: [] as Array<{ value: string; label: string }>,
   value: undefined as string | string[] | undefined
 }))
-const selectMockState = vi.hoisted(() => ({
-  disabled: false,
-  onValueChange: undefined as ((value: string) => void) | undefined,
-  value: undefined as string | undefined
-}))
 const preferencesMock = vi.hoisted(() => ({
   defaultDocumentProcessor: null as string | null,
   defaultImageProcessor: null as string | null
@@ -99,6 +94,12 @@ vi.mock('@renderer/services/popup', async (importOriginal) => await importOrigin
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const actual = await importOriginal<typeof CherryStudioUi>()
+  const { createContext, use, useMemo } = await import('react')
+  const SelectMockContext = createContext<{
+    disabled: boolean
+    onValueChange?: (value: string) => void
+    value?: string
+  }>({ disabled: false })
 
   return {
     ...actual,
@@ -219,30 +220,35 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       onValueChange?: (value: string) => void
       value?: string
     }) => {
-      selectMockState.disabled = disabled ?? false
-      selectMockState.onValueChange = onValueChange
-      selectMockState.value = value
-      return <div data-value={value}>{children}</div>
+      const selectContextValue = useMemo(
+        () => ({ disabled: disabled ?? false, onValueChange, value }),
+        [disabled, onValueChange, value]
+      )
+      return (
+        <SelectMockContext value={selectContextValue}>
+          <div data-value={value}>{children}</div>
+        </SelectMockContext>
+      )
     },
     SelectContent: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div>,
-    SelectItem: ({ children, value, ...props }: React.HTMLAttributes<HTMLButtonElement> & { value: string }) => (
-      <button
-        type="button"
-        {...props}
-        disabled={selectMockState.disabled}
-        onClick={() => selectMockState.onValueChange?.(value)}>
-        {children}
-      </button>
-    ),
+    SelectItem: ({ children, value, ...props }: React.HTMLAttributes<HTMLButtonElement> & { value: string }) => {
+      const ctx = use(SelectMockContext)
+      return (
+        <button type="button" {...props} disabled={ctx.disabled} onClick={() => ctx.onValueChange?.(value)}>
+          {children}
+        </button>
+      )
+    },
     SelectTrigger: (
       props: React.ButtonHTMLAttributes<HTMLButtonElement> & { selectedValue?: string; size?: string; variant?: string }
     ) => {
       const { children, selectedValue, size, variant, ...buttonProps } = props
+      const ctx = use(SelectMockContext)
 
       return (
-        <button type="button" {...buttonProps} disabled={selectMockState.disabled}>
+        <button type="button" {...buttonProps} disabled={ctx.disabled}>
           {children}
-          {selectedValue ?? selectMockState.value}
+          {selectedValue ?? ctx.value}
         </button>
       )
     },
@@ -273,9 +279,6 @@ describe('processing settings pages', () => {
     comboboxMockState.onChange = undefined
     comboboxMockState.options = []
     comboboxMockState.value = undefined
-    selectMockState.onValueChange = undefined
-    selectMockState.disabled = false
-    selectMockState.value = undefined
     setPreferencesMock.mockReset()
     setPreferencesMock.mockResolvedValue(undefined)
     setOverridesMock.mockReset()
@@ -815,6 +818,67 @@ describe('processing settings pages', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
 
     expect(await screen.findAllByText('••••••••')).toHaveLength(2)
+  })
+
+  it('keeps the API key list popup bound to the initiating processor when switching while save is pending', async () => {
+    let resolveDoc2xSave: (() => void) | undefined
+    setOverridesMock.mockImplementationOnce(async (nextOverrides: { doc2x?: { apiKeys?: string[] } }) => {
+      await new Promise<void>((resolve) => {
+        resolveDoc2xSave = resolve
+      })
+      if (nextOverrides.doc2x?.apiKeys) {
+        await mockPreferenceService.set('feature.file_processing.overrides', {
+          doc2x: { apiKeys: nextOverrides.doc2x.apiKeys.map(() => '••••••••') }
+        })
+      }
+    })
+
+    const user = userEvent.setup()
+    render(
+      <>
+        <DocumentProcessingSettings />
+        <PopupHost />
+      </>
+    )
+
+    try {
+      await user.click(
+        await screen.findByRole('button', { name: /settings.tool.file_processing.processors.doc2x.name/ })
+      )
+      await user.type(await screen.findByLabelText('settings.tool.file_processing.fields.api_key'), 'doc2x-key-1')
+      await user.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
+
+      await waitFor(() => {
+        expect(setOverridesMock).toHaveBeenCalledWith({
+          doc2x: {
+            apiKeys: ['doc2x-key-1']
+          }
+        })
+      })
+
+      await user.click(screen.getByRole('button', { name: /settings.tool.file_processing.processors.mineru.name/ }))
+      await waitFor(() => {
+        expect(setPreferencesMock).toHaveBeenCalledWith({
+          defaultDocumentProcessor: 'mineru'
+        })
+      })
+
+      await act(async () => {
+        resolveDoc2xSave?.()
+      })
+
+      expect(
+        await screen.findByText(
+          'settings.tool.file_processing.processors.doc2x.name settings.provider.api.key.list.title'
+        )
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByText('settings.tool.file_processing.processors.mineru.name settings.provider.api.key.list.title')
+      ).not.toBeInTheDocument()
+      expect(screen.getAllByText('••••••••')).toHaveLength(1)
+    } finally {
+      resolveDoc2xSave?.()
+    }
   })
 
   it('stores System OCR language options on Windows', async () => {

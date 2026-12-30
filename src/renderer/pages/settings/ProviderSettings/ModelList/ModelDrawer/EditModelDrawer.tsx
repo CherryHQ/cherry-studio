@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp } from 'lucide-react'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type Dispatch, type SetStateAction, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@cherrystudio/ui'
@@ -82,6 +82,232 @@ interface AutoSaveQueueItem {
   patch: UpdateModelDto
 }
 
+interface EditModelDrawerDeps {
+  classification: ModelClassificationState
+  contextWindow: number | null
+  defaultChatEndpoint: ReturnType<typeof getProviderChatEndpointTypes>[number] | undefined
+  group: string
+  maxInputTokens: number | null
+  maxOutputTokens: number | null
+  mode: ModelDrawerMode
+  model: Model | null
+  name: string
+  providerId: string
+  purposeFields: ModelPurposeFields
+  savedClassification: ModelClassificationState
+  setClassification: Dispatch<SetStateAction<ModelClassificationState>>
+  setFailedPricing: Dispatch<SetStateAction<Model['pricing']>>
+  setPricing: Dispatch<SetStateAction<Model['pricing']>>
+  supportsStreaming: Model['supportsStreaming']
+  t: ReturnType<typeof useTranslation>['t']
+  updateModel: ReturnType<typeof useModelMutations>['updateModel']
+}
+
+function createEditModelDrawerActions(depsRef: { current: EditModelDrawerDeps }) {
+  const autoSavePendingItems = new Map<string, AutoSaveQueueItem>()
+  let autoSaveRunning = false
+  let inputModalitiesEdited = false
+
+  const buildPatch = (overrides?: BuildPatchOverrides): UpdateModelDto => {
+    const {
+      classification,
+      contextWindow,
+      defaultChatEndpoint,
+      group,
+      maxInputTokens,
+      maxOutputTokens,
+      mode,
+      model,
+      name,
+      purposeFields,
+      savedClassification,
+      supportsStreaming
+    } = depsRef.current
+    if (!model) {
+      return {}
+    }
+
+    const nextName = overrides?.name ?? name
+    const nextGroup = overrides?.group ?? group
+    const hasEndpointTypesOverride = overrides != null && Object.hasOwn(overrides, 'endpointTypes')
+    const hasPurposeFieldsOverride = overrides != null && Object.hasOwn(overrides, 'purposeFields')
+    const hasPricingOverride = overrides != null && Object.hasOwn(overrides, 'pricing')
+    const hasContextWindowOverride = overrides != null && Object.hasOwn(overrides, 'contextWindow')
+    const hasMaxInputTokensOverride = overrides != null && Object.hasOwn(overrides, 'maxInputTokens')
+    const hasMaxOutputTokensOverride = overrides != null && Object.hasOwn(overrides, 'maxOutputTokens')
+    const nextContextWindow = hasContextWindowOverride ? overrides?.contextWindow : contextWindow
+    const nextMaxInputTokens = hasMaxInputTokensOverride ? overrides?.maxInputTokens : maxInputTokens
+    const nextMaxOutputTokens = hasMaxOutputTokensOverride ? overrides?.maxOutputTokens : maxOutputTokens
+    const nextPurposeFields = overrides?.purposeFields ?? purposeFields
+    const nextClassification = overrides?.classification
+    const shouldApplyPurpose = mode === 'purpose' && (hasPurposeFieldsOverride || nextClassification != null)
+    const effectiveClassification = nextClassification ?? classification
+    const shouldApplyInputModalities =
+      inputModalitiesEdited ||
+      effectiveClassification.primaryType !== savedClassification.primaryType ||
+      effectiveClassification.inputModalities.size !== savedClassification.inputModalities.size ||
+      [...effectiveClassification.inputModalities].some(
+        (modality) => !savedClassification.inputModalities.has(modality)
+      )
+    const classifiedCapabilities =
+      shouldApplyPurpose || nextClassification
+        ? buildModelCapabilities(model.capabilities ?? [], effectiveClassification, !shouldApplyInputModalities)
+        : undefined
+    const classifiedInputModalities =
+      shouldApplyPurpose || nextClassification
+        ? shouldApplyInputModalities
+          ? buildModelInputModalities(model.inputModalities ?? [], effectiveClassification)
+          : (model.inputModalities ?? [])
+        : undefined
+    const resolvedPurposeFields =
+      shouldApplyPurpose && classifiedCapabilities && classifiedInputModalities
+        ? applyModelPurpose(
+            {
+              ...nextPurposeFields,
+              capabilities: classifiedCapabilities,
+              ...(shouldApplyInputModalities ? { inputModalities: classifiedInputModalities } : {})
+            },
+            inferModelPurpose(nextPurposeFields),
+            {
+              explicitVision: effectiveClassification.inputModalities.has(MODALITY.IMAGE),
+              previousPurpose: inferModelPurpose(nextPurposeFields),
+              chatEndpointType: getInitialChatEndpointType(nextPurposeFields, defaultChatEndpoint)
+            }
+          )
+        : null
+
+    return {
+      ...(overrides?.reasoning ? { reasoning: overrides.reasoning } : {}),
+      name: nextName || model.name,
+      group: nextGroup || model.group,
+      ...(hasPurposeFieldsOverride && resolvedPurposeFields
+        ? { endpointTypes: [...resolvedPurposeFields.endpointTypes] }
+        : hasEndpointTypesOverride
+          ? {
+              endpointTypes: mode === 'endpoint-types' ? [...(overrides.endpointTypes ?? [])] : undefined
+            }
+          : {}),
+      ...(resolvedPurposeFields
+        ? {
+            capabilities: resolvedPurposeFields.capabilities,
+            ...(shouldApplyInputModalities ? { inputModalities: resolvedPurposeFields.inputModalities } : {})
+          }
+        : nextClassification && classifiedCapabilities && classifiedInputModalities
+          ? {
+              capabilities: classifiedCapabilities,
+              ...(shouldApplyInputModalities ? { inputModalities: classifiedInputModalities } : {})
+            }
+          : {}),
+      ...(hasPurposeFieldsOverride && resolvedPurposeFields
+        ? { outputModalities: resolvedPurposeFields.outputModalities }
+        : {}),
+      supportsStreaming: overrides?.supportsStreaming ?? supportsStreaming,
+      ...(hasContextWindowOverride && nextContextWindow !== undefined ? { contextWindow: nextContextWindow } : {}),
+      ...(hasMaxInputTokensOverride && nextMaxInputTokens !== undefined ? { maxInputTokens: nextMaxInputTokens } : {}),
+      ...(hasMaxOutputTokensOverride && nextMaxOutputTokens !== undefined
+        ? { maxOutputTokens: nextMaxOutputTokens }
+        : {}),
+      ...(hasPricingOverride ? { pricing: overrides.pricing } : {})
+    }
+  }
+
+  const processAutoSaveQueue = async () => {
+    if (autoSaveRunning) {
+      return
+    }
+
+    autoSaveRunning = true
+    try {
+      while (autoSavePendingItems.size > 0) {
+        const [key, item] = autoSavePendingItems.entries().next().value!
+        autoSavePendingItems.delete(key)
+
+        try {
+          await depsRef.current.updateModel(item.providerId, item.modelId, item.patch)
+        } catch {
+          if (item.patch.pricing) depsRef.current.setFailedPricing(item.patch.pricing)
+          toast.error(depsRef.current.t('common.error'))
+        }
+      }
+    } finally {
+      autoSaveRunning = false
+    }
+  }
+
+  const autoSave = (overrides?: BuildPatchOverrides) => {
+    const { model, providerId } = depsRef.current
+    if (!model) {
+      return
+    }
+
+    const { modelId } = parseUniqueModelId(model.id)
+    const item: AutoSaveQueueItem = {
+      providerId: model.providerId ?? providerId,
+      modelId,
+      patch: buildPatch(overrides)
+    }
+    const queueKey = `${item.providerId}/${item.modelId}`
+    const pendingItem = autoSavePendingItems.get(queueKey)
+    autoSavePendingItems.set(queueKey, pendingItem ? { ...item, patch: { ...pendingItem.patch, ...item.patch } } : item)
+    void processAutoSaveQueue()
+  }
+
+  const commitClassification = (next: ModelClassificationState) => {
+    depsRef.current.setClassification(next)
+    autoSave({ classification: next })
+  }
+
+  return {
+    autoSave,
+    handlePricingCommit: (pricing: NonNullable<Model['pricing']>) => {
+      depsRef.current.setPricing(pricing)
+      autoSave({ pricing })
+    },
+    handlePrimaryTypeChange: (primaryType: ModelPrimaryType) => {
+      inputModalitiesEdited = true
+      commitClassification({ ...depsRef.current.classification, primaryType })
+    },
+    handleResetClassification: () => {
+      const { savedClassification, setClassification } = depsRef.current
+      inputModalitiesEdited = true
+      const nextClassification = {
+        ...savedClassification,
+        capabilities: new Set(savedClassification.capabilities),
+        inputModalities: new Set(savedClassification.inputModalities)
+      }
+      setClassification(nextClassification)
+      autoSave({ classification: nextClassification })
+    },
+    handleToggleCapability: (capability: ModelCapabilityToggle) => {
+      const { classification } = depsRef.current
+      const capabilities = new Set(classification.capabilities)
+      if (capabilities.has(capability)) {
+        capabilities.delete(capability)
+      } else {
+        capabilities.add(capability)
+      }
+      commitClassification({ ...classification, capabilities })
+    },
+    handleToggleInputModality: (modality: ModelInputModality) => {
+      const { classification } = depsRef.current
+      inputModalitiesEdited = true
+      const inputModalities = new Set(classification.inputModalities)
+      if (inputModalities.has(modality)) {
+        inputModalities.delete(modality)
+      } else {
+        inputModalities.add(modality)
+      }
+      commitClassification({ ...classification, inputModalities })
+    },
+    markInputModalitiesEdited: () => {
+      inputModalitiesEdited = true
+    },
+    resetInputModalitiesEdited: () => {
+      inputModalitiesEdited = false
+    }
+  }
+}
+
 export default function EditModelDrawer({ providerId, open, model: modelProp, onClose }: EditModelDrawerProps) {
   const { t } = useTranslation()
   const { provider } = useProvider(providerId)
@@ -110,9 +336,6 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const [pricing, setPricing] = useState<Model['pricing']>()
   const [failedPricing, setFailedPricing] = useState<Model['pricing']>()
   const [initializedModel, setInitializedModel] = useState<Model | null>(null)
-  const autoSavePendingItemsRef = useRef(new Map<string, AutoSaveQueueItem>())
-  const autoSaveRunningRef = useRef(false)
-  const inputModalitiesEditedRef = useRef(false)
 
   const mode: ModelDrawerMode = provider ? getModelDrawerMode(provider) : 'legacy'
   const providerChatEndpointTypes = provider ? getProviderChatEndpointTypes(provider) : []
@@ -123,12 +346,75 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const savedClassification = useMemo(() => getInitialModelClassification(model, mode), [model, mode])
   const hasClassificationChanges = !areModelClassificationsEqual(classification, savedClassification)
 
+  const [depsRef] = useState<{ current: EditModelDrawerDeps }>(() => ({
+    current: {
+      classification,
+      contextWindow,
+      defaultChatEndpoint,
+      group,
+      maxInputTokens,
+      maxOutputTokens,
+      mode,
+      model,
+      name,
+      providerId,
+      purposeFields,
+      savedClassification,
+      setClassification,
+      setFailedPricing,
+      setPricing,
+      supportsStreaming,
+      t,
+      updateModel
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      classification,
+      contextWindow,
+      defaultChatEndpoint,
+      group,
+      maxInputTokens,
+      maxOutputTokens,
+      mode,
+      model,
+      name,
+      providerId,
+      purposeFields,
+      savedClassification,
+      setClassification,
+      setFailedPricing,
+      setPricing,
+      supportsStreaming,
+      t,
+      updateModel
+    }
+  }, [
+    classification,
+    contextWindow,
+    defaultChatEndpoint,
+    depsRef,
+    group,
+    maxInputTokens,
+    maxOutputTokens,
+    mode,
+    model,
+    name,
+    providerId,
+    purposeFields,
+    savedClassification,
+    supportsStreaming,
+    t,
+    updateModel
+  ])
+  const [actions] = useState(() => createEditModelDrawerActions(depsRef))
+
   useLayoutEffect(() => {
     if (!open || !model) {
       return
     }
 
-    inputModalitiesEditedRef.current = false
+    actions.resetInputModalitiesEdited()
     setDefaultEffort(model.reasoning?.defaultEffort)
     setName(model.name)
     setGroup(model.group ?? '')
@@ -147,229 +433,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     setMaxOutputTokens(model.maxOutputTokens ?? null)
     setPricing(model.pricing)
     setInitializedModel(model)
-  }, [model, open, savedClassification])
-
-  const handleUpdateModel = useCallback(
-    async ({ providerId, modelId, patch }: AutoSaveQueueItem) => {
-      await updateModel(providerId, modelId, patch)
-    },
-    [updateModel]
-  )
-
-  const buildPatch = useCallback(
-    (overrides?: BuildPatchOverrides): UpdateModelDto => {
-      if (!model) {
-        return {}
-      }
-
-      const nextName = overrides?.name ?? name
-      const nextGroup = overrides?.group ?? group
-      const hasEndpointTypesOverride = overrides != null && Object.hasOwn(overrides, 'endpointTypes')
-      const hasPurposeFieldsOverride = overrides != null && Object.hasOwn(overrides, 'purposeFields')
-      const hasPricingOverride = overrides != null && Object.hasOwn(overrides, 'pricing')
-      const hasContextWindowOverride = overrides != null && Object.hasOwn(overrides, 'contextWindow')
-      const hasMaxInputTokensOverride = overrides != null && Object.hasOwn(overrides, 'maxInputTokens')
-      const hasMaxOutputTokensOverride = overrides != null && Object.hasOwn(overrides, 'maxOutputTokens')
-      const nextContextWindow = hasContextWindowOverride ? overrides?.contextWindow : contextWindow
-      const nextMaxInputTokens = hasMaxInputTokensOverride ? overrides?.maxInputTokens : maxInputTokens
-      const nextMaxOutputTokens = hasMaxOutputTokensOverride ? overrides?.maxOutputTokens : maxOutputTokens
-      const nextPurposeFields = overrides?.purposeFields ?? purposeFields
-      const nextClassification = overrides?.classification
-      const shouldApplyPurpose = mode === 'purpose' && (hasPurposeFieldsOverride || nextClassification != null)
-      const effectiveClassification = nextClassification ?? classification
-      const shouldApplyInputModalities =
-        inputModalitiesEditedRef.current ||
-        effectiveClassification.primaryType !== savedClassification.primaryType ||
-        effectiveClassification.inputModalities.size !== savedClassification.inputModalities.size ||
-        [...effectiveClassification.inputModalities].some(
-          (modality) => !savedClassification.inputModalities.has(modality)
-        )
-      const classifiedCapabilities =
-        shouldApplyPurpose || nextClassification
-          ? buildModelCapabilities(model.capabilities ?? [], effectiveClassification, !shouldApplyInputModalities)
-          : undefined
-      const classifiedInputModalities =
-        shouldApplyPurpose || nextClassification
-          ? shouldApplyInputModalities
-            ? buildModelInputModalities(model.inputModalities ?? [], effectiveClassification)
-            : (model.inputModalities ?? [])
-          : undefined
-      const resolvedPurposeFields =
-        shouldApplyPurpose && classifiedCapabilities && classifiedInputModalities
-          ? applyModelPurpose(
-              {
-                ...nextPurposeFields,
-                capabilities: classifiedCapabilities,
-                ...(shouldApplyInputModalities ? { inputModalities: classifiedInputModalities } : {})
-              },
-              inferModelPurpose(nextPurposeFields),
-              {
-                explicitVision: effectiveClassification.inputModalities.has(MODALITY.IMAGE),
-                previousPurpose: inferModelPurpose(nextPurposeFields),
-                chatEndpointType: getInitialChatEndpointType(nextPurposeFields, defaultChatEndpoint)
-              }
-            )
-          : null
-
-      return {
-        ...(overrides?.reasoning ? { reasoning: overrides.reasoning } : {}),
-        name: nextName || model.name,
-        group: nextGroup || model.group,
-        ...(hasPurposeFieldsOverride && resolvedPurposeFields
-          ? { endpointTypes: [...resolvedPurposeFields.endpointTypes] }
-          : hasEndpointTypesOverride
-            ? {
-                endpointTypes: mode === 'endpoint-types' ? [...(overrides.endpointTypes ?? [])] : undefined
-              }
-            : {}),
-        ...(resolvedPurposeFields
-          ? {
-              capabilities: resolvedPurposeFields.capabilities,
-              ...(shouldApplyInputModalities ? { inputModalities: resolvedPurposeFields.inputModalities } : {})
-            }
-          : nextClassification && classifiedCapabilities && classifiedInputModalities
-            ? {
-                capabilities: classifiedCapabilities,
-                ...(shouldApplyInputModalities ? { inputModalities: classifiedInputModalities } : {})
-              }
-            : {}),
-        ...(hasPurposeFieldsOverride && resolvedPurposeFields
-          ? { outputModalities: resolvedPurposeFields.outputModalities }
-          : {}),
-        supportsStreaming: overrides?.supportsStreaming ?? supportsStreaming,
-        ...(hasContextWindowOverride && nextContextWindow !== undefined ? { contextWindow: nextContextWindow } : {}),
-        ...(hasMaxInputTokensOverride && nextMaxInputTokens !== undefined
-          ? { maxInputTokens: nextMaxInputTokens }
-          : {}),
-        ...(hasMaxOutputTokensOverride && nextMaxOutputTokens !== undefined
-          ? { maxOutputTokens: nextMaxOutputTokens }
-          : {}),
-        ...(hasPricingOverride ? { pricing: overrides.pricing } : {})
-      }
-    },
-    [
-      group,
-      contextWindow,
-      maxInputTokens,
-      maxOutputTokens,
-      mode,
-      model,
-      name,
-      purposeFields,
-      classification,
-      savedClassification,
-      defaultChatEndpoint,
-      supportsStreaming
-    ]
-  )
-
-  const processAutoSaveQueue = useCallback(async () => {
-    if (autoSaveRunningRef.current) {
-      return
-    }
-
-    autoSaveRunningRef.current = true
-    try {
-      while (autoSavePendingItemsRef.current.size > 0) {
-        const [key, item] = autoSavePendingItemsRef.current.entries().next().value!
-        autoSavePendingItemsRef.current.delete(key)
-
-        try {
-          await handleUpdateModel(item)
-        } catch {
-          if (item.patch.pricing) setFailedPricing(item.patch.pricing)
-          toast.error(t('common.error'))
-        }
-      }
-    } finally {
-      autoSaveRunningRef.current = false
-    }
-  }, [handleUpdateModel, t])
-
-  const autoSave = useCallback(
-    (overrides?: BuildPatchOverrides) => {
-      if (!model) {
-        return
-      }
-
-      const { modelId } = parseUniqueModelId(model.id)
-      const item: AutoSaveQueueItem = {
-        providerId: model.providerId ?? providerId,
-        modelId,
-        patch: buildPatch(overrides)
-      }
-      const queueKey = `${item.providerId}/${item.modelId}`
-      const pendingItem = autoSavePendingItemsRef.current.get(queueKey)
-      autoSavePendingItemsRef.current.set(
-        queueKey,
-        pendingItem ? { ...item, patch: { ...pendingItem.patch, ...item.patch } } : item
-      )
-      void processAutoSaveQueue()
-    },
-    [buildPatch, model, processAutoSaveQueue, providerId]
-  )
-
-  const handlePricingCommit = useCallback(
-    (pricing: NonNullable<Model['pricing']>) => {
-      setPricing(pricing)
-      autoSave({ pricing })
-    },
-    [autoSave]
-  )
-
-  const commitClassification = useCallback(
-    (next: ModelClassificationState) => {
-      setClassification(next)
-      autoSave({ classification: next })
-    },
-    [autoSave]
-  )
-
-  const handlePrimaryTypeChange = useCallback(
-    (primaryType: ModelPrimaryType) => {
-      inputModalitiesEditedRef.current = true
-      commitClassification({ ...classification, primaryType })
-    },
-    [classification, commitClassification]
-  )
-
-  const handleToggleCapability = useCallback(
-    (capability: ModelCapabilityToggle) => {
-      const capabilities = new Set(classification.capabilities)
-      if (capabilities.has(capability)) {
-        capabilities.delete(capability)
-      } else {
-        capabilities.add(capability)
-      }
-      commitClassification({ ...classification, capabilities })
-    },
-    [classification, commitClassification]
-  )
-
-  const handleToggleInputModality = useCallback(
-    (modality: ModelInputModality) => {
-      inputModalitiesEditedRef.current = true
-      const inputModalities = new Set(classification.inputModalities)
-      if (inputModalities.has(modality)) {
-        inputModalities.delete(modality)
-      } else {
-        inputModalities.add(modality)
-      }
-      commitClassification({ ...classification, inputModalities })
-    },
-    [classification, commitClassification]
-  )
-
-  const handleResetClassification = useCallback(() => {
-    inputModalitiesEditedRef.current = true
-    const nextClassification = {
-      ...savedClassification,
-      capabilities: new Set(savedClassification.capabilities),
-      inputModalities: new Set(savedClassification.inputModalities)
-    }
-    setClassification(nextClassification)
-    autoSave({ classification: nextClassification })
-  }, [autoSave, savedClassification])
+  }, [actions, model, open, savedClassification])
 
   if (!provider || !model) {
     return <ProviderSettingsDrawer open={open} onClose={onClose} title={t('models.edit')} />
@@ -406,13 +470,13 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 setGroup(getDefaultGroupName(value))
               }}
               onNameChange={setName}
-              onNameBlur={() => autoSave({ name })}
+              onNameBlur={() => actions.autoSave({ name })}
               onGroupChange={setGroup}
-              onGroupBlur={() => autoSave({ group })}
+              onGroupBlur={() => actions.autoSave({ group })}
               onEndpointTypesChange={(next) => {
                 const nextEndpointTypes = [...next]
                 setEndpointTypes(nextEndpointTypes)
-                autoSave({ endpointTypes: nextEndpointTypes })
+                actions.autoSave({ endpointTypes: nextEndpointTypes })
               }}
             />
             {mode === 'purpose' && (
@@ -421,7 +485,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 chatEndpointType={chatEndpointType}
                 chatEndpointTypes={providerChatEndpointTypes}
                 onPurposeChange={(nextPurpose) => {
-                  inputModalitiesEditedRef.current = true
+                  actions.markInputModalitiesEdited()
                   const nextPurposeFields = applyModelPurpose(purposeFields, nextPurpose, {
                     previousPurpose: modelPurpose,
                     chatEndpointType
@@ -438,7 +502,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                   setPurposeFields(nextPurposeFields)
                   setEndpointTypes(nextPurposeFields.endpointTypes)
                   setClassification(nextClassification)
-                  autoSave({ purposeFields: nextPurposeFields, classification: nextClassification })
+                  actions.autoSave({ purposeFields: nextPurposeFields, classification: nextClassification })
                 }}
                 onChatEndpointTypeChange={(nextEndpointType) => {
                   const nextPurposeFields = applyModelPurpose(purposeFields, 'chat', {
@@ -447,7 +511,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                   })
                   setPurposeFields(nextPurposeFields)
                   setEndpointTypes(nextPurposeFields.endpointTypes)
-                  autoSave({ purposeFields: nextPurposeFields })
+                  actions.autoSave({ purposeFields: nextPurposeFields })
                 }}
               />
             )}
@@ -488,10 +552,10 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 <ModelClassificationControls
                   value={classification}
                   hasChanges={hasClassificationChanges}
-                  onPrimaryTypeChange={handlePrimaryTypeChange}
-                  onCapabilityToggle={handleToggleCapability}
-                  onInputModalityToggle={handleToggleInputModality}
-                  onReset={handleResetClassification}
+                  onPrimaryTypeChange={actions.handlePrimaryTypeChange}
+                  onCapabilityToggle={actions.handleToggleCapability}
+                  onInputModalityToggle={actions.handleToggleInputModality}
+                  onReset={actions.handleResetClassification}
                 />
                 <ProviderHelpText className="mt-2">
                   {t('settings.models.edit.classification_save_hint')}
@@ -506,11 +570,11 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                   onContextWindowChange={setContextWindow}
                   // The committed value is passed through rather than read back
                   // from state, which has not re-rendered yet at this point.
-                  onContextWindowCommit={(contextWindow) => autoSave({ contextWindow })}
+                  onContextWindowCommit={(contextWindow) => actions.autoSave({ contextWindow })}
                   onMaxInputTokensChange={setMaxInputTokens}
-                  onMaxInputTokensCommit={(maxInputTokens) => autoSave({ maxInputTokens })}
+                  onMaxInputTokensCommit={(maxInputTokens) => actions.autoSave({ maxInputTokens })}
                   onMaxOutputTokensChange={setMaxOutputTokens}
-                  onMaxOutputTokensCommit={(maxOutputTokens) => autoSave({ maxOutputTokens })}
+                  onMaxOutputTokensCommit={(maxOutputTokens) => actions.autoSave({ maxOutputTokens })}
                 />
               </div>
 
@@ -518,7 +582,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 <div className={drawerClasses.switchCard}>
                   <div className="flex min-w-0 items-center justify-between gap-3">
                     <label
-                      className="truncate font-normal text-[13px] text-muted-foreground leading-5"
+                      className="truncate text-[13px] leading-5 font-normal text-muted-foreground"
                       htmlFor="model-default-reasoning-effort">
                       {t('settings.models.edit.default_reasoning_effort')}
                     </label>
@@ -528,7 +592,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                         const effort = effortOptions.find((effort) => effort === value)
                         if (!effort) return
                         setDefaultEffort(effort)
-                        autoSave({ reasoning: { defaultEffort: effort } })
+                        actions.autoSave({ reasoning: { defaultEffort: effort } })
                       }}>
                       <SelectTrigger
                         id="model-default-reasoning-effort"
@@ -552,7 +616,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 checked={supportsStreaming ?? false}
                 onChange={(checked) => {
                   setSupportsStreaming(checked)
-                  autoSave({ supportsStreaming: checked })
+                  actions.autoSave({ supportsStreaming: checked })
                 }}
               />
 
@@ -561,7 +625,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                   key={`${providerId}:${model.id}`}
                   pricing={pricing}
                   retrySave={!!pricing && pricing === failedPricing}
-                  onCommit={handlePricingCommit}
+                  onCommit={actions.handlePricingCommit}
                 />
               </div>
             </div>

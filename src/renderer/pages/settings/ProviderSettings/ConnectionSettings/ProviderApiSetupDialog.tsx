@@ -9,7 +9,7 @@ import {
   EyeOff,
   LoaderCircle
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type Dispatch, type SetStateAction, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -81,6 +81,454 @@ interface SetupError {
   message: string
 }
 
+interface ErrorMaskingSnapshot {
+  apiKey: string
+  apiKeysDataKeys: NonNullable<ReturnType<typeof useProviderApiKeys>['data']>['keys'] | undefined
+  extraHeaders: Record<string, unknown> | undefined
+  storedApiKeyEntries: ApiKeyEntry[]
+}
+
+interface ProviderApiSetupDeps {
+  apiKey: string
+  apiKeysDataKeys: NonNullable<ReturnType<typeof useProviderApiKeys>['data']>['keys'] | undefined
+  canDismissDialog: boolean
+  createModels: ReturnType<typeof useModelMutations>['createModels']
+  enableProvider: ReturnType<typeof useProvider>['enableProvider']
+  filteredModels: ReturnType<typeof useModelListSyncView>['filteredModels']
+  hasStoredApiKey: boolean
+  isBusy: boolean
+  localModelIds: Set<UniqueModelId>
+  localModels: readonly Model[]
+  onClose: () => void
+  probeModel: Model | undefined
+  provider: ReturnType<typeof useProvider>['provider']
+  reloadModels: ReturnType<typeof useProviderModelPullReconcile>['reloadModels']
+  revealHide: () => void
+  selectedModels: Model[]
+  setApiKey: Dispatch<SetStateAction<string>>
+  setBusyState: Dispatch<SetStateAction<SetupBusyState>>
+  setCompletedVerificationSteps: Dispatch<SetStateAction<Set<VerificationStep>>>
+  setDialogOpen: Dispatch<SetStateAction<boolean>>
+  setError: Dispatch<SetStateAction<SetupError | null>>
+  setManualModelDialogOpen: Dispatch<SetStateAction<boolean>>
+  setModelViewResetVersion: Dispatch<SetStateAction<number>>
+  setPendingManualModelIds: Dispatch<SetStateAction<UniqueModelId[]>>
+  setRequiresManualConfirmation: Dispatch<SetStateAction<boolean>>
+  setSavedApiKeyEntries: Dispatch<SetStateAction<ApiKeyEntry[] | null>>
+  setSelectedModelIds: Dispatch<SetStateAction<Set<UniqueModelId>>>
+  setSetupSucceeded: Dispatch<SetStateAction<boolean>>
+  setStep: Dispatch<SetStateAction<ProviderApiSetupStep>>
+  storedApiKeyEntries: ApiKeyEntry[]
+  t: ReturnType<typeof useTranslation>['t']
+  updateApiKeys: ReturnType<typeof useProvider>['updateApiKeys']
+  updateModels: ReturnType<typeof useModelMutations>['updateModels']
+  updateProvider: ReturnType<typeof useProvider>['updateProvider']
+}
+
+class ProviderApiSetupController {
+  private readonly depsRef: { current: ProviderApiSetupDeps }
+  private closeTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly persistedModels = new Map<UniqueModelId, Model>()
+  private modelsPersisted = false
+  private probeSucceededModelId: string | null = null
+
+  constructor(depsRef: { current: ProviderApiSetupDeps }) {
+    this.depsRef = depsRef
+  }
+
+  clearCloseTimer = () => {
+    if (this.closeTimer === null) {
+      return
+    }
+
+    clearTimeout(this.closeTimer)
+    this.closeTimer = null
+  }
+
+  requestClose = () => {
+    this.clearCloseTimer()
+    this.depsRef.current.setDialogOpen(false)
+    this.closeTimer = setTimeout(() => {
+      this.closeTimer = null
+      this.depsRef.current.onClose()
+    }, DIALOG_UNMOUNT_DELAY_MS)
+  }
+
+  private captureMaskingSnapshot(): ErrorMaskingSnapshot {
+    const { apiKey, apiKeysDataKeys, provider, storedApiKeyEntries } = this.depsRef.current
+    return {
+      apiKey,
+      apiKeysDataKeys,
+      extraHeaders: provider?.settings?.extraHeaders,
+      storedApiKeyEntries
+    }
+  }
+
+  private createError(
+    kind: SetupErrorKind,
+    fallbackKey: string,
+    cause: unknown,
+    maskingSnapshot: ErrorMaskingSnapshot = this.captureMaskingSnapshot()
+  ): SetupError {
+    const { t } = this.depsRef.current
+    const { apiKey, apiKeysDataKeys, extraHeaders, storedApiKeyEntries } = maskingSnapshot
+    const fallback = t(fallbackKey)
+    const apiKeySecrets = [...parseProviderApiKeys(apiKey), ...storedApiKeyEntries.map((entry) => entry.key)]
+    const hasUnmaskableApiKey = apiKeySecrets.some((key) => {
+      const length = key.trim().length
+      return length > 0 && length < MIN_MASKABLE_SECRET_LENGTH
+    })
+    const hasRedactedStoredApiKey = storedApiKeyEntries.some(
+      (entry) => entry.isEnabled && (!entry.key.trim() || entry.key.startsWith(vaultMask))
+    )
+    const canSafelyShowSummary =
+      !hasUnmaskableApiKey &&
+      !hasRedactedStoredApiKey &&
+      (apiKeysDataKeys?.length === 0 || (apiKey.trim().length > 0 && !apiKeysDataKeys?.length))
+    const headerSecrets = Object.entries(extraHeaders ?? {}).flatMap(([headerName, headerValue]) => {
+      let value: string
+      try {
+        value = String(headerValue ?? '').trim()
+      } catch {
+        return []
+      }
+      const segments = value.split(';')
+      const segmentValues = segments.flatMap((segment) => {
+        const separator = segment.indexOf('=')
+        return separator === -1 ? [] : [segment.slice(separator + 1).trim()]
+      })
+      const schemeRemainder =
+        isSensitiveKey(headerName) || /^(?:Bearer|Basic|Token|Bot)\s/i.test(value)
+          ? /^\S+\s+(.+)$/s.exec(value)?.[1]
+          : undefined
+      return [
+        value,
+        ...(segments.length > 1 ? segments : []),
+        ...segmentValues,
+        ...(schemeRemainder ? [schemeRemainder] : [])
+      ]
+    })
+    const details = getProviderSetupErrorDetails(cause, [...apiKeySecrets, ...headerSecrets])
+    const diagnosis = details.i18nKey ? t(details.i18nKey) : ''
+    let summary = details.statusCode === undefined ? '' : `HTTP ${details.statusCode}`
+    if (canSafelyShowSummary && (details.statusCode !== undefined || !details.i18nKey)) {
+      summary = details.summary
+    }
+    return { kind, message: [fallback, diagnosis, summary].filter(Boolean).join(' ') }
+  }
+
+  private async keepProviderDisabled() {
+    const { provider, updateProvider } = this.depsRef.current
+    if (provider?.isEnabled) {
+      await updateProvider({ isEnabled: false })
+    }
+  }
+
+  loadModels = async (maskingSnapshot?: ErrorMaskingSnapshot) => {
+    const {
+      localModelIds,
+      reloadModels,
+      setBusyState,
+      setCompletedVerificationSteps,
+      setError,
+      setModelViewResetVersion,
+      setRequiresManualConfirmation,
+      setSelectedModelIds,
+      setSetupSucceeded,
+      t
+    } = this.depsRef.current
+    const snapshot = maskingSnapshot ?? this.captureMaskingSnapshot()
+    setBusyState('loading-models')
+    setError(null)
+    setRequiresManualConfirmation(false)
+    setSetupSucceeded(false)
+    setCompletedVerificationSteps(new Set())
+    setSelectedModelIds(new Set(localModelIds))
+    setModelViewResetVersion((version) => version + 1)
+    this.modelsPersisted = false
+    this.probeSucceededModelId = null
+
+    try {
+      await this.keepProviderDisabled()
+      const result = await reloadModels()
+      if (!result) {
+        return
+      }
+      if (result.error) {
+        setError(this.createError('models', 'settings.models.manage.sync_pull_failed', result.error, snapshot))
+      } else if (result.models.length === 0 && localModelIds.size === 0) {
+        setError({ kind: 'models', message: t('settings.provider.api_setup.no_models') })
+      }
+    } catch (cause) {
+      setSelectedModelIds(new Set())
+      setError(this.createError('models', 'settings.models.manage.sync_pull_failed', cause, snapshot))
+    } finally {
+      setBusyState(null)
+    }
+  }
+
+  saveApiKey = async (action: 'close' | 'next') => {
+    const {
+      apiKey,
+      hasStoredApiKey,
+      isBusy,
+      setApiKey,
+      setBusyState,
+      setError,
+      setSavedApiKeyEntries,
+      setStep,
+      storedApiKeyEntries,
+      updateApiKeys
+    } = this.depsRef.current
+    const parsedApiKeys = parseProviderApiKeys(apiKey)
+    if (isBusy) return
+    if (!parsedApiKeys.length && hasStoredApiKey) {
+      if (action === 'close') this.requestClose()
+      else {
+        setStep('models')
+        await this.loadModels()
+      }
+      return
+    }
+    if (parsedApiKeys.length === 0) {
+      return
+    }
+
+    const maskingSnapshot = this.captureMaskingSnapshot()
+    setBusyState(action === 'close' ? 'saving-key-close' : 'saving-key-next')
+    setError(null)
+    try {
+      await this.keepProviderDisabled()
+      if (parsedApiKeys.some((key) => [...key].some((character) => character.charCodeAt(0) > 0xff))) {
+        throw new Error('API key contains characters unsupported by HTTP headers')
+      }
+
+      const nextEntries = mergeProviderApiKeyEntries(apiKey, storedApiKeyEntries)
+      await updateApiKeys(nextEntries)
+      setSavedApiKeyEntries(
+        nextEntries.map((entry) =>
+          entry.isEnabled ? { ...entry, key: entry.key.startsWith(vaultMask) ? entry.key : '' } : entry
+        )
+      )
+      setApiKey('')
+
+      if (action === 'close') {
+        this.requestClose()
+        return
+      }
+
+      setStep('models')
+      await this.loadModels(maskingSnapshot)
+    } catch (cause) {
+      setError(this.createError('api-key', 'settings.provider.api_key.save_failed', cause, maskingSnapshot))
+    } finally {
+      setBusyState(null)
+    }
+  }
+
+  setModelSelection = (modelIds: UniqueModelId[], selected: boolean) => {
+    this.depsRef.current.setSelectedModelIds((current) => {
+      const next = new Set(current)
+      for (const modelId of modelIds) {
+        if (selected) {
+          next.add(modelId)
+        } else {
+          next.delete(modelId)
+        }
+      }
+      return next
+    })
+  }
+
+  toggleAllFiltered = () => {
+    const { filteredModels, setSelectedModelIds } = this.depsRef.current
+    setSelectedModelIds((current) => {
+      const next = new Set(current)
+      if (filteredModels.length > 0 && filteredModels.every((model) => next.has(model.id))) {
+        for (const model of filteredModels) {
+          next.delete(model.id)
+        }
+      } else {
+        for (const model of filteredModels) {
+          next.add(model.id)
+        }
+      }
+      return next
+    })
+  }
+
+  private async runVerifyAndEnable(targetProbeModel: Model) {
+    const {
+      enableProvider,
+      setBusyState,
+      setCompletedVerificationSteps,
+      setError,
+      setRequiresManualConfirmation,
+      setSetupSucceeded
+    } = this.depsRef.current
+    const maskingSnapshot = this.captureMaskingSnapshot()
+    setError(null)
+    setRequiresManualConfirmation(false)
+    setSetupSucceeded(false)
+
+    const shouldCheckModel = this.probeSucceededModelId !== targetProbeModel.id
+    if (shouldCheckModel) {
+      setBusyState('checking')
+      try {
+        await checkApi(targetProbeModel.id, {
+          timeout: 15000
+        })
+        this.probeSucceededModelId = targetProbeModel.id
+      } catch (cause) {
+        setBusyState(null)
+        setError(this.createError('check', 'settings.provider.api_setup.check_failed', cause, maskingSnapshot))
+        return
+      }
+    }
+
+    setCompletedVerificationSteps((current) => new Set(current).add('check'))
+    if (shouldCheckModel) {
+      await new Promise((resolve) => setTimeout(resolve, VERIFICATION_STEP_FEEDBACK_DURATION_MS))
+    }
+
+    setBusyState('enabling')
+    try {
+      await enableProvider()
+      setCompletedVerificationSteps((current) => new Set(current).add('enable'))
+      setBusyState(null)
+      setSetupSucceeded(true)
+    } catch (cause) {
+      setBusyState(null)
+      setError(this.createError('enable', 'settings.provider.api_setup.enable_failed', cause, maskingSnapshot))
+    }
+  }
+
+  verifyAndEnable = async () => {
+    const { isBusy, probeModel } = this.depsRef.current
+    if (!probeModel || !this.modelsPersisted || isBusy) {
+      return
+    }
+    await this.runVerifyAndEnable(probeModel)
+  }
+
+  addSelectedModels = async () => {
+    const {
+      createModels,
+      isBusy,
+      localModels,
+      probeModel,
+      provider,
+      selectedModels,
+      setBusyState,
+      setCompletedVerificationSteps,
+      setError,
+      setRequiresManualConfirmation,
+      setSetupSucceeded,
+      setStep,
+      updateModels
+    } = this.depsRef.current
+    if (!provider || selectedModels.length === 0 || isBusy) {
+      return
+    }
+
+    const maskingSnapshot = this.captureMaskingSnapshot()
+    setBusyState('creating-models')
+    setError(null)
+    setRequiresManualConfirmation(false)
+    setSetupSucceeded(false)
+    setCompletedVerificationSteps(new Set())
+    this.modelsPersisted = false
+    this.probeSucceededModelId = null
+
+    try {
+      await this.keepProviderDisabled()
+      await persistProviderModels({
+        provider,
+        selectedModels,
+        localModels,
+        knownModels: this.persistedModels.values(),
+        createModels,
+        updateModels,
+        onPersisted: (models) => {
+          for (const model of models) this.persistedModels.set(model.id, model)
+        }
+      })
+      this.modelsPersisted = true
+    } catch (cause) {
+      setBusyState(null)
+      setError(this.createError('create', 'settings.models.manage.operation_failed', cause, maskingSnapshot))
+      return
+    }
+
+    setCompletedVerificationSteps(new Set(['models']))
+    setStep('verification')
+    if (!probeModel) {
+      setRequiresManualConfirmation(true)
+      setBusyState(null)
+      return
+    }
+    await this.runVerifyAndEnable(probeModel)
+  }
+
+  returnToModels = () => {
+    const {
+      isBusy,
+      setCompletedVerificationSteps,
+      setError,
+      setRequiresManualConfirmation,
+      setSetupSucceeded,
+      setStep
+    } = this.depsRef.current
+    if (isBusy) {
+      return
+    }
+
+    setError(null)
+    setRequiresManualConfirmation(false)
+    setSetupSucceeded(false)
+    setCompletedVerificationSteps(new Set())
+    this.modelsPersisted = false
+    this.probeSucceededModelId = null
+    setStep('models')
+  }
+
+  handleManualModelSuccess = (modelIds: UniqueModelId[]) => {
+    this.depsRef.current.setManualModelDialogOpen(false)
+    this.depsRef.current.setPendingManualModelIds(modelIds)
+  }
+
+  openManualModelDialog = () => this.depsRef.current.setManualModelDialogOpen(true)
+
+  closeManualModelDialog = () => this.depsRef.current.setManualModelDialogOpen(false)
+
+  editSavedKey = () => {
+    const {
+      revealHide,
+      setApiKey,
+      setCompletedVerificationSteps,
+      setError,
+      setRequiresManualConfirmation,
+      setSetupSucceeded,
+      setStep
+    } = this.depsRef.current
+    setError(null)
+    setRequiresManualConfirmation(false)
+    setSetupSucceeded(false)
+    setCompletedVerificationSteps(new Set())
+    this.modelsPersisted = false
+    this.probeSucceededModelId = null
+    revealHide()
+    setApiKey('')
+    setStep('api-key')
+  }
+
+  handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && this.depsRef.current.canDismissDialog) {
+      this.requestClose()
+    }
+  }
+}
+
 export default function ProviderApiSetupDialog({ providerId, initialStep, onClose }: ProviderApiSetupDialogProps) {
   const { t } = useTranslation()
   const { provider, updateApiKeys, updateProvider, enableProvider } = useProvider(providerId)
@@ -107,10 +555,6 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   const [pendingManualModelIds, setPendingManualModelIds] = useState<UniqueModelId[]>([])
   const [dialogOpen, setDialogOpen] = useState(true)
   const initializedRef = useRef(false)
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const persistedModelsRef = useRef(new Map<UniqueModelId, Model>())
-  const modelsPersistedRef = useRef(false)
-  const probeSucceededModelIdRef = useRef<string | null>(null)
 
   const isBusy = busyState !== null
   const isModelListLoading = busyState === 'loading-models' || isLoadingModels
@@ -166,108 +610,108 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
     },
     { id: 'enable', label: t('settings.provider.api_setup.progress.enable_provider') }
   ] as const
-  const clearCloseTimer = useCallback(() => {
-    if (closeTimerRef.current === null) {
-      return
+  const [depsRef] = useState<{ current: ProviderApiSetupDeps }>(() => ({
+    current: {
+      apiKey,
+      apiKeysDataKeys: apiKeysData?.keys,
+      canDismissDialog,
+      createModels,
+      enableProvider,
+      filteredModels: modelListView.filteredModels,
+      hasStoredApiKey,
+      isBusy,
+      localModelIds,
+      localModels,
+      onClose,
+      probeModel,
+      provider,
+      reloadModels,
+      revealHide: reveal.hide,
+      selectedModels,
+      setApiKey,
+      setBusyState,
+      setCompletedVerificationSteps,
+      setDialogOpen,
+      setError,
+      setManualModelDialogOpen,
+      setModelViewResetVersion,
+      setPendingManualModelIds,
+      setRequiresManualConfirmation,
+      setSavedApiKeyEntries,
+      setSelectedModelIds,
+      setSetupSucceeded,
+      setStep,
+      storedApiKeyEntries,
+      t,
+      updateApiKeys,
+      updateModels,
+      updateProvider
     }
-
-    clearTimeout(closeTimerRef.current)
-    closeTimerRef.current = null
-  }, [])
-
-  useEffect(() => clearCloseTimer, [clearCloseTimer])
-
-  const requestClose = useCallback(() => {
-    clearCloseTimer()
-    setDialogOpen(false)
-    closeTimerRef.current = setTimeout(() => {
-      closeTimerRef.current = null
-      onClose()
-    }, DIALOG_UNMOUNT_DELAY_MS)
-  }, [clearCloseTimer, onClose])
-
-  const createError = useCallback(
-    (kind: SetupErrorKind, fallbackKey: string, cause: unknown): SetupError => {
-      const fallback = t(fallbackKey)
-      const storedKeys = apiKeysData?.keys
-      const apiKeySecrets = [...parseProviderApiKeys(apiKey), ...storedApiKeyEntries.map((entry) => entry.key)]
-      const hasUnmaskableApiKey = apiKeySecrets.some((key) => {
-        const length = key.trim().length
-        return length > 0 && length < MIN_MASKABLE_SECRET_LENGTH
-      })
-      const canSafelyShowSummary =
-        !hasUnmaskableApiKey && (storedKeys?.length === 0 || (apiKey.trim().length > 0 && !storedKeys?.length))
-      const headerSecrets = Object.entries(provider?.settings?.extraHeaders ?? {}).flatMap(
-        ([headerName, headerValue]) => {
-          let value: string
-          try {
-            value = String(headerValue ?? '').trim()
-          } catch {
-            return []
-          }
-          const segments = value.split(';')
-          const segmentValues = segments.flatMap((segment) => {
-            const separator = segment.indexOf('=')
-            return separator === -1 ? [] : [segment.slice(separator + 1).trim()]
-          })
-          const schemeRemainder =
-            isSensitiveKey(headerName) || /^(?:Bearer|Basic|Token|Bot)\s/i.test(value)
-              ? /^\S+\s+(.+)$/s.exec(value)?.[1]
-              : undefined
-          return [
-            value,
-            ...(segments.length > 1 ? segments : []),
-            ...segmentValues,
-            ...(schemeRemainder ? [schemeRemainder] : [])
-          ]
-        }
-      )
-      const details = getProviderSetupErrorDetails(cause, [...apiKeySecrets, ...headerSecrets])
-      const diagnosis = details.i18nKey ? t(details.i18nKey) : ''
-      let summary = details.statusCode === undefined ? '' : `HTTP ${details.statusCode}`
-      if (canSafelyShowSummary && (details.statusCode !== undefined || !details.i18nKey)) {
-        summary = details.summary
-      }
-      return { kind, message: [fallback, diagnosis, summary].filter(Boolean).join(' ') }
-    },
-    [apiKey, apiKeysData?.keys, provider, storedApiKeyEntries, t]
-  )
-
-  const keepProviderDisabled = useCallback(async () => {
-    if (provider?.isEnabled) {
-      await updateProvider({ isEnabled: false })
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      apiKey,
+      apiKeysDataKeys: apiKeysData?.keys,
+      canDismissDialog,
+      createModels,
+      enableProvider,
+      filteredModels: modelListView.filteredModels,
+      hasStoredApiKey,
+      isBusy,
+      localModelIds,
+      localModels,
+      onClose,
+      probeModel,
+      provider,
+      reloadModels,
+      revealHide: reveal.hide,
+      selectedModels,
+      setApiKey,
+      setBusyState,
+      setCompletedVerificationSteps,
+      setDialogOpen,
+      setError,
+      setManualModelDialogOpen,
+      setModelViewResetVersion,
+      setPendingManualModelIds,
+      setRequiresManualConfirmation,
+      setSavedApiKeyEntries,
+      setSelectedModelIds,
+      setSetupSucceeded,
+      setStep,
+      storedApiKeyEntries,
+      t,
+      updateApiKeys,
+      updateModels,
+      updateProvider
     }
-  }, [provider?.isEnabled, updateProvider])
+  }, [
+    apiKey,
+    apiKeysData?.keys,
+    canDismissDialog,
+    createModels,
+    depsRef,
+    enableProvider,
+    hasStoredApiKey,
+    isBusy,
+    localModelIds,
+    localModels,
+    modelListView.filteredModels,
+    onClose,
+    probeModel,
+    provider,
+    reloadModels,
+    reveal.hide,
+    selectedModels,
+    storedApiKeyEntries,
+    t,
+    updateApiKeys,
+    updateModels,
+    updateProvider
+  ])
+  const [actions] = useState(() => new ProviderApiSetupController(depsRef))
 
-  const loadModels = useCallback(async () => {
-    setBusyState('loading-models')
-    setError(null)
-    setRequiresManualConfirmation(false)
-    setSetupSucceeded(false)
-    setCompletedVerificationSteps(new Set())
-    setSelectedModelIds(new Set(localModelIds))
-    setModelViewResetVersion((version) => version + 1)
-    modelsPersistedRef.current = false
-    probeSucceededModelIdRef.current = null
-
-    try {
-      await keepProviderDisabled()
-      const result = await reloadModels()
-      if (!result) {
-        return
-      }
-      if (result.error) {
-        setError(createError('models', 'settings.models.manage.sync_pull_failed', result.error))
-      } else if (result.models.length === 0 && localModelIds.size === 0) {
-        setError({ kind: 'models', message: t('settings.provider.api_setup.no_models') })
-      }
-    } catch (cause) {
-      setSelectedModelIds(new Set())
-      setError(createError('models', 'settings.models.manage.sync_pull_failed', cause))
-    } finally {
-      setBusyState(null)
-    }
-  }, [createError, keepProviderDisabled, localModelIds, reloadModels, t])
+  useEffect(() => actions.clearCloseTimer, [actions])
 
   useEffect(() => {
     if (pendingManualModelIds.length === 0) {
@@ -296,257 +740,27 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
       setStep('api-key')
       return
     }
-    void loadModels()
-  }, [hasOnlyDisabledApiKeys, initialStep, isLoadingApiKeys, loadModels])
+    void actions.loadModels()
+  }, [actions, hasOnlyDisabledApiKeys, initialStep, isLoadingApiKeys])
 
-  const saveApiKey = useCallback(
-    async (action: 'close' | 'next') => {
-      const parsedApiKeys = parseProviderApiKeys(apiKey)
-      if (isBusy) return
-      if (!parsedApiKeys.length && hasStoredApiKey) {
-        if (action === 'close') requestClose()
-        else {
-          setStep('models')
-          await loadModels()
-        }
-        return
-      }
-      if (parsedApiKeys.length === 0) {
-        return
-      }
-
-      setBusyState(action === 'close' ? 'saving-key-close' : 'saving-key-next')
-      setError(null)
-      try {
-        await keepProviderDisabled()
-        if (parsedApiKeys.some((key) => [...key].some((character) => character.charCodeAt(0) > 0xff))) {
-          throw new Error('API key contains characters unsupported by HTTP headers')
-        }
-
-        const nextEntries = mergeProviderApiKeyEntries(apiKey, storedApiKeyEntries)
-        await updateApiKeys(nextEntries)
-        setSavedApiKeyEntries(
-          nextEntries.map((entry) =>
-            entry.isEnabled ? { ...entry, key: entry.key.startsWith(vaultMask) ? entry.key : '' } : entry
-          )
-        )
-        setApiKey('')
-
-        if (action === 'close') {
-          requestClose()
-          return
-        }
-
-        setStep('models')
-        await loadModels()
-      } catch (cause) {
-        setError(createError('api-key', 'settings.provider.api_key.save_failed', cause))
-      } finally {
-        setBusyState(null)
-      }
-    },
-    [
-      apiKey,
-      hasStoredApiKey,
-      createError,
-      isBusy,
-      keepProviderDisabled,
-      loadModels,
-      requestClose,
-      storedApiKeyEntries,
-      updateApiKeys
-    ]
-  )
-
-  const setModelSelection = useCallback((modelIds: UniqueModelId[], selected: boolean) => {
-    setSelectedModelIds((current) => {
-      const next = new Set(current)
-      for (const modelId of modelIds) {
-        if (selected) {
-          next.add(modelId)
-        } else {
-          next.delete(modelId)
-        }
-      }
-      return next
-    })
-  }, [])
-
-  const toggleAllFiltered = useCallback(() => {
-    setSelectedModelIds((current) => {
-      const next = new Set(current)
-      if (
-        modelListView.filteredModels.length > 0 &&
-        modelListView.filteredModels.every((model) => next.has(model.id))
-      ) {
-        for (const model of modelListView.filteredModels) {
-          next.delete(model.id)
-        }
-      } else {
-        for (const model of modelListView.filteredModels) {
-          next.add(model.id)
-        }
-      }
-      return next
-    })
-  }, [modelListView.filteredModels])
-
-  const verifyAndEnable = useCallback(async () => {
-    if (!probeModel || !modelsPersistedRef.current || isBusy) {
-      return
-    }
-
-    setError(null)
-    setRequiresManualConfirmation(false)
-    setSetupSucceeded(false)
-
-    const shouldCheckModel = probeSucceededModelIdRef.current !== probeModel.id
-    if (shouldCheckModel) {
-      setBusyState('checking')
-      try {
-        await checkApi(probeModel.id, {
-          timeout: 15000
-        })
-        probeSucceededModelIdRef.current = probeModel.id
-      } catch (cause) {
-        setBusyState(null)
-        setError(createError('check', 'settings.provider.api_setup.check_failed', cause))
-        return
-      }
-    }
-
-    setCompletedVerificationSteps((current) => new Set(current).add('check'))
-    if (shouldCheckModel) {
-      await new Promise((resolve) => setTimeout(resolve, VERIFICATION_STEP_FEEDBACK_DURATION_MS))
-    }
-
-    setBusyState('enabling')
-    try {
-      await enableProvider()
-      setCompletedVerificationSteps((current) => new Set(current).add('enable'))
-      setBusyState(null)
-      setSetupSucceeded(true)
-    } catch (cause) {
-      setBusyState(null)
-      setError(createError('enable', 'settings.provider.api_setup.enable_failed', cause))
-    }
-  }, [createError, enableProvider, isBusy, probeModel])
-
-  const addSelectedModels = useCallback(async () => {
-    if (!provider || selectedModels.length === 0 || isBusy) {
-      return
-    }
-
-    setBusyState('creating-models')
-    setError(null)
-    setRequiresManualConfirmation(false)
-    setSetupSucceeded(false)
-    setCompletedVerificationSteps(new Set())
-    modelsPersistedRef.current = false
-    probeSucceededModelIdRef.current = null
-
-    try {
-      await keepProviderDisabled()
-      await persistProviderModels({
-        provider,
-        selectedModels,
-        localModels,
-        knownModels: persistedModelsRef.current.values(),
-        createModels,
-        updateModels,
-        onPersisted: (models) => {
-          for (const model of models) persistedModelsRef.current.set(model.id, model)
-        }
-      })
-      modelsPersistedRef.current = true
-    } catch (cause) {
-      setBusyState(null)
-      setError(createError('create', 'settings.models.manage.operation_failed', cause))
-      return
-    }
-
-    setCompletedVerificationSteps(new Set(['models']))
-    setStep('verification')
-    if (!probeModel) {
-      setRequiresManualConfirmation(true)
-      setBusyState(null)
-      return
-    }
-    await verifyAndEnable()
-  }, [
-    createError,
-    createModels,
-    isBusy,
-    keepProviderDisabled,
-    localModels,
-    probeModel,
-    provider,
-    selectedModels,
-    updateModels,
-    verifyAndEnable
-  ])
-
-  const returnToModels = useCallback(() => {
-    if (isBusy) {
-      return
-    }
-
-    setError(null)
-    setRequiresManualConfirmation(false)
-    setSetupSucceeded(false)
-    setCompletedVerificationSteps(new Set())
-    modelsPersistedRef.current = false
-    probeSucceededModelIdRef.current = null
-    setStep('models')
-  }, [isBusy])
-
-  const handleManualModelSuccess = useCallback((modelIds: UniqueModelId[]) => {
-    setManualModelDialogOpen(false)
-    setPendingManualModelIds(modelIds)
-  }, [])
-
-  const openManualModelDialog = useCallback(() => setManualModelDialogOpen(true), [])
-
-  const closeManualModelDialog = useCallback(() => setManualModelDialogOpen(false), [])
-
-  const editSavedKey = () => {
-    setError(null)
-    setRequiresManualConfirmation(false)
-    setSetupSucceeded(false)
-    setCompletedVerificationSteps(new Set())
-    modelsPersistedRef.current = false
-    probeSucceededModelIdRef.current = null
-    reveal.hide()
-    setApiKey('')
-    setStep('api-key')
-  }
-
-  const handleOpenChange = useCallback(
-    (nextOpen: boolean) => {
-      if (!nextOpen && canDismissDialog) {
-        requestClose()
-      }
-    },
-    [canDismissDialog, requestClose]
-  )
   const headerBackAction =
     step === 'verification' && !setupSucceeded
       ? {
           label: t('settings.provider.api_setup.back_to_models'),
           disabled: isBusy,
-          onClick: returnToModels
+          onClick: actions.returnToModels
         }
       : step === 'models' && hasStoredApiKey
         ? {
             label: t('common.back'),
             disabled: isBusy,
-            onClick: editSavedKey
+            onClick: actions.editSavedKey
           }
         : null
 
   return (
     <>
-      <Dialog open={dialogOpen && !manualModelDialogOpen} onOpenChange={handleOpenChange}>
+      <Dialog open={dialogOpen && !manualModelDialogOpen} onOpenChange={actions.handleOpenChange}>
         <DialogContent
           closeOnOverlayClick={canDismissDialog}
           showCloseButton={step !== 'verification' || !isBusy}
@@ -581,8 +795,8 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
               <DialogTitle className="flex min-w-0 items-baseline gap-2">
                 {providerDisplayName ? (
                   <>
-                    <span className="min-w-0 truncate font-normal text-base">{providerDisplayName}</span>
-                    <span className="shrink-0 font-normal text-muted-foreground text-sm">· {setupStepTitle}</span>
+                    <span className="min-w-0 truncate text-base font-normal">{providerDisplayName}</span>
+                    <span className="shrink-0 text-sm font-normal text-muted-foreground">· {setupStepTitle}</span>
                   </>
                 ) : (
                   setupStepTitle
@@ -612,7 +826,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' && parseProviderApiKeys(apiKey).length > 0) {
                         event.preventDefault()
-                        void saveApiKey('next')
+                        void actions.saveApiKey('next')
                       }
                     }}
                   />
@@ -622,7 +836,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                     }>
                     <button
                       type="button"
-                      className="-translate-y-1/2 absolute top-1/2 right-2 flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
+                      className="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
                       aria-label={
                         showApiKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
                       }
@@ -652,7 +866,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                 <div
                   role="status"
                   aria-live="polite"
-                  className="flex min-h-12 flex-1 items-center justify-center gap-2 text-muted-foreground text-sm">
+                  className="flex min-h-12 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
                   <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />
                   {t('common.loading')}
                 </div>
@@ -664,7 +878,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                     size="lg"
                     className="w-full shrink-0"
                     disabled={isBusy}
-                    onClick={openManualModelDialog}>
+                    onClick={actions.openManualModelDialog}>
                     {t('settings.provider.api_setup.add_model_manually')}
                   </Button>
                   <SetupErrorMessage message={error.message} />
@@ -680,14 +894,14 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                   isApplying={isBusy}
                   hideEmptyFilters
                   flattenSingleGroup
-                  onSelectModels={setModelSelection}
+                  onSelectModels={actions.setModelSelection}
                   toolbarAction={
                     <Button
                       type="button"
                       variant="outline"
                       size="lg"
                       disabled={modelListView.filteredModels.length === 0 || isBusy}
-                      onClick={toggleAllFiltered}>
+                      onClick={actions.toggleAllFiltered}>
                       {t(allFilteredSelected ? 'settings.provider.api_setup.deselect_all' : 'common.select_all')}
                     </Button>
                   }
@@ -754,13 +968,13 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
             !requiresManualConfirmation ? (
               <DialogFooter className="flex-row items-center justify-end sm:justify-end">
                 {setupSucceeded ? (
-                  <Button type="button" onClick={requestClose}>
+                  <Button type="button" onClick={actions.requestClose}>
                     {t('settings.provider.api_setup.done')}
                   </Button>
                 ) : (
                   <>
                     {error && hasStoredApiKey ? (
-                      <Button type="button" variant="ghost" disabled={isBusy} onClick={editSavedKey}>
+                      <Button type="button" variant="ghost" disabled={isBusy} onClick={actions.editSavedKey}>
                         {t('settings.provider.api_setup.edit_key')}
                       </Button>
                     ) : null}
@@ -768,7 +982,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                       type="button"
                       loading={isBusy}
                       disabled={!probeModel}
-                      onClick={() => void verifyAndEnable()}>
+                      onClick={() => void actions.verifyAndEnable()}>
                       {t('settings.provider.api_setup.verify_and_enable')}
                     </Button>
                   </>
@@ -784,11 +998,11 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                     variant="outline"
                     loading={busyState === 'saving-key-close'}
                     disabled={(!hasStoredApiKey && parseProviderApiKeys(apiKey).length === 0) || isBusy}
-                    onClick={() => void saveApiKey('close')}>
+                    onClick={() => void actions.saveApiKey('close')}>
                     {t('settings.provider.api_setup.save_and_close')}
                   </Button>
                 ) : step === 'models' && hasStoredApiKey ? (
-                  <Button type="button" variant="ghost" disabled={isBusy} onClick={editSavedKey}>
+                  <Button type="button" variant="ghost" disabled={isBusy} onClick={actions.editSavedKey}>
                     {t('settings.provider.api_setup.edit_key')}
                   </Button>
                 ) : null}
@@ -799,16 +1013,16 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                     type="button"
                     loading={busyState === 'saving-key-next'}
                     disabled={(!hasStoredApiKey && parseProviderApiKeys(apiKey).length === 0) || isBusy}
-                    onClick={() => void saveApiKey('next')}>
+                    onClick={() => void actions.saveApiKey('next')}>
                     {t('settings.provider.api_setup.next')}
                   </Button>
                 ) : (
                   <>
-                    <Button type="button" variant="outline" disabled={!canDismissDialog} onClick={requestClose}>
+                    <Button type="button" variant="outline" disabled={!canDismissDialog} onClick={actions.requestClose}>
                       {t('settings.provider.api_setup.skip')}
                     </Button>
                     {hasBlockingModelError ? (
-                      <Button type="button" disabled={isBusy} onClick={() => void loadModels()}>
+                      <Button type="button" disabled={isBusy} onClick={() => void actions.loadModels()}>
                         {t('common.retry')}
                       </Button>
                     ) : (
@@ -816,7 +1030,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                         type="button"
                         loading={busyState === 'creating-models'}
                         disabled={selectedModels.length === 0 || isBusy}
-                        onClick={() => void addSelectedModels()}>
+                        onClick={() => void actions.addSelectedModels()}>
                         {t('settings.provider.api_setup.progress.add_models')}
                       </Button>
                     )}
@@ -830,8 +1044,8 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
       <ProviderModelAddDialog
         providerId={providerId}
         open={manualModelDialogOpen}
-        onClose={closeManualModelDialog}
-        onSuccess={handleManualModelSuccess}
+        onClose={actions.closeManualModelDialog}
+        onSuccess={actions.handleManualModelSuccess}
         showPurposeSelection={false}
       />
     </>
@@ -888,7 +1102,7 @@ function VerificationProgressRow({
           <div
             role={status === 'error' ? 'alert' : undefined}
             className={cn(
-              'mt-1 break-words text-xs leading-5',
+              'mt-1 text-xs leading-5 break-words',
               status === 'error' ? 'text-error' : 'text-muted-foreground'
             )}>
             {description}
@@ -904,7 +1118,7 @@ function SetupErrorMessage({ message, className }: { message: string; className?
     <div
       role="alert"
       className={cn(
-        'flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-destructive text-xs leading-5',
+        'flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs leading-5 text-destructive',
         className
       )}>
       <AlertCircle size={15} className="mt-0.5 shrink-0" />

@@ -1,5 +1,5 @@
 import { List, SquareCheckBig } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { type Dispatch, type SetStateAction, useLayoutEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -81,6 +81,145 @@ type ProcessorPanelProps = {
   ) => Promise<void>
 }
 
+type ProcessorPanelDeps = {
+  apiHostInput: string
+  apiKeysDraft: string | undefined
+  entries: FileProcessingMenuEntry[]
+  entry: FileProcessingMenuEntry
+  onSelectEntry: ProcessorPanelProps['onSelectEntry']
+  onSetApiKeys: ProcessorPanelProps['onSetApiKeys']
+  onSetCapabilityField: ProcessorPanelProps['onSetCapabilityField']
+  onSetDefaultProcessor: ProcessorPanelProps['onSetDefaultProcessor']
+  onSetLanguageOptions: ProcessorPanelProps['onSetLanguageOptions']
+  processor: FileProcessingMenuEntry['processor']
+  processorName: string
+  setApiHostInput: Dispatch<SetStateAction<string>>
+  setApiKeysDraft: Dispatch<SetStateAction<string | undefined>>
+  setModelIdInput: Dispatch<SetStateAction<string>>
+  t: ReturnType<typeof useTranslation>['t']
+}
+
+function createProcessorPanelActions(depsRef: { current: ProcessorPanelDeps }) {
+  let savingKeys: Promise<boolean> | undefined
+  let pendingDefaultKey: string | null = null
+
+  const persist = async (action: () => Promise<void>, actionName: string) => {
+    try {
+      await action()
+      return true
+    } catch (error) {
+      logger.error(`Failed to ${actionName}`, error as Error)
+      toast.error(depsRef.current.t('settings.tool.file_processing.errors.save_failed'))
+      return false
+    }
+  }
+
+  const handleApiKeysBlur = async () => {
+    if (savingKeys) return savingKeys
+    const { apiKeysDraft, entry, onSetApiKeys, processor, setApiKeysDraft } = depsRef.current
+    if (!apiKeysDraft?.trim()) {
+      setApiKeysDraft(undefined)
+      return true
+    }
+    const keys = splitApiKeyString(formatApiKeys(apiKeysDraft))
+    savingKeys = persist(() => onSetApiKeys(processor.id, keys), 'save API keys')
+    const saved = await savingKeys
+    savingKeys = undefined
+    if (saved && depsRef.current.entry.key === entry.key) {
+      setApiKeysDraft(undefined)
+    }
+    return saved
+  }
+
+  return {
+    commitPendingDefault: async (selectedEntry: FileProcessingMenuEntry) => {
+      if (pendingDefaultKey !== selectedEntry.key) {
+        return
+      }
+
+      const saved = await persist(
+        () => depsRef.current.onSetDefaultProcessor(selectedEntry.feature, selectedEntry.processor.id),
+        'set default processor'
+      )
+      if (saved && pendingDefaultKey === selectedEntry.key) {
+        pendingDefaultKey = null
+      }
+    },
+    handleApiHostBlur: async () => {
+      const { apiHostInput, entry, onSetCapabilityField, processor, setApiHostInput, t } = depsRef.current
+      const trimmedApiHost = apiHostInput.trim()
+      setApiHostInput(trimmedApiHost)
+      if (!validateApiHost(trimmedApiHost)) {
+        toast.warning(t('settings.tool.file_processing.errors.invalid_api_host'))
+        return
+      }
+      await persist(() => onSetCapabilityField(processor.id, entry.feature, 'apiHost', trimmedApiHost), 'save API host')
+    },
+    handleApiKeysBlur,
+    handleLanguagesChange: async (value: string | string[]) => {
+      const { onSetLanguageOptions, processor } = depsRef.current
+      const processorId = processor.id
+
+      if (!supportsLanguageConfig(processorId)) {
+        return
+      }
+
+      const langs = Array.isArray(value) ? value : []
+      await persist(() => onSetLanguageOptions(processorId, langs), 'save language options')
+    },
+    handleProcessorChange: (processorId: string) => {
+      const { entries, entry, onSelectEntry, onSetDefaultProcessor } = depsRef.current
+      const selectedEntry = entries.find((item) => item.processor.id === processorId)
+
+      if (!selectedEntry || selectedEntry.key === entry.key) {
+        return
+      }
+
+      const selectedModel = FILE_PROCESSOR_LOCAL_MODEL[selectedEntry.processor.id]
+      pendingDefaultKey = selectedModel ? selectedEntry.key : null
+      onSelectEntry(selectedEntry)
+
+      if (selectedModel) {
+        return
+      }
+
+      void persist(
+        () => onSetDefaultProcessor(selectedEntry.feature, selectedEntry.processor.id),
+        'set default processor'
+      ).then((saved) => {
+        if (!saved) {
+          onSelectEntry(entry)
+        }
+      })
+    },
+    openApiKeyList: async () => {
+      const { onSetApiKeys, processor, processorName, t } = depsRef.current
+      if (!(await handleApiKeysBlur())) return
+      await FileProcessingApiKeyListPopup.show({
+        processorId: processor.id,
+        apiKeys:
+          preferenceService.getCachedValue('feature.file_processing.overrides')?.[processor.id]?.apiKeys ??
+          processor.apiKeys ??
+          [],
+        onSetApiKeys,
+        title: processorName + ' ' + t('settings.provider.api.key.list.title')
+      })
+    },
+    setDoc2xOptionAndPersist: async (
+      field: 'modelId' | 'formulaLevel' | 'mergeCrossPageForms',
+      value: string | number | boolean
+    ) => {
+      const { entry, onSetCapabilityField, processor } = depsRef.current
+      await persist(() => onSetCapabilityField(processor.id, entry.feature, field, value), `save Doc2X ${field}`)
+    },
+    setModelIdInputAndPersist: async (value: string) => {
+      const { entry, onSetCapabilityField, processor, setModelIdInput } = depsRef.current
+      setModelIdInput(value)
+      await persist(() => onSetCapabilityField(processor.id, entry.feature, 'modelId', value), 'save model id')
+    }
+  }
+}
+
 export function ProcessorPanel({
   entry,
   entries,
@@ -112,11 +251,9 @@ export function ProcessorPanel({
 
   const [apiKeysDraft, setApiKeysDraft] = useState<string>()
   const apiKeysInput = apiKeysDraft ?? joinApiKeyString(processor.apiKeys ?? [])
-  const savingKeys = useRef<Promise<boolean> | undefined>(undefined)
   const [apiHostInput, setApiHostInput] = useState(entry.capability.apiHost ?? '')
   const [modelIdInput, setModelIdInput] = useState(entry.capability.modelId ?? '')
   const [inputEntryKey, setInputEntryKey] = useState(entry.key)
-  const pendingDefaultKeyRef = useRef<string | null>(null)
 
   if (inputEntryKey !== entry.key) {
     setInputEntryKey(entry.key)
@@ -155,136 +292,65 @@ export function ProcessorPanel({
 
   const selectedLanguages = processor.options?.langs ?? []
 
-  const persist = useCallback(
-    async (action: () => Promise<void>, actionName: string) => {
-      try {
-        await action()
-        return true
-      } catch (error) {
-        logger.error(`Failed to ${actionName}`, error as Error)
-        toast.error(t('settings.tool.file_processing.errors.save_failed'))
-        return false
-      }
-    },
-    [t]
-  )
-
-  const handleApiKeysBlur = useCallback(async () => {
-    if (savingKeys.current) return savingKeys.current
-    if (!apiKeysDraft?.trim()) {
-      setApiKeysDraft(undefined)
-      return true
-    }
-    const keys = splitApiKeyString(formatApiKeys(apiKeysDraft))
-    savingKeys.current = persist(() => onSetApiKeys(processor.id, keys), 'save API keys')
-    const saved = await savingKeys.current
-    savingKeys.current = undefined
-    if (saved) setApiKeysDraft(undefined)
-    return saved
-  }, [apiKeysDraft, onSetApiKeys, persist, processor.id])
-
-  const openApiKeyList = useCallback(async () => {
-    if (!(await handleApiKeysBlur())) return
-    await FileProcessingApiKeyListPopup.show({
-      processorId: processor.id,
-      apiKeys:
-        preferenceService.getCachedValue('feature.file_processing.overrides')?.[processor.id]?.apiKeys ??
-        processor.apiKeys ??
-        [],
+  const [depsRef] = useState<{ current: ProcessorPanelDeps }>(() => ({
+    current: {
+      apiHostInput,
+      apiKeysDraft,
+      entries,
+      entry,
+      onSelectEntry,
       onSetApiKeys,
-      title: processorName + ' ' + t('settings.provider.api.key.list.title')
-    })
-  }, [handleApiKeysBlur, onSetApiKeys, processor.apiKeys, processor.id, processorName, t])
-
-  const handleApiHostBlur = useCallback(async () => {
-    const trimmedApiHost = apiHostInput.trim()
-    setApiHostInput(trimmedApiHost)
-    if (!validateApiHost(trimmedApiHost)) {
-      toast.warning(t('settings.tool.file_processing.errors.invalid_api_host'))
-      return
+      onSetCapabilityField,
+      onSetDefaultProcessor,
+      onSetLanguageOptions,
+      processor,
+      processorName,
+      setApiHostInput,
+      setApiKeysDraft,
+      setModelIdInput,
+      t
     }
-    await persist(() => onSetCapabilityField(processor.id, entry.feature, 'apiHost', trimmedApiHost), 'save API host')
-  }, [apiHostInput, entry.feature, onSetCapabilityField, persist, processor.id, t])
-
-  const setModelIdInputAndPersist = useCallback(
-    async (value: string) => {
-      setModelIdInput(value)
-      await persist(() => onSetCapabilityField(processor.id, entry.feature, 'modelId', value), 'save model id')
-    },
-    [entry.feature, onSetCapabilityField, persist, processor.id]
-  )
-
-  const setDoc2xOptionAndPersist = useCallback(
-    async (field: 'modelId' | 'formulaLevel' | 'mergeCrossPageForms', value: string | number | boolean) => {
-      await persist(() => onSetCapabilityField(processor.id, entry.feature, field, value), `save Doc2X ${field}`)
-    },
-    [entry.feature, onSetCapabilityField, persist, processor.id]
-  )
-
-  const commitPendingDefault = useCallback(
-    async (selectedEntry: FileProcessingMenuEntry) => {
-      if (pendingDefaultKeyRef.current !== selectedEntry.key) {
-        return
-      }
-
-      const saved = await persist(
-        () => onSetDefaultProcessor(selectedEntry.feature, selectedEntry.processor.id),
-        'set default processor'
-      )
-      if (saved && pendingDefaultKeyRef.current === selectedEntry.key) {
-        pendingDefaultKeyRef.current = null
-      }
-    },
-    [onSetDefaultProcessor, persist]
-  )
-
-  const handleProcessorChange = useCallback(
-    (processorId: string) => {
-      const selectedEntry = entries.find((item) => item.processor.id === processorId)
-
-      if (!selectedEntry || selectedEntry.key === entry.key) {
-        return
-      }
-
-      const selectedModel = FILE_PROCESSOR_LOCAL_MODEL[selectedEntry.processor.id]
-      pendingDefaultKeyRef.current = selectedModel ? selectedEntry.key : null
-      onSelectEntry(selectedEntry)
-
-      if (selectedModel) {
-        return
-      }
-
-      void persist(
-        () => onSetDefaultProcessor(selectedEntry.feature, selectedEntry.processor.id),
-        'set default processor'
-      ).then((saved) => {
-        if (!saved) {
-          onSelectEntry(entry)
-        }
-      })
-    },
-    [entries, entry, onSelectEntry, onSetDefaultProcessor, persist]
-  )
-
-  const handleLanguagesChange = useCallback(
-    async (value: string | string[]) => {
-      const processorId = processor.id
-
-      if (!supportsLanguageConfig(processorId)) {
-        return
-      }
-
-      const langs = Array.isArray(value) ? value : []
-      await persist(() => onSetLanguageOptions(processorId, langs), 'save language options')
-    },
-    [onSetLanguageOptions, persist, processor.id]
-  )
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      apiHostInput,
+      apiKeysDraft,
+      entries,
+      entry,
+      onSelectEntry,
+      onSetApiKeys,
+      onSetCapabilityField,
+      onSetDefaultProcessor,
+      onSetLanguageOptions,
+      processor,
+      processorName,
+      setApiHostInput,
+      setApiKeysDraft,
+      setModelIdInput,
+      t
+    }
+  }, [
+    apiHostInput,
+    apiKeysDraft,
+    depsRef,
+    entries,
+    entry,
+    onSelectEntry,
+    onSetApiKeys,
+    onSetCapabilityField,
+    onSetDefaultProcessor,
+    onSetLanguageOptions,
+    processor,
+    processorName,
+    t
+  ])
+  const [actions] = useState(() => createProcessorPanelActions(depsRef))
 
   return (
     <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
       <SettingRow>
         <SettingRowTitle>{t('settings.tool.file_processing.default_engine')}</SettingRowTitle>
-        <Select value={processor.id} disabled={selectionDisabled} onValueChange={handleProcessorChange}>
+        <Select value={processor.id} disabled={selectionDisabled} onValueChange={actions.handleProcessorChange}>
           <SelectTrigger
             size="sm"
             className={cn(
@@ -330,7 +396,7 @@ export function ProcessorPanel({
                 aria-label={t('settings.tool.file_processing.fields.api_key')}
                 value={isCredentialPlaceholder(apiKeysInput) ? '' : apiKeysInput}
                 onChange={(event) => setApiKeysDraft(event.target.value)}
-                onBlur={() => void handleApiKeysBlur()}
+                onBlur={() => void actions.handleApiKeysBlur()}
                 placeholder={
                   isCredentialPlaceholder(apiKeysInput)
                     ? apiKeysInput
@@ -347,7 +413,7 @@ export function ProcessorPanel({
                   className="size-8 shrink-0 text-muted-foreground shadow-none hover:text-foreground"
                   aria-label={t('settings.provider.api.key.list.open')}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void openApiKeyList()}>
+                  onClick={() => void actions.openApiKeyList()}>
                   <List className="size-3.5" />
                 </Button>
               </Tooltip>
@@ -363,7 +429,7 @@ export function ProcessorPanel({
                   className={cn(settingsControlClasses.inlineText, 'ml-auto h-8 text-left')}
                   value={apiHostInput}
                   onChange={(event) => setApiHostInput(event.target.value)}
-                  onBlur={() => void handleApiHostBlur()}
+                  onBlur={() => void actions.handleApiHostBlur()}
                   placeholder={t('settings.provider.api_host')}
                 />
               </SettingRow>
@@ -382,7 +448,7 @@ export function ProcessorPanel({
               className={cn(settingsControlClasses.inlineText, 'ml-auto h-8 text-left')}
               value={modelIdInput}
               onChange={(event) => setModelIdInput(event.target.value)}
-              onBlur={() => void setModelIdInputAndPersist(modelIdInput.trim() || MINICPM_DEFAULT_MODEL)}
+              onBlur={() => void actions.setModelIdInputAndPersist(modelIdInput.trim() || MINICPM_DEFAULT_MODEL)}
               placeholder={MINICPM_DEFAULT_MODEL}
               spellCheck={false}
             />
@@ -395,7 +461,7 @@ export function ProcessorPanel({
         <PaddleOcrModelSettings
           feature={entry.capability.feature}
           value={modelIdInput}
-          onChange={(value) => void setModelIdInputAndPersist(value)}
+          onChange={(value) => void actions.setModelIdInputAndPersist(value)}
         />
       ) : null}
 
@@ -405,7 +471,7 @@ export function ProcessorPanel({
             <SettingRowTitle>{t('settings.tool.file_processing.processors.doc2x.fields.model')}</SettingRowTitle>
             <Select
               value={doc2xCapability.modelId || 'v2'}
-              onValueChange={(value) => void setDoc2xOptionAndPersist('modelId', value)}>
+              onValueChange={(value) => void actions.setDoc2xOptionAndPersist('modelId', value)}>
               <SelectTrigger
                 size="sm"
                 className={cn(settingsControlClasses.compact, 'ml-auto')}
@@ -426,7 +492,7 @@ export function ProcessorPanel({
             <Select
               value={String(doc2xCapability.formulaLevel ?? 0)}
               disabled={!advancedDoc2x}
-              onValueChange={(value) => void setDoc2xOptionAndPersist('formulaLevel', Number(value))}>
+              onValueChange={(value) => void actions.setDoc2xOptionAndPersist('formulaLevel', Number(value))}>
               <SelectTrigger
                 size="sm"
                 className={cn(settingsControlClasses.compact, 'ml-auto')}
@@ -453,7 +519,7 @@ export function ProcessorPanel({
               checked={doc2xCapability.mergeCrossPageForms ?? false}
               disabled={!advancedDoc2x}
               aria-labelledby="doc2x-merge-cross-page-forms"
-              onCheckedChange={(checked) => void setDoc2xOptionAndPersist('mergeCrossPageForms', checked)}
+              onCheckedChange={(checked) => void actions.setDoc2xOptionAndPersist('mergeCrossPageForms', checked)}
             />
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
@@ -466,7 +532,7 @@ export function ProcessorPanel({
         <LocalModelRequirement
           task={requiredLocalModel}
           description={t(getProcessorDescriptionKey(processor.id))}
-          onReady={() => commitPendingDefault(entry)}
+          onReady={() => actions.commitPendingDefault(entry)}
         />
       ) : null}
 
@@ -487,7 +553,7 @@ export function ProcessorPanel({
         <TesseractLanguagePacks
           options={languageOptions}
           selectedLanguages={selectedLanguages}
-          onChange={(value) => void handleLanguagesChange(value)}
+          onChange={(value) => void actions.handleLanguagesChange(value)}
         />
       ) : null}
     </SettingGroup>

@@ -1,7 +1,6 @@
 import { CircleXIcon, ArrowUpRight } from 'lucide-react'
 import type React from 'react'
-import type { FC } from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type Dispatch, type FC, type SetStateAction, useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { FallbackProps } from '@cherrystudio/ui'
@@ -34,53 +33,84 @@ interface McpServerCardProps {
   onEdit: () => void
 }
 
-const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
-  const { updateMcpServer, removeMcpServer } = useMcpServerMutations(server.id)
-  const [loading, setLoading] = useState(false)
-  const [version, setVersion] = useState<string | null>(null)
-  const versionRequestSeqRef = useRef(0)
-  const runtimeStatus = useMcpRuntimeStatus(server.id, server.isActive)
-  const authRequired = server.isActive && runtimeStatus.state === 'error' && Boolean(runtimeStatus.authRequired)
+interface McpServerCardDeps {
+  ensureServerTrusted: (server: McpServer) => Promise<McpServer | null>
+  onEdit: () => void
+  removeMcpServer: ReturnType<typeof useMcpServerMutations>['removeMcpServer']
+  server: McpServer
+  setLoading: Dispatch<SetStateAction<boolean>>
+  setVersion: Dispatch<SetStateAction<string | null>>
+  t: ReturnType<typeof useTranslation>['t']
+  updateMcpServer: ReturnType<typeof useMcpServerMutations>['updateMcpServer']
+}
 
-  const updateServerBody = useCallback((body: UpdateMcpServerDto) => updateMcpServer({ body }), [updateMcpServer])
-
-  const { ensureServerTrusted } = useMcpServerTrust(updateServerBody)
-  const { t } = useTranslation()
+function createMcpServerCardActions(depsRef: { current: McpServerCardDeps }) {
+  let versionRequestSeq = 0
 
   // The list only reads existing connections; connecting here would start OAuth for every card.
-  const fetchServerVersion = useCallback(async (s: McpServer, connect = false) => {
+  const fetchServerVersion = async (s: McpServer, connect = false) => {
     if (!s.isActive) return
-    const seq = ++versionRequestSeqRef.current
+    const seq = ++versionRequestSeq
     try {
       const v = await ipcApi.request('mcp.server.get_version', { serverId: s.id, connect })
-      if (versionRequestSeqRef.current === seq) {
-        setVersion(v)
+      if (versionRequestSeq === seq) {
+        depsRef.current.setVersion(v)
       }
     } catch {
-      if (versionRequestSeqRef.current === seq) {
-        setVersion(null)
+      if (versionRequestSeq === seq) {
+        depsRef.current.setVersion(null)
       }
     }
-  }, [])
+  }
 
-  useEffect(() => {
-    return () => {
-      versionRequestSeqRef.current += 1
+  const handleDelete = async () => {
+    const { removeMcpServer, t } = depsRef.current
+    try {
+      const confirmed = await popup.confirm({
+        title: t('settings.mcp.deleteServer'),
+        content: t('settings.mcp.deleteServerConfirm'),
+        centered: true
+      })
+      if (!confirmed) return
+
+      await removeMcpServer()
+      toast.success(t('settings.mcp.deleteSuccess'))
+    } catch (error: any) {
+      toast.error(`${t('settings.mcp.deleteError')}: ${error.message}`)
     }
-  }, [])
+  }
 
-  useEffect(() => {
-    if (server.isActive) {
-      void fetchServerVersion(server)
-    } else {
-      versionRequestSeqRef.current += 1
-      setVersion(null)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [server.isActive, server.id, runtimeStatus.state, runtimeStatus.lastCheckedAt, fetchServerVersion])
+  return {
+    fetchServerVersion,
+    handleAuthorize: async (event: React.MouseEvent) => {
+      const { server, setLoading } = depsRef.current
+      event.stopPropagation()
+      setLoading(true)
+      try {
+        await ipcApi.request('mcp.server.authorize', { serverId: server.id })
+        await fetchServerVersion(server, false)
+      } catch (error: any) {
+        toast.errorFromException(error, { category: 'mcp', mcpServer: server })
+      } finally {
+        setLoading(false)
+      }
+    },
+    handleDeleteClick: (event: React.MouseEvent) => {
+      event.stopPropagation()
+      void handleDelete()
+    },
+    handleOpenUrl: (event: React.MouseEvent) => {
+      event.stopPropagation()
 
-  const handleToggleActive = useCallback(
-    async (active: boolean) => {
+      if (depsRef.current.server.providerUrl) {
+        void openExternalWebsite(depsRef.current.server.providerUrl)
+      }
+    },
+    handleRowClick: () => {
+      depsRef.current.onEdit()
+    },
+    handleToggleActive: async (active: boolean) => {
+      const { ensureServerTrusted, server, setLoading, setVersion, updateMcpServer } = depsRef.current
       if (server.sourcePluginEnabled === false) return
       let serverForUpdate = server
       if (active) {
@@ -112,35 +142,68 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
         setLoading(false)
       }
     },
-    [server, ensureServerTrusted, fetchServerVersion, updateMcpServer]
-  )
-
-  const handleDelete = useCallback(async () => {
-    try {
-      const confirmed = await popup.confirm({
-        title: t('settings.mcp.deleteServer'),
-        content: t('settings.mcp.deleteServerConfirm'),
-        centered: true
-      })
-      if (!confirmed) return
-
-      await removeMcpServer()
-      toast.success(t('settings.mcp.deleteSuccess'))
-    } catch (error: any) {
-      toast.error(`${t('settings.mcp.deleteError')}: ${error.message}`)
-    }
-  }, [removeMcpServer, t])
-
-  const handleOpenUrl = useCallback(
-    (event: React.MouseEvent) => {
+    handleToolbarClick: (event: React.MouseEvent) => {
       event.stopPropagation()
-
-      if (server.providerUrl) {
-        void openExternalWebsite(server.providerUrl)
-      }
     },
-    [server.providerUrl]
-  )
+    invalidateVersionRequest: () => {
+      versionRequestSeq += 1
+    }
+  }
+}
+
+const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
+  const { updateMcpServer, removeMcpServer } = useMcpServerMutations(server.id)
+  const [loading, setLoading] = useState(false)
+  const [version, setVersion] = useState<string | null>(null)
+  const runtimeStatus = useMcpRuntimeStatus(server.id, server.isActive)
+  const authRequired = server.isActive && runtimeStatus.state === 'error' && Boolean(runtimeStatus.authRequired)
+
+  const updateServerBody = useCallback((body: UpdateMcpServerDto) => updateMcpServer({ body }), [updateMcpServer])
+
+  const { ensureServerTrusted } = useMcpServerTrust(updateServerBody)
+  const { t } = useTranslation()
+
+  const [depsRef] = useState<{ current: McpServerCardDeps }>(() => ({
+    current: {
+      ensureServerTrusted,
+      onEdit,
+      removeMcpServer,
+      server,
+      setLoading,
+      setVersion,
+      t,
+      updateMcpServer
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      ensureServerTrusted,
+      onEdit,
+      removeMcpServer,
+      server,
+      setLoading,
+      setVersion,
+      t,
+      updateMcpServer
+    }
+  }, [depsRef, ensureServerTrusted, onEdit, removeMcpServer, server, t, updateMcpServer])
+  const [actions] = useState(() => createMcpServerCardActions(depsRef))
+
+  useEffect(() => {
+    return () => {
+      actions.invalidateVersionRequest()
+    }
+  }, [actions])
+
+  useEffect(() => {
+    if (server.isActive) {
+      void actions.fetchServerVersion(server)
+    } else {
+      actions.invalidateVersionRequest()
+      setVersion(null)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actions, server.isActive, server.id, runtimeStatus.state, runtimeStatus.lastCheckedAt])
 
   const typeLabel = t(getMcpTypeLabelKey(server.type ?? 'stdio'))
 
@@ -154,38 +217,6 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
         return 'bg-muted text-muted-foreground'
     }
   }
-
-  const handleRowClick = useCallback(() => {
-    onEdit()
-  }, [onEdit])
-
-  const handleToolbarClick = useCallback((event: React.MouseEvent) => {
-    event.stopPropagation()
-  }, [])
-
-  const handleDeleteClick = useCallback(
-    (event: React.MouseEvent) => {
-      event.stopPropagation()
-      void handleDelete()
-    },
-    [handleDelete]
-  )
-
-  const handleAuthorize = useCallback(
-    async (event: React.MouseEvent) => {
-      event.stopPropagation()
-      setLoading(true)
-      try {
-        await ipcApi.request('mcp.server.authorize', { serverId: server.id })
-        await fetchServerVersion(server, false)
-      } catch (error: any) {
-        toast.errorFromException(error, { category: 'mcp', mcpServer: server })
-      } finally {
-        setLoading(false)
-      }
-    },
-    [fetchServerVersion, server]
-  )
 
   const isLoading = loading
   const isPluginManaged = Boolean(server.sourcePluginId) || server.installSource === 'plugin'
@@ -229,7 +260,11 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
                 </Tooltip>
               </Button>
               {!isPluginManaged && (
-                <Button variant="destructive" size="sm" aria-label={t('common.delete')} onClick={handleDeleteClick}>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  aria-label={t('common.delete')}
+                  onClick={actions.handleDeleteClick}>
                   <Tooltip content={t('common.delete')}>
                     <DeleteIcon size={16} />
                   </Tooltip>
@@ -240,13 +275,16 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
         />
       )
     },
-    [handleDeleteClick, isPluginManaged, t]
+    [actions, isPluginManaged, t]
   )
 
   return (
     <>
       <ErrorBoundary fallbackComponent={Fallback}>
-        <SettingRow onClick={handleRowClick} className="cursor-pointer flex-nowrap gap-3" data-slot="mcp-server-row">
+        <SettingRow
+          onClick={actions.handleRowClick}
+          className="cursor-pointer flex-nowrap gap-3"
+          data-slot="mcp-server-row">
           <ServerNameCell>
             {server.logoUrl && <ServerLogo src={server.logoUrl} alt={server.name} />}
             <ServerNameText
@@ -287,14 +325,14 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
                   size="icon-sm"
                   aria-label={t('marketplace.open_website')}
                   className="size-7 rounded-md text-muted-foreground shadow-none hover:text-foreground"
-                  onClick={handleOpenUrl}>
+                  onClick={actions.handleOpenUrl}>
                   <ArrowUpRight size={13} />
                 </Button>
               </Tooltip>
             )}
           </SourceCell>
 
-          <ToolbarWrapper onClick={handleToolbarClick}>
+          <ToolbarWrapper onClick={actions.handleToolbarClick}>
             {authRequired && (
               <Button
                 type="button"
@@ -302,7 +340,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
                 size="sm"
                 className="h-7 px-2 text-xs"
                 disabled={isLoading}
-                onClick={handleAuthorize}>
+                onClick={actions.handleAuthorize}>
                 {t('settings.mcp.oauth.signIn')}
               </Button>
             )}
@@ -312,7 +350,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
               key={server.id}
               disabled={isLoading || server.sourcePluginEnabled === false}
               size="xs"
-              onCheckedChange={handleToggleActive}
+              onCheckedChange={actions.handleToggleActive}
             />
           </ToolbarWrapper>
         </SettingRow>
