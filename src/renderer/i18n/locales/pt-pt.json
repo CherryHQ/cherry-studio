@@ -7007,6 +7007,7 @@
   "settings.plugins.notFound": "Plugin não encontrado.",
   "settings.plugins.previewInstall": "Pré-visualizar",
   "settings.plugins.resetField": "Repor predefinição",
+  "settings.plugins.settingsLoadFailed": "Não foi possível carregar as definições da extensão.",
   "settings.plugins.skillsCountBadge_many": "{{count}} competências",
   "settings.plugins.skillsCountBadge_one": "{{count}} competência",
   "settings.plugins.skillsCountBadge_other": "{{count}} competências",

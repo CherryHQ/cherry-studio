@@ -7007,6 +7007,7 @@
   "settings.plugins.notFound": "Complemento no encontrado.",
   "settings.plugins.previewInstall": "Vista previa",
   "settings.plugins.resetField": "Restablecer predeterminado",
+  "settings.plugins.settingsLoadFailed": "No se pudo cargar la configuración del complemento.",
   "settings.plugins.skillsCountBadge_many": "{{count}} habilidades",
   "settings.plugins.skillsCountBadge_one": "{{count}} habilidad",
   "settings.plugins.skillsCountBadge_other": "{{count}} habilidades",

@@ -7007,6 +7007,7 @@
   "settings.plugins.notFound": "プラグインが見つかりません。",
   "settings.plugins.previewInstall": "プレビュー",
   "settings.plugins.resetField": "デフォルトに戻す",
+  "settings.plugins.settingsLoadFailed": "プラグインの設定を読み込めませんでした。",
   "settings.plugins.skillsCountBadge_one": "スキル {{count}} 件",
   "settings.plugins.skillsCountBadge_other": "スキル {{count}} 件",
   "settings.plugins.skillsSection": "スキル ({{count}})",

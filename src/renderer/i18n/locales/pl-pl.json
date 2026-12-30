@@ -7119,6 +7119,7 @@
   "settings.plugins.notFound": "Nie znaleziono wtyczki.",
   "settings.plugins.previewInstall": "Podgląd",
   "settings.plugins.resetField": "Przywróć domyślne",
+  "settings.plugins.settingsLoadFailed": "Nie udało się wczytać ustawień wtyczki.",
   "settings.plugins.skillsCountBadge_few": "{{count}} umiejętności",
   "settings.plugins.skillsCountBadge_many": "{{count}} umiejętności",
   "settings.plugins.skillsCountBadge_one": "{{count}} umiejętność",
