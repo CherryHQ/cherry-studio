@@ -669,6 +669,7 @@ export class McpTaskService extends BaseService {
 
   /** Re-attach monitors to unfinished tasks persisted before shutdown/restart and retry pending wakeups. */
   public recoverPersistedTasks(): void {
+    if (application.getExisting('VaultService')?.canAccessSecrets === false) return
     if (this.stopping || this.isWriteQuiesced) return
     const activeRows = jobService
       .getActiveByType(MCP_TASK_JOB_TYPE)
