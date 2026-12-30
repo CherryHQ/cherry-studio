@@ -47,8 +47,7 @@ function makeInput(overrides: Partial<PaintingData> = {}): GenerateInput {
       id: 'aihubmix',
       name: 'AiHubMix',
       apiHost: 'https://example.com',
-      isEnabled: true,
-      getApiKey: async () => 'api-key'
+      isEnabled: true
     },
     tab: 'default',
     abortController: new AbortController()

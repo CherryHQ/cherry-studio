@@ -28,11 +28,13 @@ import { BaseService } from '@main/core/lifecycle'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+import { maskMcpUrl } from '@shared/utils/vault'
 
 import { fetchMcpHandler } from '../connections/__tests__/fetchMcpHandler'
 import type * as ExternalMcpConnectionModule from '../connections/ExternalMcpConnection'
 import type { McpConnectionEvents } from '../connections/McpConnection'
 import { mcpPackageService } from '../McpPackageService'
+import { oauthServerUrlHash } from '../oauth/storage'
 
 const mcpCatalogMock = vi.hoisted(() => ({
   clearSharedToolsCache: vi.fn(),
@@ -74,6 +76,7 @@ const onServerChangedMock = vi.fn<(listener: (change: McpServerChange) => void) 
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: {
     getById: (id: string) => getByIdMock(id),
+    getByIdWithSecrets: (id: string) => getByIdMock(id),
     delete: (id: string) => deleteServerMock(id),
     findByIdOrName: (id: string) => getByIdMock(id),
     onChanged: (listener: (change: McpServerChange) => void) => onServerChangedMock(listener),
@@ -1046,6 +1049,26 @@ describe('McpRuntimeService connection ownership', () => {
     } finally {
       getPathSpy.mockRestore()
       fs.rmSync(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps shared OAuth storage until the last server with a masked URL is removed', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-oauth-'))
+    const paths = vi.spyOn(application, 'getPath').mockReturnValue(dir)
+    try {
+      const service = new McpRuntimeService()
+      const baseUrl = 'https://example.test/mcp?token=fixture'
+      const file = path.join(dir, oauthServerUrlHash(baseUrl) + '_oauth.json')
+      fs.writeFileSync(file, '{}')
+      getByIdMock.mockImplementation((id) => ({ ...server, id, baseUrl }))
+      listServersMock.mockReturnValueOnce({ items: [{ ...server, id: 'second', baseUrl: maskMcpUrl(baseUrl) }] })
+      await service.removeServer('first')
+      expect(fs.existsSync(file)).toBe(true)
+      await service.removeServer('second')
+      expect(fs.existsSync(file)).toBe(false)
+    } finally {
+      paths.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 
@@ -2611,8 +2634,8 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
         args: [path.join(pkgDir, 'win.js')],
         env:
           process.platform === 'win32'
-            ? { USER_ONLY: '1', PLATFORM: 'win' }
-            : { USER_ONLY: '1', PLATFORM: 'default', platform: 'win' }
+            ? { USER_ONLY: '••••••••', PLATFORM: '••••••••' }
+            : { USER_ONLY: '••••••••', PLATFORM: '••••••••', platform: '••••••••' }
       })
     } finally {
       resolveSpy.mockRestore()
@@ -2738,7 +2761,7 @@ describe('McpRuntimeService manual OAuth callback fallback & oauth serverKey', (
       id: 'other-srv',
       name: 'Other',
       type: 'streamableHttp',
-      baseUrl: oauthServer.baseUrl,
+      baseUrl: 'https://shared.example/mcp?token=fixture',
       oauth: { clientId: 'shared-client' },
       isActive: true
     }
@@ -2762,17 +2785,23 @@ describe('McpRuntimeService manual OAuth callback fallback & oauth serverKey', (
 
       getByIdMock.mockReturnValue(updatedServer)
       listServersMock.mockReturnValue({ items: [updatedServer, otherServer] })
-      changeListener?.({ serverId: updatedServer.id, kind: 'updated', previousServer })
+      changeListener?.({
+        serverId: updatedServer.id,
+        kind: 'updated',
+        previousOAuthStorageKey: oauthStorageKey(previousServer.baseUrl!, previousServer.oauth)
+      })
 
       await vi.waitFor(() => expect(fs.existsSync(oldFile)).toBe(false))
 
       // If another server still references the previous partition, keep it intact.
-      getByIdMock.mockReturnValue(updatedServer)
-      listServersMock.mockReturnValue({ items: [updatedServer, otherServer] })
+      getByIdMock.mockImplementation((id) => (id === otherServer.id ? otherServer : updatedServer))
+      listServersMock.mockReturnValue({
+        items: [updatedServer, { ...otherServer, baseUrl: 'https://shared.example/mcp?token=••••••••' }]
+      })
       changeListener?.({
         serverId: updatedServer.id,
         kind: 'updated',
-        previousServer: { ...oauthServer, oauth: { clientId: 'shared-client' } }
+        previousOAuthStorageKey: oauthStorageKey(otherServer.baseUrl!, otherServer.oauth)
       })
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(fs.existsSync(sharedFile)).toBe(true)

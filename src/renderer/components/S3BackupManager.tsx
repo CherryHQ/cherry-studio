@@ -40,24 +40,25 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
 
   const { endpoint, region, bucket, root, accessKeyId, secretAccessKey } = s3Config
 
+  // Invalidate pending lists on location changes even though Main resolves the saved credentials.
+  const location = useMemo(
+    () => ({ endpoint, region, bucket, root, accessKeyId, secretAccessKey }),
+    [endpoint, region, bucket, root, accessKeyId, secretAccessKey]
+  )
   const listFiles = useCallback(async () => {
-    if (!endpoint || !region || !bucket || !accessKeyId || !secretAccessKey) {
+    if (
+      !location.endpoint ||
+      !location.region ||
+      !location.bucket ||
+      !location.accessKeyId ||
+      !location.secretAccessKey
+    ) {
       toast.error(t('settings.data.s3.manager.config.incomplete'))
       return []
     }
 
-    return window.api.backup.listS3Files({
-      root,
-      endpoint,
-      region,
-      bucket,
-      accessKeyId,
-      secretAccessKey,
-      autoSync: false,
-      syncInterval: 0,
-      maxBackups: 0
-    })
-  }, [endpoint, region, bucket, root, accessKeyId, secretAccessKey, t])
+    return window.api.backup.listS3Files()
+  }, [location, t])
 
   const { backupFiles, loading, selectedRowKeys, setSelectedRowKeys, currentPage, setCurrentPage, fetchBackupFiles } =
     useBackupFiles(visible, listFiles, () =>
@@ -116,17 +117,7 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
     try {
       // 依次删除选中的文件
       for (const key of selectedRowKeys) {
-        await window.api.backup.deleteS3File(key.toString(), {
-          ...s3Config,
-          endpoint,
-          region,
-          bucket,
-          accessKeyId,
-          secretAccessKey,
-          autoSync: false,
-          syncInterval: 0,
-          maxBackups: 0
-        })
+        await window.api.backup.deleteS3File(key.toString())
       }
       toast.success(t('settings.data.s3.manager.delete.success.multiple', { count: selectedRowKeys.length }))
       setSelectedRowKeys([])
@@ -156,17 +147,7 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
 
     setDeleting(true)
     try {
-      await window.api.backup.deleteS3File(fileName, {
-        ...s3Config,
-        endpoint,
-        region,
-        bucket,
-        accessKeyId,
-        secretAccessKey,
-        autoSync: false,
-        syncInterval: 0,
-        maxBackups: 0
-      })
+      await window.api.backup.deleteS3File(fileName)
       toast.success(t('settings.data.s3.manager.delete.success.single'))
       await fetchBackupFiles()
     } catch {

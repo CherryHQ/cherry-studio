@@ -31,6 +31,8 @@ import * as z from 'zod'
 import { application } from '@application'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
+import { mapMcpCredentials } from '@data/vault/vaultMigration'
+import { VaultLockedError } from '@data/vault/VaultService'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { createBuiltinMcpEndpoint, resolveBuiltinExternalMcpServer } from '@main/ai/mcp/servers/factory'
@@ -53,6 +55,7 @@ import { type BuiltinMcpServerName, isHostedMcpServer } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
 import { clampSurrogateBoundary } from '@shared/utils/text'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
 import {
   authorizeExternalMcpScope,
@@ -278,7 +281,7 @@ async function clampToolResultImages(
 
 @Injectable('McpRuntimeService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['WindowManager', 'BrowserSessionService'])
+@DependsOn(['WindowManager', 'BrowserSessionService', 'VaultService'])
 export class McpRuntimeService extends BaseService {
   private connections = new Map<string, McpConnection>()
   private pendingConnections = new Map<string, Promise<McpConnection>>()
@@ -318,16 +321,18 @@ export class McpRuntimeService extends BaseService {
 
   protected async onInit(): Promise<void> {
     this.stopping = false
+    const vault = application.getExisting('VaultService')
     this.registerDisposable(
-      mcpServerService.onChanged(({ serverId, kind, previousServer }) => {
+      mcpServerService.onChanged(({ serverId, kind, reconnect, previousOAuthStorageKey }) => {
         // Projection changes are awaited by the plugin transaction owner. Removal already closes the connection.
         if (kind === 'projected' || this.removedServerIds.has(serverId)) return
-        const server = mcpServerService.findByIdOrName(serverId)
-        if (kind === 'updated' && previousServer?.baseUrl) {
-          const previousStorageKey = oauthStorageKey(previousServer.baseUrl, previousServer.oauth)
-          const currentStorageKey = server?.baseUrl ? oauthStorageKey(server.baseUrl, server.oauth) : undefined
-          if (previousStorageKey !== currentStorageKey) {
-            void this.deleteOAuthStorageIfUnreferenced(previousStorageKey, undefined, previousServer)
+        const listed = mcpServerService.findByIdOrName(serverId)
+        const server =
+          listed && vault?.canAccessSecrets !== false ? mcpServerService.getByIdWithSecrets(serverId) : undefined
+        if (kind === 'updated' && server && listed && previousOAuthStorageKey) {
+          const currentStorageKey = server.baseUrl ? oauthStorageKey(server.baseUrl, server.oauth) : undefined
+          if (previousOAuthStorageKey !== currentStorageKey) {
+            void this.deleteOAuthStorageIfUnreferenced(previousOAuthStorageKey, undefined, listed)
           }
         }
         const currentKey = server ? this.getServerKey(server) : undefined
@@ -342,6 +347,14 @@ export class McpRuntimeService extends BaseService {
         ]
         if (server?.isActive && !keys.some((key) => this.isServerKeyForId(key, serverId) && key !== currentKey)) return
         this.deleteScopeChallengesForServer(serverId)
+        if (
+          reconnect &&
+          server?.isActive &&
+          [...this.connections.keys()].some((key) => this.isServerKeyForId(key, serverId))
+        ) {
+          void this.restartServer(serverId).catch(() => undefined)
+          return
+        }
         const hadInFlight = this.hasActiveOrPendingServerState(serverId)
         const closing = this.closeConnectionsForServer(serverId)
         const closeGeneration = this.serverCloseGenerations.get(serverId)
@@ -385,7 +398,7 @@ export class McpRuntimeService extends BaseService {
   }
 
   private getServerById(serverId: string): McpServer {
-    return mcpServerService.getById(serverId)
+    return mcpServerService.getByIdWithSecrets(serverId)
   }
 
   public getEffectivePackageLaunchConfig(
@@ -393,18 +406,18 @@ export class McpRuntimeService extends BaseService {
   ): { command: string; args: string[]; env: Record<string, string> } | null {
     let server: McpServer
     try {
-      server = this.getServerById(serverId)
+      server = mcpServerService.getById(serverId)
     } catch {
       return null
     }
     if (!server.dxtPath || mcpTransportKind(server) !== 'stdio') return null
     const resolved = mcpPackageService.getResolvedMcpConfig(server.dxtPath)
     if (!resolved) return null
-    return {
-      command: resolved.command,
-      args: resolved.args,
-      env: mergeEnvironment(server.env, resolved.env)
-    }
+    const fields = mapMcpCredentials(
+      { args: resolved.args, env: mergeEnvironment(server.env, resolved.env) },
+      (_path, _schema, value) => (value ? MASKED_VAULT_SECRET : value)
+    )
+    return { command: resolved.command, args: fields.args ?? [], env: fields.env ?? {} }
   }
 
   private supportsOAuth(server: McpServer): boolean {
@@ -533,7 +546,7 @@ export class McpRuntimeService extends BaseService {
   private isServerConfigCurrent(serverId: string, serverKey: string): boolean {
     let current: McpServer | undefined
     try {
-      current = mcpServerService.findByIdOrName(serverId)
+      current = this.getServerById(serverId)
     } catch {
       return false
     }
@@ -1361,7 +1374,8 @@ export class McpRuntimeService extends BaseService {
     try {
       const server = this.getServerById(serverId)
       return { id: server.id, name: server.name, serverKey: this.getServerKey(server) }
-    } catch {
+    } catch (error) {
+      if (error instanceof VaultLockedError) throw error
       return null
     }
   }
@@ -2164,12 +2178,13 @@ export class McpRuntimeService extends BaseService {
 
   public async reconcilePluginServers(pluginId: string, changes?: PluginMcpChanges): Promise<void> {
     const servers = changes
-      ? [...changes.createdIds, ...changes.updatedIds].map((id) => this.getServerById(id))
+      ? [...changes.createdIds, ...changes.updatedIds].map((id) => mcpServerService.getById(id))
       : mcpServerService.listBySourcePluginId(pluginId)
     mcpServerService.notifyAvailabilityChanged(
       servers.map((server) => server.id),
       'projected'
     )
+    const locked = application.getExisting('VaultService')?.canAccessSecrets === false
     const updated = new Set(changes?.updatedIds)
     const pending: Promise<void>[] = []
     for (const server of servers) {
@@ -2184,6 +2199,7 @@ export class McpRuntimeService extends BaseService {
         pending.push(this.stopInactiveServer(server.id))
         continue
       }
+      if (locked) continue
       // Package files may change even when the launch command and connection key stay the same.
       const refresh = updated.has(server.id)
         ? this.restartServer(server.id, null)
@@ -2213,7 +2229,7 @@ export class McpRuntimeService extends BaseService {
     try {
       await this.stopServer(serverId)
     } catch (error) {
-      if (this.getServerById(serverId).isActive) return
+      if (mcpServerService.getById(serverId).isActive) return
       logger.warn('Retrying inactive MCP server shutdown', { serverId, error })
       await this.stopServer(serverId).catch((retryError) =>
         logger.warn('Failed to stop inactive MCP server', { serverId, error: retryError })
@@ -2241,7 +2257,7 @@ export class McpRuntimeService extends BaseService {
   }
 
   public async stopServer(serverId: string): Promise<void> {
-    const server = this.getServerById(serverId)
+    const server = mcpServerService.getById(serverId)
     this.deleteScopeChallengesForServer(server.id)
     application.get('McpCatalogService').clearSharedToolsCache(server.id)
     await this.closeConnectionsForServer(server.id)
@@ -2409,12 +2425,13 @@ export class McpRuntimeService extends BaseService {
     try {
       const { items } = mcpServerService.list({})
       if (
-        !items.some(
-          (item) =>
-            item.id !== excludeServerId &&
-            Boolean(item.baseUrl) &&
-            oauthStorageKey(item.baseUrl!, item.oauth) === storageKey
-        )
+        !items.some((item) => {
+          if (item.id === excludeServerId || !item.baseUrl) return false
+          const baseUrl = item.baseUrl.includes(MASKED_VAULT_SECRET)
+            ? this.getServerById(item.id).baseUrl
+            : item.baseUrl
+          return Boolean(baseUrl && oauthStorageKey(baseUrl, item.oauth) === storageKey)
+        })
       ) {
         await deleteOAuthStorage(storageKey, application.getPath('feature.mcp.oauth'))
       }
