@@ -164,11 +164,12 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
 
   it('limits the Worker adapter to React, its reconciler and the portable catalog', () => {
     const allowed = ['react', 'react-reconciler', 'react-reconciler/constants', '@cherrystudio/gen-ui-protocol']
+    expect(collectRuntimeImports('../../src/shared/genUi.ts')).toEqual(['@cherrystudio/gen-ui-protocol'])
     for (const file of readdirSync(new URL('../../src/worker/', import.meta.url))) {
       const entry = '../../src/worker/' + file
       for (const specifier of collectRuntimeImports(entry)) {
         if (specifier.startsWith('.'))
-          expect(posix.join(posix.dirname(entry), specifier)).toMatch(/^\.\.\/\.\.\/src\/worker\//)
+          expect(posix.join(posix.dirname(entry), specifier)).toMatch(/^\.\.\/\.\.\/src\/(?:worker\/|shared\/genUi$)/)
         else expect(allowed).toContain(specifier)
       }
     }
@@ -219,6 +220,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     const coreFiles = [
       ...apiFiles,
       '../../src/shared/index.ts',
+      '../../src/shared/genUi.ts',
       '../../src/server/genUi.ts',
       '../../src/server/index.ts',
       '../../src/server/agent/index.ts',

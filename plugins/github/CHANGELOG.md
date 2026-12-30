@@ -4,6 +4,7 @@ English | [中文](CHANGELOG.zh.md)
 
 ## 1.1.0
 
+- Open a pull request from its entire overview row. Long titles wrap above the PR number and check status. Filtering appears when there are multiple reviews.
 - Review pull requests and edit issues in the restored inbox and detail views.
 - Refresh the affected pull request across open views while keeping unsent drafts.
 - Keep review sessions and worktree changes current across windows.

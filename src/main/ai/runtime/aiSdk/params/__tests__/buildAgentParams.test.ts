@@ -298,16 +298,24 @@ describe('buildAgentParams provider resolution', () => {
       endpoint: EndpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       extraHeaders: Record<string, string> = {},
       headers?: Record<string, string | undefined>,
-      providerId = 'commandcode'
+      providerId = 'commandcode',
+      baseUrlOverride?: string
     ) {
       const { resolveProviderAiSdkConfig } =
         await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
       resolveProviderAiSdkConfigMock.mockImplementationOnce(resolveProviderAiSdkConfig)
       const preset = providerRegistryService.getProviderPreset('commandcode', ['endpointConfigs'])
+      const endpointConfigs =
+        baseUrlOverride && preset.endpointConfigs
+          ? {
+              ...preset.endpointConfigs,
+              [endpoint]: { ...preset.endpointConfigs[endpoint], baseUrl: baseUrlOverride }
+            }
+          : (preset.endpointConfigs ?? undefined)
       const provider = makeProvider({
         id: providerId,
         defaultChatEndpoint: endpoint,
-        endpointConfigs: preset.endpointConfigs ?? undefined,
+        endpointConfigs,
         settings: { extraHeaders }
       })
       const built = await buildAgentParams({
@@ -381,11 +389,55 @@ describe('buildAgentParams provider resolution', () => {
       expect(sent.headers.get('X-Other')).toBe('kept')
     })
 
-    it('leaves unrelated compatible providers alone even on the same host', async () => {
-      const sent = await send('topic', undefined, { 'X-Other': 'kept' }, undefined, 'custom')
-      expect(sent.headers.has(header)).toBe(false)
-      expect(sent.headers.get('X-Other')).toBe('kept')
+    it.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'chat/completions'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'responses'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'messages']
+    ] as const)('sends a stable per-topic header for a custom provider on Command Code %s', async (endpoint, path) => {
+      for (const id of ['topic-1', 'topic-1', 'topic-2']) {
+        const sent = await send(id, endpoint, { 'X-Other': 'kept' }, undefined, 'custom')
+        expect(sent.url).toBe('https://api.commandcode.ai/provider/v1/' + path)
+        expect(sent.headers.get(header)).toBe(id)
+        expect(sent.headers.get('X-Other')).toBe('kept')
+      }
+      const overridden = await send('topic', endpoint, { [header]: 'custom', 'X-Other': 'kept' }, undefined, 'custom')
+      expect(overridden.headers.get(header)).toBe('custom')
+      expect(overridden.headers.get('X-Other')).toBe('kept')
+      const callerOverride = await send(
+        'topic',
+        endpoint,
+        { [header]: '', 'X-Other': 'kept' },
+        { 'COMMANDCODE-SESSION-ID': 'caller' },
+        'custom'
+      )
+      expect(callerOverride.headers.get(header)).toBe('caller')
+      expect(callerOverride.headers.get('X-Other')).toBe('kept')
+      const callerWins = await send(
+        'topic',
+        endpoint,
+        { [header]: 'custom', 'X-Other': 'kept' },
+        { 'COMMANDCODE-SESSION-ID': 'caller' },
+        'custom'
+      )
+      expect(callerWins.headers.get(header)).toBe('caller')
+      expect(callerWins.headers.get('X-Other')).toBe('kept')
     })
+
+    it.each(['https://api.commandcode.ai.example.test/provider/v1', 'https://api.example.com/v1'])(
+      'leaves custom providers alone on non-official host %s',
+      async (baseUrlOverride) => {
+        const sent = await send(
+          'topic',
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          { 'X-Other': 'kept' },
+          undefined,
+          'custom',
+          baseUrlOverride
+        )
+        expect(sent.headers.has(header)).toBe(false)
+        expect(sent.headers.get('X-Other')).toBe('kept')
+      }
+    )
   })
 
   it.each([

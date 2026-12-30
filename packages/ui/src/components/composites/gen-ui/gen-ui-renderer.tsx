@@ -1,5 +1,5 @@
 import { JSONUIProvider, Renderer } from '@json-render/react'
-import { type ReactNode, useCallback, useMemo, useState } from 'react'
+import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 
 import { type GenUiDocument, type GenUiSort, readGenUi, resolveGenUiForm } from '@cherrystudio/gen-ui-protocol'
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -84,6 +84,7 @@ export function GenUiRenderer({
   fallback = null,
   className
 }: GenUiRendererProps) {
+  const root = useRef<HTMLDivElement>(null)
   const document = useMemo(() => readGenUi(input, { complete: !streaming }), [input, streaming])
   const [view, setView] = useState<ViewState>(() => ({
     values: new Map(Object.entries(initialValues ?? {})),
@@ -120,6 +121,8 @@ export function GenUiRenderer({
     [view.values, onValuesChange, localFields]
   )
   const context: GenUiContextValue = {
+    document,
+    root,
     interactive: interactive && !streaming,
     streaming,
     missingFieldHint,
@@ -142,7 +145,7 @@ export function GenUiRenderer({
   }
   if (!spec) return fallback
   return (
-    <div className={cn('flex w-full min-w-0 flex-col', className)} data-slot="gen-ui">
+    <div ref={root} tabIndex={-1} className={cn('flex w-full min-w-0 flex-col', className)} data-slot="gen-ui">
       <GenUiContext value={context}>
         <JSONUIProvider registry={genUiRegistry}>
           <Renderer spec={spec} registry={genUiRegistry} />

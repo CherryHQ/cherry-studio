@@ -243,6 +243,8 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
                     size="sm"
                     loading={sending}
                     disabled={sendDisabled}
+                    // The Enter that moved focus here may still be held down.
+                    onKeyDown={(event) => event.repeat && event.preventDefault()}
                     onClick={handleAddBackAndSend}>
                     {t('agent.builtin.cherry_assistant.add_back.send')}
                   </Button>

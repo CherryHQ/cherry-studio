@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -168,6 +169,36 @@ describe('AgentLifecycleService.addBackAssistant', () => {
     expect(agentTaskService.getTaskById(task.id)).toMatchObject({ status: 'active' })
     expect(jobScheduleService.getById(task.id)?.enabled).toBe(true)
     expect(scheduler.has(`schedule:${task.id}`)).toBe(true)
+  })
+
+  // Catches a restore treated as a new binding, which would change what an existing channel may do.
+  it('leaves the permission mode of its channels as stored', async () => {
+    insertAssistant('a0', { configuration: { builtin_role: 'assistant', permission_mode: 'auto' } })
+    const modes = [null, 'bypassPermissions'] as const
+    dbh.db
+      .insert(agentChannelTable)
+      .values(
+        modes.map((permissionMode) => ({
+          type: 'telegram' as const,
+          name: String(permissionMode),
+          agentId: 'a0',
+          workspace: { type: 'system' as const },
+          config: { bot_token: 'token', allowed_chat_ids: [] },
+          permissionMode
+        }))
+      )
+      .run()
+
+    await lifecycle.archiveAgent('a0', { archiveSessions: true })
+    await expect(lifecycle.addBackAssistant({ createSession: true })).resolves.toMatchObject({ outcome: 'restored' })
+
+    expect(
+      dbh.db
+        .select()
+        .from(agentChannelTable)
+        .all()
+        .map(({ name, agentId, permissionMode }) => ({ name, agentId, permissionMode }))
+    ).toEqual(modes.map((permissionMode) => ({ name: String(permissionMode), agentId: 'a0', permissionMode })))
   })
 
   it('restores the most recently archived Assistant and leaves older archives alone', async () => {
