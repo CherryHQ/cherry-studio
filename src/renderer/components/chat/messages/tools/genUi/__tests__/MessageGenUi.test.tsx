@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import layout from '@cherrystudio/gen-ui-protocol/fixtures/layout.json'
 import tasks from '@cherrystudio/gen-ui-protocol/fixtures/tasks.json'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -142,6 +143,31 @@ describe('render_ui in a message', () => {
     expect(list.sendMessage).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Open build' }))
     expect(list.sendMessage).toHaveBeenCalledExactlyOnceWith('Open build')
+  })
+
+  it('keeps the composite button title uncollapsed across remounts and sends on Enter', async () => {
+    const user = userEvent.setup()
+    const part = {
+      type: 'tool-render_ui',
+      toolCallId: 'layout-remount',
+      state: 'output-available',
+      input: layout,
+      output: { rendered: true }
+    } as const
+    const first = render(inMessage(projectToolCall(part)!))
+    first.unmount()
+
+    render(inMessage(projectToolCall(part)!))
+    const button = screen.getByRole('button', { name: 'Review #42, Restore the widget label, checks failed' })
+    const title = within(button).getByText('Restore the widget label')
+    // Regression #31268: basis-0 with overflow:hidden collapses vertical flex title height to 0.
+    expect(title).toHaveClass('line-clamp-2', 'grow', 'basis-auto')
+    expect(title).not.toHaveClass('basis-0')
+    expect(within(button).getByText('#42')).toBeVisible()
+    expect(within(button).getByText('Checks failed')).toBeVisible()
+    button.focus()
+    await user.keyboard('{Enter}')
+    expect(list.sendMessage).toHaveBeenCalledExactlyOnceWith('Open the review for #42')
   })
 
   it('sends the filled Button message as the next user message', async () => {

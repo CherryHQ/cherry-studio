@@ -13,18 +13,20 @@ const MIN_HEIGHT = { sm: 'min-h-6', md: 'min-h-8', lg: 'min-h-12' }
 const HEIGHT = { sm: 'h-16', md: 'h-32', lg: 'h-48' }
 export const SCROLL_LIMIT = { sm: 'max-h-32', md: 'max-h-56', lg: 'max-h-80' }
 
+export type FlexAxis = 'horizontal' | 'vertical'
+
 type Item = Pick<GenUiNodeProps<'Stack'>, 'grow' | 'shrink' | 'alignSelf' | 'basis'>
-export function itemClasses({ grow, shrink, alignSelf, basis }: Item) {
+export function itemClasses({ grow, shrink, alignSelf, basis }: Item, axis: FlexAxis = 'vertical') {
   return cn(
     basis === 'content' && 'basis-auto',
-    basis === 'fill' && 'grow basis-0',
+    basis === 'fill' && (axis === 'horizontal' ? 'grow basis-0' : 'grow basis-auto'),
     grow !== undefined && (grow ? 'grow' : 'grow-0'),
     shrink !== undefined && (shrink ? 'shrink' : 'shrink-0'),
     alignSelf && SELF[alignSelf]
   )
 }
 
-export function boxClasses(props: GenUiNodeProps<'Stack' | 'Grid'>) {
+export function boxClasses(props: GenUiNodeProps<'Stack' | 'Grid'>, axis: FlexAxis = 'vertical') {
   return cn(
     'max-w-full min-w-0',
     GAP[props.gap],
@@ -41,6 +43,6 @@ export function boxClasses(props: GenUiNodeProps<'Stack' | 'Grid'>) {
     props.surface === 'default' && 'bg-background text-foreground',
     props.radius && RADIUS[props.radius],
     props.border && 'border border-border',
-    itemClasses(props)
+    itemClasses(props, axis)
   )
 }
