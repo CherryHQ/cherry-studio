@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpPrompt } from '@cherrystudio/protocol/domain/mcp'
 import {
   Button,
   Dialog,
@@ -15,7 +16,6 @@ import {
   Input,
   RequiredMark
 } from '@cherrystudio/ui'
-import type { McpPrompt } from '@shared/types/mcp'
 
 export function mcpPromptNeedsArgumentForm(prompt: Pick<McpPrompt, 'arguments'>): boolean {
   return (prompt.arguments ?? []).length > 0

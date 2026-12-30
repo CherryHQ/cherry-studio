@@ -1,6 +1,6 @@
 import { ipcRenderer } from 'electron'
 
-import { mcpAppGuestMessage, mcpAppHostMessage } from '@shared/types/mcpApp'
+import { mcpAppGuestMessage, mcpAppHostMessage } from '@shared/ai/mcpApp'
 
 if (process.isMainFrame) {
   const frame = () => document.querySelector('iframe')?.contentWindow

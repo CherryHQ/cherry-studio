@@ -7,6 +7,7 @@ import { useProvider, useProviderApiKeys, useProviderMutations } from '@renderer
 import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import { formatApiKeys, joinApiKeyString, splitApiKeyString } from '@renderer/utils/api'
+import { asMaskedEntry } from '@renderer/utils/vaultCredentials'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import type { ApiKeysData } from './types'
@@ -76,14 +77,15 @@ export function mergeProviderApiKeyEntries(value: string, existingKeys: readonly
     nextEntries.push({ id: uuidv4(), key, isEnabled: true })
   }
 
-  const untouchedDisabledEntries = existingKeys.filter((item) => !item.isEnabled && !usedEntryIds.has(item.id))
-  return [...nextEntries, ...untouchedDisabledEntries]
+  // Preserve untouched keys (including other enabled rotation keys not shown in the masked input).
+  const untouchedEntries = existingKeys.filter((item) => !usedEntryIds.has(item.id))
+  return [...nextEntries, ...untouchedEntries]
 }
 
 function createApiKeyValue(serverApiKey: string): ApiKeyValue {
   return {
     serverApiKey,
-    inputApiKey: serverApiKey,
+    inputApiKey: '',
     hasPendingSync: false
   }
 }
@@ -101,11 +103,6 @@ function syncApiKeyValueFromServer(value: ApiKeyValue, serverApiKey: string): Ap
     return createApiKeyValue(serverApiKey)
   }
 
-  const normalizedInputApiKey = toEnabledApiKeyString(value.inputApiKey)
-  if (normalizedInputApiKey === serverApiKey) {
-    return createApiKeyValue(serverApiKey)
-  }
-
   return {
     ...value,
     serverApiKey,
@@ -119,22 +116,28 @@ export function useProviderApiKey(providerId: string) {
   const { data: apiKeysData } = useProviderApiKeys(providerId)
   const { updateApiKeys } = useProviderMutations(providerId)
 
-  const serverApiKey = useMemo(() => getEnabledApiKeyString(apiKeysData), [apiKeysData])
+  const serverApiKey = useMemo(
+    () => getEnabledApiKeyString({ keys: apiKeysData?.keys.map(asMaskedEntry) ?? [] }),
+    [apiKeysData]
+  )
   const [value, setValue] = useState<ApiKeyValue>(() => createApiKeyValue(serverApiKey))
   const previousProviderIdRef = useRef(providerId)
   const valueRef = useRef(value)
+  const revision = useRef(0)
   const saveApiKeyRef = useRef<(value: string) => Promise<void>>(async () => undefined)
 
   const saveApiKey = useCallback(
     async (value: string) => {
-      if (!provider) {
+      if (!provider || !value.trim()) {
         return
       }
       if (parseProviderApiKeys(value).some((key) => [...key].some((character) => character.charCodeAt(0) > 0xff))) {
         throw new Error('API key contains characters unsupported by HTTP headers')
       }
 
-      await updateApiKeys(mergeProviderApiKeyEntries(value, apiKeysData?.keys ?? []))
+      const submitted = revision.current
+      await updateApiKeys(mergeProviderApiKeyEntries(value, apiKeysData?.keys.map(asMaskedEntry) ?? []))
+      if (submitted === revision.current) setValue((current) => createApiKeyValue(current.serverApiKey))
     },
     [apiKeysData, provider, updateApiKeys]
   )
@@ -161,6 +164,7 @@ export function useProviderApiKey(providerId: string) {
 
   useEffect(() => {
     const providerChanged = previousProviderIdRef.current !== providerId
+    if (providerChanged) revision.current++
     previousProviderIdRef.current = providerId
 
     const nextValue = providerChanged
@@ -178,8 +182,9 @@ export function useProviderApiKey(providerId: string) {
 
   const setInputApiKey = useCallback(
     (nextInputApiKey: string) => {
+      revision.current++
       const normalizedInputApiKey = toEnabledApiKeyString(nextInputApiKey)
-      const hasPendingSync = normalizedInputApiKey !== valueRef.current.serverApiKey
+      const hasPendingSync = !!normalizedInputApiKey && normalizedInputApiKey !== valueRef.current.serverApiKey
 
       setValue((previousValue) => {
         const nextValue = {

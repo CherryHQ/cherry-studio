@@ -13,15 +13,10 @@ import { useCallback, useMemo, useState } from 'react'
 
 import { Badge, Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
 
+import { type ChecksSummary, summarizeChecks } from '../review'
 import type { AccountPullRequestDetail, PullRequestCheck } from '../server/rpcContract'
 import { CheckStateIcon } from './githubVisuals'
-import {
-  type ChecksSummary,
-  formatCheckDuration,
-  groupChecks,
-  groupChecksByWorkflow,
-  summarizeChecks
-} from './prReviewLogic'
+import { CHECK_STATE_LABEL_KEYS, formatCheckDuration, groupChecks, groupChecksByWorkflow } from './prReviewLogic'
 
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
@@ -38,15 +33,6 @@ interface CheckLogEntry {
 }
 
 type CheckFilterKey = 'all' | 'failed' | 'pending' | 'passed' | 'skipped'
-
-const STATE_LABEL_KEYS: Record<PullRequestCheck['normalizedState'], string> = {
-  FAILURE: 'pr.checks.state.failure',
-  CANCELLED: 'pr.checks.state.cancelled',
-  PENDING: 'pr.checks.state.pending',
-  SUCCESS: 'pr.checks.state.success',
-  SKIPPED: 'pr.checks.state.skipped',
-  NEUTRAL: 'pr.checks.state.neutral'
-}
 
 function useCheckLogs(onLoadCheckLog?: LoadCheckLogFn) {
   const [expandedLogs, setExpandedLogs] = useState<Record<string, CheckLogEntry>>({})
@@ -128,7 +114,7 @@ function PopoverCheckRow({
       {duration && (
         <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{duration}</span>
       )}
-      <span className="shrink-0 text-muted-foreground">{t(STATE_LABEL_KEYS[check.normalizedState])}</span>
+      <span className="shrink-0 text-muted-foreground">{t(CHECK_STATE_LABEL_KEYS[check.normalizedState])}</span>
       {url && <ExternalLink className="size-3 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" />}
     </button>
   )
@@ -186,7 +172,7 @@ function CheckDetailRow({
 
         <div className="flex shrink-0 items-center gap-1.5">
           {duration && <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{duration}</span>}
-          <span className="text-[11px] text-muted-foreground">{t(STATE_LABEL_KEYS[check.normalizedState])}</span>
+          <span className="text-[11px] text-muted-foreground">{t(CHECK_STATE_LABEL_KEYS[check.normalizedState])}</span>
           {canViewLog && (
             <Button
               type="button"
@@ -322,7 +308,8 @@ export function GitHubPrChecksPill({
         <button
           type="button"
           data-testid="github-pr-checks-pill"
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-opacity hover:opacity-85 ${pillCls}`}>
+          title={pillLabel}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition-opacity hover:opacity-85 @max-[42rem]/review:p-1.5 ${pillCls}`}>
           {counts.failed > 0 ? (
             <XCircle className="size-3.5" />
           ) : counts.pending > 0 ? (
@@ -330,7 +317,7 @@ export function GitHubPrChecksPill({
           ) : (
             <CheckCircle2 className="size-3.5" />
           )}
-          <span>{pillLabel}</span>
+          <span className="@max-[42rem]/review:sr-only">{pillLabel}</span>
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-96 p-2">

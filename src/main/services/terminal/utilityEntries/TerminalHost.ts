@@ -363,6 +363,7 @@ export class TerminalHost {
         return rejected('busy')
       if (command.kind === 'rerun' && (command.actor.kind !== 'user' || resource.state.control.kind !== 'user'))
         return rejected('stale_control')
+      if (command.actor.kind === 'user' && resource.state.control.kind !== 'user') return rejected('stale_control')
       const submitted =
         command.kind === 'rerun' ? resource.blocks?.command(command.blockId, command.contentRevision) : command.data
       if (submitted === null || submitted === undefined) return rejected('outcome_unknown')

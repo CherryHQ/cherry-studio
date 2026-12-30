@@ -1,10 +1,10 @@
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
+import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
+import type { RegisteredExtension } from '@renderer/services/plugins/uiPluginRegistry'
 import type {
   AgentWorkspaceProvisionerOptionsContribution,
   AgentWorkspaceProvisionerOptionsProps
-} from '@cherrystudio/plugin-sdk/ui/agent'
-import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import type { RegisteredExtension } from '@renderer/services/plugins/uiPluginRegistry'
+} from '@renderer/utils/agentPluginSlots'
 
 import { DeclarativeOptionsRenderer } from './DeclarativeOptionsRenderer'
 

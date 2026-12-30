@@ -14,12 +14,15 @@ import { overrides as importBoundaryOverrides } from './scripts/lint/import-boun
 import { overrides as importLayoutOverrides, ruleSettings as importLayoutRules } from './scripts/lint/import-layout.mjs'
 import { overrides as incrementalProjectionOverrides } from './scripts/lint/incremental-projection.mjs'
 import { overrides as lifecycleOverrides } from './scripts/lint/lifecycle.mjs'
+import { overrides as mcpContractBoundaryOverrides } from './scripts/lint/mcp-contract-boundary.mjs'
+import { overrides as mcpWarmBoundaryOverrides } from './scripts/lint/mcp-warm-boundary.mjs'
 import { overrides as namingOverrides } from './scripts/lint/naming.mjs'
 import {
   overrides as nativePlatformOverrides,
   ruleSettings as nativePlatformRules
 } from './scripts/lint/native-platform.mjs'
 import { overrides as pluginContractOverrides } from './scripts/lint/plugin-contract.mjs'
+import { overrides as rendererPerfOverrides } from './scripts/lint/renderer-perf.mjs'
 import { overrides as restrictedSyntaxOverrides } from './scripts/lint/restricted-syntax.mjs'
 import { overrides as scrollAreaOverrides } from './scripts/lint/scroll-area.mjs'
 import { overrides as sessionReadinessBoundaryOverrides } from './scripts/lint/session-readiness-boundary.mjs'
@@ -51,9 +54,12 @@ export default defineConfig({
     './scripts/lint/import-layout.mjs',
     './scripts/lint/incremental-projection.mjs',
     './scripts/lint/lifecycle.mjs',
+    './scripts/lint/mcp-contract-boundary.mjs',
+    './scripts/lint/mcp-warm-boundary.mjs',
     './scripts/lint/naming.mjs',
     './scripts/lint/native-platform.mjs',
     './scripts/lint/plugin-contract.mjs',
+    './scripts/lint/renderer-perf.mjs',
     './scripts/lint/restricted-syntax.mjs',
     './scripts/lint/scroll-area.mjs',
     './scripts/lint/session-readiness-boundary.mjs',
@@ -112,8 +118,11 @@ export default defineConfig({
     ...importLayoutOverrides,
     ...incrementalProjectionOverrides,
     ...lifecycleOverrides,
+    ...mcpContractBoundaryOverrides,
+    ...mcpWarmBoundaryOverrides,
     ...namingOverrides,
     ...nativePlatformOverrides,
+    ...rendererPerfOverrides,
     ...scrollAreaOverrides,
     ...sessionReadinessBoundaryOverrides,
     ...toolMediaBoundaryOverrides,

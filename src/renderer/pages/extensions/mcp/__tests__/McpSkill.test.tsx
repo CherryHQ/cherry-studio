@@ -4,10 +4,10 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { McpSkillEntry } from '@cherrystudio/protocol/domain/mcp'
 import type { useMcpServer } from '@renderer/hooks/useMcpServer'
 import en from '@renderer/i18n/locales/en-us.json'
 import { type McpServer, McpServerSchema } from '@shared/data/types/mcpServer'
-import type { McpSkillEntry } from '@shared/types/mcpSkills'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('react-i18next')

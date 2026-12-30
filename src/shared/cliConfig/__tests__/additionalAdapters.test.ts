@@ -20,7 +20,7 @@ const setDisk = ({ files }: { files: DiskFile[] }) => {
 }
 const reader: CliConfigFileReader = async () => new Map(disk.map((file) => [file.target, file]))
 
-const tools: ModelConfiguredCli[] = ['kilo', 'factory-droid', 'mistral-vibe', CodeCli.GITHUB_COPILOT_CLI]
+const tools: ModelConfiguredCli[] = ['kilo', 'mimocode', 'factory-droid', 'mistral-vibe', CodeCli.GITHUB_COPILOT_CLI]
 const context: ResolvedCliConfigContext = {
   provider: {
     id: 'test',
@@ -45,6 +45,7 @@ const context: ResolvedCliConfigContext = {
 function initialFiles(tool: ModelConfiguredCli): CliConfigFileDraft[] {
   const contents: Record<string, string> = {
     'kilo-config': '{"theme":"dark","provider":{"user":{"options":{"apiKey":"user-key"}}}}',
+    'mimocode-config': '{"theme":"dark","provider":{"user":{"options":{"apiKey":"user-key"}}}}',
     'factory-settings':
       '{"theme":"dark","customModels":[{"model":"user-model","apiKey":"user-key"}],"sessionDefaultSettings":{"reasoningEffort":"high"}}',
     'copilot-settings': '{"theme":"dark"}',
@@ -84,8 +85,9 @@ describe.each(tools)('%s persistent model configuration', (tool) => {
     expect(text).toContain('user-key')
     expect(text).not.toContain('provider:org/test-model')
 
-    if (tool === 'kilo') {
-      expect(json(next, 'kilo-config')).toMatchObject({
+    if (tool === 'kilo' || tool === 'mimocode') {
+      const target = tool === 'kilo' ? 'kilo-config' : 'mimocode-config'
+      expect(json(next, target)).toMatchObject({
         theme: 'dark',
         model: 'cherry-Test/provider:next',
         provider: {
@@ -165,10 +167,13 @@ describe.each(tools)('%s persistent model configuration', (tool) => {
       reader
     )
     expect(adapter.extractConnection(draft)?.baseUrl).toBe(
-      endpoint === 'anthropic-messages' && tool !== 'kilo' ? 'https://example.test' : 'https://example.test/v1'
+      endpoint === 'anthropic-messages' && tool !== 'kilo' && tool !== 'mimocode'
+        ? 'https://example.test'
+        : 'https://example.test/v1'
     )
-    if (tool === 'kilo') {
-      expect(json(draft, 'kilo-config').provider['cherry-Test'].npm).toBe(
+    if (tool === 'kilo' || tool === 'mimocode') {
+      const target = tool === 'kilo' ? 'kilo-config' : 'mimocode-config'
+      expect(json(draft, target).provider['cherry-Test'].npm).toBe(
         endpoint === 'anthropic-messages' ? '@ai-sdk/anthropic' : '@ai-sdk/openai'
       )
     } else if (tool === 'factory-droid') {

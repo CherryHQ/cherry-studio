@@ -46,6 +46,7 @@ vi.mock('../wechat/WeChatProtocol', () => ({
 
 import { createWeChatAdapter } from '../wechat/WeChatAdapter'
 import { WeixinBot } from '../wechat/WeChatProtocol'
+import { connectWithRuntime } from './connectWithRuntime'
 
 describe('WeChatAdapter', () => {
   beforeEach(() => {
@@ -100,6 +101,24 @@ describe('WeChatAdapter', () => {
       type: 'wechat',
       data: { channelId: 'ch-1', url: '', status: expected, userId: undefined }
     })
+  })
+
+  it('leaves an expired interactive login waiting for the user', async () => {
+    vi.useFakeTimers()
+    mockBot.hasCredentials.mockResolvedValue(false)
+    mockBot.login.mockRejectedValue(
+      new Error('QR login failed after 3 expired QR codes. Use config tool to reconnect.')
+    )
+    const adapter = createAdapter()
+    const status = vi.fn()
+    adapter.on('qrLogin', status)
+
+    await connectWithRuntime(adapter)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(status).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: 'expired' }) })
+    )
+    expect(mockBot.login).toHaveBeenCalledOnce()
   })
 
   it('disconnect() stops the bot', async () => {

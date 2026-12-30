@@ -1,18 +1,18 @@
 import { memo, type ReactNode, useMemo } from 'react'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import {
-  agentSessionSidebarBadgeSlot,
-  type AgentSessionScope,
-  type AgentSessionSidebarBadgeSlotContribution
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
 import {
   type UiPluginRegistry,
   uiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  agentSessionSidebarBadgeSlot,
+  type AgentSessionSidebarBadgeSlotContribution
+} from '@renderer/utils/agentPluginSlots'
 
 function SidebarBadgeErrorFallback(): ReactNode {
   return null

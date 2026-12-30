@@ -26,12 +26,14 @@ import {
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProvider, useProviderApiKeys } from '@renderer/hooks/useProvider'
-import { joinApiKeyString } from '@renderer/utils/api'
+import { useVaultSecretReveal } from '@renderer/hooks/useVaultSecretReveal'
 import { cn } from '@renderer/utils/style'
+import { vaultMask, asMaskedEntry } from '@renderer/utils/vaultCredentials'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 import { matchesPreset } from '@shared/utils/provider'
 import { isSensitiveKey } from '@shared/utils/redaction'
+import { providerApiKey } from '@shared/utils/vault'
 
 import { ProviderAvatar } from '../components/ProviderAvatar'
 import { mergeProviderApiKeyEntries, parseProviderApiKeys } from '../hooks/providerSetting/useProviderApiKey'
@@ -93,7 +95,6 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   } = useProviderModelPullReconcile(providerId)
   const [step, setStep] = useState<ProviderApiSetupStep>(initialStep)
   const [apiKey, setApiKey] = useState('')
-  const [showApiKey, setShowApiKey] = useState(false)
   const [savedApiKeyEntries, setSavedApiKeyEntries] = useState<ApiKeyEntry[] | null>(null)
   const [selectedModelIds, setSelectedModelIds] = useState<Set<UniqueModelId>>(() => new Set())
   const [modelViewResetVersion, setModelViewResetVersion] = useState(0)
@@ -106,7 +107,6 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   const [pendingManualModelIds, setPendingManualModelIds] = useState<UniqueModelId[]>([])
   const [dialogOpen, setDialogOpen] = useState(true)
   const initializedRef = useRef(false)
-  const apiKeyInputInitializedRef = useRef(false)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const persistedModelsRef = useRef(new Map<UniqueModelId, Model>())
   const modelsPersistedRef = useRef(false)
@@ -140,13 +140,17 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
     modelListView.filteredModels.length > 0 &&
     modelListView.filteredModels.every((model) => selectedModelIds.has(model.id))
   const storedApiKeyEntries = useMemo(
-    () => savedApiKeyEntries ?? apiKeysData?.keys ?? [],
+    () => savedApiKeyEntries ?? apiKeysData?.keys.map(asMaskedEntry) ?? [],
     [apiKeysData?.keys, savedApiKeyEntries]
   )
-  const storedApiKey = storedApiKeyEntries.find((entry) => entry.isEnabled)
-  const hasStoredApiKey = storedApiKey !== undefined
+  const selectedKey = storedApiKeyEntries.find((e) => e.isEnabled) ?? storedApiKeyEntries[0]
+  const reveal = useVaultSecretReveal(
+    dialogOpen && step === 'api-key' && selectedKey ? providerApiKey(providerId, selectedKey.id) : undefined,
+    apiKey
+  )
+  const showApiKey = reveal.visible
+  const hasStoredApiKey = storedApiKeyEntries.some((entry) => entry.isEnabled)
   const hasOnlyDisabledApiKeys = storedApiKeyEntries.length > 0 && !hasStoredApiKey
-  const verificationApiKey = parseProviderApiKeys(apiKey)[0] || storedApiKey?.key || ''
   const hasBlockingModelError = error?.kind === 'models' && availableModels.length === 0
   const activeVerificationStep: VerificationStep | null =
     busyState === 'checking' ? 'check' : busyState === 'enabling' ? 'enable' : null
@@ -173,20 +177,6 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
 
   useEffect(() => clearCloseTimer, [clearCloseTimer])
 
-  useEffect(() => {
-    if (
-      initialStep !== 'api-key' ||
-      isLoadingApiKeys ||
-      apiKeysData === undefined ||
-      apiKeyInputInitializedRef.current
-    ) {
-      return
-    }
-
-    apiKeyInputInitializedRef.current = true
-    setApiKey(joinApiKeyString(storedApiKeyEntries.filter((entry) => entry.isEnabled).map((entry) => entry.key)))
-  }, [apiKeysData, initialStep, isLoadingApiKeys, storedApiKeyEntries])
-
   const requestClose = useCallback(() => {
     clearCloseTimer()
     setDialogOpen(false)
@@ -205,7 +195,8 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
         const length = key.trim().length
         return length > 0 && length < MIN_MASKABLE_SECRET_LENGTH
       })
-      const canSafelyShowSummary = !hasUnmaskableApiKey && (apiKey.trim().length > 0 || storedKeys !== undefined)
+      const canSafelyShowSummary =
+        !hasUnmaskableApiKey && (storedKeys?.length === 0 || (apiKey.trim().length > 0 && !storedKeys?.length))
       const headerSecrets = Object.entries(provider?.settings?.extraHeaders ?? {}).flatMap(
         ([headerName, headerValue]) => {
           let value: string
@@ -311,7 +302,16 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
   const saveApiKey = useCallback(
     async (action: 'close' | 'next') => {
       const parsedApiKeys = parseProviderApiKeys(apiKey)
-      if (parsedApiKeys.length === 0 || isBusy) {
+      if (isBusy) return
+      if (!parsedApiKeys.length && hasStoredApiKey) {
+        if (action === 'close') requestClose()
+        else {
+          setStep('models')
+          await loadModels()
+        }
+        return
+      }
+      if (parsedApiKeys.length === 0) {
         return
       }
 
@@ -325,8 +325,12 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
 
         const nextEntries = mergeProviderApiKeyEntries(apiKey, storedApiKeyEntries)
         await updateApiKeys(nextEntries)
-        setSavedApiKeyEntries(nextEntries)
-        setApiKey(joinApiKeyString(parsedApiKeys))
+        setSavedApiKeyEntries(
+          nextEntries.map((entry) =>
+            entry.isEnabled ? { ...entry, key: entry.key.startsWith(vaultMask) ? entry.key : '' } : entry
+          )
+        )
+        setApiKey('')
 
         if (action === 'close') {
           requestClose()
@@ -341,7 +345,17 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
         setBusyState(null)
       }
     },
-    [apiKey, createError, isBusy, keepProviderDisabled, loadModels, requestClose, storedApiKeyEntries, updateApiKeys]
+    [
+      apiKey,
+      hasStoredApiKey,
+      createError,
+      isBusy,
+      keepProviderDisabled,
+      loadModels,
+      requestClose,
+      storedApiKeyEntries,
+      updateApiKeys
+    ]
   )
 
   const setModelSelection = useCallback((modelIds: UniqueModelId[], selected: boolean) => {
@@ -391,7 +405,6 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
       setBusyState('checking')
       try {
         await checkApi(probeModel.id, {
-          ...(verificationApiKey ? { apiKey: verificationApiKey } : {}),
           timeout: 15000
         })
         probeSucceededModelIdRef.current = probeModel.id
@@ -417,7 +430,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
       setBusyState(null)
       setError(createError('enable', 'settings.provider.api_setup.enable_failed', cause))
     }
-  }, [createError, enableProvider, isBusy, probeModel, verificationApiKey])
+  }, [createError, enableProvider, isBusy, probeModel])
 
   const addSelectedModels = useCallback(async () => {
     if (!provider || selectedModels.length === 0 || isBusy) {
@@ -496,20 +509,17 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
 
   const closeManualModelDialog = useCallback(() => setManualModelDialogOpen(false), [])
 
-  const editSavedKey = useCallback(() => {
+  const editSavedKey = () => {
     setError(null)
     setRequiresManualConfirmation(false)
     setSetupSucceeded(false)
     setCompletedVerificationSteps(new Set())
     modelsPersistedRef.current = false
     probeSucceededModelIdRef.current = null
-    setShowApiKey(false)
-    setApiKey(
-      (current) =>
-        current || joinApiKeyString(storedApiKeyEntries.filter((entry) => entry.isEnabled).map((entry) => entry.key))
-    )
+    reveal.hide()
+    setApiKey('')
     setStep('api-key')
-  }, [storedApiKeyEntries])
+  }
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -590,13 +600,13 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                     autoFocus
                     type={showApiKey ? 'text' : 'password'}
                     className="pr-10"
-                    value={apiKey}
+                    readOnly={reveal.plaintext !== undefined}
+                    value={reveal.plaintext ?? apiKey}
                     disabled={isBusy}
                     spellCheck={false}
-                    placeholder={t('settings.provider.api_setup.keys_placeholder')}
+                    placeholder={hasStoredApiKey ? vaultMask : t('settings.provider.api_setup.keys_placeholder')}
                     aria-label={t('settings.provider.api_key.label')}
                     onChange={(event) => {
-                      apiKeyInputInitializedRef.current = true
                       setApiKey(event.target.value)
                     }}
                     onKeyDown={(event) => {
@@ -616,7 +626,8 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                       aria-label={
                         showApiKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
                       }
-                      onClick={() => setShowApiKey((value) => !value)}>
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={reveal.toggle}>
                       {showApiKey ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                     </button>
                   </NormalTooltip>
@@ -772,7 +783,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                     type="button"
                     variant="outline"
                     loading={busyState === 'saving-key-close'}
-                    disabled={parseProviderApiKeys(apiKey).length === 0 || isBusy}
+                    disabled={(!hasStoredApiKey && parseProviderApiKeys(apiKey).length === 0) || isBusy}
                     onClick={() => void saveApiKey('close')}>
                     {t('settings.provider.api_setup.save_and_close')}
                   </Button>
@@ -787,7 +798,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                   <Button
                     type="button"
                     loading={busyState === 'saving-key-next'}
-                    disabled={parseProviderApiKeys(apiKey).length === 0 || isBusy}
+                    disabled={(!hasStoredApiKey && parseProviderApiKeys(apiKey).length === 0) || isBusy}
                     onClick={() => void saveApiKey('next')}>
                     {t('settings.provider.api_setup.next')}
                   </Button>

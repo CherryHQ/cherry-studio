@@ -34,6 +34,7 @@ export async function inspectShellCommand(input: ShellInspectionInput): Promise<
       command: input.command,
       dialect: input.dialect,
       cwd: input.cwd,
+      workspacePath: input.workspacePath,
       builtinRole: input.builtinRole,
       permissionMode: input.permissionMode
     }),

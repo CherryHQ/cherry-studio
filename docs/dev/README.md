@@ -62,6 +62,7 @@
 | [Model Retry & Fallback](./references/ai/model-retry.md) | User-configurable same-model retry plus fallback models via ai-retry wrapModel, driven by chat.retry.* preferences |
 | [Observability](./references/ai/observability.md) | OTel tracing for AI calls and agent runtimes — Cherry roots, SDK adapters, runtime spans, local projection, and sinks |
 | [Params Pipeline](./references/ai/params-pipeline.md) | buildAgentParams and the RequestFeature model composing plugins, tools, hooks, and provider quirks per request |
+| [Privacy Redaction](./references/ai/privacy-redaction.md) | Local pre-egress privacy redaction pipeline, three-layer detection (secret, rule, ONNX NER), streaming restoration, encrypted audit storage, and Settings UI ownership |
 | [Provider Resolution](./references/ai/provider-resolution.md) | Endpoint resolution chain from provider.endpointConfigs and adapterFamily to the AI SDK provider id and variants |
 | [Provider State Ownership](./references/ai/provider-state-ownership.md) | Ownership rules for provider facts, endpoint dialects, user connection overrides, and per-request controls |
 | [Remote Agent API Design](./references/ai/remote-agent-access.md) | JSON-RPC 2.0 remote API with Agent contracts, incremental events, resumable subscriptions, command receipts, and portable package exports |
@@ -258,7 +259,7 @@
 | Document | Description |
 |----------|-------------|
 | [Plugin dependencies](./references/plugin/README.md) | How VCS and GitHub declare host-provided modules, plugin dependencies, and development tools |
-| [Publish an official plugin](./references/plugin/publishing.md) | Release immutable schemas, an npm archive and a signed catalog from protected main, and verify retries |
+| [Publish an official plugin](./references/plugin/publishing.md) | Publish signed releases and execution approvals, then verify installation and updates |
 
 ### Process Manager
 
@@ -277,7 +278,8 @@
 
 | Document | Description |
 |----------|-------------|
-| [Security Reference](./references/security/README.md) | Home for security reference docs covering safe main-process handling of untrusted network input |
+| [Security Reference](./references/security/README.md) | Main-process security rules for untrusted network input and local credential storage |
+| [Credential vault](./references/security/credential-vault.md) | Credential storage, lock states, recovery and protection limits for the local SQLite vault |
 | [Remote Fetch Safety](./references/security/remote-fetch.md) | SSRF-safe rules for main-process fetches of untrusted URLs, with DNS pinning and private-address rejection |
 
 ### Testing

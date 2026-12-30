@@ -238,7 +238,7 @@ guard, described below.
 | Method & path | Dialect | In → out format |
 |---|---|---|
 | `POST /v1/messages` | Anthropic | `anthropic` → `anthropic` |
-| `POST /v1/messages/count_tokens` | Anthropic | token estimate over the converted request; anthropic-dialect endpoints forward it to the provider's own `count_tokens` (via the app proxy/auth), other dialects stay local; no stream |
+| `POST /v1/messages/count_tokens` | Anthropic | Returns a non-streaming estimate for the converted request. If privacy redaction applies, counting stays local. Otherwise Anthropic endpoints use the provider's `count_tokens` with local fallback. Other dialects always count locally. |
 | `POST /v1/chat/completions` | OpenAI Chat | `openai` → `openai` |
 | `POST /v1/agents/grok-build/session-summary/chat/completions` | Grok Build session summary | OpenAI Chat with a route-specific reasoning default for the forced `session_title` tool |
 | `POST /v1/responses` | OpenAI Responses | `openai-responses` → `openai-responses` |
@@ -252,6 +252,8 @@ guard, described below.
 | `GET /v1/mcps` | Cherry REST | active MCP server catalog with gateway URLs |
 | `GET /v1/mcps/:id` | Cherry REST | one active server plus its warmed tool catalog |
 | `POST /v1/mcps/:id/mcp` | MCP Streamable HTTP | modern discovery/requests/subscriptions or legacy initialize/session requests |
+
+The MCP gateway has no Agent mount. It omits official plugin servers from the list and returns 404 for their detail and proxy routes, even with a valid gateway token.
 
 The model in every chat/messages/responses body is `"<providerSegment>:<modelId>"`
 (split on the **first** `:`), e.g. `anthropic:claude-sonnet-4-6`. The segment is

@@ -24,8 +24,8 @@ const logger = loggerService.withContext('GatewayTokenEstimate')
  * Estimate `input_tokens` for `POST /v1/messages/count_tokens` against the representation
  * the downstream provider actually receives.
  *
- * - **anthropic dialect** → the provider's own `count_tokens` (authoritative), with the
- *   local estimate as fallback when the endpoint/credentials are unavailable.
+ * - **anthropic dialect** → local estimation when privacy redaction applies. Otherwise
+ *   prefer the provider's authoritative `count_tokens`, falling back to local on failure.
  * - **everything else** → local: run the same Anthropic→`ModelMessage[]` conversion the
  *   real `/messages` request uses, then tokenize it (openai via `gpt-tokenizer`, others via
  *   `tokenx`; images via the per-dialect pixel formula). This is why capability-stripped
@@ -71,10 +71,8 @@ async function estimateConvertedRequest(
     logger.warn('model resolve failed, using anthropic/all-media fallback', error as Error)
   }
 
-  // Anthropic: prefer the provider's authoritative count; fall through to local on failure.
-  // The remote request is the wire-converted one: historical `tool_use.name`s are rewritten
-  // with the converter's mapping so they match the normalized definitions — else the endpoint
-  // could reject the mismatch, or count an oversize raw name generation never transmits.
+  // When remote counting is allowed, use the converter's tool names to match generation
+  // and avoid submitting historical names that disagree with the normalized definitions.
   if (dialect === 'anthropic' && resolved) {
     const rename = converter.toProviderToolName?.bind(converter)
     const remote = await tryRemoteAnthropicCount(

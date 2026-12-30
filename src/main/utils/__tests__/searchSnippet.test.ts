@@ -62,8 +62,59 @@ describe('searchSnippet', () => {
     expect(stripMarkdownFormatting(text).trim()).toBe('<input name="address">')
   })
 
+  it.each(['> ', '> > ', '>>> '].flatMap((quote) => ['```', '~~~'].map((fence) => ({ quote, fence }))))(
+    'keeps code literals searchable inside $quote $fence fences',
+    ({ quote, fence }) => {
+      const text = `${quote}${fence}html\n${quote}<QaNestedQuoteMarker>\n${quote}${fence}\n<span>outside</span>`
+
+      expect(stripMarkdownFormatting(text)).toContain('<QaNestedQuoteMarker>')
+      expect(stripMarkdownFormatting(text)).not.toContain('<span>')
+      expect(buildSearchSnippet(text, ['QaNestedQuoteMarker'], 'substring')).toContain('<QaNestedQuoteMarker>')
+    }
+  )
+
+  it.each(['> > ', '>   > '])('uses quote depth when spacing changes inside a nested %s fence', (quote) => {
+    const text = `${quote}~~~html\n>> <QaNestedQuoteMarker>\n> >~~~\n> <span>outside</span>`
+
+    expect(buildSearchSnippet(text, ['QaNestedQuoteMarker'], 'substring')).toContain('<QaNestedQuoteMarker>')
+    expect(stripMarkdownFormatting(text)).not.toContain('<span>')
+  })
+
+  it('keeps a deeper quote marker literal until the fence closes at its opening depth', () => {
+    const text = '> > ~~~html\n> > > ~~~\n> > <QaNestedQuoteMarker>\n> > ~~~\n<span>outside</span>'
+
+    expect(buildSearchSnippet(text, ['QaNestedQuoteMarker'], 'substring')).toContain('<QaNestedQuoteMarker>')
+    expect(stripMarkdownFormatting(text)).not.toContain('<span>')
+  })
+
+  it.each(['```sh\necho <endtag>', '~~~html\r\n<endtag>\r\n', '> ```sh\n> echo <endtag>'])(
+    'keeps code literals searchable when a message ends inside a fence: %j',
+    (text) => {
+      expect(buildSearchSnippet(text, ['endtag'], 'substring')).toContain('<endtag>')
+    }
+  )
+
+  it.each([
+    { quote: '> ', outsideQuote: '' },
+    { quote: '> > ', outsideQuote: '> ' },
+    { quote: '>>> ', outsideQuote: '>> ' }
+  ])('resumes stripping HTML when the $quote quote containing an open fence ends', ({ quote, outsideQuote }) => {
+    const text = `${quote}~~~html\r\n${quote}<literal>\r\n${outsideQuote}<span>outside</span>`
+
+    expect(stripMarkdownFormatting(text)).toContain('<literal>')
+    expect(stripMarkdownFormatting(text)).toContain('outside')
+    expect(stripMarkdownFormatting(text)).not.toContain('<span>')
+  })
+
   it('preserves literal markers and backticks in a multi-backtick span', () => {
     expect(stripMarkdownFormatting('``<T> `value` end`` \uE0000\uE001')).toBe('<T> `value` end \uE0000\uE001')
+  })
+
+  it('keeps multiline code spans searchable', () => {
+    const text = 'Use `std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary>` here.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Use std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary> here.')
+    expect(buildSearchSnippet(text, ['MCV_MultilineSummary'], 'substring')).toContain('MCV_MultilineSummary')
   })
 
   it('still removes HTML tags, comments and declarations around searchable text', () => {

@@ -88,6 +88,15 @@ describe('extractDocumentText — dispatch on entry ext, bytes via FileManager.r
     expect(extractPdfTextMock).toHaveBeenCalled()
   })
 
+  it.each([
+    ['txt', 'The customer for the order is 陈.'],
+    ['md', 'The total change for the month of September was −15%.']
+  ])('preserves isolated non-ASCII characters in UTF-8 .%s attachments', async (ext, text) => {
+    getByIdMock.mockResolvedValueOnce({ ext })
+    readMock.mockResolvedValueOnce({ content: Buffer.from(text) })
+    expect(await extractDocumentText('e1')).toBe(text)
+  })
+
   it('decodes HTML attachments using their declared charset', async () => {
     const page = '<!doctype html><html><head><meta charset="windows-1251"></head><body>Склад Москва</body></html>'
     getByIdMock.mockResolvedValueOnce({ ext: 'HTML' })

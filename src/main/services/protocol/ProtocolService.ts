@@ -269,20 +269,19 @@ export class ProtocolService extends BaseService {
    * This allows the OS to open cherrystudio:// URLs with this App.
    */
   private async setupAppImageDeepLink(): Promise<void> {
-    // Only run on Linux and when packaged as an AppImage
-    if (DEV_PROFILE_ROOT || !isLinux || !process.env.APPIMAGE) {
+    // The desktop entry outlives the temporary mount containing Electron's executable.
+    const appPath = process.env.APPIMAGE
+    if (DEV_PROFILE_ROOT || !isLinux || !appPath) {
+      return
+    }
+    if (!path.posix.isAbsolute(appPath) || /[\r\n]/.test(appPath)) {
+      logger.error('Invalid AppImage path for the desktop entry.')
       return
     }
 
     logger.debug('AppImage environment detected on Linux, setting up deep link.')
 
     try {
-      const appPath = application.getPath('app.exe_file')
-      if (!appPath) {
-        logger.error('Could not determine App path.')
-        return
-      }
-
       const desktopFileContent = `[Desktop Entry]
 Name=Cherry Studio
 Exec=${escapePathForExec(appPath)} %U
