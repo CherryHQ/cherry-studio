@@ -1,6 +1,7 @@
 import type { SurfaceDeclaration } from '@cherrystudio/plugin-sdk/server'
 
 import { gitWorktreeId } from '../contract'
+import { versionControlEvents } from '../contract/events'
 
 const catalogs = import.meta.glob<Record<string, string>>('../locales/*.json', { eager: true, import: 'default' })
 
@@ -17,13 +18,23 @@ export const surfaces: SurfaceDeclaration = {
   },
   versionControl: {
     version: 1,
-    header: { id: 'git-quick-actions', order: 10, labelKey: 'changes.quick.title' },
-    summary: { id: 'git-changes', order: 5, labelKey: 'changes.title' },
+    changeEvent: versionControlEvents.changes,
+    header: { id: 'git-quick-actions', icon: 'git-branch', order: 10, labelKey: 'changes.quick.title' },
+    summary: { id: 'git-changes', icon: 'file-diff', order: 5, labelKey: 'changes.title' },
     branch: { id: 'git-branch-status' },
     options: { id: 'worktree-options', provisionerId: gitWorktreeId },
     projectSettings: { id: 'worktree-project-settings' },
-    clone: { id: 'git-clone', order: 10, labelKey: 'workspace.source.git_clone.label' },
-    diff: { id: 'vcs.changes', order: 10 },
+    clone: {
+      id: 'git-clone',
+      progressEvent: versionControlEvents.clone,
+      order: 10,
+      labelKey: 'workspace.source.clone.label'
+    },
+    diff: {
+      id: 'vcs.changes',
+      order: 10,
+      events: [versionControlEvents.changes, versionControlEvents.target, versionControlEvents.turn]
+    },
     statusTitleKey: 'settings.status.title'
   },
   settings: {

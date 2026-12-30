@@ -10,12 +10,15 @@ import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 
 import type { VcsProvider } from '../../contract'
 import type { VcsTurnSnapshotsUpdatedPayload } from '../../contract/events'
+import { createDiffScopes } from '../diffScopes'
 import { createGit } from '../git'
 import { createTurnSnapshotManager } from '../turnSnapshots'
 import { createGitVcsProvider } from '../vcsProvider'
 
 const env = {
   ...process.env,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
   GIT_AUTHOR_NAME: 't',
   GIT_AUTHOR_EMAIL: 't@t',
   GIT_COMMITTER_NAME: 't',
@@ -122,6 +125,28 @@ describe('createTurnSnapshotManager', () => {
     // C8: clearing plugin persistCache removes disposable turn snapshots immediately.
     cache.clear()
     expect(await manager.listTurns(repo, { sessionId: 'sess-1' })).toEqual([])
+  })
+
+  it('round-trips immutable turn selections even after cache eviction and later working edits', async () => {
+    const cache = createMemoryPersistCache()
+    const manager = createTurnSnapshotManager({ provider, cache })
+    const source = createDiffScopes(provider, { getCurrentBranch: async () => ({ branch: 'main' }) }, manager)
+    const event = { sessionId: 's', workspacePath: repo, assistantMessageId: 'id:with/slash' }
+    await manager.onTurnBefore({ ...event, timing: 'before-send' })
+    await writeFile(path.join(repo, 'initial.txt'), 'changed in this turn')
+    await manager.onTurnAfter({ ...event, status: 'completed' })
+    const noOp = { ...event, assistantMessageId: 'other' }
+    await manager.onTurnBefore({ ...noOp, timing: 'before-send' })
+    await manager.onTurnAfter({ ...noOp, status: 'completed' })
+    const signal = new AbortController().signal
+    const scopes = await source.scopes({ workspacePath: repo, sessionId: 's', history: true }, signal)
+    const turns = scopes.filter((scope) => scope.kind === 'turn')
+    expect(turns).toHaveLength(1)
+    cache.clear()
+    await writeFile(path.join(repo, 'later.txt'), 'unrelated edit')
+    expect((await source.files(repo, turns[0].id, signal)).map((file) => file.path)).toEqual(['initial.txt'])
+    const history = await source.scopes({ workspacePath: repo, sessionId: 's', history: true }, signal)
+    expect(history.some((scope) => scope.kind === 'turn')).toBe(false)
   })
 
   it('does not notify panel when persisting snapshot fails', async () => {

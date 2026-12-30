@@ -2,8 +2,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type CurrentBranchInput, REF_LIST_LIMIT } from '../contract'
-import { GitBranchStatusPill } from '../GitBranchStatusPill'
+import type { VcsBranchQuery } from '@cherrystudio/protocol/domain/version-control'
+
+import { VcsBranchStatusPill } from '../VcsBranchStatusPill'
 import { WorktreeBaseRefPicker } from '../WorktreeBaseRefPicker'
 
 const mockGetCurrentBranch = vi.fn()
@@ -11,11 +12,18 @@ const mockGetCachedRefs = vi.fn()
 const mockListRefs = vi.fn()
 const mockNotify = vi.fn()
 const mockRpcClient = {
-  worktree: {
+  refs: {
     getCurrentBranch: (...args: unknown[]) => mockGetCurrentBranch(...args),
     getCachedRefs: (...args: unknown[]) => mockGetCachedRefs(...args),
     listRefs: (...args: unknown[]) => mockListRefs(...args),
-    getBaseDefaults: vi.fn(async () => ({ startFromRemote: false, remote: null }))
+    getBaseDefaults: vi.fn(async () => ({
+      ref: 'chosen-id',
+      label: 'chosen',
+      preferRemote: false,
+      usingRemote: false,
+      retained: {},
+      persist: false
+    }))
   },
   branch: {
     inspectSwitch: vi.fn(),
@@ -26,12 +34,13 @@ const mockRpcClient = {
 vi.unmock('@cherrystudio/ui')
 
 vi.mock('@renderer/hooks/plugins/pluginScope', () => ({
+  usePluginEventSubscriber: () => vi.fn(),
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({ t: (key: string, vars?: { ref: string }) => vars?.ref ?? key })
 }))
 
-describe('GitBranchStatusPill', () => {
+describe('VcsBranchStatusPill', () => {
   beforeEach(() => {
     // jsdom has no layout or ResizeObserver, so stub them for Radix ScrollArea and virtualizer.
     vi.stubGlobal(
@@ -61,12 +70,12 @@ describe('GitBranchStatusPill', () => {
 
   it('requests a preload and replaces the cached branch with a live read without opening the menu', async () => {
     const fresh = Promise.withResolvers<{ branch: string }>()
-    mockGetCurrentBranch.mockImplementation(({ readMode }: CurrentBranchInput) =>
+    mockGetCurrentBranch.mockImplementation(({ readMode }: VcsBranchQuery) =>
       readMode === 'refresh' ? fresh.promise : Promise.resolve({ branch: 'cached', shouldRevalidate: true })
     )
-    render(<GitBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+    render(<VcsBranchStatusPill workspacePath="/repo" isIsolated={false} />)
     await act(async () => {})
-    const trigger = screen.getByTestId('git-branch-switcher-trigger')
+    const trigger = screen.getByTestId('vcs-branch-switcher-trigger')
     expect(trigger.textContent).toBe('cached')
     expect(mockGetCurrentBranch).toHaveBeenCalledWith(
       { workspacePath: '/repo', readMode: 'prefer-cache', preloadLimit: expect.any(Number) },
@@ -81,29 +90,29 @@ describe('GitBranchStatusPill', () => {
 
   it('ignores a late refresh from another workspace and skips preloading a read-only picker', async () => {
     const late = Promise.withResolvers<{ branch: string }>()
-    mockGetCurrentBranch.mockImplementation(({ workspacePath, readMode }: CurrentBranchInput) => {
+    mockGetCurrentBranch.mockImplementation(({ workspacePath, readMode }: VcsBranchQuery) => {
       if (workspacePath === '/other') return Promise.resolve({ branch: 'other' })
       return readMode === 'refresh' ? late.promise : Promise.resolve({ branch: 'cached', shouldRevalidate: true })
     })
-    const { rerender } = render(<GitBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+    const { rerender } = render(<VcsBranchStatusPill workspacePath="/repo" isIsolated={false} />)
     await act(async () => {})
     expect(mockGetCurrentBranch).toHaveBeenCalledWith(
       expect.objectContaining({ workspacePath: '/repo', readMode: 'refresh' }),
       expect.anything()
     )
-    rerender(<GitBranchStatusPill workspacePath="/other" isIsolated />)
+    rerender(<VcsBranchStatusPill workspacePath="/other" isIsolated />)
     await act(async () => {})
-    expect(screen.getByTestId('git-branch-readonly-pill').textContent).toBe('other')
+    expect(screen.getByTestId('vcs-branch-readonly-pill').textContent).toBe('other')
     await act(async () => {
       late.resolve({ branch: 'obsolete' })
     })
     expect(mockGetCurrentBranch.mock.calls.at(-1)?.[0].preloadLimit).toBeUndefined()
-    expect(screen.getByTestId('git-branch-readonly-pill').textContent).toBe('other')
+    expect(screen.getByTestId('vcs-branch-readonly-pill').textContent).toBe('other')
   })
 
   it('reuses the branch picker preload limit when switching to an explicit worktree base', async () => {
     mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
-    const { rerender } = render(<GitBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+    const { rerender } = render(<VcsBranchStatusPill workspacePath="/repo" isIsolated={false} />)
     await act(async () => {})
     const { preloadLimit } = mockGetCurrentBranch.mock.calls[0][0]
     expect(preloadLimit).toBeGreaterThan(0)
@@ -130,11 +139,11 @@ describe('GitBranchStatusPill', () => {
       currentBranch: 'main'
     })
     mockRpcClient.branch.inspectSwitch
-      .mockResolvedValueOnce({ isCurrent: true, dirtyCount: 1, targetBranchName: 'main' })
-      .mockResolvedValueOnce({ isCurrent: false, dirtyCount: 0, targetBranchName: 'main' })
-    mockRpcClient.branch.switch.mockResolvedValue({ branch: 'main', stashed: false })
-    render(<GitBranchStatusPill workspacePath="/repo" isIsolated={false} />)
-    const trigger = await screen.findByTestId('git-branch-switcher-trigger')
+      .mockResolvedValueOnce({ action: 'current', dirtyCount: 1, targetBranchName: 'main' })
+      .mockResolvedValueOnce({ action: 'switch', strategy: 'safe', targetBranchName: 'main' })
+    mockRpcClient.branch.switch.mockResolvedValue({ branch: 'main', labelKey: 'switch.confirmed' })
+    render(<VcsBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+    const trigger = await screen.findByTestId('vcs-branch-switcher-trigger')
     const choose = async () => {
       fireEvent.click(trigger)
       fireEvent.click(await screen.findByTitle('main'))
@@ -142,15 +151,54 @@ describe('GitBranchStatusPill', () => {
     }
     await choose()
     expect(mockRpcClient.branch.inspectSwitch).toHaveBeenCalledTimes(1)
-    expect(screen.queryByTestId('git-branch-switch-carry')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(mockRpcClient.branch.switch).not.toHaveBeenCalled()
     await choose()
     expect(mockRpcClient.branch.switch).toHaveBeenCalledWith({
       workspacePath: '/repo',
       targetRef: item.ref,
       targetKind: 'local',
-      strategy: 'normal'
+      strategy: 'safe'
     })
+  })
+
+  it('renders the provider’s choices and submits only the selected strategy', async () => {
+    mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
+    const item = {
+      ref: 'feature-1',
+      name: 'topic',
+      kind: 'local',
+      isCurrent: false,
+      isWorktree: false,
+      isDefault: false
+    }
+    mockListRefs.mockResolvedValue({
+      items: [{ name: item.name, local: item, remotes: [] }],
+      totalCount: 1,
+      currentBranch: 'main'
+    })
+    mockRpcClient.branch.inspectSwitch.mockResolvedValue({
+      action: 'confirm',
+      targetBranchName: 'topic',
+      dirtyCount: 1,
+      choices: [{ value: 'shelve', labelKey: 'custom.shelve' }]
+    })
+    mockRpcClient.branch.switch.mockClear().mockResolvedValue({ branch: 'topic', labelKey: 'custom.success' })
+    render(<VcsBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+    fireEvent.click(await screen.findByTestId('vcs-branch-switcher-trigger'))
+    fireEvent.click(await screen.findByTitle('topic'))
+    const choice = await screen.findByRole('button', { name: 'custom.shelve' })
+    expect(mockRpcClient.branch.switch).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(choice)
+    })
+    expect(mockRpcClient.branch.switch).toHaveBeenCalledExactlyOnceWith({
+      workspacePath: '/repo',
+      targetKind: 'local',
+      targetRef: 'feature-1',
+      strategy: 'shelve'
+    })
+    expect(mockNotify).toHaveBeenCalledWith({ level: 'success', title: 'custom.success' })
   })
 
   it('fetches getCurrentBranch once on mount, preserves loaded pill if listRefs fails, and refreshes via listRefs on open', async () => {
@@ -174,12 +222,12 @@ describe('GitBranchStatusPill', () => {
       currentBranch: 'feature/refreshed'
     })
 
-    render(<GitBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+    render(<VcsBranchStatusPill workspacePath="/repo" isIsolated={false} />)
     await act(async () => {})
 
-    // Only GitBranchStatusPill issues the initial getCurrentBranch RPC; child popover skips duplicate fetch.
+    // Only VcsBranchStatusPill issues the initial getCurrentBranch RPC; child popover skips duplicate fetch.
     expect(mockGetCurrentBranch).toHaveBeenCalledTimes(1)
-    const trigger = screen.getByTestId('git-branch-switcher-trigger')
+    const trigger = screen.getByTestId('vcs-branch-switcher-trigger')
     expect(trigger.textContent).toBe('main')
 
     // Opening the popover refreshes refs via listRefs; a transient failure must not clear the pill.
@@ -188,18 +236,17 @@ describe('GitBranchStatusPill', () => {
     expect(mockListRefs).toHaveBeenCalledTimes(1)
     const { preloadLimit } = mockGetCurrentBranch.mock.calls[0][0]
     expect(preloadLimit).toBeGreaterThan(0)
-    expect(preloadLimit).toBeLessThanOrEqual(REF_LIST_LIMIT)
     expect(mockGetCachedRefs.mock.calls[0][0].limit).toBe(preloadLimit)
     expect(mockListRefs.mock.calls[0][0].limit).toBe(preloadLimit)
-    expect(screen.getByTestId('git-branch-switcher-trigger').textContent).toBe('main')
+    expect(screen.getByTestId('vcs-branch-switcher-trigger').textContent).toBe('main')
 
     // Close and reopen: successful listRefs refreshes currentBranch.
-    fireEvent.click(screen.getByTestId('git-branch-switcher-trigger'))
-    fireEvent.click(screen.getByTestId('git-branch-switcher-trigger'))
+    fireEvent.click(screen.getByTestId('vcs-branch-switcher-trigger'))
+    fireEvent.click(screen.getByTestId('vcs-branch-switcher-trigger'))
     await act(async () => {})
     expect(mockListRefs).toHaveBeenCalledTimes(2)
     expect(mockListRefs.mock.calls[1][0].activeRef).toBeUndefined()
-    expect(screen.getByTestId('git-branch-switcher-trigger').textContent).toBe('feature/refreshed')
+    expect(screen.getByTestId('vcs-branch-switcher-trigger').textContent).toBe('feature/refreshed')
     expect(screen.getByTitle('feature/refreshed').closest('[role="option"]')?.getAttribute('aria-selected')).toBe(
       'true'
     )

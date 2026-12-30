@@ -29,16 +29,17 @@ interface Artwork {
 
 type Contribution = LabeledSlot & Artwork & { readonly labelKey: string }
 
-/** Native controls call the publishing server's VcsRpcContract. A package opts into each placement separately. */
+/** Native controls call the publishing server's VersionControlContract. A package opts into each placement separately. */
 interface VersionControlSlots {
   readonly version: 1
+  readonly changeEvent?: string
   readonly branch?: SlotContributionBase
-  readonly header?: SlotContributionBase & { readonly labelKey: string }
-  readonly summary?: SlotContributionBase & { readonly labelKey: string }
-  readonly clone?: WorkspaceSourceSlot
+  readonly header?: SlotContributionBase & Artwork & { readonly labelKey: string }
+  readonly summary?: SlotContributionBase & Artwork & { readonly labelKey: string }
+  readonly clone?: WorkspaceSourceSlot & Artwork & { readonly progressEvent?: string }
   readonly projectSettings?: SlotContributionBase
   readonly options?: SlotContributionBase & { readonly provisionerId: string }
-  readonly diff?: SlotContributionBase
+  readonly diff?: SlotContributionBase & { readonly events?: readonly string[] }
   readonly statusTitleKey?: string
 }
 

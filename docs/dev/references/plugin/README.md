@@ -74,7 +74,7 @@ When adding an import to [VCS](../../../../plugins/vcs/package.json) or [GitHub]
 | `dependencies` | The plugin bundles a private library or imports a workspace contract. | `zod`, `@cherrystudio/plugin-vcs` |
 | `devDependencies` | The build uses these packages to compile, bundle or test the plugin. | TypeScript, Vitest, `react` and `react-reconciler` for the self-contained GitHub Worker |
 
-The [Git build](../../../../plugins/vcs/vite.config.ts) bundles `zod` and uses the host SDK as its only peer. The renderer shares the [control contract](../../../../plugins/vcs/src/contract/controls.ts) for RPC types, events and form validation. The Git executable and repository operations stay on the server side.
+[Git](../../../../plugins/vcs/vite.config.ts) bundles `zod`. Its only peer is the SDK. The [contract](../../../../packages/plugin-sdk/src/shared/versionControl.ts) uses [shared types](../../../../packages/protocol/src/domain/versionControl.ts). Git supplies choices, validates input and runs commands. The renderer returns IDs unchanged and refreshes affected views on plugin events.
 
 GitHub’s [Worker](../../../../plugins/github/src/worker/ReviewSummary.tsx) uses `@cherrystudio/plugin-sdk/gen-ui/worker`. The [host](../../../../src/renderer/components/plugins/PluginSurface.tsx) renders with `@cherrystudio/ui/gen-ui`. The [WebView](../../../../plugins/github/src/ui/main.tsx) bundles React and public `@cherrystudio/ui` components, fonts and CSS. Git uses host controls and GenUI.
 

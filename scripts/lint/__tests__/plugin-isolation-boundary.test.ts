@@ -95,7 +95,7 @@ describe('plugin isolation import boundaries', () => {
     }
   })
 
-  it('limits renderer integration to the public version control contract and retains main restrictions', () => {
+  it('rejects concrete plugin imports even from the native control adapter and retains main restrictions', () => {
     const files: Record<string, string> = {
       'src/main/services/plugins/registerBuiltinPlugins.ts': [
         "import { demoServer } from '@cherrystudio/plugin-demo/server'",
@@ -137,7 +137,7 @@ describe('plugin isolation import boundaries', () => {
     const adapterImports = restricted.filter(
       (d) => d.filename === 'src/renderer/components/plugins/versionControl/contract.ts'
     )
-    expect(new Set(adapterImports.map((d) => d.labels[0].span.line))).toEqual(new Set([2, 3, 4, 5, 6, 7]))
+    expect(new Set(adapterImports.map((d) => d.labels[0].span.line))).toEqual(new Set([1, 2, 3, 4, 5, 6, 7]))
     expect(restricted.filter((d) => d.filename === 'src/main/data/services/AgentSessionService.ts')).toHaveLength(3)
     expect(restricted.filter((d) => d.filename === 'src/renderer/pages/agents/PluginBoundaryProbe.tsx')).toHaveLength(4)
     expect(status).toBe(1)

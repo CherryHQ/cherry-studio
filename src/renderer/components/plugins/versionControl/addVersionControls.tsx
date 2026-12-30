@@ -1,5 +1,4 @@
-import { FileDiff, GitBranch } from 'lucide-react'
-
+import { defineEvent } from '@cherrystudio/plugin-sdk'
 import type { ExtensionPoint } from '@renderer/types/plugin'
 import {
   agentDiffSourcePoint,
@@ -10,19 +9,21 @@ import {
   agentWorkspaceSettingsSlot,
   agentWorkspaceSourceSlot
 } from '@renderer/utils/agentPluginSlots'
-import type { PluginIconDescriptor } from '@renderer/utils/pluginUi'
+import type { PluginIconComponent, PluginSvgIcon } from '@renderer/utils/pluginUi'
 import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
 
-import { GitBranchStatusPill } from './GitBranchStatusPill'
-import { GitChangesSection } from './GitChangesSection'
-import { GitCloneWorkspaceSource } from './GitCloneWorkspaceSource'
-import { GitProjectSettings } from './GitProjectSettings'
-import { GitQuickActions } from './GitQuickActions'
-import { vcsDiffSource } from './vcsDiffSource'
+import { VcsBranchStatusPill } from './VcsBranchStatusPill'
+import { VcsChangesSection } from './VcsChangesSection'
+import { VcsCloneWorkspaceSource } from './VcsCloneWorkspaceSource'
+import { createVcsDiffSource } from './vcsDiffSource'
+import { VcsProjectSettings } from './VcsProjectSettings'
+import { VcsQuickActions } from './VcsQuickActions'
 import { WorktreeBaseRefPicker } from './WorktreeBaseRefPicker'
 
 export function addVersionControls(
+  pluginId: string,
   {
+    changeEvent: event,
     header,
     summary,
     branch,
@@ -31,19 +32,45 @@ export function addVersionControls(
     clone,
     diff
   }: NonNullable<PublishedDeclaration['versionControl']>,
-  artwork: PluginIconDescriptor,
+  artwork: (entry: { icon?: string; artwork?: string }) => { icon: PluginIconComponent; svgIcon?: PluginSvgIcon },
   id: (key: string) => string,
   add: <T>(point: ExtensionPoint<T>, contribution: T) => void
 ) {
-  if (header) add(agentSessionHeaderSlot, { ...header, id: id(header.id), icon: GitBranch, component: GitQuickActions })
+  const changeEvent = event ? defineEvent<{ workspacePath: string }>(pluginId, event) : undefined
+  if (header)
+    add(agentSessionHeaderSlot, {
+      ...header,
+      id: id(header.id),
+      ...artwork(header),
+      component: (props) => <VcsQuickActions key={props.scope.workspacePath} {...props} changeEvent={changeEvent} />
+    })
   if (summary)
-    add(agentSessionDetailsSlot, { ...summary, id: id(summary.id), icon: FileDiff, component: GitChangesSection })
-  if (branch) add(agentWorkspaceInlineStatusSlot, { ...branch, id: id(branch.id), component: GitBranchStatusPill })
+    add(agentSessionDetailsSlot, {
+      ...summary,
+      id: id(summary.id),
+      ...artwork(summary),
+      component: (props) => <VcsChangesSection key={props.scope.workspacePath} {...props} changeEvent={changeEvent} />
+    })
+  if (branch)
+    add(agentWorkspaceInlineStatusSlot, {
+      ...branch,
+      id: id(branch.id),
+      component: (props) => <VcsBranchStatusPill {...props} changeEvent={changeEvent} />
+    })
   if (projectSettings)
-    add(agentWorkspaceSettingsSlot, { ...projectSettings, id: id(projectSettings.id), component: GitProjectSettings })
+    add(agentWorkspaceSettingsSlot, { ...projectSettings, id: id(projectSettings.id), component: VcsProjectSettings })
   if (options)
-    add(agentWorkspaceProvisionerOptionsSlot, { ...options, id: id(options.id), component: WorktreeBaseRefPicker })
+    add(agentWorkspaceProvisionerOptionsSlot, {
+      ...options,
+      id: id(options.id),
+      component: (props) => <WorktreeBaseRefPicker {...props} changeEvent={changeEvent} />
+    })
   if (clone)
-    add(agentWorkspaceSourceSlot, { ...clone, id: id(clone.id), ...artwork, component: GitCloneWorkspaceSource })
-  if (diff) add(agentDiffSourcePoint, { ...vcsDiffSource, ...diff, id: id(diff.id) })
+    add(agentWorkspaceSourceSlot, {
+      ...clone,
+      id: id(clone.id),
+      ...artwork(clone),
+      component: (props) => <VcsCloneWorkspaceSource {...props} progressEvent={clone.progressEvent} />
+    })
+  if (diff) add(agentDiffSourcePoint, { ...createVcsDiffSource(diff.events), order: diff.order, id: id(diff.id) })
 }

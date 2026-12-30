@@ -109,7 +109,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
         : fallback
     return { svgIcon: svg, icon }
   }
-  if (vcs) addVersionControls(vcs, artwork({}), id, add)
+  if (vcs) addVersionControls(pluginId, vcs, artwork, id, add)
   for (const route of launchpad) {
     add(appLaunchpadPageSlot, {
       id: id(route.id),

@@ -2,6 +2,8 @@ import { GitBranch } from 'lucide-react'
 import { useState } from 'react'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import type { VersionControlContract } from '@cherrystudio/plugin-sdk'
+import type { VcsRefItem, VcsSwitchPlan } from '@cherrystudio/protocol/domain/version-control'
 import {
   Button,
   Dialog,
@@ -14,26 +16,26 @@ import {
 import { usePluginRpcClient, usePluginTranslation, useWindow } from '@renderer/hooks/plugins/pluginScope'
 import type { AgentWorkspaceInlineStatusProps } from '@renderer/utils/agentPluginSlots'
 
-import type { GitRefItem, VcsRpcContract } from './contract'
-import { GitRefPicker } from './GitRefPickerPopover'
 import { useWorkspaceBranch } from './useWorkspaceBranch'
+import type { ChangeEvent } from './vcsChangesEvents'
+import { VcsRefPicker } from './VcsRefPickerPopover'
 
-interface PendingDirtySwitch {
-  readonly targetRef: string
-  readonly targetKind: 'local' | 'remote'
-  readonly targetBranchName: string
-  readonly dirtyCount: number
+type PendingDirtySwitch = Extract<VcsSwitchPlan, { action: 'confirm' }> & {
+  targetRef: string
+  targetKind: VcsRefItem['kind']
 }
 
 /**
- * Shows the active Git branch in the inline empty-session workspace bar and lets the
+ * Shows the active branch in the inline empty-session workspace bar and lets the
  * user switch branches safely (prompting when the working tree has uncommitted edits).
  */
-export function GitBranchStatusPill(props: AgentWorkspaceInlineStatusProps) {
+type Props = AgentWorkspaceInlineStatusProps & { changeEvent?: ChangeEvent }
+
+export function VcsBranchStatusPill(props: Props) {
   return <WorkspaceBranchPill key={props.workspacePath} {...props} />
 }
 
-function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInlineStatusProps) {
+function WorkspaceBranchPill({ workspacePath, isIsolated, changeEvent }: Props) {
   const { t } = usePluginTranslation()
   const windowApi = useWindow()
   const notify = (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
@@ -43,8 +45,8 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
       /* ignore when deactivating */
     }
   }
-  const rpc = usePluginRpcClient<VcsRpcContract>()
-  const [branch, setBranch] = useWorkspaceBranch(workspacePath, !isIsolated)
+  const rpc = usePluginRpcClient<VersionControlContract>()
+  const [branch, setBranch] = useWorkspaceBranch(workspacePath, !isIsolated, changeEvent)
   const [switching, setSwitching] = useState(false)
   const [pendingSwitch, setPendingSwitch] = useState<PendingDirtySwitch | null>(null)
 
@@ -52,7 +54,7 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
     targetRef: string,
     targetKind: 'local' | 'remote',
     targetBranchName: string,
-    strategy: 'normal' | 'stash'
+    strategy: string
   ) => {
     setSwitching(true)
     try {
@@ -61,7 +63,7 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
       setPendingSwitch(null)
       notify({
         level: 'success',
-        title: t(res.stashed ? 'branch.switch.stashed_success' : 'branch.switch.success', {
+        title: t(res.labelKey, {
           branch: res.branch ?? targetBranchName
         })
       })
@@ -76,7 +78,7 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
     }
   }
 
-  const handleSelectBranch = async (item: GitRefItem) => {
+  const handleSelectBranch = async (item: VcsRefItem) => {
     if (switching) return
     setSwitching(true)
     try {
@@ -85,27 +87,26 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
         targetRef: item.ref,
         targetKind: item.kind
       })
-      if (inspected.isCurrent) {
+      if (inspected.action === 'current') {
         setBranch(inspected.targetBranchName)
         return
       }
-      if (inspected.checkedOutInWorktree) {
+      if (inspected.action === 'blocked') {
         notify({
           level: 'warn',
-          title: t('branch.switch.worktree_conflict', { branch: inspected.targetBranchName })
+          title: t(inspected.reasonKey, { branch: inspected.targetBranchName })
         })
         return
       }
-      if (inspected.dirtyCount > 0) {
+      if (inspected.action === 'confirm') {
         setPendingSwitch({
           targetRef: item.ref,
           targetKind: item.kind,
-          targetBranchName: inspected.targetBranchName,
-          dirtyCount: inspected.dirtyCount
+          ...inspected
         })
         return
       }
-      await performSwitch(item.ref, item.kind, inspected.targetBranchName, 'normal')
+      await performSwitch(item.ref, item.kind, inspected.targetBranchName, inspected.strategy)
     } catch (error) {
       if (error instanceof PluginError && error.code === PluginErrorCode.CONFLICT) {
         notify({ level: 'error', title: t('branch.switch.failed') })
@@ -128,7 +129,7 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
     return (
       branch && (
         <span
-          data-testid="git-branch-readonly-pill"
+          data-testid="vcs-branch-readonly-pill"
           title={branch}
           className="inline-flex h-6.5 max-w-56 items-center gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground">
           <GitBranch className="size-3.5 shrink-0" />
@@ -141,20 +142,20 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
   return (
     <>
       {branch && (
-        <GitRefPicker.Root
+        <VcsRefPicker.Root
           parentPath={workspacePath}
           disabled={switching}
           onCurrentBranchChange={setBranch}
           onSelect={(item) => void handleSelectBranch(item)}>
-          <GitRefPicker.Trigger
+          <VcsRefPicker.Trigger
             text={branch}
-            testId="git-branch-switcher-trigger"
+            testId="vcs-branch-switcher-trigger"
             className="h-6.5 max-w-56 gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:bg-background/70 hover:text-foreground"
           />
-          <GitRefPicker.Content side="top">
-            <GitRefPicker.List />
-          </GitRefPicker.Content>
-        </GitRefPicker.Root>
+          <VcsRefPicker.Content side="top">
+            <VcsRefPicker.List />
+          </VcsRefPicker.Content>
+        </VcsRefPicker.Root>
       )}
       <Dialog
         open={pendingSwitch !== null}
@@ -177,39 +178,23 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
             <Button type="button" variant="ghost" disabled={switching} onClick={() => setPendingSwitch(null)}>
               {t('branch.switch.cancel')}
             </Button>
-            {pendingSwitch && (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={switching}
-                  data-testid="git-branch-switch-carry"
-                  onClick={() =>
-                    void performSwitch(
-                      pendingSwitch.targetRef,
-                      pendingSwitch.targetKind,
-                      pendingSwitch.targetBranchName,
-                      'normal'
-                    )
-                  }>
-                  {t('branch.switch.action_carry')}
-                </Button>
-                <Button
-                  type="button"
-                  disabled={switching}
-                  data-testid="git-branch-switch-stash"
-                  onClick={() =>
-                    void performSwitch(
-                      pendingSwitch.targetRef,
-                      pendingSwitch.targetKind,
-                      pendingSwitch.targetBranchName,
-                      'stash'
-                    )
-                  }>
-                  {t('branch.switch.action_stash')}
-                </Button>
-              </>
-            )}
+            {pendingSwitch?.choices.map((choice, index) => (
+              <Button
+                key={choice.value}
+                type="button"
+                variant={index === pendingSwitch.choices.length - 1 ? undefined : 'outline'}
+                disabled={switching}
+                onClick={() =>
+                  void performSwitch(
+                    pendingSwitch.targetRef,
+                    pendingSwitch.targetKind,
+                    pendingSwitch.targetBranchName,
+                    choice.value
+                  )
+                }>
+                {t(choice.labelKey)}
+              </Button>
+            ))}
           </DialogFooter>
         </DialogContent>
       </Dialog>

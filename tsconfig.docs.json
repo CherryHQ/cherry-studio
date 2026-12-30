@@ -126,7 +126,6 @@
       "@cherrystudio/gen-ui-protocol": ["./packages/gen-ui-protocol/src/index.ts"],
       "@cherrystudio/plugin-cli/vite": ["./packages/plugin-cli/src/vite.ts"],
       "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
-      "@cherrystudio/plugin-vcs/controls": ["./plugins/vcs/src/contract/controls.ts"],
       "@cherrystudio/plugin-sdk/api": ["./packages/plugin-sdk/src/api/index.ts"],
       "@cherrystudio/plugin-sdk/build": ["./packages/plugin-sdk/src/shared/hostImports.ts"],
       "@cherrystudio/plugin-sdk/server": ["./packages/plugin-sdk/src/server/index.ts"],

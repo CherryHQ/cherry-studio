@@ -467,13 +467,7 @@ describe('Official GitHub + official Git real-Git integration', () => {
     expect(sh(forkBare, env, 'rev-parse', '--verify', 'refs/heads/topic')).toMatch(/^[0-9a-f]{40}$/)
     expect(shAllowFail(upstreamBare, env, 'rev-parse', '--verify', 'refs/heads/topic')).toBe('')
 
-    const vcsStatus = await callRpc('cherry.git', ['changes', 'status'], { workspacePath: work })
-    expect(vcsStatus).toEqual({
-      ok: true,
-      data: expect.objectContaining({
-        upstream: 'origin/main'
-      })
-    })
+    expect(sh(work, env, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/main')
     expect(sh(work, env, 'config', '--get', 'branch.topic.pushRemote')).toBe('fork')
     expect(sh(work, env, 'config', '--get', 'branch.topic.remote')).toBe('origin')
 
@@ -527,12 +521,14 @@ describe('Official GitHub + official Git real-Git integration', () => {
     try {
       const { callRpc } = await setupPlugins(cloneEnv)
 
-      const rootRes = (await callRpc('cherry.git', ['repo', 'getReposRoot'], undefined)) as {
+      const rootRes = (await callRpc('cherry.git', ['repo', 'preview'], {
+        url: 'https://github.com/acme/demo.git'
+      })) as {
         ok: boolean
-        data: { reposRoot: string }
+        data: { root: string }
       }
       expect(rootRes.ok).toBe(true)
-      const { reposRoot } = rootRes.data
+      const { root: reposRoot } = rootRes.data
 
       const cloneRes = await callRpc('cherry.git', ['repo', 'clone'], {
         url: 'https://github.com/acme/demo.git'

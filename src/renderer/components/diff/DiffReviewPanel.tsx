@@ -315,6 +315,14 @@ function SessionDiffReviewPanel({
       return {
         scope,
         signal,
+        subscribeEvent: pluginHostBridge
+          ? (event, onChange) =>
+              pluginHostBridge.subscribeEvent(pluginId, event, (_payload, eventScope) => {
+                if (!eventScope || eventScope.workspacePath !== scope.workspacePath) return
+                if (eventScope.sessionId && eventScope.sessionId !== scope.sessionId) return
+                onChange()
+              })
+          : undefined,
         ...(invokeRpc
           ? {
               createRpcClient: <TContract extends AnyContractRouter>() =>
@@ -719,7 +727,7 @@ function SessionDiffReviewPanel({
     for (const entry of entries) {
       if (!entry.contribution.subscribe) continue
       try {
-        const unsub = entry.contribution.subscribe(scope, () => {
+        const unsub = entry.contribution.subscribe(createSourceContext(entry), () => {
           const key = makeSourceInstanceKey(entry.pluginId, entry.contribution.id, entry.generation)
           scopeLoads.get(key)?.controller.abort()
           scopeLoads.delete(key)
@@ -746,7 +754,7 @@ function SessionDiffReviewPanel({
         }
       }
     }
-  }, [active, pluginSources, pluginHostBridge, builtInSubscription, scope, scopeLoads, historyLoads])
+  }, [active, pluginSources, pluginHostBridge, builtInSubscription, createSourceContext, scopeLoads, historyLoads])
 
   // Load primary scopes across built-in and plugin diff sources with deterministic precedence.
   useEffect(() => {

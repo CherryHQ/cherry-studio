@@ -1521,26 +1521,6 @@ export const overrides = [
     }
   },
   {
-    files: ['src/renderer/components/plugins/versionControl/contract.ts'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            ...baseRendererImportPatterns,
-            commandWriter,
-            BAN_RENDERER_CHECKPOINT,
-            BAN_CONCRETE_PLUGINS_IN_RENDERER[1],
-            {
-              regex: `^@cherrystudio/plugin-(?:${regexNotWord('vcs')}(?:/|$)|vcs(?:/(?:${regexNotWord('controls')}(?:/.*)?|controls/.*))?$)`,
-              message: 'The version control adapter may import only @cherrystudio/plugin-vcs/controls.'
-            }
-          ]
-        }
-      ]
-    }
-  },
-  {
     files: ['plugins/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [

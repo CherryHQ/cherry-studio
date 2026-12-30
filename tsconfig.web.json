@@ -44,7 +44,6 @@
       "@cherrystudio/plugin-sdk/page": ["./packages/plugin-sdk/src/page/index.ts"],
       "@cherrystudio/plugin-sdk/api": ["./packages/plugin-sdk/src/api/index.ts"],
       "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
-      "@cherrystudio/plugin-vcs/controls": ["./plugins/vcs/src/contract/controls.ts"],
       "@cherrystudio/ui": ["./packages/ui/src/index.ts"],
       "@cherrystudio/ui/*": ["./packages/ui/src/*"],
       "@cherrystudio/ui/icons": ["./packages/ui/src/components/icons/index.ts"],

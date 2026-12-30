@@ -18,7 +18,7 @@ import type {
   InspectSwitchInput,
   InspectSwitchResult,
   ListRefsInput,
-  BranchPage
+  GitBranchPage
 } from './rpcContract'
 
 const FRESH_LIST_MS = 5_000
@@ -45,8 +45,8 @@ interface WorkspaceRefState {
   probe?: ReturnType<typeof probeWorkspaceHead>
   list?: {
     limit: number
-    snapshot?: { refs: BranchPage; freshUntil: number }
-    request?: Promise<BranchPage>
+    snapshot?: { refs: GitBranchPage; freshUntil: number }
+    request?: Promise<GitBranchPage>
   }
 }
 
@@ -62,7 +62,7 @@ export function createGitRefReader(git: Git, cache: PluginCacheHandle, signal: A
   invalidate()
 
   // Eviction can come from a different repository. Verify the caller's own checkout without repopulating the cache.
-  async function retryUncached<T extends BranchPage | { branch: string | null }>(
+  async function retryUncached<T extends GitBranchPage | { branch: string | null }>(
     cwd: string,
     callerSignal: AbortSignal | undefined,
     read: (signal: AbortSignal) => Promise<T>

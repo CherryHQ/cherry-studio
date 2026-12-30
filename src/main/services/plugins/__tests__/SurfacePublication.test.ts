@@ -454,6 +454,9 @@ it('admits a subset of owner-provided version controls and rejects ambiguous or 
   const summary = { id: 'files', labelKey: 'changes' }
   for (const invalid of [
     { versionControl: { version: 1 } },
+    { versionControl: { version: 1, changeEvent: 'change' } },
+    { versionControl: { ...versionControl, changeEvent: ' invalid' } },
+    { versionControl: { ...versionControl, diff: { id: 'changes', events: [''] } } },
     { versionControl: { ...versionControl, version: 2 } },
     { versionControl: { ...versionControl, branch: { id: 'current', component: 'entry.js' } } },
     { versionControl: { ...versionControl, options: { id: 'options' } } },

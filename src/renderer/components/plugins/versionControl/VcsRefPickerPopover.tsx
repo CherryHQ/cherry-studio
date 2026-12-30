@@ -3,6 +3,8 @@ import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, us
 import { type State, SWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 
+import type { VersionControlContract } from '@cherrystudio/plugin-sdk'
+import type { BranchPage, BranchRow, VcsRefItem } from '@cherrystudio/protocol/domain/version-control'
 import {
   Button,
   DropdownMenu,
@@ -15,73 +17,65 @@ import {
 } from '@cherrystudio/ui'
 import { usePluginRpcClient, usePluginTranslation } from '@renderer/hooks/plugins/pluginScope'
 
-import {
-  type BranchPage,
-  type BranchRow,
-  type GitRefItem,
-  type VcsRpcContract,
-  REF_PAGE_SIZE as PAGE_SIZE
-} from './contract'
-import type { PickerReadMode } from './useWorkspaceBranch'
+import { type PickerReadMode, REF_PAGE_SIZE as PAGE_SIZE } from './useWorkspaceBranch'
 
 export interface BranchOption extends BranchRow {
   readonly id: string
-  readonly item: GitRefItem
+  readonly item: VcsRefItem
 }
 
-export interface GitRefPickerState {
+export interface VcsRefPickerState {
   readonly open: boolean
   readonly query: string
   readonly options: readonly BranchOption[]
   readonly selectedValue: string | null
-  readonly activeItem: GitRefItem | undefined
+  readonly activeItem: VcsRefItem | undefined
   readonly error: unknown
   readonly isInitialLoading: boolean
   readonly isLoadingMore: boolean
   readonly hasMore: boolean
 }
 
-export interface GitRefPickerActions {
+export interface VcsRefPickerActions {
   readonly setOpen: (next: boolean) => void
-  readonly close: () => void
   readonly setQuery: (query: string) => void
-  readonly selectItem: (item: GitRefItem) => void
+  readonly selectItem: (item: VcsRefItem) => void
   readonly loadMore: () => void
   readonly retry: () => void
 }
 
-export interface GitRefPickerMeta {
+export interface VcsRefPickerMeta {
   readonly parentPath: string
   readonly activeRef?: string
   readonly disabled?: boolean
 }
 
-export interface GitRefPickerContextValue {
-  readonly state: GitRefPickerState
-  readonly actions: GitRefPickerActions
-  readonly meta: GitRefPickerMeta
+export interface VcsRefPickerContextValue {
+  readonly state: VcsRefPickerState
+  readonly actions: VcsRefPickerActions
+  readonly meta: VcsRefPickerMeta
 }
 
-const GitRefPickerContext = createContext<GitRefPickerContextValue | null>(null)
+const VcsRefPickerContext = createContext<VcsRefPickerContextValue | null>(null)
 
-export function useGitRefPicker(): GitRefPickerContextValue {
-  const ctx = use(GitRefPickerContext)
+export function useVcsRefPicker(): VcsRefPickerContextValue {
+  const ctx = use(VcsRefPickerContext)
   if (!ctx) {
-    throw new Error('GitRefPicker subcomponents must be rendered inside <GitRefPicker.Root>')
+    throw new Error('VcsRefPicker subcomponents must be rendered inside <VcsRefPicker.Root>')
   }
   return ctx
 }
 
-export interface GitRefPickerRootProps {
+export interface VcsRefPickerRootProps {
   readonly parentPath: string
   readonly activeRef?: string
   readonly disabled?: boolean
-  readonly onSelect: (item: GitRefItem) => void
+  readonly onSelect: (item: VcsRefItem) => void
   readonly onCurrentBranchChange?: (branch: string | null, mode?: PickerReadMode) => void
   readonly children: ReactNode
 }
 
-export function GitRefPickerRoot(props: GitRefPickerRootProps) {
+export function VcsRefPickerRoot(props: VcsRefPickerRootProps) {
   const cacheRef = useRef<Map<string, State<unknown, unknown>>>(new Map())
   const swrConfig = useMemo(() => ({ provider: () => cacheRef.current }), [])
   useEffect(() => {
@@ -90,12 +84,12 @@ export function GitRefPickerRoot(props: GitRefPickerRootProps) {
   }, [])
   return (
     <SWRConfig value={swrConfig}>
-      <GitRefPickerRootInner {...props} cacheRef={cacheRef} />
+      <VcsRefPickerRootInner {...props} cacheRef={cacheRef} />
     </SWRConfig>
   )
 }
 
-function GitRefPickerRootInner({
+function VcsRefPickerRootInner({
   parentPath,
   activeRef,
   disabled,
@@ -103,8 +97,8 @@ function GitRefPickerRootInner({
   onCurrentBranchChange,
   cacheRef,
   children
-}: GitRefPickerRootProps & { readonly cacheRef: React.RefObject<Map<string, State<unknown, unknown>>> }) {
-  const rpc = usePluginRpcClient<VcsRpcContract>()
+}: VcsRefPickerRootProps & { readonly cacheRef: React.RefObject<Map<string, State<unknown, unknown>>> }) {
+  const rpc = usePluginRpcClient<VersionControlContract>()
   const [open, setOpenState] = useState(false)
   const [openSeq, setOpenSeq] = useState(0)
   const [query, setQueryState] = useState('')
@@ -163,7 +157,7 @@ function GitRefPickerRootInner({
       const controller = new AbortController()
       pending.current = controller
       if (!offset && !search) {
-        const page = await rpc.worktree.getCachedRefs(
+        const page = await rpc.refs.getCachedRefs(
           { parentPath: path, activeRef: active, limit: PAGE_SIZE },
           { signal: controller.signal }
         )
@@ -175,7 +169,7 @@ function GitRefPickerRootInner({
           if (!page.shouldRevalidate) return page
         }
       }
-      return rpc.worktree.listRefs(
+      return rpc.refs.listRefs(
         { parentPath: path, query: search || undefined, activeRef: active, offset, limit: PAGE_SIZE },
         { signal: controller.signal }
       )
@@ -247,7 +241,6 @@ function GitRefPickerRootInner({
     [abortInFlight, activeRef, cacheRef, disabled]
   )
 
-  const close = useCallback(() => setOpen(false), [setOpen])
   const retry = useCallback(() => {
     void mutate()
   }, [mutate])
@@ -255,7 +248,7 @@ function GitRefPickerRootInner({
   const optionById = useMemo(() => new Map(options.map((opt) => [opt.id, opt.item])), [options])
 
   const selectItem = useCallback(
-    (item: GitRefItem) => {
+    (item: VcsRefItem) => {
       onSelect(item)
       setOpen(false)
     },
@@ -273,7 +266,7 @@ function GitRefPickerRootInner({
   const isInitialLoading = !error && options.length === 0 && (isDebouncing || isValidating)
   const isLoadingMore = !error && options.length > 0 && isValidating
 
-  const contextValue = useMemo<GitRefPickerContextValue>(
+  const contextValue = useMemo<VcsRefPickerContextValue>(
     () => ({
       state: {
         open,
@@ -288,7 +281,6 @@ function GitRefPickerRootInner({
       },
       actions: {
         setOpen,
-        close,
         setQuery,
         selectItem,
         loadMore,
@@ -307,7 +299,6 @@ function GitRefPickerRootInner({
       isLoadingMore,
       hasMore,
       setOpen,
-      close,
       setQuery,
       selectItem,
       loadMore,
@@ -319,26 +310,26 @@ function GitRefPickerRootInner({
   )
 
   return (
-    <GitRefPickerContext value={contextValue}>
+    <VcsRefPickerContext value={contextValue}>
       <Selector.Root open={open} onOpenChange={setOpen} value={selectedValue} onValueChange={handleSelectValue}>
         {children}
       </Selector.Root>
-    </GitRefPickerContext>
+    </VcsRefPickerContext>
   )
 }
 
-export interface GitRefPickerTriggerProps {
+export interface VcsRefPickerTriggerProps {
   readonly text: string
   readonly testId: string
   readonly className?: string
 }
 
-export function GitRefPickerTrigger({
+export function VcsRefPickerTrigger({
   text,
   testId,
   className = 'h-6.5 max-w-64 gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:bg-background/70 hover:text-foreground'
-}: GitRefPickerTriggerProps) {
-  const { meta } = useGitRefPicker()
+}: VcsRefPickerTriggerProps) {
+  const { meta } = useVcsRefPicker()
   return (
     <Selector.Trigger disabled={meta.disabled}>
       <Button
@@ -358,14 +349,14 @@ export function GitRefPickerTrigger({
   )
 }
 
-export interface GitRefPickerContentProps {
+export interface VcsRefPickerContentProps {
   readonly side?: 'top' | 'bottom'
   readonly children: ReactNode
 }
 
-export function GitRefPickerContent({ side, children }: GitRefPickerContentProps) {
+export function VcsRefPickerContent({ side, children }: VcsRefPickerContentProps) {
   const { t } = usePluginTranslation()
-  const { state, actions } = useGitRefPicker()
+  const { state, actions } = useVcsRefPicker()
   return (
     <Selector.Content side={side} align="end" className="w-96 max-w-[calc(100vw-1rem)]">
       <Selector.Search
@@ -380,13 +371,13 @@ export function GitRefPickerContent({ side, children }: GitRefPickerContentProps
   )
 }
 
-export interface GitRefPickerListProps {
+export interface VcsRefPickerListProps {
   readonly children?: (row: BranchOption) => ReactNode
 }
 
-export function GitRefPickerList({ children }: GitRefPickerListProps) {
+export function VcsRefPickerList({ children }: VcsRefPickerListProps) {
   const { t } = usePluginTranslation()
-  const { state, actions } = useGitRefPicker()
+  const { state, actions } = useVcsRefPicker()
 
   if (state.error) {
     return (
@@ -430,22 +421,22 @@ export function GitRefPickerList({ children }: GitRefPickerListProps) {
       }>
       {(row, index) => (
         <Selector.Option value={row.id} index={index}>
-          {children ? children(row) : <GitRefBranchRow row={row} />}
+          {children ? children(row) : <VcsRefBranchRow row={row} />}
         </Selector.Option>
       )}
     </Selector.VirtualList>
   )
 }
 
-export interface GitRefRemoteMenuProps {
-  readonly alternatives: readonly GitRefItem[]
+export interface VcsRefRemoteMenuProps {
+  readonly alternatives: readonly VcsRefItem[]
   readonly activeRef?: string
 }
 
 /** Composable dropdown menu exposing secondary remote-tracking alternatives for a branch row. */
-export function GitRefRemoteMenu({ alternatives, activeRef }: GitRefRemoteMenuProps) {
+export function VcsRefRemoteMenu({ alternatives, activeRef }: VcsRefRemoteMenuProps) {
   const { t } = usePluginTranslation()
-  const { actions } = useGitRefPicker()
+  const { actions } = useVcsRefPicker()
   if (alternatives.length === 0) return null
   const selectedRemote = alternatives.find((remote) => remote.ref === activeRef)
 
@@ -474,15 +465,15 @@ export function GitRefRemoteMenu({ alternatives, activeRef }: GitRefRemoteMenuPr
   )
 }
 
-export interface GitRefBranchRowProps {
+export interface VcsRefBranchRowProps {
   readonly row: BranchOption
   readonly hint?: ReactNode
   readonly trailing?: ReactNode
 }
 
-export function GitRefBranchRow({ row, hint, trailing }: GitRefBranchRowProps) {
+export function VcsRefBranchRow({ row, hint, trailing }: VcsRefBranchRowProps) {
   const { t } = usePluginTranslation()
-  const { meta } = useGitRefPicker()
+  const { meta } = useVcsRefPicker()
   const { isSelected, isActive, select } = useSelectorOption()
   const { name, local, item } = row
 
@@ -498,7 +489,7 @@ export function GitRefBranchRow({ row, hint, trailing }: GitRefBranchRowProps) {
     <span className="flex items-center gap-1.5">
       {hint}
       {tag && <span className="shrink-0 text-[11px] text-muted-foreground">{tag}</span>}
-      {!local && <span className="max-w-24 truncate text-[11px] text-muted-foreground">{item.name.split('/')[0]}</span>}
+      {!local && <span className="max-w-24 truncate text-[11px] text-muted-foreground">{item.remoteName}</span>}
     </span>
   )
 
@@ -506,7 +497,7 @@ export function GitRefBranchRow({ row, hint, trailing }: GitRefBranchRowProps) {
     trailing !== undefined ? (
       trailing
     ) : !local && row.remotes.length > 1 ? (
-      <GitRefRemoteMenu alternatives={row.remotes.slice(1)} activeRef={meta.activeRef} />
+      <VcsRefRemoteMenu alternatives={row.remotes.slice(1)} activeRef={meta.activeRef} />
     ) : null
 
   return (
@@ -527,11 +518,11 @@ export function GitRefBranchRow({ row, hint, trailing }: GitRefBranchRowProps) {
   )
 }
 
-export const GitRefPicker = {
-  Root: GitRefPickerRoot,
-  Trigger: GitRefPickerTrigger,
-  Content: GitRefPickerContent,
-  List: GitRefPickerList,
-  BranchRow: GitRefBranchRow,
-  RemoteMenu: GitRefRemoteMenu
+export const VcsRefPicker = {
+  Root: VcsRefPickerRoot,
+  Trigger: VcsRefPickerTrigger,
+  Content: VcsRefPickerContent,
+  List: VcsRefPickerList,
+  BranchRow: VcsRefBranchRow,
+  RemoteMenu: VcsRefRemoteMenu
 }
