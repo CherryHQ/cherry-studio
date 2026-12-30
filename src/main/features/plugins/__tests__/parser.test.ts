@@ -513,6 +513,21 @@ describe('parsePluginPackage', () => {
     })
   })
 
+  it('uses fallbackName instead of staged directory basename when a root SKILL.md omits frontmatter name', async () => {
+    const stagedRoot = path.join(makeTempDir('plugin-parser-nameless-'), 'package')
+    writeFile(stagedRoot, 'SKILL.md', '---\ndescription: Nameless root skill\n---\n# Skill\n')
+
+    const parsed = await parsePluginPackage(stagedRoot, { fallbackName: 'My Cool Skill' })
+    expect(parsed.manifestSource).toBe('SKILL.md')
+    expect(parsed.id).toBe('my-cool-skill')
+    expect(parsed.display.displayName).toBe('My Cool Skill')
+    expect(parsed.skills[0]).toMatchObject({
+      id: 'my-cool-skill',
+      name: 'My Cool Skill',
+      relativeDir: '.'
+    })
+  })
+
   it.each(['mcp.json', '.mcp.json', 'mcp_config.json'] as const)(
     'discovers standalone %s packages in auto parseMode while ignoring them in skills-only mode',
     async (filename) => {

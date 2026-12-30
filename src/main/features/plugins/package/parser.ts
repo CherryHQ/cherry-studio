@@ -1029,7 +1029,10 @@ export async function parsePluginPackage(
         : derivePluginIdFromName(defaultName)
 
     const buildSingleSkillPackage = async (skillDir: string, relativeDir: string): Promise<ParsedPluginPackage> => {
-      const meta = await parseSkillMetadata(skillDir, fallback, 'skills', { calculateSize: false })
+      const meta = await parseSkillMetadata(skillDir, fallback, 'skills', {
+        calculateSize: false,
+        fallbackName: relativeDir === '.' ? fallback : undefined
+      })
       const id = resolveOverrideId(meta.name || fallback)
       const displayName = options.displayNameOverride || meta.name || titleCasePluginName(id)
       const display: PluginDisplayMetadata = {
