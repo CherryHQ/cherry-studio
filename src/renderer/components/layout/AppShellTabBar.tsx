@@ -784,7 +784,7 @@ export const AppShellTabBar = ({
     }
   }, [tabBarRef, tabLeadingInset])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const strip = stripRef.current
     if (!strip) return
 

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 import { type Cache, type Middleware, type ScopedMutator, type State, unstable_serialize } from 'swr'
 import { infinite, type SWRInfiniteConfiguration, type SWRInfiniteKeyLoader } from 'swr/infinite'
 
@@ -212,10 +212,10 @@ export function createBoundedSwrRetentionMiddleware(cache: BoundedSwrCache): Mid
       const rawGetKeyRef = useRef(rawGetKey)
       rawGetKeyRef.current = rawGetKey
 
-      const pinKey = (cacheKey: string): void => {
+      const pinKey = useCallback((cacheKey: string): void => {
         if (!cacheKey || activePinsRef.current.has(cacheKey)) return
         activePinsRef.current.set(cacheKey, cache.acquire(cacheKey))
-      }
+      }, [])
 
       // Wrap infinite page loaders so pages fetched during `setSize`/revalidation are pinned
       // synchronously before SWR writes them to `cache.set(...)`.
@@ -260,21 +260,23 @@ export function createBoundedSwrRetentionMiddleware(cache: BoundedSwrCache): Mid
         }
       }, [])
 
+      const desiredKeys = rawGetKey
+        ? [...collectInfiniteKeys(cache, rawGetKey, ownerKey, infiniteSize, parallel)]
+        : ownerKey
+          ? [ownerKey]
+          : []
+      const desiredSignature = desiredKeys.join('\0')
+      const isValidating = Boolean(ownerKey && cache.peek(ownerKey)?.isValidating)
+
       useLayoutEffect(() => {
         const ownerChanged = ownerKeyRef.current !== ownerKey
         ownerKeyRef.current = ownerKey
 
-        const desired = rawGetKey
-          ? collectInfiniteKeys(cache, rawGetKey, ownerKey, infiniteSize, parallel)
-          : ownerKey
-            ? new Set([ownerKey])
-            : new Set<string>()
-
+        const desired = new Set(desiredSignature ? desiredSignature.split('\0') : [])
         for (const cacheKey of desired) {
           pinKey(cacheKey)
         }
 
-        const isValidating = Boolean(ownerKey && cache.peek(ownerKey)?.isValidating)
         if (ownerChanged || !isValidating) {
           for (const [pinnedKey, release] of activePinsRef.current) {
             if (!desired.has(pinnedKey)) {
@@ -283,7 +285,7 @@ export function createBoundedSwrRetentionMiddleware(cache: BoundedSwrCache): Mid
             }
           }
         }
-      })
+      }, [desiredSignature, isValidating, ownerKey, pinKey])
 
       return result
     }

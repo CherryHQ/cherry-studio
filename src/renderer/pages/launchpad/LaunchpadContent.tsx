@@ -6,7 +6,6 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -72,7 +71,7 @@ function useLabelOverflow(text: string) {
     if (element) setIsOverflowing(element.scrollWidth > element.clientWidth + 1)
   }, [element])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     remeasure()
     if (!element || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(remeasure)

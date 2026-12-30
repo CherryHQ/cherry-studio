@@ -1,6 +1,6 @@
 import type { FileDiffContentsLoader } from '@pierre/diffs'
 import { ChevronDown, ChevronRight, FileCode2, FoldVertical, UnfoldVertical } from 'lucide-react'
-import { memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { DiffFileContent, DiffFileFullContents, DiffFileSummary } from '@cherrystudio/plugin-sdk/ui/agent'
@@ -110,7 +110,7 @@ export const DiffFileSection = memo(function DiffFileSection({
   }, [state.panelActive, collapsed, isActivated])
 
   // Record body height while hydrated so dehydration preserves scroll geometry across layout changes.
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (collapsed || isDehydrated) return
     const measured = bodyRef.current?.getBoundingClientRect().height
     if (measured && measured > 0) lastMeasuredHeightRef.current = measured
