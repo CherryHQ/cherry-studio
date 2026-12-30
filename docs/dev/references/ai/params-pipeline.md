@@ -71,6 +71,15 @@ and forward tool choice, active tools and structured `Output` settings to caller
 Provider-scoped options merge after capability defaults, so explicit Gemini safety settings and
 cached context reach the same provider for HTTP and object callers.
 
+On `openai-chat-completions`, `openai-responses`, and `anthropic-messages`,
+tool-schema middleware strips disallowed top-level root keywords (`oneOf`,
+`anyOf`, `allOf`, `enum`, `const`, `not`), hoisting object-branch properties and
+merged `required` constraints (`allOf` union, `oneOf`/`anyOf` intersection)
+while keeping constraint summaries in `description` and collapsing
+unrepresentable non-object roots to an empty object schema with a warning.
+Original schemas remain intact for local MCP validation, and native Gemini keeps
+its existing `anyOf` handling.
+
 On `openai-chat-completions`, tool-schema middleware normalizes incompatible enums
 and `const` values (turning compatible string `const` into a single-value `enum` and
 moving other `const` values into `description`) and removes `propertyNames` for

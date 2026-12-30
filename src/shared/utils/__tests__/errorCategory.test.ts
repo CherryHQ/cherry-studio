@@ -9,6 +9,7 @@ import {
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
+  isToolSchemaRejectionMessage,
   parseInsufficientCreditMaxTokens
 } from '../errorCategory'
 
@@ -1564,5 +1565,29 @@ describe('OpenAI Responses missing item reference 404 (#30037)', () => {
         text: "The model 'gpt-4o-mini' does not exist"
       })
     ).toBe('model')
+  })
+})
+
+describe('provider tool schema rejection mentioning MCP tool ids (#31195)', () => {
+  const issuePayload =
+    '400: {"error":{"message":"Invalid schema for function \'mcp__<server-id>__<tool>\': schema must have type \'object\' and not have \'oneOf\'/\'anyOf\'/\'allOf\'/\'enum\'/\'const\'/\'not\' at the top level.","type":"AI_APICallError","param":{"statusCode":400,"name":"AI_APICallError","isRetryable":false},"code":"bad_request"}}'
+  const qaPayload =
+    "Invalid schema for function 'mcp__qa_oneof_31195__oneof_tool': schema must have type 'object' and not have 'oneOf'/'anyOf'/'allOf'/'enum'/'const'/'not' at the top level."
+
+  it.each([issuePayload, qaPayload])('classifies provider schema rejection as bad_request, never mcp: %s', (text) => {
+    expect(isToolSchemaRejectionMessage(text)).toBe(true)
+    expect(isMcpErrorMessage(text)).toBe(false)
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('recovers bad_request from the leading 400 prefix on the raw Issue #31195 payload', () => {
+    expect(classifyErrorCategory({ text: issuePayload })).toBe('bad_request')
+  })
+
+  it('still classifies genuine MCP connection failures mentioning mcp__ tool ids as mcp', () => {
+    const text = 'MCP connection failed while calling mcp__qa_oneof_31195__oneof_tool'
+    expect(isToolSchemaRejectionMessage(text)).toBe(false)
+    expect(isMcpErrorMessage(text)).toBe(true)
+    expect(classifyErrorCategory({ text })).toBe('mcp')
   })
 })
