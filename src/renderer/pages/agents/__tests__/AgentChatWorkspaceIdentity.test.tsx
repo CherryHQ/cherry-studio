@@ -166,11 +166,13 @@ describe('AgentChat top-bar controls', () => {
     }))
   })
 
-  it('hides the workspace and restores the agent switcher when the agent list collapses', () => {
+  it('keeps the agent switcher visible and hides workspace controls when the agent list is open', () => {
     MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'agent')
     const view = render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
     const bar = within(screen.getByRole('banner'))
-    expect(bar.queryByText('My agent')).not.toBeInTheDocument()
+    const openSwitcher = bar.getByRole('button', { name: 'My agent' })
+    expect(openSwitcher).toBeEnabled()
+    expect(openSwitcher.querySelector('img')).toHaveAttribute('src', bootstrap.resources.agent?.avatarSrc)
     expect(bar.queryByRole('button', { name: 'Select Model' })).not.toBeInTheDocument()
     expect(bar.queryByRole('button', { name: workspace.name })).not.toBeInTheDocument()
 
@@ -178,6 +180,37 @@ describe('AgentChat top-bar controls', () => {
     const switcher = bar.getByRole('button', { name: 'My agent' })
     expect(switcher.querySelector('img')).toHaveAttribute('src', bootstrap.resources.agent?.avatarSrc)
     expect(switcher).toHaveAttribute('aria-haspopup', 'dialog')
+  })
+
+  it('shows the concrete local runtime name in the top bar for custom local agents even when grouped by agent', () => {
+    MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'agent')
+    const localBootstrap: AgentConversationBootstrap = {
+      ...bootstrap,
+      resources: {
+        ...bootstrap.resources,
+        agent: {
+          ...bootstrap.resources.agent!,
+          id: 'custom-local-1',
+          name: 'Local Overlay',
+          type: 'local',
+          localRuntime: {
+            providerId: 'prov-opencode',
+            presetId: 'opencode',
+            enabled: true,
+            args: [],
+            env: {}
+          },
+          configuration: {
+            avatar: '🤖',
+            local_profile: true
+          }
+        }
+      }
+    }
+    render(<AgentChat conversationBootstrap={localBootstrap} sidebarOpen />)
+    const bar = within(screen.getByRole('banner'))
+    expect(bar.getByText('Local Overlay')).toBeVisible()
+    expect(bar.getByText('OpenCode')).toBeVisible()
   })
 
   it.each(['time', 'workdir'])('keeps the agent button beside an open %s list', (mode) => {

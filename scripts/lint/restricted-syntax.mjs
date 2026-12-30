@@ -27,8 +27,12 @@ const mcpEntries = {
   },
   mcpApproval: {
     approveLocalAutomation: ['ai/mcp/servers/automationRepl'],
+    approveLocalLeasedMcpTool: ['ai/mcp/localAgentCapabilityBridge'],
     approveLocalRedaction: ['ai/mcp/servers/redactionServer'],
-    bindSkillRead: ['ai/mcp/servers/skills']
+    bindSkillRead: ['ai/mcp/servers/skills'],
+    isLocalExternalMcpToolVisible: ['ai/mcp/localAgentCapabilityBridge'],
+    isLocalHeadlessBuiltinToolExposed: ['ai/mcp/localAgentCapabilityBridge'],
+    LocalLeasedMcpTarget: ['ai/mcp/localAgentCapabilityBridge']
   },
   piToolGate: {
     createPiInteractionPorts: ['ai/runtime/piDurable/piBehaviorHost'],

@@ -372,6 +372,78 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     })
   })
 
+  // Catches a move that runs unasked because its path is spelled absolutely or through a link.
+  it.each([true, false])(
+    'asks before the Assistant moves files outside the workspace (approved=%s)',
+    async (approved) => {
+      const { handler, emitted } = buildGate({ builtinRole: 'assistant', getPermissionMode: () => 'auto' })
+      for (const command of [
+        `mv "${join(outside, 'secret.txt')}" .`,
+        'mv escape/secret.txt .',
+        'cd .. && mv outside x'
+      ]) {
+        const pending = handler(toolEvent('bash', { command }), extCtx)
+        await flush()
+        const { request } = emitted.at(-1)!
+        expect(request).toMatchObject({
+          input: { command },
+          providerMetadata: { cherry: { commandPolicy: { rules: [{ ruleId: 'outside-workspace-move' }] } } }
+        })
+        toolApprovalRegistry.dispatch(request.approvalId, { approved })
+        if (approved) await expect(pending).resolves.toBeUndefined()
+        else await expect(pending).resolves.toMatchObject({ block: true })
+      }
+      expect(emitted).toHaveLength(3)
+      await expect(
+        handler(toolEvent('bash', { command: 'mv inside.txt renamed.txt' }), extCtx)
+      ).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(3)
+    }
+  )
+
+  // Catches a copy or redirection that silently replaces a file outside the workspace.
+  it.each([true, false])(
+    'asks before the Assistant overwrites a file outside the workspace (approved=%s)',
+    async (approved) => {
+      const { handler, emitted } = buildGate({ builtinRole: 'assistant', getPermissionMode: () => 'auto' })
+      const commands = [`cp inside.txt "${join(outside, 'secret.txt')}"`, 'echo new > escape/secret.txt']
+      for (const command of commands) {
+        const pending = handler(toolEvent('bash', { command }), extCtx)
+        await flush()
+        const { request } = emitted.at(-1)!
+        expect(request).toMatchObject({
+          input: { command },
+          providerMetadata: { cherry: { commandPolicy: { rules: [{ ruleId: 'outside-workspace-overwrite' }] } } }
+        })
+        toolApprovalRegistry.dispatch(request.approvalId, { approved })
+        if (approved) await expect(pending).resolves.toBeUndefined()
+        else await expect(pending).resolves.toMatchObject({ block: true })
+      }
+      expect(emitted).toHaveLength(commands.length)
+    }
+  )
+
+  it.each([
+    ['a new file outside the workspace', () => `echo new > "${join(outside, 'new.txt')}"`],
+    ["the Agent's own data", () => `echo new > "${join(agentData, 'SOUL.md')}"`],
+    ['a file in the workspace', () => 'echo new > inside.txt']
+  ])('writes %s without asking', async (_name, command) => {
+    const { handler, emitted } = buildGate({ builtinRole: 'assistant', getPermissionMode: () => 'auto' })
+    await expect(handler(toolEvent('bash', { command: command() }), extCtx)).resolves.toBeUndefined()
+    expect(emitted).toHaveLength(0)
+  })
+
+  it.each(['mv "TARGET" .', 'echo new > "TARGET"'])('blocks %s when no one can answer', async (template) => {
+    const { handler, emitted } = buildGate({
+      builtinRole: 'assistant',
+      getPermissionMode: () => 'auto',
+      getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' })
+    })
+    const command = template.replace('TARGET', () => join(outside, 'secret.txt'))
+    await expect(handler(toolEvent('bash', { command }), extCtx)).resolves.toMatchObject({ block: true })
+    expect(emitted).toHaveLength(0)
+  })
+
   it('asks before PowerShell deletion in auto mode', async () => {
     const { handler, emitted } = buildGate({ getPermissionMode: () => 'auto' })
     const command = 'Remove-Item -Recurse -Force ./build'

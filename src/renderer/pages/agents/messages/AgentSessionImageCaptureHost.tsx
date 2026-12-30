@@ -11,6 +11,7 @@ import type { Topic } from '@renderer/types/topic'
 import { TopicType } from '@renderer/types/topic'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { ModelSnapshot } from '@shared/data/types/message'
 
@@ -69,9 +70,10 @@ const AgentSessionImageCaptureHost = ({ activeAgent, modelFallback, session }: A
       ? {
           id: captureTarget.activeAgent.id,
           name: captureTarget.activeAgent.name,
-          avatarIcon: captureTarget.activeAgent.localRuntime ? (
-            <LocalAgentIcon presetId={captureTarget.activeAgent.localRuntime.presetId} size={MESSAGE_AVATAR_SIZE} />
-          ) : undefined,
+          avatarIcon:
+            isBaseLocalAgent(captureTarget.activeAgent) && captureTarget.activeAgent.localRuntime ? (
+              <LocalAgentIcon presetId={captureTarget.activeAgent.localRuntime.presetId} size={MESSAGE_AVATAR_SIZE} />
+            ) : undefined,
           avatar: getAgentAvatarFromConfiguration(
             captureTarget.activeAgent.configuration,
             captureTarget.activeAgent.avatarSrc,

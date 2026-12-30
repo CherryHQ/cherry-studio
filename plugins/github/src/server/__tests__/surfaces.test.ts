@@ -1,6 +1,11 @@
 import { expect, it, vi } from 'vitest'
 
-import { implement, type ServerPluginContext, type SurfaceScope } from '@cherrystudio/plugin-sdk/server'
+import {
+  implement,
+  type PluginStorageBatchOp,
+  type ServerPluginContext,
+  type SurfaceScope
+} from '@cherrystudio/plugin-sdk/server'
 
 import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import en from '../../locales/en-us.json'
@@ -721,10 +726,12 @@ it('restores list preferences only for the current viewer and route until Clear 
   restarted.dispose()
 })
 
-it('keeps PR links after clearing the cache without sharing them across accounts or repositories', async () => {
-  const { adapter } = fixture()
-  const storage = new Map<string, unknown>()
-  const getSession = vi.fn(async (id: string): Promise<{ id: string } | undefined> => ({ id }))
+async function prSessions(...ids: string[]) {
+  const { adapter, surfaces } = fixture()
+  const storage = new Map<string, { value: unknown; updatedAt: number }>()
+  const reviews = new Map<string, unknown>()
+  const createSession = vi.fn<() => Promise<{ id: string }>>()
+  const getSession = vi.fn(async (id: string): Promise<{ id: string } | null> => ({ id }))
   const server = pluginServerFixture()
   const emit = vi.fn()
   const ctx = {
@@ -733,21 +740,22 @@ it('keeps PR links after clearing the cache without sharing them across accounts
     storage: {
       kv: {
         delete: async (key: string) => storage.delete(key),
-        get: async (key: string) => (storage.has(key) ? { value: storage.get(key) } : undefined),
+        get: async (key: string) => storage.get(key),
         list: async (prefix: string) =>
-          [...storage]
-            .filter(([key]) => key.startsWith(prefix))
-            .map(([key, value]) => ({ key, record: { value, updatedAt: 1 } }))
+          [...storage].filter(([key]) => key.startsWith(prefix)).map(([key, record]) => ({ key, record }))
       },
-      entity: { set: vi.fn() },
-      async batch(ops: Array<{ op: string; key: string; value: unknown }>) {
-        for (const op of ops) if (op.op === 'setKv') storage.set(op.key, op.value)
+      entity: { get: async (_type: string, id: string) => reviews.get(id) },
+      async batch(ops: readonly PluginStorageBatchOp[]) {
+        for (const op of ops) {
+          if (op.op === 'setKv') storage.set(op.key, { value: op.value, updatedAt: storage.size + 1 })
+          if (op.op === 'setEntity') reviews.set(op.entityId, { value: op.value })
+        }
       }
     },
     api: {
       agent: {
         list: async () => [{ id: 'a', name: 'Alice' }],
-        sessions: { create: async () => ({ id: 's' }), get: getSession }
+        sessions: { create: createSession, get: getSession }
       },
       workspace: { list: async () => [{ id: 'w', path: '/repo' }] }
     }
@@ -755,17 +763,25 @@ it('keeps PR links after clearing the cache without sharing them across accounts
   const account = selected.account
   const pr = makePrDetail(42, repo)
   const target = { owner: repo.owner, repo: repo.repo, number: 42 }
-  const create = await pageAgent(ctx, adapter).prepare(
-    account,
-    repo.host,
-    pr,
-    { method: 'agent.create', input: { ...target, agentId: 'a', workspaceId: 'w', worktree: false } },
-    en,
-    undefined,
-    signal
-  )
-  if (create.kind !== 'command') throw new Error('Expected a command')
-  await create.run(signal)
+  for (const id of ids) {
+    createSession.mockResolvedValueOnce({ id })
+    const create = await pageAgent(ctx, adapter).prepare(
+      account,
+      repo.host,
+      pr,
+      { method: 'agent.create', input: { ...target, agentId: 'a', workspaceId: 'w', worktree: false } },
+      en,
+      undefined,
+      signal
+    )
+    if (create.kind !== 'command') throw new Error('Expected a command')
+    await create.run(signal)
+  }
+  return { server, adapter, surfaces, ctx, account, pr, target, emit, getSession, reviews }
+}
+
+it('keeps PR links after clearing the cache without sharing them across accounts or repositories', async () => {
+  const { server, adapter, ctx, account, pr, target, emit, getSession, reviews } = await prSessions('s')
   server.clearCache()
   const after = pageAgent(ctx, adapter)
   expect(await after.sessions(account, pr)).toEqual(['s'])
@@ -788,10 +804,40 @@ it('keeps PR links after clearing the cache without sharing them across accounts
   getSession.mockRejectedValueOnce(new Error('Transient failure'))
   await expect(after.query(account, pr, query)).rejects.toThrow('Transient failure')
   expect(await after.sessions(account, pr)).toEqual(['s'])
-  getSession.mockResolvedValueOnce(undefined)
-  await expect(after.query(account, pr, query)).resolves.toBeUndefined()
+  reviews.delete('s')
+  getSession.mockResolvedValueOnce(null)
+  await expect(after.query(account, pr, query)).resolves.toBeNull()
   expect(await after.sessions(account, pr)).toEqual([])
   expect(emit).toHaveBeenCalledOnce()
+  server.dispose()
+})
+
+it('prunes deleted sessions when reopening a PR without opening the Agent drawer', async () => {
+  const { server, adapter, surfaces, ctx, pr, target, getSession, reviews } = await prSessions(
+    'older',
+    'retry',
+    'archived',
+    'deleted'
+  )
+  const rpc = implement(githubRpcContract)
+  const router = { inbox: { detail: rpc.inbox.detail.handler(() => pr) } }
+  const pages = githubPages(surfaces, router, adapter, ctx)
+  const request = { route: 'inbox', locale: 'en-us', target: {} }
+  async function reopen() {
+    const model = await pages.readPage(request, signal)
+    return pages.queryPage(request, model, { method: 'inbox.detail', input: target }, signal)
+  }
+
+  // The host retains entity state during archival and purges it on permanent deletion.
+  reviews.delete('deleted')
+  getSession.mockImplementation(async (id) => {
+    if (id === 'retry') throw new Error('Transient failure')
+    return id === 'older' ? { id } : null
+  })
+  await expect(reopen()).resolves.toMatchObject({ linkedSessionIds: ['retry', 'older'] })
+  getSession.mockImplementation(async (id) => ({ id }))
+  await expect(reopen()).resolves.toMatchObject({ linkedSessionIds: ['archived', 'retry', 'older'] })
+  server.dispose()
 })
 
 it.each(['inbox', 'issues'])('allows only the CLI setup link while signed out on %s', async (route) => {
