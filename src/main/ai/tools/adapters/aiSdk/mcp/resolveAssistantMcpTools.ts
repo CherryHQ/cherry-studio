@@ -10,7 +10,7 @@ import { chatResource, chatTool } from '@main/ai/toolApproval/chatGate'
 import { mcpServerService } from '@main/data/services/McpServerService'
 import type { Assistant, McpMode } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import { getEffectiveMcpMode, isBrowserMcpServer } from '@shared/utils/mcp'
+import { canSelectMcpServer, getEffectiveMcpMode } from '@shared/utils/mcp'
 
 const logger = loggerService.withContext('resolveAssistantMcpTools')
 
@@ -53,7 +53,9 @@ export function resolveServersForAssistant(assistant: Assistant, mode: McpMode):
   // request reaches here (the resource-tool gate), and 'manual' is the default mode.
   if (linkedIds?.size === 0) return []
   const { items: activeServers } = mcpServerService.list({ isActive: true })
-  return activeServers.filter((server) => !isBrowserMcpServer(server) && (!linkedIds || linkedIds.has(server.id)))
+  return activeServers.filter(
+    (server) => canSelectMcpServer(server, 'assistant') && (!linkedIds || linkedIds.has(server.id))
+  )
 }
 
 /**

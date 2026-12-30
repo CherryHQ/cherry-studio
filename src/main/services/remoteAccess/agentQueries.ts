@@ -553,6 +553,30 @@ export function wireToolName(name: string): string {
   )
 }
 
+const WIRE_TOOL_CALL_ID_PREFIX = 'tc-sha256:'
+
+/** Deterministically maps invalid or oversized tool call IDs onto a reserved opaqueId namespace. */
+export function wireToolCallId(toolCallId: string): string {
+  if (
+    toolCallId.length >= 1 &&
+    toolCallId.length <= 256 &&
+    !toolCallId.startsWith(WIRE_TOOL_CALL_ID_PREFIX) &&
+    toolCallId.toWellFormed() === toolCallId
+  ) {
+    return toolCallId
+  }
+  return `${WIRE_TOOL_CALL_ID_PREFIX}${sha256(utf8(toolCallId))}`
+}
+
+/** Ensures live tool partIds stay within opaqueId's 256-unit limit even with boundary-length IDs. */
+export function wireToolPartId(messageId: string, toolCallId: string, suffix: 'in' | 'out'): string {
+  const candidate = `${messageId}:tool:${wireToolCallId(toolCallId)}:${suffix}`
+  if (candidate.length <= 256 && candidate.toWellFormed() === candidate) return candidate
+  const hashed = `${messageId}:tool:${WIRE_TOOL_CALL_ID_PREFIX}${sha256(utf8(toolCallId))}:${suffix}`
+  if (hashed.length <= 256 && hashed.toWellFormed() === hashed) return hashed
+  return `tool:${sha256(utf8(`${messageId}\0${toolCallId}`))}:${suffix}`
+}
+
 function legacyExternalRecord(input: unknown): Record<string, unknown> | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
   const record = input as Record<string, unknown>
@@ -733,6 +757,7 @@ export function projectMessagePart(
     const toolName = wireToolName(
       formatRemoteExternalToolName(getToolName(part), part.input, part.callProviderMetadata)
     )
+    const toolCallId = wireToolCallId(part.toolCallId)
     const input = JSON.stringify(formatRemoteExternalToolInput(part.input, part.callProviderMetadata))
     projected.push({
       part: {
@@ -740,7 +765,7 @@ export function projectMessagePart(
         revision,
         kind: 'tool-input',
         toolName,
-        toolCallId: part.toolCallId,
+        toolCallId,
         content: contentOf(`${partId}:in`, revision, input),
         state: 'completed'
       },
@@ -760,7 +785,7 @@ export function projectMessagePart(
           revision,
           kind: 'tool-output',
           toolName,
-          toolCallId: part.toolCallId,
+          toolCallId,
           content: contentOf(`${partId}:out`, revision, output),
           state: part.state === 'output-available' ? 'completed' : 'failed'
         },
@@ -980,7 +1005,13 @@ export function describePersistedInteraction(
           ? 'pending'
           : 'expired'
   return describeInteraction(
-    { interactionId: approvalId, revision, executionId: messageId, toolCallId: part.toolCallId, status },
+    {
+      interactionId: approvalId,
+      revision,
+      executionId: messageId,
+      toolCallId: wireToolCallId(part.toolCallId),
+      status
+    },
     getToolName(part),
     part.input,
     interactionCommandPolicy(part),

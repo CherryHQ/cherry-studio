@@ -251,6 +251,8 @@ it('opens task editing from More instead of a separate toolbar button', async ()
   await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
   const dialog = within(await screen.findByRole('dialog', {}, { timeout: 5000 }))
   expect(dialog.getByRole('textbox', { name: /Name/ })).toHaveValue('active task 0')
+  // An existing prompt opens as a preview, so its toggle offers Edit.
+  expect(dialog.getByRole('button', { name: en['common.edit'] })).toBeVisible()
 })
 
 it('shows the stored result or failure of runs whose conversations are gone, as plain text', async () => {

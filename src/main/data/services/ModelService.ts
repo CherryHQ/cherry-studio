@@ -19,8 +19,9 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbType } from '@data/db/types'
 import {
-  clearDeletedCompressionModelPreferenceTx,
+  clearDeletedCompressionModelsTx,
   clearSessionsUsingLocalModelsTx,
+  type CompressionModelChanges,
   getUserDefaultModelIds,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
@@ -1360,7 +1361,7 @@ class ModelService {
     const values = payload.toAdd.map(({ dto, registryData }) => this.buildCreateValues(dto, registryData))
     const deletedIds: string[] = []
     const affectedSessionIds: string[] = []
-    let clearedCompressModelPreference = false
+    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
     const rows = withSqliteErrors(
       () =>
         dbService.withWriteTx((tx) => {
@@ -1378,9 +1379,7 @@ class ModelService {
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
               affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
-              if (clearDeletedCompressionModelPreferenceTx(tx, deletedChunkIds)) {
-                clearedCompressModelPreference = true
-              }
+              clearDeletedCompressionModelsTx(tx, deletedChunkIds, compressionChanges)
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
@@ -1406,7 +1405,7 @@ class ModelService {
     )
 
     if (deletedIds.length > 0) pinService.notifyPurged()
-    notifyModelsDeleted(deletedIds, affectedSessionIds, { clearedCompressModelPreference })
+    notifyModelsDeleted(deletedIds, affectedSessionIds, compressionChanges)
     return { models: this.enrichRowsFromRegistryTx(dbService.getDb(), rows), deletedIds }
   }
 
@@ -1421,7 +1420,7 @@ class ModelService {
     assertModelNotUsedAsDefaultModel(uniqueModelId, `delete model ${uniqueModelId}`)
 
     let affectedSessionIds: string[] = []
-    let clearedCompressModelPreference = false
+    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
     withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
@@ -1437,14 +1436,14 @@ class ModelService {
           }
 
           affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, [rows[0].id]))
-          clearedCompressModelPreference = clearDeletedCompressionModelPreferenceTx(tx, [rows[0].id])
+          clearDeletedCompressionModelsTx(tx, [rows[0].id], compressionChanges)
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
           pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
         }),
       deleteModelsSqliteHandlers(`${providerId}/${modelId}`)
     )
     pinService.notifyPurged()
-    notifyModelsDeleted([uniqueModelId], affectedSessionIds, { clearedCompressModelPreference })
+    notifyModelsDeleted([uniqueModelId], affectedSessionIds, compressionChanges)
 
     logger.info('Deleted model', { providerId, modelId })
   }
@@ -1473,7 +1472,7 @@ class ModelService {
 
     const ids = [...uniqueItems.keys()]
     let affectedSessionIds: string[] = []
-    let clearedCompressModelPreference = false
+    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
 
     withSqliteErrors(
       () =>
@@ -1506,9 +1505,7 @@ class ModelService {
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
               affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
-              if (clearDeletedCompressionModelPreferenceTx(tx, deletedChunkIds)) {
-                clearedCompressModelPreference = true
-              }
+              clearDeletedCompressionModelsTx(tx, deletedChunkIds, compressionChanges)
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
@@ -1517,7 +1514,7 @@ class ModelService {
       deleteModelsSqliteHandlers(ids.length === 1 ? ids[0] : `batch(${ids.length} items)`)
     )
     pinService.notifyPurged()
-    notifyModelsDeleted(ids, affectedSessionIds, { clearedCompressModelPreference })
+    notifyModelsDeleted(ids, affectedSessionIds, compressionChanges)
 
     logger.info('Bulk deleted models', {
       count: ids.length,

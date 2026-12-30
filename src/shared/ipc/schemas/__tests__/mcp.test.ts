@@ -33,4 +33,16 @@ describe('MCP catalog IPC schemas', () => {
     expect(route.output.parse(result)).toEqual(result)
     expect(route.output.safeParse({ messages: [{ role: 'user', content: { type: 'text' } }] }).success).toBe(false)
   })
+
+  it('validates non-empty serverId and callbackUrl on submit_oauth_callback', () => {
+    const route = mcpRequestSchemas['mcp.server.submit_oauth_callback']
+    expect(
+      route.input.safeParse({
+        serverId: 'srv-1',
+        callbackUrl: 'http://127.0.0.1:12346/oauth/callback?code=c&state=s'
+      }).success
+    ).toBe(true)
+    expect(route.input.safeParse({ serverId: '', callbackUrl: 'http://127.0.0.1/cb?code=c' }).success).toBe(false)
+    expect(route.input.safeParse({ serverId: 'srv-1', callbackUrl: '' }).success).toBe(false)
+  })
 })

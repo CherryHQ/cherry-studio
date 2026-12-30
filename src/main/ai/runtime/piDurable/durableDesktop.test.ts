@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
@@ -34,7 +35,9 @@ import { assistantDataService } from '@data/services/AssistantService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
+import { applyPluginMcpProjectionTx } from '@main/features/plugins/projection/mcpProjector'
 import { t } from '@main/i18n'
+import { HostedMcpServer } from '@main/services/plugins/HostedMcpServer'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { McpTool } from '@shared/types/mcp'
@@ -135,6 +138,80 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     fs.rmSync(root, { recursive: true, force: true })
     MockApplicationUtils.resetServices()
     vi.restoreAllMocks()
+  })
+
+  it('shares hosted MCP tools with inherited and isolated children after late discovery', async () => {
+    const owner = 'cherry.github'
+    dbh.db.insert(pluginTable).values({ id: owner, source: 'official', enabled: true }).run()
+    const {
+      createdIds: [id]
+    } = dbh.db.transaction((tx) =>
+      applyPluginMcpProjectionTx(tx, owner, [{ key: 'review', name: 'review', type: 'inMemory' }], true)
+    )
+    const registration = new HostedMcpServer(
+      owner,
+      () => {
+        throw new Error('unexpected call')
+      },
+      new AbortController().signal,
+      () => () => {}
+    )
+    MockApplicationUtils.setService('PluginRegistryService', { getHostedMcpServer: () => registration })
+    MockApplicationUtils.setService('McpRuntimeService', {
+      getConnectedServerInstructions: () => undefined,
+      stopServer: async () => {}
+    })
+    registration.publish(id)
+    const agent = agentService.createAgentWithId('mounted', {
+      type: 'pi-durable',
+      name: 'Mounted',
+      model: MODEL,
+      mcps: [id]
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
+    const desktop = await prepareDurableDesktop(input, { contextId: 'ctx-mounted', namespace: 'ns-mounted' })
+    const tools = (config: typeof desktop.agentConfig) =>
+      (config.extensions as { name: string }[]).flatMap(
+        (ext) =>
+          desktop.registry
+            .snapshot()
+            .extension(ext.name)
+            ?.tools?.map((t) => t.name) ?? []
+      )
+    try {
+      const name = 'get_pull_request'
+      const piName = buildPiMcpToolName(id, name)
+      catalogTools = [
+        {
+          id: buildMcpToolWireId({ serverId: id, serverName: 'review', toolName: name }),
+          name,
+          serverId: id,
+          serverName: 'review',
+          type: 'mcp',
+          inputSchema: { type: 'object' }
+        }
+      ]
+      await desktop.reconcile(input, false)
+      for (const config of [desktop.agentConfig, desktop.inheritAgentConfig, desktop.childAgentConfig]) {
+        expect(tools(config).filter((tool) => tool === piName)).toEqual([piName])
+        expect(config.tools).not.toMatchObject({
+          remove: expect.arrayContaining([expect.objectContaining({ name: piName })])
+        })
+      }
+      agentService.updateAgent(agent.id, { mcps: [] })
+      agentService.updateAgent(agent.id, { mcps: [id] })
+      expect((await desktop.reconcile(input, false)).signature).not.toBe(desktop.snapshot.signature)
+    } finally {
+      await desktop.close()
+      registration.dispose()
+      await registration.drain()
+    }
   })
 
   it('reads updated MCP Auto Approve rules without rebuilding the desktop', async () => {

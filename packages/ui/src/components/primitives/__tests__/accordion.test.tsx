@@ -54,7 +54,10 @@ it('defers layout for an initially closed panel until it is opened', async () =>
   await user.keyboard('{Enter}')
   const panel = screen.getByRole('region', { name: 'Tool history' })
   expect(panel).toHaveTextContent('Completed tool result')
-  expect(panel.style.getPropertyValue('--radix-collapsible-content-height')).toBe('48px')
+  expect(panel.style.getPropertyValue('--radix-collapsible-measured-height')).toBe('48px')
+  expect(panel.style.getPropertyValue('--radix-collapsible-content-height')).toBe(
+    'var(--radix-collapsible-measured-height)'
+  )
 
   await user.keyboard('{Enter}')
   expect(screen.queryByRole('region', { name: 'Tool history' })).not.toBeInTheDocument()

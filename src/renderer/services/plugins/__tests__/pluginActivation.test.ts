@@ -3,27 +3,35 @@ import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { COMMAND_REPLACEMENT_SETTING } from '@cherrystudio/plugin-sdk'
 import { defineExtensionPoint, defineUiPlugin, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
-import { agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
-import type { MenuId } from '@cherrystudio/protocol/ui/menu'
+import { agentRightPanelSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import { ipcApi } from '@renderer/ipc'
 import { commandService, pluginCommandHost, windowContributions, menuRegistryService } from '@renderer/services/command'
 import { resolveKeybinding } from '@shared/utils/command'
-import type { createPluginManifestSchema, PluginMenuLocation } from '@shared/utils/pluginManifest'
+import type { createPluginManifestSchema } from '@shared/utils/pluginManifest'
 
-import { getPluginManifestJsonSchema, parseUiManifest, pluginThemePoint } from '../pluginManifest'
+import { parseUiManifest, pluginThemePoint } from '../pluginManifest'
 import { UiPluginRegistry } from '../uiPluginRegistry'
 
-const manifest = {
-  id: 'fixture.alpha',
-  engines: { cherry: 1 },
-  execution: 'trusted-worker',
-  contributes: {
-    commands: [{ id: 'show', titleKey: 'show', when: 'selected' }],
-    menus: [{ location: 'agent.session.context', command: 'show', label: 'show', args: { view: 'detail' } }],
-    keybindings: [{ command: 'show', key: 'CommandOrControl+U', when: 'ready' }]
-  }
-}
+const manifest = { id: 'fixture.alpha', engines: { cherry: 1 } }
 const command = 'plugin.fixture.alpha.show'
+
+function commandPlugin(run = vi.fn(), activate?: (event: string) => Promise<void>) {
+  return defineUiPlugin({
+    id: manifest.id,
+    setup(ctx) {
+      ctx.commands.registerAll({
+        commands: [{ id: 'show', titleKey: 'show', run, activate }],
+        menus: [
+          {
+            location: 'agent.session.context',
+            descriptor: { type: 'command', command: 'show', label: 'show', when: 'selected', args: { view: 'detail' } }
+          }
+        ],
+        keybindings: [{ command: 'show', key: 'CommandOrControl+U', when: 'ready && selected' }]
+      })
+    }
+  })
+}
 
 describe('Plugin contribution lifetime', () => {
   it('publishes only complete activations, including legacy single-command registrations', () => {
@@ -108,7 +116,7 @@ describe('Plugin contribution lifetime', () => {
     const seen: boolean[] = []
     const observe = menuRegistryService.subscribe(() => seen.push(commandService.has(command)))
     try {
-      const reg = registry.registerManifest(manifest, vi.fn())
+      const reg = registry.registerPlugin(commandPlugin())
       reg.dispose()
       expect(seen).toEqual([true, false])
       expect(commandService.has(command)).toBe(false)
@@ -179,92 +187,77 @@ describe('Plugin contribution lifetime', () => {
     }
   })
 
-  it('isolates theme and options IDs when two plugins reuse local names', () => {
+  it('loads only static contributions over IPC and removes them by installation', async ({ onTestFinished }) => {
     const registry = new UiPluginRegistry(pluginCommandHost)
-    const install = (id: string) =>
-      registry.registerManifest({
-        ...manifest,
-        id,
-        execution: 'declarative',
-        contributes: {
-          themes: [{ id: 'dark', label: 'Dark', colors: { text: '#ffffff' } }],
-          workspaceOptions: [{ id: 'picker', provisionerId: 'fixture', schema: { fields: [] } }]
-        }
-      })
-    const first = install('fixture.one')
-    const second = install('fixture.two')
-    first.dispose()
+    const request = vi.spyOn(ipcApi, 'request')
+    onTestFinished(() => request.mockRestore())
+    const themes = [{ id: 'dark', label: 'Dark', colors: { text: '#ffffff' } }]
+    const install = async (id: string, execution: string, contributes: unknown) => {
+      request.mockResolvedValueOnce({ ...manifest, id, execution, contributes })
+      await registry.sync({ id, installState: 'installed-enabled' })
+      expect(request).toHaveBeenLastCalledWith('plugin.ui_manifest', { pluginId: id })
+    }
+    await install('fixture.one', 'data', { themes })
+    await install('fixture.two', 'declarative', {
+      themes,
+      workspaceOptions: [{ id: 'picker', provisionerId: 'fixture', schema: { fields: [] } }],
+      panels: [{ id: 'news', title: 'News', view: { mode: 'declarative', entry: 'hello' } }]
+    })
+    expect(registry.getExtensions(pluginThemePoint)).toHaveLength(2)
+    await registry.sync({ id: 'fixture.one', installState: 'installed-disabled' })
     expect(registry.getExtensions(pluginThemePoint)).toMatchObject([
       { contribution: { id: 'plugin.fixture.two.dark' } }
     ])
     expect(registry.getExtensions(agentWorkspaceProvisionerOptionsSlot)).toMatchObject([
       { contribution: { id: 'plugin.fixture.two.picker', provisionerId: 'fixture' } }
     ])
-    second.dispose()
+    expect(registry.getExtensions(agentRightPanelSlot)).toMatchObject([
+      { contribution: { id: 'plugin.fixture.two.news', view: { mode: 'declarative', entry: 'hello' } } }
+    ])
+    await install('fixture.two', 'trusted-worker', { themes, commands: [{ id: 'show', titleKey: 'show' }] })
+    expect(registry.getExtensions(pluginThemePoint)).toEqual([])
+    expect(registry.getExtensions(agentWorkspaceProvisionerOptionsSlot)).toEqual([])
+    expect(registry.getExtensions(agentRightPanelSlot)).toEqual([])
+    expect(commandService.has('plugin.fixture.two.show')).toBe(false)
   })
 
-  it.each([
-    { location: 'chat.message.context', target: { messageId: 'a' } },
-    { location: 'resource.context', target: { resourceId: 'notes' } }
-  ] as const)('accepts $location menu entries from a trusted manifest', ({ location, target }) => {
-    const registry = new UiPluginRegistry(pluginCommandHost)
-    const source = {
-      ...manifest,
-      contributes: {
-        ...manifest.contributes,
-        menus: [{ ...manifest.contributes.menus[0], location }]
-      }
-    }
-    const registration = registry.registerManifest(source, vi.fn())
-    try {
-      expect(menuRegistryService.resolve(location, target, { selected: true }).items).toMatchObject([{ command }])
-    } finally {
-      registration.dispose()
-    }
-  })
   it('limits public locations and static manifests to their capabilities', () => {
-    type StaticManifest = Exclude<
-      ReturnType<ReturnType<typeof createPluginManifestSchema>['parse']>,
-      { execution: 'trusted-worker' }
-    >
-    expectTypeOf<PluginMenuLocation>().toExtend<MenuId>()
-    expectTypeOf<Extract<'app.menu' | 'tray.menu', PluginMenuLocation>>().toBeNever()
+    type StaticManifest = ReturnType<ReturnType<typeof createPluginManifestSchema>['parse']>
+    expectTypeOf<StaticManifest['execution']>().toEqualTypeOf<'data' | 'declarative' | 'sandboxed-ui'>()
     expectTypeOf<Extract<StaticManifest['contributes'], { commands?: unknown[] }>>().toBeNever()
     expectTypeOf(menuRegistryService).not.toHaveProperty('register')
     expectTypeOf(windowContributions).not.toHaveProperty('replace')
     expectTypeOf(commandService).not.toHaveProperty('register')
   })
+
   it('accepts only the owning plugin’s submenu namespace', () => {
     const registry = new UiPluginRegistry(pluginCommandHost)
-    const create = (location: string) =>
-      registry.registerManifest(
-        {
-          ...manifest,
-          contributes: {
-            ...manifest.contributes,
-            menus: [{ ...manifest.contributes.menus[0], location }],
-            submenus: [{ location: 'agent.session.context', label: 'Tools', submenu: 'tools' }]
+    const create = (location: `plugin.${string}.tools`) =>
+      registry.registerPlugin(
+        defineUiPlugin({
+          id: manifest.id,
+          setup(ctx) {
+            ctx.commands.registerAll({
+              commands: [{ id: 'show', titleKey: 'show', run: vi.fn() }],
+              menus: [
+                { location, descriptor: { type: 'command', command: 'show', label: 'show' } },
+                {
+                  location: 'agent.session.context',
+                  descriptor: { type: 'submenu', label: 'Tools', submenu: 'plugin.fixture.alpha.tools' }
+                }
+              ]
+            })
           }
-        },
-        vi.fn()
+        })
       )
     expect(() => create('plugin.fixture.other.tools')).toThrow()
     const handle = create('plugin.fixture.alpha.tools')
     try {
-      expect(menuRegistryService.resolve('plugin.fixture.alpha.tools', {}, { selected: true }).items).toMatchObject([
-        { command }
-      ])
+      expect(menuRegistryService.resolve('plugin.fixture.alpha.tools', {}, {}).items).toMatchObject([{ command }])
     } finally {
       handle.dispose()
     }
   })
-  it.each(['app.menu', 'tray.menu', 'resource.other', 'resource.context.extra', 'resourceXcontext'])(
-    'rejects undeclared menu location %s',
-    (location) => {
-      const menus = [{ ...manifest.contributes.menus[0], location }]
-      expect(() => parseUiManifest({ ...manifest, contributes: { ...manifest.contributes, menus } })).toThrow()
-    }
-  )
   it('rejects direct execution escalation and malformed menu suffixes', () => {
     const registry = new UiPluginRegistry(pluginCommandHost)
     const setup = vi.fn()
@@ -297,12 +290,11 @@ describe('Plugin contribution lifetime', () => {
       ).toThrow()
     }
   })
-  it('routes menu targets and keybindings through one lazy activation, then unloads all three', async () => {
+  it('routes menu targets and keybindings through programmatic commands and unloads them together', async () => {
     const registry = new UiPluginRegistry(pluginCommandHost)
-    const run = vi.fn(async () => {})
-    const dispose = vi.fn()
-    const activate = vi.fn(async () => ({ run, dispose }))
-    const registration = registry.registerManifest(manifest, activate)
+    const run = vi.fn()
+    const activate = vi.fn(async () => {})
+    const registration = registry.registerPlugin(commandPlugin(run, activate))
     const target = { sessionId: 'one' }
     const items = () => menuRegistryService.resolve('agent.session.context', target, { selected: true }).items
     const shortcut = (ready: boolean) =>
@@ -316,56 +308,21 @@ describe('Plugin contribution lifetime', () => {
       expect(items()).toMatchObject([{ command, args: { view: 'detail' } }])
       expect(shortcut(false)).toBeUndefined()
       expect(shortcut(true)).toBe(command)
-      const other = registry.registerManifest(
-        { ...manifest, id: 'fixture.other', contributes: { commands: manifest.contributes.commands } },
-        vi.fn()
-      )
-      other.dispose()
-      expect(items()).toMatchObject([{ command, args: { view: 'detail' } }])
-      expect(shortcut(true)).toBe(command)
       expect(activate).not.toHaveBeenCalled()
       await Promise.all([
         commandService.execute(command, target, { view: 'detail' }),
         commandService.execute(command, { sessionId: 'two' })
       ])
-      expect(activate).toHaveBeenCalledExactlyOnceWith('onCommand:' + command)
-      expect(run).toHaveBeenCalledWith('show', target, { view: 'detail' })
-      expect(run).toHaveBeenCalledWith('show', { sessionId: 'two' }, undefined)
+      expect(activate).toHaveBeenCalledWith('onCommand:' + command)
+      expect(run).toHaveBeenCalledWith(target, { view: 'detail' })
+      expect(run).toHaveBeenCalledWith({ sessionId: 'two' }, undefined)
     } finally {
       registration.dispose()
     }
     expect(items()).toEqual([])
     expect(shortcut(true)).toBeUndefined()
     expect(commandService.has(command)).toBe(false)
-    await Promise.resolve()
-    expect(dispose).toHaveBeenCalledTimes(1)
   })
-  it('publishes all entries together and never exposes a rejected candidate', () => {
-    const registry = new UiPluginRegistry(pluginCommandHost)
-    const counts: number[] = []
-    const observe = () =>
-      counts.push(menuRegistryService.resolve('agent.session.context', {}, { selected: true }).items.length)
-    const stop = menuRegistryService.subscribe(observe)
-    const contributes = {
-      ...manifest.contributes,
-      menus: [...manifest.contributes.menus, { ...manifest.contributes.menus[0], label: 'other' }]
-    }
-    try {
-      expect(() =>
-        registry.registerManifest(
-          { ...manifest, contributes: { ...contributes, keybindings: [{ command: 'missing', key: 'A' }] } },
-          vi.fn()
-        )
-      ).toThrow()
-      expect(counts).toEqual([])
-      const reg = registry.registerManifest({ ...manifest, contributes }, vi.fn())
-      reg.dispose()
-      expect(counts).toEqual([2, 0])
-    } finally {
-      stop()
-    }
-  })
-
   it('restores replacement consent from settings and revokes it when the page is removed', async () => {
     const registry = new UiPluginRegistry(pluginCommandHost)
     let page: { dispose(): void }
@@ -402,83 +359,36 @@ describe('Plugin contribution lifetime', () => {
     }
   })
 
-  it('releases every activated worker and its commands over repeated installs', async () => {
-    const registry = new UiPluginRegistry(pluginCommandHost)
-    const dispose = vi.fn()
-    let subscriptions = 0
-    const on = vi.spyOn(ipcApi, 'on').mockImplementation(() => {
-      subscriptions++
-      return () => {
-        subscriptions--
-      }
-    })
-    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue({ generation: 0, values: {} })
-    const install = () =>
-      registry.registerManifest(
-        {
-          ...manifest,
-          contributes: {
-            ...manifest.contributes,
-            commands: [{ ...manifest.contributes.commands[0], replaces: 'app.search' }],
-            settings: {
-              titleKey: 'settings',
-              schema: [{ key: COMMAND_REPLACEMENT_SETTING, type: 'boolean', labelKey: 'replace', defaultValue: false }]
-            }
-          }
-        },
-        async () => ({ run: vi.fn(), dispose })
-      )
-    try {
-      for (let i = 0; i < 100; i++) {
-        const reg = install()
-        try {
-          expect(subscriptions).toBeGreaterThan(0)
-          await commandService.execute(command)
-        } finally {
-          reg.dispose()
-        }
-        expect(subscriptions).toBe(0)
-        expect(commandService.has(command)).toBe(false)
-        expect(menuRegistryService.has('agent.session.context')).toBe(false)
-      }
-      await Promise.resolve()
-      expect(dispose).toHaveBeenCalledTimes(100)
-    } finally {
-      on.mockRestore()
-      request.mockRestore()
-    }
-  })
-  it('prevents a late activation from installing a handler after disable', async () => {
+  it('prevents a late activation from running a command after disable', async () => {
     const registry = new UiPluginRegistry(pluginCommandHost)
     const run = vi.fn()
-    const dispose = vi.fn()
-    const registration = registry.registerManifest(manifest, async () => ({ run, dispose }))
+    const registration = registry.registerPlugin(commandPlugin(run, async () => {}))
     const result = commandService.execute(command)
     registration.dispose()
     await expect(result).rejects.toThrow(/unloaded/)
     expect(run).not.toHaveBeenCalled()
     expect(commandService.has(command)).toBe(false)
-    expect(dispose).toHaveBeenCalledTimes(1)
   })
-  it('rejects privilege escalation and future engines while accepting pure options schemas', () => {
-    expect(getPluginManifestJsonSchema()).toHaveProperty('oneOf')
-    for (const execution of ['data', 'declarative', 'sandboxed-ui'])
-      expect(() => parseUiManifest({ ...manifest, execution })).toThrow()
-    expect(() => parseUiManifest({ ...manifest, engines: { cherry: 2 } })).toThrow()
-    const options = {
-      id: 'picker',
-      provisionerId: 'fixture',
-      schema: { fields: [{ key: 'label', label: 'Label', type: 'text' }] }
+
+  it('rejects executable profiles and future engines even without any commands', () => {
+    expect(() => parseUiManifest({ ...manifest, execution: 'trusted-worker', contributes: {} })).toThrow()
+    expect(() => parseUiManifest({ ...manifest, execution: 'data', contributes: {}, engines: { cherry: 2 } })).toThrow()
+  })
+
+  it.each(['data', 'declarative', 'sandboxed-ui'])('rejects executable contributions in %s', (execution) => {
+    const settings = {
+      titleKey: 'settings',
+      schema: [{ key: COMMAND_REPLACEMENT_SETTING, type: 'boolean', labelKey: 'replace', defaultValue: false }]
     }
-    const registry = new UiPluginRegistry(pluginCommandHost)
-    const data = { ...manifest, execution: 'declarative', contributes: { workspaceOptions: [options] } }
-    expect(() =>
-      parseUiManifest({ ...data, contributes: { workspaceOptions: [{ ...options, component: () => null }] } })
-    ).toThrow()
-    expect(() => registry.registerManifest(data, vi.fn())).toThrow()
-    registry.registerManifest(data)
-    expect(registry.getExtensions(agentWorkspaceProvisionerOptionsSlot)).toMatchObject([
-      { contribution: { ...options, id: 'plugin.fixture.alpha.picker' } }
-    ])
+    for (const contributes of [
+      { settings },
+      { commands: [] },
+      { menus: [] },
+      { submenus: [] },
+      { keybindings: [] },
+      { hooks: [] }
+    ]) {
+      expect(() => parseUiManifest({ ...manifest, execution, contributes })).toThrow()
+    }
   })
 })
