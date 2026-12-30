@@ -865,6 +865,28 @@ describe('classifyErrorCategory invalid inline image', () => {
   })
 })
 
+describe('Groq token rate limits with billing links (#31113)', () => {
+  const text =
+    '413: {"error":{"message":"Request too large for model llama-3.3-70b-versatile on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+
+  it.each([undefined, 413, 429])('keeps a billing URL from overriding rate limiting at status %s', (status) => {
+    expect(classifyErrorCategory({ text, status })).toBe('rate_limit')
+    expect(isQuotaErrorMessage(text)).toBe(false)
+  })
+
+  it.each(['insufficient_quota', 'billing_hard_limit_reached', 'insufficient balance', 'Payment Required'])(
+    'preserves genuine exhaustion alongside rate-limit wording: %s',
+    (signal) => {
+      expect(classifyErrorCategory({ text: `${text}\n${signal}`, status: 429 })).toBe('quota')
+      expect(isQuotaErrorMessage(`${text}\n${signal}`)).toBe(true)
+    }
+  )
+
+  it('keeps payment-required status ahead of a rate-limit message', () => {
+    expect(classifyErrorCategory({ text, status: 402 })).toBe('quota')
+  })
+})
+
 describe('credit-balance rejection classification', () => {
   it.each([
     'Request rejected (429) · Your credit balance is running low for account <organization id>, please recharge immediately to avoid service disruption',

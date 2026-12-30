@@ -3,11 +3,26 @@ import { describe, expect, it } from 'vitest'
 import { classifyAiSdkFailure } from '@main/ai/runtime/aiSdk/failureFacts'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
+import { classifyErrorCategory } from '@shared/utils/errorCategory'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import { nativeOutcomeTerminal, normalizeCompactionContentFilterError } from '../nativeSubmission'
 
 describe('nativeOutcomeTerminal', () => {
+  it('keeps Groq token throttling recognizable after native submission and serialization', () => {
+    const message =
+      '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model_error', message }
+    })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+    const error = serializeError(terminal.error)
+    expect(classifyErrorCategory({ text: error.message ?? '' })).toBe('rate_limit')
+    expect(error.message).toContain('Please reduce your message size and try again')
+  })
+
   it.each([
     ['net::ERR_SSL_BAD_RECORD_MAC_ALERT', 'proxy'],
     ['net::ERR_CONNECTION_RESET', 'stream'],

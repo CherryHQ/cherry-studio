@@ -146,7 +146,9 @@ export function parseInsufficientCreditMaxTokens(text: string): { requested: num
 
 export function isQuotaErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
-  return isQuotaExhaustionMessage(msg) || msg.includes('billing') || msg.includes('payment')
+  // Upgrade links in rate-limit responses do not establish an exhausted balance.
+  const billingText = RATE_LIMIT_STATEMENT.test(msg) ? msg.replace(/https?:\/\/[^\s"'<>]+/g, '') : msg
+  return isQuotaExhaustionMessage(msg) || billingText.includes('billing') || billingText.includes('payment')
 }
 
 // A provider that rejects the image data itself can still headline the error "too many requests".
