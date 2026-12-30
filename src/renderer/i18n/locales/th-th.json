@@ -100,6 +100,8 @@
   "agent.channels.qrSetup.hint": "สแกนเพื่อสร้างหรืออนุมัติบอท ข้อมูลรับรองจะถูกบันทึกอัตโนมัติ จากนั้นผูก Agent และเปิดใช้ช่องทาง โปรดปิดช่องทางที่ทำงานอยู่ก่อนเชื่อมต่อใหม่ หรือจะกรอกข้อมูลรับรองเองก็ได้",
   "agent.channels.qrSetup.pending": "สแกนด้วยแอปมือถือของช่องทางนั้นแล้วยืนยันการอนุมัติ",
   "agent.channels.qrSetup.start": "เชื่อมต่อด้วย QR Code",
+  "agent.channels.security.assistantCommandsAllowedChats": "หากคุณเลือก “อนุมัติแทนฉัน” หรือ “เต็มรูปแบบ” หรือรับค่าใดค่าหนึ่งมาจากเอเจนต์ ทุกคนในแชทที่อนุญาตจะสามารถสั่งให้ Cherry Assistant เรียกใช้คำสั่งบนคอมพิวเตอร์เครื่องนี้ได้",
+  "agent.channels.security.assistantCommandsAnyone": "หากคุณเลือก “อนุมัติแทนฉัน” หรือ “เต็มรูปแบบ” หรือรับค่าใดค่าหนึ่งมาจากเอเจนต์ ทุกคนที่ส่งข้อความถึงบอตนี้ได้จะสามารถสั่งให้ Cherry Assistant เรียกใช้คำสั่งบนคอมพิวเตอร์เครื่องนี้ได้",
   "agent.channels.security.inheritFromAgent": "รับค่าจากเอเจนต์",
   "agent.channels.security.inheritFromAgentMode": "สืบทอดจากเอเจนต์ ({{mode}})",
   "agent.channels.security.permissionMode": "โหมดสิทธิ์ของแชนแนล",

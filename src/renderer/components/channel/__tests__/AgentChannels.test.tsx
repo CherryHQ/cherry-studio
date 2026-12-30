@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import zhCN from '@renderer/i18n/locales/zh-cn.json'
 
 import { AgentChannels } from '../AgentChannels'
 
@@ -70,12 +71,13 @@ beforeEach(() => {
   }))
 })
 
-function renderPage(presentation?: 'profile') {
+function renderPage(presentation?: 'profile', isCherryAssistant = false) {
   return render(
     <AgentChannels
       agentId="agent-1"
       agentType="pi-durable"
       permissionMode="default"
+      isCherryAssistant={isCherryAssistant}
       portalContainer={null}
       presentation={presentation}
     />
@@ -120,6 +122,37 @@ describe('AgentChannels', () => {
     await user.click(config.getByRole('button', { name: '删除' }))
 
     expect(await screen.findByText('确定删除频道「Team Feishu」？')).toBeVisible()
+  })
+
+  describe('who can have Cherry Assistant run commands', () => {
+    const notice = (key: 'assistantCommandsAnyone' | 'assistantCommandsAllowedChats') =>
+      zhCN[`agent.channels.security.${key}`]
+
+    it.each([
+      ['telegram', { bot_token: 'token', allowed_chat_ids: [] }, 'assistantCommandsAnyone'],
+      ['telegram', { bot_token: 'token', allowed_chat_ids: ['1'] }, 'assistantCommandsAllowedChats'],
+      ['discord', { bot_token: 'token', allowed_channel_ids: ['channel:1'] }, 'assistantCommandsAllowedChats'],
+      ['wecom', { bot_id: 'b', secret: 's', allowed_chat_ids: [], allowed_user_ids: [] }, 'assistantCommandsAnyone'],
+      ['dingtalk', { client_id: 'c', allowed_chat_ids: ['g'], allowed_user_ids: [] }, 'assistantCommandsAllowedChats']
+    ] as const)('follows the allowlist of a %s channel with %j', async (type, config, expected) => {
+      channels = [channel('c1', 'agent-1', 'Team bot', { type, config })]
+      const user = userEvent.setup()
+      renderPage(undefined, true)
+      await user.click(screen.getByRole('button', { name: '编辑 Team bot' }))
+
+      const setting = await screen.findByRole('combobox', { name: '频道权限模式' })
+      expect(setting).toHaveAccessibleDescription(notice(expected))
+    })
+
+    it('is not mentioned for another Agent', async () => {
+      const user = userEvent.setup()
+      renderPage()
+      await user.click(screen.getByRole('button', { name: '编辑 Team bot' }))
+
+      expect(await screen.findByRole('combobox', { name: '频道权限模式' })).toBeInTheDocument()
+      expect(screen.queryByText(notice('assistantCommandsAnyone'))).not.toBeInTheDocument()
+      expect(screen.queryByText(notice('assistantCommandsAllowedChats'))).not.toBeInTheDocument()
+    })
   })
 
   it("lists only this Agent's channels", () => {

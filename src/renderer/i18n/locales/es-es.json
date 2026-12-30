@@ -100,6 +100,8 @@
   "agent.channels.qrSetup.hint": "Escanea para crear o autorizar un bot. Las credenciales se guardan automáticamente; después vincula un Agent y activa el canal. Desactiva el canal antes de volver a conectarlo. También puedes introducir las credenciales manualmente.",
   "agent.channels.qrSetup.pending": "Escanea con la aplicación móvil de la plataforma y confirma la autorización.",
   "agent.channels.qrSetup.start": "Conectar con código QR",
+  "agent.channels.security.assistantCommandsAllowedChats": "Si eliges «Aprobar por mí» o «Acceso completo», o heredas uno de ellos, cualquier persona de los chats permitidos puede hacer que Cherry Assistant ejecute comandos en este ordenador.",
+  "agent.channels.security.assistantCommandsAnyone": "Si eliges «Aprobar por mí» o «Acceso completo», o heredas uno de ellos, cualquier persona que pueda escribir a este bot puede hacer que Cherry Assistant ejecute comandos en este ordenador.",
   "agent.channels.security.inheritFromAgent": "Heredar del agente",
   "agent.channels.security.inheritFromAgentMode": "Heredar del agente ({{mode}})",
   "agent.channels.security.permissionMode": "Modo de Permisos del Canal",

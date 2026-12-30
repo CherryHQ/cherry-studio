@@ -54,6 +54,7 @@ import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 import { cn } from '@renderer/utils/style'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { AgentPermissionMode, AgentType } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ChannelStatus } from '@shared/data/types/channel'
@@ -180,8 +181,14 @@ type EditModalProps = {
   onDelete: (id: string) => void
 }
 
-/** An Agent a channel can bind to, with what decides which permission overrides the channel may pick. */
-type ChannelAgentOption = { id: string; name: string; type: AgentType; permissionMode: AgentPermissionMode }
+/** An Agent a channel can bind to, with what the channel's permission setting offers and says for it. */
+type ChannelAgentOption = {
+  id: string
+  name: string
+  type: AgentType
+  permissionMode: AgentPermissionMode
+  isCherryAssistant: boolean
+}
 
 const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, onSave, onDelete }) => {
   const { t } = useTranslation()
@@ -250,6 +257,7 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
       // Only modes the bound Agent's runtime can run, so Pi never offers Plan.
       agentPermissionMode={boundAgent?.permissionMode}
       permissionModes={boundAgent ? AGENT_RUNTIME_CAPABILITIES[boundAgent.type].permissionModes : undefined}
+      isCherryAssistant={boundAgent?.isCherryAssistant}
       onRemove={() => channel && onDelete(channel.id)}>
       <div className="contents">
         <Label htmlFor={agentSelectId} className="font-normal text-sm">
@@ -426,7 +434,8 @@ const ChannelsSettings: FC = () => {
         id: a.id,
         name: a.name ?? a.id,
         type: a.type,
-        permissionMode: normalizePermissionMode(a.configuration?.permission_mode)
+        permissionMode: normalizePermissionMode(a.configuration?.permission_mode),
+        isCherryAssistant: a.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT
       })),
     [agentList]
   )

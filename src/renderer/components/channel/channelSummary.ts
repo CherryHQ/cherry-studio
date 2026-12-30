@@ -4,6 +4,11 @@ import { permissionModeCards } from '@renderer/utils/agent'
 
 import type { ChannelData } from './channelTypes'
 
+/** The chats a channel is limited to; an empty list admits every chat. */
+export function allowedChatIds(config: ChannelData['config']): string[] {
+  return (config.allowed_chat_ids ?? config.allowed_channel_ids ?? []) as string[]
+}
+
 /** One-line channel summary: Feishu domain, allowed chats, and the permission mode in force. */
 export function channelSummary(
   t: TFunction,
@@ -14,7 +19,7 @@ export function channelSummary(
     const card = permissionModeCards.find((item) => item.mode === mode)
     return card ? t(card.titleKey, card.titleFallback) : ''
   }
-  const ids = (channel.config.allowed_chat_ids ?? channel.config.allowed_channel_ids ?? []) as string[]
+  const ids = allowedChatIds(channel.config)
   return [
     channel.type === 'feishu'
       ? t(channel.config.domain === 'lark' ? 'agent.channels.feishu.domainLark' : 'agent.channels.feishu.domainFeishu')

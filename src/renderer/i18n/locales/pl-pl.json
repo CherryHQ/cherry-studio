@@ -100,6 +100,8 @@
   "agent.channels.qrSetup.hint": "Zeskanuj, aby utworzyć lub autoryzować bota. Dane uwierzytelniające są zapisywane automatycznie; następnie powiąż agenta i włącz kanał. Wyłącz aktywny kanał przed ponownym połączeniem. Możesz także wprowadzić dane uwierzytelniające ręcznie.",
   "agent.channels.qrSetup.pending": "Zeskanuj aplikacją mobilną danego kanału i potwierdź autoryzację.",
   "agent.channels.qrSetup.start": "Połącz za pomocą kodu QR",
+  "agent.channels.security.assistantCommandsAllowedChats": "Jeśli wybierzesz „Zatwierdzaj za mnie” lub „Pełny dostęp” albo odziedziczysz jeden z nich, każdy w dozwolonych czatach może zlecić Cherry Assistant wykonywanie poleceń na tym komputerze.",
+  "agent.channels.security.assistantCommandsAnyone": "Jeśli wybierzesz „Zatwierdzaj za mnie” lub „Pełny dostęp” albo odziedziczysz jeden z nich, każdy, kto może napisać do tego bota, może zlecić Cherry Assistant wykonywanie poleceń na tym komputerze.",
   "agent.channels.security.inheritFromAgent": "Dziedzicz z agenta",
   "agent.channels.security.inheritFromAgentMode": "Dziedzicz z agenta ({{mode}})",
   "agent.channels.security.permissionMode": "Tryb uprawnień kanału",

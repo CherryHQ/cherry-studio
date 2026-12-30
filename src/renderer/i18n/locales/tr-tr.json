@@ -100,6 +100,8 @@
   "agent.channels.qrSetup.hint": "Bot oluşturmak veya yetkilendirmek için tarayın. Kimlik bilgileri otomatik kaydedilir; ardından bir Agent bağlayıp kanalı etkinleştirin. Yeniden bağlanmadan önce kanalı devre dışı bırakın. Bilgileri elle de girebilirsiniz.",
   "agent.channels.qrSetup.pending": "Platformun mobil uygulamasıyla tarayıp yetkilendirmeyi onaylayın.",
   "agent.channels.qrSetup.start": "QR koduyla bağlan",
+  "agent.channels.security.assistantCommandsAllowedChats": "“Benim Yerime Onayla” veya “Tam Erişim” seçeneğini belirlerseniz ya da bunlardan birini devralırsanız, izin verilen sohbetlerdeki herkes Cherry Assistant'a bu bilgisayarda komut çalıştırtabilir.",
+  "agent.channels.security.assistantCommandsAnyone": "“Benim Yerime Onayla” veya “Tam Erişim” seçeneğini belirlerseniz ya da bunlardan birini devralırsanız, bu bota mesaj gönderebilen herkes Cherry Assistant'a bu bilgisayarda komut çalıştırtabilir.",
   "agent.channels.security.inheritFromAgent": "Ajandan devral",
   "agent.channels.security.inheritFromAgentMode": "Ajandan devral ({{mode}})",
   "agent.channels.security.permissionMode": "Kanal İzin Modu",

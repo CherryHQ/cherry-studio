@@ -100,6 +100,8 @@
   "agent.channels.qrSetup.hint": "扫码创建或授权机器人，凭据将自动保存。然后绑定智能体并启用频道。重新连接前请先停用频道，也可手动填写凭据。",
   "agent.channels.qrSetup.pending": "请用对应平台的手机应用扫码并确认授权。",
   "agent.channels.qrSetup.start": "扫码连接",
+  "agent.channels.security.assistantCommandsAllowedChats": "选择「智能批准」或「完全访问」，或者继承到其中之一后，允许的会话里的人都可以让 Cherry 小助手在这台电脑上执行命令。",
+  "agent.channels.security.assistantCommandsAnyone": "选择「智能批准」或「完全访问」，或者继承到其中之一后，能给这个机器人发消息的人都可以让 Cherry 小助手在这台电脑上执行命令。",
   "agent.channels.security.inheritFromAgent": "继承智能体设置",
   "agent.channels.security.inheritFromAgentMode": "继承智能体设置（{{mode}}）",
   "agent.channels.security.permissionMode": "频道权限模式",

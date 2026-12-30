@@ -100,6 +100,8 @@
   "agent.channels.qrSetup.hint": "Quét để tạo hoặc cấp quyền cho bot. Thông tin xác thực được lưu tự động; sau đó liên kết Agent và bật kênh. Tắt kênh trước khi kết nối lại. Bạn cũng có thể nhập thông tin thủ công.",
   "agent.channels.qrSetup.pending": "Quét bằng ứng dụng di động của nền tảng và xác nhận cấp quyền.",
   "agent.channels.qrSetup.start": "Kết nối bằng mã QR",
+  "agent.channels.security.assistantCommandsAllowedChats": "Nếu bạn chọn “Phê duyệt thay tôi” hoặc “Toàn quyền truy cập”, hoặc kế thừa một trong hai, bất kỳ ai trong các cuộc trò chuyện được phép đều có thể yêu cầu Cherry Assistant chạy lệnh trên máy tính này.",
+  "agent.channels.security.assistantCommandsAnyone": "Nếu bạn chọn “Phê duyệt thay tôi” hoặc “Toàn quyền truy cập”, hoặc kế thừa một trong hai, bất kỳ ai có thể nhắn tin cho bot này đều có thể yêu cầu Cherry Assistant chạy lệnh trên máy tính này.",
   "agent.channels.security.inheritFromAgent": "Kế thừa từ Agent",
   "agent.channels.security.inheritFromAgentMode": "Kế thừa từ tác tử ({{mode}})",
   "agent.channels.security.permissionMode": "Chế độ Quyền của Kênh",

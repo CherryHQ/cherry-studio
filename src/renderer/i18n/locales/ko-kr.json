@@ -100,6 +100,8 @@
   "agent.channels.qrSetup.hint": "스캔하여 봇을 만들거나 승인하세요. 인증 정보는 자동으로 저장됩니다. 그런 다음 에이전트를 연결하고 채널을 활성화하세요. 다시 연결하기 전에 활성 채널을 비활성화하세요. 인증 정보를 직접 입력할 수도 있습니다.",
   "agent.channels.qrSetup.pending": "채널의 모바일 앱으로 스캔하고 승인을 확인하세요.",
   "agent.channels.qrSetup.start": "QR 코드로 연결",
+  "agent.channels.security.assistantCommandsAllowedChats": "‘대신 승인’ 또는 ‘전체 접근’을 선택하거나 둘 중 하나를 상속하면, 허용된 채팅에 있는 누구나 Cherry Assistant가 이 컴퓨터에서 명령을 실행하게 할 수 있습니다.",
+  "agent.channels.security.assistantCommandsAnyone": "‘대신 승인’ 또는 ‘전체 접근’을 선택하거나 둘 중 하나를 상속하면, 이 봇에 메시지를 보낼 수 있는 누구나 Cherry Assistant가 이 컴퓨터에서 명령을 실행하게 할 수 있습니다.",
   "agent.channels.security.inheritFromAgent": "에이전트 설정 상속",
   "agent.channels.security.inheritFromAgentMode": "에이전트 설정 따르기 ({{mode}})",
   "agent.channels.security.permissionMode": "채널 권한 모드",

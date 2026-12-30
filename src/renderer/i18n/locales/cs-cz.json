@@ -100,6 +100,8 @@
   "agent.channels.qrSetup.hint": "Naskenováním vytvoříte nebo autorizujete bota. Přihlašovací údaje se uloží automaticky; poté svažte agenta a zapněte kanál. Před novým připojením vypněte aktivní kanál. Přihlašovací údaje můžete zadat i ručně.",
   "agent.channels.qrSetup.pending": "Naskenujte QR kód v mobilní aplikaci příslušné platformy a potvrďte autorizaci.",
   "agent.channels.qrSetup.start": "Připojit pomocí QR kódu",
+  "agent.channels.security.assistantCommandsAllowedChats": "Pokud zvolíte „Schválit za mě“ nebo „Plný přístup“, nebo některý z nich převezmete od agenta, může kdokoli v povolených chatech nechat Cherry Assistant spouštět příkazy na tomto počítači.",
+  "agent.channels.security.assistantCommandsAnyone": "Pokud zvolíte „Schválit za mě“ nebo „Plný přístup“, nebo některý z nich převezmete od agenta, může kdokoli, kdo může tomuto botovi napsat, nechat Cherry Assistant spouštět příkazy na tomto počítači.",
   "agent.channels.security.inheritFromAgent": "Převzít od agenta",
   "agent.channels.security.inheritFromAgentMode": "Zdědit od agenta ({{mode}})",
   "agent.channels.security.permissionMode": "Režim oprávnění kanálu",
