@@ -419,11 +419,42 @@ describe('buildFallbackModels', () => {
     const [resolve] = buildFallbackModels({
       ...baseArgs,
       primaryUniqueModelId: 'google::gemini',
-      requiredNativeFileSupport: { ...NO_NATIVE_SUPPORT, audio: true, audioInputs: [{ mediaType, encodedBytes }] },
+      requiredNativeFileSupport: {
+        ...NO_NATIVE_SUPPORT,
+        audio: true,
+        audioInputs: [{ mediaType, encodedBytes, role: 'user' }]
+      },
       retryPolicy: policy(['openai::gpt-audio'])
     })
     expect((await resolve()) !== null).toBe(supported)
   })
+
+  it.each(['openai-chat', 'openai-responses'] as const)(
+    'skips %s fallback when assistant audio is replayed alongside user audio',
+    async (audioInputPolicy) => {
+      getByKey.mockReturnValue(makeModel({ capabilities: [AUDIO] }))
+      stubBuildAgentParams('gpt-audio')
+      buildAgentParams.mockResolvedValue({
+        ...(await buildAgentParams()),
+        nativeFileSupport: { ...ALL_NATIVE_SUPPORT, audioInputPolicy }
+      })
+      const [resolve] = buildFallbackModels({
+        ...baseArgs,
+        primaryUniqueModelId: 'google::gemini',
+        requiredNativeFileSupport: {
+          ...NO_NATIVE_SUPPORT,
+          audio: true,
+          audioInputs: [
+            { mediaType: 'audio/wav', encodedBytes: 512, role: 'user' },
+            { mediaType: 'audio/wav', encodedBytes: 512, role: 'assistant' }
+          ]
+        },
+        retryPolicy: policy(['openai::gpt-audio'])
+      })
+      expect(await resolve()).toBeNull()
+      expect(resolveLanguageModel).not.toHaveBeenCalled()
+    }
+  )
 
   it('gates native PDF support after resolving fallback provider parameters', async () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::pdf', providerId: 'anthropic' }))

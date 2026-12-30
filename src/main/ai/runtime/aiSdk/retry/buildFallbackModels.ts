@@ -223,7 +223,9 @@ async function resolveFallback(
 
   // A fallback reuses the primary's native parts without running attachment routing again.
   if (
-    required.audioInputs?.some(({ mediaType, encodedBytes }) => {
+    required.audioInputs?.some(({ mediaType, encodedBytes, role }) => {
+      // OpenAI converters only preserve audio file parts in user messages.
+      if (role === 'assistant' && nativeFileSupport.audioInputPolicy) return true
       if (nativeFileSupport.audioInputPolicy === 'openai-chat') return unsupportedOpenAIChatAudio(mediaType)
       if (nativeFileSupport.audioInputPolicy === 'openai-responses')
         return openAIResponsesAudioRejection(mediaType, encodedBytes)

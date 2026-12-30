@@ -213,7 +213,7 @@ export function resolveRequiredNativeFileSupport(
   if (!messages) return NO_NATIVE_FILE_REQUIREMENTS
   const required: MutableNativeFileSupport = { ...NO_NATIVE_FILE_REQUIREMENTS }
   for (const message of messages) {
-    const m = message as { parts?: unknown[]; content?: unknown }
+    const m = message as { role?: string; parts?: unknown[]; content?: unknown }
     const parts = Array.isArray(m.parts) ? m.parts : Array.isArray(m.content) ? m.content : []
     for (const part of parts) {
       const p = part as { type?: string; mediaType?: string; url?: string; data?: unknown }
@@ -226,7 +226,8 @@ export function resolveRequiredNativeFileSupport(
         required.audioInputs ??= []
         required.audioInputs.push({
           mediaType: p.mediaType,
-          encodedBytes: audioDataUrlBytes(p.mediaType, p.data ?? p.url)
+          encodedBytes: audioDataUrlBytes(p.mediaType, p.data ?? p.url),
+          role: m.role === 'assistant' ? 'assistant' : 'user'
         })
       } else if (p.mediaType === 'application/pdf' && primarySupport.pdf) required.pdf = true
     }

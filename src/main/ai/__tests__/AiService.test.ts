@@ -1303,9 +1303,15 @@ describe('AiService', () => {
     expect(mockApplicationGet).not.toHaveBeenCalled()
   })
 
-  it.each(['parts', 'content'])('checks only audio still present in the replayed %s', (field) => {
+  it.each([
+    ['parts', 'user'],
+    ['content', 'user'],
+    ['parts', 'assistant'],
+    ['content', 'assistant']
+  ] as const)('checks only audio still present in the replayed %s (%s)', (field, role) => {
     const messages = [
       {
+        role,
         [field]: [
           { type: 'text', text: '[audio attachment "old.ogg" omitted]' },
           {
@@ -1320,7 +1326,7 @@ describe('AiService', () => {
       resolveRequiredNativeFileSupport(messages, { image: false, pdf: false, audio: true, video: false })
     ).toMatchObject({
       audio: true,
-      audioInputs: [{ mediaType: 'audio/wav', encodedBytes: 'data:audio/wav;base64,YQ=='.length }]
+      audioInputs: [{ mediaType: 'audio/wav', encodedBytes: 'data:audio/wav;base64,YQ=='.length, role }]
     })
   })
 

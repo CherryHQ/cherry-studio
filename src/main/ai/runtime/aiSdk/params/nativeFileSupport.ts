@@ -35,7 +35,7 @@ export interface NativeFileSupport {
 
 /** Native file parts left in the primary request and reused unchanged on retry. */
 export interface RequiredNativeFileSupport extends NativeFileSupport {
-  readonly audioInputs?: { mediaType: string; encodedBytes: number }[]
+  readonly audioInputs?: { mediaType: string; encodedBytes: number; role: 'user' | 'assistant' }[]
 }
 
 /** Resolved request routing needed to identify the actual AI SDK converter. */
