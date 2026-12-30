@@ -330,6 +330,7 @@ vi.mock('@application', () => ({
         'feature.backup.temp': '/mock/temp/backup',
         'feature.backup.restore.file': '/mock/userData/Data/restore-journal.json',
         'feature.backup.restore.staging': '/mock/userData/restore-staging',
+        'feature.agents.launch_overlays': '/mock/userData/Data/Agents/LaunchOverlays',
         'feature.agents.claude.root': '/mock/userData/Data/Agents/.claude'
       }
       const base = paths[key] ?? '/mock/unknown'
@@ -691,7 +692,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockStatfs).toHaveBeenCalledWith('/mock/temp/backup/create-operation-id/Data')
   })
 
-  it('copies Data while excluding transient SQLite sidecars and the restore journal', async () => {
+  it('copies persistent Data while excluding SQLite sidecars, the restore journal and CLI launch overlays', async () => {
     vi.mocked(fs.pathExists).mockImplementation(async (entryPath) => {
       return ['/mock/userData/cache.json', '/mock/userData/Data'].includes(String(entryPath))
     })
@@ -711,6 +712,9 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(options.excludeRelativePath('cherrystudio.sqlite-shm')).toBe(true)
     expect(options.excludeRelativePath('restore-journal.json')).toBe(true)
     expect(options.excludeRelativePath('restore-journal.json.tmp')).toBe(true)
+    expect(options.excludeRelativePath('Agents/LaunchOverlays')).toBe(true)
+    expect(options.excludeRelativePath('Agents/LaunchOverlays-old')).toBe(false)
+    expect(options.excludeRelativePath('Files/LaunchOverlays')).toBe(false)
     expect(options.excludeRelativePath('Agents/.claude/projects/session.jsonl')).toBe(false)
     expect(options.excludeRelativePath('Files/document.pdf')).toBe(false)
   })
