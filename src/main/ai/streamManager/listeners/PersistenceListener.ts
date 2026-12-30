@@ -25,6 +25,7 @@ import {
   dropEmptyContentParts,
   finalizeInterruptedParts,
   hasRenderableTurnContent,
+  isReasoningWithoutAnswer,
   type PersistenceBackend,
   stripTransientStatusParts
 } from '../persistence/PersistenceBackend'
@@ -74,7 +75,14 @@ export class PersistenceListener implements StreamListener {
   async onDone(result: StreamDoneResult): Promise<void> {
     if (!this.owns(result.modelId)) return
     const prepared = this.prepareFinalMessage(result.finalMessage, 'success')
-    if (!this.opts.allowEmptySuccess && !hasRenderableTurnContent(prepared?.parts)) {
+    // Single empty-turn owner (see #21340): a turn with no renderable content
+    // downgrades here and the manager propagates `downgradedError` to later
+    // listeners. #19314 extends "no content" to reasoning-without-answer: a
+    // reasoning panel alone is turn content on main, but with no final answer
+    // behind it the turn must still end as a retryable error, not a blank
+    // `success`. Both cases use the one `turn.no_content` sentinel.
+    const isEmptyTurn = !hasRenderableTurnContent(prepared?.parts) || isReasoningWithoutAnswer(prepared?.parts)
+    if (!this.opts.allowEmptySuccess && isEmptyTurn) {
       const error = createTerminalSentinelError('turn.no_content')
       const failure = toExecutionFailure(error, result.modelId, 'host')
       const withErrorPart = mergeErrorIntoMessage(
