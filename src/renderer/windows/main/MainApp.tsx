@@ -30,6 +30,7 @@ import { useMainWindowNavigation } from '@renderer/hooks/tab'
 import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreferenceSync'
 import { useForegroundAnalytics } from '@renderer/hooks/useForegroundAnalytics'
 import { useIsPrivacyUpdateRequired } from '@renderer/hooks/useIsPrivacyUpdateRequired'
+import { useRecognitionLanguagePreparation } from '@renderer/hooks/useRecognitionLanguagePreparation'
 import { useStorageMonitorNotification } from '@renderer/hooks/useStorageMonitorNotification'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
 import { ipcApi } from '@renderer/ipc'
@@ -101,6 +102,7 @@ function BootFallback(): React.ReactElement {
 function MainWindowRuntime(): null {
   useWindowRuntime()
   useAutoReadPreferenceSync()
+  useRecognitionLanguagePreparation()
   useMainWindowNavigation()
 
   // Register the real (component-layer) image-mode popup behind the services seam.

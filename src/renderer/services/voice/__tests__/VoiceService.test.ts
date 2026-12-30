@@ -153,6 +153,44 @@ describe('VoiceService state ownership', () => {
     })
   })
 
+  it.each([
+    [
+      'the interface language while Language is Auto',
+      { modelId: '', language: '' },
+      { language: { source: TranscriptionLanguageSource.Interface, locale: 'zh-CN' } }
+    ],
+    [
+      'the chosen model and language',
+      { modelId: APPLE_ASR_MODEL_ID, language: 'ja-JP' },
+      { modelId: APPLE_ASR_MODEL_ID, language: { source: TranscriptionLanguageSource.Explicit, locale: 'ja-JP' } }
+    ]
+  ])('asks Main to prepare %s', async (_name, preferences, expected) => {
+    await i18n.changeLanguage('zh-CN')
+    request.mockResolvedValue('preparing')
+    const service = new VoiceService({
+      ipc: { request, on },
+      ownerWindow,
+      readTranscriptionPreferences: async () => preferences
+    })
+
+    await expect(service.prepareTranscriptionLanguage()).resolves.toBe('preparing')
+
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith('ai.transcription.asset.prepare', expected)
+  })
+
+  it('sends no preparation request while recognition is Off', async () => {
+    const service = new VoiceService({
+      ipc: { request, on },
+      ownerWindow,
+      readTranscriptionPreferences: async () => ({ modelId: 'off', language: 'zh-CN' })
+    })
+
+    await expect(service.prepareTranscriptionLanguage()).resolves.toBeNull()
+
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it('resolves a captured recognition selection without reading preferences again', async () => {
     const readTranscriptionPreferences = vi.fn(async () => ({ modelId: FUNASR_MODEL_ID, language: 'en-US' }))
     request.mockResolvedValue({
