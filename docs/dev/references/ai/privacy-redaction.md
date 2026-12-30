@@ -15,7 +15,7 @@ sources:
   - src/main/ai/localModel/runtime/utilityEntries/inferenceRedactionHandlers.ts
   - src/main/ai/contextBuild/resolveCompressionModel.ts
   - src/main/ai/tools/adapters/aiSdk/repair.ts
-  - src/main/features/apiGateway/tokens/remoteAnthropicCount.ts
+  - src/main/ai/tokens/remoteAnthropicCount.ts
   - src/main/ai/runtime/aiSdk/retry/createRetryableWrap.ts
   - src/main/ipc/handlers/redaction.ts
   - src/shared/ipc/schemas/redaction.ts
@@ -69,13 +69,13 @@ False-positive filtering (`filters/falsePositiveFilter.ts`) honors exact whiteli
 
 ## Rules and whitelist ownership
 
-The `feature.redaction.settings` preference holds switches, policies and exemption IDs. Migrations 0069 and 0070 create `redaction_rule` and `redaction_whitelist`, then move previously saved entries in order and remove both arrays from the preference in one transaction. These user-authored records persist as local text until deleted. Clearing the encrypted audit history does not remove them.
+The `feature.redaction.settings` preference holds switches, policies and exemption IDs. Migrations 0073 and 0074 create `redaction_rule` and `redaction_whitelist`, then move previously saved entries in order and remove both arrays from the preference in one transaction. These user-authored records persist as local text until deleted. Clearing the encrypted audit history does not remove them.
 
 The configuration view reads `/redaction/entries` through DataApi. Managed-window IPC validates edits, including additions from audit hashes. After a successful write, `RedactionEntryService` invalidates the cached snapshot for that database and sends only the endpoint name. Open configuration views refetch. The next enabled request reads the new snapshot while requests in progress keep their original one. If entries are unavailable, strict mode blocks detection and fail-open mode records degraded coverage while keeping built-in detectors active.
 
 ## Audit storage and UI ownership
 
-- **Encrypted audit (Option B):** `redaction_request_audit` and `redaction_value_hit` tables (migration `0068_redaction_audit.sql`) store `maskedPreview`, SHA-256 `valueHash`, and `safeStorage`-encrypted originals (`src/main/data/services/redactionValueCrypto.ts`). If `safeStorage` is unavailable or Linux reports `basic_text`, storage degrades to `masked_only` (`encryptedOriginal = null`) without writing plaintext.
+- **Encrypted audit (Option B):** `redaction_request_audit` and `redaction_value_hit` tables (migration `0072_redaction_audit.sql`) store `maskedPreview`, SHA-256 `valueHash`, and `safeStorage`-encrypted originals (`src/main/data/services/redactionValueCrypto.ts`). If `safeStorage` is unavailable or Linux reports `basic_text`, storage degrades to `masked_only` (`encryptedOriginal = null`) without writing plaintext.
 - **Storage** inserts a request and its hits in one transaction. Batches stay within the SQLite parameter limit. The audit service generates previews before storage, limits connection previews to a scheme and a mask, and sanitizes legacy connection previews at startup. Ordinary list queries page in SQL. Searches that need an original examine candidates in batches.
 - **Retention** applies to every list, summary, detail query and original lookup. An expired value cannot be revealed or added to the whitelist by hash. `RedactionRetentionService` deletes expired rows at startup, hourly and when the retention setting changes. The charts and lists cover the same 7 or 30 UTC dates, including today, within the rolling retention window.
 - **Queries** without keywords use DataApi for `/redaction/overview`, `/redaction/requests`, `/redaction/requests/:id` and `/redaction/values`. Historical keyword searches wait for 300 ms of idle typing and use the managed-window IpcApi commands `redaction.search_requests` and `redaction.search_values`. This keeps keywords out of DataApi diagnostics and decryption out of ordinary list queries. Only masked results return to the window. Managed windows also use IpcApi for `redaction.update_settings`, `redaction.reveal_value`, `redaction.whitelist_by_hash` and `redaction.clear_logs`. Main broadcasts `redaction.live_event` and owns scheduled cleanup.
