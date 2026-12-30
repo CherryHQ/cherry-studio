@@ -59,7 +59,7 @@ export function ChannelsStep({ form, portalContainer }: ChannelsStepProps) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
-        <span className="text-muted-foreground text-xs">{t('library.config.dialogs.create.channels.intro')}</span>
+        <span className="text-xs text-muted-foreground">{t('library.config.dialogs.create.channels.intro')}</span>
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button type="button" size="sm" className="h-8 shrink-0">
@@ -86,7 +86,7 @@ export function ChannelsStep({ form, portalContainer }: ChannelsStepProps) {
       </div>
 
       {channels.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 rounded-md border border-border-subtle border-dashed px-4 py-6">
+        <div className="flex flex-col items-center gap-3 rounded-md border border-dashed border-border-subtle px-4 py-6">
           <div className="flex items-center gap-2">
             {CHANNEL_MENU_PLATFORMS.slice(0, 6).map((platform) => (
               <img
@@ -97,7 +97,7 @@ export function ChannelsStep({ form, portalContainer }: ChannelsStepProps) {
               />
             ))}
           </div>
-          <p className="text-center text-foreground-tertiary text-xs">
+          <p className="text-center text-xs text-foreground-tertiary">
             {t('library.config.dialogs.create.channels.empty', {
               platforms: CHANNEL_MENU_PLATFORMS.map((platform) => t(platform.titleKey)).join(separator)
             })}
@@ -114,22 +114,22 @@ export function ChannelsStep({ form, portalContainer }: ChannelsStepProps) {
                 className="flex min-w-0 items-center gap-2.5 rounded-md border border-border-subtle bg-accent/15 px-2.5 py-2">
                 <img src={getChannelTypeIcon(channel.type)} alt="" className="size-5 shrink-0 rounded object-contain" />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 truncate text-foreground text-sm">
+                  <div className="flex items-center gap-1.5 truncate text-sm text-foreground">
                     {channel.name}
                     {qrPending ? (
                       <Badge
                         variant="secondary"
-                        className="border-0 bg-secondary px-1.5 py-0 font-normal text-[10px] text-muted-foreground leading-3.5">
+                        className="border-0 bg-secondary px-1.5 py-0 text-[10px] leading-3.5 font-normal text-muted-foreground">
                         {t('library.config.dialogs.create.channels.qr_pending')}
                       </Badge>
                     ) : null}
                   </div>
                   {valid ? (
-                    <div className="truncate text-muted-foreground text-xs">
+                    <div className="truncate text-xs text-muted-foreground">
                       {channelSummary(t, channel, permissionMode)}
                     </div>
                   ) : (
-                    <div role="alert" className="truncate text-warning text-xs">
+                    <div role="alert" className="truncate text-xs text-warning">
                       {t('library.config.dialogs.create.channels.invalid')}
                     </div>
                   )}
