@@ -3,9 +3,8 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Provider } from '@shared/data/types/provider'
-
 import { oauthWithCherryIn } from '@renderer/services/oauth'
+import type { Provider } from '@shared/data/types/provider'
 
 import CherryInOauth from '../CherryInOauth'
 
