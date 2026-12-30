@@ -3,7 +3,7 @@ import type React from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, RowFlex, Switch, HelpTooltip } from '@cherrystudio/ui'
+import { Button, RowFlex, ScrollArea, Switch, HelpTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
@@ -333,21 +333,23 @@ const BasicDataSettings: React.FC = () => {
               : 'settings.data.model_settings.title'
           ),
           content: (
-            <ul className="max-h-80 list-disc space-y-2 overflow-y-auto break-all pl-5">
-              {importDetails.map((failure, index) => (
-                <li key={`${failure.kind}:${failure.id}:${index}`}>
-                  {failure.kind === 'model'
-                    ? t('settings.data.model_settings.conflict_model')
-                    : t('settings.data.model_settings.conflict_provider')}
-                  : {failure.id},{' '}
-                  {failure.reason === 'provider_not_imported'
-                    ? t('settings.data.model_settings.provider_not_imported')
-                    : failure.reason === 'adapter_family_dropped'
-                      ? t('settings.data.model_settings.adapter_family_dropped')
-                      : failure.reason}
-                </li>
-              ))}
-            </ul>
+            <ScrollArea className="max-h-80">
+              <ul className="list-disc space-y-2 break-all pl-5">
+                {importDetails.map((failure, index) => (
+                  <li key={`${failure.kind}:${failure.id}:${index}`}>
+                    {failure.kind === 'model'
+                      ? t('settings.data.model_settings.conflict_model')
+                      : t('settings.data.model_settings.conflict_provider')}
+                    : {failure.id},{' '}
+                    {failure.reason === 'provider_not_imported'
+                      ? t('settings.data.model_settings.provider_not_imported')
+                      : failure.reason === 'adapter_family_dropped'
+                        ? t('settings.data.model_settings.adapter_family_dropped')
+                        : failure.reason}
+                  </li>
+                ))}
+              </ul>
+            </ScrollArea>
           )
         })
       }

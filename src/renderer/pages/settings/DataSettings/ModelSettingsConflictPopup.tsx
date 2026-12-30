@@ -2,7 +2,7 @@ import type React from 'react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@cherrystudio/ui'
+import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, ScrollArea } from '@cherrystudio/ui'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import type { ModelSettingsConflict, ModelSettingsDecision } from '@shared/types/modelSettingsBackup'
 
@@ -39,37 +39,39 @@ const PopupContainer: React.FC<ConflictPopupProps> = ({ conflicts, open, resolve
             {t('settings.data.model_settings.skip_all')}
           </Button>
         </div>
-        <ul className="max-h-80 overflow-y-auto">
-          {conflicts.map((conflict) => (
-            <li key={conflict.key} className="flex items-center justify-between gap-3 py-1.5">
-              <div className="min-w-0">
-                <div className="truncate text-sm">{conflict.label}</div>
-                <div className="text-muted-foreground text-xs">
-                  {conflict.kind === 'model'
-                    ? t('settings.data.model_settings.conflict_model')
-                    : t('settings.data.model_settings.conflict_provider')}
+        <ScrollArea className="max-h-80">
+          <ul>
+            {conflicts.map((conflict) => (
+              <li key={conflict.key} className="flex items-center justify-between gap-3 py-1.5">
+                <div className="min-w-0">
+                  <div className="truncate text-sm">{conflict.label}</div>
+                  <div className="text-muted-foreground text-xs">
+                    {conflict.kind === 'model'
+                      ? t('settings.data.model_settings.conflict_model')
+                      : t('settings.data.model_settings.conflict_provider')}
+                  </div>
                 </div>
-              </div>
-              <div className="flex shrink-0 gap-1">
-                {DECISIONS.map((decision) => {
-                  const selected = decisions[conflict.key] === decision
-                  return (
-                    <Button
-                      key={decision}
-                      size="sm"
-                      variant={selected ? 'secondary' : 'ghost'}
-                      aria-pressed={selected}
-                      onClick={() => setDecisions((prev) => ({ ...prev, [conflict.key]: decision }))}>
-                      {decision === 'replace'
-                        ? t('settings.data.model_settings.replace')
-                        : t('settings.data.model_settings.skip')}
-                    </Button>
-                  )
-                })}
-              </div>
-            </li>
-          ))}
-        </ul>
+                <div className="flex shrink-0 gap-1">
+                  {DECISIONS.map((decision) => {
+                    const selected = decisions[conflict.key] === decision
+                    return (
+                      <Button
+                        key={decision}
+                        size="sm"
+                        variant={selected ? 'secondary' : 'ghost'}
+                        aria-pressed={selected}
+                        onClick={() => setDecisions((prev) => ({ ...prev, [conflict.key]: decision }))}>
+                        {decision === 'replace'
+                          ? t('settings.data.model_settings.replace')
+                          : t('settings.data.model_settings.skip')}
+                      </Button>
+                    )
+                  })}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </ScrollArea>
         <DialogFooter>
           <Button variant="outline" onClick={() => resolve(null)}>
             {t('common.cancel')}
