@@ -190,12 +190,12 @@ jobs:
       - name: Build Windows
         if: fromJSON(inputs.target).platform == 'windows'
         run: |
-          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
           pnpm exec electron-builder --win --x64 --arm64 --publish never
           node scripts/packaging/build-win-rust-installer.js --arch x64,arm64
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
           CHERRY_ELECTRON_NATIVE_CACHE: ${{ env.LOCALAPPDATA }}\cherry-studio-build-cache\native
+          CHERRY_WIN_INSTALLER_CACHE_DIR: ${{ env.LOCALAPPDATA }}\cherry-studio-build-cache\win-installer
           CHERRY_WIN_SIGN_CACHE_DIR: ${{ env.LOCALAPPDATA }}\cherry-studio-build-cache\win-sign
           ELECTRON_BUILDER_7Z_FILTER: BCJ
           WIN_SIGN: true

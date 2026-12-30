@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "sourceHash": "",
+  "releaseTag": "",
+  "baseUrl": "https://github.com/CherryHQ/cherry-studio/releases/download",
+  "artifacts": {
+    "packager-win-x64": {
+      "filename": "cherry-packager-win-x64.exe",
+      "sha256": ""
+    },
+    "launcher-win-x64": {
+      "filename": "cherry-launcher-win-x64.exe",
+      "sha256": ""
+    },
+    "updater-win-x64": {
+      "filename": "cherry-updater-win-x64.exe",
+      "sha256": ""
+    },
+    "launcher-win-arm64": {
+      "filename": "cherry-launcher-win-arm64.exe",
+      "sha256": ""
+    },
+    "updater-win-arm64": {
+      "filename": "cherry-updater-win-arm64.exe",
+      "sha256": ""
+    }
+  }
+}
