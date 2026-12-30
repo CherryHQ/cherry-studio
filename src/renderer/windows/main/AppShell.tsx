@@ -102,6 +102,12 @@ const AppShellContent = ({
   const canCycleTabs = !isMinimal && tabs.length > 1 && !!activeTab
   const canCloseTab = !!activeTab
   const isSettingsTabActive = isSettingsPath(activeTab?.url)
+  const hasSolidMinimalBackground = isMinimal && (minimalMode.isHome || isSettingsTabActive)
+  const minimalPageBackground = minimalMode?.isHome
+    ? 'bg-sidebar'
+    : isSettingsTabActive
+      ? 'bg-(--shell-background-solid)'
+      : 'bg-background'
   const settingsParent = useMinimalSettingsParent(isMinimal ? activeTab?.url : undefined)
   const [sidebarWidth] = usePersistCache('ui.sidebar.width')
   const trackWorkspaceNavigation = !isMinimal && !isMac && !isSettingsTabActive
@@ -329,8 +335,7 @@ const AppShellContent = ({
         data-ui="app.content"
         className={cn(
           'relative min-h-0 flex-1 overflow-hidden',
-          isMinimal ? (minimalMode?.isHome ? 'bg-transparent' : 'bg-background') : 'bg-(--shell-content-surface)',
-          !isMinimal && 'rounded-[12px] border-[0.5px] border-border'
+          isMinimal ? minimalPageBackground : 'rounded-[12px] border-[0.5px] border-border bg-(--shell-content-surface)'
         )}>
         {/* Route Tabs: Only render non-dormant tabs */}
         <ResourceViewSourceProvider>
@@ -374,7 +379,11 @@ const AppShellContent = ({
         showWorkspaceNavigation &&
           reserveLeadingWindowControls &&
           '[--workspace-navigation-offset:env(titlebar-area-x,0px)]',
-        isMacTransparentWindow ? 'bg-transparent' : isMinimal ? 'bg-sidebar' : 'shell-navigation-surface'
+        isMacTransparentWindow && !hasSolidMinimalBackground
+          ? 'bg-transparent'
+          : isMinimal
+            ? 'bg-sidebar'
+            : 'shell-navigation-surface'
       )}>
       {reserveLeadingWindowControls && (
         <div

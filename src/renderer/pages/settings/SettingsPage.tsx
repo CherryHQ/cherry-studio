@@ -33,6 +33,7 @@ const SettingsPage: FC = () => {
   const { t } = useTranslation()
   const isMacTransparentWindow = useMacTransparentWindow()
   const minimal = useMinimalMode()?.enabled === true
+  const useTransparentBackground = isMacTransparentWindow && !minimal
   const isOverview = minimal && (pathname === '/settings' || pathname === '/settings/')
   const [allSettings, setAllSettings] = useState(false)
   const showNavigation = !minimal || (!isOverview && (allSettings || pathname === '/settings/search'))
@@ -111,13 +112,15 @@ const SettingsPage: FC = () => {
   return (
     <SettingsSearchDomIdsProvider>
       <div
-        style={isMacTransparentWindow ? ({ '--settings-group-background': 'transparent' } as CSSProperties) : undefined}
+        style={
+          useTransparentBackground ? ({ '--settings-group-background': 'transparent' } as CSSProperties) : undefined
+        }
         data-ui="settings.view"
         onClickCapture={openExternalLink}
         onAuxClickCapture={openExternalLink}
         className={cn(
           '@container/settings-view relative flex min-h-0 flex-1 flex-col dark:[--settings-group-background:color-mix(in_srgb,var(--foreground)_3.5%,transparent)]',
-          isMacTransparentWindow ? 'bg-transparent' : 'bg-background'
+          minimal ? 'bg-(--shell-background-solid)' : useTransparentBackground ? 'bg-transparent' : 'bg-background'
         )}>
         {showNavigation && (
           <div

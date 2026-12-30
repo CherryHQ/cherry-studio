@@ -1,7 +1,6 @@
 import type { ReactNode, Ref } from 'react'
 
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
-import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import type { PaneManualToggleSignal } from '@renderer/types/conversationLayout'
@@ -75,10 +74,6 @@ export default function ConversationShell({
 }: ConversationShellProps) {
   const { mode } = useWindowFrame()
   const isWindow = mode === 'window'
-  const isMacTransparentWindow = useMacTransparentWindow()
-  const mainRegionClassName = isMacTransparentWindow
-    ? 'bg-(--shell-minimal-conversation-translucent)'
-    : 'bg-(--shell-minimal-conversation-surface)'
 
   const resolvedTopBar =
     topRightTool || topBarCenter ? (
@@ -105,7 +100,7 @@ export default function ConversationShell({
       <QuickPanelProvider>
         <ConversationTopBarPortalProvider>
           <ChatAppShell
-            mainRegionClassName={transparentNavigation ? mainRegionClassName : undefined}
+            mainRegionClassName={transparentNavigation ? 'bg-(--shell-minimal-conversation-surface)' : undefined}
             mainHeader={renderMainHeader?.(resolvedTopBar)}
             pane={pane}
             paneOpen={paneOpen}
