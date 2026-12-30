@@ -14,12 +14,14 @@ import {
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { VaultSecretInput } from '@renderer/components/vault/VaultSecretInput'
 import { WebdavBackupManager } from '@renderer/components/WebdavBackupManager'
 import { useWebdavBackupModal, WebdavBackupModal } from '@renderer/components/WebdavModals'
 import { useBackupSyncState } from '@renderer/hooks/useBackupSyncState'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { cn } from '@renderer/utils/style'
+import { preferenceAddress } from '@renderer/utils/vaultCredentials'
 
 import { BackupIntervalRow, BackupRetentionRow, BackupSyncStartRow, CompactBackupRow } from './BackupSettingsRows'
 import {
@@ -27,6 +29,7 @@ import {
   dataSettingsActionsClassName,
   dataSettingsInputClassName
 } from './dataSettingsStyles'
+import { useBackupDraft } from './useBackupDraft'
 
 const SYNC_STATUS_COLOR = 'var(--muted-foreground)'
 
@@ -36,15 +39,16 @@ const WebDavSettings: FC = () => {
     'data.backup.webdav.allow_self_signed_tls'
   )
   const [webdavDisableStream, setWebdavDisableStream] = usePreference('data.backup.webdav.disable_stream')
-  const [webdavHost, setWebdavHost] = usePreference('data.backup.webdav.host')
+  const [webdavHost] = usePreference('data.backup.webdav.host')
   const [webdavMaxBackups, setWebdavMaxBackups] = usePreference('data.backup.webdav.max_backups')
-  const [webdavPass, setWebdavPass] = usePreference('data.backup.webdav.pass')
+  const [webdavPass] = usePreference('data.backup.webdav.pass')
   const [webdavPath, setWebdavPath] = usePreference('data.backup.webdav.path')
   const [webdavSkipBackupFile, setWebdavSkipBackupFile] = usePreference('data.backup.webdav.skip_backup_file')
   const [webdavSyncInterval, setWebdavSyncInterval] = usePreference('data.backup.webdav.sync_interval')
   const [webdavSyncStart, setWebdavSyncStart] = usePreference('data.backup.webdav.sync_start')
-  const [webdavUser, setWebdavUser] = usePreference('data.backup.webdav.user')
+  const [webdavUser] = usePreference('data.backup.webdav.user')
 
+  const { draft, change, save, saving, dirty } = useBackupDraft()
   const [backupManagerVisible, setBackupManagerVisible] = useState(false)
 
   const { theme } = useTheme()
@@ -52,7 +56,7 @@ const WebDavSettings: FC = () => {
   const { t } = useTranslation()
 
   const webdavSync = useBackupSyncState('webdav')
-  const backupDisabled = !webdavHost
+  const backupDisabled = dirty || !webdavHost
 
   const onSyncIntervalChange = async (value: number) => {
     await setWebdavSyncInterval(value)
@@ -120,11 +124,11 @@ const WebDavSettings: FC = () => {
           <Input
             aria-label={t('settings.data.webdav.host.label')}
             placeholder={t('settings.data.webdav.host.placeholder')}
-            value={webdavHost}
-            onChange={(e) => setWebdavHost(e.target.value)}
+            disabled={saving}
+            value={draft['data.backup.webdav.host'] ?? webdavHost}
+            onChange={(e) => change('data.backup.webdav.host', e.target.value)}
             className={dataSettingsInputClassName}
             type="url"
-            onBlur={() => setWebdavHost(webdavHost || '')}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
@@ -133,25 +137,31 @@ const WebDavSettings: FC = () => {
           <Input
             aria-label={t('settings.data.webdav.user')}
             placeholder={t('settings.data.webdav.user')}
-            value={webdavUser}
-            onChange={(e) => setWebdavUser(e.target.value)}
+            disabled={saving}
+            value={draft['data.backup.webdav.user'] ?? webdavUser}
+            onChange={(e) => change('data.backup.webdav.user', e.target.value)}
             className={dataSettingsInputClassName}
-            onBlur={() => setWebdavUser(webdavUser || '')}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-webdav-password" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.webdav.password')}</SettingRowTitle>
-          <Input
-            aria-label={t('settings.data.webdav.password')}
-            type="password"
-            placeholder={t('settings.data.webdav.password')}
-            value={webdavPass}
-            onChange={(e) => setWebdavPass(e.target.value)}
+          <VaultSecretInput
+            disabled={saving}
+            address={preferenceAddress('data.backup.webdav.pass')}
+            saved={draft['data.backup.webdav.pass'] === null ? false : webdavPass}
+            draftValue={draft['data.backup.webdav.pass'] ?? ''}
+            onDraftChange={(value) => change('data.backup.webdav.pass', value)}
+            onCommit={() => change('data.backup.webdav.pass', null)}
+            label={t('settings.data.webdav.password')}
             className={dataSettingsInputClassName}
-            onBlur={() => setWebdavPass(webdavPass || '')}
           />
         </SettingRow>
+        <div className="flex justify-end">
+          <Button className="h-8" disabled={!dirty || saving} onClick={() => void save()}>
+            {t('common.save')}
+          </Button>
+        </div>
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
           <SettingRowTitle className="flex items-center gap-1.5">

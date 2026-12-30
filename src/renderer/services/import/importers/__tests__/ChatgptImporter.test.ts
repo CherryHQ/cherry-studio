@@ -55,6 +55,25 @@ describe('ChatgptImporter', () => {
     ])
   })
 
+  it('ignores malformed entity markers instead of dropping the conversation', async () => {
+    const text = [
+      'Before \uE200entity\uE202not-valid-json\uE201',
+      'middle \uE200entity\uE202{"label":"not-an-array"}\uE201',
+      'short \uE200entity\uE202["company"]\uE201',
+      'and \uE200entity\uE202["company","OpenAI","AI research company"]\uE201.'
+    ].join(' ')
+
+    const result = await importer.parse(JSON.stringify([conversation([text])]))
+    const parts = result.conversations[0].messages[0].parts
+
+    expect(parts).toEqual([
+      {
+        type: 'text',
+        text: 'Before  middle  short  and OpenAI.'
+      }
+    ])
+  })
+
   it('imports only text from multimodal content', async () => {
     const result = await importer.parse(
       JSON.stringify([

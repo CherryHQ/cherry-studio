@@ -1,22 +1,31 @@
 import * as z from 'zod'
 
-import { remoteFailureSchema } from '../errors'
 import { decimal, digest, opaqueId, pageOf, pageParams, timestamp, unicodeText } from '../values'
 import { attachmentSelectionSchema, attachmentDraftSubmissionSchema } from './attachmentDrafts'
+import { attentionMethods } from './attention'
 import { agentCheckpointDescriptorSchema, agentCheckpointPageSchema } from './checkpoints'
+import { controlMethods, sessionCreateEffortSchema } from './controls'
+import { followupMethods } from './followups'
+import { commandMethod, method, sessionCommand, sessionTarget, subscriptionTarget } from './primitives'
 import {
+  agentAvatarSchema,
   agentCursorSchema,
+  agentPermissionModeSchema,
+  agentTypeSchema,
   commandReceiptSchema,
   interactionSchema,
   interactionResponseSchema,
   workspaceSelectionSchema,
   messageListItemSchema,
+  modelDefaultKindSchema,
   modelOptionSchema,
   modelSelectionSchema,
   modelSummarySchema,
   partSchema,
-  sessionSchema
+  sessionSchema,
+  type AgentAvatar
 } from './resources'
+import { sessionManagementMethods } from './sessionManagement'
 import { taskMethods } from './tasks'
 import {
   uploadMetadataSchema,
@@ -27,24 +36,15 @@ import {
   uploadCompleteSchema
 } from './uploads'
 
-const method = <P extends z.ZodType, R extends z.ZodType>(params: P, result: R) => ({
-  params,
-  result,
-  errors: remoteFailureSchema
-})
-const session = { sessionId: opaqueId }
-const command = { commandId: opaqueId, ...session }
-const subscription = { subscriptionId: opaqueId }
-
-export const agentAvatarSchema = z.looseObject({
-  mediaType: z.enum(['image/webp', 'image/png']),
-  lightDigest: digest,
-  darkDigest: digest.optional()
-})
-export type AgentAvatar = z.infer<typeof agentAvatarSchema>
+export { agentAvatarSchema }
+export type { AgentAvatar }
 
 export const agentMethods = {
   ...taskMethods,
+  ...controlMethods,
+  ...sessionManagementMethods,
+  ...attentionMethods,
+  ...followupMethods,
   'agent.agents.list': method(
     z.strictObject(pageParams),
     pageOf(
@@ -53,7 +53,11 @@ export const agentMethods = {
         name: unicodeText.max(4096),
         emoji: unicodeText.trim().min(1).max(64).optional(),
         avatar: agentAvatarSchema.optional(),
-        model: modelSummarySchema.nullable().optional()
+        model: modelSummarySchema.nullable().optional(),
+        agentType: agentTypeSchema.optional(),
+        presetId: opaqueId.optional(),
+        modelDefaultKind: modelDefaultKindSchema.optional(),
+        permissionMode: agentPermissionModeSchema.optional()
       })
     )
   ),
@@ -81,41 +85,49 @@ export const agentMethods = {
       agentId: opaqueId.optional(),
       workspaceId: opaqueId.optional(),
       taskId: opaqueId.optional(),
+      search: unicodeText.max(256).optional(),
+      inTrash: z.boolean().optional(),
       ...pageParams
     }),
     pageOf(sessionSchema)
   ),
-  'agent.sessions.get': method(z.strictObject(session), z.looseObject({ session: sessionSchema })),
-  'agent.sessions.create': method(
+  'agent.sessions.get': method(z.strictObject(sessionTarget), z.looseObject({ session: sessionSchema })),
+  'agent.sessions.create': commandMethod(
     z.union([
       z.strictObject({
         commandId: opaqueId,
         agentId: opaqueId,
         workspace: workspaceSelectionSchema,
         model: modelSelectionSchema.optional(),
-        title: unicodeText.max(4096).optional()
+        title: unicodeText.max(4096).optional(),
+        effort: sessionCreateEffortSchema.optional()
       }),
       z.strictObject({
         commandId: opaqueId,
         agentId: opaqueId,
         workspaceId: opaqueId,
         model: modelSelectionSchema.optional(),
-        title: unicodeText.max(4096).optional()
+        title: unicodeText.max(4096).optional(),
+        effort: sessionCreateEffortSchema.optional()
       })
-    ]),
-    commandReceiptSchema
+    ])
   ),
   'agent.messages.list': method(
-    z.strictObject({ ...session, historyRevision: decimal, partsMode: z.literal('paged').optional(), ...pageParams }),
+    z.strictObject({
+      ...sessionTarget,
+      historyRevision: decimal,
+      partsMode: z.literal('paged').optional(),
+      ...pageParams
+    }),
     pageOf(messageListItemSchema).extend({ userTurnCount: z.number().int().nonnegative().optional() })
   ),
   'agent.parts.list': method(
-    z.strictObject({ ...session, messageId: opaqueId, messageRevision: decimal, ...pageParams }),
+    z.strictObject({ ...sessionTarget, messageId: opaqueId, messageRevision: decimal, ...pageParams }),
     pageOf(partSchema)
   ),
   'agent.content.read': method(
     z.strictObject({
-      ...session,
+      ...sessionTarget,
       contentId: opaqueId,
       revision: decimal,
       offset: decimal,
@@ -137,10 +149,10 @@ export const agentMethods = {
   'agent.uploads.resume': method(uploadResumeSchema, uploadStateSchema),
   'agent.uploads.complete': method(uploadCompleteSchema, uploadStateSchema),
   'agent.uploads.cancel': method(uploadReferenceSchema, z.looseObject({ cancelled: z.literal(true) })),
-  'agent.messages.send': method(
+  'agent.messages.send': commandMethod(
     z
       .strictObject({
-        ...command,
+        ...sessionCommand,
         text: unicodeText.max(32_768),
         expectedIdleRevision: decimal,
         attachments: uploadReferencesSchema.optional(),
@@ -150,22 +162,18 @@ export const agentMethods = {
       .refine(
         (input) => Boolean(input.text.trim()) || Boolean(input.attachments?.length) || Boolean(input.attachmentDraft)
       )
-      .refine((input) => !(input.attachments && input.attachmentDraft)),
-    commandReceiptSchema
+      .refine((input) => !(input.attachments && input.attachmentDraft))
   ),
-  'agent.executions.cancel': method(
-    z.strictObject({ ...command, expectedExecutionId: opaqueId }),
-    commandReceiptSchema
-  ),
-  'agent.interactions.list': method(z.strictObject({ ...session, ...pageParams }), pageOf(interactionSchema)),
+  'agent.executions.cancel': commandMethod(z.strictObject({ ...sessionCommand, expectedExecutionId: opaqueId })),
+  'agent.interactions.list': method(z.strictObject({ ...sessionTarget, ...pageParams }), pageOf(interactionSchema)),
   'agent.interactions.get': method(
-    z.strictObject({ ...session, interactionId: opaqueId }),
+    z.strictObject({ ...sessionTarget, interactionId: opaqueId }),
     z.looseObject({ interaction: interactionSchema })
   ),
-  'agent.interactions.respond': method(
+  'agent.interactions.respond': commandMethod(
     z.union([
       z.strictObject({
-        ...command,
+        ...sessionCommand,
         interactionId: opaqueId,
         expectedRevision: decimal,
         expectedExecutionId: opaqueId,
@@ -173,29 +181,28 @@ export const agentMethods = {
         response: interactionResponseSchema
       }),
       z.strictObject({
-        ...command,
+        ...sessionCommand,
         interactionId: opaqueId,
         expectedRevision: decimal,
         expectedExecutionId: opaqueId,
         inputDigest: digest,
         decision: z.enum(['approve', 'deny'])
       })
-    ]),
-    commandReceiptSchema
+    ])
   ),
   'agent.commands.get': method(z.strictObject({ commandId: opaqueId }), commandReceiptSchema),
   'agent.sessions.subscribe': method(
-    z.strictObject({ ...session, cursor: agentCursorSchema.optional() }),
+    z.strictObject({ ...sessionTarget, cursor: agentCursorSchema.optional() }),
     z.union([
       z.looseObject({
-        ...subscription,
+        ...subscriptionTarget,
         mode: z.literal('replay'),
         fromCursor: agentCursorSchema,
         highWatermark: agentCursorSchema,
         leaseExpiresAt: timestamp
       }),
       z.looseObject({
-        ...subscription,
+        ...subscriptionTarget,
         mode: z.literal('checkpoint'),
         reason: z.string(),
         checkpoint: agentCheckpointDescriptorSchema
@@ -203,24 +210,22 @@ export const agentMethods = {
     ])
   ),
   'agent.checkpoints.read': method(
-    z.strictObject({ ...subscription, checkpointId: opaqueId, pageCursor: opaqueId.optional() }),
+    z.strictObject({ ...subscriptionTarget, checkpointId: opaqueId, pageCursor: opaqueId.optional() }),
     agentCheckpointPageSchema
   ),
   'agent.subscriptions.activate': method(
-    z.strictObject({ ...subscription, appliedCursor: agentCursorSchema }),
-    z.looseObject({ ...subscription, status: z.literal('active') })
+    z.strictObject({ ...subscriptionTarget, appliedCursor: agentCursorSchema }),
+    z.looseObject({ ...subscriptionTarget, status: z.literal('active') })
   ),
   'agent.subscriptions.ack': method(
-    z.strictObject({ ...subscription, cursor: agentCursorSchema }),
+    z.strictObject({ ...subscriptionTarget, cursor: agentCursorSchema }),
     z.looseObject({ acknowledged: agentCursorSchema })
   ),
-  'agent.subscriptions.close': method(z.strictObject(subscription), z.looseObject({ closed: z.literal(true) }))
+  'agent.subscriptions.close': method(z.strictObject(subscriptionTarget), z.looseObject({ closed: z.literal(true) }))
 }
 export type AgentMethod = keyof typeof agentMethods
 export type AgentParams<M extends AgentMethod> = z.infer<(typeof agentMethods)[M]['params']>
 export type AgentResult<M extends AgentMethod> = z.infer<(typeof agentMethods)[M]['result']>
-export type AgentMutation =
-  | 'agent.sessions.create'
-  | 'agent.messages.send'
-  | 'agent.executions.cancel'
-  | 'agent.interactions.respond'
+export type AgentMutation = {
+  [M in AgentMethod]: (typeof agentMethods)[M] extends { kind: 'command' } ? M : never
+}[AgentMethod]

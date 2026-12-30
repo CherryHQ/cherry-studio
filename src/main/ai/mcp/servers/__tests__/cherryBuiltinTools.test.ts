@@ -5,6 +5,7 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as WebSearchModule from '@main/services/webSearch'
+import type { WebSearchConfigErrorCode } from '@main/services/webSearch'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 
 const { getImageGenerationSupport, getModelByKey, loggerWarn } = vi.hoisted(() => ({
@@ -86,12 +87,15 @@ vi.mock('@application', async () => {
   return mockApplicationFactory({ PreferenceService: { get: getPreference }, FileManager: { read: fileRead } })
 })
 
+const { WEB_LOOKUP_ERROR_NOTE } = await import('@main/ai/tools/webLookup')
+const { WebSearchConfigError } = await import('@main/services/webSearch')
 await import('../appServer')
 const { createExtensionsServer } = await import('../extensionsServer')
 const { createFilesServer } = await import('../filesServer')
 const { createGenUiServer } = await import('../genUiServer')
 const { createImageGenerationServer } = await import('../imageGenerationServer')
 const { createKnowledgeServer } = await import('../knowledgeServer')
+const { GENERATED_IMAGES_META_KEY, extractGeneratedImagesMeta } = await import('../registerImageGenerationTools')
 const { createSchedulesServer } = await import('../schedulesServer')
 const { createWebSearchServer } = await import('../webSearchServer')
 const { createWorkspaceServer } = await import('../workspaceServer')
@@ -139,7 +143,11 @@ async function connectDomainClient(
 }
 
 type KnowledgeAccess = { allKnowledgeBases: boolean; baseIds: readonly string[] }
-type Result = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> }
+type Result = {
+  isError?: boolean
+  _meta?: Record<string, unknown>
+  content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>
+}
 
 const KB_SCOPE = ['b1', 'b2']
 const agentContext = {
@@ -207,6 +215,14 @@ describe('cherry-tools render_ui', () => {
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
+  })
+
+  it('rejects plugin-only actions in an Agent conversation', async () => {
+    const client = await connect(true)
+    const elements = [{ id: 'open', type: 'Button', props: { label: 'Open', actionRef: 'open' } }]
+    const result = (await client.callTool({ name: 'render_ui', arguments: { elements } })) as Result
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toMatch(/call render_ui again:[\s\S]*open[\s\S]*message/)
   })
 
   // Catches the session flag being ignored, which would hand render_ui to channel-linked sessions.
@@ -351,6 +367,73 @@ describe('cherry-tools builtin tools', () => {
 
     await expect(pending).rejects.toThrow()
     await vi.waitFor(() => expect(received?.aborted).toBe(true))
+  })
+
+  it('keeps transient web_search failures unflagged so the model can retry', async () => {
+    searchKeywords.mockRejectedValue(new Error('upstream 503'))
+
+    const result = await callCherryTool('web_search', { query: 'hello' })
+
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toBe(WEB_LOOKUP_ERROR_NOTE)
+  })
+
+  it('marks web_search as failed for terminal provider configuration errors', async () => {
+    for (const [code, message, expectedSnippet] of [
+      [
+        'provider_not_configured',
+        'Default web search provider is not configured for capability searchKeywords',
+        'No usable web search provider'
+      ],
+      [
+        'capability_unsupported',
+        'Web search provider tavily does not support capability searchKeywords',
+        'No usable web search provider'
+      ],
+      ['provider_unknown', 'Unknown web search provider: stale-id', 'No usable web search provider'],
+      ['api_key_missing', 'API key is required for provider tavily', 'missing API key or a missing/invalid API host'],
+      [
+        'api_host_missing',
+        'API host is required for provider searxng',
+        'missing API key or a missing/invalid API host'
+      ],
+      ['api_host_invalid', 'Invalid API host for provider searxng', 'missing API key or a missing/invalid API host']
+    ] satisfies Array<[WebSearchConfigErrorCode, string, string]>) {
+      searchKeywords.mockReset()
+      searchKeywords.mockRejectedValue(new WebSearchConfigError(code, message))
+
+      const result = await callCherryTool('web_search', { query: 'hello' })
+
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toContain(expectedSnippet)
+      expect(textOf(result)).toContain('do not retry')
+    }
+  })
+
+  it('marks web_fetch as failed when no provider is configured for fetching', async () => {
+    fetchUrls.mockRejectedValue(
+      new WebSearchConfigError(
+        'provider_not_configured',
+        'Default web search provider is not configured for capability fetchUrls'
+      )
+    )
+
+    const result = await callCherryTool('web_fetch', { urls: ['https://a.com'] })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('No usable web search provider')
+    expect(textOf(result)).toContain('do not retry')
+  })
+
+  it('marks web_search as failed when the network environment blocks web access', async () => {
+    searchKeywords.mockRejectedValue(
+      new Error('Unsafe remote url: DNS resolved to local or private address 198.18.0.1')
+    )
+
+    const result = await callCherryTool('web_search', { query: 'hello' })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('Web access failed because of the current network environment')
   })
 
   it('runs kb_search over the model-provided baseIds that fall within the bound scope', async () => {
@@ -714,6 +797,27 @@ describe('cherry-tools builtin tools', () => {
     // …followed by the base64 image content block the agent renderer shows inline.
     expect(fileRead).toHaveBeenCalledWith('f1', { encoding: 'base64' })
     expect(result.content[1]).toEqual({ type: 'image', data: 'BASE64DATA', mimeType: 'image/png' })
+    expect(result._meta).toEqual({
+      [GENERATED_IMAGES_META_KEY]: [expect.objectContaining({ id: 'f1', name: 'image-1.png' })]
+    })
+    expect(extractGeneratedImagesMeta(result._meta)).toEqual([
+      expect.objectContaining({ id: 'f1', name: 'image-1.png' })
+    ])
+  })
+
+  it('omits generated image _meta when generation fails or produces no files', async () => {
+    getPreference.mockReturnValue(null)
+    const failed = await callCherryTool('generate_image', { prompt: 'a cat' })
+    expect(textOf(failed)).toContain('No painting model is configured')
+    expect(failed._meta?.[GENERATED_IMAGES_META_KEY]).toBeUndefined()
+    expect(extractGeneratedImagesMeta(failed._meta)).toBeUndefined()
+
+    getPreference.mockReturnValue('openai::dall-e-3')
+    generateImage.mockResolvedValue({ files: [] })
+    const empty = await callCherryTool('generate_image', { prompt: 'a cat' })
+    expect(empty.isError).toBeFalsy()
+    expect(empty._meta?.[GENERATED_IMAGES_META_KEY]).toBeUndefined()
+    expect(extractGeneratedImagesMeta(empty._meta)).toBeUndefined()
   })
 
   it('rejects incomplete animation parameters over MCP with an actionable note before generation', async () => {

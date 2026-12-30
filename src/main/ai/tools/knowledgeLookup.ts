@@ -47,6 +47,7 @@ import type {
   KnowledgeSearchResult
 } from '@shared/data/types/knowledge'
 import { KnowledgeAddItemInputSchema } from '@shared/data/types/knowledge'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('KnowledgeLookup')
 
@@ -649,7 +650,9 @@ function deriveNoteSource(content: string, title?: string | null): string {
   // vs a display sample, ellipsised), so only the first-non-empty-line extraction is shared.
   const firstLine = firstNonEmptyLine(content)
   if (!firstLine) return 'Untitled note'
-  return firstLine.length > NOTE_TITLE_MAX_CHARS ? firstLine.slice(0, NOTE_TITLE_MAX_CHARS) : firstLine
+  return firstLine.length > NOTE_TITLE_MAX_CHARS
+    ? firstLine.slice(0, clampSurrogateBoundary(firstLine, NOTE_TITLE_MAX_CHARS))
+    : firstLine
 }
 
 async function listKnowledgeBases(
@@ -807,7 +810,7 @@ function deriveSampleSource(item: KnowledgeItem): string | null {
       const firstLine = firstNonEmptyLine(item.data.content)
       if (!firstLine) return null
       return firstLine.length > NOTE_SNIPPET_MAX_CHARS
-        ? `${firstLine.slice(0, NOTE_SNIPPET_MAX_CHARS - 1)}…`
+        ? `${firstLine.slice(0, clampSurrogateBoundary(firstLine, NOTE_SNIPPET_MAX_CHARS - 1))}…`
         : firstLine
     }
     default:

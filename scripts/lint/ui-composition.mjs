@@ -11,6 +11,7 @@ function definition(context, node) {
 
 function resolvedImport(context, jsxName) {
   if (!jsxName) return undefined
+  if (jsxName.type === 'JSXIdentifier' && /^[a-z]/.test(jsxName.name)) return undefined
   const identifier = jsxName.type === 'JSXMemberExpression' ? jsxName.object : jsxName
   if (identifier.type !== 'JSXIdentifier') return undefined
   const def = definition(context, identifier)
@@ -572,6 +573,361 @@ const noDarkVariantShadowing = {
   }
 }
 
+function getJsxAttr(openingElement, name) {
+  return openingElement.attributes.find((attr) => attr.type === 'JSXAttribute' && attr.name?.name === name)
+}
+
+function isTruthyJsxBoolProp(openingElement, name) {
+  const attr = getJsxAttr(openingElement, name)
+  if (!attr) return false
+  if (attr.value === null) return true
+  if (attr.value.type === 'JSXExpressionContainer') {
+    const expr = attr.value.expression
+    if (expr.type === 'Literal') return Boolean(expr.value)
+    return true
+  }
+  return false
+}
+
+function getUnscopedUtilities(valueNode) {
+  if (!valueNode) return []
+  const utilities = []
+  for (const branch of extractTokenBranches(valueNode)) {
+    for (const { token } of branch) {
+      const { variants, utility } = splitTailwindVariants(token)
+      if (variants.length === 0) utilities.push(utility.replace(/^!|!$/g, ''))
+    }
+  }
+  return utilities
+}
+
+function getTooltipPlaceholderValue(openingElement) {
+  const classNamesAttr = getJsxAttr(openingElement, 'classNames')
+  const expr = classNamesAttr?.value?.type === 'JSXExpressionContainer' ? classNamesAttr.value.expression : undefined
+  if (expr?.type !== 'ObjectExpression') return undefined
+  const prop = expr.properties.find(
+    (p) =>
+      p.type === 'Property' &&
+      !p.computed &&
+      ((p.key.type === 'Identifier' && p.key.name === 'placeholder') ||
+        (p.key.type === 'Literal' && p.key.value === 'placeholder'))
+  )
+  return prop?.type === 'Property' ? prop.value : undefined
+}
+
+function getStyleDisplayValue(openingElement) {
+  const styleAttr = getJsxAttr(openingElement, 'style')
+  const expr = styleAttr?.value?.type === 'JSXExpressionContainer' ? styleAttr.value.expression : undefined
+  if (expr?.type !== 'ObjectExpression') return undefined
+  const prop = expr.properties.find(
+    (p) =>
+      p.type === 'Property' &&
+      !p.computed &&
+      ((p.key.type === 'Identifier' && p.key.name === 'display') ||
+        (p.key.type === 'Literal' && p.key.value === 'display'))
+  )
+  return prop?.type === 'Property' && prop.value.type === 'Literal' && typeof prop.value.value === 'string'
+    ? prop.value.value
+    : undefined
+}
+
+function isFlexLikeParent(context, jsxElement) {
+  if (!jsxElement || jsxElement.type !== 'JSXElement') return false
+  const opening = jsxElement.openingElement
+  const uiName = uiComponentName(context, opening.name)
+  if (uiName === 'Flex') return true
+  if (uiName === 'Tooltip' && !isTruthyJsxBoolProp(opening, 'asChild')) return true
+  const display = getStyleDisplayValue(opening)
+  if (display === 'flex' || display === 'inline-flex') return true
+  const utilities = getUnscopedUtilities(getJsxAttr(opening, 'className')?.value)
+  return utilities.includes('flex') || utilities.includes('inline-flex')
+}
+
+function isHorizontalFlexContainer(context, jsxElement) {
+  if (!jsxElement || jsxElement.type !== 'JSXElement') return false
+  const opening = jsxElement.openingElement
+  const uiName = uiComponentName(context, opening.name)
+  if (uiName === 'Flex') {
+    const dir = getJsxAttr(opening, 'direction')?.value
+    if (dir?.type === 'Literal' && (dir.value === 'column' || dir.value === 'column-reverse')) return false
+    const utilities = getUnscopedUtilities(getJsxAttr(opening, 'className')?.value)
+    return !utilities.includes('flex-col') && !utilities.includes('flex-col-reverse')
+  }
+  const display = getStyleDisplayValue(opening)
+  const utilities = getUnscopedUtilities(getJsxAttr(opening, 'className')?.value)
+  const isFlex =
+    display === 'flex' || display === 'inline-flex' || utilities.includes('flex') || utilities.includes('inline-flex')
+  if (!isFlex) return false
+  return !utilities.includes('flex-col') && !utilities.includes('flex-col-reverse')
+}
+
+function exprMayBeJsx(node) {
+  if (!node) return false
+  if (node.type === 'JSXElement' || node.type === 'JSXFragment') return true
+  if (
+    node.type === 'ParenthesizedExpression' ||
+    node.type === 'TSAsExpression' ||
+    node.type === 'TSNonNullExpression'
+  ) {
+    return exprMayBeJsx(node.expression)
+  }
+  if (node.type === 'ConditionalExpression') return exprMayBeJsx(node.consequent) || exprMayBeJsx(node.alternate)
+  if (node.type === 'LogicalExpression') {
+    return node.operator === '&&' ? exprMayBeJsx(node.right) : exprMayBeJsx(node.left) || exprMayBeJsx(node.right)
+  }
+  return false
+}
+
+function collectDirectJsxElements(context, node, out, jsxVarNames, seen = new Set()) {
+  if (!node) return false
+  if (node.type === 'JSXElement') {
+    out.push(node)
+    return true
+  }
+  if (node.type === 'JSXFragment') {
+    let found = false
+    for (const child of node.children) {
+      if (child.type === 'JSXText' && child.value.trim() === '') continue
+      if (collectDirectJsxElements(context, child, out, jsxVarNames, seen)) found = true
+    }
+    return found
+  }
+  if (node.type === 'JSXExpressionContainer') {
+    return collectDirectJsxElements(context, node.expression, out, jsxVarNames, seen)
+  }
+  if (node.type === 'ConditionalExpression') {
+    const a = collectDirectJsxElements(context, node.consequent, out, jsxVarNames, seen)
+    const b = collectDirectJsxElements(context, node.alternate, out, jsxVarNames, seen)
+    return a || b
+  }
+  if (node.type === 'LogicalExpression') {
+    if (node.operator === '&&') return collectDirectJsxElements(context, node.right, out, jsxVarNames, seen)
+    const a = collectDirectJsxElements(context, node.left, out, jsxVarNames, seen)
+    const b = collectDirectJsxElements(context, node.right, out, jsxVarNames, seen)
+    return a || b
+  }
+  if (
+    node.type === 'ParenthesizedExpression' ||
+    node.type === 'TSAsExpression' ||
+    node.type === 'TSNonNullExpression'
+  ) {
+    return collectDirectJsxElements(context, node.expression, out, jsxVarNames, seen)
+  }
+  if (node.type === 'Identifier' && jsxVarNames.has(node.name)) {
+    const def = definition(context, node)
+    if (def?.type === 'Variable' && def.node.init && !seen.has(def.node)) {
+      seen.add(def.node)
+      return collectDirectJsxElements(context, def.node.init, out, jsxVarNames, seen)
+    }
+  }
+  return false
+}
+
+function hasNonWhitespaceJsxText(jsxElement) {
+  for (const child of jsxElement.children) {
+    if (child.type === 'JSXText' && child.value.trim() !== '') return true
+  }
+  return false
+}
+
+function inspectWrapperChildren(context, jsxElement, jsxVarNames) {
+  let hasNonElementContent = false
+  const elements = []
+  for (const child of jsxElement.children) {
+    if (child.type === 'JSXText') {
+      if (child.value.trim() !== '') hasNonElementContent = true
+      continue
+    }
+    if (child.type === 'JSXEmptyExpression') continue
+    if (child.type === 'JSXExpressionContainer' && child.expression.type === 'JSXEmptyExpression') continue
+    const before = elements.length
+    collectDirectJsxElements(context, child, elements, jsxVarNames)
+    if (elements.length === before) hasNonElementContent = true
+  }
+  return { elements, hasNonElementContent }
+}
+
+function isInlineBoxElement(jsxElement) {
+  const opening = jsxElement.openingElement
+  const display = getStyleDisplayValue(opening)
+  if (display === 'inline-flex' || display === 'inline-block') return true
+  const classAttr = getJsxAttr(opening, 'className')
+  if (!classAttr?.value) return false
+  if (
+    classAttr.value.type === 'Literal' &&
+    typeof classAttr.value.value === 'string' &&
+    !classAttr.value.value.includes('inline-')
+  ) {
+    return false
+  }
+  const utilities = getUnscopedUtilities(classAttr.value)
+  return utilities.includes('inline-flex') || utilities.includes('inline-block')
+}
+
+const noBareSpanElementWrapper = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: {
+      bareSpan:
+        'Avoid wrapping JSX elements in an unstyled <span> inside a flex container or non-asChild <Tooltip>. The <span> creates an inline formatting context with an inherited line-height strut that shifts inline-flex/icon children vertically. Remove the <span> or give it `inline-flex items-center`.'
+    }
+  },
+  create(context) {
+    const jsxVarNames = new Set()
+    const candidates = []
+
+    return {
+      VariableDeclarator(node) {
+        if (node.id.type === 'Identifier' && exprMayBeJsx(node.init)) {
+          jsxVarNames.add(node.id.name)
+        }
+      },
+      JSXElement(node) {
+        const opening = node.openingElement
+        if (opening.name.type !== 'JSXIdentifier' || opening.name.name !== 'span') return
+        if (node.children.length === 0 || hasNonWhitespaceJsxText(node)) return
+        if (getJsxAttr(opening, 'className') || getJsxAttr(opening, 'style')) return
+        if (opening.attributes.some((attr) => attr.type === 'JSXSpreadAttribute')) return
+        candidates.push(node)
+      },
+      'Program:exit'() {
+        for (const node of candidates) {
+          let parent = node.parent
+          while (
+            parent &&
+            (parent.type === 'JSXFragment' ||
+              parent.type === 'JSXExpressionContainer' ||
+              parent.type === 'ConditionalExpression' ||
+              parent.type === 'LogicalExpression' ||
+              parent.type === 'ParenthesizedExpression')
+          ) {
+            parent = parent.parent
+          }
+          if (!isFlexLikeParent(context, parent)) continue
+
+          const { elements, hasNonElementContent } = inspectWrapperChildren(context, node, jsxVarNames)
+          if (elements.length === 0 || hasNonElementContent) continue
+
+          context.report({ node: node.openingElement, messageId: 'bareSpan' })
+        }
+      }
+    }
+  }
+}
+
+const noInlineBoxInNonflexWrapper = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: {
+      nonflexWrapper:
+        'Do not wrap an `inline-flex` or `inline-block` element inside a non-flex container here. A block/inline-block wrapper creates a line-box strut from inherited `line-height`, causing vertical misalignment. Add `flex items-center` / `inline-flex items-center` to the wrapper, or remove the wrapper.',
+      tooltipWrapper:
+        '<Tooltip> renders an `inline-block` wrapper by default; wrapping an `inline-flex` or `inline-block` child without `asChild` or `classNames={{ placeholder: "... inline-flex items-center" }}` introduces a line-box strut and vertical misalignment.'
+    }
+  },
+  create(context) {
+    const jsxVarNames = new Set()
+    const tooltipCandidates = []
+    const wrapperCandidates = []
+    const tooltipLocalNames = new Set()
+    const uiNamespaceNames = new Set()
+
+    return {
+      ImportDeclaration(node) {
+        if (typeof node.source?.value !== 'string' || !isUiSource(context, node.source.value)) return
+        for (const spec of node.specifiers) {
+          if (spec.type === 'ImportSpecifier' && spec.imported.name === 'Tooltip') {
+            tooltipLocalNames.add(spec.local.name)
+          } else if (spec.type === 'ImportNamespaceSpecifier') {
+            uiNamespaceNames.add(spec.local.name)
+          }
+        }
+      },
+      VariableDeclarator(node) {
+        if (node.id.type === 'Identifier' && exprMayBeJsx(node.init)) {
+          jsxVarNames.add(node.id.name)
+        }
+      },
+      JSXElement(node) {
+        if (node.children.length === 0 || hasNonWhitespaceJsxText(node)) return
+        const opening = node.openingElement
+        const isIntrinsic = opening.name.type === 'JSXIdentifier' && /^[a-z]/.test(opening.name.name)
+
+        if (!isIntrinsic) {
+          const isCandidateTooltip =
+            (opening.name.type === 'JSXIdentifier' && tooltipLocalNames.has(opening.name.name)) ||
+            (opening.name.type === 'JSXMemberExpression' &&
+              opening.name.object.type === 'JSXIdentifier' &&
+              uiNamespaceNames.has(opening.name.object.name) &&
+              opening.name.property.name === 'Tooltip')
+          if (!isCandidateTooltip) return
+          if (uiComponentName(context, opening.name) !== 'Tooltip' || isTruthyJsxBoolProp(opening, 'asChild')) return
+          if (isTruthyJsxBoolProp(opening, 'fullWidthTrigger')) return
+          const placeholderValue = getTooltipPlaceholderValue(opening)
+          const placeholderUtils = getUnscopedUtilities(placeholderValue)
+          if (placeholderUtils.includes('flex') || placeholderUtils.includes('inline-flex')) return
+          tooltipCandidates.push(node)
+          return
+        }
+
+        if (opening.name.name !== 'div' && opening.name.name !== 'span') return
+        if (opening.attributes.some((attr) => attr.type === 'JSXSpreadAttribute')) return
+
+        const display = getStyleDisplayValue(opening)
+        if (display && ['flex', 'inline-flex', 'grid', 'inline-grid', 'contents'].includes(display)) return
+        const wrapperUtils = getUnscopedUtilities(getJsxAttr(opening, 'className')?.value)
+        if (
+          wrapperUtils.some((u) => ['flex', 'inline-flex', 'grid', 'inline-grid', 'contents', 'sr-only'].includes(u))
+        ) {
+          return
+        }
+        const isInlineBlockWrapper = wrapperUtils.includes('inline-block') || display === 'inline-block'
+        wrapperCandidates.push({ node, isInlineBlockWrapper })
+      },
+      'Program:exit'() {
+        for (const node of tooltipCandidates) {
+          const { elements, hasNonElementContent } = inspectWrapperChildren(context, node, jsxVarNames)
+          if (hasNonElementContent || !elements.some(isInlineBoxElement)) continue
+          context.report({ node: node.openingElement, messageId: 'tooltipWrapper' })
+        }
+
+        for (const { node, isInlineBlockWrapper } of wrapperCandidates) {
+          const opening = node.openingElement
+          let parent = node.parent
+          while (
+            parent &&
+            (parent.type === 'JSXFragment' ||
+              parent.type === 'JSXExpressionContainer' ||
+              parent.type === 'ConditionalExpression' ||
+              parent.type === 'LogicalExpression' ||
+              parent.type === 'ParenthesizedExpression')
+          ) {
+            parent = parent.parent
+          }
+          if (!isInlineBlockWrapper && !isHorizontalFlexContainer(context, parent)) continue
+
+          // Avoid double-reporting bare <span> already caught by no-bare-span-element-wrapper.
+          if (
+            opening.name.name === 'span' &&
+            !getJsxAttr(opening, 'className') &&
+            !getJsxAttr(opening, 'style') &&
+            isFlexLikeParent(context, parent)
+          ) {
+            continue
+          }
+
+          const { elements, hasNonElementContent } = inspectWrapperChildren(context, node, jsxVarNames)
+          if (hasNonElementContent || !elements.some(isInlineBoxElement)) continue
+
+          context.report({ node: opening, messageId: 'nonflexWrapper' })
+        }
+      }
+    }
+  }
+}
+
 export default {
   meta: { name: 'cherry-ui' },
   rules: {
@@ -580,7 +936,9 @@ export default {
     'no-popover-menu': noPopoverMenu,
     'no-header-in-setting-group': noHeaderInSettingGroup,
     'dropdown-consistent-inset': dropdownConsistentInset,
-    'no-dark-variant-shadowing': noDarkVariantShadowing
+    'no-dark-variant-shadowing': noDarkVariantShadowing,
+    'no-bare-span-element-wrapper': noBareSpanElementWrapper,
+    'no-inline-box-in-nonflex-wrapper': noInlineBoxInNonflexWrapper
   }
 }
 
@@ -603,8 +961,10 @@ export const overrides = [
     files: uiFiles,
     rules: {
       'cherry-ui/dropdown-consistent-inset': 'error',
+      'cherry-ui/no-bare-span-element-wrapper': 'error',
       'cherry-ui/no-dark-variant-shadowing': 'error',
       'cherry-ui/no-header-in-setting-group': 'error',
+      'cherry-ui/no-inline-box-in-nonflex-wrapper': 'error',
       'cherry-ui/no-popover-menu': 'error'
     }
   }

@@ -9,6 +9,7 @@ import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import { ElicitationFormSchema, type ElicitationForm } from '@shared/ai/elicitation'
 import { InterviewActionSchema, type InterviewAction, NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 import { buildRawMcpToolName, CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+import { isPlainRecord } from '@shared/utils/type'
 
 export interface AgentInput {
   description: string
@@ -452,7 +453,8 @@ export const AskUserQuestionOptionSchema = z.object({
   id: z.string().optional(),
   label: z.string(),
   description: z.string().optional(),
-  preview: z.string().optional()
+  preview: z.string().optional(),
+  recommended: z.boolean().optional()
 })
 
 export const AskUserQuestionItemSchema = z.object({
@@ -483,6 +485,7 @@ type SDKAskUserQuestionOption = SDKAskUserQuestionItem['options'][number]
 export type AskUserQuestionOption = Omit<SDKAskUserQuestionOption, 'description'> & {
   id?: string
   description?: string
+  recommended?: boolean
 }
 export type AskUserQuestionItem = Omit<SDKAskUserQuestionItem, 'options'> & {
   id?: string
@@ -523,6 +526,13 @@ export function isBackgroundAgentOutput(output: AgentToolOutput | undefined): bo
 export function parseAskUserQuestionToolInput(value: unknown): AskUserQuestionToolInput | undefined {
   const result = AskUserQuestionToolInputSchema.safeParse(value)
   return result.success ? result.data : undefined
+}
+
+export function parseAskUserQuestionToolOutput(value: unknown): AskUserQuestionToolInput | undefined {
+  return (
+    parseAskUserQuestionToolInput(value) ??
+    (isPlainRecord(value) ? parseAskUserQuestionToolInput(value.details) : undefined)
+  )
 }
 
 export type ListMcpResourcesToolInput = ListMcpResourcesInput

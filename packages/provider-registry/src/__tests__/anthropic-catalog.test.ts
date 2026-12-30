@@ -202,3 +202,46 @@ it.each([
   expect(loader.getOverridesForProvider('claude-code')).toContainEqual(expect.objectContaining({ modelId: id }))
   expect(isServerToolModelEligible(id, 'claude-code', 'url-context')).toBe(true)
 })
+
+describe('Claude 5 native tool coverage', () => {
+  it.each([
+    'claude-opus-5',
+    'claude-opus-5-5',
+    'claude-opus-5-6',
+    'claude-sonnet-5',
+    'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
+    'claude-haiku-5-5',
+    'claude-fable-5',
+    'claude-fable-5-1',
+    'claude-fable-5-2'
+  ])('enables native search and URL context for %s on Anthropic and AiHubMix, search only on Vertex', (id) => {
+    for (const tool of ['web-search', 'url-context'] as const) {
+      expect(isServerToolModelEligible(id, 'anthropic', tool)).toBe(true)
+      expect(isServerToolModelEligible(id, 'aihubmix', tool)).toBe(true)
+    }
+    expect(isServerToolModelEligible(id, 'vertexai', 'web-search')).toBe(true)
+    expect(isServerToolModelEligible(id, 'vertexai', 'url-context')).toBe(false)
+  })
+
+  it.each(['claude-mythos-5', 'claude-mythos-5-1', 'claude-mythos-5-2'])(
+    'enables native search and URL context for %s on Anthropic only',
+    (id) => {
+      expect(isServerToolModelEligible(id, 'anthropic', 'web-search')).toBe(true)
+      expect(isServerToolModelEligible(id, 'anthropic', 'url-context')).toBe(true)
+      expect(isServerToolModelEligible(id, 'vertexai', 'web-search')).toBe(false)
+      expect(isServerToolModelEligible(id, 'aihubmix', 'web-search')).toBe(false)
+    }
+  )
+
+  it.each([
+    'claude-opus-5',
+    'claude-opus-5-5',
+    'claude-sonnet-5',
+    'claude-sonnet-5-5',
+    'claude-fable-5',
+    'claude-fable-5-1'
+  ])('enables Claude Code native URL fetching for %s', (id) => {
+    expect(isServerToolModelEligible(id, 'claude-code', 'url-context')).toBe(true)
+  })
+})

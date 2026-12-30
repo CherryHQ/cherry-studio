@@ -560,3 +560,110 @@ it('defers addressed shell IPC while live group is collapsed and folds adjacent 
     stop()
   }
 })
+
+it('renders consecutive successful generate_image results directly inline without collapsing into a sub-fold', async () => {
+  const mcpMeta = {
+    cherry: {
+      transport: 'pi-durable',
+      tool: { type: 'mcp', serverId: 'image-generation', serverName: 'image-generation', name: 'generate_image' }
+    }
+  }
+  const parts = [
+    {
+      type: 'dynamic-tool',
+      toolCallId: 'codemode-1',
+      toolName: 'codemode',
+      state: 'output-available',
+      input: { code: 'await generate_image(...); await generate_image(...)' },
+      output: 'ok'
+    },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 'img-1',
+      toolName: 'mcp__image_generation__generate_image',
+      state: 'output-available',
+      input: { prompt: 'A vibrant red square poster' },
+      output: [{ id: 'file-1', name: 'first.png' }],
+      callProviderMetadata: mcpMeta
+    },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 'img-2',
+      toolName: 'mcp__image_generation__generate_image',
+      state: 'output-available',
+      input: { prompt: 'A vibrant blue circle poster' },
+      output: [{ id: 'file-2', name: 'second.png' }],
+      callProviderMetadata: mcpMeta
+    },
+    { type: 'text', text: 'Done.' }
+  ] as CherryMessagePart[]
+
+  const spy = vi.spyOn(ipcApi, 'request').mockImplementation(async (channel, payload) => {
+    if (channel === 'file.get_physical_path') {
+      const { id: fileId } = payload as { id: string }
+      return fileId === 'file-1' ? '/tmp/first.png' : '/tmp/second.png'
+    }
+    return undefined
+  })
+
+  try {
+    const { container } = render(tree(parts, { live: false }))
+
+    expect(screen.queryByTestId('tool-subfold-trigger')).toBeNull()
+    expect(screen.getAllByText(i18n.t('chat.input.tools.generate_image.title'))).toHaveLength(2)
+    await waitFor(() => expect(container.querySelectorAll('img')).toHaveLength(2))
+    expect(screen.queryByText(i18n.t('chat.input.tools.generate_image.failed'))).toBeNull()
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+it('keeps consecutive failed generate_image results inside the process group with failure copy', () => {
+  const mcpMeta = {
+    cherry: {
+      transport: 'pi-durable',
+      tool: { type: 'mcp', serverId: 'image-generation', serverName: 'image-generation', name: 'generate_image' }
+    }
+  }
+  const parts = [
+    {
+      type: 'dynamic-tool',
+      toolCallId: 'codemode-1',
+      toolName: 'codemode',
+      state: 'output-available',
+      input: { code: 'await generate_image(...); await generate_image(...)' },
+      output: 'ok'
+    },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 'img-1',
+      toolName: 'mcp__image_generation__generate_image',
+      state: 'output-available',
+      input: { prompt: 'A vibrant red square poster' },
+      output: 'No painting model is configured.',
+      callProviderMetadata: mcpMeta
+    },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 'img-2',
+      toolName: 'mcp__image_generation__generate_image',
+      state: 'output-available',
+      input: { prompt: 'A vibrant blue circle poster' },
+      output: 'No painting model is configured.',
+      callProviderMetadata: mcpMeta
+    },
+    { type: 'text', text: 'Done.' }
+  ] as CherryMessagePart[]
+
+  const { container } = render(tree(parts, { live: false }))
+
+  expect(screen.queryByText(i18n.t('chat.input.tools.generate_image.title'))).toBeNull()
+  expect(container.querySelectorAll('img')).toHaveLength(0)
+
+  fireEvent.click(screen.getByTestId('completed-process-trigger'))
+  const subfold = screen.queryByTestId('tool-subfold-trigger')
+  if (subfold) fireEvent.click(subfold)
+
+  expect(screen.getAllByText(i18n.t('chat.input.tools.generate_image.failed'))).toHaveLength(2)
+  expect(container.querySelectorAll('img')).toHaveLength(0)
+})

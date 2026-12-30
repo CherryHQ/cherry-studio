@@ -63,6 +63,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
+  useWriteCache: () => vi.fn(),
   useInvalidateCache: () => controllerMocks.invalidate
 }))
 

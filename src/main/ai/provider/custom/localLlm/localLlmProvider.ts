@@ -17,6 +17,7 @@ import { application } from '@application'
 import { LLM_CONTEXT_OVERFLOW, LLM_OFFLOAD_FAILED, resolveLocalLlmModel } from '@main/ai/localModel'
 import { t } from '@main/i18n'
 import { LOCAL_LLM_PROVIDER_ID, localLlmProgressKey, type LocalLlmModel } from '@shared/data/presets/localLlm'
+import { parseDataUrl } from '@shared/utils/dataUrl'
 
 /**
  * `LanguageModelV3` over the `inference.llm` utility process. The model id is the
@@ -197,7 +198,8 @@ function inlinePrompt(prompt: LanguageModelV3Prompt, model?: LocalLlmModel): Lan
               functionality: `${mediaType} input for ${model?.name ?? 'local model'}`
             })
           const value = data instanceof Uint8Array ? Buffer.from(data).toString('base64') : data.toString()
-          const base64 = value.startsWith('data:') ? /^data:[^,]*;base64,([\s\S]*)$/i.exec(value)?.[1] : value
+          const parsed = parseDataUrl(value)
+          const base64 = parsed ? (parsed.isBase64 ? parsed.data : undefined) : value
           if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64))
             throw new UnsupportedFunctionalityError({ functionality: 'local model attachments without inline bytes' })
           return { ...part, data: base64 }

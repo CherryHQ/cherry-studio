@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-27-agent-session-history-boundary-model.md
+2026-12-27-agent-session-history-boundary-model.md: 379344f353ac0dcaa81c2b8dff0f1a89e7294353
+2026-12-27-agent-session-history-boundary-model.zh.md: a6f331f59d31b80639146a598aa2cc83d897913c

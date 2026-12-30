@@ -196,6 +196,17 @@ function toContentItemFromUnformattedBlock(rawItem: unknown): ToolResultContentI
   if (isObjectRecord(item) && item.type === 'text' && typeof item.text === 'string') {
     return { type: 'text', text: item.text }
   }
+  if (
+    isObjectRecord(item) &&
+    item.type === 'resource' &&
+    isObjectRecord(item.resource) &&
+    typeof item.resource.uri === 'string' &&
+    typeof item.resource.text === 'string'
+  ) {
+    const filtered = { ...item, _meta: undefined, resource: { ...item.resource, _meta: undefined } }
+    const value = rawItem !== item && isObjectRecord(rawItem) ? { ...rawItem, content: filtered } : filtered
+    return { type: 'text', text: JSON.stringify(value) }
+  }
   return { type: 'text', text: typeof rawItem === 'string' ? rawItem : JSON.stringify(rawItem) }
 }
 

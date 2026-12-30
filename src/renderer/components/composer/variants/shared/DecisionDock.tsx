@@ -15,6 +15,7 @@ type DecisionDockProps = {
   navigation?: ReactNode
   close?: ReactNode
   onOptionShortcut?: (index: number) => boolean
+  onEnterShortcut?: () => boolean
   onPermissionShortcut?: (key: 'Enter' | 'Escape') => boolean
   conversationShortcuts?: boolean
   children: ReactNode
@@ -28,6 +29,7 @@ export function DecisionDock({
   navigation,
   close,
   onOptionShortcut,
+  onEnterShortcut,
   conversationShortcuts,
   onPermissionShortcut,
   children,
@@ -41,28 +43,30 @@ export function DecisionDock({
   const dockRef = useRef<HTMLDivElement>(null)
   const commandHost = use(CommandFocusHostContext)
   const active = useComposerLayerActive() && use(TabRouteActiveContext) && use(TabRouteReadyContext)
-  const permissionEnabled = active && !!onPermissionShortcut
+  const focusShortcutEnabled = active && (!!onPermissionShortcut || (!!conversationShortcuts && !!onEnterShortcut))
 
   useEffect(() => {
     const dock = dockRef.current
-    if (!permissionEnabled || !dock || dock.closest('[inert], [hidden], [aria-hidden="true"]')) return
+    if (!focusShortcutEnabled || !dock || dock.closest('[inert], [hidden], [aria-hidden="true"]')) return
     // A selected navigation button would otherwise consume Enter when opening a pending approval.
     if (dock.ownerDocument.activeElement?.matches('[data-tab-id][data-active="true"], [aria-current="page"]')) {
       dock.focus({ preventScroll: true })
     }
-  }, [permissionEnabled])
+  }, [focusShortcutEnabled])
 
   useEffect(() => {
     const dock = dockRef.current
-    if (!dock || !active || (!onPermissionShortcut && (!onOptionShortcut || collapsed))) return
+    const hasOptionShortcut = !!onOptionShortcut && !collapsed
+    if (!dock || !active || (!onPermissionShortcut && !onEnterShortcut && !hasOptionShortcut)) return
 
     const handleKeyDown = (event: Event) => {
       if (!(event instanceof KeyboardEvent) || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (event.repeat || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-      const digit = event.altKey && onOptionShortcut ? /^Digit([1-9])$/.exec(event.code)?.[1] : undefined
+      const digit = event.altKey && hasOptionShortcut ? /^Digit([1-9])$/.exec(event.code)?.[1] : undefined
       const key = event.key
       const permission = !event.altKey && (key === 'Enter' || key === 'Escape') && onPermissionShortcut
-      if (!digit && !permission) return
+      const enter = !event.altKey && key === 'Enter' && !permission && onEnterShortcut
+      if (!digit && !permission && !enter) return
       if (dock.closest('[inert], [hidden], [aria-hidden="true"]')) return
       const target = event.composedPath()[0]
       if (target instanceof Element) {
@@ -87,6 +91,8 @@ export function DecisionDock({
       }
       if (permission) {
         if (!permission(key)) return
+      } else if (enter) {
+        if (!enter()) return
       } else if (!onOptionShortcut?.(Number(digit) - 1)) return
       event.preventDefault()
       // A handled option must not also switch tabs at the window level.
@@ -96,13 +102,13 @@ export function DecisionDock({
     const shortcutTarget = conversationShortcuts || onPermissionShortcut ? dock.ownerDocument : dock
     shortcutTarget.addEventListener('keydown', handleKeyDown)
     return () => shortcutTarget.removeEventListener('keydown', handleKeyDown)
-  }, [active, collapsed, commandHost, conversationShortcuts, onOptionShortcut, onPermissionShortcut])
+  }, [active, collapsed, commandHost, conversationShortcuts, onEnterShortcut, onOptionShortcut, onPermissionShortcut])
 
   const Toggle = collapsed ? ChevronUp : ChevronDown
   return (
     <div
       ref={dockRef}
-      tabIndex={permissionEnabled ? -1 : undefined}
+      tabIndex={focusShortcutEnabled ? -1 : undefined}
       data-composer-decision=""
       className="flex min-h-0 min-w-0 flex-col"
       style={{ maxHeight: maxHeight ?? '75vh' }}>

@@ -86,7 +86,6 @@ describe('LOGS_DIR dev diversion', () => {
   it('dev profile root keeps Cherry home, BootConfig, userData, and logs outside the real home', async () => {
     stubPlatform('darwin')
     vi.stubEnv('CS_DEV_PROFILE_ROOT', `  ${DEV_PROFILE_ROOT}  `)
-    vi.stubEnv('CS_DEV_USER_DATA_SUFFIX', 'IgnoredWhenRootIsSet')
     const { setAppLogsPath } = stubElectron()
 
     const { BOOT_CONFIG_PATH, CHERRY_HOME, LOGS_DIR, resolveDevUserDataPath } = await loadConstants()
@@ -134,71 +133,6 @@ describe('LOGS_DIR dev diversion', () => {
     const { LOGS_DIR } = await loadConstants()
     expect(LOGS_DIR).toBe(path.join(`${DEFAULT_USER_DATA}Dev`, 'logs'))
   })
-
-  it('dev: honors the configured CS_DEV_USER_DATA_SUFFIX', async () => {
-    stubPlatform('darwin')
-    vi.stubEnv('CS_DEV_USER_DATA_SUFFIX', 'DevQuito')
-    stubElectron()
-    const { LOGS_DIR } = await loadConstants()
-    expect(LOGS_DIR).toBe(`${DEFAULT_LOGS}DevQuito`)
-  })
-
-  it('dev: blank configured suffix falls back to Dev', async () => {
-    stubPlatform('darwin')
-    vi.stubEnv('CS_DEV_USER_DATA_SUFFIX', '   ')
-    stubElectron()
-    const { LOGS_DIR } = await loadConstants()
-    expect(LOGS_DIR).toBe(`${DEFAULT_LOGS}Dev`)
-  })
-
-  it('dev: a traversal suffix aborts startup instead of collapsing LOGS_DIR onto the packaged directory', async () => {
-    stubPlatform('darwin')
-    vi.stubEnv('CS_DEV_USER_DATA_SUFFIX', '/../CherryStudio')
-    stubElectron()
-    await expect(loadConstants()).rejects.toThrow(/single path component/)
-  })
-})
-
-// Falling back to `Dev` would silently merge a profile meant to be isolated
-// into the shared dev one, so an unusable suffix has to stop the run.
-describe('CS_DEV_USER_DATA_SUFFIX validation', () => {
-  it.each([
-    ['/../CherryStudio', 'POSIX traversal'],
-    ['\\..\\CherryStudio', 'Windows traversal'],
-    ['sub/dir', 'path separator'],
-    ['C:', 'drive colon'],
-    ['Dev|1', 'Windows-forbidden character'],
-    ['Dev\u0007', 'control character'],
-    ['.', 'single dot (Windows strips trailing dots)'],
-    ['..', 'dots-only traversal'],
-    ['Dev.', 'trailing dot']
-  ])('aborts startup for %j (%s)', async (value) => {
-    stubPlatform('darwin')
-    vi.stubEnv('CS_DEV_USER_DATA_SUFFIX', value)
-    stubElectron()
-    await expect(loadConstants()).rejects.toThrow(/single path component/)
-  })
-
-  // Spaces and non-ASCII are legal inside one component on every platform we
-  // ship, so they must survive validation.
-  it.each([['Dev2'], ['dev-agent_1'], ['.Dev'], ['2.0-rc.1'], ['Dev Oslo'], ['开发']])(
-    'accepts path component %j',
-    async (value) => {
-      stubPlatform('darwin')
-      vi.stubEnv('CS_DEV_USER_DATA_SUFFIX', value)
-      stubElectron()
-      const { LOGS_DIR } = await loadConstants()
-      expect(LOGS_DIR).toBe(`${DEFAULT_LOGS}${value}`)
-    }
-  )
-
-  it('trims surrounding whitespace before validating', async () => {
-    stubPlatform('darwin')
-    vi.stubEnv('CS_DEV_USER_DATA_SUFFIX', '  Dev2  ')
-    stubElectron()
-    const { LOGS_DIR } = await loadConstants()
-    expect(LOGS_DIR).toBe(`${DEFAULT_LOGS}Dev2`)
-  })
 })
 
 describe('CS_DEV_PROFILE_ROOT validation', () => {
@@ -209,14 +143,13 @@ describe('CS_DEV_PROFILE_ROOT validation', () => {
     await expect(loadConstants()).rejects.toThrow(/CS_DEV_PROFILE_ROOT/)
   })
 
-  it('blank values preserve the existing suffix behavior', async () => {
+  it('blank profile roots keep the default development paths', async () => {
     stubPlatform('darwin')
     vi.stubEnv('CS_DEV_PROFILE_ROOT', '   ')
-    vi.stubEnv('CS_DEV_USER_DATA_SUFFIX', 'DevQuito')
     stubElectron()
     const { CHERRY_HOME, LOGS_DIR, resolveDevUserDataPath } = await loadConstants()
     expect(CHERRY_HOME).toBe(path.join(os.homedir(), '.cherrystudio'))
-    expect(resolveDevUserDataPath()).toBe(`${DEFAULT_USER_DATA}DevQuito`)
-    expect(LOGS_DIR).toBe(`${DEFAULT_LOGS}DevQuito`)
+    expect(resolveDevUserDataPath()).toBe(`${DEFAULT_USER_DATA}Dev`)
+    expect(LOGS_DIR).toBe(`${DEFAULT_LOGS}Dev`)
   })
 })

@@ -8,6 +8,7 @@ import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, u
 import { useTranslation } from 'react-i18next'
 
 import { CHERRY_CODE_THEME } from '@cherrystudio/ui/code-highlight'
+import { CHERRY_EDITOR_CSS, COMMENT_BUTTON_CSS } from '@cherrystudio/ui/diff'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { formatLineRangeLabel } from '@renderer/components/composer/selectionReferenceToken'
@@ -15,7 +16,6 @@ import { PierreWorkerPoolProvider } from '@renderer/components/diff/PierreWorker
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import type { FileLocation } from '@renderer/types/fileLocation'
-import { CHERRY_EDITOR_CSS, COMMENT_BUTTON_CSS } from '@renderer/utils/pierreCodeTheme'
 import { hasUnwrappableLine } from '@renderer/utils/softWrap'
 import { cn } from '@renderer/utils/style'
 
@@ -556,7 +556,7 @@ export default function FileEditor({
       if (expanded) {
         while (root && !/(auto|scroll|overlay)/.test(getComputedStyle(root).overflowY)) root = root.parentElement
       }
-      virtualizer.setup(expanded ? (root ?? document) : node, node)
+      virtualizer.setup(expanded ? (root ?? document) : node, expanded ? node : undefined)
     },
     [expanded, virtualizer]
   )
@@ -649,7 +649,7 @@ export default function FileEditor({
           !expanded &&
           'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
       )}>
-      {createEditor ? <EditProvider createEditor={createEditor}>{file}</EditProvider> : file}
+      <div>{createEditor ? <EditProvider createEditor={createEditor}>{file}</EditProvider> : file}</div>
       {scrollPastEnd && !expanded ? <div aria-hidden style={{ height: `calc(100% - ${lineHeight}px)` }} /> : null}
     </div>
   )

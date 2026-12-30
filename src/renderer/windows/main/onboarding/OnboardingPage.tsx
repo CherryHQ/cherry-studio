@@ -95,6 +95,8 @@ export default function OnboardingPage() {
   const loginLoadingTimeoutRef = useRef<number | null>(null)
   const cloudStatusRef = useRef<CherryCloudStatus | null>(null)
   const hasRoutedCloudLoginRef = useRef(false)
+  // Models nobody chose: the shipped default and the Cloud default that sign-in adoption assigns.
+  const autoAssignedModelIdsRef = useRef(new Set<string>([CHERRYAI_DEFAULT_UNIQUE_MODEL_ID]))
   const {
     status: cloudStatus,
     login: handleCherryCloudLogin,
@@ -140,7 +142,8 @@ export default function OnboardingPage() {
       const officialAgents = response.items.filter(
         (agent) =>
           isProtectedBuiltinAgentRole(agent.configuration?.builtin_role) &&
-          (agent.model === null || agent.model === CHERRYAI_DEFAULT_UNIQUE_MODEL_ID)
+          agent.model !== modelId &&
+          (agent.model === null || autoAssignedModelIdsRef.current.has(agent.model))
       )
       await Promise.all(
         officialAgents.map((agent) => dataApiService.patch(`/agents/${agent.id}`, { body: { model: modelId } }))
@@ -156,7 +159,7 @@ export default function OnboardingPage() {
         .get('/assistants', { query: { limit: 2 } })
         .then(async ({ items, total }) => {
           const assistant = total === 1 ? items[0] : undefined
-          if (assistant?.modelId === CHERRYAI_DEFAULT_UNIQUE_MODEL_ID) {
+          if (assistant?.modelId && autoAssignedModelIdsRef.current.has(assistant.modelId)) {
             await dataApiService.patch(`/assistants/${assistant.id}`, { body: { modelId: model.id } })
           }
         })
@@ -228,11 +231,13 @@ export default function OnboardingPage() {
     const expectedStatus = cloudStatus
     void ipcApi
       .request('cherry_cloud.models.sync')
-      .then(({ availableModelIds, quotaExhaustedModelIds }) => {
+      .then(({ availableModelIds, defaultModelId, quotaExhaustedModelIds }) => {
+        if (defaultModelId) autoAssignedModelIdsRef.current.add(defaultModelId)
         if (expectedStatus.scopeId !== cloudStatusRef.current?.scopeId) return
 
         const exhaustedModelIds = new Set(quotaExhaustedModelIds)
-        const agentModelId = availableModelIds.agent.find((modelId) => !exhaustedModelIds.has(modelId))
+        const usableModelIds = availableModelIds.agent.filter((modelId) => !exhaustedModelIds.has(modelId))
+        const agentModelId = usableModelIds.find((modelId) => modelId === defaultModelId) ?? usableModelIds[0]
         if (agentModelId) {
           loginProgress('ready', 'cherryai')
           void completeWithCloudAgentModel(agentModelId, expectedStatus)

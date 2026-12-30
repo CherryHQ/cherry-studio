@@ -900,6 +900,8 @@ describe('API gateway routes (integration)', () => {
       )
     const getFromLan = (path: string, headers: Record<string, string> = AUTH) =>
       app.handle(fromLan(new Request(`http://localhost${path}`, { method: 'GET', headers })))
+    const optionsFromLan = (path: string, headers: Record<string, string>) =>
+      app.handle(fromLan(new Request(`http://localhost${path}`, { method: 'OPTIONS', headers })))
 
     it('blocks a LAN client from the generation routes', async () => {
       const { status, body } = await read(await postFromLan('/v1/chat/completions', { model: 'openai:gpt-4o' }))
@@ -927,6 +929,41 @@ describe('API gateway routes (integration)', () => {
     it('blocks a LAN client from the MCP proxy and knowledge routes', async () => {
       expect((await read(await postFromLan('/v1/mcps/x/mcp', {}))).status).toBe(403)
       expect((await read(await getFromLan('/v1/knowledge-bases'))).status).toBe(403)
+    })
+
+    it('answers CORS preflight for shared LAN model routes while blocking non-model preflights', async () => {
+      const origin = 'http://192.168.1.20:3000'
+      const postHeaders = {
+        origin,
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'authorization, content-type'
+      }
+      const getHeaders = {
+        origin,
+        'access-control-request-method': 'GET',
+        'access-control-request-headers': 'x-api-key'
+      }
+
+      // Disabled LAN HTTP still rejects preflight
+      expect((await optionsFromLan('/v1/chat/completions', postHeaders)).status).toBe(403)
+
+      mockPreferenceGet.mockImplementation((key) => {
+        if (key === 'feature.api_gateway.enabled' || key === 'feature.api_gateway.lan_http_enabled') return true
+        if (key === 'feature.api_gateway.host') return '0.0.0.0'
+        return 'test-key'
+      })
+
+      const chatPreflight = await optionsFromLan('/v1/chat/completions', postHeaders)
+      expect(chatPreflight.status).toBe(204)
+      expect(chatPreflight.headers.get('access-control-allow-origin')).toBe(origin)
+      expect(chatPreflight.headers.get('access-control-allow-headers')?.toLowerCase()).toContain('authorization')
+
+      const modelsPreflight = await optionsFromLan('/v1/models', getHeaders)
+      expect(modelsPreflight.status).toBe(204)
+      expect(modelsPreflight.headers.get('access-control-allow-origin')).toBe(origin)
+
+      expect((await optionsFromLan('/v1/mcps/x/mcp', postHeaders)).status).toBe(403)
+      expect((await optionsFromLan('/v1/knowledge-bases', getHeaders)).status).toBe(403)
     })
 
     it('keeps loopback callers served after LAN access is revoked on a live listener', async () => {

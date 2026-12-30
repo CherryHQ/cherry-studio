@@ -1,3 +1,4 @@
+import { versionControlPlugin, versionControlPublication } from '@test-helpers/renderer/versionControl'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
@@ -5,17 +6,17 @@ import { Activity } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { defineUiPlugin, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentSessionSidebarBadgeSlot,
-  type AgentSessionSidebarBadgeSlotContribution
-} from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as Ui from '@cherrystudio/ui'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
-import { getBuiltinUiPlugins } from '@renderer/services/plugins/registerBuiltinUiPlugins'
+import { ipcApi } from '@renderer/ipc'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
 import * as PluginRegistry from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  agentSessionSidebarBadgeSlot,
+  type AgentSessionSidebarBadgeSlotContribution
+} from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin, getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { DEFAULT_AGENT_SESSION_SHOW_CONFIG } from '@shared/data/types/conversationList'
 
 import { SessionListOptionsMenu } from '../SessionListOptionsMenu'
@@ -221,24 +222,37 @@ describe('SessionListOptionsMenu', () => {
     const user = userEvent.setup()
     testI18n.addResourceBundle('en-US', 'translation', enUS)
     testI18n.addResourceBundle('zh-CN', 'translation', zhCN)
-    const vcs = getBuiltinUiPlugins().find((plugin) => plugin.id === 'builtin.vcs')
-    const loadZh = vcs?.i18n?.loaders?.['zh-cn']
-    if (!vcs || !loadZh) throw new Error('Missing built-in Git locale loader')
     const pending = Promise.withResolvers<void>()
     const registry = new PluginRegistry.UiPluginRegistry()
     const bridge = PluginRegistry.attachPluginI18nBridge(registry, testI18n)
-    const registration = registry.registerPlugin(
-      defineUiPlugin({
-        ...vcs,
-        i18n: { ...vcs.i18n, loaders: { ...vcs.i18n?.loaders, 'zh-cn': () => pending.promise.then(loadZh) } }
-      })
-    )
+    const { i18n, badge } = versionControlPublication.declaration
+    const vcs = defineUiPlugin({
+      id: versionControlPlugin.id,
+      i18n: {
+        loaders: {
+          'en-us': async () => ({ default: i18n!['en-us'] }),
+          'zh-cn': async () => {
+            await pending.promise
+            return { default: i18n!['zh-cn'] }
+          }
+        }
+      },
+      setup(ctx) {
+        const { id, labelKey, order, defaultVisible } = badge!
+        ctx.slots.register(agentSessionSidebarBadgeSlot, { id, labelKey, order, defaultVisible, component: () => null })
+      }
+    })
+    const registration = registry.registerPlugin(vcs)
     onTestFinished(() => {
       registration.dispose()
       bridge.dispose()
     })
     badgeMocks.entries = [...registry.getExtensions(agentSessionSidebarBadgeSlot)]
-    prefMocks.showValue = { ...DEFAULT_AGENT_SESSION_SHOW_CONFIG, time: true, slots: { 'builtin.vcs:worktree': true } }
+    prefMocks.showValue = {
+      ...DEFAULT_AGENT_SESSION_SHOW_CONFIG,
+      time: true,
+      slots: { 'test.version-control:worktree': true }
+    }
     const work = (mode: 'visible' | 'hidden') => (
       <Activity mode={mode}>
         <SessionListOptionsMenu mode="workdir" />
@@ -279,16 +293,18 @@ describe('SessionListOptionsMenu', () => {
     await checkEnglish()
   })
 
-  it('labels the built-in Git worktree toggle in Simplified Chinese', async () => {
+  it('labels the published Git worktree toggle in Simplified Chinese', async () => {
     const user = userEvent.setup()
     testI18n.addResourceBundle('zh-CN', 'translation', zhCN)
     await testI18n.changeLanguage('zh-CN')
 
     const registry = new PluginRegistry.UiPluginRegistry()
     const bridge = PluginRegistry.attachPluginI18nBridge(registry, testI18n)
-    const registrations = getBuiltinUiPlugins().map((plugin) => registry.registerPlugin(plugin))
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(versionControlPublication)
+    await registry.sync(versionControlPlugin, true, () => import('@renderer/components/plugins/surfaceModule'))
     onTestFinished(() => {
-      for (const registration of registrations) registration.dispose()
+      request.mockRestore()
+      registry.releaseInstallations()
       bridge.dispose()
     })
     badgeMocks.entries = [...registry.getExtensions(agentSessionSidebarBadgeSlot)]

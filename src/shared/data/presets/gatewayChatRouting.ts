@@ -21,16 +21,17 @@ const isOpenAIChatCompletionOnly = (modelId: string): boolean => {
 }
 
 export function resolveAihubmixChatFamily(modelId: string): AihubmixChatFamily {
-  if (modelId.startsWith('claude')) return 'anthropic'
+  const id = modelId.toLowerCase()
+  if (id.startsWith('claude')) return 'anthropic'
   if (
-    (modelId.startsWith('gemini') || modelId.startsWith('imagen')) &&
-    !modelId.endsWith('no-think') &&
-    !modelId.endsWith('-search') &&
-    !modelId.includes('embedding')
+    (id.startsWith('gemini') || id.startsWith('imagen')) &&
+    !id.endsWith('no-think') &&
+    !id.endsWith('-search') &&
+    !id.includes('embedding')
   ) {
     return 'gemini'
   }
-  if (isOpenAILLM(modelId)) return isOpenAIChatCompletionOnly(modelId) ? 'openai-chat' : 'openai-responses'
+  if (isOpenAILLM(id)) return isOpenAIChatCompletionOnly(id) ? 'openai-chat' : 'openai-responses'
   return 'compat'
 }
 

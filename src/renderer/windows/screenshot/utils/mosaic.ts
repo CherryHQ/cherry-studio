@@ -30,11 +30,11 @@ export function drawMosaic(
   // Set-keyed by block index so overlapping stamps along the path are filled once.
   const affectedBlocks = new Set<string>()
 
-  for (const point of annotation.points) {
-    const minBx = Math.floor((point.x - brushRadius) / blockSize)
-    const maxBx = Math.floor((point.x + brushRadius) / blockSize)
-    const minBy = Math.floor((point.y - brushRadius) / blockSize)
-    const maxBy = Math.floor((point.y + brushRadius) / blockSize)
+  function stamp(x: number, y: number) {
+    const minBx = Math.floor((x - brushRadius) / blockSize)
+    const maxBx = Math.floor((x + brushRadius) / blockSize)
+    const minBy = Math.floor((y - brushRadius) / blockSize)
+    const maxBy = Math.floor((y + brushRadius) / blockSize)
 
     for (let bx = minBx; bx <= maxBx; bx++) {
       for (let by = minBy; by <= maxBy; by++) {
@@ -45,6 +45,19 @@ export function drawMosaic(
         affectedBlocks.add(`${bx},${by}`)
       }
     }
+  }
+
+  // Fast drags can cross several blocks between pointer events. Keep stamps at most one block apart.
+  let previous = annotation.points[0]
+  for (const point of annotation.points) {
+    const dx = point.x - previous.x
+    const dy = point.y - previous.y
+    const steps = Math.ceil(Math.hypot(dx, dy) / blockSize)
+    for (let i = 1; i < steps; i++) {
+      stamp(previous.x + (dx * i) / steps, previous.y + (dy * i) / steps)
+    }
+    stamp(point.x, point.y)
+    previous = point
   }
 
   const imgW = imageData.width

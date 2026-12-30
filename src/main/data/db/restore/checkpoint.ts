@@ -22,3 +22,9 @@ export function checkpointTruncateAssert(sqlite: Database.Database): void {
     )
   }
 }
+
+export function vacuumDatabase(sqlite: Database.Database): void {
+  checkpointTruncateAssert(sqlite)
+  sqlite.exec('VACUUM')
+  checkpointTruncateAssert(sqlite)
+}

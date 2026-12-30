@@ -58,6 +58,7 @@ export function ArtifactPaneRefreshButton({
         </span>
       )}
       <Tooltip
+        asChild
         content={disabledReason ?? (state === 'success' ? t('agent.preview_pane.refresh.done') : label)}
         delay={800}>
         <span className="inline-flex">

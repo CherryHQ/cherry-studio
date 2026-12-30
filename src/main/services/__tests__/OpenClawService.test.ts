@@ -153,7 +153,7 @@ vi.mock('@data/services/ModelService', () => ({
 
 vi.mock('@data/services/ProviderService', () => ({
   providerService: {
-    getApiKeys: vi.fn(),
+    getApiKeysForRuntime: vi.fn(),
     getByProviderId: vi.fn()
   }
 }))
@@ -1293,6 +1293,71 @@ describe('OpenClawService gateway status state machine', () => {
       expect(startAndWaitSpy).toHaveBeenCalledTimes(1)
     })
 
+    it('cancels preflight on stop before a gateway can be spawned', async () => {
+      const binary = Promise.withResolvers<{ source: 'mise'; path: string }>()
+      findBinarySpy.mockReturnValueOnce(binary.promise)
+      checkPortOpenSpy.mockResolvedValue(false)
+      startAndWaitSpy.mockResolvedValue(undefined)
+
+      const starting = service.startGateway()
+      await vi.waitFor(() => expect(findBinarySpy).toHaveBeenCalledOnce())
+      const stopping = service.stopGateway()
+      binary.resolve({ source: 'mise', path: resolvePath('/mock/bin/openclaw') })
+
+      await expect(starting).resolves.toMatchObject({ success: false })
+      await expect(stopping).resolves.toEqual({ success: true })
+      expect(startAndWaitSpy).not.toHaveBeenCalled()
+      expect(service.isRunning()).toBe(false)
+    })
+
+    it('stops a starting gateway once and waits for its delayed exit', async () => {
+      vi.useFakeTimers()
+      const child = Object.assign(createSpawnChild(), { exitCode: null, signalCode: null })
+      startAndWaitSpy.mockRestore()
+      checkPortOpenSpy.mockResolvedValue(false)
+      crossPlatformSpawnMock.mockReturnValue(child)
+      vi.spyOn(service as any, 'checkGatewayHealthWithError').mockResolvedValue({
+        status: 'unhealthy',
+        error: 'refused'
+      })
+      terminateProcessTreeMock.mockImplementation(async () => {
+        setTimeout(() => child.emit('exit', null, 'SIGKILL'), 25)
+      })
+
+      const starting = service.startGateway()
+      await vi.advanceTimersByTimeAsync(1000)
+      const stopping = service.stopGateway()
+      await vi.advanceTimersByTimeAsync(25)
+
+      await expect(starting).resolves.toMatchObject({ success: false })
+      await expect(stopping).resolves.toEqual({ success: true })
+      expect(terminateProcessTreeMock).toHaveBeenCalledOnce()
+      expect(processManager.get('openclaw-gateway')).toBeUndefined()
+      expect(service.isRunning()).toBe(false)
+    })
+
+    it('discards a healthy response that arrives after the gateway closed without an exit event', async () => {
+      vi.useFakeTimers()
+      const child = Object.assign(createSpawnChild(), { exitCode: null, signalCode: null })
+      const health = Promise.withResolvers<{ status: 'healthy' }>()
+      startAndWaitSpy.mockRestore()
+      checkPortOpenSpy.mockResolvedValue(false)
+      crossPlatformSpawnMock.mockReturnValue(child)
+      const probe = vi.spyOn(service as any, 'checkGatewayHealthWithError').mockReturnValue(health.promise)
+
+      const starting = service.startGateway()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(probe).toHaveBeenCalledOnce()
+      child.emit('close', 1, null)
+      health.resolve({ status: 'healthy' })
+
+      await expect(starting).resolves.toMatchObject({ success: false })
+      expect(cacheSetSharedMock).toHaveBeenCalledWith('feature.openclaw.gateway_owned', false)
+      expect(processManager.get('openclaw-gateway')).toBeUndefined()
+      expect(service.isRunning()).toBe(false)
+      expect(terminateProcessTreeMock).not.toHaveBeenCalled()
+    })
+
     it('serializes concurrent acquireGateway calls and stops only after the last lease disposes', async () => {
       let resolveStart!: (value: { success: true }) => void
       const startSpy = vi
@@ -2303,7 +2368,9 @@ describe('OpenClawService gateway status state machine', () => {
       const model = createModel()
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
 
       let portAtWrite: number | undefined
       vi.spyOn(service, 'syncProviderConfig').mockImplementation(async () => {
@@ -2325,7 +2392,9 @@ describe('OpenClawService gateway status state machine', () => {
       const model = createModel()
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
       vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       await service.syncConfig('openai::gpt-4o')
@@ -2351,7 +2420,9 @@ describe('OpenClawService gateway status state machine', () => {
       })
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('openai::gpt-4o')
@@ -2403,7 +2474,9 @@ describe('OpenClawService gateway status state machine', () => {
       })
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model, anthropicModel])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('new-api::gpt-4o')
@@ -2427,7 +2500,9 @@ describe('OpenClawService gateway status state machine', () => {
       const hiddenModel = createModel({ id: 'openai::hidden-model', apiModelId: 'hidden-model', isHidden: true })
       vi.mocked(modelService.getByKey).mockReturnValue(visibleModel)
       vi.mocked(modelService.list).mockReturnValue([visibleModel, hiddenModel])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('openai::gpt-4o')
@@ -2454,7 +2529,9 @@ describe('OpenClawService gateway status state machine', () => {
       })
       vi.mocked(modelService.getByKey).mockReturnValue(chatModel)
       vi.mocked(modelService.list).mockReturnValue([chatModel, embeddingModel])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('openai::gpt-4o')
@@ -2487,7 +2564,9 @@ describe('OpenClawService gateway status state machine', () => {
       const model = createModel()
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
 
       const result = await service.syncConfig('openai::gpt-4o')
 
@@ -2512,7 +2591,9 @@ describe('OpenClawService gateway status state machine', () => {
       })
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('openai::gpt-4o')
@@ -2531,7 +2612,7 @@ describe('OpenClawService gateway status state machine', () => {
       const model = createModel()
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([])
 
       const result = await service.syncConfig('openai::gpt-4o')
 
@@ -2547,7 +2628,7 @@ describe('OpenClawService gateway status state machine', () => {
       const model = createModel({ id: 'constructor::gpt-4o', providerId: 'constructor' })
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('constructor::gpt-4o')
@@ -2565,7 +2646,7 @@ describe('OpenClawService gateway status state machine', () => {
       const model = createModel({ id: 'toString::gpt-4o', providerId: 'toString' })
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('toString::gpt-4o')
@@ -2589,7 +2670,9 @@ describe('OpenClawService gateway status state machine', () => {
       })
       vi.mocked(modelService.getByKey).mockReturnValue(embeddingModel)
       vi.mocked(modelService.list).mockReturnValue([embeddingModel])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('openai::text-embedding-3-large')
@@ -2619,7 +2702,7 @@ describe('OpenClawService gateway status state machine', () => {
       })
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('gpustack::qwen3')
@@ -2657,7 +2740,7 @@ describe('OpenClawService gateway status state machine', () => {
       })
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('ovms::qwen3')
@@ -2694,7 +2777,7 @@ describe('OpenClawService gateway status state machine', () => {
       })
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('omlx::qwen3-coder-30b')
@@ -2730,7 +2813,9 @@ describe('OpenClawService gateway status state machine', () => {
       })
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('new-api::claude-sonnet-4')
@@ -2762,7 +2847,9 @@ describe('OpenClawService gateway status state machine', () => {
       })
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
       const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
 
       const result = await service.syncConfig('openai::gpt-4o')
@@ -2812,7 +2899,9 @@ describe('OpenClawService gateway status state machine', () => {
       })
       vi.mocked(modelService.getByKey).mockReturnValue(model)
       vi.mocked(modelService.list).mockReturnValue([model])
-      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+      vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+        { id: 'key-1', key: 'sk-test', isEnabled: true }
+      ])
 
       const result = await service.syncConfig('vertexai::gemini-2.5-pro')
 
@@ -2856,7 +2945,9 @@ describe('OpenClawService gateway status state machine', () => {
         const { modelService } = await import('@data/services/ModelService')
         const { providerService } = await import('@data/services/ProviderService')
         vi.mocked(providerService.getByProviderId).mockReturnValue(createProvider())
-        vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'upstream-key', isEnabled: true }])
+        vi.mocked(providerService.getApiKeysForRuntime).mockReturnValue([
+          { id: 'key-1', key: 'upstream-key', isEnabled: true }
+        ])
         vi.mocked(modelService.getByKey).mockImplementation((providerId, modelId) =>
           createModel({ id: `${providerId}::${modelId}`, apiModelId: modelId })
         )

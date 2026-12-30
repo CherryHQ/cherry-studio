@@ -213,7 +213,7 @@ function HeaderItem({ actions, className, command, icon, label, ref, variant = '
         ref={ref}
         variant={variant}
         className={cn(
-          'group min-h-8 min-w-0 justify-start gap-1.5 rounded-lg text-sm shadow-none transition-all duration-150 hover:bg-accent/60 focus-visible:bg-accent/60 [&_svg]:size-4 [&_svg]:shrink-0',
+          'group min-h-8 min-w-0 justify-start gap-1.5 rounded-lg text-sm shadow-none transition-colors duration-150 hover:bg-accent/60 focus-visible:bg-accent/60 [&_svg]:size-4 [&_svg]:shrink-0',
           icon ? 'px-1.5 py-0.5' : 'px-2.5 py-1',
           command ? 'w-full shrink' : 'flex-1',
           className
@@ -509,8 +509,12 @@ function RenameField<T extends ResourceListItemBase>({
   const id = getItemId(item)
   const rowState = useResourceListRowState(id)
   const didCommitRef = useRef(false)
+  const listboxRef = useRef<HTMLElement | null>(null)
   const setInputRef = useCallback(
     (node: HTMLInputElement | null) => {
+      if (node) {
+        listboxRef.current = node.closest<HTMLElement>('[role="listbox"]')
+      }
       if (typeof ref === 'function') {
         ref(node)
       } else if (ref) {
@@ -526,11 +530,45 @@ function RenameField<T extends ResourceListItemBase>({
     }
   }, [rowState.renaming])
 
+  // Safety net for ends the keydown path does not see (blur to a non-focusable
+  // target, external cancel/commit): the input unmounts while focused and
+  // drops focus to <body>. Hand it back to the listbox only when focus truly
+  // landed on <body>, so a deliberate Tab/click target keeps focus.
+  const wasRenamingRef = useRef(rowState.renaming)
+  useEffect(() => {
+    const wasRenaming = wasRenamingRef.current
+    wasRenamingRef.current = rowState.renaming
+    if (!wasRenaming || rowState.renaming) return
+    const listbox = listboxRef.current
+    if (!listbox) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body && listbox.isConnected) {
+        listbox.focus({ preventScroll: true })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [rowState.renaming])
+
   const commitRename = (name: string) => {
     if (didCommitRef.current) return
     didCommitRef.current = true
     actions.commitRename(id, name)
   }
+
+  const restoreListboxFocus = useCallback((input: HTMLInputElement) => {
+    // The input unmounts on commit/cancel, dropping focus to <body>.
+    // Return it to the listbox (the single Tab stop) on the next frame, but
+    // only when focus was actually dropped (or is still on the finishing
+    // input) — never steal a target the user deliberately moved to.
+    const listbox = input.closest<HTMLElement>('[role="listbox"]')
+    if (!listbox) return
+    requestAnimationFrame(() => {
+      if (!listbox.isConnected) return
+      const active = document.activeElement
+      if (active && active !== document.body && active !== input && active !== listbox) return
+      listbox.focus({ preventScroll: true })
+    })
+  }, [])
 
   if (!rowState.renaming) return null
 
@@ -567,6 +605,7 @@ function RenameField<T extends ResourceListItemBase>({
         if (event.key === 'Enter') {
           event.preventDefault()
           event.stopPropagation()
+          restoreListboxFocus(event.currentTarget)
           commitRename(event.currentTarget.value)
         }
         if (event.key === ' ' || event.key === 'Spacebar') {
@@ -576,6 +615,7 @@ function RenameField<T extends ResourceListItemBase>({
           event.preventDefault()
           event.stopPropagation()
           didCommitRef.current = true
+          restoreListboxFocus(event.currentTarget)
           actions.cancelRename()
         }
       }}
@@ -621,7 +661,7 @@ function ItemAction({ className, ref, type = 'button', ...props }: ItemActionPro
       ref={ref}
       type={type}
       className={cn(
-        'pointer-events-none flex size-5 shrink-0 items-center justify-center rounded-lg text-muted-foreground opacity-0 transition-all duration-150 [&_svg]:size-3.5 [&_svg]:shrink-0',
+        'pointer-events-none flex size-5 shrink-0 items-center justify-center rounded-lg text-muted-foreground opacity-0 transition-[color,background-color,opacity] duration-150 [&_svg]:size-3.5 [&_svg]:shrink-0',
         'hover:bg-accent hover:text-accent-foreground!',
         'focus-visible:pointer-events-auto focus-visible:bg-accent focus-visible:text-accent-foreground! focus-visible:opacity-100',
         RESOURCE_LIST_ROW_STATE_FOREGROUND_CLASS,

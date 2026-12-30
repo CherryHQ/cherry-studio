@@ -206,7 +206,11 @@ function buildVirtualGroups<T extends ResourceListItemBase>(
         groups.push({
           group: toSectionVirtualGroup(section.section),
           header: { type: 'section', section: section.section },
-          items: []
+          items: [],
+          footer:
+            showEmptyGroups && view.items.length === 0 && view.groups.length === 0 && !section.collapsed
+              ? { group: section.section, groupCollapsed: false, groupId: section.section.id, kind: 'empty' }
+              : undefined
         })
 
         if (section.collapsed) continue
@@ -335,9 +339,10 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
       if (!item) return
       const itemId = getItemId(item.item)
       actions.setActiveItem(itemId)
+      listboxRef.current?.focus({ preventScroll: true })
       scrollItemIntoView(itemId)
     },
-    [actions, getItemId, scrollItemIntoView, virtualItems]
+    [actions, getItemId, listboxRef, scrollItemIntoView, virtualItems]
   )
 
   const handleListboxFocus = useCallback(
@@ -351,7 +356,12 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
 
   const handleListboxKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (event.defaultPrevented || event.target !== event.currentTarget || event.nativeEvent.isComposing) return
+      if (event.defaultPrevented || event.nativeEvent.isComposing) return
+      const fromOption =
+        event.target instanceof HTMLElement &&
+        event.target.matches('[role="option"]') &&
+        event.target.closest('[role="listbox"]') === event.currentTarget
+      if (event.target !== event.currentTarget && !fromOption) return
       if (virtualItems.length === 0) return
       const currentIndex = getCurrentVirtualItemIndex()
 
@@ -378,7 +388,11 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
           const activeId = getActiveItemId()
           if (!activeId) return
           event.preventDefault()
-          actions.selectItem(activeId)
+          const option = event.currentTarget.querySelector<HTMLElement>(
+            `[role="option"][id="${getResourceListOptionDomId(activeId)}"]`
+          )
+          if (option?.closest('[role="listbox"]') === event.currentTarget) option.click()
+          else actions.selectItem(activeId)
       }
     },
     [actions, getActiveItemId, getCurrentVirtualItemIndex, moveActiveItem, virtualItems.length]

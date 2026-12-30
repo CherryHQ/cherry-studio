@@ -136,11 +136,12 @@ describe('multimodalServer', () => {
     child.stderr.write('server is listening on http://127.0.0.1:22381\n')
     const result = await run
     expect(requests.map((r) => r.chat_template_kwargs)).toEqual([{ enable_thinking: true }, { enable_thinking: false }])
+    expect(requests[0]).not.toHaveProperty('reasoning_budget_tokens')
     expect(requests[0]).not.toHaveProperty('messages.1.reasoning_content')
     expect(requests[0]).toHaveProperty('messages.4.reasoning_content', 'check inventory')
     expect(requests[0]).toHaveProperty('messages.5.tool_call_id', 'now')
     expect(requests[1]).not.toHaveProperty('messages.4.reasoning_content')
-    expect(requests[1]).toMatchObject({ id_slot: 0, max_tokens: 108 })
+    expect(requests[1]).toMatchObject({ id_slot: 0, max_tokens: 108, reasoning_budget_tokens: 0 })
     expect(result.content).toEqual([
       { type: 'reasoning', text: 'private draft' },
       { type: 'text', text: '13' }
@@ -491,6 +492,564 @@ describe('multimodalServer', () => {
     expect(result.content.filter((part) => part.type === 'tool-call')).toMatchObject([
       { toolName: 'first', input: '{"a":1}' },
       { toolCallId: 'second-native', toolName: 'second', input: '{"b":2}' }
+    ])
+  })
+
+  it('preserves raw malformed tool call arguments and defaults empty arguments to {}', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const sse = [
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"bad-call","function":{"name":"search","arguments":"{\\"query\\": \\"unterminated"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"empty-call","function":{"name":"ping","arguments":"   "}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"good-call","function":{"name":"read","arguments":"{\\"id\\":42}"}}]},"finish_reason":"tool_calls"}]}',
+        'data: {"usage":{"prompt_tokens":10,"completion_tokens":5}}',
+        'data: [DONE]'
+      ].join('\n\n')
+      return { statusCode: 200, body: Readable.from([Buffer.from(`${sse}\n\n`)]) }
+    })
+
+    const run = generateMultimodal(REQUEST, new AbortController().signal, vi.fn())
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22382\n')
+    const result = await run
+
+    expect(result.finishReason.unified).toBe('tool-calls')
+    expect(result.content.filter((part) => part.type === 'tool-call')).toMatchObject([
+      { toolCallId: 'bad-call', toolName: 'search', input: '{"query": "unterminated' },
+      { toolCallId: 'empty-call', toolName: 'ping', input: '{}' },
+      { toolCallId: 'good-call', toolName: 'read', input: '{"id":42}' }
+    ])
+  })
+
+  it.each([
+    ['unset', undefined],
+    ['none', { 'local-llm': { reasoningEffort: 'none' } }]
+  ] as const)(
+    'sends reasoning_budget_tokens=0 and keeps max_tokens=32 when reasoningEffort is %s',
+    async (_label, providerOptions) => {
+      const child = makeChildProcess()
+      spawnMock.mockReturnValueOnce(child)
+      const requests: Record<string, unknown>[] = []
+      agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+        if (reqPath === '/props') {
+          return {
+            statusCode: 200,
+            body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+          }
+        }
+        const request = JSON.parse(body ?? '{}') as Record<string, unknown>
+        requests.push(request)
+        // Simulate gpt-oss Harmony: without reasoning_budget_tokens=0 it burns the 32-token budget in analysis.
+        const frame =
+          request.reasoning_budget_tokens === 0
+            ? {
+                choices: [{ delta: { content: 'Paris' }, finish_reason: 'stop' }],
+                usage: { prompt_tokens: 81, completion_tokens: 11 }
+              }
+            : {
+                choices: [{ delta: { reasoning_content: 'hidden analysis draft' }, finish_reason: 'length' }],
+                usage: { prompt_tokens: 81, completion_tokens: 32 }
+              }
+        return {
+          statusCode: 200,
+          body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+        }
+      })
+
+      const run = generateMultimodal(
+        {
+          ...REQUEST,
+          prompt: [
+            {
+              role: 'user',
+              content: [{ type: 'text', text: 'What is the capital of France? Answer with the city name only.' }]
+            }
+          ],
+          maxOutputTokens: 32,
+          providerOptions
+        },
+        new AbortController().signal,
+        vi.fn()
+      )
+      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+      child.stderr.write('server is listening on http://127.0.0.1:22390\n')
+      const result = await run
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0]).toMatchObject({
+        chat_template_kwargs: { enable_thinking: false },
+        reasoning_budget_tokens: 0,
+        max_tokens: 32
+      })
+      expect(result.content).toEqual([{ type: 'text', text: 'Paris' }])
+      expect(result.finishReason.unified).toBe('stop')
+      expect(result.usage.outputTokens.total).toBe(11)
+    }
+  )
+
+  it.each([
+    ['length', /output token limit/i],
+    ['stop', /while thinking is disabled/i]
+  ] as const)(
+    'fails loudly without leaking suppressed reasoning when non-thinking finishes with %s and no answer',
+    async (finishReason, expectedPattern) => {
+      const child = makeChildProcess()
+      spawnMock.mockReturnValueOnce(child)
+      const requests: Record<string, unknown>[] = []
+      agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+        if (reqPath === '/props') {
+          return {
+            statusCode: 200,
+            body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+          }
+        }
+        const request = JSON.parse(body ?? '{}') as Record<string, unknown>
+        requests.push(request)
+        const frame = {
+          choices: [{ delta: { reasoning_content: 'secret chain of thought' }, finish_reason: finishReason }],
+          usage: { prompt_tokens: 81, completion_tokens: 32 }
+        }
+        return {
+          statusCode: 200,
+          body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+        }
+      })
+
+      const emit = vi.fn()
+      const run = generateMultimodal(
+        {
+          ...REQUEST,
+          stream: true,
+          maxOutputTokens: 32,
+          providerOptions: { 'local-llm': { reasoningEffort: 'none' } }
+        },
+        new AbortController().signal,
+        emit
+      )
+      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+      child.stderr.write('server is listening on http://127.0.0.1:22391\n')
+
+      await expect(run).rejects.toThrow(/hidden reasoning/i)
+      await expect(run).rejects.toThrow(expectedPattern)
+      expect(requests).toHaveLength(1)
+      expect(requests[0]).toMatchObject({ max_tokens: 32, reasoning_budget_tokens: 0 })
+      const emittedTypes = emit.mock.calls.map(([event]) => (event as { type: string }).type)
+      expect(emittedTypes).not.toContain('text-delta')
+      expect(emittedTypes).not.toContain('reasoning-delta')
+    }
+  )
+
+  it('omits reasoning_budget_tokens when thinking is explicitly enabled and alternates cleanly on one resident server', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const requests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const request = JSON.parse(body ?? '{}') as Record<string, unknown>
+      requests.push(request)
+      const isThinking = (request.chat_template_kwargs as { enable_thinking?: boolean })?.enable_thinking === true
+      const delta = isThinking ? { reasoning_content: 'Thinking step', content: 'Paris' } : { content: 'Paris' }
+      const frame = {
+        choices: [{ delta, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 24, completion_tokens: isThinking ? 37 : 2 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const firstRun = generateMultimodal(
+      { ...REQUEST, maxOutputTokens: 256, providerOptions: { 'local-llm': { reasoningEffort: 'medium' } } },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22392\n')
+    const first = await firstRun
+
+    const second = await generateMultimodal(
+      { ...REQUEST, maxOutputTokens: 32, providerOptions: { 'local-llm': { reasoningEffort: 'none' } } },
+      new AbortController().signal,
+      vi.fn()
+    )
+    const third = await generateMultimodal(
+      { ...REQUEST, maxOutputTokens: 256, providerOptions: { 'local-llm': { reasoningEffort: 'medium' } } },
+      new AbortController().signal,
+      vi.fn()
+    )
+
+    expect(spawnMock).toHaveBeenCalledTimes(1)
+    expect(requests).toHaveLength(3)
+    expect(requests[0]).toMatchObject({ chat_template_kwargs: { enable_thinking: true }, max_tokens: 256 })
+    expect(requests[0]).not.toHaveProperty('reasoning_budget_tokens')
+    expect(requests[1]).toMatchObject({
+      chat_template_kwargs: { enable_thinking: false },
+      reasoning_budget_tokens: 0,
+      max_tokens: 32
+    })
+    expect(requests[2]).toMatchObject({ chat_template_kwargs: { enable_thinking: true }, max_tokens: 256 })
+    expect(requests[2]).not.toHaveProperty('reasoning_budget_tokens')
+
+    expect(first.content).toEqual([
+      { type: 'reasoning', text: 'Thinking step' },
+      { type: 'text', text: 'Paris' }
+    ])
+    expect(second.content).toEqual([{ type: 'text', text: 'Paris' }])
+    expect(third.content).toEqual([
+      { type: 'reasoning', text: 'Thinking step' },
+      { type: 'text', text: 'Paris' }
+    ])
+  })
+
+  it('inlines assistant tool calls in LFM2.5 Pythonic format when the chat template ignores tool_calls', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const lfmTemplate =
+      '{{- bos_token -}}{%- if tools -%}{%- set ns.system_prompt = "List of tools: [" -%}{%- endif -%}{%- for message in messages -%}{{- "<|im_start|>" + message["role"] + "\\n" + message["content"] + "<|im_end|>\\n" -}}{%- endfor -%}'
+    const requests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: {
+            json: async () => ({
+              default_generation_settings: { n_ctx: 32768 },
+              chat_template: lfmTemplate,
+              chat_template_caps: { supports_tools: true, supports_tool_calls: false }
+            }),
+            dump: async () => undefined
+          }
+        }
+      }
+      requests.push(JSON.parse(body ?? '{}') as Record<string, unknown>)
+      const frame = {
+        choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 1 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const toolName = 'mcp__calendar__get_date_abc'
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'Check Shanghai then Honolulu' }] },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'text', text: 'Checking Shanghai first.' },
+              {
+                type: 'tool-call',
+                toolCallId: 'call-sh',
+                toolName,
+                input: {
+                  timeZone: 'Asia/Shanghai',
+                  includeTime: true,
+                  skipCache: false,
+                  limit: 2,
+                  note: null,
+                  filters: { days: [1, 2] },
+                  ignored: undefined
+                }
+              },
+              {
+                type: 'tool-call',
+                toolCallId: 'call-str',
+                toolName,
+                input: '{"timeZone":"Pacific/Honolulu"}'
+              },
+              {
+                type: 'tool-call',
+                toolCallId: 'call-empty',
+                toolName,
+                input: undefined
+              }
+            ]
+          },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'call-sh',
+                toolName,
+                output: { type: 'text', value: '2026-12-29' }
+              }
+            ]
+          }
+        ],
+        tools: [
+          {
+            type: 'function',
+            name: toolName,
+            inputSchema: { type: 'object', properties: { timeZone: { type: 'string' } }, required: ['timeZone'] }
+          }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22401\n')
+    await run
+
+    expect(requests).toHaveLength(1)
+    const messages = requests[0].messages as Record<string, unknown>[]
+    expect(messages[1]).toEqual({
+      role: 'assistant',
+      content:
+        'Checking Shanghai first.\n<|tool_call_start|>[' +
+        'mcp__calendar__get_date_abc(timeZone="Asia/Shanghai", includeTime=True, skipCache=False, limit=2, note=None, filters={"days": [1, 2]}), ' +
+        'mcp__calendar__get_date_abc(timeZone="Pacific/Honolulu"), ' +
+        'mcp__calendar__get_date_abc()' +
+        ']<|tool_call_end|>'
+    })
+    expect(messages[1]).not.toHaveProperty('tool_calls')
+    expect(messages[2]).toEqual({ role: 'tool', tool_call_id: 'call-sh', content: '2026-12-29' })
+  })
+
+  it('keeps standard OpenAI tool_calls replay when the chat template handles tool_calls natively', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const qwenTemplate = '{% for message in messages %}{% if message.tool_calls %}{% endif %}{% endfor %}'
+    const requests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: {
+            json: async () => ({
+              default_generation_settings: { n_ctx: 32768 },
+              chat_template: qwenTemplate,
+              chat_template_caps: { supports_tools: true, supports_tool_calls: true }
+            }),
+            dump: async () => undefined
+          }
+        }
+      }
+      requests.push(JSON.parse(body ?? '{}') as Record<string, unknown>)
+      const frame = {
+        choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 1 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const toolName = 'mcp__calendar__get_date_abc'
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'Check Shanghai then Honolulu' }] },
+          {
+            role: 'assistant',
+            content: [{ type: 'tool-call', toolCallId: 'call-sh', toolName, input: { timeZone: 'Asia/Shanghai' } }]
+          },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'call-sh',
+                toolName,
+                output: { type: 'text', value: '2026-12-29' }
+              }
+            ]
+          }
+        ],
+        tools: [
+          {
+            type: 'function',
+            name: toolName,
+            inputSchema: { type: 'object', properties: { timeZone: { type: 'string' } }, required: ['timeZone'] }
+          }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22402\n')
+    await run
+
+    const messages = requests[0].messages as Record<string, unknown>[]
+    expect(messages[1]).toEqual({
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        {
+          id: 'call-sh',
+          type: 'function',
+          function: { name: toolName, arguments: '{"timeZone":"Asia/Shanghai"}' }
+        }
+      ]
+    })
+  })
+
+  it('normalizes a unique declared-parameter dot suffix while leaving exact, unmatched, no-property, ambiguous, and short alias names untouched', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const sse = [
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c-exact","function":{"name":"mcp__calendar__get_date_abc","arguments":"{\\"timeZone\\":\\"Asia/Shanghai\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c-norm","function":{"name":"mcp__calendar__get_date_abc.timeZoneAsiaShanghai","arguments":"{\\"timeZone\\":\\"Pacific/Honolulu\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"c-bad","function":{"name":"mcp__calendar__get_date_abc.notAProperty","arguments":"{\\"timeZone\\":\\"Asia/Shanghai\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":3,"id":"c-noprops","function":{"name":"ping.extraSuffix","arguments":"{}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":4,"id":"c-alias","function":{"name":"get_date","arguments":"{\\"timeZone\\":\\"Asia/Shanghai\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":5,"id":"c-ambig","function":{"name":"cal.v1.timeZoneShanghai","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}',
+        'data: {"usage":{"prompt_tokens":10,"completion_tokens":5}}',
+        'data: [DONE]'
+      ].join('\n\n')
+      return { statusCode: 200, body: Readable.from([Buffer.from(`${sse}\n\n`)]) }
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        tools: [
+          {
+            type: 'function',
+            name: 'mcp__calendar__get_date_abc',
+            inputSchema: { type: 'object', properties: { timeZone: { type: 'string' } } }
+          },
+          { type: 'function', name: 'ping', inputSchema: { type: 'object' } },
+          {
+            type: 'function',
+            name: 'cal',
+            inputSchema: { type: 'object', properties: { v1: { type: 'string' } } }
+          },
+          {
+            type: 'function',
+            name: 'cal.v1',
+            inputSchema: { type: 'object', properties: { timeZone: { type: 'string' } } }
+          }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22403\n')
+    const result = await run
+
+    expect(result.content.filter((part) => part.type === 'tool-call')).toEqual([
+      {
+        type: 'tool-call',
+        toolCallId: 'c-exact',
+        toolName: 'mcp__calendar__get_date_abc',
+        input: '{"timeZone":"Asia/Shanghai"}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'c-norm',
+        toolName: 'mcp__calendar__get_date_abc',
+        input: '{"timeZone":"Pacific/Honolulu"}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'c-bad',
+        toolName: 'mcp__calendar__get_date_abc.notAProperty',
+        input: '{"timeZone":"Asia/Shanghai"}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'c-noprops',
+        toolName: 'ping.extraSuffix',
+        input: '{}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'c-alias',
+        toolName: 'get_date',
+        input: '{"timeZone":"Asia/Shanghai"}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'c-ambig',
+        toolName: 'cal.v1.timeZoneShanghai',
+        input: '{}'
+      }
+    ])
+  })
+
+  it('keeps tool calls separate when SSE reuses index 0 with distinct non-empty ids', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const sse = [
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-shanghai","function":{"name":"mcp__calendar__get_date_abc","arguments":"{\\"timeZone\\":"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"Asia/Shanghai\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-honolulu","function":{"name":"mcp__calendar__get_date_abc","arguments":"{\\"timeZone\\":"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"Pacific/Honolulu\\"}"}}]},"finish_reason":"tool_calls"}]}',
+        'data: {"usage":{"prompt_tokens":10,"completion_tokens":5}}',
+        'data: [DONE]'
+      ].join('\n\n')
+      return { statusCode: 200, body: Readable.from([Buffer.from(`${sse}\n\n`)]) }
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        tools: [
+          {
+            type: 'function',
+            name: 'mcp__calendar__get_date_abc',
+            inputSchema: { type: 'object', properties: { timeZone: { type: 'string' } } }
+          }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22404\n')
+    const result = await run
+
+    expect(result.content.filter((part) => part.type === 'tool-call')).toEqual([
+      {
+        type: 'tool-call',
+        toolCallId: 'call-shanghai',
+        toolName: 'mcp__calendar__get_date_abc',
+        input: '{"timeZone":"Asia/Shanghai"}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'call-honolulu',
+        toolName: 'mcp__calendar__get_date_abc',
+        input: '{"timeZone":"Pacific/Honolulu"}'
+      }
     ])
   })
 })

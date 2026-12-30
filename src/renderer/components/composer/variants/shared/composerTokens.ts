@@ -1,10 +1,10 @@
+import type { McpResource } from '@cherrystudio/protocol/domain/mcp'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import {
   composerFileTokenIdFromSourceId,
   getComposerFileTokenSourceId
 } from '@renderer/utils/message/composerFileTokenSource'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
-import type { McpResource } from '@shared/types/mcp'
 
 import type { ComposerDraftToken, ComposerSerializedToken } from '../../tokens'
 
@@ -18,7 +18,15 @@ export const composerFileTokenId = (file: Pick<ComposerAttachment, 'fileTokenSou
 
 export const composerKnowledgeBaseTokenId = (base: Pick<KnowledgeBase, 'id'>) => `knowledge:${base.id}`
 
+// Only a live composer attachment may introduce a file. Serialized token data cannot grant path access.
+const liveAttachments = new WeakSet<object>()
+
+function isLiveAttachment(value: unknown): value is ComposerAttachment {
+  return typeof value === 'object' && value !== null && liveAttachments.has(value)
+}
+
 export function fileToComposerToken(file: ComposerAttachment): ComposerDraftToken {
+  liveAttachments.add(file)
   return {
     id: composerFileTokenId(file),
     kind: 'file',
@@ -54,8 +62,7 @@ export function mcpResourceToComposerToken(
   options: { reader: 'mcp_resource_read' | 'runtime' } = { reader: 'mcp_resource_read' }
 ): ComposerDraftToken {
   const name = resource.name || resource.uri
-  // Agent sessions reach resources through their own MCP bridge, so naming the chat builtin there
-  // would point the model at a tool its runtime does not have.
+  // Runtimes with native resource reads use the MCP bridge. Only chat exposes the named builtin.
   const instruction =
     options.reader === 'mcp_resource_read'
       ? `read it with mcp_resource_read using serverId "${resource.serverId}" and uri "${resource.uri}"`
@@ -76,4 +83,20 @@ export function getComposerTokenIds(tokens: readonly ComposerSerializedToken[], 
 
 export function hasComposerToken(tokens: readonly ComposerSerializedToken[], id: string) {
   return tokens.some((token) => token.id === id)
+}
+
+export function filesForDraft(files: ComposerAttachment[], tokens: readonly ComposerSerializedToken[]) {
+  if (!files.length && !tokens.some((token) => token.kind === 'file')) return files
+  const remaining = getComposerTokenIds(tokens, 'file')
+  const attached = files.filter((file) => remaining.delete(composerFileTokenId(file)))
+  const retainedAll = attached.length === files.length
+  // Direct insertions publish from the editor before React renders the updated file picker.
+  if (remaining.size) {
+    for (const { kind, id, payload } of tokens) {
+      if (kind === 'file' && isLiveAttachment(payload) && composerFileTokenId(payload) === id && remaining.delete(id)) {
+        attached.push(payload)
+      }
+    }
+  }
+  return retainedAll && attached.length === files.length ? files : attached
 }
