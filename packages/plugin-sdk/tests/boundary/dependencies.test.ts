@@ -29,9 +29,17 @@ const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, 
 const manifest = JSON.parse(read('../../package.json')) as {
   dependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
   optionalDependencies?: Record<string, string>
-  exports?: Record<string, unknown>
+  exports?: Record<string, { default: string }>
 }
+const rendererModules = [
+  '../../../../src/renderer/utils/pluginUi.ts',
+  '../../../../src/renderer/utils/agentPluginSlots.ts',
+  '../../../../src/renderer/hooks/plugins/pluginScope.ts',
+  '../../../../src/renderer/hooks/plugins/agentScope.ts',
+  '../../../../src/renderer/types/plugin.ts'
+]
 const lockfile = read('../../../../pnpm-lock.yaml')
 const apiFiles = readdirSync(new URL('../../src/api/', import.meta.url), { recursive: true })
   .filter((file) => /\.tsx?$/.test(file))
@@ -101,16 +109,20 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     return specifiers
   }
 
-  it('allows only protocol, oRPC, and Standard Schema dependencies', () => {
+  it('limits runtime dependencies to contracts, transport and Server queries', () => {
     expect(Object.keys(manifest.dependencies ?? {}).sort()).toEqual([
       '@cherrystudio/gen-ui-protocol',
       '@cherrystudio/protocol',
       '@orpc/client',
       '@orpc/contract',
       '@orpc/server',
-      '@standard-schema/spec'
+      '@standard-schema/spec',
+      '@tanstack/query-core'
     ])
-    expect(Object.keys(manifest.peerDependencies ?? {})).toEqual(['react', 'react-reconciler'])
+    expect(Object.keys(manifest.peerDependencies ?? {}).sort()).toEqual(['react', 'react-dom', 'react-reconciler'])
+    for (const name of Object.keys(manifest.peerDependencies ?? {})) {
+      expect(manifest.peerDependenciesMeta?.[name]?.optional, name).toBe(true)
+    }
     expect(manifest.optionalDependencies).toBeUndefined()
   })
 
@@ -118,7 +130,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     expect(importerDependencies('packages/plugin-sdk').sort()).toEqual(Object.keys(manifest.dependencies ?? {}).sort())
   })
 
-  it('exposes only the documented sealed host-owned subpath exports', () => {
+  it('exposes the documented server, Worker and isolated page entries', () => {
     expect(Object.keys(manifest.exports ?? {})).toEqual([
       '.',
       './api',
@@ -127,13 +139,11 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       './gen-ui/jsx-runtime',
       './gen-ui/jsx-dev-runtime',
       './gen-ui/worker',
-      './host',
       './server',
       './server/agent',
-      './ui',
-      './ui/agent'
+      './page/react',
+      './page'
     ])
-    expect(Object.keys((manifest.exports?.['./host'] as Record<string, unknown>) ?? {})).toEqual(['cherry-host'])
   })
 
   it('keeps the callable host API independent of external runtime imports', () => {
@@ -164,8 +174,8 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     }
   })
 
-  it('keeps src/ui free of Node, server, Zod, and protocol runtime imports after type erasure', () => {
-    for (const entry of ['../../src/ui/index.ts', '../../src/ui/agent/index.ts']) {
+  it('keeps renderer slot and scope modules free of Node, server, Zod, and protocol runtime imports', () => {
+    for (const entry of rendererModules) {
       const specifiers = collectRuntimeImports(entry)
       for (const specifier of specifiers) {
         expect(specifier).not.toMatch(
@@ -214,11 +224,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       '../../src/server/agent/index.ts',
       '../../src/worker/index.ts',
       '../../src/worker/renderer.ts',
-      '../../src/ui/index.ts',
-      '../../src/ui/scope.ts',
-      '../../src/ui/agent/index.ts',
-      '../../src/ui/agent/scope.ts',
-      '../../src/host/index.ts',
+      ...rendererModules,
       '../../../../src/main/data/db/schemas/pluginStorage.ts',
       '../../../../src/main/data/services/PluginStorageService.ts',
       '../../../../src/main/services/plugins/PluginRegistryService.ts',
@@ -262,7 +268,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     expect(findLeakedTokens('code.ts', 'export const value = "worktree"')).toEqual(['worktree'])
   })
 
-  it('keeps host-assembly and retired escape-hatch symbols out of public plugin-sdk/ui entrypoints', () => {
+  it('keeps renderer providers and retired escape hatches out of all exported SDK entries', () => {
     const forbiddenExports = [
       'PluginUiHostBridge',
       'PluginUiHostProvider',
@@ -310,15 +316,18 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       return names
     }
 
-    for (const entry of ['../../src/ui/index.ts', '../../src/ui/agent/index.ts']) {
-      const exported = collectExports(entry)
+    const entries = Object.values(manifest.exports ?? {}).map((entry) => entry.default)
+    for (const entry of new Set(entries)) {
+      expect(entry).toMatch(/^\.\/src\//)
+      const exported = collectExports('../../' + entry)
       for (const symbol of forbiddenExports) {
         expect(exported.has(symbol), `${entry} must not export ${symbol}`).toBe(false)
       }
     }
 
     const sessionActionMembers = new Set<string>()
-    visitSource('../../src/ui/agent/scope.ts', read('../../src/ui/agent/scope.ts'), (node) => {
+    const agentScope = '../../../../src/renderer/hooks/plugins/agentScope.ts'
+    visitSource(agentScope, read(agentScope), (node) => {
       if (isInterfaceDeclaration(node) && node.name.text === 'AgentSessionActions') {
         for (const member of node.members) {
           if (
@@ -330,6 +339,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
         }
       }
     })
+    expect(sessionActionMembers.has('openDiffReview')).toBe(true)
     expect(sessionActionMembers.has('sendAgentPrompt')).toBe(false)
   })
 })

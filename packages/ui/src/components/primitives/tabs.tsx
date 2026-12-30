@@ -1,5 +1,5 @@
-import * as TabsPrimitive from '@radix-ui/react-tabs'
 import { cva } from 'class-variance-authority'
+import * as TabsPrimitive from 'radix-ui/tabs'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

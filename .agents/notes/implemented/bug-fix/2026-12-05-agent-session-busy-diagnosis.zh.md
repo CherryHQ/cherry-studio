@@ -22,7 +22,7 @@ Status: implemented
 - `src/shared/ai/executionFailure.ts` 将 `busy` 映射为 `internal` 原因，并把 `code`/`data` 纳入分类文本，使持久化不再将其记为 `stream_interrupted`。无状态的原生 `busy` 标签保持 `runtime` 来源（仅真实状态或非 busy 的 provider 分类才是 provider 证据），且与权威 HTTP 状态并存的 `busy` 标签改按该状态分类。
 - `src/main/ai/streamManager/AiStreamManager.ts` 对无状态的忙碌序列化错误打上 `providerErrorCategory: 'busy'`，并在流启动前与流中两条错误路径上跳过 `streamStage = 'response-stream'`。它从不覆盖已有的 provider 分类，也从不标记携带权威 HTTP 状态（429、503 等）的错误——其忙碌措辞只是 provider 文案，有自己的诊断。
 - `src/main/ai/agentSession/AgentSessionRuntimeService.ts` 的 `markTurnTerminal` 现在会对 `failed` 投递做终态结算（此前直接返回），使 `reply-delivery-failed` 的轮次释放 `isSessionBusy`，不再卡死会话。失败轮次会被保留（`retainedFailedTurns`，并带上其投递错误），显式关闭时——以及保留连接的用户停止（空闲早退或 `retainOnStop` 中断）时——以同一回复 ID 重试其最终持久化，而不是直接丢弃；当轮次从未建立投影时，重试会保留终态错误标记已存入的部件，未存入时补上投递错误。只要有保留回复尚未持久化，`drainInFlight()`（及 `listActiveWork()` 预检）便持续上报该会话，备份快照不会在缺失它的情况下获准。原地忙碌重试在 `beginTurn` 之前把运行时条目的分支锚点从被删除的拒绝回复重定向到替代回复，使现有连接被复用而不是被关闭。
-- `src/main/ai/streamManager/context/AgentChatContextProvider.ts` 仅当被拒错误回复仍是当前选中头时才原地恢复其用户行（并在持久化事务内复核）；留在非活动兄弟分支上的重试提示改为在选中分支上新发消息，而不改写该分支。携带权威 HTTP 状态的终态错误永不作为"从未准入"的证据被接受，其回复不会被删除。
+- `src/main/ai/streamManager/context/AgentChatContextProvider.ts` 仅当被拒错误回复仍是当前选中头时才原地恢复其用户行（并在持久化事务内复核）；留在非活动兄弟分支上的重试提示改为在选中分支上新发消息，而不改写该分支。携带权威 HTTP 状态的终态错误永不作为"从未准入"的证据被接受，其回复不会被删除。生效的轮次控制会被冻结为 assistant 占位行上的 `turnOptions`，因此从历史重建的重试会继承该轮次实际运行的推理强度 / 服务层级 / 快速模式，而不是 agent 默认值。
 - `src/renderer/pages/agents/useAgentChatRuntimeState.ts` 的重试确认仅淘汰它实际消费的那一条缓存条目，因此确认前送达的忙碌终态事件可以为下一次重试发布新持久化的用户行。待定重试在准入确认时绑定到已持久化的用户行（及预留时的助手行/尝试序号），因此只有它自身的终态事件能消费它——排队重试之前无关轮次的完成不会将其消耗。重试以 `throwOnError` 发送，被阻塞的确认（写静默期、工作区不可用）会呈现其真实原因而非虚构的忙碌错误，同时保留缓存载荷供下次点击。
 - `error.diagnosis.busy` 文案（中英）告知用户会话仍在忙于上一轮，请等待完成或停止后再试；提示条为 `info` 配重试动作。
 

@@ -4,6 +4,10 @@ Status: implemented
 
 English | [中文](2026-12-27-plugin-slot-web-worker.zh.md)
 
+The [online update decision](2026-12-29-official-plugin-online-updates.md) lets production verify a publisher’s approval for each archive. The exact digest check, separate Worker permission and static fallback still apply.
+
+The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) merges Worker declarations into the official extension. Separate execution approval still applies.
+
 ## Problem
 
 In the session overview, a user shows only failed checks. A refresh replaces PR 42 with PR 17. Keep the filter, open 17 on a fresh click and discard a late click on 42. Another window should still show all reviews. The plugin author wants to compose this interaction in React while Cherry owns the actual buttons, theme and focus.
@@ -92,9 +96,11 @@ QuickJS adds a second engine, explicit API injection and resource controls. Thos
 
 ### Admit the code separately
 
-The [official 1.1 extension](../../../../src/main/features/plugins/package/official/contracts.ts) requires a server, an SDK range within `^1.1.0` and `ui.worker` consent. Its `workers` object declares protocol 1 and the ID and fixed module path for each summary or dynamic header. [Archive validation](../../../../src/main/features/plugins/package/official/archive.ts) rejects missing, oversized, undeclared or importing entries. A module may contain up to 512 KiB. The host keeps [Electron worker Node integration](https://www.electronjs.org/docs/latest/tutorial/multithreading) off and leaves CSP and preload unchanged.
+The [official extension](../../../../src/main/features/plugins/package/official/contracts.ts) requires a server. An optional Worker requires `ui.worker` in `hostAccess`. Its `workers` object declares protocol 1 and the ID and fixed module path for each summary or dynamic header. [Archive validation](../../../../src/main/features/plugins/package/official/archive.ts) rejects missing, oversized, undeclared or importing entries. A module may contain up to 512 KiB. The host keeps [Electron worker Node integration](https://www.electronjs.org/docs/latest/tutorial/multithreading) off and leaves CSP and preload unchanged.
 
-The [loader](../../../../src/main/features/plugins/package/official/runtime.ts) passes verified code to the publication only if trusted startup approved this plugin ID and the exact SHA-512 archive digest. A server cannot grant permission through its own declaration. The publication checks contribution IDs, filters display props by slot and requires a matching fallback. A fixed `header.route` cannot claim a Worker.
+The manifest, archive, capability digest and window messages share the [protocol 1 slot definitions](../../../../src/shared/utils/pluginWorkerSlots.ts). The digest encodes contribution IDs in protocol order regardless of manifest field order. Offline validation runs no plugin code. The server registers contributions during `setup(ctx)`.
+
+The [loader](../../../../src/main/features/plugins/package/official/runtime.ts) keeps verified Worker code private until the user allows `ui.worker` and a signed decision matches the catalog sequence, plugin ID, version and SHA-512 integrity. A server cannot grant itself access. The publication checks contribution IDs, filters display props by slot and requires a matching fallback. A fixed `header.route` cannot claim a Worker.
 
 A browser Worker separates scheduling and DOM access. [Worker APIs](https://developer.mozilla.org/en-US/docs/Web/API/WorkerGlobalScope) include network and origin-scoped storage. A [Blob Worker inherits the creator's policy](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#content_security_policy), and the [main window policy](../../../../src/renderer/windows/main/index.html) permits broad connections. Admission must explicitly trust the code with that environment. If the required restrictions cannot be enforced, keep the declarative path. [Community review](2026-12-26-community-plugin-distribution.md) grants no such trust.
 
@@ -106,9 +112,9 @@ The server produces both fallback and display props from one set of facts. Only 
 
 ## Compatibility and migration
 
-The loader continues to reject `native.ui`. Older hosts keep the 1.0 server package. A compatible host without separate Worker approval serves the validated fallback. Invalid packages fail admission. `pnpm plugin:schemas --worker <directory>` generates the local extension schema separately from the published 1.0 schemas.
+`pnpm plugin:schemas <directory>` generates the same extension schema for static and interactive packages. Both use host SDK 1.0.0. Invalid packages, including those declaring `native.ui`, fail admission. A compatible host without separate Worker approval serves the validated fallback.
 
-The [isolated trial](../../../../scripts/official-plugins/trial.sh) approves its locally built GitHub archive. Production keeps the built-in registration. The 1.1 schema and package have not been released.
+The [GitHub build](../../../../plugins/github/vite.config.ts) always includes the summary Worker declared in [plugin.json](../../../../plugins/github/plugin.json). The [isolated trial](../../../../scripts/official-plugins/trial.sh) signs approvals with a temporary key. `--static` withholds Worker approval for the same archive. Production reads `approvals.json` next to the signed catalog. Expiry or withdrawal stops active Workers. A later matching approval can restore interaction without restarting the plugin.
 
 ## Consequences
 
@@ -123,4 +129,4 @@ Packaged checks used macOS arm64, a temporary profile, a GitHub CLI fixture and 
 - AC3 — Replacing PR 42 with 17 preserved the filter. The old click did nothing and one new selection opened only 17. `PluginSurfaceWorker.test.tsx` and `SurfacePublication.test.ts` exercise both sides of this boundary.
 - AC4 — A stalled click, an exception and a malformed message restored usable fallback controls. A read failure disabled them. Recovery replayed no selection or command.
 - AC5 — Switching sessions, signing in again, closing a window and disabling the plugin retired the affected Workers. A sibling window stayed responsive. The trial confirmed that an accepted Agent turn finished after its page closed.
-- AC6 — Both the `--static` package and the live package with mismatched approval opened the PR 42 detail page without a Worker. The archive test rejects the 1.1 entry on SDK 1.0.
+- AC6 — Without Worker approval (`--static`) or with mismatched approval, the summary still opens PR 42 without launching a Worker. Archive tests accept a declared Worker on SDK 1.0 and reject a missing permission or an unsupported protocol.

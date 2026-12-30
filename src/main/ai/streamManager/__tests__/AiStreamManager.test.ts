@@ -6038,4 +6038,142 @@ describe('AiStreamManager', () => {
       )
     })
   })
+
+  describe('listActiveAgentSessionIds and onTopicActivityChanged', () => {
+    it('tracks active foreground agent sessions and emits activity transitions once per edge', async () => {
+      const events: Array<{ topicId: string; active: boolean }> = []
+      const sub = mgr.onTopicActivityChanged((event) => events.push(event))
+
+      try {
+        startSingle(mgr, {
+          topicId: 'agent-session:s1',
+          modelId: 'provider-a::model-a',
+          request: req('agent-session:s1'),
+          listeners: [new FakeListener('l1')]
+        })
+        startSingle(mgr, {
+          topicId: 'agent-session:s1/context/ctx-bg',
+          modelId: 'provider-a::model-a',
+          request: req('agent-session:s1/context/ctx-bg'),
+          listeners: [new FakeListener('l2')]
+        })
+        startSingle(mgr, {
+          topicId: 'chat-topic-1',
+          modelId: 'provider-a::model-a',
+          request: req('chat-topic-1'),
+          listeners: [new FakeListener('l3')]
+        })
+
+        // Only foreground agent sessions appear in listActiveAgentSessionIds() and listActiveAgentExecutions().
+        expect(mgr.listActiveAgentSessionIds()).toEqual(['s1'])
+        const firstExecs = mgr.listActiveAgentExecutions()
+        expect(firstExecs).toEqual([
+          {
+            sessionId: 's1',
+            executionId: mgr.getActiveStreamRunId('agent-session:s1'),
+            awaitingApproval: false
+          }
+        ])
+        expect(firstExecs[0].executionId).toBeTruthy()
+        expect(firstExecs[0].executionId).not.toBe('active:s1')
+        expect(events).toEqual([
+          { topicId: 'agent-session:s1', active: true },
+          { topicId: 'agent-session:s1/context/ctx-bg', active: true },
+          { topicId: 'chat-topic-1', active: true }
+        ])
+
+        // Foreground approval toggles awaitingApproval only for that foreground execution.
+        mgr.onChunk('agent-session:s1/context/ctx-bg', 'provider-a::model-a', {
+          type: 'tool-approval-request',
+          approvalId: 'bg-ap-1',
+          toolCallId: 'bg-tc-1'
+        })
+        expect(mgr.listActiveAgentExecutions()[0].awaitingApproval).toBe(false)
+
+        mgr.onChunk('agent-session:s1', 'provider-a::model-a', {
+          type: 'tool-approval-request',
+          approvalId: 'fg-ap-1',
+          toolCallId: 'fg-tc-1'
+        })
+        expect(mgr.listActiveAgentExecutions()[0].awaitingApproval).toBe(true)
+
+        mgr.resolveToolApproval('agent-session:s1', 'fg-tc-1', 'fg-ap-1', true)
+        expect(mgr.listActiveAgentExecutions()[0].awaitingApproval).toBe(false)
+
+        await mgr.onExecutionDone('agent-session:s1', 'provider-a::model-a')
+        expect(mgr.listActiveAgentSessionIds()).toEqual([])
+        expect(mgr.listActiveAgentExecutions()).toEqual([])
+        expect(mgr.getActiveStreamRunId('agent-session:s1')).toBeUndefined()
+        expect(events.at(-1)).toEqual({ topicId: 'agent-session:s1', active: false })
+
+        // A replacement execution on the same session gets a distinct attempt-unique executionId,
+        // and caller-provided runId is preserved.
+        startSingle(mgr, {
+          topicId: 'agent-session:s1',
+          modelId: 'provider-a::model-a',
+          request: req('agent-session:s1'),
+          listeners: [new FakeListener('l4')]
+        })
+        const secondExecId = mgr.getActiveStreamRunId('agent-session:s1')
+        expect(secondExecId).toBeTruthy()
+        expect(secondExecId).not.toBe(firstExecs[0].executionId)
+        await mgr.onExecutionDone('agent-session:s1', 'provider-a::model-a')
+
+        const explicitRunId = 'custom-remote-run-id-1'
+        mgr.send({
+          topicId: 'agent-session:s1',
+          runId: explicitRunId,
+          models: [{ modelId: 'provider-a::model-a', request: req('agent-session:s1') }],
+          listeners: [new FakeListener('l5')]
+        })
+        expect(mgr.getActiveStreamRunId('agent-session:s1')).toBe(explicitRunId)
+        expect(mgr.listActiveAgentExecutions()).toEqual([
+          { sessionId: 's1', executionId: explicitRunId, awaitingApproval: false }
+        ])
+      } finally {
+        sub.dispose()
+      }
+    })
+
+    it('does not carry per-attempt remote listeners across startRuntimeTurn and emits fresh runId activity', () => {
+      const events: Array<{ topicId: string; active: boolean }> = []
+      const sub = mgr.onTopicActivityChanged((event) => events.push(event))
+
+      try {
+        const topicId = 'agent-session:s-chain'
+        const rendererListener = new FakeListener('wc:1:agent-session:s-chain')
+        const remoteListenerA = new FakeListener('remote:exec-a')
+        startSingle(mgr, {
+          topicId,
+          modelId: 'provider-a::model-a',
+          request: req(topicId),
+          listeners: [rendererListener, remoteListenerA]
+        })
+        const runIdA = mgr.getActiveStreamRunId(topicId)
+        expect(runIdA).toBeTruthy()
+        events.length = 0
+
+        mgr.startRuntimeTurn({
+          topicId,
+          modelId: 'provider-a::model-a',
+          request: req(topicId),
+          listeners: [new FakeListener('agent-runtime:turn-b')]
+        })
+
+        const runIdB = mgr.getActiveStreamRunId(topicId)
+        expect(runIdB).toBeTruthy()
+        expect(runIdB).not.toBe(runIdA)
+        const listenerIds = mgr.inspect(topicId)?.listenerIds ?? []
+        expect(listenerIds).toContain(rendererListener.id)
+        expect(listenerIds).toContain('agent-runtime:turn-b')
+        expect(listenerIds).not.toContain(remoteListenerA.id)
+        expect(events).toEqual([
+          { topicId, active: false },
+          { topicId, active: true }
+        ])
+      } finally {
+        sub.dispose()
+      }
+    })
+  })
 })

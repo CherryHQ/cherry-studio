@@ -1,7 +1,6 @@
 import { Check, Loader2, Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import { usePluginRpcClient } from '@cherrystudio/plugin-sdk/ui'
 import {
   Button,
   Command,
@@ -15,8 +14,9 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
-import type { GitHubRpcContract, PrLabelCandidate, PrUserCandidate } from '../server/rpcContract'
+import type { PrLabelCandidate, PrUserCandidate } from '../server/rpcContract'
 import { GitHubLabelBadge, SmallAvatar } from './githubVisuals'
+import { useGitHubClient } from './pageApi'
 
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
@@ -53,7 +53,7 @@ export function GitHubPrReviewerPicker({
   readonly onToggle: (login: string, requested: boolean) => void
   readonly t: TranslateFn
 }) {
-  const client = usePluginRpcClient<GitHubRpcContract>()
+  const client = useGitHubClient()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [candidates, setCandidates] = useState<readonly PrUserCandidate[]>([])
@@ -136,7 +136,7 @@ export function GitHubPrLabelPicker({
   readonly onToggle: (label: string, added: boolean) => void
   readonly t: TranslateFn
 }) {
-  const client = usePluginRpcClient<GitHubRpcContract>()
+  const client = useGitHubClient()
   const [open, setOpen] = useState(false)
   const [labels, setLabels] = useState<readonly PrLabelCandidate[] | null>(null)
 

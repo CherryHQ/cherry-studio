@@ -12,6 +12,7 @@ import { loggerService } from '@logger'
 import { createMcpBridgeServer } from '@main/ai/mcp/createMcpBridgeServer'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
 import { jsonRpcEnvelope, MCP_TRANSPORT_ERROR } from '../errors'
 import { type McpSessionStore, SessionLimitReachedError, StoreClosedError } from '../McpSessionStore'
@@ -97,7 +98,7 @@ const JSON_RPC_RESPONSE_DOC = {
 /** Resolve by id or name (v1 accepted both), 404 via the global `onError` when absent. */
 function resolveServer(idOrName: string): McpServer {
   const server = mcpServerService.findByIdOrName(idOrName)
-  if (!server) throw DataApiErrorFactory.notFound('McpServer', idOrName)
+  if (!server || isHostedMcpServer(server)) throw DataApiErrorFactory.notFound('McpServer', idOrName)
   return server
 }
 
@@ -141,15 +142,17 @@ export function createMcpRoutes(sessions: McpSessionStore) {
           const origin = new URL(request.url).origin
           const { items } = mcpServerService.list({ isActive: true })
           return {
-            servers: items.map((server) => ({
-              id: server.id,
-              name: server.name,
-              // Always `streamableHttp`: this is the transport the client speaks to *us*,
-              // regardless of how Cherry Studio reaches the server upstream.
-              type: 'streamableHttp' as const,
-              description: server.description,
-              url: `${origin}/v1/mcps/${server.id}/mcp`
-            }))
+            servers: items
+              .filter((server) => !isHostedMcpServer(server))
+              .map((server) => ({
+                id: server.id,
+                name: server.name,
+                // Always `streamableHttp`: this is the transport the client speaks to *us*,
+                // regardless of how Cherry Studio reaches the server upstream.
+                type: 'streamableHttp' as const,
+                description: server.description,
+                url: `${origin}/v1/mcps/${server.id}/mcp`
+              }))
           }
         },
         {
@@ -172,7 +175,9 @@ export function createMcpRoutes(sessions: McpSessionStore) {
             name: server.name,
             type: server.type,
             description: server.description,
-            tools: application.get('McpCatalogService').listTools(server.id)
+            tools: application
+              .get('McpCatalogService')
+              .listTools(server.id, { audience: 'all', includeDisabled: false })
           }
         },
         {
@@ -441,7 +446,7 @@ async function handleOneShot(server: McpServer, request: Request, body?: unknown
   })
   // No stream to push on, so the bridge must not advertise `tools.listChanged`; see
   // `McpBridgeOptions`. Clients re-list instead of waiting for a notification.
-  const bridge = createMcpBridgeServer(server.id, server, { listChanged: false })
+  const bridge = createMcpBridgeServer(server.id, server, { listChanged: false, audience: 'all' })
   await bridge.connect(transport)
 
   try {

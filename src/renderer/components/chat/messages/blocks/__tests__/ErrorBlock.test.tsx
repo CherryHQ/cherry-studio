@@ -162,6 +162,24 @@ describe('ErrorBlock', () => {
     vi.clearAllMocks()
   })
 
+  it.each([enUS, zhCN])('shows model recovery for the Chinese provider rejection (#31126)', (translations) => {
+    const detail = '模型不存在: kimi-k3.1-pro-cloud，请调用 /v1/models 查看可用模型'
+    const messageText =
+      '400: ' + JSON.stringify({ error: { message: detail, type: 'invalid_request_error', param: null, code: null } })
+    mocks.translations.set('error.diagnosis.model', translations['error.diagnosis.model'])
+    mocks.translations.set('error.diagnosis.bad_request', translations['error.diagnosis.bad_request'])
+    mocks.actions.navigateErrorTarget = vi.fn()
+    const error = serializeError(Object.assign(new Error(messageText), { reason: 'model-error' }))
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(translations['error.diagnosis.model'])).toBeInTheDocument()
+    expect(screen.getByText(detail)).toBeInTheDocument()
+    expect(screen.queryByText(translations['error.diagnosis.bad_request'])).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(mocks.actions.navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
+
   it.each(['[SQLITE_BUSY] database is locked', 'operation timed out'])(
     'shows the serialized local initialization cause without network guidance (%s)',
     (cause) => {
@@ -534,6 +552,30 @@ describe('ErrorBlock', () => {
       expect(screen.getByText('Invalid input for tool codemode: JSON parsing failed')).toBeInTheDocument()
       expect(screen.queryByText(/console\.log/)).not.toBeInTheDocument()
       expect(screen.queryByText(catalog['error.diagnosis.parse'])).not.toBeInTheDocument()
+    }
+  )
+
+  it.each([undefined, 413])(
+    'shows rate-limit guidance for a serialized Groq token rejection (status %s)',
+    (statusCode) => {
+      mocks.translations = new Map(Object.entries(enUS))
+      const detail =
+        '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+      const failure = new Error(detail)
+      if (statusCode !== undefined) Object.assign(failure, { statusCode })
+      const error = JSON.parse(JSON.stringify(serializeError(failure)))
+
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={error}
+          message={{ ...message, model: { ...message.model!, provider: 'groq' } }}
+        />
+      )
+
+      expect(screen.getByText(enUS['error.diagnosis.rate_limit'], { exact: true })).toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.diagnosis.quota'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.getByText(/Please reduce your message size and try again/)).toBeInTheDocument()
     }
   )
 
@@ -2238,6 +2280,36 @@ required service tier.`
     expect(screen.getByText(detail, { exact: false })).toBeVisible()
   })
 
+  it.each([
+    ['en', enUS],
+    ['zh-CN', zhCN]
+  ])('shows image-count recovery in %s and preserves the exact provider limit (#22185)', (_language, catalog) => {
+    const guidance = catalog['error.diagnosis.image_count_limit']
+    mocks.translations.set('error.diagnosis.image_count_limit', guidance)
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    const detail = 'At most 10 image(s) may be provided in one prompt. (parameter=image)'
+    const error = serializeError(
+      _language === 'en'
+        ? new APICallError({
+            message: 'Bad Request',
+            statusCode: 400,
+            responseBody: JSON.stringify({
+              error: { message: detail, type: 'BadRequestError', param: 'image', code: 'bad_request' }
+            }),
+            url: 'https://provider.test/v1/chat/completions',
+            requestBodyValues: {}
+          })
+        : new Error(
+            `400: ${JSON.stringify({ error: { message: detail, type: 'BadRequestError', param: 'image', code: 'bad_request' } })}`
+          )
+    )
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+    expect(screen.getByText(guidance)).toBeVisible()
+    expect(screen.getByText(detail, { exact: true })).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
   it('keeps the rejected document location alongside recovery guidance (#27613)', () => {
     const key = 'error.diagnosis.document_input_rejected'
     mocks.translations.set(key, enUS[key])
@@ -2495,8 +2567,36 @@ required service tier.`
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
 
+  it.each<SerializedError & { message: string }>([
+    {
+      name: null,
+      message: 'Error code: 400 - At most 3 image(s) may be provided in one prompt.',
+      stack: null,
+      streamStage: 'response-stream'
+    },
+    {
+      name: null,
+      message: 'At most 3 image(s) may be provided in one prompt.',
+      stack: null,
+      statusCode: 400,
+      providerErrorCategory: 'bad_request',
+      streamStage: 'response-stream'
+    }
+  ])('shows image-count recovery and provider detail for a streamed rejection (#22185)', (error) => {
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.image_count_limit', enUS['error.diagnosis.image_count_limit'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.image_count_limit'])).toBeVisible()
+    expect(screen.getByText(error.message, { exact: true })).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
   it('shows the HTTP 400 diagnosis and settings for a statusless streamed error with a leading code', () => {
-    const providerMessage = 'Error code: 400 - At most 3 image(s) may be provided in one prompt.'
+    const providerMessage = 'Error code: 400 - Unsupported request parameter: custom_mode.'
     mocks.actions = { navigateErrorTarget: vi.fn() }
     mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
     mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
@@ -2516,7 +2616,7 @@ required service tier.`
   })
 
   it('shows HTTP 400 guidance and provider detail for a structured streamed error', () => {
-    const providerMessage = 'At most 3 image(s) may be provided in one prompt.'
+    const providerMessage = 'Unsupported request parameter: custom_mode.'
     mocks.actions = { navigateErrorTarget: vi.fn() }
     mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
     mocks.translations.set('HTTP 400', enUS['error.http.400'])
@@ -3047,6 +3147,52 @@ required service tier.`
       expect(screen.getByText(/CherryIN \/ google\/gemini-3\.6-flash/)).toBeInTheDocument()
       expect(screen.getByText(/switch to another model/i)).toBeInTheDocument()
       expect(screen.queryByText(/anthropic\.com\/legal\/aup/i)).not.toBeInTheDocument()
+    }
+  )
+
+  // #25237 / #25401: AI SDK tool-input JSON parse failures must report an invalid AI response
+  // naming the tool and parse failure instead of blaming network/stream stability.
+  it.each([
+    {
+      language: 'en-US' as const,
+      toolName: 'write',
+      toolInput: '{"path": "/workspace/doc.md", "content": "# Private draft mentioning network timeout'
+    },
+    {
+      language: 'zh-CN' as const,
+      toolName: 'AskUserQuestion',
+      toolInput: '{"questions": [{"description": "私密草稿截断内容'
+    }
+  ])(
+    'renders parse diagnosis and safe tool failure detail for $toolName ($language)',
+    ({ language, toolName, toolInput }) => {
+      const catalog = language === 'en-US' ? enUS : zhCN
+      mocks.language = language
+      mocks.translations = new Map(Object.entries(catalog))
+
+      const { container } = render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{
+            name: 'AI_InvalidToolInputError',
+            message: `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${toolInput}`,
+            toolName,
+            toolInput,
+            stack: null,
+            streamStage: 'response-stream'
+          }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByText(catalog['error.diagnosis.tool_arguments'], { exact: true })).toBeInTheDocument()
+      expect(
+        screen.getByText(`Invalid input for tool ${toolName}: JSON parsing failed`, { exact: true })
+      ).toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.stream'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.network'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.go_to_settings'], { exact: true })).not.toBeInTheDocument()
+      expect(container).not.toHaveTextContent(toolInput)
     }
   )
 })

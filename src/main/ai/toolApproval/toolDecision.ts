@@ -7,6 +7,7 @@ import type { ToolGuardInteractionState } from './toolGuards'
 export type McpAccess = McpSourceToolAccess & {
   readonly readOnly?: boolean
   readonly interactiveOnly?: boolean
+  readonly alwaysAsk?: boolean
 }
 
 export type ApprovalDecision =
@@ -37,7 +38,8 @@ export function authorizeTool(
       kind: 'block',
       reason: 'This tool requires an interactive user turn. Do not retry in this turn.'
     }
-  if (!options.explicitAsk && (mode === 'bypassPermissions' || access.approval === 'auto')) return { kind: 'allow' }
+  if (!access.alwaysAsk && !options.explicitAsk && (mode === 'bypassPermissions' || access.approval === 'auto'))
+    return { kind: 'allow' }
   if (interaction.userResponse !== 'unavailable') return { kind: 'ask' }
   return {
     kind: 'block',

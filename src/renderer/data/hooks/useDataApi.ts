@@ -64,6 +64,8 @@ import {
   type PaginationResponse
 } from '@shared/data/api/types'
 
+import { getActiveRootDataApiSwrTarget } from '../BoundedSwrCache'
+
 export { useDataChange } from './useDataChange'
 export { resolveTemplate } from '@renderer/data/utils/dataApiPath'
 
@@ -670,10 +672,12 @@ async function invalidateSwrCache(
 }
 
 /**
- * Invalidate SWR cache entries from non-React modules using the default global cache.
+ * Invalidate SWR cache entries from non-React modules using the active root cache
+ * (or SWR's default global cache when no `DataApiSwrProvider` is mounted).
  */
 export async function invalidateDataApiCache(keys?: string | string[] | boolean): Promise<void> {
-  await invalidateSwrCache(SWRConfig.defaultValue.cache, defaultSwrMutate, keys)
+  const target = getActiveRootDataApiSwrTarget() ?? { cache: SWRConfig.defaultValue.cache, mutate: defaultSwrMutate }
+  await invalidateSwrCache(target.cache, target.mutate, keys)
 }
 
 /**

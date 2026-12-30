@@ -1,5 +1,15 @@
 import { Code2, Compass, DownloadIcon, Eye, Maximize2, ShieldAlert, ZoomIn, ZoomOut } from 'lucide-react'
-import { memo, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  memo,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
@@ -266,7 +276,7 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
   // never navigation, so meta-refresh is stripped before the frame sees the bytes.
   const staticHtml = useMemo(() => stripMetaRefresh(html), [html])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     contentMemoryRef.current = null
     const viewport = viewportRef.current
     const iframe = iframeRef.current
@@ -392,43 +402,47 @@ const HtmlArtifactConsentCard = memo(function HtmlArtifactConsentCard({
   title,
   description,
   actionLabel,
+  children,
   onAccept
 }: {
   title: string
   description: string
   actionLabel: string
+  children: ReactNode
   onAccept: () => void
 }) {
   const descriptionId = useId()
 
   return (
-    <Tooltip content={description} delay={300} fullWidthTrigger classNames={{ placeholder: 'max-w-xl' }}>
-      <Button
-        type="button"
-        variant="ghost"
-        data-testid="html-artifact-consent-card"
-        className="h-auto w-full max-w-xl justify-start gap-0 overflow-hidden rounded-lg border-[0.5px] border-border bg-background-subtle p-0 font-[var(--font-family-body)] text-foreground hover:bg-accent"
-        aria-label={actionLabel}
-        aria-describedby={descriptionId}
-        onClick={onAccept}>
-        <span className="flex min-h-12 min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background">
-            <FileIcon path="artifact.html" className="text-[20px]" />
-          </span>
-          <span className="truncate text-[13px] leading-5 font-medium text-foreground">{title}</span>
-          <span className="shrink-0 rounded-sm bg-background px-1.5 py-0.5 text-[10px] leading-4 font-medium text-muted-foreground">
-            HTML
-          </span>
+    <div className="relative isolate flex w-full max-w-xl items-center overflow-hidden rounded-lg border-[0.5px] border-border bg-background-subtle font-[var(--font-family-body)] text-foreground has-[>button:hover]:bg-accent">
+      <span className="flex min-h-12 min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background">
+          <FileIcon path="artifact.html" className="text-[20px]" />
         </span>
-        <span className="mr-2 flex shrink-0 items-center gap-1.5 px-2 text-muted-foreground">
+        <span className="truncate text-[13px] leading-5 font-medium text-foreground">{title}</span>
+        <span className="shrink-0 rounded-sm bg-background px-1.5 py-0.5 text-[10px] leading-4 font-medium text-muted-foreground">
+          HTML
+        </span>
+      </span>
+      <div className="relative z-10 flex shrink-0 items-center gap-0.5">{children}</div>
+      <span aria-hidden="true" className="ml-2 h-4 w-px shrink-0 bg-border" />
+      <Tooltip content={description} delay={300} asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          data-testid="html-artifact-consent-card"
+          className="mr-2 h-auto shrink-0 gap-1.5 px-2 text-muted-foreground after:absolute after:inset-0 hover:bg-transparent"
+          aria-label={actionLabel}
+          aria-describedby={descriptionId}
+          onClick={onAccept}>
           <ShieldAlert className="lucide-custom size-3.5 text-warning" />
           {actionLabel}
-        </span>
-        <span id={descriptionId} className="sr-only">
-          {description}
-        </span>
-      </Button>
-    </Tooltip>
+          <span id={descriptionId} className="sr-only">
+            {description}
+          </span>
+        </Button>
+      </Tooltip>
+    </div>
   )
 })
 
@@ -539,9 +553,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
           title={title}
           description={t('html_artifacts.interactive_preview.description')}
           actionLabel={t('html_artifacts.interactive_preview.action')}
-          onAccept={handleApproveInteractivePreview}
-        />
-        <div className="flex shrink-0 items-center gap-0.5">
+          onAccept={handleApproveInteractivePreview}>
           {copyButton}
           <Tooltip content={toggleLabel} delay={500}>
             <Button
@@ -551,10 +563,10 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
               className="size-6 text-muted-foreground"
               aria-label={toggleLabel}
               onClick={() => setViewMode('code')}>
-              <Code2 className="size-3" />
+              <Code2 className="size-4" strokeWidth={1.75} />
             </Button>
           </Tooltip>
-        </div>
+        </HtmlArtifactConsentCard>
       </div>
     )
   }

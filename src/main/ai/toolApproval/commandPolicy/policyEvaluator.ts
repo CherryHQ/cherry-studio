@@ -27,9 +27,10 @@ import {
   redirectionTargetsCommand,
   sharesPipeline
 } from './commandSemantics'
+import { findOutsideWorkspaceMove, movesFiles, type MoveScope } from './outsideWorkspaceMove'
 import { commandPolicySchema, type CommandPolicyRule, type CommandSelector } from './policySchema'
 
-export interface CommandPolicyInput {
+export interface CommandPolicyInput extends MoveScope {
   command: string
   dialect: CommandDialect
   builtinRole?: string
@@ -45,6 +46,8 @@ export interface CommandPolicyDecision {
   revision: string
   hits: CommandPolicyHit[]
   reason?: string
+  /** The decision read the file system, so it holds only for this check. */
+  dependsOnFiles?: boolean
 }
 
 const logger = loggerService.withContext('CommandPolicy')
@@ -78,6 +81,7 @@ const ruleReasons = {
   'home-path': () => t('command_approval.home-path'),
   'inline-interpreter': () => t('command_approval.inline-interpreter'),
   'mass-process-termination': () => t('command_approval.mass-process-termination'),
+  'outside-workspace-move': () => t('command_approval.outside-workspace-move'),
   'package-publish': () => t('command_approval.package-publish'),
   'permanent-deletion': () => t('command_approval.permanent-deletion'),
   'privilege-escalation': () => t('command_approval.privilege-escalation'),
@@ -121,6 +125,7 @@ function appendSource(
   const parsed = parseCommandSyntax(text, dialect, source)
   if (parsed.hasPowerShellAssignment) analysis.hasPowerShellAssignment = true
   analysis.assignments.push(...parsed.assignments)
+  analysis.variables?.push(...(parsed.variables ?? []))
   analysis.redirections.push(...parsed.redirections)
   analysis.heredocs.push(...parsed.heredocs)
   analysis.diagnostics.push(...parsed.diagnostics)
@@ -421,11 +426,13 @@ export async function evaluateCommandPolicy(
       sources: [],
       commands: [],
       assignments: [],
+      variables: [],
       redirections: [],
       heredocs: [],
       diagnostics: []
     }
     const commands = appendSource(analysis, input.command, input.dialect, 0)
+    const outsideMove = await findOutsideWorkspaceMove(commands, analysis, input)
     for (const command of commands)
       if (hidesSelectedSubcommand(command, rules))
         analysis.diagnostics.push({ reason: 'incomplete-command', range: command.node.range })
@@ -453,7 +460,9 @@ export async function evaluateCommandPolicy(
       const command = commands.find((candidate) =>
         rule.selector.kind === 'command'
           ? matchesCommandSelector(rule.selector, candidate)
-          : matchesDetector(rule.selector.name, candidate, commands, analysis)
+          : rule.selector.name === 'outside-workspace-move'
+            ? candidate === outsideMove
+            : matchesDetector(rule.selector.name, candidate, commands, analysis)
       )
       if (!command && rule.selector.kind === 'detector' && rule.selector.name === 'home-path') {
         const redirect = analysis.redirections.find(
@@ -492,6 +501,7 @@ export async function evaluateCommandPolicy(
       effect,
       revision,
       hits: relevant.map(({ ruleId, reasonCode, evidence, range }) => ({ ruleId, reasonCode, evidence, range })),
+      ...(commands.some(movesFiles) ? { dependsOnFiles: true } : {}),
       ...(effect !== 'allow'
         ? {
             reason: relevant.length

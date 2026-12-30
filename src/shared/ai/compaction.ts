@@ -45,6 +45,10 @@ export interface CompactionAnchorData {
   startedAt?: string
   completedAt?: string
   summary?: string
+  /** Verified product message ID of the first unsummarized message kept after compaction. */
+  firstKeptMessageId?: string
+  /** Owning harness context ID that executed this compaction, when known. */
+  contextId?: string
   /** Prompt size before/after the fold, when the path can measure it. */
   preTokens?: number
   postTokens?: number

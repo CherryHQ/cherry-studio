@@ -1,9 +1,8 @@
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
+import { CancelledError, type QueryClient } from '@cherrystudio/plugin-sdk/server'
 
 import type { Git } from './git'
 import {
-  getWorkspaceCurrentBranch,
   inspectBranchSwitch,
   listCheckoutRefs,
   branchPage,
@@ -11,6 +10,7 @@ import {
   pickerBranchName,
   probeWorkspaceHead
 } from './refs'
+import { normalizeWorkspaceKeyPath } from './repo'
 import type {
   CachedRefsInput,
   CachedRefsResult,
@@ -18,16 +18,12 @@ import type {
   InspectSwitchInput,
   InspectSwitchResult,
   ListRefsInput,
-  BranchPage
+  GitBranchPage
 } from './rpcContract'
 
 const FRESH_LIST_MS = 5_000
 const MAX_WORKSPACES = 4
 const PICKER_INDEX = 'ref-picker'
-
-function workspaceKey(cwd: string) {
-  return `${PICKER_INDEX}:${cwd}`
-}
 
 function needsPinnedRow(activeRef: string | undefined, branch: string | null | undefined) {
   return Boolean(activeRef && (!branch || activeRef !== `refs/heads/${branch}`))
@@ -39,177 +35,144 @@ function checkoutConflict() {
   })
 }
 
-interface WorkspaceRefState {
-  readonly cwd: string
-  branch?: string | null
-  probe?: ReturnType<typeof probeWorkspaceHead>
-  list?: {
-    limit: number
-    snapshot?: { refs: BranchPage; freshUntil: number }
-    request?: Promise<BranchPage>
-  }
+interface Head {
+  branch: string | null
+  inWorktree: boolean
 }
 
+const headKey = (cwd: string) => [PICKER_INDEX, cwd, 'head'] as const
+const listKey = (cwd: string, limit: number) => [PICKER_INDEX, cwd, 'list', limit] as const
+
 /** Only the picker can use a previous observation. Mutations and the VCS provider always read Git. */
-export function createGitRefReader(git: Git, cache: PluginCacheHandle, signal: AbortSignal) {
+export function createGitRefReader(git: Git, client: QueryClient, lifetime: AbortSignal) {
+  const recent = new Set<string>()
+
   function invalidate() {
-    // Different paths can share a checkout and linked worktree flags.
-    for (const key of cache.get<Set<string>>(PICKER_INDEX) ?? []) cache.delete(key)
-    cache.delete(PICKER_INDEX)
+    // Worktrees can share both refs and checked-out branch flags.
+    client.removeQueries({ queryKey: [PICKER_INDEX] })
+    recent.clear()
   }
 
-  // The host cache survives reactivation, but the previous activation's jobs do not.
-  invalidate()
-
-  // Eviction can come from a different repository. Verify the caller's own checkout without repopulating the cache.
-  async function retryUncached<T extends BranchPage | { branch: string | null }>(
-    cwd: string,
-    callerSignal: AbortSignal | undefined,
-    read: (signal: AbortSignal) => Promise<T>
-  ) {
-    const request = callerSignal ? AbortSignal.any([signal, callerSignal]) : signal
-    request.throwIfAborted()
-    const value = await read(request)
-    request.throwIfAborted()
-    const { branch } = await getWorkspaceCurrentBranch(git, cwd, request)
-    request.throwIfAborted()
-    if (branch !== ('branch' in value ? value.branch : value.currentBranch)) throw checkoutConflict()
-    return value
-  }
-
-  function workspace(cwd: string): WorkspaceRefState {
-    const key = workspaceKey(cwd)
-    // Retain the last rows across idle periods so the picker can show them while Git refreshes.
-    const keys = cache.get<Set<string>>(PICKER_INDEX) ?? new Set<string>()
-    keys.delete(key)
-    keys.add(key)
-    if (keys.size > MAX_WORKSPACES) {
-      const [oldest] = keys
-      keys.delete(oldest)
-      cache.delete(oldest)
+  function workspace(path: string) {
+    lifetime.throwIfAborted()
+    const cwd = normalizeWorkspaceKeyPath(path)
+    recent.delete(cwd)
+    recent.add(cwd)
+    if (recent.size > MAX_WORKSPACES) {
+      const [oldest] = recent
+      recent.delete(oldest)
+      client.removeQueries({ queryKey: [PICKER_INDEX, oldest] })
     }
-    cache.set(PICKER_INDEX, keys)
-    const existing = cache.get<WorkspaceRefState>(key)
-    if (existing) return existing
-    const entry = { cwd }
-    cache.set(key, entry)
-    return entry
+    return cwd
   }
 
-  function probe(entry: WorkspaceRefState) {
-    if (entry.probe) return entry.probe
-    const { isInWorktree, head } = probeWorkspaceHead(git, entry.cwd, signal)
-    const observed = head
-      .then((branch) => {
-        if (entry.branch !== branch && entry.list) entry.list.snapshot = undefined
-        entry.branch = branch
-        return branch
-      })
-      .finally(() => {
-        entry.probe = undefined
-      })
-    entry.probe = { isInWorktree, head: observed }
-    return entry.probe
-  }
+  const probe = (cwd: string) =>
+    client.query({
+      queryKey: headKey(cwd),
+      staleTime: 0,
+      queryFn: async ({ signal }) => {
+        const { isInWorktree, head } = probeWorkspaceHead(git, cwd, signal)
+        const [branch, inWorktree] = await Promise.all([head, isInWorktree])
+        signal.throwIfAborted()
+        const previous = client.getQueryData<Head>(headKey(cwd))
+        if (previous && (previous.branch !== branch || previous.inWorktree !== inWorktree)) {
+          client.removeQueries({
+            queryKey: [PICKER_INDEX, cwd],
+            predicate: (q) => q.queryKey[2] !== 'head' && q.state.fetchStatus === 'idle'
+          })
+        }
+        return { branch, inWorktree }
+      }
+    })
 
-  // A failed refresh may keep the last rows visible, but must not make them fresh again.
-  function expireList(entry: WorkspaceRefState) {
-    if (entry.list?.snapshot) entry.list.snapshot.freshUntil = 0
-  }
-
-  async function loadRows(entry: WorkspaceRefState, limit: number, readSignal = signal) {
-    const { isInWorktree, head } = probe(entry)
-    // A detached HEAD is still a valid checkout for choosing a worktree base.
-    const rows = isInWorktree.then((isValid) =>
-      isValid
-        ? listCheckoutRefs(git, entry.cwd, { limit: Number.MAX_SAFE_INTEGER, forPicker: true }, head, readSignal)
-        : { items: [], totalCount: 0, currentBranch: null }
-    )
-    const [, result] = await Promise.all([head, rows])
-    return branchPage(result, limit)
-  }
-
-  function scan(entry: WorkspaceRefState, limit: number) {
-    if (entry.list?.limit !== limit) entry.list = { limit }
-    const list = entry.list
-    if (list.request) return list.request
-    expireList(entry)
-    list.request = loadRows(entry, limit)
-      .then((result) => {
-        if (entry.branch === result.currentBranch)
-          list.snapshot = { refs: result, freshUntil: Date.now() + FRESH_LIST_MS }
-        return result
-      })
-      .finally(() => {
-        list.request = undefined
-      })
-    return list.request
-  }
-
-  async function readList(initial: WorkspaceRefState, limit: number, caller?: { signal?: AbortSignal }) {
-    const key = workspaceKey(initial.cwd)
-    let entry = initial
-    for (let attempt = 0; attempt < 2; attempt++) {
-      caller?.signal?.throwIfAborted()
-      // A preload may have completed between getCachedRefs and this call.
-      const hit = snapshot(entry, limit)
-      if (hit && !hit.shouldRevalidate) return hit
-      const result = await scan(entry, limit)
-      // A newer HEAD probe can start while this caller waits for a shared scan.
-      if (entry.probe) await entry.probe.head
-      const current = cache.get<WorkspaceRefState>(key)
-      // A speculative preload belongs to its original record. Only a waiting picker can follow a replacement.
-      if (!current || (current !== entry && !caller)) return
-      if (current === entry && !current.probe && result.currentBranch === current.branch) return result
-      entry = current
-    }
-    throw checkoutConflict()
-  }
-
-  function snapshot(entry: WorkspaceRefState, limit: number): CachedRefsResult {
-    const list = entry.list
-    if (list?.limit !== limit || !list.snapshot) return null
-    const { refs, freshUntil } = list.snapshot
-    return entry.probe || Date.now() >= freshUntil ? { ...refs, shouldRevalidate: true } : refs
+  function readList(cwd: string, limit: number, pending?: Promise<Head>) {
+    return client.query({
+      queryKey: listKey(cwd, limit),
+      staleTime: FRESH_LIST_MS,
+      queryFn: async ({ signal }) => {
+        const { branch, inWorktree } = await (pending ?? probe(cwd))
+        signal.throwIfAborted()
+        if (!inWorktree) return { items: [], totalCount: 0, currentBranch: null }
+        const result = await listCheckoutRefs(
+          git,
+          cwd,
+          { limit: Number.MAX_SAFE_INTEGER, forPicker: true },
+          Promise.resolve(branch),
+          signal
+        )
+        signal.throwIfAborted()
+        const latest = client.getQueryState<Head>(headKey(cwd))
+        const current = latest?.fetchStatus === 'fetching' ? await probe(cwd) : latest?.data
+        if (current?.branch !== branch || !current.inWorktree) throw checkoutConflict()
+        return branchPage(result, limit)
+      }
+    })
   }
 
   return {
     async getCurrentBranch({ workspacePath, readMode, preloadLimit }: CurrentBranchInput, callerSignal?: AbortSignal) {
-      if (!readMode && !preloadLimit) return getWorkspaceCurrentBranch(git, workspacePath, callerSignal)
-      const entry = workspace(workspacePath)
-      if (readMode === 'prefer-cache' && entry.branch) {
-        // A worktree picker can open before the UI receives this reply and asks for a refresh.
-        if (preloadLimit) expireList(entry)
-        return { branch: entry.branch, shouldRevalidate: true as const }
+      callerSignal?.throwIfAborted()
+      const cwd = workspace(workspacePath)
+      const previous = client.getQueryData<Head>(headKey(cwd))
+      if (readMode === 'prefer-cache' && previous?.branch) {
+        if (preloadLimit) void client.invalidateQueries({ queryKey: listKey(cwd, preloadLimit), refetchType: 'none' })
+        return { branch: previous.branch, shouldRevalidate: true as const }
       }
-      const { head } = probe(entry)
-      if (preloadLimit) {
-        // A failed speculative read must leave the branch usable and the next open free to retry.
-        void readList(entry, preloadLimit).catch(() => {})
-      }
-      const branch = await head
-      if (cache.get(workspaceKey(workspacePath)) === entry) return { branch }
-      return retryUncached(workspacePath, callerSignal, (request) =>
-        getWorkspaceCurrentBranch(git, workspacePath, request)
-      )
+      const head = probe(cwd)
+      // The label must not wait for the speculative list, which the picker can retry on demand.
+      if (preloadLimit) void readList(cwd, preloadLimit, head).catch(() => {})
+      const { branch } = await head
+      callerSignal?.throwIfAborted()
+      return { branch }
     },
-    getCachedRefs({ parentPath, limit, activeRef }: CachedRefsInput) {
-      const page = snapshot(workspace(parentPath), limit)
-      return needsPinnedRow(activeRef, page?.currentBranch) ? null : page
+    getCachedRefs({ parentPath, limit, activeRef }: CachedRefsInput): CachedRefsResult {
+      const cwd = workspace(parentPath)
+      const state = client.getQueryState<GitBranchPage>(listKey(cwd, limit))
+      const page = state?.data
+      if (!page || needsPinnedRow(activeRef, page.currentBranch)) return null
+      const current = client.getQueryState<Head>(headKey(cwd))
+      if (current?.data?.branch !== page.currentBranch) return null
+      const stale =
+        state.isInvalidated ||
+        current.fetchStatus === 'fetching' ||
+        state.fetchStatus === 'fetching' ||
+        Date.now() - state.dataUpdatedAt >= FRESH_LIST_MS
+      return stale ? { ...page, shouldRevalidate: true } : page
     },
     async listRefs(input: ListRefsInput, callerSignal?: AbortSignal) {
       const { parentPath, limit, query, activeRef, offset } = input
-      if (!limit || offset || query) return listBranchPage(git, input, callerSignal)
-      const entry = workspace(parentPath)
-      // Preloading uses the default order. An explicit non-current base can pin a different row.
-      if (!entry.probe && needsPinnedRow(activeRef, entry.branch)) return listBranchPage(git, input, callerSignal)
-      const result = await readList(entry, limit, { signal: callerSignal })
-      if (needsPinnedRow(activeRef, result?.currentBranch)) return listBranchPage(git, input, callerSignal)
-      if (result) return result
-      return retryUncached(parentPath, callerSignal, (request) => {
-        const probe = probeWorkspaceHead(git, parentPath, request)
-        return loadRows({ cwd: parentPath, probe }, limit, request)
-      })
+      const cwd = workspace(parentPath)
+      for (let attempt = 0; ; attempt++) {
+        callerSignal?.throwIfAborted()
+        lifetime.throwIfAborted()
+        const head = client.getQueryData<Head>(headKey(cwd))
+        try {
+          const page =
+            !limit || offset || query || needsPinnedRow(activeRef, head?.branch)
+              ? await client.query({
+                  queryKey: [PICKER_INDEX, cwd, 'page', { limit, offset, query, activeRef }],
+                  staleTime: FRESH_LIST_MS,
+                  gcTime: FRESH_LIST_MS,
+                  queryFn: ({ signal }) => listBranchPage(git, input, signal)
+                })
+              : await readList(cwd, limit)
+          callerSignal?.throwIfAborted()
+          if (!activeRef || needsPinnedRow(activeRef, head?.branch) || !needsPinnedRow(activeRef, page.currentBranch))
+            return page
+          if (attempt) throw checkoutConflict()
+        } catch (error) {
+          // Only a waiting picker may follow a replaced checkout. Never restart a speculative preload.
+          if (
+            attempt ||
+            !(
+              error instanceof CancelledError ||
+              (error instanceof PluginError && error.code === PluginErrorCode.CONFLICT)
+            )
+          )
+            throw error
+          if (!recent.has(cwd)) return listBranchPage(git, input, callerSignal)
+        }
+      }
     },
     async inspectSwitch({ workspacePath, targetRef, targetKind }: InspectSwitchInput, callerSignal?: AbortSignal) {
       const readHead = () => pickerBranchName(git, workspacePath, callerSignal)
@@ -224,8 +187,8 @@ export function createGitRefReader(git: Git, cache: PluginCacheHandle, signal: A
         result = await inspect()
         if (!isConsistent(await readHead(), result)) throw checkoutConflict()
       }
-      const current = cache.get<WorkspaceRefState>(workspaceKey(workspacePath))
-      if (current && (current.branch !== branch || current.probe)) invalidate()
+      const current = client.getQueryState<Head>(headKey(normalizeWorkspaceKeyPath(workspacePath)))
+      if (current && (current.data?.branch !== branch || current.fetchStatus === 'fetching')) invalidate()
       return result
     },
     invalidate

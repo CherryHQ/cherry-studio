@@ -2536,6 +2536,33 @@ describe('useAgentChatRuntimeState', () => {
     expect(result.current.optimisticAskUserQuestionInputsByToolCallId).toEqual({})
   })
 
+  it('recovers undelivered form answers by field id while keeping notes with the displayed question', async () => {
+    mocks.respondToolApproval.mockResolvedValueOnce({ ok: false, reason: 'undelivered' })
+    const questions = [
+      { ...askUserQuestionInput.questions[0], id: 'logger' },
+      { id: 'level', question: 'Log level?', header: 'Level', options: [], multiSelect: false }
+    ]
+    const part = makeAskUserQuestionPart({ input: { questions } })
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+
+    await act(async () => {
+      await result.current.respondToolApproval({
+        ...makeAskUserQuestionApproval(part),
+        updatedInput: {
+          questions,
+          answers: { logger: 'Winston', level: 'Warn' },
+          annotations: { 'Choose logger': { notes: 'Keep the wrapper' } }
+        }
+      })
+    })
+
+    expect(mocks.sendTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'Choose logger\nWinston\nKeep the wrapper\n\nLog level?\nWarn' })
+    )
+  })
+
   it('re-sends an answer the dead card cannot deliver as the session message', async () => {
     mocks.respondToolApproval.mockResolvedValueOnce({ ok: false, reason: 'undelivered' })
     const part = makeAskUserQuestionPart()

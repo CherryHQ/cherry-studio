@@ -16,8 +16,6 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
@@ -37,11 +35,13 @@ import {
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import type { PluginRightPanelLauncherMeta } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { useOptionalTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import {
   type AgentBrowserResource,
   agentBrowserRuntimeService as browserRuntime
 } from '@renderer/services/AgentBrowserRuntimeService'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import {
   AGENT_WORKBENCH_TAB_GROUPS_EMPTY_KEY,
   agentWorkbenchMaximizedKey,
@@ -678,24 +678,6 @@ export function AgentWorkbenchProvider({
     setLauncherFocusSeq((current) => ({ ...current, [group]: current[group] + 1 }))
   }, [])
 
-  // Clear recovered lost-session file browser & saved open state cleanly before restoration runs.
-  useLayoutEffect(() => {
-    if (!sessionId || pendingClearRecoveredFilesRef.current !== sessionId) return
-    pendingClearRecoveredFilesRef.current = null
-    terminal?.setTabs((current) => (current.fileBrowserOpen ? { ...current, fileBrowserOpen: false } : current))
-    persistDockState(createInitialWorkbenchDockState(null))
-  })
-
-  // Ensure restored 'files' tab from saved placement opens the file browser cleanly when workspace has no open file tabs.
-  useEffect(() => {
-    const placement = hydratedPlacementRef.current
-    if (!sessionId || !terminal || !placement) return
-    const savedKeys = [...(placement.rightKeys ?? []), ...(placement.bottomKeys ?? [])]
-    if (savedKeys.includes('files') && fileTabs.length === 0 && !terminal.tabs.fileBrowserOpen) {
-      terminal.setTabs((current) => (current.fileBrowserOpen ? current : { ...current, fileBrowserOpen: true }))
-    }
-  }, [fileTabs.length, sessionId, terminal])
-
   const persistMaximizedState = useCallback(
     (nextState: WorkbenchDockState) => {
       if (!sessionId || !isValidAgentWorkbenchSessionKeySegment(sessionId)) return
@@ -731,6 +713,24 @@ export function AgentWorkbenchProvider({
     },
     [persistMaximizedState, sessionId]
   )
+
+  // Clear recovered lost-session file browser & saved open state cleanly before restoration runs.
+  useLayoutEffect(() => {
+    if (!sessionId || pendingClearRecoveredFilesRef.current !== sessionId) return
+    pendingClearRecoveredFilesRef.current = null
+    terminal?.setTabs((current) => (current.fileBrowserOpen ? { ...current, fileBrowserOpen: false } : current))
+    persistDockState(createInitialWorkbenchDockState(null))
+  }, [persistDockState, sessionId, terminal])
+
+  // Ensure restored 'files' tab from saved placement opens the file browser cleanly when workspace has no open file tabs.
+  useEffect(() => {
+    const placement = hydratedPlacementRef.current
+    if (!sessionId || !terminal || !placement) return
+    const savedKeys = [...(placement.rightKeys ?? []), ...(placement.bottomKeys ?? [])]
+    if (savedKeys.includes('files') && fileTabs.length === 0 && !terminal.tabs.fileBrowserOpen) {
+      terminal.setTabs((current) => (current.fileBrowserOpen ? current : { ...current, fileBrowserOpen: true }))
+    }
+  }, [fileTabs.length, sessionId, terminal])
 
   const [mainRegionSize, setMainRegionSize] = useState<MainRegionSize | null>(null)
   const [customizeOpen, setCustomizeOpen] = useState(false)
@@ -1050,6 +1050,7 @@ export function AgentWorkbenchProvider({
     seq: -1
   })
   const prevActiveFileKeyRef = useRef<string | null>(null)
+  const prevTerminalShowSeqRef = useRef(terminal?.showSeq ?? 0)
 
   // Promote saved restorable tool tabs once async startup capabilities (developerMode, plugins) finish hydrating.
   useLayoutEffect(() => {
@@ -1317,7 +1318,11 @@ export function AgentWorkbenchProvider({
     const fileSelectionChanged = prevActiveFileKeyRef.current !== activeFileKey
     prevActiveFileKeyRef.current = activeFileKey
 
+    const terminalShowSeq = terminal?.showSeq ?? 0
     const sessionChanged = prevObservedPanelRef.current.sessionId !== sessionId
+    const terminalShowChanged = !sessionChanged && prevTerminalShowSeqRef.current !== terminalShowSeq
+    prevTerminalShowSeqRef.current = terminalShowSeq
+
     const prevObservedOpen = prevObservedPanelRef.current.open
     const panelChanged =
       prevObservedOpen !== panel.presentationOpen ||
@@ -1332,6 +1337,7 @@ export function AgentWorkbenchProvider({
 
     const expected = expectedPanelSyncRef.current
     if (
+      !terminalShowChanged &&
       panelChanged &&
       expected &&
       expected.open === panel.presentationOpen &&
@@ -1413,10 +1419,21 @@ export function AgentWorkbenchProvider({
 
       if (targetKey) {
         const next = ensureAndActivateWorkbenchTab(dockStateRef.current, targetKey, 'right')
+        if (getTabGroup(next, targetKey) === 'right') claimRightWorkbench()
         dockStateRef.current = next
         setDockState(next)
         persistDockState(next)
       }
+      return
+    }
+
+    if (terminalShowChanged && terminal?.tabs.selectedTerminalId) {
+      const targetKey = `terminal:${terminal.tabs.selectedTerminalId}`
+      const next = ensureAndActivateWorkbenchTab(dockStateRef.current, targetKey, 'right')
+      if (getTabGroup(next, targetKey) === 'right') claimRightWorkbench()
+      dockStateRef.current = next
+      setDockState(next)
+      persistDockState(next)
       return
     }
 
@@ -1434,6 +1451,7 @@ export function AgentWorkbenchProvider({
       }
     }
   }, [
+    claimRightWorkbench,
     fileTabs,
     pages,
     panel.activePanelId,

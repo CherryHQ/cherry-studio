@@ -1,19 +1,16 @@
 import type { ReactNode } from 'react'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { type PluginIconDescriptor } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentSessionDetailsSlot,
-  agentSessionHeaderSlot,
-  useAgentSessionScope
-} from '@cherrystudio/plugin-sdk/ui/agent'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { useAgentSessionScope } from '@renderer/hooks/plugins/agentScope'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import {
   translatePluginNamespaceKey,
   uiPluginRegistry,
   usePluginsI18nVersion,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentSessionDetailsSlot, agentSessionHeaderSlot } from '@renderer/utils/agentPluginSlots'
+import type { PluginIconDescriptor } from '@renderer/utils/pluginUi'
 
 import { PluginIcon } from './PluginIcon'
 

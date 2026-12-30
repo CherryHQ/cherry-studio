@@ -8,7 +8,9 @@ import { unified } from 'unified'
 import { visit } from 'unist-util-visit'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { dataApiService } from '@data/DataApiService'
 import { preferenceService } from '@data/PreferenceService'
+import i18n from '@renderer/i18n/resolver'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { addNote } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
@@ -64,6 +66,11 @@ vi.mock('notion-helper', () => {
 
 // Mock window.api
 beforeEach(() => {
+  imageCaptureMocks.request.mockImplementation(async (route: string) =>
+    route === 'vault.secret.reveal'
+      ? { value: await preferenceService.get('data.integration.notion.api_key') }
+      : undefined
+  )
   Object.defineProperty(window, 'api', {
     value: {
       file: {
@@ -82,11 +89,6 @@ vi.mock('@renderer/i18n/resolver', () => ({
   default: {
     t: vi.fn((k: string) => k) // Pass-through mock using vi.fn
   }
-}))
-
-// Mock getProviderLabelKey
-vi.mock('@renderer/i18n/label', () => ({
-  getProviderLabelKey: vi.fn((providerId: string) => providerId || 'Unknown Provider')
 }))
 
 vi.mock('i18next', () => ({
@@ -1285,6 +1287,42 @@ describe('ExportService', () => {
       }
     })
 
+    // Catches plain `[1]` sources continuing the answer's last block, or becoming a setext heading.
+    it('keeps plain source lines apart from the answer and the message separator', async () => {
+      const createAnswer = (text: string) =>
+        createExportView([
+          {
+            type: 'text',
+            text,
+            providerMetadata: {
+              cherry: {
+                references: [{ category: 'citation', number: 1, title: 'Prices', url: 'https://example.com/prices' }]
+              }
+            }
+          }
+        ])
+      await preferenceService.set('data.export.markdown.standardize_citations', false)
+      try {
+        const markdown = await messagesToMarkdown([
+          createAnswer('Tea costs 10 [1].'),
+          createAnswer('| Item | Price |\n| --- | --- |\n| Tea | 10 [1] |')
+        ])
+        const { children } = unified().use(remarkParse).use(remarkGfm).parse(markdown)
+
+        expect(children.map((node) => node.type)).toEqual([
+          'heading',
+          'paragraph',
+          'paragraph',
+          'thematicBreak',
+          'heading',
+          'table',
+          'paragraph'
+        ])
+      } finally {
+        await preferenceService.set('data.export.markdown.standardize_citations', true)
+      }
+    })
+
     it('preserves legacy citation numbering when exporting one message', async () => {
       const message = createExportView([
         {
@@ -2084,6 +2122,52 @@ describe('ExportService image capture serialization', () => {
       blocker.remove()
       notesPage.remove()
     }
+  })
+})
+
+describe('Markdown provider label', () => {
+  beforeEach(async () => {
+    await preferenceService.set('data.export.markdown.show_model_name', true)
+    await preferenceService.set('data.export.markdown.show_model_provider', true)
+  })
+
+  afterEach(async () => {
+    await preferenceService.set('data.export.markdown.show_model_name', false)
+    await preferenceService.set('data.export.markdown.show_model_provider', false)
+  })
+
+  const replyFrom = (provider: string) => {
+    const reply = createExportView([{ type: 'text', text: 'Reply text' }])
+    reply.model = { id: 'chat-model', name: 'Chat Model', provider, group: 'chat' }
+    return reply
+  }
+
+  // BUG-20799: a custom provider id is not a translation key, so the header must use the configured name.
+  it('names a custom provider by its configured name without a translation lookup of its id', async () => {
+    const providerId = '0b6f6f0e-6c3d-4f0a-9d53-2f4f0d7c9a11'
+    const translate = vi.mocked(i18n.t)
+    translate.mockClear()
+    vi.mocked(dataApiService.get).mockResolvedValueOnce({ id: providerId, name: 'Acme Gateway' })
+
+    const markdown = await messageToMarkdown(replyFrom(providerId))
+
+    expect(markdown).toContain('Chat Model | Acme Gateway')
+    expect(markdown).not.toContain(providerId)
+    expect(translate.mock.calls.map(([key]) => key)).not.toContain(providerId)
+  })
+
+  it('falls back to the provider id when the provider can no longer be read', async () => {
+    vi.mocked(dataApiService.get).mockRejectedValueOnce(new Error('Provider not found'))
+
+    expect(await messageToMarkdown(replyFrom('removed-provider'))).toContain('Chat Model | removed-provider')
+  })
+
+  it('keeps the localized label for a built-in provider without reading provider settings', async () => {
+    const read = vi.mocked(dataApiService.get)
+    read.mockClear()
+
+    expect(await messageToMarkdown(replyFrom('openai'))).toContain('Chat Model | provider.openai')
+    expect(read).not.toHaveBeenCalled()
   })
 })
 

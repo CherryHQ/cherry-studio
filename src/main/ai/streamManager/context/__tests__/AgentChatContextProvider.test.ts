@@ -220,6 +220,28 @@ describe('AgentChatContextProvider', () => {
     expect(mocks.saveMessagesTx.mock.calls[0][1].parentId).toBe('branch-head')
   })
 
+  it('freezes the effective turn controls on the assistant placeholder for later retry', async () => {
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      openReq({ reasoningEffort: 'high', serviceTier: 'flex', fastMode: true })
+    )
+
+    const assistantInput = mocks.saveMessagesTx.mock.calls[0][1].messages.find(
+      (message: { role: string }) => message.role === 'assistant'
+    )
+    expect(assistantInput.data.turnOptions).toEqual({
+      reasoningEffort: 'high',
+      serviceTier: 'flex',
+      fastMode: true
+    })
+    const reservedAssistant = prepared.reservedMessages?.find((message) => message.role === 'assistant')
+    expect(reservedAssistant?.metadata?.turnOptions).toEqual({
+      reasoningEffort: 'high',
+      serviceTier: 'flex',
+      fastMode: true
+    })
+  })
+
   it.each([false, true])('rejects a stale append instead of creating an un-forked sibling (busy: %s)', async (busy) => {
     const validation = Promise.withResolvers<void>()
     mocks.runtimeValidateSession.mockReturnValueOnce(validation.promise)

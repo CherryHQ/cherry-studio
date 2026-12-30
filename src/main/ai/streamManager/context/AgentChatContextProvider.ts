@@ -34,9 +34,14 @@ import { getLocalAgentProtocol, isLocalAgentPlaceholderTitle } from '@shared/ai/
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
-import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
+import type {
+  AssistantTurnOptions,
+  CherryMessagePart,
+  CherryUIMessage,
+  MessageSnapshot
+} from '@shared/data/types/message'
 import { parseUniqueModelId, type ServiceTierSelection, type UniqueModelId } from '@shared/data/types/model'
-import { stripContextHandoffPart } from '@shared/data/types/uiParts'
+import { getKnowledgeBaseIdsFromParts, stripContextHandoffPart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { extractHttpStatus, isBusyErrorMessage } from '@shared/utils/errorCategory'
 
@@ -62,6 +67,7 @@ function toReservedAgentUIMessage(row: AgentSessionMessageEntity): CherryUIMessa
       status: row.status,
       createdAt: row.createdAt,
       modelId: row.modelId ?? undefined,
+      turnOptions: row.data.turnOptions ?? undefined,
       messageSnapshot: row.messageSnapshot ?? undefined,
       delivery: row.delivery ?? undefined,
       ...(row.data.wakeupKind ? { wakeupKind: row.data.wakeupKind } : {}),
@@ -388,7 +394,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
             }
           : { nativeModel: { runtime: localRuntime ? getLocalAgentProtocol(localRuntime.presetId) : 'local' } })
       },
-      userMessageId: deliveryMessage?.id ?? (busyRejectedReplyId && unsent ? unsent.id : uuidv7()),
+      // A busy-rejected retry reuses its saved row in place, so that id wins
+      // over a caller-supplied fresh id; other fresh sends honor the caller's.
+      userMessageId:
+        deliveryMessage?.id ?? (busyRejectedReplyId && unsent ? unsent.id : (req.userMessageId ?? uuidv7())),
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
       ...(reusableUnsent && {
@@ -417,6 +426,14 @@ export class AgentChatContextProvider implements ChatContextProvider {
     contextId?: string
   ): PersistedAgentDispatch {
     if (intent === 'append') this.assertAppendable(validated, tx)
+    // Freeze the effective turn controls on the assistant row (mirroring
+    // regular chat) so a later Retry rebuilt from history inherits the
+    // controls this turn actually ran with instead of the agent defaults.
+    const turnOptions: AssistantTurnOptions = {
+      reasoningEffort: validated.reasoningEffort,
+      serviceTier: validated.serviceTier,
+      fastMode: validated.fastMode === true
+    }
     // Busy-rejected retry: reuse the saved user row in place. Drop only its
     // rejected error reply and open a fresh pending reply under the same row,
     // so the session keeps exactly one user row with the original parts.
@@ -449,7 +466,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
               id: assistantMessageId,
               role: 'assistant',
               status: 'pending',
-              data: { parts: [] },
+              data: { parts: [], turnOptions },
               modelId: getProviderModelId(validated.uniqueModelId),
               messageSnapshot: validated.messageSnapshot
             }
@@ -486,7 +503,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
             id: assistantMessageId,
             role: 'assistant',
             status: 'pending',
-            data: { parts: [] },
+            data: { parts: [], turnOptions },
             modelId: getProviderModelId(validated.uniqueModelId),
             messageSnapshot: validated.messageSnapshot
           }
@@ -698,13 +715,17 @@ export class AgentChatContextProvider implements ChatContextProvider {
           return result
         }
       )
-      this.notifyReservedMessages(persisted)
+      this.notifyReservedMessages(persisted, { historyReplaced: true })
       return this.activateDispatch(persisted, subscriber)
     }
 
     await runtime.prepareBranch(validated.sessionId, validated.deliveryMessage?.id ?? validated.parentMessageId)
     if (runtime.isSlashCommandPending(validated.sessionId))
       throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
+
+    if (req.verifyExecution && !req.verifyExecution()) {
+      throw DataApiErrorFactory.conflict('Execution is no longer active')
+    }
 
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
@@ -714,6 +735,44 @@ export class AgentChatContextProvider implements ChatContextProvider {
     ) {
       if (ctx?.requireIdle) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
+      }
+      if (req.expectedTurnId !== undefined) {
+        const activeTurnId = (
+          runtime as { getActiveSteerableTurnId?: (sessionId: string) => string | undefined }
+        ).getActiveSteerableTurnId?.(validated.sessionId)
+        if (activeTurnId !== req.expectedTurnId) {
+          throw DataApiErrorFactory.conflict('Execution is no longer active')
+        }
+      }
+      if (req.requireNativeSteer) {
+        const steerRuntime = runtime as {
+          canAcceptNativeSteer?: (
+            sessionId: string,
+            candidate: {
+              reasoningEffort?: ReasoningEffortOption
+              serviceTier?: ServiceTierSelection
+              fastMode?: boolean
+              knowledgeBaseIds?: readonly string[]
+              headless?: boolean
+            }
+          ) => boolean
+          canSteerFollowups?: (sessionId: string) => boolean
+        }
+        const allowed =
+          typeof steerRuntime.canAcceptNativeSteer === 'function'
+            ? steerRuntime.canAcceptNativeSteer(validated.sessionId, {
+                reasoningEffort: validated.reasoningEffort,
+                serviceTier: validated.serviceTier,
+                fastMode: validated.fastMode === true,
+                knowledgeBaseIds: getKnowledgeBaseIdsFromParts(validated.userMessageParts) ?? [],
+                headless: validated.headless
+              })
+            : typeof steerRuntime.canSteerFollowups === 'function'
+              ? steerRuntime.canSteerFollowups(validated.sessionId)
+              : true
+        if (!allowed) {
+          throw DataApiErrorFactory.conflict('Active execution does not support steering')
+        }
       }
       this.assertAppendable(validated)
       // A busy-rejected row can only be reused in place by an idle dispatch;
@@ -766,6 +825,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
       }
     }
 
+    if (req.requireBusy || req.requireNativeSteer || req.expectedTurnId !== undefined) {
+      throw DataApiErrorFactory.conflict('Agent session is not running')
+    }
+
     const persisted = application.get('DbService').withWriteTx((tx) => {
       ctx?.beforePersist?.(tx)
       const reserved = this.persistDispatchTx(tx, validated, ctx?.expectedAgentId)
@@ -776,17 +839,27 @@ export class AgentChatContextProvider implements ChatContextProvider {
     return this.activateDispatch(persisted, subscriber)
   }
 
-  private notifyReservedMessages({
-    validated,
-    savedMessages
-  }: Pick<PersistedAgentDispatch, 'validated' | 'savedMessages'>): void {
+  private notifyReservedMessages(
+    { validated, savedMessages }: Pick<PersistedAgentDispatch, 'validated' | 'savedMessages'>,
+    options?: { historyReplaced?: boolean }
+  ): void {
     notifyDataApiDataChange([
       {
         endpoint: '/agent-sessions/:sessionId/messages',
         kind: 'membership',
         routeParams: { sessionId: validated.sessionId },
         ...(validated.resendUnsent ? {} : { entityIds: savedMessages.map(({ id }) => id) })
-      }
+      },
+      ...(options?.historyReplaced
+        ? [
+            { endpoint: '/agent-sessions/:sessionId' as const, entityIds: [validated.sessionId] },
+            {
+              endpoint: '/agent-sessions/:sessionId/context-usage' as const,
+              routeParams: { sessionId: validated.sessionId }
+            },
+            { endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId: validated.sessionId } }
+          ]
+        : [])
     ])
   }
 }

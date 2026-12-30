@@ -1,9 +1,10 @@
 import * as z from 'zod'
 
-import { collectGenUiIssues, GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import { collectGenUiIssues, genUiIconSymbol, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
+import { mapWorkerSlots, workerProtocol, workerSlots } from './pluginWorkerSlots'
 import { SerializableSchema } from './serializable'
 
 const field = pluginSettings.shape.schema.element.extend({
@@ -24,28 +25,48 @@ const assetName = z
 const location = {
   id,
   order,
-  icon: z.enum(GEN_UI_ICON_NAMES).optional(),
+  icon: genUiIconSymbol.optional(),
   artwork: assetName.optional()
 }
 const contribution = z.strictObject({ ...location, labelKey: label, defaultVisible: z.boolean().optional() })
-const workspaceLabels = { search: label, empty: label, more: label }
-const shared = {
-  i18n: pluginResources.optional(),
-  settings: pluginSettings
-    .extend({
-      descriptionKey: label.optional(),
-      schema: z
-        .array(field)
-        .max(64)
-        .refine((fields) => new Set(fields.map((f) => f.key)).size === fields.length)
-    })
-    .optional()
-}
-const slots = z
+const control = z.strictObject({ id, order })
+const labeledControl = z.strictObject({ ...location, labelKey: label })
+const controlEvent = z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/)
+const versionControl = z
   .strictObject({
-    ...shared,
+    version: z.literal(1),
+    changeEvent: controlEvent.optional(),
+    branch: control.optional(),
+    header: labeledControl.optional(),
+    summary: labeledControl.optional(),
+    clone: labeledControl
+      .extend({ descriptionKey: label.optional(), progressEvent: controlEvent.optional() })
+      .optional(),
+    projectSettings: control.optional(),
+    options: control.extend({ provisionerId: id }).optional(),
+    diff: control
+      .extend({ id: z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/), events: z.array(controlEvent).max(8).optional() })
+      .optional(),
+    statusTitleKey: label.optional()
+  })
+  .refine(
+    ({ version: _version, changeEvent: _event, ...controls }) => Object.values(controls).some(Boolean),
+    'No version controls'
+  )
+export const surfaceDeclaration = z
+  .strictObject({
+    i18n: pluginResources.optional(),
+    settings: pluginSettings
+      .extend({
+        descriptionKey: label.optional(),
+        schema: z
+          .array(field)
+          .max(64)
+          .refine((fields) => new Set(fields.map((f) => f.key)).size === fields.length)
+      })
+      .optional(),
+    versionControl: versionControl.optional(),
     setup: z.strictObject({ titleKey: label, recheckKey: label }).optional(),
-    routes: z.array(z.strictObject({ id })).max(16).default([]),
     launchpad: z
       .array(z.strictObject({ ...location, route: id, titleKey: label }))
       .max(16)
@@ -61,60 +82,41 @@ const slots = z
     badge: contribution.optional(),
     summary: contribution.optional(),
     workspace: z
-      .strictObject({ ...location, labelKey: label, descriptionKey: label.optional(), ...workspaceLabels })
+      .strictObject({
+        ...location,
+        labelKey: label,
+        descriptionKey: label.optional(),
+        search: label,
+        empty: label,
+        more: label
+      })
       .optional(),
     header: contribution.extend({ route: id.optional() }).optional()
   })
-  .refine(({ routes, header, panel, summary, launchpad }) => {
-    const ids = new Set(routes.map((route) => route.id))
-    return (
-      ids.size === routes.length &&
+  .refine(
+    ({ versionControl: vcs, header, summary, workspace, settings, setup }) =>
+      !vcs ||
+      (!(vcs.header && header) &&
+        !(vcs.summary && summary) &&
+        !(vcs.clone && workspace) &&
+        (!vcs.statusTitleKey || (settings && !setup))),
+    'Conflicting controls or missing settings'
+  )
+  .refine(
+    ({ header, panel, summary, launchpad }) =>
       new Set(launchpad.map((entry) => entry.id)).size === launchpad.length &&
-      launchpad.every((entry) => ids.has(entry.route)) &&
-      (!header?.route || (panel && ids.has(header.route))) &&
-      (!panel || (routes.length > 0 && !!(summary || header)))
-    )
-  }, 'Ambiguous or missing route')
+      (!header?.route || !!panel) &&
+      (!panel || !!(summary || header)),
+    'Duplicate launcher or missing panel contribution'
+  )
 
-// The original ABI coupled a page to every summary/header and used route ids for launchers.
-const legacy = z.strictObject({ id, label, icon: z.enum(GEN_UI_ICON_NAMES).optional() })
-const legacySlots = z
-  .strictObject({
-    ...shared,
-    routes: z
-      .array(legacy.extend({ launchpad: z.boolean().optional() }))
-      .min(1)
-      .max(16),
-    badge: legacy.optional(),
-    summary: legacy.optional(),
-    workspace: legacy.extend(workspaceLabels).optional(),
-    header: legacy.extend({ route: id.optional() }).optional()
-  })
-  .transform(({ routes, badge, summary, header, workspace, ...group }): z.input<typeof slots> => {
-    const panel = summary ?? header
-    function named<T extends { label: string }>({ label, ...rest }: T) {
-      return { ...rest, labelKey: label }
-    }
-    return {
-      ...group,
-      routes: routes.map(({ id }) => ({ id })),
-      launchpad: routes
-        .filter((r) => r.launchpad)
-        .map(({ id, label, icon }) => ({ id, route: id, titleKey: label, icon })),
-      badge: badge && named(badge),
-      summary: summary && named(summary),
-      workspace: workspace && named(workspace),
-      header: header && named(header),
-      panel: panel && { id: 'page', titleKey: panel.label, icon: panel.icon }
-    }
-  })
-export const surfaceDeclaration = z.union([slots, legacySlots.pipe(slots)])
 export type PublishedDeclaration = z.infer<typeof surfaceDeclaration>
 
 export const surfaceScope = z.strictObject({
   sessionId: z.string().min(1).max(256),
   workspaceId: z.string().min(1).max(256).nullable(),
   environmentId: z.string().min(1).max(256).nullable(),
+  environment: z.strictObject({ provisionerId: id, label: z.string().max(4096) }).optional(),
   workspacePath: z.string().min(1).max(4096).nullable(),
   locale: z.string().min(1).max(64)
 })
@@ -180,7 +182,7 @@ export const surfaceStatus = z.strictObject({ label, ready: z.boolean(), content
 
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
-  viewProps: z.strictObject({ summary: displayProps.optional(), header: displayProps.optional() }).optional(),
+  viewProps: z.strictObject(mapWorkerSlots(() => displayProps.optional())).optional(),
   badge: z
     .strictObject({ label, content: statusContent(true), tone: z.enum(['success', 'warning', 'error', 'neutral']) })
     .optional(),
@@ -198,18 +200,15 @@ const workerEntry = z.strictObject({
     .max(512 * 1024)
 })
 const surfaceWorkers = z.strictObject({
-  protocol: z.literal(1),
+  protocol: z.literal(workerProtocol),
   digest: officialPackageDigestSchema,
-  summary: workerEntry.optional(),
-  header: workerEntry.optional()
+  ...mapWorkerSlots(() => workerEntry.optional())
 })
 export type SurfaceWorkers = z.infer<typeof surfaceWorkers>
 
 export function matchesWorkerSlots(declaration: PublishedDeclaration, workers: SurfaceWorkers) {
-  return (
-    (!workers.summary || workers.summary.id === declaration.summary?.id) &&
-    (!workers.header || (!declaration.header?.route && workers.header.id === declaration.header?.id))
-  )
+  if (workers.header && declaration.header?.route) return false
+  return workerSlots.every((slot) => !workers[slot] || workers[slot].id === declaration[slot]?.id)
 }
 
 export const publishedSurfaces = z

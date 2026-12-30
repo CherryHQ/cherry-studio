@@ -1,21 +1,101 @@
 # `@cherrystudio/plugin-sdk`
 
-Host platform SDK providing domain clients and defining Cherry Studio's plugin runtime boundaries, typed Hook Tokens, typed Slot Tokens, typed Provider Tokens, oRPC helpers, and anchored host extension points.
+Use this SDK to register Server contributions, call host domains, and describe UI with GenUI. The desktop renderer owns React slots, providers and window state.
 
 ## Choose the contract by who calls whom
 
 | Intent | Where to look | Who owns the behavior |
 | --- | --- | --- |
-| Register a plugin, exchange RPC messages, define forge-proof events or manage storage | SDK root, `./server` and `./ui` | Plugin platform |
-| Check external modules in a plugin build or link finished entries | `./build` provides the server and UI module lists | Plugin platform |
-| Assemble UI host bridges and scope providers inside the app | `./host` (gated behind the `cherry-host` condition) | Host renderer |
+| Register a plugin, exchange RPC messages, define forge-proof events or manage storage | SDK root and `./server` | Plugin platform |
+| Check external modules in a plugin build or link finished entries | `./build` lists the modules supplied to Server entries | Plugin platform |
 | Ask the host to perform an operation | The domain client supplied by the host | Host domain |
 | Describe a summary from a server plugin | The [GenUI authoring entry](src/server/genUi.ts) at `./gen-ui` | The host renders validated data |
 | Keep local state in an approved summary or dynamic header | [Worker adapter](src/worker/index.ts) at `./gen-ui/worker` | Each mount owns its React state. Cherry renders its controls. |
-| Render host UI inside a page | Component exports under `./ui` or `./ui/agent` | Host UI |
+| Request version control slots | [Surface declaration](src/server/surfaces.ts) and [control contract](src/shared/versionControl.ts) | Requires host SDK `^1.0.0`. Keep the publishing server’s RPC router registered for the lifetime of its controls. |
+| Mount a contribution in the desktop React tree | The [host adapter](../../src/renderer/components/plugins/surfaceModule.tsx) binds [slot tokens](../../src/renderer/utils/agentPluginSlots.ts) to a [renderer scope](../../src/renderer/hooks/plugins/pluginScope.ts) | Host renderer |
 | Let the host call your plugin | The slot, hook, provisioner or extension point declared by the host | Host declaring the call site |
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
-| Change one plugin's workflow or CLI invocation | Its own server or UI implementation | Consuming plugin |
+| Change one plugin's workflow or CLI invocation | Its own Server, Worker or packaged page | Consuming plugin |
+
+The desktop advertises the host SDK version. The private workspace package has its own version.
+Official Git and GitHub packages target SDK `^1.0.0` on desktop builds with the official installer. Each declares
+`native.server`. Use GenUI for slots and packaged HTML for isolated detail pages. Neither package
+exports a React entry for the desktop to import. The GitHub Worker bundles React and imports `./gen-ui/worker` for local interaction.
+
+### Where controls come from
+
+Register a surface with `ctx.registerSurfaces` during Server setup. A [GitHub summary](../../plugins/github/src/worker/ReviewSummary.tsx) uses `ui.Button` from `./gen-ui/worker`. The [host](../../src/renderer/components/plugins/PluginSurface.tsx) renders its document with the workspace build of `@cherrystudio/ui/gen-ui`. [Git](../../plugins/vcs/src/server/surfaces.ts) requests [version control components](../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) that the desktop already implements.
+
+The provider publishes its event names with the slots. `changes.status` returns the current target and available actions. The native form sends the selected ID, original target and any user input to `changes.execute`. Check that the action still applies before writing. Return a partial result when a local change succeeded but synchronization failed. Both controls use typed RPC. The [Git Server](../../plugins/vcs/src/server/index.ts) shares concurrent status reads and invalidates the affected checkout before notifying its controls, even after a partial write. The host owns file selection, the commit draft and navigation to the diff.
+
+## Share reads and save snapshots
+
+Use `ctx.query` to read current data, whether it comes from a local command or a remote service. Use `ctx.cache` to keep an explicit disposable value, such as the count at startup. The [example](tests/boundary/query.consumer.ts) requires the `workspace.list` permission. The observer and the startup read share one request.
+
+```ts
+import { defineServerPlugin, QueryObserver } from '@cherrystudio/plugin-sdk/server'
+
+export default defineServerPlugin({
+  id: 'cherry.workspace-count',
+  async setup(ctx) {
+    const options = {
+      queryKey: ['workspace-count'],
+      queryFn: async () => (await ctx.api.workspace.list()).length
+    }
+    const history = ctx.cache.namespace<number>('history', { persist: true })
+    const previous = history.get('at-startup')
+    const stop = new QueryObserver(ctx.query, options).subscribe(({ data }) => {
+      if (data !== undefined) ctx.logger.debug('Current workspace count', { count: data })
+    })
+    ctx.onDispose(stop)
+    const count = await ctx.query.query(options)
+    ctx.logger.debug('Workspace count at startup', { previous, count })
+    history.set('at-startup', count)
+  }
+})
+```
+
+Cherry supplies one TanStack Query client per Server activation. Import `QueryObserver` and the `QueryClient` type from `@cherrystudio/plugin-sdk/server`. The host defaults to 30 seconds of freshness, five minutes of idle retention and no automatic retries. Local commands work offline. Keep query keys and clients on the Server. Include the verified account, repository, filters and revision when they change the answer. Recheck access before serving a warm result.
+
+After an approved write, invalidate the affected queries with `ctx.query.invalidateQueries`. Keep writes out of query functions. For a [live view](../../plugins/github/src/server/githubQueries.ts), attach its observer before reading, use the query function’s signal for shared work, and unsubscribe on `reader.signal`. The request signal cancels only that caller. Notify `reader.changed()` when the visible answer changes. A one-time read needs no lasting observer.
+
+`ctx.cache.namespace<T>(name, options)` offers synchronous `get`, `set`, `delete` and `clear`. Entries live in memory unless you set `persist: true` for JSON snapshots. Use `ttlMs` for expiration and `maxEntries` to cap the namespace. A zero TTL expires immediately. Obtain the handle before each capture. Clear Cache retires old handles, so check the boolean returned by `set` before reporting a save. Use `ctx.storage` for durable records such as review session ownership and `ctx.secrets` for credentials.
+
+## Build an isolated page
+
+Set `page: { react: 'src/ui/GitHubApp.tsx' }` in [the Vite config](../../plugins/github/vite.config.ts) and export the [root component](../../plugins/github/src/ui/GitHubApp.tsx) as default. The CLI bundles one HTML document and mounts the component inside the SDK error boundary. If rendering fails, the host closes the guest and offers **Retry** without replaying commands.
+
+Use `definePage(setup)` from `@cherrystudio/plugin-sdk/page/react` for model loading, in-place retry, theme and cancellation. For a standalone script, set `page: 'src/index.ts'` and call `readPage` from `@cherrystudio/plugin-sdk/page`.
+
+1. Share a [model and RPC contract](../../plugins/github/src/server/pageContract.ts) between `SurfaceProvider<Model>` and the page. Import the contract as a type in the WebView.
+2. Bind `page.client<Contract>(isQuery)` in [page setup](../../plugins/github/src/ui/pageApi.ts). Queries run through `queryPage`. Commands go to `preparePageAction` for approval. A refresh invalidates requests from the previous model.
+3. Enforce the [per-route policy](../../plugins/github/src/pageCalls.ts) on the Server. Call `parsePageCall` on untrusted input and check the account and target before preparing the preview. Run only the validated command after confirmation. The client’s choice of transport grants no authority.
+
+The page receives a revision and rereads its current query. Keep drafts, filters and selection in the view. Use [`shouldRefresh`](../../plugins/github/src/server/surfaces.tsx) for independent events such as a session changing its target branch. An observed query already notifies its readers after a write.
+
+For a [React page](../../plugins/github/src/ui/GitHubPrInboxPage.tsx), bind the handler returned by `usePageInvalidation(reload, focus)` to the refresh button. Without React, subscribe with `page.onInvalidate(reload)` and call `page.onRefreshClick(focus)` from the button. Normal reads take no cache override. The host accepts one refresh per recent guest interaction. In [`refreshPage`](../../plugins/github/src/server/pages.ts), check the optional focus against items issued to that model, refresh only the matching queries and let their observers notify other views. On a host retry after the guest closed, only the route and its original target are available.
+
+The desktop owns window actions and the Agent composer. The WebView owns its own React tree. Use public `@cherrystudio/ui` styles and `@cherrystudio/ui/diff` for review annotations.
+
+## Register an official MCP server
+
+Use one stable key per server during `setup(ctx)`. The [GitHub entry](../../plugins/github/src/server/official.ts) shares its adapter with the review page, but the tool works without a window.
+
+```ts
+ctx.registerMcpServer('review', () => createReviewServer(adapter, ctx.version))
+```
+
+Return an upstream `Server` or `McpServer` from `@modelcontextprotocol/server` for each connection. Register tools, resources and prompts on that instance. The host also provides the server’s `/ext/events`, `/ext/skills` and `/ext/tasks` modules. A server can advertise capabilities independently. Skills also need Resources.
+
+Import Cherry business types such as `McpTool`, `McpSkillEntry` and `McpTaskSummary` from `@cherrystudio/plugin-sdk`. They share the [host’s public contract](../protocol/src/domain/mcp.ts). Connection secrets and approval decisions stay with the host.
+
+Use `mcpReq.signal` for cancellation. A workspace is optional. The [GitHub handler](../../plugins/github/src/server/reviewMcp.ts) requests roots with `inputRequired.listRoots()` and accepts one local worktree. Never store a current session or directory on a shared adapter.
+
+The host publishes the registration after activation commits. Invalid or duplicate keys fail setup. Keep server keys and tools out of `plugin.json`. Users [select a server per Agent](../../docs/dev/references/plugin/README.md#mount-a-plugins-mcp-tools). Keeping its key preserves that choice across updates.
+
+## Register a hook
+
+Use `ctx.hooks.tap(token, handler)` during setup. Observe and collect hooks default to `pass` on handler failure. Transform and policy hooks default to `deny`. Override with the third argument, for example `{ onError: 'pass' }`. The manifest still declares access to protected hooks. An error policy cannot grant access or keep a disposed handler alive.
 
 ## Author a GenUI document
 
@@ -62,8 +142,14 @@ The host reads saved visibility before applying `defaultVisible`. Optional `badg
 can combine a horizontal `Stack`, `Icon`, `Text` and `Badge` in place of the visible label.
 Keep the label meaningful for screen readers and for hosts that discard unsupported layouts.
 The [slot contract](src/server/surfaces.ts) also accepts a read-only summary, settings section or
-workspace source by itself. Declare a `panel` and matching HTML routes to open detail pages.
-Opt into the panel's Overview shortcut separately. Launchpad IDs can differ from page routes.
+workspace source by itself. Set `labelKey` to a translation key or a literal if there is no language bundle.
+
+For a panel or launchpad, ship one `com.cherryai.studio/apps/index.html` with its own CSS.
+Declare a `panel` for a summary action or a fixed `header.route`. Declare each `launchpad`
+entry separately. The entry's `id` identifies the shortcut. Its `route` tells the plugin which
+view to show in the same document. For example, [GitHub](../../plugins/github/src/server/surfaces.tsx)
+opens `inbox` and `issues` from two shortcuts and `detail` from a selected review.
+The host supplies the destination in `readPage` and the guest's `/model` response.
 
 The catalog uses `displayName`, `description` and `com.cherryai.studio/assets/icon.svg` from the
 verified archive even when the plugin is disabled. Set `artwork` to an SVG filename from that directory
@@ -119,7 +205,7 @@ before opting in. Without approval the user still sees the server document.
 
 ## Call the host from a trusted plugin
 
-The host injects a [scoped API](src/api/index.ts) into synchronous `setup`. Start asynchronous work from a command or another event handler. Both `defineServerPlugin` and `defineUiPlugin` receive `api.agent` and `api.workspace`. Renderer plugins also receive `api.files.pickDirectory()`, `api.window.notify()`, `api.window.openExternalUrl()`, `api.agent.sessions.open(id)` and `api.agent.sessions.requestDeletion(id)`. Directory selection returns a path or `null`. The host asks for confirmation and completes permanent deletion before returning `true`. Server plugins have no window methods.
+A Server receives a [scoped API](src/api/index.ts) in synchronous `setup(ctx)`. Start asynchronous work from a handler. Use `ctx.api.agent` and `ctx.api.workspace` there. Window operations such as directory selection and session navigation belong to the desktop renderer.
 
 [createPluginApi](src/api/index.ts) binds a [typed transport](src/api/contract.ts) and a lifetime to each activation. [Agent](src/api/agent/index.ts) snapshots page context at submission, forwards progress and isolates observer errors. [Workspace](src/api/workspace/index.ts), [Files](src/api/files/index.ts), and [Window](src/api/window/index.ts) share the activation lifetime. After disposal, captured methods fail with `UNAVAILABLE`.
 
@@ -127,48 +213,22 @@ Server and renderer calls reach the same [Main handlers](../../src/main/services
 
 Clearing plugin data restarts an enabled plugin. Each open window receives the latest revision and activation generation. Use the new setup context after a restart. A command saved from a previous activation stays invalid, even if the plugin ID is unchanged.
 
-The [operation contract](src/api/contract.ts) ties the path, input and progress callback together. Narrow a choice of operations before calling the transport. [Consumer checks](tests/boundary/api.consumer.ts) compile with the workspace TypeScript version and reject mismatched argument combinations. The [VCS boundary tests](../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) and [GitHub boundary tests](../../plugins/github/src/server/__tests__/moduleBoundaries.test.ts) check that both standalone consumers compile and reject `@cherrystudio/plugin-sdk/host`.
+The [operation contract](src/api/contract.ts) ties the path, input and progress callback together. Narrow a choice of operations before calling the transport. [Consumer checks](tests/boundary/api.consumer.ts) compile with the workspace TypeScript version and reject mismatched argument combinations. The [VCS boundary tests](../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) and [GitHub boundary tests](../../plugins/github/src/server/__tests__/moduleBoundaries.test.ts) check that both standalone consumers compile and reject imports of host providers.
 
 A trusted server plugin can call `api.agent.sessions.create({ agentId, name })` and then `api.agent.turns.submit(session.id, text)` without an open window. Submission reports acceptance. The session owns an accepted turn until completion or explicit cancellation. Disabling the plugin revokes captured methods and cancels pending workspace provisioning. Isolated plugins have no direct access. Use `defineEvent()` from `.` / `./server` so cross-plugin event subscriptions and server emissions are ownership-checked instead of forged.
 
-This renderer command uses the same operations without mounting a React page or chat.
+Use `api.workspace.list()` or `api.workspace.register(path)` independently of Agent. Cancel an accepted turn explicitly with `api.agent.turns.cancel(sessionId)` while active. Importing `./api` grants no authority. Workers and packaged pages receive no direct client.
 
-```ts
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-
-export const review = defineUiPlugin({
-  id: 'example.review',
-  setup({ api, commands }) {
-    commands.register({
-      id: 'review',
-      titleKey: 'review',
-      async run() {
-        const [agent] = await api.agent.list()
-        if (!agent) return
-        const session = await api.agent.sessions.create({ agentId: agent.id, name: 'Review' })
-        await api.agent.turns.submit(session.id, 'Describe what you can help review')
-      }
-    })
-  }
-})
-```
-
-Use `api.workspace.list()` or `api.workspace.register(path)` independently of Agent. In a scoped React page, `usePluginApi()`, `useAgent()` and `useWorkspace()` from `./ui` read the same activation. They return `null` outside a registered plugin scope. See [Agent integration](../../.agents/notes/implemented/architecture/2026-12-17-agent-plugin-client.md) for page context and chat components.
-
-Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns belong to the session. Cancel them explicitly with `api.agent.turns.cancel(sessionId)` while active. Navigation and deletion confirmation require an attached application window. External manifests and isolated workers receive no direct client. Importing `./api` grants no authority.
-
-A component can render a diff in a plugin page. A source registered with `agentDiffSourcePoint` lets the host request diff data. A plugin can use either path without exposing its private adapter. Follow the [renderer bridge rules](../../src/renderer/components/plugins/README.md) and the [main host lifecycle](../../src/main/services/plugins/README.md).
-
-The React surface supplies `AgentConversation` and `AgentChatSlot` components only. A scoped slot uses its own activation. An inactive plugin cannot fall back to the host page's authority.
+The [renderer bridge](../../src/renderer/components/plugins/README.md) scopes host components to the active contribution. See [Agent integration](../../.agents/notes/implemented/architecture/2026-12-17-agent-plugin-client.md) for chat components and the [Main host lifecycle](../../src/main/services/plugins/README.md) for activation and disposal.
 
 ## Architectural invariants (Second-Plugin Test & Zero Drift)
 
 Before changing any file in this package, verify that adding a second unrelated plugin (for example, a different VCS tool, a different code hosting vendor, or a non-coding domain plugin) requires **zero** edits to `packages/plugin-sdk`:
 
 1. **Host-owned contracts only**: `packages/plugin-sdk` exports only host runtime primitives, domain clients and host-owned surfaces that have active host call sites (never speculative unanchored hooks, and never business-domain SPIs such as VCS or code hosting — those live in their owning plugin's `./contract` subpath).
-2. **Single source of truth via `@cherrystudio/protocol`**: shared public value types and enums (such as right-panel presets/readiness and session scope projections) live in `packages/protocol` (zero runtime dependencies) and are consumed by both host code (`src/renderer`, `src/main`) and `packages/plugin-sdk` via `import type` / `export type`, preventing drift without making host core depend on `plugin-sdk`.
-3. **Unified Token extensibility**: add hooks with `define*Hook`, UI slots with `defineSlot`, cross-plugin events with `defineEvent`, and server providers with `defineProvider<T>(id)` (exported from `.` so `./contract` subpaths stay runtime-neutral). Never introduce monolithic global maps (`ServerHookMap`, `UiSlotMap`, `ServerProviderMap`).
-4. **Automatic plugin-scoped namespacing & capability isolation**: context keys (`plugin.<pluginId>.<key>`), i18n namespaces (`plugin:<pluginId>`), persist caches (`plugin:<pluginId>:<key>`), RPC calls, and capability hooks (`useWindow()`, `useAgent()`, `useWorkspace()`, `usePluginRpcClient()`, `usePluginEvent()`) bind in one frozen closure inside `<PluginScopeProvider>` from `./host` without `explicitPluginId` overrides or prefix allowlists. Host assembly symbols live exclusively in `./host` (`cherry-host` condition), and retired escape hatches (`useHostActions`, `AgentSessionActions.sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`) remain absent.
+2. **Shared types** live in `@cherrystudio/protocol`. Use type imports for domain projections. The renderer imports its UI shell contracts directly.
+3. **Typed extension points** use `define*Hook`, `defineEvent` and `defineProvider<T>(id)`. The renderer defines slots internally. Keep new extension points out of global maps.
+4. **Plugin scope** binds namespaced context keys, translations, caches, events and RPC to one plugin ID. Keep the [React providers](../../src/renderer/hooks/plugins/pluginScope.ts) inside the host.
 5. **Fixture-only foundation tests**: keep unit and boundary tests free of real product plugin names; `tests/boundary/dependencies.test.ts` mechanically enforces dependency allowlists, sealed exports, zero runtime protocol imports, and zero domain or concrete plugin leaks across every file in `src/`.
 
 ## Checks for a new capability

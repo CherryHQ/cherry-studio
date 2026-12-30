@@ -313,7 +313,7 @@ export function formatAskUserQuestionAnswerMessage(value: unknown): string | und
   if (!parsed?.answers) return undefined
 
   const lines = parsed.questions.flatMap((question) => {
-    const answer = parsed.answers?.[question.question]?.trim()
+    const answer = parsed.answers?.[question.id ?? question.question]?.trim()
     const notes = parsed.annotations?.[question.question]?.notes
     const body = [answer, typeof notes === 'string' ? notes.trim() : ''].filter(Boolean).join('\n')
     return body ? [`${question.question}\n${body}`] : []
@@ -538,7 +538,7 @@ export function useAgentChatRuntimeState({
     ackReservedRef.current.clear()
     failedInputsRef.current.clear()
     pendingRetryRef.current = undefined
-  })
+  }, [sessionId])
 
   useLayoutEffect(() => {
     if (!sessionMessagesEnabled || reservedMessages.length === 0) return

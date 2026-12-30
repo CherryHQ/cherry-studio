@@ -20,7 +20,7 @@ const development = generateKeyPairSync('ed25519')
 const key = catalog.publicKey
 const archive = packFixture(
   new Map([
-    ['plugin.json', readFileSync('plugins/github/plugin.json')],
+    ['plugin.json', readFileSync('scripts/official-plugins/github.example.json')],
     ['com.cherryai.studio/server/index.mjs', Buffer.from('throw new Error("never import")')]
   ])
 )
@@ -49,7 +49,7 @@ const request = {
   version,
   channel: 'stable',
   platform: 'linux-x64',
-  sdk: '1.2.0',
+  sdk: '1.0.0',
   cherry: '2.3.0'
 } as const
 async function sign(text: string, key = catalog.privateKey) {
@@ -65,7 +65,9 @@ async function candidate() {
 
 it('derives the registry target from the manifest alone', () => {
   expect(npmPackage(release)).toBe('@cherrystudio/official-github')
-  expect(release.assetUrl).toBe('https://registry.npmjs.org/@cherrystudio/official-github/-/official-github-1.0.0.tgz')
+  expect(release.assetUrl).toBe(
+    `https://registry.npmjs.org/@cherrystudio/official-github/-/official-github-${version}.tgz`
+  )
 })
 
 it('binds the package to its signed catalog and host engines before execution', async () => {
@@ -75,7 +77,7 @@ it('binds the package to its signed catalog and host engines before execution', 
   bytes[42] ^= 1
   await expect(verifyOfficialRelease({ ...input, bytes })).rejects.toThrow('integrity')
   await expect(verifyOfficialRelease({ ...input, bytes: bytes.subarray(1) })).rejects.toThrow('length')
-  for (const sdk of ['1.1.0', '2.0.0'])
+  for (const sdk of ['0.9.0', '2.0.0'])
     await expect(verifyOfficialRelease({ ...input, request: { ...request, sdk } })).rejects.toThrow('compatibility')
   for (const change of [
     { channel: 'preview' as const },
@@ -84,7 +86,7 @@ it('binds the package to its signed catalog and host engines before execution', 
     { tarballLength: 100_000_000 },
     { capabilityDigest: '0'.repeat(64) },
     { engines: { ...release.engines, sdk: '*' } },
-    { assetUrl: release.assetUrl.replace('1.0.0', '1.0.1') }
+    { assetUrl: release.assetUrl.replace(version, '9.9.9') }
   ]) {
     const catalog = await signed({ releases: [{ ...release, ...change }] })
     await expect(verifyOfficialRelease({ ...input, catalog })).rejects.toThrow()
