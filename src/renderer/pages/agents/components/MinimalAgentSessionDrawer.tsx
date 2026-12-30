@@ -80,7 +80,7 @@ function SessionDrawerBody({
           {t('chat.add.topic.title')}
         </Button>
       </div>
-      <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'px-2.5 pb-4' }}>
+      <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'px-5 pb-4' }}>
         {source.error || source.refreshError ? (
           <div role="alert" className="flex items-center justify-center gap-2 p-3 text-sm text-muted-foreground">
             {t('agent.session.get.error.failed')}
