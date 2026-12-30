@@ -2,6 +2,7 @@ import type { ISeeder } from '../types'
 import { AgentSessionMessageTreeSeeder } from './seeders/AgentSessionMessageTreeSeeder'
 import { BrowserCapabilityUpgradeSeeder } from './seeders/browserCapabilityUpgradeSeeder'
 import { BuiltinMcpServerSeeder } from './seeders/builtinMcpServerSeeder'
+import { ChannelLinkedProvenanceSeeder } from './seeders/channelLinkedProvenanceSeeder'
 import { CherryAiDefaultModelSeeder } from './seeders/cherryaiDefaultModelSeeder'
 import { CherryAssistantInstructionsUpgradeSeeder } from './seeders/CherryAssistantInstructionsUpgradeSeeder'
 import { CherryAssistantSeeder } from './seeders/cherryAssistantSeeder'
@@ -63,5 +64,6 @@ export const seeders: ISeeder[] = [
   new TranslateLanguageSeeder(),
   new LocalModelSeeder(),
   new MiniAppSeeder(),
-  new BuiltinMcpServerSeeder()
+  new BuiltinMcpServerSeeder(),
+  new ChannelLinkedProvenanceSeeder()
 ]

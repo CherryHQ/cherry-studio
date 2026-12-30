@@ -37,7 +37,7 @@ import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/service
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { ErrorCode } from '@shared/data/api/errors'
-import { UpdateAgentSchema } from '@shared/data/api/schemas/agents'
+import { UpdateAgentSchema, type UpdateAgentDto } from '@shared/data/api/schemas/agents'
 import { createUniqueModelId, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
@@ -867,6 +867,82 @@ describe('AgentService', () => {
         plugin_state: 'keep-me',
         bootstrap_completed: true,
         reasoning_effort: 'high'
+      })
+    })
+
+    it('records the inherited USER.md source at creation and rejects PATCH changes to it', async () => {
+      const created = createAgentForTest({
+        type: 'claude-code',
+        name: 'Seeded Agent',
+        model: TEST_MODEL_ID,
+        configuration: { shared_user_profile_source_agent_id: 'source-agent' }
+      })
+      expect(created.configuration?.shared_user_profile_source_agent_id).toBe('source-agent')
+
+      // A configuration PATCH must never repoint bootstrap write-back at an
+      // unrelated Agent; the key is `z.never()` in the update DTO, and the
+      // service rejects a differing value as defense in depth.
+      const forgedConfiguration = {
+        shared_user_profile_source_agent_id: 'unrelated-agent'
+      } as unknown as UpdateAgentDto['configuration']
+      const error = captureError(() => agentService.updateAgent(created.id, { configuration: forgedConfiguration }))
+      expect(error).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+      expect(agentService.getAgent(created.id)?.configuration?.shared_user_profile_source_agent_id).toBe('source-agent')
+
+      // A same-value round-trip is accepted and preserves provenance.
+      const roundTripped = {
+        shared_user_profile_source_agent_id: 'source-agent',
+        avatar: '🤖'
+      } as unknown as UpdateAgentDto['configuration']
+      agentService.updateAgent(created.id, { configuration: roundTripped })
+      expect(agentService.getAgent(created.id)?.configuration).toMatchObject({
+        shared_user_profile_source_agent_id: 'source-agent',
+        avatar: '🤖'
+      })
+    })
+
+    it('preserves the ever-channel-linked marker and rejects PATCH changes to it', async () => {
+      const created = createAgentForTest({
+        type: 'claude-code',
+        name: 'Channel Agent',
+        model: TEST_MODEL_ID,
+        // Creation input cannot forge the activation-only marker either.
+        configuration: { ever_channel_linked: true }
+      })
+      expect(created.configuration?.ever_channel_linked).toBeUndefined()
+
+      // Simulate channel-session activation recording the durable marker.
+      dbh.db
+        .update(agentTable)
+        .set({ configuration: { ever_channel_linked: true } })
+        .where(eq(agentTable.id, created.id))
+        .run()
+      expect(agentService.getAgent(created.id)?.configuration?.ever_channel_linked).toBe(true)
+
+      // A configuration PATCH must never clear the marker: clearing it
+      // would launder a possibly externally-written USER.md back into a
+      // trusted shared-inheritance source (#25615).
+      const forgedConfiguration = {
+        ever_channel_linked: false
+      } as unknown as UpdateAgentDto['configuration']
+      const error = captureError(() => agentService.updateAgent(created.id, { configuration: forgedConfiguration }))
+      expect(error).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+      expect(agentService.getAgent(created.id)?.configuration?.ever_channel_linked).toBe(true)
+
+      // Ordinary patches and same-value/undefined round-trips preserve it.
+      agentService.updateAgent(created.id, { configuration: { avatar: '🤖' } })
+      expect(agentService.getAgent(created.id)?.configuration).toMatchObject({
+        ever_channel_linked: true,
+        avatar: '🤖'
+      })
+      const roundTripped = {
+        ever_channel_linked: true,
+        avatar: '🌟'
+      } as unknown as UpdateAgentDto['configuration']
+      agentService.updateAgent(created.id, { configuration: roundTripped })
+      expect(agentService.getAgent(created.id)?.configuration).toMatchObject({
+        ever_channel_linked: true,
+        avatar: '🌟'
       })
     })
 

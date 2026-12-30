@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -12,7 +12,9 @@ import {
   agentChannelTaskTable as channelTaskSubscriptionsTable,
   type InsertAgentChannelRow as InsertChannelRow
 } from '@data/db/schemas/agentChannel'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import type { DbOrTx } from '@data/db/types'
+import { getDataService } from '@data/services/dataServiceRegistry'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
 import { maskSecret } from '@data/vault/vaultMask'
 import { type TransformVaultCredentials, channelSecrets } from '@data/vault/vaultMigration'
@@ -181,7 +183,33 @@ export class AgentChannelService {
       .where(and(eq(channelSessionsTable.sessionId, sessionId), eq(channelSessionsTable.isActive, true)))
       .limit(1)
       .all()
-    return result[0] ? this.rowToEntity(result[0].channel) : null
+    if (result[0]) return this.rowToEntity(result[0].channel)
+    // Legacy channels carry their session on the channel row itself instead
+    // of an agent_channel_session row; classify those sessions as
+    // channel-linked too, matching the conversation attribution in
+    // {@link listChannelLinkedAgentIds} (a missed match would treat a
+    // channel conversation as a desktop session).
+    const legacy = database
+      .select()
+      .from(channelsTable)
+      .where(eq(channelsTable.sessionId, sessionId))
+      .orderBy(desc(channelsTable.updatedAt))
+      .limit(1)
+      .all()
+    return legacy[0] ? this.rowToEntity(legacy[0]) : null
+  }
+
+  /** Whether any channel is currently bound to this Agent, active or not. */
+  hasBoundChannel(agentId: string): boolean {
+    if (!agentId) return false
+    const database = application.get('DbService').getDb()
+    const [row] = database
+      .select({ id: channelsTable.id })
+      .from(channelsTable)
+      .where(eq(channelsTable.agentId, agentId))
+      .limit(1)
+      .all()
+    return row !== undefined
   }
 
   /** Deactivate active channel session bindings for a reassigned session and return affected channel IDs. */
@@ -212,6 +240,13 @@ export class AgentChannelService {
     return row?.sessionId ?? null
   }
 
+  /**
+   * Activate a channel conversation session and record durable
+   * channel-linked provenance on its Agent. Returns whether the provenance
+   * marker was newly written, so the caller can notify the Agent read
+   * model after its transaction commits (the session membership
+   * notification alone does not cover the Agent configuration change).
+   */
   activateSessionTx(
     tx: DbOrTx,
     input: {
@@ -219,7 +254,7 @@ export class AgentChannelService {
       conversationId: string
       sessionId: string
     }
-  ): void {
+  ): boolean {
     tx.update(channelSessionsTable)
       .set({ isActive: false })
       .where(
@@ -233,6 +268,97 @@ export class AgentChannelService {
     tx.insert(channelSessionsTable)
       .values({ ...input, isActive: true })
       .run()
+    return this.markAgentEverChannelLinkedTx(tx, input.sessionId)
+  }
+
+  /**
+   * Record durable channel-linked provenance on the session's Agent
+   * (#25615), delegating the Agent-configuration write to the owning
+   * `AgentService` (transaction-aware, so the caller's transaction stays
+   * atomic). The channel-session rows alone are not enough — they cascade
+   * away when the channel or session is deleted — so the marker lives in
+   * the Agent's own configuration, where only this activation path writes
+   * it (`AgentService` skips the key in configuration patches, so it cannot
+   * be cleared or forged via PATCH). The caller owns read-model
+   * notification after its transaction commits. Returns whether the
+   * marker was newly written.
+   */
+  private markAgentEverChannelLinkedTx(tx: DbOrTx, sessionId: string): boolean {
+    const [session] = tx
+      .select({ agentId: agentSessionTable.agentId })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, sessionId))
+      .limit(1)
+      .all()
+    return session?.agentId ? getDataService('AgentService').markEverChannelLinkedTx(tx, session.agentId) : false
+  }
+
+  /** Agent ids owning sessions attributed to a channel (conversations/default session). */
+  private listChannelConversationAgentIdsTx(tx: DbOrTx, channelId?: string): string[] {
+    const conversationAgentIds = tx
+      .select({ agentId: agentSessionTable.agentId })
+      .from(channelSessionsTable)
+      .innerJoin(agentSessionTable, eq(channelSessionsTable.sessionId, agentSessionTable.id))
+      .where(
+        channelId
+          ? and(eq(channelSessionsTable.channelId, channelId), isNotNull(agentSessionTable.agentId))
+          : isNotNull(agentSessionTable.agentId)
+      )
+      .all()
+      .map((row) => row.agentId)
+    const defaultSessionAgentIds = tx
+      .select({ agentId: agentSessionTable.agentId })
+      .from(channelsTable)
+      .innerJoin(agentSessionTable, eq(channelsTable.sessionId, agentSessionTable.id))
+      .where(
+        channelId
+          ? and(eq(channelsTable.id, channelId), isNotNull(agentSessionTable.agentId))
+          : isNotNull(agentSessionTable.agentId)
+      )
+      .all()
+      .map((row) => row.agentId)
+    return [...new Set([...conversationAgentIds, ...defaultSessionAgentIds])].filter((agentId): agentId is string =>
+      Boolean(agentId)
+    )
+  }
+
+  /**
+   * Backfill the durable marker for Agents whose channel conversations
+   * predate activation-time marking (#25615): any session already attributed
+   * to a channel (channel-session rows or a legacy channel default session)
+   * proves external participants may have written the Agent's `USER.md`.
+   * Without this one-time pass (run by the provenance seeder at upgrade),
+   * deleting the channel and its session rows would erase the only record
+   * of that history and launder the profile back into a trusted inheritance
+   * source. Agents merely bound to a channel — no conversation ever held —
+   * are deliberately not marked.
+   *
+   * A channel deleted *before* upgrading cascades its session rows away, so
+   * surviving associations alone miss that history. The channel handler
+   * names every session it creates `Channel session` (on the frozen base
+   * too), and those session rows survive channel deletion, so they are
+   * used as additional fail-closed evidence: a desktop session a user
+   * happened to name exactly that way only loses inheritance eligibility,
+   * never gains it. Renamed pre-upgrade channel sessions leave no provable
+   * trace; going forward, `deleteChannel` marks the marker before the
+   * cascade instead. Returns how many Agents were newly marked.
+   */
+  backfillEverChannelLinkedMarkersTx(tx: DbOrTx): number {
+    const namedChannelSessionAgentIds = tx
+      .select({ agentId: agentSessionTable.agentId })
+      .from(agentSessionTable)
+      .where(and(eq(agentSessionTable.name, 'Channel session'), isNotNull(agentSessionTable.agentId)))
+      .all()
+      .map((row) => row.agentId)
+    const agentIds = new Set([
+      ...this.listChannelConversationAgentIdsTx(tx),
+      ...namedChannelSessionAgentIds.filter((agentId): agentId is string => Boolean(agentId))
+    ])
+    let marked = 0
+    for (const agentId of agentIds) {
+      if (getDataService('AgentService').markEverChannelLinkedTx(tx, agentId)) marked++
+    }
+    return marked
   }
 
   listChannels(filters?: { agentId?: string; type?: ChannelType }): AgentChannelEntity[] {
@@ -247,6 +373,61 @@ export class AgentChannelService {
       : database.select().from(channelsTable).all()
 
     return rows.map((row) => this.rowToEntity(row))
+  }
+
+  /**
+   * Ids of Agents that are bound to a channel now or have channel-linked
+   * sessions on record. Binding is mutable (a channel can be rebound or
+   * unbound), so current assignment alone is not a durable signal: session
+   * rows keep attributing past channel conversations to the Agent whose
+   * session they belong to, even after the channel moves elsewhere. The
+   * durable `ever_channel_linked` configuration marker (set at
+   * channel-session activation and backfilled for pre-marker channel
+   * history) additionally survives deletion of the
+   * channel or session rows themselves, which would otherwise erase the
+   * history and launder a possibly externally-written `USER.md` back into
+   * a trusted inheritance source (#25615).
+   */
+  listChannelLinkedAgentIds(): string[] {
+    const database = application.get('DbService').getDb()
+    const boundAgentIds = database
+      .select({ agentId: channelsTable.agentId })
+      .from(channelsTable)
+      .where(isNotNull(channelsTable.agentId))
+      .all()
+      .map((row) => row.agentId)
+    // No join to the channel row: a channel-session row already proves a
+    // channel conversation happened, and joining would drop the attribution
+    // if the channel row is gone but the session history remains.
+    const sessionAgentIds = database
+      .select({ agentId: agentSessionTable.agentId })
+      .from(channelSessionsTable)
+      .innerJoin(agentSessionTable, eq(channelSessionsTable.sessionId, agentSessionTable.id))
+      .where(isNotNull(agentSessionTable.agentId))
+      .all()
+      .map((row) => row.agentId)
+    // A channel's bound default session also attributes past channel
+    // conversations to its owning Agent.
+    const defaultSessionAgentIds = database
+      .select({ agentId: agentSessionTable.agentId })
+      .from(channelsTable)
+      .innerJoin(agentSessionTable, eq(channelsTable.sessionId, agentSessionTable.id))
+      .where(isNotNull(agentSessionTable.agentId))
+      .all()
+      .map((row) => row.agentId)
+    const markedAgentIds = database
+      .select({ id: agentTable.id, configuration: agentTable.configuration })
+      .from(agentTable)
+      .all()
+      .filter((row) => (row.configuration as Record<string, unknown> | undefined)?.ever_channel_linked === true)
+      .map((row) => row.id)
+    return [
+      ...new Set(
+        [...boundAgentIds, ...sessionAgentIds, ...defaultSessionAgentIds, ...markedAgentIds].filter(
+          (agentId): agentId is string => Boolean(agentId)
+        )
+      )
+    ]
   }
 
   listWorkspaceReferencesTx(tx: DbOrTx, workspaceId: string): AgentWorkspaceReferenceItem[] {
@@ -370,17 +551,29 @@ export class AgentChannelService {
   }
 
   deleteChannel(id: string): boolean {
-    const result = application.get('DbService').withWriteTx((tx) => {
-      const rows = tx.delete(channelsTable).where(eq(channelsTable.id, id)).returning().all()
-      if (rows.length) application.get('VaultService').deleteSecretScopeTx(tx, 'channels', [id])
-      return rows
+    // Deleting a channel cascades its session-association rows, erasing the
+    // record that its conversations happened (#25615). Mark every Agent
+    // that held a conversation through this channel (conversation sessions
+    // or the legacy default session) as ever channel-linked *before* the
+    // cascade, in the same transaction, so the deletion cannot launder a
+    // possibly externally-written `USER.md` back into a trusted inheritance
+    // source. Agents merely bound to the channel are not marked.
+    const { deleted, markedAgentIds } = application.get('DbService').withWriteTx((tx) => {
+      const markedAgentIds: string[] = []
+      for (const agentId of this.listChannelConversationAgentIdsTx(tx, id)) {
+        if (getDataService('AgentService').markEverChannelLinkedTx(tx, agentId)) markedAgentIds.push(agentId)
+      }
+      const result = tx.delete(channelsTable).where(eq(channelsTable.id, id)).returning().all()
+      if (result.length > 0) application.get('VaultService').deleteSecretScopeTx(tx, 'channels', [id])
+      return { deleted: result.length > 0, markedAgentIds }
     })
-    if (result.length > 0) {
+    if (deleted) {
       logger.info('Channel deleted', { channelId: id })
       notifyDataApiDataChange([{ endpoint: '/agent-sessions', kind: 'projection' }])
       this.notifyReadModelChange(id, 'membership')
+      if (markedAgentIds.length > 0) getDataService('AgentService').notifyReadModelChange(markedAgentIds, 'projection')
     }
-    return result.length > 0
+    return deleted
   }
 
   private validateStreamBot(tx: DbOrTx, type: AgentChannelType, config: unknown, active: boolean, id?: string): void {

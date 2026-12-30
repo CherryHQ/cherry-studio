@@ -8,6 +8,10 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
+import {
+  hasUnconfirmedSharedUserProfileSource,
+  sharedUserProfilePolicyFact
+} from '@main/ai/agents/sharedUserProfileEligibility'
 import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
@@ -15,6 +19,7 @@ import {
   MAX_AGENT_MCP_WARM_TIMEOUT_MS,
   type McpServerSnapshotMap,
   type NotifyChannel,
+  agentHasChannelBinding,
   warmAgentMcpToolCatalogs,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
@@ -73,6 +78,9 @@ export class PiInvalidConnectionSnapshotError extends Error {}
  * Capture every reconcilable fact consumed while constructing a Pi connection.
  * Workspace prompt files remain connection-lifetime snapshots. Agent identity
  * files refresh through the turn hook without invalidating the warm connection.
+ * The inherited-profile policy fact is the exception for bootstrap: its
+ * instructions are connection-lifetime, so source eligibility and recipient
+ * channel binding changes rebuild the connection.
  * The effective agent language (per-agent `configuration.language` or global
  * `agent.language` preference) is a rebuild fact: changing it invalidates the
  * warm connection so the new language instruction is baked into the next
@@ -183,6 +191,14 @@ export async function capturePiConnectionSnapshot(
     builtinTools: builtin.facts.tools,
     knowledgeBaseIds,
     effectiveLanguage,
+    // Inherited-profile policy (#25615): the prompt presents the
+    // recorded source's profile only while it stays eligible and this
+    // Agent stays unbound, so eligibility/binding changes must
+    // invalidate a warm Pi connection on the next turn. This is a
+    // structural (rebuild) fact, unlike the hot-synced mcpTools catalog.
+    sharedUserProfilePolicy: hasUnconfirmedSharedUserProfileSource(agent.configuration)
+      ? sharedUserProfilePolicyFact(agent.configuration, agentHasChannelBinding(agent.id))
+      : null,
     modelTransport: 'gateway-objects'
   }
   const structuralSignature = createHash('sha256')

@@ -624,6 +624,9 @@ async function executeAgentCreate({
 }: ReturnType<typeof planAgentCreate>): Promise<AgentConfigToolOutput> {
   resolveModel(model, NEW_AGENT_TYPE)
 
+  // Model-tool creation deliberately does not opt into sibling USER.md
+  // inheritance (#25615): only the desktop `ai.agent.create` entry point may
+  // copy an existing personal profile into a new Agent.
   const agent = await createAgent(
     buildCreateAgentCommand({
       agentType: NEW_AGENT_TYPE,
@@ -642,7 +645,8 @@ async function executeAgentCreate({
         languageCustom: created.languageCustom,
         envVarsText: ''
       }
-    })
+    }),
+    { inheritSharedUserProfile: false }
   )
   return { ...toOutput(agent, describeCreated(blank, created)), highlights: agentHighlights(created) }
 }

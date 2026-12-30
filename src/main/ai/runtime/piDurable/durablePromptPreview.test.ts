@@ -149,7 +149,7 @@ describe('previewAgentSystemPrompt', () => {
     dbh.db.transaction((tx) => agentSessionService.advanceLastActivityAtTx(tx, second.id, Date.now() + 1000))
 
     const preview = await previewAgentSystemPrompt(draft({ agentId: agent.id, sessionId: first.id }))
-    expect(block(preview, 'cwd')?.text).toBe(first.workspace.path)
+    expect(block(preview, 'cwd')?.text).toBe(first.workspace.path.replaceAll('\\', '/'))
     expect(block(preview, 'project_context')?.text).toContain('Instructions for first')
     expect(block(preview, 'project_context')?.text).not.toContain('Instructions for second')
 
@@ -295,7 +295,7 @@ describe('previewAgentSystemPrompt', () => {
     expect(text).toContain('**Discover the role**')
     const runtime = await renderDurablePrompt(
       await buildDurablePrompt(await loadPiSdk(), {
-        agent: { type: 'pi-durable', name: '', instructions: '', configuration: {}, modelName: null },
+        agent: { id: '', type: 'pi-durable', name: '', instructions: '', configuration: {}, modelName: null },
         cwd: application.getPath('feature.agents.system_workspaces'),
         agentDataPath: path.join(application.getPath('feature.agents.data'), '{agent-id}'),
         effectiveLanguage: 'English',
@@ -515,6 +515,7 @@ describe('previewAgentSystemPrompt', () => {
     const render = async (role: 'doctor' | 'support', disabled = ['read']) => {
       const prompt = await buildDurablePrompt(pi, {
         agent: {
+          id: '',
           type: 'pi-durable',
           name: 'Support',
           instructions: 'Review the report.',

@@ -83,6 +83,32 @@ describe('AgentEntitySchema', () => {
     expect(parsed.configuration).toHaveProperty('reasoning_effort', undefined)
   })
 
+  it('rejects the inherited-profile source in an update patch (creation-only provenance)', () => {
+    // The full configuration schema carries the key for read-back, but the
+    // update DTO must never accept a (replacement) source agent id (#25615):
+    // bootstrap write-back would otherwise target an unrelated Agent.
+    expect(
+      AgentConfigurationSchema.parse({ shared_user_profile_source_agent_id: 'source-agent' })
+        .shared_user_profile_source_agent_id
+    ).toBe('source-agent')
+    expect(
+      UpdateAgentSchema.safeParse({ configuration: { shared_user_profile_source_agent_id: 'unrelated-agent' } }).success
+    ).toBe(false)
+    expect(
+      UpdateAgentSchema.safeParse({ configuration: { shared_user_profile_source_agent_id: undefined } }).success
+    ).toBe(true)
+  })
+
+  it('rejects the ever-channel-linked marker in an update patch (activation-only provenance)', () => {
+    // The full configuration schema carries the marker for read-back, but
+    // the update DTO must never accept setting or clearing it (#25615):
+    // a PATCH clearing it would launder a possibly externally-written
+    // USER.md back into a trusted inheritance source.
+    expect(AgentConfigurationSchema.parse({ ever_channel_linked: true }).ever_channel_linked).toBe(true)
+    expect(UpdateAgentSchema.safeParse({ configuration: { ever_channel_linked: false } }).success).toBe(false)
+    expect(UpdateAgentSchema.safeParse({ configuration: { ever_channel_linked: undefined } }).success).toBe(true)
+  })
+
   it('preserves only supplied local runtime fields in a patch, including explicit removals', () => {
     const patch = UpdateAgentSchema.parse({
       localRuntime: { args: ['--acp'], executableOverride: undefined }

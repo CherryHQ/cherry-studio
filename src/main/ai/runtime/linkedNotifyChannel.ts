@@ -19,3 +19,19 @@ export function resolveLinkedNotifyChannel(sessionId: string, agentId: string): 
   const channel = channelService.findBySessionId(sessionId)
   return channel?.agentId === agentId ? { id: channel.id, type: channel.type } : null
 }
+
+/**
+ * Whether any channel is currently bound to this Agent (#25615). Fail closed:
+ * a lookup error counts as bound, so an unconfirmed inherited profile is
+ * withheld rather than risking delivery to a channel audience (headless
+ * scheduled-task and MCP-event runs of a channel-bound Agent can reach
+ * channel subscribers while their sessions classify as desktop sessions).
+ */
+export function agentHasChannelBinding(agentId: string): boolean {
+  if (!agentId) return false
+  try {
+    return channelService.hasBoundChannel(agentId)
+  } catch {
+    return true
+  }
+}
