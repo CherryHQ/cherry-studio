@@ -203,6 +203,8 @@ vi.mock('@renderer/components/RichEditor/useRichTextEditorKernel', () => ({
     const editor = {
       isDestroyed: false,
       isEditable: true,
+      on: vi.fn(),
+      off: vi.fn(),
       get isFocused() {
         return mocks.editorIsFocused
       },
@@ -287,6 +289,7 @@ vi.mock('@renderer/components/RichEditor/useRichTextEditorKernel', () => ({
             return mocks.docTextContent
           },
           descendants: mocks.docDescendants,
+          resolve: () => ({ nodeBefore: null, nodeAfter: null }),
           textBetween: mocks.docTextBetween
         }
       }
@@ -557,7 +560,7 @@ describe('ComposerSurface', () => {
       getMeta: () => undefined,
       mapping: new Mapping(),
       steps: [],
-      doc: {},
+      doc: { resolve: () => ({ nodeBefore: null, nodeAfter: null }) },
       docChanged: false,
       delete: vi.fn(() => mocks.transaction),
       setNodeMarkup: vi.fn(() => mocks.transaction),
@@ -4169,6 +4172,9 @@ describe('ComposerSurface', () => {
   })
 
   it('restores private clipboard fragments from the session cache when paste data omits custom formats', async () => {
+    mocks.preferences['chat.input.paste_long_text_as_file'] = true
+    mocks.preferences['chat.input.paste_long_text_threshold'] = 500
+    const text = ' Review this section.'.repeat(25)
     const resolveSkillMarker = vi.fn((marker: string) =>
       marker === 'pdf'
         ? {
@@ -4189,18 +4195,19 @@ describe('ComposerSurface', () => {
           promptText: 'Use the PDF skill.'
         },
         fallbackText: '/plain-only/'
-      }
+      },
+      { type: 'text', text }
     ])
-    const clipboard = await primeComposerClipboardSessionCache('/plain-only/', fragment)
+    const clipboard = await primeComposerClipboardSessionCache('/plain-only/' + text, fragment)
 
-    render(<ComposerSurface {...baseProps} resolveSkillMarker={resolveSkillMarker} />)
+    render(<ComposerSurface {...baseProps} supportedExts={['.txt']} resolveSkillMarker={resolveSkillMarker} />)
 
     await waitFor(() => expect(mocks.editorOptions).toBeDefined())
     const preventDefault = vi.fn()
     const event = {
       preventDefault,
       clipboardData: {
-        getData: vi.fn((type: string) => (type === 'text/plain' ? '/plain-only/' : ''))
+        getData: vi.fn((type: string) => (type === 'text/plain' ? '/plain-only/' + text : ''))
       }
     }
 
@@ -4217,7 +4224,8 @@ describe('ComposerSurface', () => {
           label: 'PDF',
           promptText: 'Use the PDF skill.'
         }
-      }
+      },
+      { type: 'text', text }
     ])
     expect(clipboard.read).not.toHaveBeenCalled()
     expect(resolveSkillMarker).toHaveBeenCalledWith('pdf')
@@ -4532,9 +4540,19 @@ describe('ComposerSurface', () => {
     expect(resolveSkillMarker).not.toHaveBeenCalledWith('cached')
   })
 
-  it('restores private clipboard file fragments with handles into file tokens and file state', async () => {
+  it('restores the attachment and text when a copied draft exceeds the paste-as-file threshold', async () => {
+    mocks.preferences['chat.input.paste_long_text_as_file'] = true
+    mocks.preferences['chat.input.paste_long_text_threshold'] = 500
+    const text = ' Compare the totals in this report.'.repeat(16)
     const setFiles = vi.fn()
-    render(<ComposerSurface {...baseProps} managedTokenKinds={['file']} setFiles={setFiles} />)
+    render(
+      <ComposerSurface
+        {...baseProps}
+        managedTokenKinds={['file']}
+        supportedExts={['.pdf', '.txt']}
+        setFiles={setFiles}
+      />
+    )
 
     await waitFor(() => expect(mocks.editorOptions).toBeDefined())
     const fragment = createComposerClipboardFragment([
@@ -4555,7 +4573,8 @@ describe('ComposerSurface', () => {
           }
         },
         fallbackText: 'report.pdf'
-      }
+      },
+      { type: 'text', text }
     ])
     expect(fragment).not.toContain('/Users/example/private/report.pdf')
     const event = {
@@ -4563,7 +4582,7 @@ describe('ComposerSurface', () => {
       clipboardData: {
         getData: vi.fn((type: string) => {
           if (type === COMPOSER_CLIPBOARD_FRAGMENT_MIME) return fragment
-          if (type === 'text/plain') return 'report.pdf'
+          if (type === 'text/plain') return 'report.pdf' + text
           return ''
         })
       }
@@ -4585,7 +4604,8 @@ describe('ComposerSurface', () => {
             type: 'document'
           })
         }
-      }
+      },
+      { type: 'text', text }
     ])
     const updater = setFiles.mock.calls[0]?.[0] as (files: unknown[]) => unknown[]
     expect(updater([])).toEqual([
