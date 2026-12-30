@@ -151,13 +151,13 @@ test('keeps Cherry Assistant as the sole built-in Agent across restart and handl
     expect(restoredBuiltins[0].id).toBe(assistantId)
     expect((await listSessions(page)).some((session) => session.agentId === assistantId)).toBe(true)
 
-    // Returning to the kept-alive Work tab opens the restored conversation instead of a blank page.
+    // Returning to Work opens the restored conversation instead of a blank page.
     const activeTab = page.locator('[data-tab-id][data-active="true"]')
     const visibleEmptyText = page
       .getByText(enUs['selector.agent.empty_text'], { exact: true })
       .filter({ visible: true })
     const visibleComposer = uiLocator(page, 'chat.composer').filter({ visible: true })
-    await page.locator('[data-tab-id]').first().click()
+    await selectSidebarApp(page, 'Work')
     await expect(activeTab).toHaveText('Cherry Assistant')
     await expect(visibleComposer).toBeVisible()
     await expect(visibleEmptyText).toHaveCount(0)
