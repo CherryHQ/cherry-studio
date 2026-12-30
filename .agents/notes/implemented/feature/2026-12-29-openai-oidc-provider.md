@@ -34,7 +34,7 @@ A request flows from the connection to discovery, a browser sign-in, a stored se
 
 ## Invariants
 
-- The issuer and the discovered endpoints use HTTPS. Plain HTTP is accepted on loopback only. Discovery does not follow redirects, because one could leave HTTPS and return another server's endpoints.
+- The issuer and the discovered endpoints use HTTPS. Plain HTTP is accepted on loopback only. Discovery does not follow redirects, because one could leave HTTPS and return another server's endpoints. Token requests do not follow them either, because a 307 or 308 would resend the authorization code or refresh token to an unchecked address.
 - The discovered issuer equals the configured issuer, ignoring trailing slashes.
 - A gateway request carries the access token and no API-key header.
 - A stored session belongs to exactly one connection: the endpoint hosts, issuer, client ID and scopes in effect when its sign-in started. The main process enforces this, so a token does not reach a gateway other than the one it was issued for.
@@ -97,7 +97,7 @@ The provider is new, and its settings are optional fields in the existing provid
 - A sign-in discarded because its connection changed shows the generic failure message, not the specific reason.
 - The API host may use plain HTTP, as other custom hosts may. The token then crosses the network unprotected; the user guide warns about it.
 - Tokens are stored in the [credential vault](../../../../docs/dev/references/security/credential-vault.md), as they are for the other OAuth providers. The connection is not secret and stays in the provider row.
-- An identity provider whose discovery address redirects cannot be used. The user enters the final issuer address.
+- An identity provider whose discovery address redirects cannot be used. The user enters the final issuer address. One whose token endpoint redirects cannot be used either.
 - A provider that only signs in through the app cannot be duplicated in the provider list, because the OAuth runtime and request builder match its fixed ID.
 - When the identity provider does not answer, a request that needs a refresh fails only after the 30-second discovery timeout.
 - The callback transport, sign-in panel and error classifier are shared, so changes to them also affect Codex and Grok CLI. The callback transport also serves CherryIN.
@@ -106,7 +106,7 @@ The provider is new, and its settings are optional fields in the existing provid
 ## Verification
 
 - AC1 — Packaged macOS build against Keycloak 26.3.3: sign-in with PKCE enables the provider and shows the account; `openaiOidc.test.ts` covers the authorization request.
-- AC2 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/openaiOidc.test.ts`: an insecure issuer, a different issuer and an insecure token endpoint are refused while the client is created, before the browser opens. Discovery is requested without following redirects.
+- AC2 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/openaiOidc.test.ts`: an insecure issuer, a different issuer and an insecure token endpoint are refused while the client is created, before the browser opens. Discovery and token requests are made without following redirects. `PkceOAuthClient.test.ts` in the same folder shows that a 307 or 308 from the token endpoint passes no credentials on.
 - AC3 — `pnpm exec vitest run src/main/ai/provider/__tests__/openaiOidc.test.ts`: chat, Responses and model-list requests carry the access token, and `X-Api-Key` is removed.
 - AC4 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.test.ts`: a 401 causes one refresh and one retry, and a transient refresh failure keeps the session. A run against Keycloak confirmed that an expired token is refreshed before the request.
 - AC5 — `pnpm exec vitest run src/renderer/pages/settings/ProviderSettings/ProviderSpecific/__tests__/OpenAiOidcSettings.test.tsx`: the fields are disabled while a sign-in is pending and while signed in, and are enabled after a cancelled or failed sign-in. A development build confirmed that logout enables them.

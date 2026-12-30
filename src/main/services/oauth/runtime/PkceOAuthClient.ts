@@ -32,6 +32,8 @@ export interface PkceOAuthClientConfig {
   scope: string
   /** Provider-specific flags appended to the authorization URL query. */
   extraAuthParams?: Record<string, string>
+  /** Fail token requests that redirect; a followed 307/308 resends the credentials to an unvalidated URL. */
+  rejectTokenRedirects?: boolean
 }
 
 export interface AuthorizationRequest {
@@ -129,6 +131,7 @@ export class PkceOAuthClient {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(params).toString(),
+      redirect: this.config.rejectTokenRedirects ? 'error' : 'follow',
       signal: AbortSignal.timeout(TOKEN_HTTP_TIMEOUT_MS)
     })
 

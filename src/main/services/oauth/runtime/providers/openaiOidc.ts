@@ -116,7 +116,8 @@ export const openAiOidcOAuthProvider = {
       ...endpoints,
       clientId,
       redirectUri: OPENAI_OIDC_CALLBACK.redirectUri,
-      scope
+      scope,
+      rejectTokenRedirects: true
     })
   },
   extractAccountId,

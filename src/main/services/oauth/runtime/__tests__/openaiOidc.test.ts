@@ -61,6 +61,8 @@ describe('OpenAI (OIDC) OAuth provider', () => {
     const [tokenUrl, init] = vi.mocked(net.fetch).mock.calls[1]
     expect(tokenUrl).toBe(`${ISSUER}/protocol/openid-connect/token`)
     expect(new URLSearchParams(String(init?.body)).get('client_id')).toBe('cherry-studio')
+    // A followed 307/308 would resend the code and verifier to an address nobody checked.
+    expect(init?.redirect).toBe('error')
   })
 
   it('requests the configured scope instead of the default', async () => {

@@ -34,7 +34,7 @@ Status: implemented
 
 ## Invariants
 
-- Issuer 和发现到的端点使用 HTTPS，仅在回环地址上接受明文 HTTP。发现请求不跟随重定向，因为重定向可能离开 HTTPS 并返回其他服务器的端点。
+- Issuer 和发现到的端点使用 HTTPS，仅在回环地址上接受明文 HTTP。发现请求不跟随重定向，因为重定向可能离开 HTTPS 并返回其他服务器的端点。令牌请求同样不跟随重定向，因为 307 或 308 会把授权码或刷新令牌重新发送到未经检查的地址。
 - 忽略末尾斜杠后，发现到的 issuer 与配置的 issuer 相同。
 - 网关请求携带访问令牌，且不携带 API Key 请求头。
 - 已保存的会话只属于一个连接，即登录开始时生效的端点主机、issuer、客户端 ID 和 scope。该约束由主进程强制执行，因此令牌不会到达签发时所针对的网关以外的网关。
@@ -97,7 +97,7 @@ Status: implemented
 - 因连接变更而被丢弃的登录会显示通用失败消息，而不是具体原因。
 - 与其他自定义地址一样，API 地址可以使用明文 HTTP。此时令牌会在没有保护的情况下经过网络；用户指南对此有提醒。
 - 与其他 OAuth 提供商相同，令牌保存在[凭据保险库](../../../../docs/dev/references/security/credential-vault.md)中。连接不是机密，仍保存在提供商行中。
-- 如果身份提供方的发现地址会重定向，则无法使用。用户需要填写最终的 issuer 地址。
+- 如果身份提供方的发现地址会重定向，则无法使用。用户需要填写最终的 issuer 地址。令牌端点会重定向的身份提供方同样无法使用。
 - 只能通过应用登录的提供商无法在提供商列表中复制，因为 OAuth 运行时和请求构建器按其固定 ID 匹配。
 - 如果身份提供方没有响应，需要刷新令牌的请求要等到 30 秒的发现超时之后才会失败。
 - 回调传输、登录面板和错误分类器是共用的，因此对它们的改动也会影响 Codex 和 Grok CLI。回调传输还服务于 CherryIN。
@@ -106,7 +106,7 @@ Status: implemented
 ## Verification
 
 - AC1 — 针对 Keycloak 26.3.3 的 macOS 打包构建：通过 PKCE 登录后，提供商被启用并显示账号；`openaiOidc.test.ts` 覆盖授权请求。
-- AC2 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/openaiOidc.test.ts`：不安全的 issuer、不同的 issuer 和不安全的令牌端点会在创建客户端时被拒绝，此时浏览器尚未打开。发现请求不跟随重定向。
+- AC2 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/openaiOidc.test.ts`：不安全的 issuer、不同的 issuer 和不安全的令牌端点会在创建客户端时被拒绝，此时浏览器尚未打开。发现请求和令牌请求都不跟随重定向。同一目录下的 `PkceOAuthClient.test.ts` 证明，令牌端点返回 307 或 308 时不会传出任何凭据。
 - AC3 — `pnpm exec vitest run src/main/ai/provider/__tests__/openaiOidc.test.ts`：聊天、Responses 和模型列表请求都携带访问令牌，并移除 `X-Api-Key`。
 - AC4 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.test.ts`：401 会触发一次刷新和一次重试，暂时性的刷新失败会保留会话。针对 Keycloak 的运行确认了过期令牌会在发送请求之前刷新。
 - AC5 — `pnpm exec vitest run src/renderer/pages/settings/ProviderSettings/ProviderSpecific/__tests__/OpenAiOidcSettings.test.tsx`：等待登录期间和已登录时字段被禁用，登录被取消或失败后重新启用。开发构建确认了登出后字段会重新启用。
