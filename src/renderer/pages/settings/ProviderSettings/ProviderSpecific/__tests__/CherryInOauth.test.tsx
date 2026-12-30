@@ -5,11 +5,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Provider } from '@shared/data/types/provider'
 
+import { oauthWithCherryIn } from '@renderer/services/oauth'
+
 import CherryInOauth from '../CherryInOauth'
 
-const { requestMock, tMock } = vi.hoisted(() => ({
+const { requestMock, tMock, providerOverride } = vi.hoisted(() => ({
   requestMock: vi.fn(),
-  tMock: (key: string) => key
+  tMock: (key: string) => key,
+  providerOverride: { current: null as Provider | null }
 }))
 
 vi.mock('@logger', () => ({
@@ -37,7 +40,7 @@ const provider = {
 
 vi.mock('@renderer/hooks/useProvider', () => ({
   useProvider: () => ({
-    provider,
+    provider: providerOverride.current ?? provider,
     updateProvider: vi.fn(),
     addApiKey: vi.fn(),
     deleteApiKey: vi.fn()
@@ -98,6 +101,27 @@ function mockSignedIn(getBalance: () => Promise<unknown>) {
 describe('CherryInOauth balance card', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    providerOverride.current = null
+  })
+
+  it('clears the previous account balance when re-authorization fails after new tokens are persisted', async () => {
+    // Account A is loaded and shown.
+    mockSignedIn(() => Promise.resolve(balance))
+    // No enabled keys, so the card offers re-authorization.
+    providerOverride.current = { ...provider, apiKeys: [] }
+    // Runtime persists account B's key, then the follow-up step fails.
+    vi.mocked(oauthWithCherryIn).mockImplementation(async (setKey: (key: string) => unknown) => {
+      await setKey('sk-account-b')
+      throw new Error('key fetch failed')
+    })
+
+    render(<CherryInOauth providerId="cherryin" />)
+    await screen.findByText('$12.30')
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.oauth.cherryIn.login_button' }))
+
+    await waitFor(() => expect(oauthWithCherryIn).toHaveBeenCalled())
+    await waitFor(() => expect(screen.queryByText('$12.30')).not.toBeInTheDocument())
   })
 
   it('shows the balance when the request succeeds', async () => {

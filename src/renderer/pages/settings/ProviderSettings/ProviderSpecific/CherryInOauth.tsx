@@ -154,6 +154,10 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
       if (apiKeys) toast.success(t('auth.get_key_success'))
     } catch (error) {
       if (error instanceof IpcError && error.code === oauthErrorCodes.SIGN_IN_CANCELLED) return
+      // The runtime may already have persisted the new account's tokens before this failure,
+      // so the previous account's balance must not survive the error path either.
+      setBalanceInfo(null)
+      setBalanceLoadError(false)
       void refreshHasToken()
       logger.error('OAuth error:', error as Error)
       toast.error(t('settings.provider.oauth.error'))
