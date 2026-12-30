@@ -2,7 +2,7 @@ import type { RedactionCategory, RedactionLayer, RedactionSettings } from '@shar
 
 import { detectSensitiveSpans, hashRedactionValue } from './engine'
 import { formatRedactionPlaceholder, redactionPlaceholderPattern } from './placeholders'
-import type { RedactionDetector } from './types'
+import type { DetectionContext, RedactionDetector } from './types'
 
 export interface RedactionHitSummary {
   valueHash: string
@@ -112,7 +112,7 @@ export function redactTextWithSession(
   options: {
     extraDetectors?: readonly RedactionDetector[]
     reserved?: ReadonlySet<string>
-    onIncomplete?: (reason: string) => void
+    onIncomplete?: DetectionContext['onIncomplete']
     regexDeadline?: number
   } = {}
 ): RedactTextResult {

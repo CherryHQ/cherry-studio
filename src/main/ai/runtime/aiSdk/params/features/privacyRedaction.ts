@@ -12,8 +12,9 @@ import { redactionAuditService, type RecordRedactionHitInput } from '@data/servi
 import { loggerService } from '@logger'
 import { hasAnthropicThinkingCredential } from '@main/ai/messages/anthropicThinking'
 import { hasGeminiSignature } from '@main/ai/messages/geminiTextSignature'
+import { identifierFieldDetector } from '@main/ai/redaction/detectors/identifierDetector'
 import { secretFieldDetector } from '@main/ai/redaction/detectors/secretDetector'
-import { redactionService } from '@main/ai/redaction/RedactionService'
+import { RedactionBlockedError, redactionService } from '@main/ai/redaction/RedactionService'
 import type { RedactionHitSummary } from '@main/ai/redaction/sessionMapper'
 import {
   restoreJsonArguments,
@@ -23,7 +24,11 @@ import {
 } from '@main/ai/redaction/streamRestorer'
 import type { RedactionDetector } from '@main/ai/redaction/types'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
-import type { RedactionRequestSourceType, RedactionSettings } from '@shared/data/types/redaction'
+import type {
+  RedactionDegradedReason,
+  RedactionRequestSourceType,
+  RedactionSettings
+} from '@shared/data/types/redaction'
 
 import type { RequestFeature } from '../feature'
 import type { RequestScope } from '../scope'
@@ -178,7 +183,7 @@ function mapReadableText(
 interface CallState {
   hits: RedactionHitSummary[]
   degraded: boolean
-  degradedReason: string | null
+  degradedReason: RedactionDegradedReason | null
 }
 
 async function maskCall(params: LanguageModelV3CallOptions, ctx: PrivacyRedactionContext, settings: RedactionSettings) {
@@ -186,7 +191,7 @@ async function maskCall(params: LanguageModelV3CallOptions, ctx: PrivacyRedactio
   const texts: string[] = []
   const fieldDetectors = new Map<number, RedactionDetector>()
   read((text, field) => {
-    const detector = field && secretFieldDetector(field)
+    const detector = field && (secretFieldDetector(field) ?? identifierFieldDetector(field))
     if (detector) fieldDetectors.set(texts.length, detector)
     texts.push(text)
     return text
@@ -215,7 +220,7 @@ function finalizeAudit(
   restoredByPlaceholder: Record<string, number>,
   unrestoredCount: number,
   degraded: boolean,
-  degradedReason: string | null
+  degradedReason: RedactionDegradedReason | null
 ): void {
   const hitInputs: RecordRedactionHitInput[] = hits.map((hit) => ({
     valueHash: hit.valueHash,
@@ -461,12 +466,11 @@ export function createPrivacyRedactionMiddleware(
         const { masked, state } = await maskCall(params, ctx, settings)
         calls.set(masked, state)
         return masked
-      } catch (error) {
-        if (settings.failureMode === 'fail-closed') throw error
-        const degradedReason = error instanceof Error ? error.message : String(error)
-        logger.warn('Privacy redaction transform failed', { requestId: ctx.requestId, error: degradedReason })
+      } catch {
+        if (settings.failureMode === 'fail-closed') throw new RedactionBlockedError()
+        logger.warn('Privacy redaction transform failed', { requestId: ctx.requestId })
         const fallback = { ...params }
-        calls.set(fallback, { hits: [], degraded: true, degradedReason })
+        calls.set(fallback, { hits: [], degraded: true, degradedReason: 'scan_failed' })
         return fallback
       }
     },

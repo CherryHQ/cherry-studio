@@ -5,7 +5,7 @@ import type { RedactionLayer, RedactionSettings } from '@shared/data/types/redac
 import { detectRules } from './detectors/ruleDetector'
 import { detectSecrets } from './detectors/secretDetector'
 import { filterFalsePositives } from './filters/falsePositiveFilter'
-import type { DetectedSpan, RedactionDetector } from './types'
+import type { DetectedSpan, DetectionContext, RedactionDetector } from './types'
 
 const LAYER_PRIORITY: Record<RedactionLayer, number> = {
   secret: 3,
@@ -22,7 +22,8 @@ export function resolveOverlappingSpans(spans: readonly DetectedSpan[]): Detecte
     if (priorityDiff !== 0) return priorityDiff
     const lengthDiff = b.end - b.start - (a.end - a.start)
     if (lengthDiff !== 0) return lengthDiff
-    return a.start - b.start
+    // A decoded IMEI also passes the generic bank card checksum at the same offsets.
+    return a.start - b.start || Number(!!b.formatVerified) - Number(!!a.formatVerified)
   })
 
   const accepted: DetectedSpan[] = []
@@ -39,7 +40,7 @@ export function detectSensitiveSpans(
   text: string,
   settings: RedactionSettings,
   extraDetectors: readonly RedactionDetector[] = [],
-  onIncomplete?: (reason: string) => void,
+  onIncomplete?: DetectionContext['onIncomplete'],
   regexDeadline?: number
 ): DetectedSpan[] {
   if (!text) return []

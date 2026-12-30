@@ -54,6 +54,13 @@ describe('streamRestorer', () => {
     expect(objectResult.value).toEqual({ nested: [secret], ok: true })
   })
 
+  it('decodes Unicode escapes in JSON placeholders without interpreting literal backslashes', () => {
+    const raw = '{"email":"\\u005bCS_EMAIL_1]","literal":"\\\\u005bCS_EMAIL_1]"}'
+    const restored = restoreJsonArguments(raw, new Map([['[CS_EMAIL_1]', 'alice@example.test']]))
+    expect(JSON.parse(restored.value)).toEqual({ email: 'alice@example.test', literal: '\\u005bCS_EMAIL_1]' })
+    expect(restored.restoredCount).toBe(1)
+  })
+
   it('counts only unmapped complete placeholders in output as unrestoredCount', () => {
     const known = '[CS_EMAIL_1]'
     const restorer = new StreamRestorer(new Map([[known, 'alice@example.com']]))

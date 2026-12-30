@@ -5,6 +5,7 @@ import { loggerService } from '@logger'
 import { mapNerLabelToRedactionCategory, type RedactionNerEntity } from '@main/ai/localModel'
 import {
   DEFAULT_REDACTION_SETTINGS,
+  type RedactionDegradedReason,
   type RedactionLiveEvent,
   type RedactionPreferences,
   type RedactionSettings,
@@ -41,7 +42,7 @@ export interface LocalModelBatchOptions {
 export interface LocalModelBatchResult {
   spansByText: DetectedSpan[][]
   degraded: boolean
-  degradedReason: string | null
+  degradedReason: RedactionDegradedReason | null
 }
 
 type DetectionSettings = RedactionSettings & { entriesUnavailable?: true }
@@ -164,12 +165,10 @@ export class RedactionService {
     } catch (error) {
       // Readiness and inference errors can include private paths or input text.
       const reason =
-        error instanceof Error && 'reason' in error && error.reason === 'timeout'
-          ? 'Local redaction inference timed out'
-          : 'Local redaction model failed'
+        error instanceof Error && 'reason' in error && error.reason === 'timeout' ? 'model_timeout' : 'model_failed'
       logger.warn(reason, { failureMode: settings.failureMode })
       if (settings.failureMode === 'fail-closed') {
-        throw new RedactionBlockedError(reason)
+        throw new RedactionBlockedError()
       }
       return {
         spansByText: emptySpans,
@@ -195,10 +194,10 @@ export class RedactionService {
       redactedText: string
       hits: RedactionHitSummary[]
       degraded: boolean
-      degradedReason: string | null
+      degradedReason: RedactionDegradedReason | null
     }>
     degraded: boolean
-    degradedReason: string | null
+    degradedReason: RedactionDegradedReason | null
   }> {
     const l3 = await this.detectLocalModelSpansBatch(texts, settings, {
       timeoutMs: options.timeoutMs,
@@ -247,43 +246,35 @@ export class RedactionService {
       reserved?: ReadonlySet<string>
       regexDeadline?: number
     } = {}
-  ): { redactedText: string; hits: RedactionHitSummary[]; degraded: boolean; degradedReason: string | null } {
+  ): {
+    redactedText: string
+    hits: RedactionHitSummary[]
+    degraded: boolean
+    degradedReason: RedactionDegradedReason | null
+  } {
     const budgetMs = options.timeoutMs ?? 150
     const mapper = this.sessions.getOrCreate(sessionId)
     const startMs = performance.now()
 
+    let degradedReason: RedactionDegradedReason | null = settings.entriesUnavailable ? 'entries_unavailable' : null
+    let result: ReturnType<typeof redactTextWithSession>
     try {
-      let degradedReason: string | null = settings.entriesUnavailable ? 'Redaction entries unavailable' : null
-      const result = redactTextWithSession(text, settings, mapper, {
+      result = redactTextWithSession(text, settings, mapper, {
         ...options,
         regexDeadline: options.regexDeadline ?? startMs + budgetMs,
         onIncomplete: (reason) => {
           degradedReason = reason
         }
       })
-      const elapsedMs = performance.now() - startMs
-      if (elapsedMs > budgetMs) {
-        degradedReason ??= 'Privacy redaction exceeded latency budget'
-      }
-      if (degradedReason && settings.failureMode === 'fail-closed') throw new Error(degradedReason)
-      return { ...result, degraded: degradedReason !== null, degradedReason }
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error)
-      logger.warn('Privacy redaction failed', {
-        sessionId,
-        failureMode: settings.failureMode,
-        error: reason
-      })
-      if (settings.failureMode === 'fail-closed') {
-        throw new RedactionBlockedError(`Privacy redaction failed: ${reason}`)
-      }
-      return {
-        redactedText: text,
-        hits: [],
-        degraded: true,
-        degradedReason: reason
-      }
+      if (performance.now() - startMs > budgetMs) degradedReason ??= 'scan_timeout'
+    } catch {
+      // Detector errors can contain the original text.
+      logger.warn('Privacy redaction failed', { sessionId, failureMode: settings.failureMode })
+      degradedReason = 'scan_failed'
+      result = { redactedText: text, hits: [] }
     }
+    if (degradedReason && settings.failureMode === 'fail-closed') throw new RedactionBlockedError()
+    return { ...result, degraded: degradedReason !== null, degradedReason }
   }
 
   broadcastLiveEvent(event: RedactionLiveEvent): void {

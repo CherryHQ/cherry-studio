@@ -45,7 +45,7 @@ export function filterLocalModelSpans(text: string, spans: readonly DetectedSpan
     const minConfidence = CATEGORY_MIN_CONFIDENCE[span.category] ?? DEFAULT_MIN_CONFIDENCE
     if (span.confidence < minConfidence) return false
 
-    if (SEMVER_RE.test(trimmed) || SHORT_DIGITS_RE.test(trimmed)) return false
+    if (SEMVER_RE.test(trimmed) || (span.category !== 'token' && SHORT_DIGITS_RE.test(trimmed))) return false
 
     // Do not mask plain public documentation links; only keep URLs carrying inline credentials.
     if (span.category === 'url' && PUBLIC_URL_RE.test(trimmed) && !CREDENTIALED_URL_RE.test(trimmed)) {
