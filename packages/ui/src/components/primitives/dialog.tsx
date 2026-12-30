@@ -137,7 +137,7 @@ function DialogContent({
   )
 
   // Callers raise the dialog's z-index through className or style; tooltips opened later must follow it.
-  React.useLayoutEffect(() => {
+  React.useEffect(() => {
     if (contentElement) setContentZIndex(getComputedStyle(contentElement).zIndex)
   }, [contentElement, className, style])
 

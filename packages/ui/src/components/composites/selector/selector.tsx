@@ -491,7 +491,7 @@ function useSelectorSurfaceMeasurement({
     [scheduleMeasure]
   )
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!open) {
       setAvailableListHeight(undefined)
       return undefined

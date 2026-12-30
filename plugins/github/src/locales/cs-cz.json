@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "Publikovat větev",
   "header.quick.pull": "Pull",
   "header.quick.push": "Push",
-  "header.quick.view_pr": "Zobrazit PR",
   "header.status.conflicts": "Před commitem nebo pullem vyřešte konflikty",
   "header.status.dirty_count": "{{count}} změn",
   "header.status.synced": "Aktuální",
