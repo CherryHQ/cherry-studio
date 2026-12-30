@@ -31,6 +31,6 @@ function createDevToolsPlugin() {
 
 export const devtoolsFeature: RequestFeature = {
   name: 'ai-sdk-devtools',
-  applies: () => isDev && process.env.AI_SDK_DEVTOOLS === '1',
+  applies: (scope) => !scope.privateDiagnostics && isDev && process.env.AI_SDK_DEVTOOLS === '1',
   contributeModelAdapters: () => [createDevToolsPlugin()]
 }

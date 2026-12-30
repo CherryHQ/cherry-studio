@@ -66,7 +66,7 @@ export const BUILTIN_AGENT_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     // Feedback skills submit through Bash under the user's identity (Lark form / GitHub issue).
     id: 'assistant-feedback',
     bypassBehavior: 'skipInteractiveEffect',
-    appliesTo: { roles: [BUILTIN_AGENT_ROLE.ASSISTANT] },
+    appliesTo: { roles: [BUILTIN_AGENT_ROLE.ASSISTANT, BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT] },
     match: { when: feedbackSubmissionCommand },
     effect: 'ask',
     reason: 'Submitting Cherry Studio feedback externally requires live per-call user approval.',
@@ -96,7 +96,9 @@ export const BUILTIN_AGENT_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
   {
     // The result is useful only when AgentChat can present its user-owned review dialog.
     id: 'support-diagnostic-draft',
-    appliesTo: { roles: [BUILTIN_AGENT_ROLE.SUPPORT, BUILTIN_AGENT_ROLE.ASSISTANT] },
+    appliesTo: {
+      roles: [BUILTIN_AGENT_ROLE.SUPPORT, BUILTIN_AGENT_ROLE.ASSISTANT, BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT]
+    },
     match: {
       when: (ctx) =>
         ctx.toolName === 'mcp__app__prepare_diagnostic_report' ||

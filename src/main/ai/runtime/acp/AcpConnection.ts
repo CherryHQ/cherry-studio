@@ -447,7 +447,7 @@ export class AcpConnection extends LocalConnection {
 
   get threadInput(): AgentRuntimeInput | undefined {
     const steer = this.session?.acp.steer
-    if (!steer || this.headless || !this.active) return
+    if (!steer || !this.active) return
     const turn = this.turnAbort.signal
     return {
       steer: {

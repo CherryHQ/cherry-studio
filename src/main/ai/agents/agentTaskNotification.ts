@@ -27,7 +27,7 @@ function notifiedStatus(status: AgentTaskRunStatus): 'succeeded' | 'failed' | 'c
 export async function publishScheduledTaskResult(runId: string): Promise<boolean> {
   const run = agentTaskRunService.getById(runId)
   const status = run && notifiedStatus(run.status)
-  if (!run || !status || run.finishedAt === null) return false
+  if (!run || run.planRevision != null || !status || run.finishedAt === null) return false
   const schedule = jobScheduleService.getById(run.taskId)
   if (!schedule) return false
   return application.get('NotificationService').publishTaskResult({

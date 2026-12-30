@@ -58,7 +58,7 @@ export type SaveAttachmentInput = z.infer<typeof saveAttachmentInputSchema>
  * Handles are unique, filenames are not: a unique display name is a valid alias, while a duplicate
  * must ask for the handle instead of guessing which attachment the model meant.
  */
-function resolveAttachment(
+export function resolveAttachment(
   attachments: ReadonlyArray<FileAttachmentRef>,
   reference: string
 ): FileAttachmentRef | undefined {
@@ -76,7 +76,8 @@ export async function saveAttachmentToWorkspace(
   workspacePath: string,
   input: SaveAttachmentInput,
   attachments: ReadonlyArray<FileAttachmentRef>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  assertSource?: (attachment: FileAttachmentRef) => Promise<void>
 ): Promise<{ path: string }> {
   signal.throwIfAborted()
   const validatedInput = saveAttachmentInputSchema.parse(input)
@@ -106,17 +107,20 @@ export async function saveAttachmentToWorkspace(
   )
 
   try {
+    if (assertSource) await assertSource(attachment)
     await application.get('FileManager').withTempCopy(attachment.fileEntryId, async (tempPath) => {
       signal.throwIfAborted()
       await publishFileNoClobber(AbsoluteFilePathSchema.parse(tempPath), outputPath, {
         signal,
-        validateTarget: () =>
-          assertWorkspacePathUnchanged(
+        validateTarget: async () => {
+          if (assertSource) await assertSource(attachment)
+          await assertWorkspacePathUnchanged(
             validatedInput.output_path,
             outputPath,
             resolvedWorkspacePath,
             'Attachment output path changed while being saved'
           )
+        }
       })
     })
   } catch (error) {
