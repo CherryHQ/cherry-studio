@@ -33,12 +33,14 @@ import { feishuChannelSettings } from '../scenarios/feishuChannelSettings'
 import { fontsAndZoom } from '../scenarios/fontsAndZoom'
 import { labsTabStyle } from '../scenarios/labsTabStyle'
 import { longUserMessageExpansion } from '../scenarios/longUserMessageExpansion'
+import { modelPricingDraftArrowKeys } from '../scenarios/modelPricingDraftArrowKeys'
 import { networkProxySettings } from '../scenarios/networkProxySettings'
 import { notificationSettings } from '../scenarios/notificationSettings'
 import { profileAvatarEmojiPicker } from '../scenarios/profileAvatarEmojiPicker'
 import { providerApiHostValidation } from '../scenarios/providerApiHostValidation'
 import { providerLifecycle } from '../scenarios/providerLifecycle'
 import { settingsPersistence } from '../scenarios/settingsPersistence'
+import { workBuddyCodeDisplayName } from '../scenarios/workBuddyCodeDisplayName'
 
 test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
   const attachScreenshot = async (name: string) => {
@@ -1391,4 +1393,12 @@ test(...caseDefinition('MP-208'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-210'), async ({ mainWindow }, testInfo) => {
   await profileAvatarEmojiPicker(mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-223'), async ({ app, mainWindow }, testInfo) => {
+  await modelPricingDraftArrowKeys(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-227'), async ({ app, mainWindow }, testInfo) => {
+  await workBuddyCodeDisplayName(app, mainWindow, testInfo)
 })
