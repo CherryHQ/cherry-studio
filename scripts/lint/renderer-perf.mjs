@@ -3,6 +3,7 @@ import path from 'node:path'
 import { rendererPerfBaseline } from './renderer-perf-baseline.mjs'
 
 const CLASS_HELPERS = new Set(['cn', 'clsx', 'cx', 'cva', 'classNames', 'twMerge', 'twJoin'])
+const ARRAY_CLASS_CHAIN_METHODS = new Set(['join', 'filter', 'concat', 'flat'])
 
 const SYNC_LAYOUT_METHODS = new Set(['getBoundingClientRect', 'getClientRects'])
 const SYNC_LAYOUT_GLOBALS = new Set(['getComputedStyle'])
@@ -18,7 +19,7 @@ const SYNC_LAYOUT_PROPS = new Set([
 ])
 
 const CHAINED_CALLBACK_MIN_TOTAL = 8
-const CHAINED_CALLBACK_MIN_CHAINED = 4
+const CHAINED_CALLBACK_MIN_REFS = 4
 
 function relativePosixPath(context) {
   return path.relative(context.cwd, context.filename).split(path.sep).join('/')
@@ -119,17 +120,17 @@ function classifyDisallowedClassToken(token) {
   return undefined
 }
 
-function collectClassTokenNodes(node, out) {
+function collectClassTokenNodes(node, out, conditional = false) {
   if (!node) return
   if (node.type === 'Literal' && typeof node.value === 'string') {
-    out.push({ node, text: node.value })
+    out.push({ node, text: node.value, conditional })
     return
   }
   if (node.type === 'TemplateLiteral') {
     for (const quasi of node.quasis) {
-      out.push({ node: quasi, text: quasi.value.cooked ?? quasi.value.raw })
+      out.push({ node: quasi, text: quasi.value.cooked ?? quasi.value.raw, conditional })
     }
-    for (const expr of node.expressions) collectClassTokenNodes(expr, out)
+    for (const expr of node.expressions) collectClassTokenNodes(expr, out, conditional)
     return
   }
   if (node.type === 'CallExpression') {
@@ -142,31 +143,40 @@ function collectClassTokenNodes(node, out) {
           ? node.callee.property.name
           : undefined
     if (calleeName && CLASS_HELPERS.has(calleeName)) {
-      for (const arg of node.arguments) collectClassTokenNodes(arg, out)
+      for (const arg of node.arguments) collectClassTokenNodes(arg, out, conditional)
+      return
+    }
+    // Support static array-join class assembly such as `[...].filter(Boolean).join(' ')`.
+    if (node.callee?.type === 'MemberExpression' && calleeName && ARRAY_CLASS_CHAIN_METHODS.has(calleeName)) {
+      collectClassTokenNodes(node.callee.object, out, conditional)
+      if (calleeName === 'concat') {
+        for (const arg of node.arguments) collectClassTokenNodes(arg, out, conditional)
+      }
     }
     return
   }
   if (node.type === 'ConditionalExpression') {
-    collectClassTokenNodes(node.consequent, out)
-    collectClassTokenNodes(node.alternate, out)
+    collectClassTokenNodes(node.consequent, out, true)
+    collectClassTokenNodes(node.alternate, out, true)
     return
   }
   if (node.type === 'LogicalExpression') {
-    collectClassTokenNodes(node.left, out)
-    collectClassTokenNodes(node.right, out)
+    collectClassTokenNodes(node.left, out, true)
+    collectClassTokenNodes(node.right, out, true)
     return
   }
   if (node.type === 'ArrayExpression') {
-    for (const element of node.elements) collectClassTokenNodes(element, out)
+    for (const element of node.elements) collectClassTokenNodes(element, out, conditional)
     return
   }
   if (node.type === 'ObjectExpression') {
     for (const prop of node.properties) {
       if (prop.type !== 'Property') continue
+      const alwaysEnabled = prop.value?.type === 'Literal' && prop.value.value === true
       if (prop.key?.type === 'Literal' && typeof prop.key.value === 'string') {
-        out.push({ node: prop.key, text: prop.key.value })
+        out.push({ node: prop.key, text: prop.key.value, conditional: alwaysEnabled ? conditional : true })
       }
-      collectClassTokenNodes(prop.value, out)
+      collectClassTokenNodes(prop.value, out, true)
     }
   }
 }
@@ -214,24 +224,55 @@ function isAssignmentTarget(node) {
   return false
 }
 
-function findSyncLayoutReads(callback) {
-  const localHelpers = new Map()
-  const topLevelCalls = new Set()
+function unwrapHelperFunction(expr) {
+  if (isFunctionNode(expr)) return expr
+  if (expr?.type === 'CallExpression' && hookName(expr.callee) === 'useCallback' && isFunctionNode(expr.arguments[0])) {
+    return expr.arguments[0]
+  }
+  return undefined
+}
 
-  // Collect local helper definitions declared directly inside the layout effect body.
-  if (callback.body?.type === 'BlockStatement') {
-    for (const stmt of callback.body.body) {
-      if (stmt.type === 'FunctionDeclaration' && stmt.id?.name) {
-        localHelpers.set(stmt.id.name, stmt)
-      } else if (stmt.type === 'VariableDeclaration') {
-        for (const decl of stmt.declarations) {
-          if (decl.id?.type === 'Identifier' && isFunctionNode(decl.init)) {
-            localHelpers.set(decl.id.name, decl.init)
-          }
-        }
+function collectScopeHelpers(statements, helpers) {
+  if (!Array.isArray(statements)) return
+  for (const stmt of statements) {
+    const target = stmt?.type === 'ExportNamedDeclaration' ? stmt.declaration : stmt
+    if (!target) continue
+    if (target.type === 'FunctionDeclaration' && target.id?.name) {
+      helpers.set(target.id.name, target)
+    } else if (target.type === 'VariableDeclaration') {
+      for (const decl of target.declarations) {
+        if (decl.id?.type !== 'Identifier') continue
+        const helper = unwrapHelperFunction(decl.init)
+        if (helper) helpers.set(decl.id.name, helper)
       }
     }
   }
+}
+
+function collectResolvableHelpers(callback) {
+  const scopes = []
+  for (let current = callback; current; current = current.parent) {
+    if (current.type === 'Program' && Array.isArray(current.body)) {
+      scopes.push(current.body)
+    } else if (current.type === 'BlockStatement' && Array.isArray(current.body)) {
+      scopes.push(current.body)
+    } else if (isFunctionNode(current) && current.body?.type === 'BlockStatement') {
+      if (scopes[scopes.length - 1] !== current.body.body) {
+        scopes.push(current.body.body)
+      }
+    }
+  }
+  const helpers = new Map()
+  // Walk from outermost (module) to innermost (layout effect) so local bindings shadow outer ones.
+  for (let i = scopes.length - 1; i >= 0; i -= 1) {
+    collectScopeHelpers(scopes[i], helpers)
+  }
+  return helpers
+}
+
+function findSyncLayoutReads(callback) {
+  const helpers = collectResolvableHelpers(callback)
+  const topLevelCalls = new Set()
 
   const reads = []
   const visitedBodies = new Set()
@@ -247,7 +288,7 @@ function findSyncLayoutReads(callback) {
           if (node.callee?.type === 'Identifier') {
             if (SYNC_LAYOUT_GLOBALS.has(node.callee.name)) {
               reads.push({ node, api: node.callee.name })
-            } else if (localHelpers.has(node.callee.name)) {
+            } else if (helpers.has(node.callee.name)) {
               topLevelCalls.add(node.callee.name)
             }
           } else if (
@@ -280,17 +321,17 @@ function findSyncLayoutReads(callback) {
 
   scanBody(callback.body)
 
-  // Follow local helper functions invoked synchronously at top level (not deferred into rAF/observers).
+  // Follow same-file helper functions invoked synchronously (never deferred into rAF/observers).
   const queue = [...topLevelCalls]
   while (queue.length > 0) {
     const helperName = queue.shift()
-    const helper = localHelpers.get(helperName)
+    const helper = helpers.get(helperName)
     if (!helper) continue
     const prevSize = topLevelCalls.size
     scanBody(helper.body)
     if (topLevelCalls.size > prevSize) {
       for (const nextName of topLevelCalls) {
-        const nextHelper = localHelpers.get(nextName)
+        const nextHelper = helpers.get(nextName)
         if (nextHelper && !visitedBodies.has(nextHelper.body)) queue.push(nextName)
       }
     }
@@ -338,7 +379,7 @@ export default {
           broadTransition:
             "Avoid '{{token}}': it animates layout properties on state changes and amplifies style-recalc/INP cost. Narrow to specific properties such as 'transition-colors', 'transition-opacity', or 'transition-[color,background-color,opacity]'.",
           layerPromotion:
-            "Avoid unconditional '{{token}}': permanent compositor layer promotion consumes GPU memory and CPU across background tabs and virtualized rows. Gate will-change with a visibility CSS variable or apply only during active motion."
+            "Avoid unconditional '{{token}}': permanent compositor layer promotion consumes GPU memory and CPU across background tabs and virtualized rows. Gate will-change with a visibility CSS variable (`will-change-[var(--visible-animation-will-change,auto)]`) or apply it conditionally only during active motion (e.g. `isDragging && 'will-change-transform'`)."
         }
       },
       create(context) {
@@ -356,6 +397,8 @@ export default {
             for (const token of tokens) {
               const messageId = classifyDisallowedClassToken(token)
               if (!messageId) continue
+              // Active-motion conditional layer promotion (e.g. `isDragging && 'will-change-transform'`) is allowed.
+              if (messageId === 'layerPromotion' && fragment.conditional) continue
               if (consumeBaseline(remaining, token)) continue
               context.report({
                 node: fragment.node,
@@ -437,12 +480,15 @@ export default {
         },
         messages: {
           cluster:
-            "Component/hook '{{name}}' defines {{total}} `useCallback` hooks with {{chained}} chained references between them, which can create V8 shared-context closure chains retaining stale renders. Extract action factories to module scope with a single `depsRef` or isolate state in a child component/store."
+            "Component/hook '{{name}}' defines {{total}} `useCallback` hooks with {{chained}} distinct intra-component callback references, which can create V8 shared-context closure chains retaining stale renders. Extract action factories to module scope with a single `depsRef` or isolate state in a child component/store.",
+          clusterGrowth:
+            "Baselined component/hook '{{name}}' grew to {{total}} `useCallback` hooks and {{chained}} distinct callback references (ceiling: {{maxTotal}} callbacks / {{maxChained}} references). Do not add callbacks to a baselined cluster; extract action factories to module scope with a single `depsRef`."
         }
       },
       create(context) {
         const filename = relativePosixPath(context)
-        const remaining = [...(rendererPerfBaseline.chainedCallbackCluster[filename] ?? [])]
+        const fileBaseline = rendererPerfBaseline.chainedCallbackCluster[filename]
+        const remainingCounts = new Map(Object.entries(fileBaseline ?? {}).map(([label, ceiling]) => [label, ceiling]))
         const functions = new Map()
 
         return {
@@ -468,27 +514,45 @@ export default {
             for (const [fn, callbacks] of functions.entries()) {
               if (callbacks.length < CHAINED_CALLBACK_MIN_TOTAL) continue
               const callbackNames = new Set(callbacks.map((item) => item.name))
-              let chainedCount = 0
+              let chainedRefs = 0
               for (const item of callbacks) {
                 const refs = collectReferencedIdentifiers(item.callback)
                 if (item.deps) {
                   for (const depRef of collectReferencedIdentifiers(item.deps)) refs.add(depRef)
                 }
                 refs.delete(item.name)
-                if ([...refs].some((ref) => callbackNames.has(ref))) {
-                  chainedCount += 1
+                for (const ref of refs) {
+                  if (callbackNames.has(ref)) chainedRefs += 1
                 }
               }
-              if (chainedCount < CHAINED_CALLBACK_MIN_CHAINED) continue
+              if (chainedRefs < CHAINED_CALLBACK_MIN_REFS) continue
               const label = functionLabel(fn)
-              if (consumeBaseline(remaining, label)) continue
+              const ceiling = remainingCounts.get(label)
+              if (ceiling) {
+                remainingCounts.delete(label)
+                if (callbacks.length <= ceiling.callbacks && chainedRefs <= ceiling.refs) {
+                  continue
+                }
+                context.report({
+                  node: callbacks[0].node,
+                  messageId: 'clusterGrowth',
+                  data: {
+                    name: label,
+                    total: String(callbacks.length),
+                    chained: String(chainedRefs),
+                    maxTotal: String(ceiling.callbacks),
+                    maxChained: String(ceiling.refs)
+                  }
+                })
+                continue
+              }
               context.report({
                 node: callbacks[0].node,
                 messageId: 'cluster',
                 data: {
                   name: label,
                   total: String(callbacks.length),
-                  chained: String(chainedCount)
+                  chained: String(chainedRefs)
                 }
               })
             }
