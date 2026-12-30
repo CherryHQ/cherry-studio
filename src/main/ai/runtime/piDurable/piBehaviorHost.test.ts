@@ -40,8 +40,8 @@ vi.mock('@application', async () => {
 
 const root = runtimeId<'thread'>('root')
 const child = { backendId: runtimeId<'backend'>('pi'), id: runtimeId<'thread'>('restored-child') }
-const openRouterKey = 'router/router:sonnet'
-const anthropicKey = 'anthropic/anthropic:sonnet'
+const openRouterKey = 'router:sonnet'
+const anthropicKey = 'anthropic:sonnet'
 
 describe('Pi behavior host model lookup', () => {
   const dbh = setupTestDatabase()
@@ -180,7 +180,7 @@ describe('Pi behavior host model lookup', () => {
       expect.arrayContaining([
         { key: openRouterKey, provider: 'router', model: 'sonnet', exact: false },
         { key: anthropicKey, provider: 'anthropic', model: 'sonnet', exact: false },
-        { key: 'router/router:text', provider: 'router', model: 'text', exact: false }
+        { key: 'router:text', provider: 'router', model: 'text', exact: false }
       ])
     )
     expect(await host.models.find('', root)).toHaveLength(3)
@@ -203,6 +203,21 @@ describe('Pi behavior host model lookup', () => {
       throw new Error('Catalog should already be cached')
     }
     expect((await configureChild({ thread: child, modelKey: openRouterKey })).model.id).toBe('router::sonnet')
+  })
+
+  it('resolves a legacy provider-repeated key from a saved ledger to the canonical gateway key', async () => {
+    const restored = await createHost()
+    const legacyKey = 'router/router:sonnet'
+    expect((await restored.configureChild({ thread: child, modelKey: legacyKey })).model).toMatchObject({
+      id: 'router::sonnet',
+      provider: 'router'
+    })
+    // A child spawned from the restored thread must not inherit the duplicated prefix.
+    expect(await restored.host.models.current(child.id)).toEqual({
+      parentModelKey: openRouterKey,
+      defaultChildModelKey: openRouterKey,
+      supportsTools: true
+    })
   })
 })
 
