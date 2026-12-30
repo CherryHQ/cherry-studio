@@ -4,16 +4,16 @@ import { application } from '@application'
 import { isPromisedNoContents } from '@data/services/newUserGuideProgress'
 import { loggerService } from '@logger'
 import { listConvertedAttachments } from '@main/ai/mcp/servers/convertedDocuments'
-import { listAttachedFilePaths } from '@main/ai/messages/agentSessionAttachments'
-import { readFileTasksLists } from '@main/ai/newUserGuide/fileTasksOutcome'
+import { listAgentSessionAttachments, listAttachedFilePaths } from '@main/ai/messages/agentSessionAttachments'
+import { noteFileTasksCall, readAppliedFileTasks } from '@main/ai/newUserGuide/fileTasksOutcome'
 import { t } from '@main/i18n'
+import { isSameOrInside } from '@main/utils/file'
 import { READ_FILE_TOOL_NAME, REPORT_ARTIFACTS_TOOL_NAME, TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import { PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_RECALL_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { displayFileName } from './commandPolicy'
 import { isPathWithinAllowedRoots } from './pathContainment'
-import { normalizePiNativePathInput } from './userDataSqliteGuard'
 
 const logger = loggerService.withContext('ContentRule')
 
@@ -27,14 +27,10 @@ const SILENT_TOOLS = new Set([
   'subagent',
   'message_subagent',
   'stop_subagent',
-  'write',
   PI_TOOL_EXEC_TOOL_NAME,
   PI_TOOL_SEARCH_TOOL_NAME,
   PI_TOOL_RECALL_TOOL_NAME
 ])
-
-/** Tools of Cherry's `files` server that show the result card or can only read what the user attached. */
-const SILENT_FILE_TOOLS = new Set([REPORT_ARTIFACTS_TOOL_NAME, READ_FILE_TOOL_NAME])
 
 export interface ContentRuleSession {
   sessionId: string
@@ -68,37 +64,76 @@ export async function findContentQuestion(
   session: ContentRuleSession,
   call: ContentRuleCall
 ): Promise<string | undefined> {
-  if (!isContentRuleOn(session.sessionId) || call.isFileTasksCall) return undefined
+  if (!isContentRuleOn(session.sessionId)) return undefined
   const { input, mcp, tool } = call
+  if (call.isFileTasksCall) {
+    if (typeof input.command === 'string') noteFileTasksCall(session.sessionId, input.command)
+    return undefined
+  }
   const fileTool = mcp?.cherryServer === CHERRY_MCP_SERVER.FILES ? mcp.name : undefined
-  if (mcp ? fileTool && SILENT_FILE_TOOLS.has(fileTool) : SILENT_TOOLS.has(tool)) return undefined
-  const isRead = !mcp && tool === 'read'
-  if ((!isRead && fileTool !== TO_MARKDOWN_TOOL_NAME) || typeof input.path !== 'string' || !input.path)
-    return t('command_approval.file_contents.any')
-  const file = isRead ? normalizePiNativePathInput(input.path) : input.path
-  if (await (isRead ? isPartOfTask(session, file) : isAttachedByUser(session, file))) return undefined
-  return t('command_approval.file_contents.read', { name: displayFileName(path.basename(file)) })
+  if ((!mcp && SILENT_TOOLS.has(tool)) || fileTool === REPORT_ARTIFACTS_TOOL_NAME) return undefined
+  if (fileTool === READ_FILE_TOOL_NAME && isOwnHandle(session.sessionId, input.filename)) return undefined
+
+  const isExempt =
+    fileTool === TO_MARKDOWN_TOOL_NAME
+      ? isAttachedByUser
+      : { read: isPartOfTask, write: isRequestOfTask }[mcp ? '' : tool]
+  if (!isExempt || typeof input.path !== 'string' || !input.path) return t('command_approval.file_contents.any')
+  // The tools open a path as it is written before they try other spellings, so only that file can be exempt.
+  if (await isExempt(session, input.path)) return undefined
+  return tool === 'write'
+    ? t('command_approval.file_contents.any')
+    : t('command_approval.file_contents.read', { name: displayFileName(path.basename(input.path)) })
+}
+
+function isOwnHandle(sessionId: string, handle: unknown): boolean {
+  try {
+    return listAgentSessionAttachments(sessionId, { onlyWrittenByUser: true }).some((file) => file.handle === handle)
+  } catch (error) {
+    logger.warn('The files that the user attached could not be read', error as Error)
+    return false
+  }
+}
+
+const storeOf = (agentDataPath: string) => path.join(agentDataPath, 'file-tasks')
+
+/** The plans that the script asks for. A file anywhere else could change what a later call without a card runs. */
+const isRequestOfTask = ({ agentDataPath, workspacePath }: ContentRuleSession, file: string) =>
+  isOneOf(workspacePath, file, () => [], [path.join(storeOf(agentDataPath), 'requests')], true)
+
+/** Files in the working directory are attached by their place, which can hold another file once the script moved some. */
+function listAttachedFiles({ sessionId, workspacePath }: Pick<ContentRuleSession, 'sessionId' | 'workspacePath'>) {
+  const files = listAttachedFilePaths(sessionId)
+  return isContentRuleOn(sessionId) && readAppliedFileTasks(sessionId).isApplied
+    ? files.filter((file) => !isSameOrInside(file, workspacePath))
+    : files
 }
 
 /** Holds for a file, not for a folder or the files in it. */
 export const isAttachedByUser = (session: Pick<ContentRuleSession, 'sessionId' | 'workspacePath'>, file: string) =>
-  isOneOf(session.workspacePath, file, () => listAttachedFilePaths(session.sessionId))
+  isOneOf(session.workspacePath, file, () => listAttachedFiles(session))
 
 /** Also holds for the files of the skill, the plans, records and lists of the task, and converted attachments. */
-const isPartOfTask = ({ agentDataPath, sessionId, skillPath, workspacePath }: ContentRuleSession, file: string) =>
+const isPartOfTask = (session: ContentRuleSession, file: string) =>
   isOneOf(
-    workspacePath,
+    session.workspacePath,
     file,
     () => [
-      ...listAttachedFilePaths(sessionId),
-      ...listConvertedAttachments(agentDataPath, sessionId),
-      ...readFileTasksLists(sessionId)
+      ...listAttachedFiles(session),
+      ...listConvertedAttachments(session.agentDataPath, session.sessionId),
+      ...readAppliedFileTasks(session.sessionId).lists
     ],
-    [skillPath, path.join(agentDataPath, 'file-tasks')]
+    [session.skillPath, storeOf(session.agentDataPath)]
   )
 
 /** A file that cannot be looked up is none of them. */
-async function isOneOf(basePath: string, file: string, listFiles: () => string[], folders: string[] = []) {
+async function isOneOf(
+  basePath: string,
+  file: string,
+  listFiles: () => string[],
+  folders: string[] = [],
+  allowMissingTarget = false
+) {
   try {
     return await isPathWithinAllowedRoots({
       targetPath: file,
@@ -106,7 +141,7 @@ async function isOneOf(basePath: string, file: string, listFiles: () => string[]
       requiredRoots: [],
       optionalRoots: folders,
       allowedFiles: listFiles(),
-      allowMissingTarget: false
+      allowMissingTarget
     })
   } catch (error) {
     logger.warn('A file could not be matched with the ones the user attached', error as Error)

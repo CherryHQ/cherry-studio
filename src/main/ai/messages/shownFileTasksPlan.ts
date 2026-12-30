@@ -8,8 +8,9 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 const PAGE_SIZE = 20
 const PLAN_LINE = /^\{"ok":true,"command":"plan","plan":"([0-9a-f]{32})"/gm
 
-/** A finished call that names the script of the `cherry-file-tasks` skill. */
+/** A finished shell call that names the script of the `cherry-file-tasks` skill. Other tools can echo any text. */
 export const fileTasksCallSchema = z.object({
+  toolName: z.enum(['bash', 'powershell']),
   state: z.literal('output-available'),
   input: z.object({ command: z.string().includes('file-tasks.mjs') }),
   output: z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) })

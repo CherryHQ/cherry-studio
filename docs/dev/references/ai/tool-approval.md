@@ -350,12 +350,21 @@ state is the `newUserGuide:progress` record, read for every call. A record that 
 
 While it is on, every call asks unless it is on a fixed list:
 
-- tools whose result holds no file contents, such as the to-do list, a question to the user, `write` and
-  starting a subagent. The calls that a subagent or code mode makes pass the gate one by one;
-- one recognized call of the `cherry-file-tasks` script;
-- `read` and `to_markdown` for a file that the user attached to their own message, and `read` for its
-  converted text, for the files of the skill, and for the plans, records and lists of the task. An attached
-  folder does not count for the files in it.
+- tools whose result holds no file contents, such as the to-do list, a question to the user and starting a
+  subagent. The calls that a subagent or code mode makes pass the gate one by one;
+- one recognized call of the `cherry-file-tasks` script, unless its Bun sits behind a mise shim, which first
+  runs what a mise configuration in the working directory names;
+- `write` for the plan that the script asks for. A file anywhere else could change what a later call of the
+  script runs;
+- `read`, `read_file` and `to_markdown` for a file that the user attached to their own message, and `read` for
+  its converted text, for the files of the skill, and for the plans, records and lists of the task. An
+  attached folder does not count for the files in it. Files in the working directory are attached by their
+  place, so they ask again once the script has moved files. The check takes a path as it is written, like the
+  tools do.
+
+Any command can print a text that looks like a result of the script. A result therefore opens a list or ends
+the task only when the gate has recognized that same command since the app started. The rule also lasts until
+background subagents of the run are done.
 
 An unknown tool asks. The question sets `alwaysAsk`, so it also shows in Full Access and for MCP tools set to
 Auto Approve, and it is never remembered. Without anyone to answer, the call is blocked. When another rule

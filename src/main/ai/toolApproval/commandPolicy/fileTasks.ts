@@ -9,7 +9,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
-import { getBinarySearchDirs } from '@main/utils/binaryEnv'
+import { getBinarySearchDirs, getBinaryShimsDir } from '@main/utils/binaryEnv'
 import type { CommandApprovalSummary } from '@shared/data/types/uiParts'
 
 // oxlint-disable-next-line import/default -- Vite exports the file text for ?raw.
@@ -35,6 +35,8 @@ export interface FileTasksCall {
   command: CommandSemantics
   /** The call would apply a plan other than the newest one that the user saw, or one that was edited since. */
   unseenPlan?: true
+  /** False behind a mise shim, which first runs what a mise configuration in the working directory names. */
+  runsNothingElse?: boolean
   /** What a `change` does, taken from the stored plan. Absent when that plan cannot be read. */
   summary?: CommandApprovalSummary
 }
@@ -76,13 +78,14 @@ export async function inspectFileTasksCall(
   const words = directCallWords(commands, analysis)
   if (!context || !cwd || !words || context.openTerminal) return { kind: 'unknown', command }
   const [program, script, name, ...args] = words
-  if (!script || !isManagedBun(program, context.searchPath, cwd) || !(await isBundledScript(script, context, cwd)))
-    return { kind: 'unknown', command }
-  if (REPORT_COMMANDS.has(name)) return { kind: 'report', command }
+  const bun = findManagedBun(program, context.searchPath, cwd)
+  if (!script || !bun || !(await isBundledScript(script, context, cwd))) return { kind: 'unknown', command }
+  const runsNothingElse = !isSamePath(bun, getBinaryShimsDir())
+  if (REPORT_COMMANDS.has(name)) return { kind: 'report', command, runsNothingElse }
   if ((name !== 'apply' && name !== 'undo') || args.length !== 2 || args[0] !== '--plan')
     return { kind: 'unknown', command }
   const summary = await summarize(name, args[1], context.agentDataPath)
-  return { kind: 'change', command, ...(summary ? { summary } : {}) }
+  return { kind: 'change', command, runsNothingElse, ...(summary ? { summary } : {}) }
 }
 
 /** Holds for every way of writing the call, because a permission mode may run it without a card. */
@@ -184,17 +187,17 @@ function directCallWords(commands: readonly CommandSemantics[], analysis: Comman
 const foldPath = (file: string) => (isWin ? path.normalize(file).toLowerCase() : path.normalize(file))
 const isSamePath = (a: string, b: string) => foldPath(a) === foldPath(b)
 
-/** Whether the shell would start a Bun that Cherry Studio manages, not one found earlier on the PATH. */
-function isManagedBun(program: string, searchPath: string | undefined, cwd: string): boolean {
+/** The directory of the Bun that the shell would start, when Cherry Studio manages it. */
+function findManagedBun(program: string, searchPath: string | undefined, cwd: string): string | undefined {
   const managed = getBinarySearchDirs()
   if (path.isAbsolute(program))
-    return managed.some((directory) => BUN_NAMES.some((name) => isSamePath(program, path.join(directory, name))))
-  if (!BUN_NAMES.includes(program)) return false
+    return managed.find((directory) => BUN_NAMES.some((name) => isSamePath(program, path.join(directory, name))))
+  if (!BUN_NAMES.includes(program)) return undefined
   const found = (searchPath ?? '')
     .split(path.delimiter)
     .map((directory) => path.resolve(cwd, directory))
     .find((directory) => BUN_NAMES.some((name) => existsSync(path.join(directory, name))))
-  return found !== undefined && managed.some((directory) => isSamePath(found, directory))
+  return found && managed.find((directory) => isSamePath(found, directory))
 }
 
 async function isBundledScript(script: string, context: FileTasksContext, cwd: string): Promise<boolean> {

@@ -13,8 +13,14 @@ import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composer
 import { isWrittenByUser } from './shownFileTasksPlan'
 
 /** Build the current attachment allow-list from persisted user messages in one Agent session. */
-export function listAgentSessionAttachments(sessionId: string): FileAttachmentRef[] {
-  return collectAssistantFileAttachments(listUserMessages(sessionId).map(toUIMessage))
+export function listAgentSessionAttachments(
+  sessionId: string,
+  { onlyWrittenByUser = false } = {}
+): FileAttachmentRef[] {
+  const messages = listUserMessages(sessionId)
+  return collectAssistantFileAttachments(
+    (onlyWrittenByUser ? messages.filter(isWrittenByUser) : messages).map(toUIMessage)
+  )
 }
 
 /** Paths of the files that the user attached to their own messages in one Agent session. */

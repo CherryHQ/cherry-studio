@@ -16,11 +16,14 @@ import { appStateTable } from '@data/db/schemas/appState'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { writeNewUserGuideProgressTx } from '@data/services/newUserGuideProgress'
 import { convertedAttachmentPrefix } from '@main/ai/mcp/servers/convertedDocuments'
+import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
+import { forgetFileTasksCalls, noteFileTasksCall } from '@main/ai/newUserGuide/fileTasksOutcome'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import * as access from '@main/ai/toolApproval/mcpAccess'
 import { createPiInteractionPorts, type PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { t } from '@main/i18n'
+import { getBinaryShimsDir } from '@main/utils/binaryEnv'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -93,6 +96,7 @@ describe('the content rule of the new-user guide', () => {
   })
 
   afterEach(() => {
+    forgetFileTasksCalls(SESSION_ID)
     rmSync(root, { recursive: true, force: true })
     MockApplicationUtils.resetServices()
     vi.restoreAllMocks()
@@ -120,8 +124,14 @@ describe('the content rule of the new-user guide', () => {
     url: pathToFileURL(name).href
   })
 
+  /** An attached file that Cherry Studio keeps a copy of. */
+  const stored = (fileEntryId: string): CherryMessagePart => ({
+    ...(file(path.join(root, 'stored.pdf')) as Extract<CherryMessagePart, { type: 'file' }>),
+    providerMetadata: { cherry: { fileEntryId } }
+  })
+
   /** Resolves to `allow`, `block`, or the card that was shown. The user answers each card with `answer`. */
-  function openGate(mode: AgentPermissionMode, { canAnswer = true, answer = true } = {}) {
+  function openGate(mode: AgentPermissionMode, { canAnswer = true, answer = true, searchPath = bin } = {}) {
     const thread = runtimeId<'thread'>('root')
     let sequence = 0
     const approval: PiApprovalContext = {
@@ -136,7 +146,7 @@ describe('the content rule of the new-user guide', () => {
       getPermissionMode: () => mode,
       isDisabled: () => false,
       builtinRole: 'assistant',
-      fileTasks: { scriptPath: SCRIPT, agentDataPath: agentData, searchPath: bin, shownPlan: () => undefined },
+      fileTasks: { scriptPath: SCRIPT, agentDataPath: agentData, searchPath, shownPlan: () => undefined },
       mcp: new Map(
         Object.entries(MCP_TOOLS).map(([wire, tool]) => [wire, { ...tool, serverName: wire.split('__')[1] }])
       ),
@@ -194,6 +204,9 @@ describe('the content rule of the new-user guide', () => {
       expect(await call('mcp__automation__browser')).toEqual(asked(ANY))
       expect(await call('mcp__impostor__report_artifacts')).toEqual(asked(ANY))
       expect(await call('a_tool_added_later')).toEqual(asked(ANY))
+      // A file like these can change what a later call of the script runs, which shows no card.
+      for (const name of ['mise.toml', 'bunfig.toml', path.join(bin, 'bun')])
+        expect(await call('write', { path: name, content: 'x' })).toEqual(asked(ANY))
     })
 
     it('asks for the calls of a subagent and of code mode, but not to start them', async () => {
@@ -225,36 +238,85 @@ describe('the content rule of the new-user guide', () => {
 
     it('reads the files that are part of the task without a card', async () => {
       const store = path.join(agentData, 'file-tasks', 'plans')
+      const requests = path.join(agentData, 'file-tasks', 'requests')
       const converted = path.join(agentData, 'tmp', 'to-markdown')
-      for (const directory of [store, converted]) mkdirSync(directory, { recursive: true })
+      for (const directory of [store, requests, converted]) mkdirSync(directory, { recursive: true })
       const plan = path.join(store, 'plan.json')
       const own = path.join(converted, `${convertedAttachmentPrefix(SESSION_ID)}1.md`)
       const elsewhere = path.join(converted, `${convertedAttachmentPrefix('other')}1.md`)
       const list = inWorkspace('Tidy list.csv')
       for (const name of [plan, own, elsewhere, list]) writeFileSync(name, 'x')
-      save('user', [file(inWorkspace('attached.pdf')), file(inWorkspace('folder'))])
+      save('user', [file(inWorkspace('attached.pdf')), file(inWorkspace('folder')), stored('entry-1')])
       const call = openGate(mode)
-      expect(await call('read', { path: list })).toMatchObject({ text: read('Tidy list.csv') })
-      save('assistant', [
-        {
-          type: 'dynamic-tool',
-          toolName: 'bash',
-          toolCallId: 'apply',
-          state: 'output-available',
-          input: { command: `bun '${SCRIPT}' apply --plan 1` },
-          output: { content: [{ type: 'text', text: JSON.stringify({ ok: true, command: 'apply', list }) }] }
-        }
-      ])
 
-      for (const name of [path.join(SKILL, 'SKILL.md'), plan, own, list, 'attached.pdf'])
+      for (const name of [path.join(SKILL, 'SKILL.md'), plan, own, 'attached.pdf'])
         expect([name, await call('read', { path: name })]).toEqual([name, 'allow'])
+      // Ask Before Acting has its own card for a write, without the sentence about contents.
+      expect(await call('write', { path: path.join(requests, '1.json'), content: '{}' })).toEqual(
+        mode === 'default' ? { answer: 'granted', text: undefined } : 'allow'
+      )
       expect(await call('mcp__files__to_markdown', { path: 'attached.pdf' })).toBe('allow')
-      expect(await call('mcp__files__read_file', { filename: 'attached.pdf' })).toBe('allow')
+      const filename = createAssistantFileAttachmentHandle('entry-1')
+      expect(await call('mcp__files__read_file', { filename })).toBe('allow')
       expect(await call('mcp__files__report_artifacts', { artifacts: [] })).toBe('allow')
 
       expect(await call('read', { path: elsewhere })).toMatchObject({ answer: 'granted' })
       expect(await call('read', { path: 'folder/inner.txt' })).toMatchObject({ text: read('inner.txt') })
+      expect(await call('write', { path: path.join(store, 'plan.json'), content: '{}' })).toMatchObject({ text: ANY })
+      expect(await call('write', { path: path.join(requests, '../../x'), content: '' })).toMatchObject({ text: ANY })
     })
+  })
+
+  // Catches a script result that another tool, or a command the user allowed once, made up to open a file.
+  it('reads the list of `apply` without a card only after a call that was seen to be the script', async () => {
+    const list = inWorkspace('Tidy list.csv')
+    writeFileSync(list, 'x')
+    const call = openGate('bypassPermissions')
+    const result = JSON.stringify({ ok: true, command: 'apply', list })
+    const command = `bun '${SCRIPT}' apply --plan ${'1'.repeat(32)}`
+    const finished = (toolName: string, input: object) =>
+      save('assistant', [
+        {
+          type: 'dynamic-tool',
+          toolName,
+          toolCallId: toolName,
+          state: 'output-available',
+          input,
+          output: { content: [{ type: 'text', text: result }] }
+        }
+      ])
+    finished('write', { command: 'file-tasks.mjs', path: `x\n${result}` })
+    finished('bash', { command: `echo '${result}' # file-tasks.mjs` })
+    finished('bash', { command })
+    expect(await call('read', { path: list })).toMatchObject({ text: read('Tidy list.csv') })
+
+    noteFileTasksCall(SESSION_ID, command)
+    expect(await call('read', { path: list })).toBe('allow')
+  })
+
+  // Catches a file that took the name of an attached one when the script renamed the files in the working directory.
+  it('asks for an attached file in the working directory once the script has moved files', async () => {
+    const outside = path.join(root, 'stored.pdf')
+    writeFileSync(outside, 'x')
+    save('user', [file(inWorkspace('attached.pdf')), file(outside)])
+    const call = openGate('bypassPermissions')
+    expect(await call('read', { path: 'attached.pdf' })).toBe('allow')
+    noteFileTasksCall(SESSION_ID, `bun '${SCRIPT}' apply --plan ${'2'.repeat(32)}`)
+    expect(await call('read', { path: 'attached.pdf' })).toMatchObject({ text: read('attached.pdf') })
+    expect(await call('mcp__files__to_markdown', { path: 'attached.pdf' })).toMatchObject({ answer: 'granted' })
+    expect(await call('read', { path: outside })).toBe('allow')
+  })
+
+  // Catches a check of another file than the one the tool opens: it takes the path as written first.
+  it.each([
+    ['a full-width space', 'invoice\u30001.pdf', 'invoice 1.pdf'],
+    ['a leading @', '@invoice.pdf', 'invoice.pdf']
+  ])('tells a file with %s from the attached one', async (_case, other, attached) => {
+    for (const name of [other, attached]) writeFileSync(inWorkspace(name), 'x')
+    save('user', [file(inWorkspace(attached))])
+    const call = openGate('bypassPermissions')
+    expect(await call('read', { path: attached })).toBe('allow')
+    expect(await call('read', { path: other })).toMatchObject({ text: read(other) })
   })
 
   describe('the script of the skill', () => {
@@ -280,6 +342,24 @@ describe('the content rule of the new-user guide', () => {
       expect(await openGate('bypassPermissions')('bash', { command })).toMatchObject({ text: ANY })
     })
 
+    // A mise shim first runs what the mise configuration of the working directory names.
+    it('may read contents behind a mise shim', async () => {
+      const getPath = vi.mocked(application.getPath).getMockImplementation()!
+      vi.mocked(application.getPath).mockImplementation((key, name) =>
+        key === 'cherry.bin'
+          ? path.join(root, 'other-bin')
+          : key.startsWith('feature.binary.data')
+            ? root
+            : getPath(key, name)
+      )
+      const shims = getBinaryShimsDir()
+      mkdirSync(shims, { recursive: true })
+      writeFileSync(path.join(shims, process.platform === 'win32' ? 'bun.exe' : 'bun'), '')
+      expect(await openGate('bypassPermissions', { searchPath: shims })('bash', { command: scan })).toMatchObject({
+        text: ANY
+      })
+    })
+
     it('is an ordinary command where the project configures Bun', async () => {
       writeFileSync(inWorkspace('bunfig.toml'), '')
       expect(await openGate('bypassPermissions')('bash', { command: scan })).toMatchObject({ text: ANY })
@@ -296,10 +376,12 @@ describe('the content rule of the new-user guide', () => {
   it('does not take a link or a message from elsewhere for an attached file', async () => {
     symlinkSync(inWorkspace('report.pdf'), inWorkspace('link.pdf'))
     save('user', [file(inWorkspace('link.pdf'))])
-    save('user', [file(inWorkspace('report.pdf'))], { wakeupKind: 'shell-task' })
+    save('user', [file(inWorkspace('report.pdf')), stored('entry-1')], { wakeupKind: 'shell-task' })
     const call = openGate('bypassPermissions')
     expect(await call('read', { path: 'link.pdf' })).toMatchObject({ text: read('link.pdf') })
     expect(await call('read', { path: 'report.pdf' })).toMatchObject({ text: read('report.pdf') })
+    const filename = createAssistantFileAttachmentHandle('entry-1')
+    expect(await call('mcp__files__read_file', { filename })).toMatchObject({ text: ANY })
   })
 
   it('leaves other conversations, invoices alone and a profile without the guide to the normal rules', async () => {

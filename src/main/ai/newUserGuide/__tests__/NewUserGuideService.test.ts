@@ -23,6 +23,7 @@ import type { NewUserGuideStepChoice } from '@shared/ai/newUserGuide'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, MODEL_CAPABILITY } from '@shared/data/types/model'
 
+import { forgetFileTasksCalls, noteFileTasksCall } from '../fileTasksOutcome'
 import { NewUserGuideService } from '../NewUserGuideService'
 
 const platform = vi.hoisted(() => ({ isWinArm64: false }))
@@ -57,6 +58,7 @@ describe('NewUserGuideService', () => {
   let sessionId: string
   let isRunning: boolean
   let finishTurn: (event: Pick<AgentSessionTurnTerminalEvent, 'sessionId' | 'assistantMessageId'>) => void
+  let becomeIdle: () => void
 
   beforeEach(async () => {
     vi.stubEnv('CS_NEW_USER_GUIDE', '1')
@@ -69,6 +71,10 @@ describe('NewUserGuideService', () => {
       getSessionBusyState: () => ({ busy: isRunning }),
       onTurnTerminal: (listener: (event: unknown) => void) => {
         finishTurn = (event) => listener({ ...event, boundary: 'turn' })
+        return { dispose: vi.fn() }
+      },
+      onRuntimeIdle: (listener: (event: unknown) => void) => {
+        becomeIdle = () => listener({ sessionId })
         return { dispose: vi.fn() }
       }
     })
@@ -90,6 +96,7 @@ describe('NewUserGuideService', () => {
 
   afterEach(() => {
     platform.isWinArm64 = false
+    forgetFileTasksCalls(sessionId)
     MockApplicationUtils.resetServices()
     vi.unstubAllEnvs()
   })
@@ -110,8 +117,14 @@ describe('NewUserGuideService', () => {
     service.prepare()
     await service.greet(sessionId)
   }
+  /** What the tool gate does with a direct call of the script. */
+  const recognize = (parts: CherryMessagePart[]) => {
+    for (const part of parts)
+      if (part.type === 'dynamic-tool') noteFileTasksCall(sessionId, (part.input as { command: string }).command)
+  }
   /** A message of the user as the send path stores it, and the reply of its run. */
   const send = (parts: CherryMessagePart[], status: 'success' | 'error' | 'paused' = 'success') => {
+    recognize(parts)
     application.get('DbService').withWriteTx((tx) => acceptNewUserGuideSendTx(tx, sessionId))
     const save = (message: Parameters<typeof agentSessionMessageService.saveMessage>[0]['message']) =>
       agentSessionMessageService.saveMessage({ sessionId, message })
@@ -439,7 +452,23 @@ describe('NewUserGuideService', () => {
         message: { role: 'assistant', status: 'success', data: { parts: [part, text('Done.')] } }
       })
       expect(isContentRuleOn(sessionId)).toBe(true)
+      // Another tool, or a command that the user allowed once, can print the same text.
       finishTurn({ sessionId, assistantMessageId: reply.id })
+      expect(isContentRuleOn(sessionId)).toBe(true)
+
+      recognize([part])
+      finishTurn({ sessionId, assistantMessageId: reply.id })
+      expect(isContentRuleOn(sessionId)).toBe(false)
+    })
+
+    it('outlasts a finished run whose background subagent is still going', async () => {
+      await start()
+      await choose('tidy')
+      isRunning = true
+      send([applied(), text('Done.')])
+      expect(isContentRuleOn(sessionId)).toBe(true)
+      isRunning = false
+      becomeIdle()
       expect(isContentRuleOn(sessionId)).toBe(false)
     })
 

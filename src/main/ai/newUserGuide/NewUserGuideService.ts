@@ -30,7 +30,7 @@ import {
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { isFunctionCallingModel } from '@shared/utils/model'
 
-import { outcomeOf, readFileTasksOutcome } from './fileTasksOutcome'
+import { forgetFileTasksCalls, isFileTasksCallNoted, readFileTasksOutcome } from './fileTasksOutcome'
 
 const logger = loggerService.withContext('NewUserGuideService')
 
@@ -75,11 +75,13 @@ const offeredTasks = (): NewUserGuideTask[] => NEW_USER_GUIDE_TASKS.filter((task
 @DependsOn(['AgentSessionRuntimeService'])
 export class NewUserGuideService extends BaseService {
   protected onInit(): void {
+    const runtime = application.get('AgentSessionRuntimeService')
     this.registerDisposable(
-      application.get('AgentSessionRuntimeService').onTurnTerminal((event) => {
-        if (event.boundary === 'turn') this.settleRun(event.sessionId, event.assistantMessageId)
+      runtime.onTurnTerminal(({ boundary, sessionId }) => {
+        if (boundary === 'turn') this.settle(sessionId)
       })
     )
+    this.registerDisposable(runtime.onRuntimeIdle(({ sessionId }) => this.settle(sessionId)))
   }
 
   /** Onboarding ended with a Cherry Cloud sign-in: greet the user in Cherry Assistant's first conversation. */
@@ -183,15 +185,17 @@ export class NewUserGuideService extends BaseService {
     })
   }
 
-  private settleRun(sessionId: string, replyId: string): void {
+  /** Ends the guide once its task is finished and nothing of the run is left, a background subagent included. */
+  private settle(sessionId: string): void {
     try {
       const dbService = application.get('DbService')
       if (readNewUserGuideProgress(dbService.getDb())?.sessionId !== sessionId) return
-      if (outcomeOf(agentSessionMessageService.getSessionMessage(sessionId, replyId))?.kind === 'finished')
+      if (!isRunning(sessionId))
         dbService.withWriteTx((tx) => {
           const progress = readNewUserGuideProgress(tx)
-          if (progress && !isNewUserGuideOver(progress))
-            writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended', isTaskSent: true })
+          if (!progress || isNewUserGuideOver(progress) || !isFinished(progress)) return
+          writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended', isTaskSent: true })
+          forgetFileTasksCalls(sessionId)
         })
       this.notifyChanged(sessionId)
     } catch (error) {
@@ -209,7 +213,13 @@ export class NewUserGuideService extends BaseService {
 }
 
 const isRunning = (sessionId: string) =>
-  application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'foreground' }).busy
+  application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'runtime' }).busy
+
+/** The promise about file contents ends only with a call that was seen to be the script. */
+function isFinished({ promisedNoContents, sessionId }: NewUserGuideProgress): boolean {
+  const outcome = readFileTasksOutcome(sessionId)
+  return outcome.kind === 'finished' && (!promisedNoContents || isFileTasksCallNoted(sessionId, outcome.command))
+}
 
 function canUseTools(agent: AgentEntity | undefined | null): boolean {
   // The preset lines promise what only the tool approval of this runtime keeps.

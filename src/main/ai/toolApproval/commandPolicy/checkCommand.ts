@@ -35,7 +35,7 @@ export interface CommandCheck {
   /** Equal for two checks only when policy revision, dialect, cwd, role, permission mode and summary match. */
   context: string
   /** One direct call of the unchanged `cherry-file-tasks` script, whose output never holds file contents. */
-  isFileTasksCall?: true
+  isFileTasksCall?: boolean
 }
 
 const MAX_CACHED_DECISIONS = 128
