@@ -260,11 +260,14 @@ describe('InterpretationSessionService', () => {
     expect(runtime.phases()).toEqual(['starting', 'stopping', 'stopped'])
   })
 
-  it.each(['suspend', 'lock'])('pauses on %s until someone resumes', async (event) => {
+  it.each([
+    ['suspend', 'system-sleep'],
+    ['lock', 'screen-locked']
+  ])('pauses on %s until someone resumes', async (event, reason) => {
     const id = await running()
     expect(runtime.sleepHolds.size).toBe(1)
     runtime.power.emit(event)
-    expect(phase()).toBe('paused')
+    expect(service.getSnapshot().state).toMatchObject({ phase: 'paused', reason })
     expect(runtime.sleepHolds.size).toBe(0)
     await vi.waitFor(() => expect(engine.run.pause).toHaveBeenCalledOnce())
 
@@ -280,9 +283,29 @@ describe('InterpretationSessionService', () => {
     engine.ready = ready.promise
     await start()
     runtime.power.emit('lock')
+    runtime.power.emit('suspend')
     ready.resolve()
     await vi.waitFor(() => expect(engine.run.pause).toHaveBeenCalledOnce())
-    expect(phase()).toBe('paused')
+    expect(service.getSnapshot().state).toMatchObject({ phase: 'paused', reason: 'screen-locked' })
+  })
+
+  it('keeps the reason that paused it until someone resumes', async () => {
+    const id = await running()
+    service.pause(id)
+    runtime.power.emit('lock')
+    runtime.power.emit('suspend')
+    expect(service.getSnapshot().state).toMatchObject({ phase: 'paused', reason: 'user' })
+
+    expect(service.resume(id)).not.toHaveProperty('reason')
+    runtime.power.emit('lock')
+    service.pause(id)
+    expect(service.getSnapshot().state).toMatchObject({ phase: 'paused', reason: 'screen-locked' })
+
+    const published = runtime.events.flatMap((event) => (event.type === 'state' ? [event.state] : []))
+    expect(published.filter((state) => state.phase === 'paused')).toMatchObject([
+      { reason: 'user' },
+      { reason: 'screen-locked' }
+    ])
   })
 
   it('passes audio and voice detection on only while it is listening', async () => {

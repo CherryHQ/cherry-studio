@@ -80,11 +80,15 @@ interface InterpretationSessionIdentity {
   readonly directions: readonly InterpretationDirection[]
 }
 
+/** What paused the session. It stays until the session is resumed, whatever happens in between. */
+export type InterpretationPauseReason = 'user' | 'screen-locked' | 'system-sleep'
+
 export type InterpretationSessionState =
   | { readonly phase: 'idle' }
   | (InterpretationSessionIdentity & {
-      readonly phase: 'starting' | 'running' | 'paused' | 'reconnecting' | 'stopping' | 'stopped'
+      readonly phase: 'starting' | 'running' | 'reconnecting' | 'stopping' | 'stopped'
     })
+  | (InterpretationSessionIdentity & { readonly phase: 'paused'; readonly reason: InterpretationPauseReason })
   | (InterpretationSessionIdentity & { readonly phase: 'failed'; readonly reason: InterpretationErrorReason })
 
 export type InterpretationPhase = InterpretationSessionState['phase']

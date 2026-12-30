@@ -17,6 +17,7 @@ import type {
   InterpretationEngineKind,
   InterpretationEngineStatus,
   InterpretationListeningState,
+  InterpretationPauseReason,
   InterpretationPhase,
   InterpretationSessionEvent,
   InterpretationSessionState,
@@ -71,7 +72,8 @@ export class InterpretationSessionService extends BaseService {
   private readonly engines = new Map<string, InterpretationEngine>()
   private accepting = false
   private admitting = false
-  private pauseWhenReady = false
+  /** Set when the computer locks or sleeps before the engine is ready. */
+  private pauseWhenReady?: InterpretationPauseReason
   /** Only while a session is active; the state and transcript outlive it. */
   private session?: Session
   private sessionState: InterpretationSessionState = { phase: 'idle' }
@@ -82,8 +84,8 @@ export class InterpretationSessionService extends BaseService {
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
-    this.registerDisposable(power.onSuspend(() => this.handlePowerInterruption()))
-    this.registerDisposable(power.onLockScreen(() => this.handlePowerInterruption()))
+    this.registerDisposable(power.onSuspend(() => this.handlePowerInterruption('system-sleep')))
+    this.registerDisposable(power.onLockScreen(() => this.handlePowerInterruption('screen-locked')))
     if (import.meta.env.DEV) {
       const { scriptedEngines } = await import('./scriptedEngine/scriptedEngines')
       for (const engine of scriptedEngines) this.registerDisposable(this.registerEngine(engine))
@@ -133,7 +135,7 @@ export class InterpretationSessionService extends BaseService {
     const engine = this.engines.get(input.engineId)
     if (!engine) throw new InterpretationRuntimeError('engine_not_found')
     this.admitting = true
-    this.pauseWhenReady = false
+    this.pauseWhenReady = undefined
     try {
       const info = await engine.getInfo()
       if (info.status !== 'ready') throw new InterpretationRuntimeError(NOT_READY_REASONS[info.status])
@@ -166,12 +168,13 @@ export class InterpretationSessionService extends BaseService {
     }
   }
 
-  pause(sessionId: string): InterpretationSessionState {
+  /** A paused session keeps the reason it was first paused for. */
+  pause(sessionId: string, reason: InterpretationPauseReason = 'user'): InterpretationSessionState {
     const session = this.requireSession(sessionId)
     if (this.sessionState.phase === 'paused') return this.sessionState
     if (!this.isListening()) throw new InterpretationRuntimeError('invalid_request')
     this.listening = undefined
-    const state = this.transition(session, { phase: 'paused' })
+    const state = this.transition(session, { phase: 'paused', reason })
     this.command(session, (run) => run.pause())
     return state
   }
@@ -227,7 +230,7 @@ export class InterpretationSessionService extends BaseService {
       if (this.session !== session) return
       session.run = run
       this.transition(session, { phase: session.connected ? 'running' : 'reconnecting' })
-      if (this.pauseWhenReady) this.pause(session.id)
+      if (this.pauseWhenReady) this.pause(session.id, this.pauseWhenReady)
     } catch (error) {
       this.fail(session, error)
     }
@@ -306,7 +309,10 @@ export class InterpretationSessionService extends BaseService {
 
   private transition(
     session: Session,
-    next: SessionOutcome | { phase: Exclude<InterpretationPhase, 'idle' | SessionOutcome['phase']> }
+    next:
+      | SessionOutcome
+      | { phase: 'paused'; reason: InterpretationPauseReason }
+      | { phase: Exclude<InterpretationPhase, 'idle' | 'paused' | SessionOutcome['phase']> }
   ): InterpretationSessionState {
     const { id: sessionId, engineId, engineKind, directions } = session
     const state: InterpretationSessionState = { sessionId, engineId, engineKind, directions, ...next }
@@ -344,8 +350,8 @@ export class InterpretationSessionService extends BaseService {
     return this.sessionState.phase === 'running' || this.sessionState.phase === 'reconnecting'
   }
 
-  private handlePowerInterruption(): void {
-    if (this.admitting || this.sessionState.phase === 'starting') this.pauseWhenReady = true
-    else if (this.session && this.isListening()) this.pause(this.session.id)
+  private handlePowerInterruption(reason: InterpretationPauseReason): void {
+    if (this.admitting || this.sessionState.phase === 'starting') this.pauseWhenReady ??= reason
+    else if (this.session && this.isListening()) this.pause(this.session.id, reason)
   }
 }

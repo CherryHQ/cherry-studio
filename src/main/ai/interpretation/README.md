@@ -15,6 +15,11 @@ Shared types are in `src/shared/ai/interpretation.ts`, routes in
 
 `start` resolves in phase `starting`. Later outcomes, including a failure, arrive only as `state` events.
 Draw from the events, not from a command's response: the `running` event can arrive before the response.
+
+A `paused` state has a `reason`: `user`, `screen-locked` or `system-sleep`. Nothing resumes by itself, so say
+why captions stopped and offer to continue. The reason stays until the session is resumed: a session the user
+paused still says `user` after the screen locks.
+
 Settled text of an open segment never changes, so only `tentative` needs redrawing. A segment may
 receive another `final` revision later; whether to redraw it is the window's choice. Segments of
 two people overlap: a translation is often still running when the next person starts. After a
