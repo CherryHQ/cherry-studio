@@ -1,0 +1,94 @@
+{
+  "elements": [
+    { "id": "panels", "type": "Scroll", "props": { "maxHeight": "lg" }, "children": ["small", "medium", "large"] },
+    {
+      "id": "small",
+      "type": "Stack",
+      "props": {
+        "height": "sm",
+        "minHeight": "sm",
+        "minWidth": "sm",
+        "maxWidth": "sm",
+        "padding": "md",
+        "margin": "md",
+        "radius": "lg",
+        "surface": "default",
+        "alignSelf": "center"
+      },
+      "children": ["today"]
+    },
+    {
+      "id": "today",
+      "type": "Grid",
+      "props": {
+        "columns": 1,
+        "height": "sm",
+        "minHeight": "sm",
+        "minWidth": "sm",
+        "maxWidth": "sm",
+        "align": "stretch",
+        "alignSelf": "start",
+        "margin": "sm",
+        "padding": "sm",
+        "radius": "md",
+        "border": true,
+        "surface": "muted"
+      },
+      "children": ["one"]
+    },
+    { "id": "one", "type": "Text", "props": { "text": "Today" } },
+    {
+      "id": "medium",
+      "type": "Stack",
+      "props": {
+        "height": "md",
+        "minHeight": "md",
+        "minWidth": "md",
+        "maxWidth": "md",
+        "padding": "lg",
+        "margin": "lg"
+      },
+      "children": ["week"]
+    },
+    {
+      "id": "week",
+      "type": "Grid",
+      "props": {
+        "columns": 1,
+        "height": "md",
+        "minHeight": "md",
+        "minWidth": "md",
+        "maxWidth": "md",
+        "align": "end",
+        "alignSelf": "end",
+        "margin": "md",
+        "padding": "md",
+        "radius": "lg",
+        "surface": "default"
+      },
+      "children": ["two"]
+    },
+    { "id": "two", "type": "Text", "props": { "text": "This week" } },
+    {
+      "id": "large",
+      "type": "Stack",
+      "props": { "height": "lg", "minHeight": "lg", "minWidth": "lg", "maxWidth": "lg" },
+      "children": ["month"]
+    },
+    {
+      "id": "month",
+      "type": "Grid",
+      "props": {
+        "columns": 1,
+        "height": "lg",
+        "minHeight": "lg",
+        "minWidth": "lg",
+        "maxWidth": "lg",
+        "margin": "lg",
+        "padding": "lg"
+      },
+      "children": ["three"]
+    },
+    { "id": "three", "type": "Text", "props": { "text": "This month" } }
+  ]
+}

@@ -65,10 +65,18 @@ row's `props.data` or directly on each scalar row. Use null for a missing value.
 `genUiTableOrder(table, document.nodes, values, sort)` returns source indices for one view.
 It leaves the snapshot intact for export and replay.
 
-The [button fixture](fixtures/button-content.json) shows how to compose a compact action. A Button
-can contain inline Text, Icon and Badge children. Keep the full accessible name in `label` so it
-also works on readers that only display the label. Use `truncate` on the flexible text and keep a
-base Icon `name` when specifying a newer `symbol`. A plain List places actions on separate lines.
+The [button fixture](fixtures/button-content.json) shows a compact action. The [layout fixture](fixtures/layout.json)
+groups Text, Icon and Badge inside a Button with auto-height Stacks and Grids. Use a `content` track
+for the icon and a `fill` track for the title and metadata. Keep the full accessible name in `label`
+and a base Icon `name` when specifying a newer `symbol`. Choose `truncate` for a single line or
+`lineClamp` for one to three lines. Text export keeps the original strings.
+
+Put fields, other actions, scrolling and overlays outside the Button. Scroll bounds the height of
+a vertical region. Popover reveals its children. Menu takes one or more direct Button children.
+Both overlays require a trigger label. Use the [catalog](src/catalog.ts) tokens for spacing,
+alignment, dimensions, borders and themed surfaces. The host resolves them at the current width.
+
+A plain List places actions on separate lines.
 Its optional `preview` sets the visible count and the labels for expanding and collapsing the list.
 Expanding a list changes only the current view.
 

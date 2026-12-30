@@ -62,13 +62,18 @@ export const genUiElementSchema = written.refine(
         return (element.props.rows !== undefined) !== (element.children !== undefined)
       case 'Button':
         return (element.props.message !== undefined) !== (element.props.actionRef !== undefined)
+      case 'Popover':
+      case 'Menu':
+        return !!element.children?.length
+      case 'Text':
+        return !element.props.truncate || element.props.lineClamp === undefined
       case 'Grid':
         return !element.props.widths || element.props.widths.length === element.props.columns
       default:
         return true
     }
   },
-  { message: 'Use exactly one collection format or button effect, and give one width per Grid column.' }
+  { message: 'Check collection format, Button effect, Popover or Menu children, Text truncation and Grid widths.' }
 )
 
 /** The `render_ui` tool input. Writes are strict, so a model mistake comes back as an error it can fix. */
