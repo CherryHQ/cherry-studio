@@ -235,14 +235,19 @@ function AssistantEditDialogContent({
   const [modelLabels, setModelLabels] = useState<ModelLabels>(() => modelLabelsForAssistant(resource))
   const [formBaseline, setFormBaseline] = useState(() => initialAssistantFormState(resource))
   const formBaselineRef = useRef(formBaseline)
-  const savedResourceRef = useRef(resource)
-  const [savedResource, setSavedResource] = useState(resource)
-  // Detail observations after commit replace its snapshot; reads before commit
-  // are superseded by the commit callback, independent of wall-clock time.
+  // Detail observations after commit replace this snapshot; reads before commit
+  // are superseded by the commit callback, independent of wall-clock time. The
+  // override is keyed to the prop it was committed against, so a newer prop
+  // supersedes it without copying the prop into state.
+  const [committedResource, setCommittedResource] = useState<{
+    base: AssistantEditDialogResource
+    updated: AssistantEditDialogResource
+  } | null>(null)
+  const savedResource = committedResource?.base === resource ? committedResource.updated : resource
+  const savedResourceRef = useRef(savedResource)
   useEffect(() => {
-    savedResourceRef.current = resource
-    setSavedResource(resource)
-  }, [resource])
+    savedResourceRef.current = savedResource
+  }, [savedResource])
   const defaultValues = useMemo(() => defaultValuesForAssistant(resource), [resource])
   // Captured once per dialog session: whether the assistant had a stored
   // context override when this dialog (re)opened. Page navigation unmounts the
@@ -354,7 +359,7 @@ function AssistantEditDialogContent({
     try {
       await updateAssistant(pending.payload, (updated) => {
         savedResourceRef.current = updated
-        setSavedResource(updated)
+        setCommittedResource({ base: resource, updated })
       })
     } catch (error) {
       logger.error('Failed to auto-save assistant edit dialog', error as Error, { assistantId: resource.id })

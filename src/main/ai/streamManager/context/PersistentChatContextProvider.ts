@@ -38,7 +38,7 @@ import {
 import type { Model } from '@shared/data/types/model'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts, hasClearContextPart } from '@shared/data/types/uiParts'
-import { applyMaxMessagesWindow } from '@shared/utils/contextSettings'
+import { applyMaxMessagesWindow, isValidCompressionWindow } from '@shared/utils/contextSettings'
 
 import { resolveMinContextWindow } from '../../contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '../../contextBuild/resolveInputRoom'
@@ -967,8 +967,14 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       { id: topicId, topicId },
       assistantContextOverride
     )
+    // A valid compression window counts rounds over the whole path, so the
+    // message-count window must not pre-trim it to A rows first.
+    const pathAfterClear = messagePath.slice(lastClearIndex + 1)
+    const compressionWindowActive =
+      contextSettings.compressWindow != null &&
+      isValidCompressionWindow(contextSettings.maxMessages, contextSettings.compressWindow)
     const rawMsgs = omitEmptyPausedTurns(
-      applyMaxMessagesWindow(messagePath.slice(lastClearIndex + 1), contextSettings.maxMessages)
+      compressionWindowActive ? pathAfterClear : applyMaxMessagesWindow(pathAfterClear, contextSettings.maxMessages)
     )
     // Capability state from the RAW path: compaction folds file parts and tool
     // outputs out of the served view, so scanning served messages downstream
@@ -994,6 +1000,12 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       d >= 0 ? manifestHandles(d) : undefined,
       d >= 0 ? manifestPaths(d) : undefined
     )
+
+    // Retained capability state for only the rows a window actually serves: a
+    // folded middle round's attachments must not stay readable when the window
+    // excludes it.
+    const retainedForWindow = (window: CompactionRow[]) =>
+      collectRetainedContext(window.map((row) => ({ parts: row.parts }) as UIMessage))
 
     const on = contextSettings.enabled && contextSettings.compress.enabled && Boolean(compressionModel)
     const compressionWindow = splitCompressionWindow(rows, contextSettings.maxMessages, contextSettings.compressWindow)
