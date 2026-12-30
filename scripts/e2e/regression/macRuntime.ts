@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { constants, cpSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { constants, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
 import { signAsync } from '@electron/osx-sign'
 
-import { getRunPaths, type RunPaths } from './paths'
+import { getRunPaths, isPathInside, type RunPaths } from './paths'
 
 export function macRuntimeExecutable(paths: RunPaths): string {
   return join(paths.installed, 'signed-runtime', 'Electron.app', 'Contents', 'MacOS', 'Electron')
@@ -18,6 +18,93 @@ export function macNativeFixtureExecutable(runDirectory: string | undefined, fal
   const executable = macRuntimeExecutable(getRunPaths(runDirectory))
   if (!existsSync(executable)) throw new Error('Prepared macOS runtime is missing')
   return executable
+}
+
+function hostedKeychainPaths(paths: RunPaths) {
+  if (
+    process.platform !== 'darwin' ||
+    process.env.GITHUB_ACTIONS !== 'true' ||
+    process.env.RUNNER_ENVIRONMENT !== 'github-hosted'
+  ) {
+    return undefined
+  }
+  if (!process.env.RUNNER_TEMP) throw new Error('RUNNER_TEMP is required for the macOS runtime Keychain')
+  const temp = realpathSync(process.env.RUNNER_TEMP)
+  const root = realpathSync(paths.root)
+  const privateDirectory = realpathSync(paths.private)
+  if (
+    root === temp ||
+    !isPathInside(temp, root) ||
+    root === privateDirectory ||
+    !isPathInside(root, privateDirectory)
+  ) {
+    throw new Error('The runtime Keychain requires a private directory below the hosted runner temporary directory')
+  }
+  return {
+    keychain: join(privateDirectory, 'mac-runtime.keychain-db'),
+    state: join(privateDirectory, 'mac-runtime-keychain.json')
+  }
+}
+
+function runtimeSecurity(args: string[]): string {
+  try {
+    return execFileSync('/usr/bin/security', args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 15_000
+    })
+  } catch {
+    // Command errors can embed the generated test Keychain password in their arguments.
+    throw new Error(`macOS runtime Keychain command failed: ${args[0]}`)
+  }
+}
+
+function keychainPaths(output: string): string[] {
+  return output
+    .split('\n')
+    .map((line) => line.trim().replace(/^"|"$/g, ''))
+    .filter(Boolean)
+}
+
+export function prepareHostedMacRuntimeKeychain(paths: RunPaths): void {
+  const owned = hostedKeychainPaths(paths)
+  if (!owned) return
+  const [defaultKeychain] = keychainPaths(runtimeSecurity(['default-keychain', '-d', 'user']))
+  const searchList = keychainPaths(runtimeSecurity(['list-keychains', '-d', 'user']))
+  if (!defaultKeychain || defaultKeychain === owned.keychain || searchList.includes(owned.keychain)) {
+    throw new Error('Cannot establish the original macOS runtime Keychain settings')
+  }
+  if (existsSync(owned.keychain)) throw new Error('The run-owned macOS Keychain already exists')
+  writeFileSync(owned.state, JSON.stringify({ defaultKeychain, searchList }), { flag: 'wx', mode: 0o600 })
+  const password = randomBytes(32).toString('hex')
+  try {
+    runtimeSecurity(['create-keychain', '-p', password, owned.keychain])
+    runtimeSecurity(['set-keychain-settings', '-lut', '21600', owned.keychain])
+    runtimeSecurity(['unlock-keychain', '-p', password, owned.keychain])
+    // Give the signed test app a fresh OS-backed store for its credentials across profile restarts.
+    runtimeSecurity(['list-keychains', '-d', 'user', '-s', owned.keychain])
+    runtimeSecurity(['default-keychain', '-d', 'user', '-s', owned.keychain])
+  } catch (error) {
+    try {
+      cleanupHostedMacRuntimeKeychain(paths)
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Could not prepare or restore the macOS runtime Keychain')
+    }
+    throw error
+  }
+}
+
+export function cleanupHostedMacRuntimeKeychain(paths: RunPaths): void {
+  const owned = hostedKeychainPaths(paths)
+  if (!owned || !existsSync(owned.state)) return
+  const { defaultKeychain, searchList } = JSON.parse(readFileSync(owned.state, 'utf8')) as {
+    defaultKeychain: string
+    searchList: string[]
+  }
+  runtimeSecurity(['list-keychains', '-d', 'user', '-s', ...searchList])
+  runtimeSecurity(['default-keychain', '-d', 'user', '-s', defaultKeychain])
+  if (existsSync(owned.keychain)) runtimeSecurity(['delete-keychain', owned.keychain])
+  rmSync(owned.state)
 }
 
 // UNUserNotificationCenter rejects the ad-hoc signed Electron download. Sign an isolated copy;
@@ -47,10 +134,7 @@ export async function prepareMacRuntime(paths: RunPaths, targetRoot: string): Pr
       mkdirSync(join(signingRoot, 'cache'), { recursive: true })
       const originalTemporaryRoot = process.env.APP_BUILDER_TMP_DIR
       const originalCache = process.env.ELECTRON_BUILDER_CACHE
-      const keychains = execFileSync('security', ['list-keychains', '-d', 'user'], { encoding: 'utf8' })
-        .split('\n')
-        .map((line) => line.trim().replace(/^"|"$/g, ''))
-        .filter(Boolean)
+      const keychains = keychainPaths(execFileSync('security', ['list-keychains', '-d', 'user'], { encoding: 'utf8' }))
       process.env.APP_BUILDER_TMP_DIR = signingRoot
       process.env.ELECTRON_BUILDER_CACHE = join(signingRoot, 'cache')
       cleanupKeychain = async () => {

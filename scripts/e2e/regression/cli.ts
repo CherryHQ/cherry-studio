@@ -15,7 +15,7 @@ import {
   writeSourceCheckoutInstallation
 } from './installationEvidence'
 import { launchApp, stopOwnedApp } from './lifecycle'
-import { prepareMacRuntime } from './macRuntime'
+import { cleanupHostedMacRuntimeKeychain, prepareHostedMacRuntimeKeychain, prepareMacRuntime } from './macRuntime'
 import { assertMockRequests, startMockProvider, stopMockProvider, verifyMockProvider } from './mockProvider'
 import { ensureRunDirectories, getRunPaths } from './paths'
 import { runPhase } from './phases'
@@ -170,6 +170,7 @@ async function launchCommand(): Promise<void> {
       targetRoot: resolve(targetRoot),
       command: process.execPath
     })
+    if (run.metadata.platform === 'macos') prepareHostedMacRuntimeKeychain(paths)
   }
   const profile = 'authenticated'
   try {
@@ -288,6 +289,7 @@ async function cleanupCommand(): Promise<void> {
   const errors: unknown[] = []
   for (const cleanup of [
     () => stopOwnedApp(paths),
+    () => cleanupHostedMacRuntimeKeychain(paths),
     () => stopMockProvider(paths),
     () => cleanupExternalResources(paths),
     () => cleanupWindowsNotificationShortcut(paths)

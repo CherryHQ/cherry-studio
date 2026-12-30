@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -18,8 +19,14 @@ const { exec, sign } = vi.hoisted(() => ({ exec: vi.fn(), sign: vi.fn() }))
 vi.mock('node:child_process', () => ({ execFileSync: exec }))
 vi.mock('@electron/osx-sign', () => ({ signAsync: sign }))
 
-import { macNativeFixtureExecutable, macRuntimeExecutable, prepareMacRuntime } from '../macRuntime'
-import { getRunPaths } from '../paths'
+import {
+  cleanupHostedMacRuntimeKeychain,
+  macNativeFixtureExecutable,
+  macRuntimeExecutable,
+  prepareHostedMacRuntimeKeychain,
+  prepareMacRuntime
+} from '../macRuntime'
+import { ensureRunDirectories, getRunPaths } from '../paths'
 
 let directory: string
 let target: string
@@ -176,5 +183,54 @@ describe('isolated signed macOS runtime', () => {
     await expect(prepareMacRuntime(paths, target)).rejects.toThrow('restricted to isolated CI runners')
     expect(existsSync(macRuntimeExecutable(paths))).toBe(false)
     expect(readFileSync(join(source, 'Contents', 'MacOS', 'Electron'), 'utf8')).toBe('original runtime')
+  })
+})
+
+describe('hosted macOS runtime Keychain', () => {
+  it('uses the isolated Keychain throughout the run and restores the original settings on cleanup', () => {
+    vi.stubEnv('GITHUB_ACTIONS', 'true')
+    vi.stubEnv('RUNNER_ENVIRONMENT', 'github-hosted')
+    vi.stubEnv('RUNNER_TEMP', directory)
+    const paths = getRunPaths(join(directory, 'run'))
+    ensureRunDirectories(paths)
+    const defaultKeychain = join(directory, 'login.keychain-db')
+    const secondaryKeychain = join(directory, 'other store.keychain-db')
+    const keychain = join(realpathSync(paths.private), 'mac-runtime.keychain-db')
+    exec.mockImplementation((_command: string, args: string[]) => {
+      const [operation] = args
+      if (operation === 'default-keychain' && !args.includes('-s')) return `"${defaultKeychain}"\n`
+      if (operation === 'list-keychains' && !args.includes('-s')) {
+        return `"${defaultKeychain}"\n"${secondaryKeychain}"\n`
+      }
+      if (operation === 'create-keychain') writeFileSync(keychain, 'owned keychain fixture')
+      if (operation === 'delete-keychain') rmSync(keychain)
+      return ''
+    })
+
+    prepareHostedMacRuntimeKeychain(paths)
+    expect(existsSync(keychain)).toBe(true)
+    expect(exec.mock.calls.map(([, args]) => args)).toContainEqual(['list-keychains', '-d', 'user', '-s', keychain])
+    expect(exec.mock.calls.map(([, args]) => args)).toContainEqual(['default-keychain', '-d', 'user', '-s', keychain])
+
+    cleanupHostedMacRuntimeKeychain(paths)
+    const cleanup = exec.mock.calls.slice(-3).map(([, args]) => args)
+    expect(cleanup).toEqual([
+      ['list-keychains', '-d', 'user', '-s', defaultKeychain, secondaryKeychain],
+      ['default-keychain', '-d', 'user', '-s', defaultKeychain],
+      ['delete-keychain', keychain]
+    ])
+    expect(existsSync(keychain)).toBe(false)
+    const callsAfterCleanup = exec.mock.calls.length
+    cleanupHostedMacRuntimeKeychain(paths)
+    expect(exec).toHaveBeenCalledTimes(callsAfterCleanup)
+  })
+
+  it('leaves the system Keychain alone outside GitHub-hosted runners', () => {
+    vi.stubEnv('GITHUB_ACTIONS', 'true')
+    vi.stubEnv('RUNNER_ENVIRONMENT', 'self-hosted')
+    const paths = getRunPaths(join(directory, 'local-run'))
+    prepareHostedMacRuntimeKeychain(paths)
+    cleanupHostedMacRuntimeKeychain(paths)
+    expect(exec).not.toHaveBeenCalled()
   })
 })
