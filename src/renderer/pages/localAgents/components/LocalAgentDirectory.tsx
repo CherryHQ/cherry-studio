@@ -391,17 +391,17 @@ export function LocalAgentDirectory({
               <DropdownMenu modal={false}>
                 <Tooltip content={t('common.more')} asChild>
                   <DropdownMenuTrigger asChild>
-                    <InputGroupButton
-                      size="icon-xs"
-                      className={workspaceToolClassName}
-                      aria-label={t('common.more')}
-                      aria-busy={detecting}>
-                      {detecting ? <Loader2 className="size-3.5 animate-spin" /> : <Ellipsis className="size-4" />}
+                    <InputGroupButton size="icon-xs" className={workspaceToolClassName} aria-label={t('common.more')}>
+                      <Ellipsis className="size-4" />
                     </InputGroupButton>
                   </DropdownMenuTrigger>
                 </Tooltip>
                 <DropdownMenuContent align="end" sideOffset={8} className="min-w-40">
-                  <DropdownMenuItem className="gap-2.5" disabled={detecting} onSelect={() => void refresh(true)}>
+                  <DropdownMenuItem
+                    className="gap-2.5"
+                    disabled={detecting}
+                    aria-busy={detecting}
+                    onSelect={() => void refresh(true)}>
                     <RefreshCw className={cn(detecting && 'animate-spin')} />
                     {t('local_agents.detect')}
                   </DropdownMenuItem>

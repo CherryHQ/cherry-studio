@@ -1376,7 +1376,6 @@ describe('local agent settings navigation', () => {
     const user = userEvent.setup()
     render(<LocalAgentDirectory />)
     const codex = await screen.findByRole('button', { name: /^Codex ·/ })
-    await waitFor(() => expect(directoryActions()).not.toHaveAttribute('aria-busy', 'true'))
     codex.focus()
     await user.keyboard('{Enter}')
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex'))
@@ -1420,6 +1419,10 @@ describe('local agent settings navigation', () => {
       return Promise.resolve({}) as never
     })
     render(<LocalAgentDirectory />)
+    expect(directoryActions()).not.toHaveAttribute('aria-busy', 'true')
+    const menu = await openDirectoryMenu()
+    const retry = menu.getByRole('menuitem', { name: '重新检测' })
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
     const handler = vi
       .mocked(useIpcOn)
       .mock.calls.find(([name]) => name === 'binary.availability_changed')![1] as () => void
@@ -1434,7 +1437,7 @@ describe('local agent settings navigation', () => {
       finishOld([])
     })
     expect(screen.getByRole('button', { name: 'Claude Code · 已安装' })).toBeInTheDocument()
-    expect(directoryActions()).not.toHaveAttribute('aria-busy', 'true')
+    expect(retry).not.toHaveAttribute('aria-disabled', 'true')
   })
 
   it('rejects invalid draft JSON before saving and retains the draft for correction', async () => {
