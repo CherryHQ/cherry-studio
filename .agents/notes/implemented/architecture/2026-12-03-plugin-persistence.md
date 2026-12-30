@@ -141,6 +141,8 @@ Keeping `ctx.storage` and `ctx.secrets` asynchronous over `@cherrystudio/sandbox
 
 ### 4. Host `PluginStorageService`, cascade purge, migrations, and lifecycle semantics
 
+Under the [SDK query proposal](../../proposed/architecture/2026-12-30-github-server-queries.md), Clear Cache would cover live queries and disposable key-value entries. The host would keep the raw memory and disk handles private. The retention rules for business state, credentials and protected paths below stay unchanged.
+
 Implement `src/main/data/services/PluginStorageService.ts` as a direct-import singleton (matching [PinService.ts](../../../../src/main/data/services/PinService.ts) and [TagService.ts](../../../../src/main/data/services/TagService.ts)), chunking `inArray` queries at 500 IDs:
 
 - **Same-transaction cascade purge on permanent entity deletion**: wire `pluginStorageService.purgeForEntityTx` / `purgeForEntitiesTx` into every `EntityType`'s permanent-delete transaction (`AgentSessionService`, `AgentWorkspaceService`, `AgentWorkspaceEnvironmentService`, `AgentService`, `TopicService`, `AssistantService`, `KnowledgeBaseService`, `ModelService`, `ProviderService`). Soft-delete (moving to Trash) deliberately preserves `plugin_entity_state` so restoring from Trash restores plugin metadata cleanly.

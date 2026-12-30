@@ -328,6 +328,8 @@ Track package version, API compatibility, runtime-specific compatibility and plu
 
 #### Proposed SDK API shapes (draft, non-frozen)
 
+The [SDK query proposal](../../proposed/architecture/2026-12-30-github-server-queries.md) would replace the two raw cache handles in this Server context sketch with `ctx.query` and a key-value-only `ctx.cache`. Both stay local to the Server. The RPC and authorization boundaries below still apply.
+
 The host supplies clients. Every third-party call still requires authorization. An SDK import grants no permissions.
 
 | Subpath | Runtime target | Exports |

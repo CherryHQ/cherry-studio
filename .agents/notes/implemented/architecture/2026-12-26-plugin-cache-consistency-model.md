@@ -6,6 +6,8 @@ English | [中文](2026-12-26-plugin-cache-consistency-model.zh.md)
 
 **Official packages today**. The `usePluginQuery` migration below records the built-in UI at the time. [Official plugins](../../../../docs/dev/references/plugin/README.md) share resources in the Server's `ctx.cache`. The [host](../../../../src/renderer/services/SurfaceViews.ts) shares a slot snapshot per window and session. Validated semantic events and cache clears invalidate affected readings. An [isolated page](../../../../packages/plugin-sdk/src/page/index.ts) receives only a rising revision through one stream per document. It rereads under its own authorization after any pending decision or command finishes. Edits stay local to the view.
 
+The [SDK query proposal](../../proposed/architecture/2026-12-30-github-server-queries.md) would move shared loaders and view revalidation from sections 3 and 6 to `ctx.query`. Namespaced `ctx.cache` would keep explicit key-value operations, expiry and optional persistence. The existing path applies until each resource is verified. Activation and cache barriers and typed events for independent consumers remain in force. After Git status and working files move, AC14 retires the plugin SWR bridge described below. Host data queries keep their existing SWR runtime.
+
 ## Problem
 
 Plugin freshness, cross-window caching, and event-driven UI updates currently lack a unified cache consistency model. Four coupled structural defects compound across host, SDK, and built-in plugins:
