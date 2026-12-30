@@ -8,14 +8,20 @@ import type { OutputFor } from '@shared/ipc/types'
 import { SurfaceBadge, SurfaceContent } from '../PluginSurface'
 
 const scope = { sessionId: 'session', workspaceId: 'work', workspacePath: '/repo', isStreaming: false }
-const { request, on, resets } = vi.hoisted(() => {
+const { request, on, resets, events } = vi.hoisted(() => {
+  const events = new Map<string, (event: unknown) => void>()
   const resets = new Set<(event: { pluginId: string; generation: number }) => void>()
   return {
     request: vi.fn(),
     resets,
+    events,
     on: (name: string, listener: Parameters<typeof resets.add>[0]) => {
       if (name === 'plugin.surface.reset') resets.add(listener)
-      return () => resets.delete(listener)
+      else events.set(name, listener as (event: unknown) => void)
+      return () => {
+        resets.delete(listener)
+        events.delete(name)
+      }
     }
   }
 })
@@ -23,6 +29,7 @@ vi.mock('@renderer/ipc', () => ({ ipcApi: { request, on } }))
 afterEach(() => {
   cleanup()
   resets.clear()
+  events.clear()
   vi.useRealTimers()
   request.mockReset()
 })
@@ -121,6 +128,37 @@ it('keeps view filters local across windows and never rolls a live reading back'
     left.dispose()
     right.dispose()
   })
+})
+
+it('refreshes one shared reading after a server mutation and ignores a pre-mutation flight', async () => {
+  const pending = Promise.withResolvers<OutputFor<'plugin.surface.read'>>()
+  request.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(reading(1, 2)).mockResolvedValueOnce(reading(0, 3))
+  const views = new SurfaceViews('cherry.demo', 3)
+  const live = render(
+    <>
+      <SurfaceBadge scope={scope} views={views} />
+      <SurfaceContent scope={scope} views={views} open={vi.fn()} />
+    </>
+  )
+  const event = { pluginId: 'cherry.demo', source: 'mutation', event: 'item.updated' }
+  act(() => {
+    events.get('plugin.event')?.({ ...event, pluginId: 'another.plugin' })
+    events.get('plugin.event')?.({ pluginId: event.pluginId, event: 'progress' })
+    events.get('plugin.event')?.({ ...event, scope: { sessionId: 'other-session' } })
+  })
+  expect(request).toHaveBeenCalledTimes(1)
+  await act(async () => events.get('plugin.event')?.(event))
+  expect(request).toHaveBeenCalledTimes(2)
+  await act(async () => pending.resolve(reading(3, 1)))
+  const pane = within(live.container)
+  expect(pane.getByText('1 failed')).toBeTruthy()
+  expect(pane.getByText('1')).toBeTruthy()
+  await act(async () => views.invalidate())
+  expect(pane.getByText('0 failed')).toBeTruthy()
+  expect(request).toHaveBeenCalledTimes(3)
+  live.unmount()
+  views.dispose()
+  expect(events.size).toBe(0)
 })
 
 it('polls shared slots once per minute and replaces a reset owner even with a read in flight', async () => {

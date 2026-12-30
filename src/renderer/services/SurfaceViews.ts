@@ -30,9 +30,25 @@ export class SurfaceViews {
     readonly generation: number,
     public workers?: SurfaceWorkers
   ) {
-    this.off = ipcApi.on('plugin.surface.reset', (event) => {
+    const offReset = ipcApi.on('plugin.surface.reset', (event) => {
       if (event.pluginId === pluginId && event.generation === generation) this.reset(event.documentsOnly)
     })
+    const offChange = ipcApi.on('plugin.event', ({ pluginId: owner, scope, source }) => {
+      if (owner === pluginId && source) this.invalidate(scope)
+    })
+    this.off = () => {
+      offReset()
+      offChange()
+    }
+  }
+
+  invalidate(scope?: Readonly<Record<string, string>>) {
+    for (const source of this.sources.values()) {
+      if (scope?.sessionId && scope.sessionId !== source.scope.sessionId) continue
+      if (scope?.workspaceId && scope.workspaceId !== source.scope.workspaceId) continue
+      if (scope?.workspacePath && scope.workspacePath !== source.scope.workspacePath) continue
+      void this.load(source, true)
+    }
   }
 
   readonly onNavigation = (listener: () => void) => {
@@ -104,31 +120,33 @@ export class SurfaceViews {
     }
   }
 
-  private load(source: Source) {
+  private load(source: Source, invalidate = false) {
+    if (!invalidate && source.loading) return source.loading
     const { owner, scope } = source
-    source.loading ??= ipcApi
+    const loading = ipcApi
       .request('plugin.surface.read', { ...owner, scope })
       .then(async (reading) => {
-        if (source.owner !== owner || (source.reading && reading.revision <= source.reading.revision)) return
+        if (source.loading !== loading || (source.reading && reading.revision <= source.reading.revision)) return
         // A signed approval may arrive after this window mounted the static document.
         if (reading.viewProps && !this.workers) {
           const manifest = await ipcApi.request('plugin.ui_manifest', { pluginId: this.pluginId }).catch(() => null)
-          if (source.owner !== owner || this.sources.get(JSON.stringify(scope)) !== source) return
+          if (source.loading !== loading || this.sources.get(JSON.stringify(scope)) !== source) return
           const { data } = publishedSurfaces.safeParse(manifest)
           if (data?.pluginId === this.pluginId && data.generation === this.generation) this.workers = data.workers
         }
         source.reading = { ...reading, owner }
       })
       .catch(() => {
-        if (source.owner === owner && source.reading)
+        if (source.loading === loading && source.reading)
           source.reading = { ...source.reading, failed: true, refs: [], viewProps: undefined }
       })
       .finally(() => {
-        if (source.owner !== owner) return
+        if (source.loading !== loading) return
         source.loading = undefined
         for (const notify of source.listeners) notify()
       })
-    return source.loading
+    source.loading = loading
+    return loading
   }
 
   retry(scope: Scope, reading: SurfaceReading) {

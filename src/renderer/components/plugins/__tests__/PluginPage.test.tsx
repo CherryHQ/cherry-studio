@@ -1,3 +1,4 @@
+import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { act, cleanup, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useRef } from 'react'
@@ -17,11 +18,22 @@ vi.mock('@renderer/ipc', async (importOriginal) => ({
   ipcApi: { request, on }
 }))
 
+vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
+  AgentConversation: ({ toolbar, getContext }: { toolbar: React.ReactNode; getContext?: () => unknown[] }) => (
+    <>
+      {toolbar}
+      <output aria-label="context">{JSON.stringify(getContext?.() ?? [])}</output>
+    </>
+  )
+}))
+vi.mock('../cherryPluginWindowCommands', () => ({ createCherryPluginWindowCommands: () => ({}) }))
+
 beforeAll(async () => {
   await i18n.changeLanguage('en-us')
 })
 afterEach(() => {
   cleanup()
+  mockPreferenceState.delete('plugin.official.denied_access')
   vi.restoreAllMocks()
   vi.resetAllMocks()
 })
@@ -75,8 +87,17 @@ async function openPage() {
   const propose = (kind: 'quote' | 'command', token = 'first', owner = String(id)) =>
     act(() => events.get('plugin.page.pending')!({ id: owner, action: { token, kind, preview: 'Excerpt ' + token } }))
   const click = (name: string) => user.click(view.getByRole('button', { name }))
-  return { view, page, save, first, second, propose, click, connected }
+  return { view, page, save, first, second, propose, click, connected, events }
 }
+
+it('requests fresh data when retrying a closed guest, but shares the cache on first open', async () => {
+  const { click, events, view } = await openPage()
+  expect(request.mock.calls[0][1].force).toBeFalsy()
+  act(() => events.get('plugin.page.closed')!({ id: '1' }))
+  await click('Retry')
+  await view.findByLabelText('Review')
+  expect(request).toHaveBeenLastCalledWith('plugin.page.open', expect.objectContaining({ force: true }))
+})
 
 it.each(['accept', 'cancel', 'switched', 'gone', 'replaced', 'offline', 'disconnected'])(
   'delivers an approved quote only to its original live composer (%s)',
@@ -110,8 +131,35 @@ it.each(['accept', 'cancel', 'switched', 'gone', 'replaced', 'offline', 'disconn
         { emitUpdate: true }
       )
     } else expect(save).not.toHaveBeenCalled()
+    if (reason === 'accept' || reason === 'replaced' || reason === 'disconnected')
+      expect(request).toHaveBeenCalledWith('plugin.page.complete', {
+        id: '1',
+        token: 'first',
+        status: reason === 'accept' ? 'done' : 'error'
+      })
   }
 )
+
+it('shows a conversation in the owning window and clears it when the page changes', async () => {
+  const { view, page, propose, click, first } = await openPage()
+  propose('command')
+  await click('Confirm')
+  await act(async () =>
+    first.resolve({
+      kind: 'window',
+      action: { kind: 'conversation', sessionId: 's', title: 'Review #42', context: { id: '42', content: 'Review' } }
+    })
+  )
+  expect(view.getByText('Review #42')).toBeVisible()
+  expect(view.getByRole('status', { name: 'context' })).toHaveTextContent('Review')
+  mockPreferenceState.set('plugin.official.denied_access', { 'cherry.sample': ['agent.context.provide'] })
+  view.rerender(page())
+  expect(view.getByText('Review #42')).toBeVisible()
+  expect(view.getByRole('status', { name: 'context' })).toHaveTextContent('[]')
+  expect(request).toHaveBeenCalledWith('plugin.page.complete', { id: '1', token: 'first', status: 'done' })
+  view.rerender(page('other'))
+  expect(view.queryByText('Review #42')).toBeNull()
+})
 
 it('discards the suspended guest’s preview before accepting proposals from the new guest', async () => {
   const { view, page, propose } = await openPage()

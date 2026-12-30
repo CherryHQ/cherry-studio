@@ -173,7 +173,7 @@ export function activateUiPlugin(
         if (mod.usesWindowApi) api = activatePluginApi(pluginId, generation, store, windowOverrides)
         const { views } = mod
         store.addCleanup(() => views.dispose())
-        cacheClearListeners.add(() => views.reset())
+        cacheClearListeners.add((scope) => (scope === 'data' ? views.reset() : views.invalidate()))
       }
       for (const { point, contribution } of mod.extensions) contribute(point, contribution)
     }
