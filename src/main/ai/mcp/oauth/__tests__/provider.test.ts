@@ -12,7 +12,6 @@ import {
   OAuthErrorCode,
   StreamableHTTPClientTransport,
   UnauthorizedError,
-  auth,
   type OAuthDiscoveryState,
   type StoredOAuthClientInformation,
   type StoredOAuthTokens
@@ -28,9 +27,6 @@ import {
   MCP_OAUTH_CLIENT_METADATA_URL_ENV,
   McpOAuthClientProvider
 } from '../provider'
-
-const { openMock } = vi.hoisted(() => ({ openMock: vi.fn() }))
-vi.mock('open', () => ({ default: openMock }))
 
 // The provider constructor reads application.getPath('feature.mcp.oauth'); the
 // unified mock supplies a deterministic path so construction never touches Electron.
