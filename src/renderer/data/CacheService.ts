@@ -109,6 +109,9 @@ export class CacheService {
   // Hook reference tracking (reference-counted)
   private activeHookCounts = new Map<string, number>()
 
+  // Explicit consumer retention tracking (survives detached React subscriptions, e.g. hidden <Activity>)
+  private retainedKeyCounts = new Map<string, number>()
+
   // Subscription management
   private subscribers = new Map<string, Set<CacheSubscriber>>()
   private readonly maxInactiveMemoryEntries: number
@@ -132,7 +135,19 @@ export class CacheService {
   }
 
   private hasActiveMemoryConsumers(key: string): boolean {
-    return (this.activeHookCounts.get(key) ?? 0) > 0 || (this.subscribers.get(key)?.size ?? 0) > 0
+    return (
+      (this.activeHookCounts.get(key) ?? 0) > 0 ||
+      (this.subscribers.get(key)?.size ?? 0) > 0 ||
+      (this.retainedKeyCounts.get(key) ?? 0) > 0
+    )
+  }
+
+  private isEvictableMemoryEntry(key: string, entry: CacheEntry, now: number): boolean {
+    if (this.hasActiveMemoryConsumers(key)) return false
+    // Entries with an active explicit TTL (e.g. 24h idle composer drafts) expire on their own timer
+    // rather than being evicted early by unrelated inactive LRU churn.
+    if (entry.expireAt !== undefined && entry.expireAt > now) return false
+    return true
   }
 
   private touchMemoryEntry(key: string, entry: CacheEntry): void {
@@ -142,15 +157,25 @@ export class CacheService {
 
   private evictInactiveMemoryOverflow(): void {
     if (this.memoryCache.size <= this.maxInactiveMemoryEntries) return
-    let inactiveCount = 0
-    for (const key of this.memoryCache.keys()) {
-      if (!this.hasActiveMemoryConsumers(key)) inactiveCount += 1
+    const now = Date.now()
+    const expired: string[] = []
+    let evictableCount = 0
+    for (const [key, entry] of this.memoryCache) {
+      if (entry.expireAt !== undefined && entry.expireAt <= now) {
+        expired.push(key)
+        continue
+      }
+      if (this.isEvictableMemoryEntry(key, entry, now)) evictableCount += 1
     }
-    if (inactiveCount <= this.maxInactiveMemoryEntries) return
-    let excess = inactiveCount - this.maxInactiveMemoryEntries
-    for (const key of this.memoryCache.keys()) {
+    for (const key of expired) {
+      this.memoryCache.delete(key)
+      this.notifySubscribers(key)
+    }
+    if (evictableCount <= this.maxInactiveMemoryEntries) return
+    let excess = evictableCount - this.maxInactiveMemoryEntries
+    for (const [key, entry] of this.memoryCache) {
       if (excess <= 0) break
-      if (this.hasActiveMemoryConsumers(key)) continue
+      if (!this.isEvictableMemoryEntry(key, entry, now)) continue
       this.memoryCache.delete(key)
       excess -= 1
     }
@@ -845,6 +870,42 @@ export class CacheService {
     this.activeHookCounts.set(key, currentCount - 1)
   }
 
+  /**
+   * Explicitly retain a schema-defined memory cache key against inactive LRU eviction
+   * across detached React subscriptions (e.g. hidden `<Activity>` subtrees or window-lifetime snapshots).
+   */
+  retain<K extends UseCacheKey>(key: K): () => void {
+    return this.retainInternal(key)
+  }
+
+  /**
+   * Explicitly retain a casual/dynamic memory cache key against inactive LRU eviction.
+   */
+  retainCasual(key: Exclude<string, UseCacheKey>): () => void {
+    return this.retainInternal(key)
+  }
+
+  private retainInternal(key: string): () => void {
+    this.retainedKeyCounts.set(key, (this.retainedKeyCounts.get(key) ?? 0) + 1)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const current = this.retainedKeyCounts.get(key)
+      if (!current) return
+      if (current === 1) {
+        this.retainedKeyCounts.delete(key)
+        const entry = this.memoryCache.get(key)
+        if (entry && !this.hasActiveMemoryConsumers(key)) {
+          this.touchMemoryEntry(key, entry)
+          this.evictInactiveMemoryOverflow()
+        }
+        return
+      }
+      this.retainedKeyCounts.set(key, current - 1)
+    }
+  }
+
   // ============ Statistics ============
 
   /**
@@ -1347,6 +1408,7 @@ export class CacheService {
 
     // Clear tracking
     this.activeHookCounts.clear()
+    this.retainedKeyCounts.clear()
     this.subscribers.clear()
 
     logger.debug('CacheService cleanup completed')

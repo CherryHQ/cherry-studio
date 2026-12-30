@@ -7,7 +7,7 @@ import {
   type BoundedSwrCacheOptions,
   createBoundedSwrRetentionMiddleware,
   registerRootDataApiSwrTarget
-} from './BoundedSwrCache'
+} from '@data/BoundedSwrCache'
 
 function RootSwrInvalidationBridge(): null {
   const { cache, mutate } = useSWRConfig()

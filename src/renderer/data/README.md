@@ -14,7 +14,6 @@ This directory contains the renderer process data services.
 ```
 src/renderer/data/
 ├── BoundedSwrCache.ts      # Bounded LRU SWR cache with mounted-key pinning
-├── DataApiSwrProvider.tsx  # Root SWR provider wiring BoundedSwrCache + non-React invalidation
 ├── DataApiService.ts       # User Data API service
 ├── InfiniteQueryCacheManager.ts # Bounded retention for inactive infinite-query groups
 ├── PreferenceService.ts    # Preferences management

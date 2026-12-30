@@ -1,5 +1,6 @@
-import { useLayoutEffect } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { type Cache, type Middleware, type ScopedMutator, type State, unstable_serialize } from 'swr'
+import { infinite, type SWRInfiniteConfiguration, type SWRInfiniteKeyLoader } from 'swr/infinite'
 
 export interface RootDataApiSwrTarget {
   cache: Cache
@@ -32,14 +33,7 @@ export interface BoundedSwrCacheOptions {
   maxInactiveEntries?: number
 }
 
-const INTERNAL_COMPANION_PREFIXES = ['$len$', '$ctx$'] as const
-
-function resolveInfiniteBaseKey(key: string): string | undefined {
-  for (const prefix of INTERNAL_COMPANION_PREFIXES) {
-    if (key.startsWith(prefix)) return `$inf$${key.slice(prefix.length)}`
-  }
-  return undefined
-}
+const INFINITE_KEY_PREFIX = '$inf$'
 
 /**
  * SWR-compatible Cache that caps inactive (unmounted) entries with O(1) LRU eviction
@@ -69,9 +63,7 @@ export class BoundedSwrCache implements Cache<any> {
   }
 
   private isPinned(key: string): boolean {
-    if ((this.activeCounts.get(key) ?? 0) > 0) return true
-    const infiniteOwner = resolveInfiniteBaseKey(key)
-    return infiniteOwner !== undefined && (this.activeCounts.get(infiniteOwner) ?? 0) > 0
+    return (this.activeCounts.get(key) ?? 0) > 0
   }
 
   private touchInactive(key: string): void {
@@ -90,6 +82,11 @@ export class BoundedSwrCache implements Cache<any> {
       this.inactiveOrder.delete(candidate)
       this.store.delete(candidate)
     }
+  }
+
+  /** Read a cached state without mutating inactive LRU recency. */
+  peek(key: string): State<any, any> | undefined {
+    return this.store.get(key)
   }
 
   acquire(key: string): () => void {
@@ -111,16 +108,6 @@ export class BoundedSwrCache implements Cache<any> {
       this.activeCounts.delete(key)
       if (this.store.has(key)) {
         this.touchInactive(key)
-      }
-      // Also release any companion infinite keys that were kept alive by this `$inf$` owner.
-      if (key.startsWith('$inf$')) {
-        const suffix = key.slice(5)
-        for (const prefix of INTERNAL_COMPANION_PREFIXES) {
-          const companion = `${prefix}${suffix}`
-          if (this.store.has(companion) && !this.isPinned(companion)) {
-            this.touchInactive(companion)
-          }
-        }
       }
       this.evictInactiveOverflow()
     }
@@ -164,21 +151,141 @@ function resolveSerializedKey(key: unknown): string {
   }
 }
 
+function resolveInfiniteOwnerKey(getKey: SWRInfiniteKeyLoader): string {
+  try {
+    const firstPageKey = resolveSerializedKey(getKey(0, null))
+    return firstPageKey ? `${INFINITE_KEY_PREFIX}${firstPageKey}` : ''
+  } catch {
+    return ''
+  }
+}
+
+function collectInfiniteKeys(
+  cache: BoundedSwrCache,
+  getKey: SWRInfiniteKeyLoader,
+  ownerKey: string,
+  pageSize: number,
+  parallel: boolean
+): Set<string> {
+  const keys = new Set<string>()
+  if (!ownerKey) return keys
+  keys.add(ownerKey)
+  const aggregateData = cache.peek(ownerKey)?.data
+  let previousPageData: unknown = null
+  const limit = Math.max(1, pageSize)
+  for (let i = 0; i < limit; i += 1) {
+    if (i > 0 && !parallel && previousPageData === undefined) break
+    let pageArg: unknown
+    try {
+      pageArg = getKey(i, parallel ? null : previousPageData)
+    } catch {
+      break
+    }
+    if (!pageArg) break
+    const pageKey = resolveSerializedKey(pageArg)
+    if (!pageKey) break
+    keys.add(pageKey)
+    if (!parallel) {
+      const pageEntry = cache.peek(pageKey)
+      previousPageData =
+        pageEntry && 'data' in pageEntry ? pageEntry.data : Array.isArray(aggregateData) ? aggregateData[i] : undefined
+    }
+  }
+  return keys
+}
+
 /**
- * SWR middleware that pins every mounted `useSWR` key inside a `BoundedSwrCache`
- * and releases it into the bounded inactive LRU pool on unmount.
+ * SWR middleware that pins every mounted `useSWR` and `useSWRInfinite` key
+ * (including `$inf$` aggregates and all active page records) inside a
+ * `BoundedSwrCache` and releases them into the bounded inactive LRU pool on unmount.
  */
 export function createBoundedSwrRetentionMiddleware(cache: BoundedSwrCache): Middleware {
   return (useSWRNext) => {
     return function useBoundedSwrRetention(key, fetcher, config) {
-      const serializedKey = resolveSerializedKey(key)
+      const isInfinite = typeof key === 'function' && Boolean(config.use?.includes(infinite))
+      const rawGetKey = isInfinite ? (key as SWRInfiniteKeyLoader) : undefined
+      const parallel = isInfinite && Boolean((config as SWRInfiniteConfiguration).parallel)
+
+      const activePinsRef = useRef<Map<string, () => void>>(new Map())
+      const isMountedRef = useRef(false)
+      const ownerKeyRef = useRef('')
+      const rawGetKeyRef = useRef(rawGetKey)
+      rawGetKeyRef.current = rawGetKey
+
+      const pinKey = (cacheKey: string): void => {
+        if (!cacheKey || activePinsRef.current.has(cacheKey)) return
+        activePinsRef.current.set(cacheKey, cache.acquire(cacheKey))
+      }
+
+      // Wrap infinite page loaders so pages fetched during `setSize`/revalidation are pinned
+      // synchronously before SWR writes them to `cache.set(...)`.
+      const effectiveKey = rawGetKey
+        ? (((pageIndex: number, previousPageData: unknown) => {
+            const loader = rawGetKeyRef.current
+            const pageArg = loader ? loader(pageIndex, previousPageData) : null
+            if (isMountedRef.current && pageArg) {
+              const pageKey = resolveSerializedKey(pageArg)
+              if (pageKey) {
+                if (pageIndex === 0) {
+                  const owner = `${INFINITE_KEY_PREFIX}${pageKey}`
+                  if (ownerKeyRef.current === owner) {
+                    pinKey(owner)
+                    pinKey(pageKey)
+                  }
+                } else if (ownerKeyRef.current) {
+                  pinKey(pageKey)
+                }
+              }
+            }
+            return pageArg
+          }) as unknown as typeof key)
+        : key
+
+      const result = useSWRNext(effectiveKey, fetcher, config)
+
+      const ownerKey = rawGetKey ? resolveInfiniteOwnerKey(rawGetKey) : resolveSerializedKey(key)
+      const infiniteSize =
+        isInfinite && 'size' in result && typeof (result as { size?: unknown }).size === 'number'
+          ? (result as { size: number }).size
+          : 0
 
       useLayoutEffect(() => {
-        if (!serializedKey) return
-        return cache.acquire(serializedKey)
-      }, [serializedKey])
+        const activePins = activePinsRef.current
+        isMountedRef.current = true
+        return () => {
+          isMountedRef.current = false
+          ownerKeyRef.current = ''
+          for (const release of activePins.values()) release()
+          activePins.clear()
+        }
+      }, [])
 
-      return useSWRNext(key, fetcher, config)
+      useLayoutEffect(() => {
+        const ownerChanged = ownerKeyRef.current !== ownerKey
+        ownerKeyRef.current = ownerKey
+
+        const desired = rawGetKey
+          ? collectInfiniteKeys(cache, rawGetKey, ownerKey, infiniteSize, parallel)
+          : ownerKey
+            ? new Set([ownerKey])
+            : new Set<string>()
+
+        for (const cacheKey of desired) {
+          pinKey(cacheKey)
+        }
+
+        const isValidating = Boolean(ownerKey && cache.peek(ownerKey)?.isValidating)
+        if (ownerChanged || !isValidating) {
+          for (const [pinnedKey, release] of activePinsRef.current) {
+            if (!desired.has(pinnedKey)) {
+              activePinsRef.current.delete(pinnedKey)
+              release()
+            }
+          }
+        }
+      })
+
+      return result
     }
   }
 }
