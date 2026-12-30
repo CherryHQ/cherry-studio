@@ -1054,6 +1054,34 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(modelService.getByKey('wire', 'wire-model').pricing?.input?.perMillionTokens).toBe(200)
   })
 
+  it('pairs missing tool IDs across assistant fragments on the upstream wire', async () => {
+    let body: { messages: MessageParam[] } = { messages: [] }
+    mocks.transport.mockImplementation(async (_url, init) => {
+      body = JSON.parse(String(init?.body))
+      return anthropicResponse(false)
+    })
+    // A broken provider can leave null IDs and names in an otherwise replayable transcript.
+    const missing = null as unknown as string
+    const reply = await request([
+      { role: 'user', content: 'Check both results' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: missing, name: missing, input: {} }] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: missing, name: 'echo', input: { value: 2 } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: missing, content: 'first' }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: missing, content: 'second' }] }
+    ])
+
+    const blocks = body.messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+    const calls = blocks.filter((block) => block.type === 'tool_use')
+    expect(calls.map((call) => call.name)).toEqual(['unknown_tool', 'echo'])
+    expect(calls.map((call) => call.id)).toEqual([expect.stringMatching(/\S/), expect.stringMatching(/\S/)])
+    expect(calls[0].id).not.toBe(calls[1].id)
+    expect(blocks.filter((block) => block.type === 'tool_result')).toMatchObject([
+      { tool_use_id: calls[0].id, content: 'first' },
+      { tool_use_id: calls[1].id, content: 'second' }
+    ])
+    expect(reply.content).toMatchObject([{ type: 'text', text: 'Done' }])
+  })
+
   it('does not duplicate a tool-call cache marker onto its unmarked result', async () => {
     let body: { messages: Array<{ content: Array<{ type: string; cache_control?: unknown }> }> } = { messages: [] }
     mocks.transport.mockImplementation(async (_url, init) => {
