@@ -2,11 +2,13 @@ import { eq, inArray, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentProviderBindingTable, agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { paintingTable } from '@data/db/schemas/painting'
 import { topicTable } from '@data/db/schemas/topic'
+import { resolveLocalAgentDisplayName } from '@shared/ai/localAgent'
 import type { ArchiveDomain, ArchiveEntry } from '@shared/data/api/schemas/archives'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 
@@ -57,12 +59,31 @@ export function listArchives(query: {
   `)
   const page = rows.slice(0, query.limit)
   const parentNames = fetchParentNames(page)
-  const items: ArchiveEntry[] = page.map((row) => ({ ...row, parentName: parentNames.get(row.id) ?? null }))
+  const agentPresetIds = fetchAgentPresetIds(page)
+  const items: ArchiveEntry[] = page.map((row) => ({
+    ...row,
+    name: row.domain === 'agents' ? resolveLocalAgentDisplayName(agentPresetIds.get(row.entityId), row.name) : row.name,
+    parentName: parentNames.get(row.id) ?? null
+  }))
   const last = items.at(-1)
   return {
     items,
     nextCursor: rows.length > query.limit && last ? encodeCursor(last.deletedAt, last.id) : undefined
   }
+}
+
+function fetchAgentPresetIds(rows: ArchiveRow[]): Map<string, string | undefined> {
+  const agentIds = rows.filter((row) => row.domain === 'agents').map((row) => row.entityId)
+  if (!agentIds.length) return new Map()
+
+  const db = application.get('DbService').getDb()
+  const bindings = db
+    .select({ agentId: agentProviderBindingTable.agentId, presetId: agentProviderTable.presetId })
+    .from(agentProviderBindingTable)
+    .innerJoin(agentProviderTable, eq(agentProviderBindingTable.providerId, agentProviderTable.id))
+    .where(inArray(agentProviderBindingTable.agentId, agentIds))
+    .all()
+  return new Map(bindings.map(({ agentId, presetId }) => [agentId, presetId ?? undefined]))
 }
 
 /** Resolve owning assistant/agent names for a page of entries; a purged owner yields null. */

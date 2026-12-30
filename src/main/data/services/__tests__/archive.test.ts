@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { archiveHandlers } from '@data/api/handlers/archives'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentProviderBindingTable, agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { assistantTable } from '@data/db/schemas/assistant'
@@ -60,6 +61,37 @@ function seedArchive() {
 }
 
 describe('archive list', () => {
+  it.each([
+    ['codebuddy-code', 'Codebuddy Code', 'WorkBuddy Code'],
+    ['codebuddy-code', 'CodeBuddy Code', 'WorkBuddy Code'],
+    ['codebuddy-code', 'My WorkBuddy', 'My WorkBuddy'],
+    ['qoder', 'Qoder', 'Qoder CN']
+  ])('resolves only the agent label for %s saved as %s across archive pages', (presetId, name, expected) => {
+    seedArchive()
+    dbh.db.update(agentTable).set({ type: 'local', name }).where(eq(agentTable.id, 'same')).run()
+    dbh.db.insert(agentProviderTable).values({ id: 'provider', presetId }).run()
+    dbh.db
+      .insert(agentProviderBindingTable)
+      .values({
+        agentId: 'same',
+        providerId: 'provider',
+        enabled: true,
+        model: { kind: 'native-default' }
+      })
+      .run()
+    dbh.db.update(agentSessionTable).set({ agentId: 'same' }).where(eq(agentSessionTable.id, 'same')).run()
+
+    const first = listArchives({ limit: 2 })
+    const second = listArchives({ limit: 4, cursor: first.nextCursor })
+    expect(first.items[1]).toMatchObject({ id: 'sessions:same', name: 'Session', parentName: name })
+    expect(second.items.map(({ id, name }) => [id, name])).toEqual([
+      ['agents:same', expected],
+      ['paintings:same', 'Painting'],
+      ['assistants:same', 'Assistant'],
+      ['files:same', 'File.txt']
+    ])
+  })
+
   it('pages across all six domains without including active content or background sessions', () => {
     seedArchive()
     dbh.db

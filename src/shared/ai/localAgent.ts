@@ -36,6 +36,19 @@ export function isSelectableAgent(agent: Pick<AgentEntity, 'type' | 'localRuntim
   )
 }
 
+export function getLocalAgentPresetDisplayName(preset: LocalAgentPreset, savedName?: string) {
+  if ((preset.id === 'qoder' || preset.id === 'qoder-global') && (savedName === 'Qoder' || savedName === 'Qoder CN'))
+    return preset.name
+  if (preset.id === 'codebuddy-code' && (savedName === 'Codebuddy Code' || savedName === 'CodeBuddy Code'))
+    return preset.name
+  return savedName ?? preset.name
+}
+
+export function resolveLocalAgentDisplayName(presetId: string | undefined, savedName?: string | null): string {
+  const preset = getLocalAgentPreset(presetId)
+  return preset ? getLocalAgentPresetDisplayName(preset, savedName ?? undefined) : (savedName ?? '')
+}
+
 export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {
   return LOCAL_AGENT_PRESETS.find(
     (preset) =>
