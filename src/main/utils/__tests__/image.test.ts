@@ -1,11 +1,15 @@
+import UPNG from '@pdf-lib/upng'
+import { makeRepeatedFrameApng } from '@test-helpers/file/animatedPng'
 import sharp from 'sharp'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   clampImageForModel,
   compactHistoricalImage,
   cropPng,
   fitImageToWireBudget,
+  ImageDecodeBudgetError,
+  padApng,
   reencodeAsJpeg,
   reencodeImageSameDimensions,
   transcodeToEntityWebp
@@ -66,8 +70,183 @@ describe('clampImageForModel', () => {
     await expect(clampImageForModel(new Uint8Array(PNG_1X1))).resolves.toBeNull()
   })
 
+  it('returns null for an animated WebP whose frames already fit', async () => {
+    const raw = Buffer.concat([
+      Buffer.alloc(1000 * 1000 * 4, 80),
+      Buffer.alloc(1000 * 1000 * 4, 160),
+      Buffer.alloc(1000 * 1000 * 4, 240)
+    ])
+    const bytes = await sharp(raw, { raw: { width: 1000, height: 3000, channels: 4, pageHeight: 1000 } })
+      .webp({ delay: [100, 100, 100] })
+      .toBuffer()
+
+    await expect(clampImageForModel(bytes)).resolves.toBeNull()
+  })
+
+  it('applies EXIF orientation before resizing a JPEG', async () => {
+    const bytes = await sharp({ create: { width: 4000, height: 1000, channels: 3, background: '#ff0000' } })
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toBuffer()
+
+    const out = await clampImageForModel(bytes, 2000, 'preserve')
+
+    expect(await sharp(out!).metadata()).toMatchObject({ format: 'jpeg', width: 500, height: 2000 })
+  })
+
+  it('preserves APNG frames and delays while resizing', async () => {
+    const width = 3000
+    const height = 1000
+    const frame = (red: number) => {
+      const rgba = new Uint8Array(width * height * 4)
+      for (let index = 0; index < rgba.length; index += 4) {
+        rgba[index] = red
+        rgba[index + 3] = 255
+      }
+      return rgba.buffer
+    }
+    const bytes = Buffer.from(UPNG.encode([frame(40), frame(200)], width, height, 0, [100, 200]))
+
+    const out = await clampImageForModel(bytes, 2000, 'preserve')
+
+    const decoded = UPNG.decode(out!.buffer.slice(out!.byteOffset, out!.byteOffset + out!.byteLength) as ArrayBuffer)
+    expect(decoded.width).toBe(2000)
+    expect(decoded.height).toBe(667)
+    expect(decoded.frames.map((entry) => entry.delay)).toEqual([100, 200])
+    expect(UPNG.toRGBA8(decoded)).toHaveLength(2)
+  })
+
   it('throws on undecodable input', async () => {
     await expect(clampImageForModel(new Uint8Array([1, 2, 3]))).rejects.toThrow()
+  })
+
+  it('retains both edges of every panoramic APNG frame when the resized height rounds up', async () => {
+    const width = 6000
+    const height = 5
+    const frame = (green: number) => {
+      const rgba = new Uint8Array(width * height * 4)
+      for (let pixel = 0; pixel < width * height; pixel++) {
+        const x = pixel % width
+        rgba.set([x < 100 ? 255 : 0, green, x >= width - 100 ? 255 : 0, 255], pixel * 4)
+      }
+      return rgba.buffer
+    }
+    const bytes = Buffer.from(UPNG.encode([frame(0), frame(255)], width, height, 0, [100, 200]))
+
+    const out = await clampImageForModel(bytes, 2000, 'preserve')
+
+    const decoded = UPNG.decode(out!.buffer.slice(out!.byteOffset, out!.byteOffset + out!.byteLength) as ArrayBuffer)
+    expect([decoded.width, decoded.height]).toEqual([2000, 2])
+    const frames = UPNG.toRGBA8(decoded)
+    expect(frames).toHaveLength(2)
+    for (const [index, data] of frames.entries()) {
+      const pixels = new Uint8Array(data)
+      expect([...pixels.slice(0, 4)]).toEqual([255, index * 255, 0, 255])
+      expect([...pixels.slice(-4)]).toEqual([0, index * 255, 255, 255])
+    }
+  })
+
+  it('counts decoder buffers before expanding an APNG whose frame pixels alone would fit', async () => {
+    const png = await sharp({ create: { width: 3000, height: 3000, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    const bytes = makeRepeatedFrameApng(png, 2)
+    // Two input and two output frames account for only 26M pixels, but the decoder
+    // also retains inflated scanlines and multiple full-size compositing canvases.
+    const decode = vi.spyOn(UPNG, 'decode').mockImplementation(() => {
+      throw new Error('unexpected APNG decode')
+    })
+    try {
+      await expect(clampImageForModel(bytes, 2000, 'preserve')).rejects.toThrow(ImageDecodeBudgetError)
+      expect(decode).not.toHaveBeenCalled()
+    } finally {
+      decode.mockRestore()
+    }
+  })
+
+  it('keeps the first-frame resize for tool results without expanding the animation', async () => {
+    const png = await sharp({ create: { width: 2100, height: 12, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    const out = await clampImageForModel(makeRepeatedFrameApng(png, 2))
+    expect(await sharp(out!).metadata()).toMatchObject({ width: 2000, height: 11 })
+    expect(Buffer.from(out!).includes('acTL')).toBe(false)
+  })
+
+  it('refuses an APNG whose aggregate frame expansion exceeds the decode budget', async () => {
+    // A small file can declare a huge canvas and many frames: decoding would expand
+    // width × height × frames RGBA buffers in memory (here 72M pixels ≈ 288 MB).
+    // The budget must reject it from the header alone, before any decode work.
+    const big = await sharp({ create: { width: 3000, height: 3000, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    const bytes = makeRepeatedFrameApng(big, 8)
+
+    await expect(clampImageForModel(bytes, 2000, 'preserve')).rejects.toThrow(ImageDecodeBudgetError)
+  })
+
+  it('counts actual frame records when acTL understates the frame count', async () => {
+    // 2001×100×320 frames is just over budget while the declared single frame is far
+    // below it, so trusting acTL would let the expansion through.
+    const wide = await sharp({ create: { width: 2001, height: 100, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    const bytes = makeRepeatedFrameApng(wide, 320, 1)
+
+    await expect(clampImageForModel(bytes, 2000, 'preserve')).rejects.toThrow(ImageDecodeBudgetError)
+  })
+})
+
+describe('padApng', () => {
+  it('rejects excessive frame counts even when tiny canvases fit the pixel budget', async () => {
+    const bytes = makeRepeatedFrameApng(PNG_1X1, 4097)
+    await expect(padApng(bytes, 1, 1, 15, 15)).rejects.toThrow(ImageDecodeBudgetError)
+  })
+
+  it('refuses output whose padded frames exceed the decode budget before decoding', async () => {
+    // Source and padded output are each under budget (12M and 60M pixels), but
+    // both frame sets coexist during padding and their 72M-pixel total is not.
+    const narrow = await sharp({ create: { width: 2000, height: 3, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    const bytes = makeRepeatedFrameApng(narrow, 2000)
+
+    await expect(padApng(bytes, 2000, 3, 2000, 15)).rejects.toThrow(ImageDecodeBudgetError)
+  })
+
+  const frame = (red: number, width: number, height: number) => {
+    const rgba = new Uint8Array(width * height * 4)
+    for (let index = 0; index < rgba.length; index += 4) {
+      rgba[index] = red
+      rgba[index + 3] = 255
+    }
+    return rgba.buffer
+  }
+
+  it('pads every frame to the target dimensions without dropping the animation', async () => {
+    const width = 20
+    const height = 4
+    const bytes = Buffer.from(
+      UPNG.encode([frame(40, width, height), frame(200, width, height)], width, height, 0, [100, 200])
+    )
+
+    const out = await padApng(bytes, width, height, 20, 15)
+
+    const decoded = UPNG.decode(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer)
+    expect(decoded.width).toBe(20)
+    expect(decoded.height).toBe(15)
+    expect(decoded.frames.map((entry) => entry.delay)).toEqual([100, 200])
+    const rgba8 = UPNG.toRGBA8(decoded)
+    expect(rgba8).toHaveLength(2)
+    // First frame keeps its red level inside the centered content region (5 padding rows on top);
+    // the padding rows themselves are white.
+    const first = new Uint8Array(rgba8[0])
+    expect(first[5 * 20 * 4]).toBe(40)
+    expect([first[0], first[1], first[2], first[3]]).toEqual([255, 255, 255, 255])
+    const paddingPixel = (15 - 1) * 20 * 4
+    expect([first[paddingPixel], first[paddingPixel + 1], first[paddingPixel + 2], first[paddingPixel + 3]]).toEqual([
+      255, 255, 255, 255
+    ])
   })
 })
 
@@ -128,7 +307,14 @@ describe('reencodeAsJpeg', () => {
   })
 })
 
-describe('animated image guards (Finding #11)', () => {
+describe('animated image guards', () => {
+  it('keeps APNG frames intact in current and historical image budget passes', async () => {
+    const bytes = makeRepeatedFrameApng(await makeTwoTonePng(), 2)
+    await expect(reencodeImageSameDimensions(bytes)).resolves.toBeNull()
+    await expect(compactHistoricalImage(bytes)).resolves.toBeNull()
+    await expect(fitImageToWireBudget(bytes, 64 * 1024)).resolves.toBeNull()
+  })
+
   it('skips reencodeImageSameDimensions and compactHistoricalImage for animated multi-frame WebP', async () => {
     const frame1 = await sharp({ create: { width: 16, height: 16, channels: 4, background: '#ff0000ff' } })
       .png()

@@ -3,6 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import UPNG from '@pdf-lib/upng'
+import { makeRepeatedFrameApng } from '@test-helpers/file/animatedPng'
 import sharp from 'sharp'
 import type * as SharpModule from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -216,10 +218,82 @@ describe('attachment image padding', () => {
   it.each([
     [1000, 15],
     [15, 1000],
+    [8000, 16],
     [15, 15]
   ])('retains compliant %i×%i encoded bytes', async (width, height) => {
     const part = partFor(await input(width, height))
     expect(await materializeNativeFilePart(part)).toEqual(part)
+  })
+
+  it('resizes a PNG just over the 8000 pixel limit', async () => {
+    const result = await materializeNativeFilePart(partFor(await input(8001, 80)))
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    expect(await sharp(output).metadata()).toMatchObject({ width: 2000, height: 20 })
+  })
+
+  it('keeps text legible on long screenshots that need a provider resize', async () => {
+    const part = partFor(await input(1080, 10000))
+    const result = await materializeNativeFilePart(part)
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    expect(await sharp(output).metadata()).toMatchObject({ width: 442, height: 4096 })
+  })
+
+  it('downscales an oversized image before applying the minimum-edge padding', async () => {
+    const part = partFor(await input(9000, 4))
+
+    const result = await materializeNativeFilePart(part)
+
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    expect(await sharp(output).metadata()).toMatchObject({ format: 'png', width: 2000, height: 15 })
+  })
+
+  it('retains compliant animated WebP bytes unchanged', async () => {
+    const raw = Buffer.concat([
+      Buffer.alloc(1000 * 1000 * 4, 80),
+      Buffer.alloc(1000 * 1000 * 4, 160),
+      Buffer.alloc(1000 * 1000 * 4, 240)
+    ])
+    const bytes = await sharp(raw, { raw: { width: 1000, height: 3000, channels: 4, pageHeight: 1000 } })
+      .webp({ delay: [100, 100, 100] })
+      .toBuffer()
+    const part = filePart({ url: `data:image/webp;base64,${bytes.toString('base64')}`, mediaType: 'image/webp' })
+
+    expect(await materializeNativeFilePart(part)).toEqual(part)
+  })
+
+  it('preserves APNG frames while downscaling an oversized attachment', async () => {
+    const width = 9000
+    const height = 300
+    const frame = (red: number) => {
+      const rgba = new Uint8Array(width * height * 4)
+      for (let index = 0; index < rgba.length; index += 4) {
+        rgba[index] = red
+        rgba[index + 3] = 255
+      }
+      return rgba.buffer
+    }
+    const bytes = Buffer.from(UPNG.encode([frame(40), frame(200)], width, height, 0, [100, 200]))
+    const part = partFor(bytes)
+
+    const result = await materializeNativeFilePart(part)
+
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    const decoded = UPNG.decode(output.buffer.slice(output.byteOffset, output.byteOffset + output.byteLength))
+    expect(decoded.width).toBe(2000)
+    expect(decoded.height).toBe(67)
+    expect(decoded.frames.map((entry) => entry.delay)).toEqual([100, 200])
+    expect(UPNG.toRGBA8(decoded)).toHaveLength(2)
+  })
+
+  it('preserves the original delay fractions through both APNG resizing and padding', async () => {
+    const bytes = makeRepeatedFrameApng(await input(9000, 20), 2)
+    const result = await materializeNativeFilePart(partFor(bytes))
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    const first = output.indexOf('fcTL')
+    const second = output.indexOf('fcTL', first + 4)
+    expect(await sharp(output).metadata()).toMatchObject({ width: 2000, height: 15 })
+    expect([output.readUInt16BE(first + 24), output.readUInt16BE(first + 26)]).toEqual([66, 1])
+    expect([output.readUInt16BE(second + 24), output.readUInt16BE(second + 26)]).toEqual([1, 3])
   })
 
   it('pads a percent-encoded image', async () => {
@@ -240,6 +314,66 @@ describe('attachment image padding', () => {
     })
     try {
       expect(await materializeNativeFilePart(part)).toEqual(part)
+    } finally {
+      extend.mockRestore()
+    }
+  })
+
+  it('resizes an oversized GIF without losing frames, timing or loop count', async () => {
+    const width = 9000
+    const pageHeight = 90
+    const frame = (value: number) => Buffer.alloc(width * pageHeight * 3, value)
+    const bytes = await sharp(Buffer.concat([frame(40), frame(200)]), {
+      raw: { width, height: pageHeight * 2, channels: 3, pageHeight }
+    })
+      .gif({ delay: [100, 200], loop: 3 })
+      .toBuffer()
+    const part = filePart({ url: `data:image/gif;base64,${bytes.toString('base64')}`, mediaType: 'image/gif' })
+    const result = await materializeNativeFilePart(part)
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    const decoded = sharp(output, { animated: true })
+    expect(await decoded.metadata()).toMatchObject({
+      width: 2000,
+      pageHeight: 20,
+      pages: 2,
+      delay: [100, 200],
+      loop: 3
+    })
+    const pixels = await decoded.removeAlpha().raw().toBuffer()
+    expect(pixels[2000 * 10 * 3]).toBe(40)
+    expect(pixels[2000 * 30 * 3]).toBe(200)
+  })
+
+  it('rejects an oversized animation above the aggregate decode budget', async () => {
+    const gif = await sharp(await input(19, 19))
+      .gif()
+      .toBuffer()
+    const part = filePart({ url: `data:image/gif;base64,${gif.toString('base64')}`, mediaType: 'image/gif' })
+    const metadata = vi.spyOn(sharp.prototype, 'metadata').mockResolvedValueOnce({
+      format: 'gif',
+      width: 9000,
+      height: 500,
+      pages: 25
+    })
+    try {
+      expect(await materializeNativeFilePart(part)).toBeNull()
+    } finally {
+      metadata.mockRestore()
+    }
+  })
+
+  it('does not send the original oversized animation if padding fails after resizing', async () => {
+    const width = 9000
+    const raw = Buffer.concat([Buffer.alloc(width * 3, 40), Buffer.alloc(width * 3, 200)])
+    const bytes = await sharp(raw, { raw: { width, height: 2, channels: 3, pageHeight: 1 } })
+      .gif({ delay: [100, 200] })
+      .toBuffer()
+    const part = filePart({ url: `data:image/gif;base64,${bytes.toString('base64')}`, mediaType: 'image/gif' })
+    const extend = vi.spyOn(sharp.prototype, 'extend').mockImplementationOnce(() => {
+      throw new Error('encoder failed')
+    })
+    try {
+      expect(await materializeNativeFilePart(part)).toBeNull()
     } finally {
       extend.mockRestore()
     }
@@ -276,6 +410,43 @@ describe('attachment image padding', () => {
     expect(pixels[((15 + 5) * 15 + 5) * 3]).toBe(200)
   })
 
+  it('keeps an APNG animated when it only needs minimum-edge padding', async () => {
+    const width = 20
+    const height = 4
+    const frame = (red: number) => {
+      const rgba = new Uint8Array(width * height * 4)
+      for (let index = 0; index < rgba.length; index += 4) {
+        rgba[index] = red
+        rgba[index + 3] = 255
+      }
+      return rgba.buffer
+    }
+    const bytes = Buffer.from(UPNG.encode([frame(40), frame(200)], width, height, 0, [100, 200]))
+    const part = partFor(bytes)
+
+    const result = await materializeNativeFilePart(part)
+
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    const decoded = UPNG.decode(output.buffer.slice(output.byteOffset, output.byteOffset + output.byteLength))
+    expect([decoded.width, decoded.height]).toEqual([20, 15])
+    expect(decoded.frames.map((entry) => entry.delay)).toEqual([100, 200])
+    const frames = UPNG.toRGBA8(decoded)
+    expect(frames).toHaveLength(2)
+    // Frame contents survive the padding: red levels intact inside the centered content region.
+    expect(new Uint8Array(frames[0])[5 * 20 * 4]).toBe(40)
+    expect(new Uint8Array(frames[1])[5 * 20 * 4]).toBe(200)
+  })
+
+  it('drops an APNG attachment whose frame expansion exceeds the decode budget', async () => {
+    // The same valid 9000 px strip fits at two frames but exceeds 64M decoded pixels at 72.
+    const strip = await input(9000, 100)
+    const control = await materializeNativeFilePart(partFor(makeRepeatedFrameApng(strip, 2)))
+    expect(await sharp(Buffer.from(control!.url.split(',')[1], 'base64')).metadata()).toMatchObject({ width: 2000 })
+    const part = partFor(makeRepeatedFrameApng(strip, 72))
+
+    expect(await materializeNativeFilePart(part)).toBeNull()
+  })
+
   it('normalizes managed, legacy, and rescued files without altering stored bytes', async () => {
     const bytes = await input(4, 4)
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-pad-'))
@@ -301,6 +472,22 @@ describe('attachment image padding', () => {
 })
 
 describe('materializeNativeFilePart — repeated history images', () => {
+  it('reuses large re-encoded MPF JPEGs on subsequent turns', async () => {
+    const pixels = Buffer.alloc(512 * 512 * 3)
+    for (let i = 0; i < pixels.length; i++) pixels[i] = (i * 31 + (i >> 4)) & 255
+    const jpeg = await sharp(pixels, { raw: { width: 512, height: 512, channels: 3 } })
+      .jpeg()
+      .toBuffer()
+    const mpf = Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe2, 0, 6, 77, 80, 70, 0]), jpeg.subarray(2)])
+    const part = filePart({ url: `data:image/jpeg;base64,${mpf.toString('base64')}`, mediaType: 'image/jpeg' })
+    const first = await materializeNativeFilePart(part)
+    expect(first?.url).not.toBe(part.url)
+    expect(first?.url.length).toBeGreaterThan(64 * 1024)
+    const decodes = sharpCalls.count
+    expect(await materializeNativeFilePart({ ...part })).toEqual(first)
+    expect(sharpCalls.count).toBe(decodes)
+  })
+
   it('decodes each image once and repeats the same valid, padded and rejected decisions', async () => {
     const image = (edge: number) =>
       sharp({ create: { width: edge, height: edge, channels: 3, background: '#808080' } })
@@ -399,7 +586,8 @@ describe('compressImagePayload — CherryIN image compression', () => {
 
       const outBytes = Buffer.from(out!.base64, 'base64')
       expect(await sharp(outBytes).metadata()).toMatchObject({ format: 'jpeg', width: 2000, height: 1250 })
-      expect(await fs.readFile(imgPath)).toEqual(png)
+      // Compare the original bytes without materializing millions of indexed properties.
+      expect((await fs.readFile(imgPath)).equals(png)).toBe(true)
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true })
     }

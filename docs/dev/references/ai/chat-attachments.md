@@ -79,14 +79,22 @@ Decided per file part in `prepareChatMessages`
   audio but excludes video; Vercel AI Gateway Astra keeps text/image only.
   AiHubMix Astra Responses accepts native audio with the same format and size
   checks; video remains gated because its Files API cannot host these uploads.
-  Locally decoded PNG, JPEG, WebP, and GIF images with a short edge below the
-  15 px attachment compatibility target are padded with opaque white before
-  the request bytes leave the main process; stored FileEntry and persisted message
-  part bytes remain unchanged. Compliant images and inputs outside the strict
-  decoder, including remote URLs and AVIF/HEIC, pass through unchanged; images
-  that cannot be padded are also sent unchanged. Each decision (valid, rejected or
-  padded) is cached by a SHA-256 digest of the data URL in a bounded 512-entry
-  LRU, so a history image repeated across model calls is decoded only once. This prevents providers such as
+  The main process resizes local PNG, JPEG, WebP and GIF attachments with an edge
+  over 8000 px to fit within 2000 px, preserving format, animation and frame timing.
+  For long screenshots with a short edge of at least 768 px, the long edge can
+  reach 4096 px to keep text readable.
+  It then pads edges shorter than 15 px with opaque white. Stored FileEntry and
+  persisted message part bytes remain unchanged. Compliant images, remote URLs
+  and formats outside the strict decoder, including AVIF/HEIC, pass through unchanged.
+  A failed resize or subsequent padding step produces a per-file failure note.
+  Padding alone can fall back to the original image. APNG transforms reject invalid
+  frame records, more than 4096 frames, or an estimated working set above 256 MB
+  for compressed data, scanlines, compositing and encoding. These failures also
+  produce a per-file note.
+  Oversized GIF and WebP images that exceed 100 million pixels across all frames
+  also produce a per-file note. A 512-entry LRU caches unchanged and rejected
+  images by SHA-256 digest of the data URL. Replacement images share the 32 MiB
+  compression cache, with a 4 MiB limit per encoded payload. Padding prevents providers such as
   Volcengine Ark from rejecting the whole request and aborting the turn when an
   image edge is below their minimum. For CherryIN requests, the serving model's
   `cherryin-image-compression` request middleware
@@ -103,7 +111,7 @@ Decided per file part in `prepareChatMessages`
   strictly shorter. Placing compression on the serving
   model's middleware keeps the upstream prompt untouched so cross-provider
   fallbacks never inherit compressed bytes from CherryIN, while a CherryIN
-  fallback still compresses on its own attempt. Animated GIF/WebP inputs and
+  fallback still compresses on its own attempt. Animated PNG/GIF/WebP inputs and
   image generation/editing paths stay untouched; `imageValidations` remains a
   lightweight 512-entry validation/padding cache, while compressed payloads live
   in a separate 32 MiB byte-bounded LRU (skipping single outputs above 4 MiB,

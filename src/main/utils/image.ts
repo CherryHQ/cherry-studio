@@ -1,11 +1,34 @@
+import { crc32 } from 'node:zlib'
+
+import UPNG from '@pdf-lib/upng'
 import { fileTypeFromBuffer } from 'file-type'
 
 /** Target square dimension for normalized entity images (avatar / logo). */
 const ENTITY_IMAGE_DIMENSION = 128
 /** Decode-work bound: a small file can still declare huge dimensions (bomb). */
 const MAX_ENTITY_INPUT_PIXELS = 100_000_000
+/** Estimate the working set before UPNG allocates any frame buffers. */
+const MAX_APNG_TRANSFORM_BYTES = 256_000_000
+// Tiny frames still need separate decoder records, buffers and encoder state.
+const MAX_APNG_TRANSFORM_FRAMES = 4096
+
+/** Thrown when image bytes cannot be decoded safely. */
+export class ImageDecodeError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ImageDecodeError'
+  }
+}
+
+/** Thrown when an APNG's aggregate frame expansion would exceed the decode budget. */
+export class ImageDecodeBudgetError extends ImageDecodeError {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ImageDecodeBudgetError'
+  }
+}
 /** Longest edge for model-bound images. Every vision provider downscales below this on its own
- *  (Anthropic 1568, DeepSeek ~1300-equivalent), but an 8192+ edge is a hard provider reject.
+ *  (Anthropic 1568, DeepSeek ~1300-equivalent), but providers can reject oversized images.
  *  ponytail: one constant for all providers; make it a `Model` field if one ever needs more. */
 const MODEL_IMAGE_MAX_EDGE = 2000
 
@@ -48,14 +71,195 @@ export async function transcodeToPng(bytes: Uint8Array): Promise<Uint8Array> {
  */
 export async function clampImageForModel(
   bytes: Uint8Array,
-  maxEdge: number = MODEL_IMAGE_MAX_EDGE
+  maxEdge: number = MODEL_IMAGE_MAX_EDGE,
+  animation: 'first-frame' | 'preserve' = 'first-frame'
 ): Promise<Uint8Array | null> {
   const sharp = (await import('sharp')).default
-  const image = sharp(bytes, { failOn: 'none' })
-  const { width, height } = await image.metadata()
+  const probe = sharp(bytes, { failOn: 'none' })
+  const metadata = await probe.metadata()
+  const { width } = metadata
+  // For multi-page images `height` can report the stacked total while `pageHeight` is the
+  // per-frame dimension; the provider edge limits apply per frame.
+  const height = metadata.pageHeight ?? metadata.height
   if (!width || !height) throw new Error('could not read image dimensions')
   if (width <= maxEdge && height <= maxEdge) return null
-  return image.resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true }).toBuffer()
+  // Tool results and OCR only need the first frame. Chat attachments opt into animation.
+  if (animation === 'first-frame') {
+    return probe.resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true }).toBuffer()
+  }
+  if (isApng(bytes)) return clampApng(bytes, width, height, maxEdge)
+  return sharp(bytes, { failOn: 'none', animated: true })
+    .rotate()
+    .resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true })
+    .toBuffer()
+}
+
+type ApngInfo = {
+  frameCount: number
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+
+function invalidApng(message: string): never {
+  throw new ImageDecodeError(`Invalid APNG: ${message}`)
+}
+
+/** Parse animation metadata from the actual frame-control records; acTL's count is attacker-controlled. */
+function readApngInfo(bytes: Uint8Array, onFrame?: (offset: number, index: number) => void): ApngInfo | null {
+  if (bytes.length < 8 || PNG_SIGNATURE.some((byte, index) => bytes[index] !== byte)) return null
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let offset = 8
+  let canvasWidth = 0
+  let canvasHeight = 0
+  let hasActl = false
+  let frameCount = 0
+
+  while (offset + 12 <= bytes.length) {
+    const length = view.getUint32(offset)
+    if (length > bytes.length - offset - 12) invalidApng('truncated chunk')
+    const type = String.fromCharCode(
+      view.getUint8(offset + 4),
+      view.getUint8(offset + 5),
+      view.getUint8(offset + 6),
+      view.getUint8(offset + 7)
+    )
+    const dataOffset = offset + 8
+    if (type === 'IHDR') {
+      if (length !== 13) invalidApng('invalid IHDR length')
+      canvasWidth = view.getUint32(dataOffset)
+      canvasHeight = view.getUint32(dataOffset + 4)
+      if (!canvasWidth || !canvasHeight) invalidApng('empty canvas')
+    } else if (type === 'acTL') {
+      if (length !== 8) invalidApng('invalid acTL length')
+      hasActl = true
+    } else if (type === 'fcTL') {
+      if (!hasActl || length !== 26 || !canvasWidth || !canvasHeight) invalidApng('invalid frame control record')
+      const frameWidth = view.getUint32(dataOffset + 4)
+      const frameHeight = view.getUint32(dataOffset + 8)
+      const xOffset = view.getUint32(dataOffset + 12)
+      const yOffset = view.getUint32(dataOffset + 16)
+      if (!frameWidth || !frameHeight || xOffset + frameWidth > canvasWidth || yOffset + frameHeight > canvasHeight) {
+        invalidApng(`frame ${frameCount + 1} exceeds the canvas bounds`)
+      }
+      onFrame?.(dataOffset, frameCount)
+      frameCount++
+    } else if (type === 'IDAT' && !hasActl) {
+      return null
+    }
+    offset += length + 12
+    if (type === 'IEND') break
+  }
+
+  if (!hasActl) return null
+  if (!frameCount) invalidApng('missing frame control records')
+  return { frameCount }
+}
+
+export function isApng(bytes: Uint8Array): boolean {
+  return readApngInfo(bytes) !== null
+}
+
+function assertApngBudget(
+  encodedBytes: number,
+  width: number,
+  height: number,
+  outputWidth: number,
+  outputHeight: number,
+  frameCount: number
+) {
+  // UPNG.decode retains inflated scanlines, possibly including a separate default
+  // image. Allow 16-bit RGBA and two bytes of scanline overhead per row.
+  const scanlines = (width * 8 + 2) * height * (frameCount + 1)
+  // toRGBA8 retains each snapshot alongside current, previous, empty and tile buffers.
+  const canvases = width * height * 4 * (frameCount + 4)
+  // Count the resized frames, encoder copies, filtered data and encoded output.
+  const output = outputWidth * outputHeight * 4 * frameCount * 4
+  // The source slice, IDAT and fdAT buffers and a compressed frame can coexist.
+  if (encodedBytes * 4 + scanlines + canvases + output > MAX_APNG_TRANSFORM_BYTES) {
+    throw new ImageDecodeBudgetError(
+      `APNG decode/output expansion of ${width}x${height}+${outputWidth}x${outputHeight} across ${frameCount} frames exceeds the decode budget`
+    )
+  }
+}
+
+async function transformApng(
+  bytes: Uint8Array,
+  width: number,
+  height: number,
+  outputWidth: number,
+  outputHeight: number,
+  operation: 'resize' | 'pad'
+): Promise<Uint8Array> {
+  const frameOffsets: number[] = []
+  const info = readApngInfo(bytes, (offset, index) => {
+    if (index >= MAX_APNG_TRANSFORM_FRAMES) throw new ImageDecodeBudgetError('APNG exceeds the frame budget')
+    frameOffsets.push(offset)
+  })
+  if (!info) invalidApng('missing animation control chunk')
+  assertApngBudget(bytes.byteLength, width, height, outputWidth, outputHeight, info.frameCount)
+  const source = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+  const decoded = UPNG.decode(source)
+  const frames = UPNG.toRGBA8(decoded)
+  const sharp = (await import('sharp')).default
+  const horizontal = outputWidth - width
+  const vertical = outputHeight - height
+
+  // Replace each frame in order so only one native pipeline is queued at a time.
+  for (const [index, frame] of frames.entries()) {
+    const pipeline = sharp(Buffer.from(frame), { raw: { width, height, channels: 4 } })
+    if (operation === 'resize') {
+      // Both dimensions are already scaled. Cover would crop the edges when one rounds up.
+      pipeline.resize(outputWidth, outputHeight, { fit: 'fill' })
+    } else {
+      pipeline.extend({
+        left: Math.floor(horizontal / 2),
+        right: Math.ceil(horizontal / 2),
+        top: Math.floor(vertical / 2),
+        bottom: Math.ceil(vertical / 2),
+        background: { r: 255, g: 255, b: 255, alpha: 1 }
+      })
+    }
+    const output = await pipeline.raw().toBuffer()
+    frames[index] = output.buffer.slice(output.byteOffset, output.byteOffset + output.byteLength)
+  }
+
+  const encode: (
+    imgs: ArrayBuffer[],
+    w: number,
+    h: number,
+    cnum: number,
+    dels?: number[],
+    tabs?: { loop?: number }
+  ) => ArrayBuffer = UPNG.encode
+  const output = Buffer.from(
+    encode(frames, outputWidth, outputHeight, 0, [], { loop: decoded.tabs.acTL?.num_plays ?? 0 })
+  )
+  // UPNG writes 16-bit milliseconds. Restore each original fcTL numerator and denominator, then its CRC.
+  const encoded = readApngInfo(output, (offset, index) => {
+    const sourceOffset = frameOffsets[index] + 20
+    output.set(bytes.subarray(sourceOffset, sourceOffset + 4), offset + 20)
+    output.writeUInt32BE(crc32(output.subarray(offset - 4, offset + 26)), offset + 26)
+  })
+  if ((encoded?.frameCount ?? 1) !== info.frameCount) invalidApng('frame count changed during encoding')
+  return output
+}
+
+/** Pad each frame before encoding so a single-canvas PNG encoder cannot flatten the animation. */
+export function padApng(
+  bytes: Uint8Array,
+  width: number,
+  height: number,
+  padWidth: number,
+  padHeight: number
+): Promise<Uint8Array> {
+  return transformApng(bytes, width, height, padWidth, padHeight, 'pad')
+}
+
+function clampApng(bytes: Uint8Array, width: number, height: number, maxEdge: number): Promise<Uint8Array> {
+  const scale = maxEdge / Math.max(width, height)
+  const resizedWidth = Math.max(1, Math.round(width * scale))
+  const resizedHeight = Math.max(1, Math.round(height * scale))
+  return transformApng(bytes, width, height, resizedWidth, resizedHeight, 'resize')
 }
 
 /**
@@ -79,7 +283,7 @@ export async function reencodeImageSameDimensions(
 ): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
   const sharp = (await import('sharp')).default
   const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
-  if ((pages ?? 1) > 1) return null
+  if ((pages ?? 1) > 1 || isApng(bytes)) return null
   if (hasAlpha) {
     const data = await sharp(bytes, { failOn: 'none' }).rotate().webp({ quality }).toBuffer()
     return { data, mimeType: 'image/webp' }
@@ -109,7 +313,7 @@ export async function compactHistoricalImage(
   const targetWireBytes = options?.targetWireBytes ?? 384 * 1024
   const sharp = (await import('sharp')).default
   const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
-  if ((pages ?? 1) > 1) return null
+  if ((pages ?? 1) > 1 || isApng(bytes)) return null
 
   const renderAt = (quality: number) => {
     const pipeline = sharp(bytes, { failOn: 'none' })
@@ -152,7 +356,7 @@ export async function fitImageToWireBudget(
 ): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
   const sharp = (await import('sharp')).default
   const { width, height, hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
-  if ((pages ?? 1) > 1) return null
+  if ((pages ?? 1) > 1 || isApng(bytes)) return null
 
   const sourceMaxEdge = width && height ? Math.max(width, height) : undefined
   const mimeType: 'image/jpeg' | 'image/webp' = hasAlpha ? 'image/webp' : 'image/jpeg'

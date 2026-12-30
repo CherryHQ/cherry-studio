@@ -22,6 +22,7 @@ import mime from 'mime'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { read as fsRead } from '@main/utils/file'
+import { clampImageForModel, ImageDecodeError, isApng, padApng } from '@main/utils/image'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -31,8 +32,9 @@ const logger = loggerService.withContext('ai:fileProcessor')
 // This is an attachment compatibility target, not a universal provider minimum.
 const MIN_ATTACHMENT_IMAGE_EDGE = 15
 const MAX_IMAGE_VALIDATIONS = 512
-/** Lightweight validation/padding decisions by data URL digest: `null` rejects, otherwise carries padded URL/mediaType. */
-const imageValidations = new Map<string, { url?: string; mediaType?: string } | null>()
+const MAX_ATTACHMENT_IMAGE_EDGE = 8000
+/** Unchanged or rejected images by data URL digest. Replacement bytes use the bounded payload cache. */
+const imageValidations = new Map<string, boolean>()
 const MAX_ATTACHMENT_IMAGE_PIXELS = 100_000_000
 const MAX_COMPRESSED_IMAGE_EDGE = 2000
 const MAX_LONG_SCREENSHOT_EDGE = 4096
@@ -242,18 +244,26 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
   if (known !== undefined) {
     imageValidations.delete(key)
     imageValidations.set(key, known)
-    return (
-      known &&
-      (known.url
-        ? { ...normalized, url: known.url, ...(known.mediaType ? { mediaType: known.mediaType } : {}) }
-        : normalized)
-    )
+    return known ? normalized : null
+  }
+  const replacementKey = `validation:${key}`
+  const replacement = compressedImages.get(replacementKey)
+  if (replacement) {
+    return {
+      ...normalized,
+      mediaType: replacement.mediaType,
+      url: `data:${replacement.mediaType};base64,${replacement.base64}`
+    }
   }
   const validated = await validateImage(normalized)
-  imageValidations.set(
-    key,
-    validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
-  )
+  if (validated && validated !== normalized) {
+    compressedImages.setCompressed(replacementKey, {
+      mediaType: validated.mediaType,
+      base64: validated.url.slice(validated.url.indexOf(',') + 1)
+    })
+    return validated
+  }
+  imageValidations.set(key, validated !== null)
   if (imageValidations.size > MAX_IMAGE_VALIDATIONS) imageValidations.delete(imageValidations.keys().next().value!)
   return validated
 }
@@ -311,6 +321,10 @@ export async function compressImagePayload(
     const sharp = (await import('sharp')).default
     const decodeOptions = { failOn: 'error', limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS } as const
     const animated = /^image\/(?:gif|webp)$/i.test(mediaType)
+    if (isApng(bytes)) {
+      cache.recordUnchanged(cacheKey)
+      return null
+    }
     const metadata = await sharp(bytes, { ...decodeOptions, animated }).metadata()
     if ((metadata.pages ?? 1) > 1) {
       cache.recordUnchanged(cacheKey)
@@ -405,38 +419,69 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       // Metadata alone accepts truncated pixel data. Decode before passing through.
       await image.stats()
     }
+    // Probe one frame first. Asking sharp to stack all frames here can exceed its
+    // pixel limit before we know that returning the original would be unsafe.
+    const metadata = await sharp(bytes, decodeOptions).metadata()
+    let width = metadata.width
+    let height = metadata.pageHeight ?? metadata.height
+    if (!width || !height) throw new Error('Image dimensions are unavailable')
+    const requiresResize = Math.max(width, height) > MAX_ATTACHMENT_IMAGE_EDGE
+    if (requiresResize && width * height * (metadata.pages ?? 1) > MAX_ATTACHMENT_IMAGE_PIXELS) {
+      throw new Error('Resizing the animation exceeds the pixel budget')
+    }
     try {
       const animated = /^image\/(?:gif|webp)$/i.test(prepared.mediaType)
-      const metadata = await sharp(bytes, {
-        ...decodeOptions,
-        animated
-      }).metadata()
-      const width = metadata.width
-      const height = metadata.pageHeight ?? metadata.height
-      if (!width || !height) throw new Error('Image dimensions are unavailable')
+      let clamped: Uint8Array | null = null
+      if (requiresResize) {
+        // Apply the screenshot rule before a generic downscale loses the original geometry.
+        const { targetWidth, targetHeight, needsResize } = resolveCompressedDimensions(width, height, 'full')
+        const maxEdge = needsResize ? Math.max(targetWidth, targetHeight) : MAX_COMPRESSED_IMAGE_EDGE
+        clamped = await clampImageForModel(bytes, maxEdge, 'preserve')
+      }
+      if (clamped) {
+        bytes = Buffer.from(clamped)
+        const clampedMetadata = await sharp(bytes, {
+          failOn: 'error',
+          limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS,
+          animated
+        }).metadata()
+        width = clampedMetadata.width
+        height = clampedMetadata.pageHeight ?? clampedMetadata.height
+        if (!width || !height) throw new Error('Clamped image dimensions are unavailable')
+      }
       const padW = Math.max(width, MIN_ATTACHMENT_IMAGE_EDGE)
       const padH = Math.max(height, MIN_ATTACHMENT_IMAGE_EDGE)
-      if (padW === width && padH === height) return prepared
+      const apng = isApng(bytes)
+      if (padW === width && padH === height) {
+        return clamped
+          ? { ...prepared, url: `data:${prepared.mediaType};base64,${Buffer.from(bytes).toString('base64')}` }
+          : prepared
+      }
       if (padW * padH * (metadata.pages ?? 1) > MAX_ATTACHMENT_IMAGE_PIXELS) {
         throw new Error('Padded image exceeds the pixel budget')
       }
-      const horizontal = padW - width
-      const vertical = padH - height
-      const padded = await sharp(bytes, {
-        ...decodeOptions,
-        animated: true
-      })
-        .keepMetadata()
-        .extend({
-          left: Math.floor(horizontal / 2),
-          right: Math.ceil(horizontal / 2),
-          top: Math.floor(vertical / 2),
-          bottom: Math.ceil(vertical / 2),
-          background: { r: 255, g: 255, b: 255, alpha: 1 }
-        })
-        .toBuffer()
-      return { ...prepared, url: `data:${prepared.mediaType};base64,${padded.toString('base64')}` }
+      // sharp's multi-page input path excludes PNG, so padding APNG bytes directly would
+      // flatten the animation to a static image; pad each frame and re-encode instead.
+      const padded = apng
+        ? await padApng(bytes, width, height, padW, padH)
+        : await sharp(bytes, {
+            failOn: 'error',
+            limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS,
+            animated: true
+          })
+            .keepMetadata()
+            .extend({
+              left: Math.floor((padW - width) / 2),
+              right: Math.ceil((padW - width) / 2),
+              top: Math.floor((padH - height) / 2),
+              bottom: Math.ceil((padH - height) / 2),
+              background: { r: 255, g: 255, b: 255, alpha: 1 }
+            })
+            .toBuffer()
+      return { ...prepared, url: `data:${prepared.mediaType};base64,${Buffer.from(padded).toString('base64')}` }
     } catch (error) {
+      // Falling back to the original after a required resize would send the oversized image.
+      if (requiresResize || error instanceof ImageDecodeError) throw error
       logger.warn('Failed to pad image attachment', {
         filename: normalized.filename,
         reason: error instanceof Error ? error.message : String(error)
