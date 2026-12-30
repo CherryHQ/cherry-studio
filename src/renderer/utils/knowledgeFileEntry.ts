@@ -3,9 +3,12 @@ import type { FileMetadata } from '@renderer/types/file'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import { createFilePathHandle } from '@shared/utils/file'
+import { createFilePathHandle, knowledgeSupportedFileExts } from '@shared/utils/file'
 
+import { getFileExtension } from './file'
 import type { KnowledgeAttachment } from './knowledge'
+
+const knowledgeSupportedFileExtSet = new Set<string>(knowledgeSupportedFileExts)
 
 export interface KnowledgeFileItemData {
   source: string
@@ -106,6 +109,9 @@ export const resolveKnowledgeFileMetadataEntryData = async (
   const paths = await ipcApi.request('file.batch_get_physical_paths', { ids: [id.data] })
   const path = paths[id.data]
   if (!path) throw new MissingKnowledgeFileError(file.path, name)
+  if (!knowledgeSupportedFileExtSet.has(getFileExtension(path))) {
+    throw new KnowledgeFileResolveError(`Unsupported knowledge file type for "${name}"`)
+  }
   return resolveKnowledgeFileData(path, name)
 }
 
