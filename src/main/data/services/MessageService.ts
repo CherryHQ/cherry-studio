@@ -62,7 +62,12 @@ import {
   withAnsweredModel
 } from '@shared/data/types/message'
 import { createUniqueModelId, isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import { CLEAR_CONTEXT_PART_TYPE, isBlankUserTurn, readCherryMeta } from '@shared/data/types/uiParts'
+import {
+  CLEAR_CONTEXT_PART_TYPE,
+  isBlankUserTurn,
+  readCherryMeta,
+  withTranslationPart
+} from '@shared/data/types/uiParts'
 
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { getDataService, registerDataService } from './dataServiceRegistry'
@@ -1560,6 +1565,10 @@ export class MessageService {
           })
         }
       }
+      if (dto.translation !== undefined) {
+        const data = updates.data ?? existing.data
+        updates.data = { ...data, parts: withTranslationPart(data.parts, dto.translation) }
+      }
       if (dto.parentId !== undefined) updates.parentId = dto.parentId
       if (dto.siblingsGroupId !== undefined) updates.siblingsGroupId = dto.siblingsGroupId
       let activityTransitionAt: number | null = null
@@ -1577,7 +1586,7 @@ export class MessageService {
       }
 
       const [row] = tx.update(messageTable).set(updates).where(eq(messageTable.id, id)).returning().all()
-      if (updates.data !== undefined) {
+      if (dto.data !== undefined && updates.data !== undefined) {
         replaceChatMessageFileRefsTx(tx, id, updates.data, row.messageSnapshot)
       }
       if (activityTransitionAt !== null) {
