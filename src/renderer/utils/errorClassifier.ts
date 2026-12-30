@@ -1,5 +1,9 @@
 import type { SerializedError } from '@renderer/types/error'
-import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
+import {
+  isSerializedAiSdkInvalidToolInputError,
+  isSerializedAiSdkRetryError,
+  isSerializedAiSdkToolCallRepairError
+} from '@renderer/types/error'
 import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 import {
   classifyProviderErrorCodes,
@@ -356,6 +360,16 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
         navTarget: navTargetFor('bad_request', providerId)
       }
     }
+    if (
+      /\bunsupported tool schema keyword\b/i.test(detail) ||
+      /\btools\[\d+\]\.function\.parameters\S* contains unsupported field propertyNames\b/i.test(detail)
+    ) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.invalid_tool_schema',
+        navTarget: navTargetFor('bad_request', providerId)
+      }
+    }
     if (/\bfile_data only accepts images;\s*upload documents and text files through the Files API\b/i.test(detail)) {
       return {
         category: 'bad_request',
@@ -485,6 +499,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
     return model
   }
+  if (isSerializedAiSdkInvalidToolInputError(error)) return classify('parse')
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''
