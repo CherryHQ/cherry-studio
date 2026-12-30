@@ -5,13 +5,15 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 
-import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   createPluginCache,
   invokePluginRpc,
   isDefinedServerPlugin,
-  type PluginMcpServer,
+  type ServerPluginContext,
   resolveRouterProcedure
 } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
@@ -66,6 +68,7 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
   expect(server).toContain(version)
   expect(server).toContain('vcs.repository')
   expect(server).toContain('@cherrystudio/plugin-sdk/server')
+  expect(server).toContain('@modelcontextprotocol/server')
   expect(server).not.toMatch(/@cherrystudio\/(plugin-vcs|plugin-sdk\/ui|ui)|from ['"]react/)
   const registerSurfaces = vi.fn()
   const registerMcpServer = vi.fn()
@@ -138,23 +141,40 @@ it('scopes the packaged review tool to one repository and credential per call wi
     registerMcpServer,
     hooks: { tap: vi.fn() }
   })
-  const server: PluginMcpServer = registerMcpServer.mock.calls[0][1]()
-  const call = (workspacePath: string, signal = new AbortController().signal, args = { number: 42 }) =>
-    server.callTool('get_pull_request', args, {
-      pluginId: plugin.id,
-      agentId: 'a',
-      sessionId: 's' + workspacePath,
-      workspacePath,
-      signal
+  const factory: Parameters<ServerPluginContext['registerMcpServer']>[1] = registerMcpServer.mock.calls[0][1]
+  const connect = async (...paths: string[]) => {
+    const [transport, wire] = InMemoryTransport.createLinkedPair()
+    const server = serveStdio(factory, { transport: wire, legacy: 'reject' })
+    const client = new Client(
+      { name: 'review-test', version: '1' },
+      {
+        capabilities: { roots: {} },
+        versionNegotiation: { mode: { pin: '2026-07-28' } },
+        inputRequired: { autoFulfill: true }
+      }
+    )
+    client.setRequestHandler('roots/list', async () => ({
+      roots: paths.map((path) => ({ uri: pathToFileURL(path).href }))
+    }))
+    onTestFinished(async () => {
+      await client.close()
+      await server.close()
     })
-  const tools = await server.listTools(new AbortController().signal)
+    await client.connect(transport)
+    return client
+  }
+  const [one, two] = await Promise.all([connect('/one'), connect('/two')])
+  const call = (client: Client, signal?: AbortSignal, args: Record<string, unknown> = { number: 42 }) =>
+    client.callTool({ name: 'get_pull_request', arguments: args }, { signal })
+  const { tools } = await one.listTools()
   expect(tools.map((tool) => tool.name)).toEqual(['get_pull_request'])
   expect(tools[0].inputSchema).toMatchObject({ required: ['number'], additionalProperties: false })
   for (const args of [{ number: 0 }, { number: 1.5 }, { number: 2 ** 31 }, { number: 42, workspacePath: '/two' }]) {
-    await expect(call('/one', undefined, args)).rejects.toThrow()
+    await expect(call(one, undefined, args)).resolves.toMatchObject({ isError: true })
   }
-  await expect(call('/ambiguous')).rejects.toThrow()
-  await expect(call('/missing')).rejects.toThrow()
+  for (const roots of [[], ['/one', '/two'], ['/ambiguous'], ['/missing']]) {
+    await expect(call(await connect(...roots))).resolves.toMatchObject({ isError: true })
+  }
   expect(execFile).not.toHaveBeenCalled()
 
   let token = 'first'
@@ -181,19 +201,20 @@ it('scopes the packaged review tool to one repository and credential per call wi
     }
     return {} as ReturnType<typeof execFile>
   })
-  const first = call('/one')
-  const second = call('/two')
+  const first = call(one)
+  const second = call(two)
   await vi.waitFor(() => expect(pending.size).toBe(2))
   pending.get('tools')!()
   pending.get('widgets')!()
   const [a, b] = await Promise.all([first, second])
+  if (a.content[0].type !== 'text' || b.content[0].type !== 'text') throw new Error('Missing review result')
   expect(JSON.parse(a.content[0].text)).toEqual({ number: 42, title: 'widgets', state: 'OPEN' })
   expect(JSON.parse(b.content[0].text)).toEqual({ number: 42, title: 'tools', state: 'OPEN' })
 
   pending.clear()
   const abort = new AbortController()
-  const cancelled = call('/one', abort.signal)
-  const other = call('/two')
+  const cancelled = call(one, abort.signal)
+  const other = call(two)
   await vi.waitFor(() => expect(pending.size).toBe(2))
   abort.abort()
   pending.get('tools')!()
@@ -201,13 +222,16 @@ it('scopes the packaged review tool to one repository and credential per call wi
   await expect(other).resolves.toEqual(b)
   for (const change of ['login', 'viewer', 'repository']) {
     pending.clear()
-    const stale = call('/one')
+    const stale = call(one)
     await vi.waitFor(() => expect(pending.has('widgets')).toBe(true))
     if (change === 'login') token = 'new-login'
     if (change === 'viewer') viewer = 'bob'
     if (change === 'repository') remotes.set('/one', [remote('other')])
     pending.get('widgets')!()
-    await expect(stale).rejects.toThrow('Cannot verify')
+    await expect(stale).resolves.toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining('Cannot verify') }]
+    })
     viewer = 'alice'
   }
 })
