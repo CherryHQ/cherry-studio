@@ -457,7 +457,17 @@ describe('parameterless function-tool schemas', () => {
         capturedBody as {
           tools: Array<{
             name: string
-            input_schema: { type?: unknown; properties?: Record<string, unknown>; $ref?: string }
+            input_schema: {
+              type?: unknown
+              properties?: Record<string, unknown>
+              $ref?: string
+              anyOf?: unknown
+              oneOf?: unknown
+              allOf?: unknown
+              enum?: unknown
+              const?: unknown
+              not?: unknown
+            }
           }>
         }
       ).tools
@@ -467,6 +477,11 @@ describe('parameterless function-tool schemas', () => {
         expect(sentTool.input_schema.type, `${sentTool.name} missing object type`).toBe('object')
         expect(sentTool.input_schema.$ref, `${sentTool.name} kept root $ref`).toBeUndefined()
         expect(sentTool.input_schema.properties, `${sentTool.name} missing properties`).toEqual(expect.any(Object))
+        for (const keyword of ['anyOf', 'oneOf', 'allOf', 'enum', 'const', 'not'] as const) {
+          expect(Object.hasOwn(sentTool.input_schema, keyword), `${sentTool.name} kept top-level ${keyword}`).toBe(
+            false
+          )
+        }
       }
       expect(byName.missing_type_props.properties).toEqual({ q: { type: 'string' } })
       expect(byName.mcp_root_ref.properties).toEqual({ query: { type: 'string' } })
@@ -475,4 +490,47 @@ describe('parameterless function-tool schemas', () => {
       expect(byName.root_allof.properties).toEqual({ x: { type: 'string' }, y: { type: 'number' } })
     }
   )
+
+  it('keeps local MCP oneOf validation intact while stripping top-level oneOf on OpenAI Chat Completions', async () => {
+    const inputSchema: JSONSchema7 = {
+      type: 'object',
+      oneOf: [
+        { type: 'object', properties: { alpha: { type: 'string' } }, required: ['alpha'] },
+        { type: 'object', properties: { beta: { type: 'number' } }, required: ['beta'] }
+      ]
+    }
+    const mcpSchema = createMcpInputSchema(inputSchema)
+    expect(await mcpSchema.validate!({ alpha: 'ok' })).toMatchObject({ success: true })
+    expect(await mcpSchema.validate!({ beta: 1 })).toMatchObject({ success: true })
+    expect(await mcpSchema.validate!({})).toMatchObject({ success: false })
+    expect(await mcpSchema.validate!({ alpha: 'ok', beta: 1 })).toMatchObject({ success: false })
+
+    let capturedBody: unknown
+    const captureFetch: typeof globalThis.fetch = async (_input, init) => {
+      capturedBody = JSON.parse(String(init?.body))
+      return new Response(JSON.stringify({ error: { message: 'captured' } }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' }
+      })
+    }
+    const model = wrapLanguageModel({
+      model: createOpenAI({ apiKey: 'test-key', fetch: captureFetch }).chat('test-model'),
+      middleware: await getMiddleware({ endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS })
+    })
+
+    await expect(
+      generateText({
+        model,
+        prompt: 'hello',
+        tools: { mcp__qa_oneof_31195__oneof_tool: tool({ inputSchema: mcpSchema }) }
+      })
+    ).rejects.toBeDefined()
+
+    const sent = (capturedBody as { tools: Array<{ function: { parameters: Record<string, unknown> } }> }).tools[0]
+      .function.parameters
+    expect(sent.type).toBe('object')
+    expect(sent.properties).toEqual({ alpha: { type: 'string' }, beta: { type: 'number' } })
+    expect(Object.hasOwn(sent, 'oneOf')).toBe(false)
+    expect(Object.hasOwn(inputSchema, 'oneOf')).toBe(true)
+  })
 })

@@ -219,6 +219,40 @@ describe('classifyError', () => {
     }
   })
 
+  it('diagnoses top-level combinator 400 rejections for MCP tools as invalid_tool_schema (#31195)', () => {
+    const key = 'error.diagnosis.invalid_tool_schema'
+    const message =
+      "Invalid schema for function 'mcp__qa_oneof_31195__oneof_tool': schema must have type 'object' and not have 'oneOf'/'anyOf'/'allOf'/'enum'/'const'/'not' at the top level."
+    const responseBody = JSON.stringify({
+      error: {
+        message,
+        type: 'AI_APICallError',
+        param: { statusCode: 400, name: 'AI_APICallError', isRetryable: false },
+        code: 'bad_request'
+      }
+    })
+    const workError = serializeError(new Error(`400: ${responseBody}`))
+    const apiError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        statusCode: 400,
+        responseBody,
+        url: 'https://relay.example/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+
+    for (const error of [workError, apiError, makeCopiedRetry('Bad Request', [apiError])]) {
+      expect(classifyError(error, 'custom')).toEqual({
+        category: 'bad_request',
+        i18nKey: key,
+        navTarget: '/settings/provider?id=custom'
+      })
+    }
+    expect(classifyError(makeError({ statusCode: 401, message })).i18nKey).not.toBe(key)
+    expect(classifyError(makeError({ statusCode: 400, message, errorSource: 'local' })).i18nKey).not.toBe(key)
+  })
+
   describe('image-only file_data rejection (#27613)', () => {
     const detail =
       'input[9].content[1]: file_data only accepts images; upload documents and text files through the Files API'

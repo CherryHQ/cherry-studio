@@ -18,7 +18,8 @@ import {
   type ErrorCategory,
   extractProviderRequestStatus,
   getToolArgumentParseDiagnostic,
-  isErrorCategory
+  isErrorCategory,
+  isToolSchemaRejectionMessage
 } from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
@@ -369,10 +370,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
         navTarget: navTargetFor('bad_request', providerId)
       }
     }
-    if (
-      /\bunsupported tool schema keyword\b/i.test(detail) ||
-      /\btools\[\d+\]\.function\.parameters\S* contains unsupported field propertyNames\b/i.test(detail)
-    ) {
+    if (isToolSchemaRejectionMessage(detail)) {
       return {
         category: 'bad_request',
         i18nKey: 'error.diagnosis.invalid_tool_schema',
