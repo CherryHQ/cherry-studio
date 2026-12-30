@@ -577,7 +577,14 @@ export function resolveBranchContextAllocationTx(
       existing.status !== 'reclaimable' &&
       !existing.projectionState?.nativePrefixDiverged &&
       matchesTargetRuntime(toHarnessContext(existing), target) &&
-      !agentSessionContextService.isContextRetiredByManualCompactionTx(tx, sessionId, view.settledHead, existing.id) &&
+      (view.kind === 'reserved_pending' ||
+        existing.status === 'pending' ||
+        !agentSessionContextService.isContextRetiredByManualCompactionTx(
+          tx,
+          sessionId,
+          view.settledHead,
+          existing.id
+        )) &&
       (!options?.canReuse || options.canReuse(existing))
     ) {
       return { kind: 'reuse', context: existing }

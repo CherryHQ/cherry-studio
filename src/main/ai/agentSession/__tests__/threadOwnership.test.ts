@@ -521,4 +521,97 @@ describe('planSessionTransitionTx', () => {
     const allocation = resolveBranchContextAllocationTx(dbh.db, 'sess-plan', targetDurable, a1.id)
     expect(allocation).toMatchObject({ kind: 'reuse', context: { id: hDur.id } })
   })
+
+  it('preserves a newly published reserved_pending edit fork created after an earlier manual compaction', () => {
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'sess-plan'))
+    const store = contexts.createDurableStoreTx(dbh.db, 'post-compact-edit.sqlite', 'bound')
+    const hOrig = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'sess-plan',
+        runtimeKind: 'pi-durable',
+        durableStoreId: store.id
+      }).id,
+      'dur-orig-1'
+    ).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: rootId,
+      contextId: hOrig.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'turn 1' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: u1.id,
+      contextId: hOrig.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 1' }] } }
+    })
+    // Complete a manual /compact on hOrig, then continue conversation.
+    const compactAnchor = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a1.id,
+      message: {
+        role: 'system',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'data-compaction-anchor',
+              data: {
+                phase: 'agent-session',
+                status: 'done',
+                trigger: 'manual',
+                contextId: hOrig.id,
+                summary: 'Compacted earlier turns',
+                firstKeptMessageId: a1.id
+              }
+            }
+          ]
+        }
+      }
+    })
+    const u2 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: compactAnchor.id,
+      contextId: hOrig.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'turn 2' }] } }
+    })
+    const a2 = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: u2.id,
+      contextId: hOrig.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 2' }] } }
+    })
+
+    // Edit-and-resend a later input after the earlier manual compaction: publish a new active edit
+    // reservation context stamped on the replacement user input and pending assistant (matches
+    // AgentChatContextProvider + AgentSessionForkOperations).
+    const hEdit = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'sess-plan',
+        runtimeKind: 'pi-durable',
+        durableStoreId: store.id
+      }).id,
+      'dur-edit-fork-2',
+      { supersedeSession: false }
+    ).activated
+    const uEdit = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: a2.id,
+      contextId: hEdit.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'edited turn 3' }] } }
+    })
+    const aEditPending = messages.saveMessage({
+      sessionId: 'sess-plan',
+      parentId: uEdit.id,
+      contextId: hEdit.id,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+
+    // Pending assistant MUST resume the exact published edit reservation (hEdit) and durable store.
+    const allocation = resolveBranchContextAllocationTx(dbh.db, 'sess-plan', targetDurable, aEditPending.id)
+    expect(allocation).toMatchObject({
+      kind: 'reuse',
+      context: { id: hEdit.id, durableStoreId: store.id }
+    })
+  })
 })

@@ -20,7 +20,7 @@ import { BaseService } from '@main/core/lifecycle/BaseService'
 import type { MessageSnapshot } from '@shared/data/types/message'
 
 import { DEFAULT_HANDOFF_MAX_TOKENS, readSessionHistory } from '../sessionHistory'
-import { previewSessionTransition, resolveTurnHandover } from '../sessionTransition'
+import { previewSessionTransition, resolveTargetAgentRuntime, resolveTurnHandover } from '../sessionTransition'
 
 const dbh = setupTestDatabase()
 
@@ -744,9 +744,10 @@ describe('resolveTurnHandover', () => {
     })
 
     // 2. Switch to Claude and run Turn 2 (Claude is now the latest attributed backend on the branch).
-    // Use the exact same configDir across both Claude allocations so identity matches (`null`) and only
-    // compaction retirement can force a fresh context.
-    const claudeConfigDir = ''
+    // Resolve the exact Claude configDir that previewSessionTransition computes so preview AND both
+    // allocations share identical runtime identity and only compaction retirement forces a fresh context.
+    const claudeTarget = await resolveTargetAgentRuntime('session-1', claude)
+    const claudeConfigDir = claudeTarget?.kind === 'claude-code' ? (claudeTarget.claudeConfigDir ?? '') : ''
     const claudePending = prepareClaudeBranch('session-1', claudeConfigDir, undefined, a1.id)
     const hClaude = contexts.activateContext(claudePending.id, claudePending.nativeThreadId!, {
       supersedeSession: false
@@ -769,7 +770,9 @@ describe('resolveTurnHandover', () => {
       }
     })
 
-    // Positive control: before Pi's standalone /compact, the exact same configDir + branch head reuses hClaude.
+    // Positive controls: before Pi's standalone /compact, BOTH preview and allocation reuse hClaude.
+    agentSessionService.update('session-1', { agentId: claude.id })
+    expect(await previewSessionTransition('session-1', a2.id)).toEqual({ kind: 'none' })
     expect(prepareClaudeBranch('session-1', claudeConfigDir, undefined, a2.id).id).toBe(hClaude.id)
 
     // 3. Switch back to Pi and immediately invoke standalone /compact without sending a Pi reply.
@@ -799,8 +802,8 @@ describe('resolveTurnHandover', () => {
       }
     })
 
-    // 4. Switch back to Claude: preview, allocation (with identical configDir!), AND handover must all resolve create_fresh.
-    agentSessionService.update('session-1', { agentId: claude.id })
+    // 4. Switch back to Claude: preview flips from 'none' to 'full', allocation creates a fresh pending context,
+    // AND handover resolves 'full'.
     const preview = await previewSessionTransition('session-1', standalonePiCompact.id)
     expect(preview).toMatchObject({ kind: 'full' })
 
@@ -821,7 +824,7 @@ describe('resolveTurnHandover', () => {
         kind: 'claude-code',
         agentId: claude.id,
         agentUpdatedAt: claude.updatedAt,
-        claudeConfigDir: null
+        claudeConfigDir: claudeConfigDir || null
       },
       admittedContextId: allocated.id
     })

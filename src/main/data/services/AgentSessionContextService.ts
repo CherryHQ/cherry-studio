@@ -633,8 +633,10 @@ class AgentSessionContextService {
       chunkSize = Math.min(chunkSize * 8, 4096)
     }
 
-    if (!sawManualCompaction) return false
-    const scanLimit = contextSeenIdx >= 0 ? contextSeenIdx : pathRows.length
+    // A compaction can only retire `contextId` when it is demonstrably newer than a turn owned by `contextId`
+    // on this branch; newly reserved post-compaction edit contexts have no turn in `settledHead` and stay valid.
+    if (!sawManualCompaction || contextSeenIdx < 0) return false
+    const scanLimit = contextSeenIdx
     for (let k = 0; k < scanLimit; k += 1) {
       if (pathRows[k].manualCompaction !== 1) continue
       const row = pathRows[k]
