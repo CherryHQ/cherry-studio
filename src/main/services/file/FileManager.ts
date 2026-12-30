@@ -191,10 +191,9 @@ import {
   runDbSweep,
   runFileSweep
 } from './internal/orphanSweep'
-import { showInFolder as internalShellShowInFolder } from './internal/system/shell'
 import { withTempCopy as internalWithTempCopy } from './internal/system/tempCopy'
 import { runPathMutationExclusive } from './pathMutationLock'
-import { copyFileToClipboard, type DefaultOpenContext, safeOpen } from './system'
+import { copyFileToClipboard, type DefaultOpenContext, safeOpen, showInFolder } from './system'
 import { createContentHashBackfillJobHandler } from './tasks/contentHashBackfillJobHandler'
 import { ensureContentMetadataGeneration } from './tasks/contentMetadataGeneration'
 import { readEditSnapshot as readEditingSnapshot } from './utils/editSnapshot'
@@ -1309,7 +1308,7 @@ export class FileManager extends BaseService implements IFileManager {
 
   async showInFolder(id: FileEntryId): Promise<void> {
     const entry = this.deps.fileEntryService.getById(id)
-    return internalShellShowInFolder(resolvePhysicalPath(entry))
+    return showInFolder(resolvePhysicalPath(entry))
   }
 
   async copyToClipboard(id: FileEntryId): Promise<void> {

@@ -187,6 +187,8 @@
   "command_approval.incomplete": "無法完整分析此命令，需要你的核准。",
   "command_approval.inline-interpreter": "執行直譯器行內程式碼",
   "command_approval.mass-process-termination": "批次終止處理程序",
+  "command_approval.outside-workspace-move": "移動或重新命名工作目錄以外的檔案",
+  "command_approval.outside-workspace-overwrite": "可能覆寫工作目錄以外的檔案",
   "command_approval.package-publish": "發布套件",
   "command_approval.permanent-deletion": "永久刪除",
   "command_approval.permission_required": "此命令需要你的核准。",
