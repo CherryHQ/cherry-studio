@@ -424,6 +424,8 @@ export interface ComposerSurfaceProps {
   ) => React.ReactNode
   /** Custom content pinned above the editor, inside the input frame (e.g. a reference-image strip). */
   topContent?: React.ReactNode
+  /** Feedback within the editor bounds that must not affect text measurement. */
+  editorOverlay?: React.ReactNode
   /** Drops the card frame, side gutters, and height controls, for a host whose own surface is the composer. */
   embedded?: boolean
   compactWhenSingleLine?: boolean
@@ -757,6 +759,7 @@ export default function ComposerSurfaceRuntime({
   renderAboveControls,
   renderBelowControls,
   topContent,
+  editorOverlay,
   embedded = false,
   compactWhenSingleLine = false,
   markdownLivePreview = false,
@@ -2760,6 +2763,7 @@ export default function ComposerSurfaceRuntime({
               }}
             />
           )}
+          {editorOverlay}
         </div>
         <ComposerFocusShortcut
           focus={focusEditor}
