@@ -1,16 +1,41 @@
 import { randomUUID } from 'node:crypto'
-import { rename, rm } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 
 import { startup } from '@anthropic-ai/claude-agent-sdk'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
 
-import { claudeThread } from '../src'
+import { claudeThread, createClaudeCodeRuntime } from '../src'
+import { readArchive } from '../src/archive'
 import { confirmed, fixture, inputId, observe, spawnChild, textOf } from './nativeFixture'
+import { wireFixture } from './wireFixture'
+
+it.each([{}, { mode: 'default' as const }])(
+  'does not confirm a live permission change with response %j',
+  async (modeResponse) => {
+    const test = await wireFixture({ modeResponse })
+    try {
+      const change = await test.root.claude.setPermissionMode('bypassPermissions')
+      expect(change.status).toBe('unknown')
+    } finally {
+      await test.close()
+    }
+  }
+)
 
 it('claims one prewarmed native process for commands, input and confirmed shutdown', async () => {
-  const test = await fixture()
+  const test = await fixture({ settingSources: ['project'] })
+  const skill = path.join(test.options.cwd, '.claude', 'skills', 'fixture-review')
+  const customCommand = path.join(test.options.cwd, '.claude', 'commands')
+  await mkdir(skill, { recursive: true })
+  await mkdir(customCommand, { recursive: true })
+  await writeFile(
+    path.join(skill, 'SKILL.md'),
+    '---\nname: fixture-review\ndescription: Review the fixture\n---\nReview the example changes.\n'
+  )
+  await writeFile(path.join(customCommand, 'fixture-command.md'), 'Run the custom fixture command.\n')
   const sessionId = randomUUID()
   const warm = await startup({
     options: {
@@ -21,6 +46,7 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
       env: { ...test.options.env, CLAUDE_CONFIG_DIR: test.configDir }
     }
   })
+  const claim = vi.spyOn(warm, 'query')
   try {
     const child = test.children[0]
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
@@ -29,10 +55,52 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
     const view = await observe(root)
     confirmed(root.claude.start({ query: warm, exited }))
     const commands = confirmed(await root.claude.supportedCommands())
-    expect(commands.some((command) => command.name === 'compact')).toBe(true)
+    expect(commands.find((command) => command.name === 'clear')).toMatchObject({ builtin: true, requiresIdle: true })
+    expect(commands.find((command) => command.name === 'compact')).toMatchObject({ builtin: true })
+    expect(commands.find((command) => command.name === 'compact')?.requiresIdle).toBeUndefined()
+    expect(commands.find((command) => command.name === 'compact')?.skill).toBeUndefined()
+    expect(commands.find((command) => command.name === 'compact')?.submitAsMessage).toBeUndefined()
+    expect(commands.find((command) => command.name === 'fixture-review')).toMatchObject({ skill: true })
+    expect(commands.find((command) => command.name === 'fixture-command')).toMatchObject({ skill: true })
+    for (const builtinControl of ['clear', 'compact', 'context', 'usage']) {
+      const entry = commands.find((command) => command.name === builtinControl)
+      if (entry) {
+        expect(entry).toMatchObject({ builtin: true })
+        expect(entry.submitAsMessage).toBeUndefined()
+      }
+    }
+    for (const builtinPrompt of ['init', 'pr-comments', 'review', 'security-review', 'team-onboarding']) {
+      const entry = commands.find((command) => command.name === builtinPrompt)
+      if (entry) expect(entry).toMatchObject({ builtin: true, submitAsMessage: true })
+    }
+    const lateSkill = path.join(test.options.cwd, '.claude', 'skills', 'fixture-late')
+    await mkdir(lateSkill)
+    await writeFile(
+      path.join(lateSkill, 'SKILL.md'),
+      '---\nname: fixture-late\ndescription: A skill installed after opening the session\n---\nUse the fixture.\n'
+    )
+    const refreshed = confirmed(await root.claude.supportedCommands(true))
+    expect(refreshed.find((command) => command.name === 'fixture-late')).toMatchObject({ skill: true })
+    const query = claim.mock.results[0].value
+    const skillCommand = vi
+      .spyOn(query, 'supportedCommands')
+      .mockResolvedValueOnce([
+        { name: 'clear', description: 'A project skill named clear', argumentHint: '', builtin: false }
+      ])
+    const clearSkill = vi.spyOn(query, 'reloadSkills').mockResolvedValueOnce({
+      skills: [{ name: 'clear', description: 'A project skill named clear', argumentHint: '' }]
+    })
+    try {
+      const [clear] = confirmed(await root.claude.supportedCommands(true))
+      expect(clear).toMatchObject({ name: 'clear', builtin: false, skill: true })
+      expect(clear?.requiresIdle).toBeUndefined()
+    } finally {
+      skillCommand.mockRestore()
+      clearSkill.mockRestore()
+    }
     expect(root.thread.id).toBe(sessionId)
     const id = inputId()
-    await root.input!.submit({ inputId: id, text: 'Use the warm process', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: id, text: 'Use the warm process' })
     const request = await test.request()
     request.reply.block({ type: 'text', text: 'Warm answer' })
     request.reply.finish()
@@ -42,7 +110,27 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
     confirmed(await runtime.shutdown())
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
   } finally {
+    claim.mockRestore()
     warm.close()
+    await test.close()
+  }
+}, 30000)
+
+it('reports the settings the running CLI loaded, including a policy tier only its config directory holds', async () => {
+  const test = await fixture()
+  try {
+    const managed = { sandbox: { allowUnsandboxedCommands: false } }
+    await writeFile(path.join(test.configDir, 'remote-settings.json'), JSON.stringify(managed))
+    // The CLI reads its remote policy cache only for the first-party API; this test sends no model request.
+    const env = { ...test.options.env }
+    delete env.ANTHROPIC_BASE_URL
+    const root = confirmed(await test.runtime().create({ ...test.options, env }))
+    confirmed(root.claude.start())
+
+    const loaded = confirmed(await root.claude.settings())
+
+    expect(loaded.sources).toContainEqual({ source: 'policySettings', settings: managed })
+  } finally {
     await test.close()
   }
 }, 30000)
@@ -53,10 +141,13 @@ it('reconciles an archive read overlapping live output without losing the commit
     const root = confirmed(await test.runtime().create(test.options))
     const view = await observe(root)
     const id = inputId()
-    await root.input!.submit({ inputId: id, text: 'Archive while streaming', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: id, text: 'Archive while streaming' })
     const request = await test.request()
     request.reply.block({ type: 'text', text: 'Before archive' })
     await expect.poll(() => textOf(view.snapshot)).toContain('Before archive')
+    await expect
+      .poll(() => readArchive(test.configDir, test.options.cwd, root.thread.id), { timeout: 15000 })
+      .not.toBeNull()
     const reading = root.claude.archive()
     request.reply.block({ type: 'text', text: 'Concurrent tail' })
     request.reply.finish()
@@ -68,7 +159,7 @@ it('reconciles an archive read overlapping live output without losing the commit
     ])
     expect(view.snapshot.messages.some((item) => item.id.startsWith('live:'))).toBe(false)
     const final = confirmed(await root.claude.archive())
-    expect(final.sources.filter((source) => source.ref.id.startsWith('live:'))).toEqual([])
+    expect(final.content.some((message) => message.id.startsWith('live:'))).toBe(false)
     expect(final.content.filter((item) => item.role === 'assistant')).toHaveLength(2)
     await expect.poll(() => view.snapshot.messages.map((item) => item.id)).toEqual(final.content.map((item) => item.id))
     expect(view.snapshot.messages[0]).toMatchObject({ role: 'user' })
@@ -83,13 +174,13 @@ it('places steer at a native tool boundary and associates one answer with both i
     const root = confirmed(await test.runtime().create(test.options))
     const view = await observe(root)
     const first = inputId()
-    await root.input!.submit({ inputId: first, text: 'Run a child', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: first, text: 'Run a child' })
     const request = await test.request()
     request.reply.block(spawnChild('toolu_steer'))
     request.reply.finish('tool_use')
     const child = await test.request()
     const second = inputId()
-    await root.input!.submit({ inputId: second, text: 'Use the revised requirement', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: second, text: 'Use the revised requirement' })
     await view.event(
       (event) => event.type === 'command_lifecycle' && event.command_uuid === second && event.state === 'queued'
     )
@@ -101,12 +192,24 @@ it('places steer at a native tool boundary and associates one answer with both i
     )
     expect(JSON.stringify(reply.body.messages)).toContain('Use the revised requirement')
     reply.reply.block({ type: 'text', text: 'Shared answer' })
+    await expect.poll(() => textOf(view.snapshot)).toContain('Shared answer')
+    const boundary = view.batches.findIndex((batch) =>
+      batch.controls?.some((control) => control.type === 'input-boundary' && control.inputIds.includes(second))
+    )
+    const answer = view.batches.findIndex((batch) =>
+      batch.events.some(
+        (event) =>
+          event.type === 'message.reconcile' &&
+          event.message.parts.some((part) => part.type === 'text' && part.text === 'Shared answer')
+      )
+    )
+    expect(boundary).toBeGreaterThanOrEqual(0)
+    expect(boundary).toBeLessThan(answer)
     reply.reply.finish()
     await expect.poll(() => view.snapshot.inputs.find((input) => input.inputId === second)?.outcome).toBe('completed')
     const inputs = view.snapshot.inputs.filter((input) => input.inputId === first || input.inputId === second)
     expect(inputs.map((input) => input.outcome)).toEqual(['completed', 'completed'])
-    expect(inputs[0].response).toEqual(inputs[1].response)
-    expect(inputs[0].response).toBeDefined()
+    expect(textOf(view.snapshot)).toContain('Shared answer')
     const resultIndex = view.batches.findIndex((batch) =>
       batch.native.some((native) => native.message.type === 'result')
     )
@@ -116,7 +219,7 @@ it('places steer at a native tool boundary and associates one answer with both i
         .flatMap((batch) => batch.events)
         .filter((event) => event.type === 'input.changed' && event.input.outcome === 'completed')
     ).toHaveLength(2)
-    expect(await root.input!.submit({ inputId: second, text: 'Changed payload', whenBusy: 'steer' })).toMatchObject({
+    expect(await root.input!.steer!.submit({ inputId: second, text: 'Changed payload' })).toMatchObject({
       status: 'rejected',
       error: { code: 'duplicate-input' }
     })
@@ -131,21 +234,20 @@ it('keeps end-boundary steer as the next turn instead of rejecting it', async ()
     const root = confirmed(await test.runtime().create(test.options))
     const view = await observe(root)
     const firstId = inputId()
-    await root.input!.submit({ inputId: firstId, text: 'First', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: firstId, text: 'First' })
     const first = await test.request()
     first.reply.block({ type: 'text', text: 'First answer' })
     await view.event((event) => event.type === 'assistant' && event.user_message_uuid === firstId)
     const nextId = inputId()
-    await root.input!.submit({ inputId: nextId, text: 'Next requirement', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: nextId, text: 'Next requirement' })
     first.reply.finish()
     const next = await test.request()
     expect(JSON.stringify(next.body.messages)).toContain('Next requirement')
     next.reply.block({ type: 'text', text: 'Next answer' })
     next.reply.finish()
     await expect.poll(() => view.snapshot.inputs.find((input) => input.inputId === nextId)?.outcome).toBe('completed')
-    expect(view.snapshot.inputs.find((input) => input.inputId === firstId)?.response).not.toEqual(
-      view.snapshot.inputs.find((input) => input.inputId === nextId)?.response
-    )
+    expect(textOf(view.snapshot)).toEqual(expect.arrayContaining(['First answer', 'Next answer']))
+    expect(view.snapshot.inputs.find((input) => input.inputId === firstId)?.outcome).toBe('completed')
   } finally {
     await test.close()
   }
@@ -157,7 +259,7 @@ it('stops only the addressed sibling and keeps the other child observable', asyn
     const runtime = test.runtime()
     const root = confirmed(await runtime.create(test.options))
     const view = await observe(root)
-    await root.input!.submit({ inputId: inputId(), text: 'Run siblings', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: inputId(), text: 'Run siblings' })
     const request = await test.request()
     request.reply.block(spawnChild('toolu_left', true))
     request.reply.block(spawnChild('toolu_right', true))
@@ -177,7 +279,7 @@ it('stops only the addressed sibling and keeps the other child observable', asyn
     expect(await root.claude.stopTask('unknown')).toMatchObject({ status: 'rejected', error: { code: 'unknown-task' } })
     expect(await root.claude.stopTask(task.task_id)).toMatchObject({
       status: 'confirmed',
-      value: { effect: 'requested' }
+      value: undefined
     })
     await leftRequest.reply.closed
     rightRequest.reply.block({ type: 'text', text: 'Sibling survived' })
@@ -214,7 +316,7 @@ it('keeps nested relationships on the immediate parent across archive reopen', a
     const runtime = test.runtime()
     const root = confirmed(await runtime.create(test.options))
     const view = await observe(root)
-    await root.input!.submit({ inputId: inputId(), text: 'Nested children', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: inputId(), text: 'Nested children' })
     const request = await test.request()
     request.reply.block(spawnChild('toolu_child'))
     request.reply.finish('tool_use')
@@ -232,19 +334,25 @@ it('keeps nested relationships on the immediate parent across archive reopen', a
     rootReply.reply.finish()
     await view.event((event) => event.type === 'result')
     expect(view.snapshot.subagents).toHaveLength(1)
+    expect(view.snapshot.subagents![0].origin?.toolCallId).toBe('toolu_child')
     const childThread = view.snapshot.subagents![0].child!
-    const child = confirmed(await runtime.open(childThread))
+    const child = confirmed(await root.claude.openChild('toolu_child')).handle
+    expect(child.thread).toEqual(childThread)
     const childView = await observe(child)
     await expect.poll(() => childView.snapshot.subagents?.length).toBe(1)
     const grandchildThread = childView.snapshot.subagents![0].child!
     expect(childView.snapshot.subagents![0].parent).toEqual(childThread)
-    const grandchildView = await observe(confirmed(await runtime.open(grandchildThread)))
+    expect(childView.snapshot.subagents![0].origin?.toolCallId).toBe('toolu_grandchild')
+    const grandchildView = await observe(confirmed(await child.claude.openChild('toolu_grandchild')).handle)
     await expect.poll(() => textOf(grandchildView.snapshot)).toContain('Grandchild answer')
     expect(textOf(grandchildView.snapshot)).not.toContain('Root answer')
     confirmed(await runtime.shutdown())
     const reopened = test.runtime()
-    const restored = await observe(confirmed(await reopened.open(childThread)))
+    const reopenedChild = confirmed(await reopened.open(childThread))
+    const restored = await observe(reopenedChild)
     await expect.poll(() => restored.snapshot.subagents?.[0]?.child).toEqual(grandchildThread)
+    expect(restored.snapshot.subagents![0].origin?.toolCallId).toBe('toolu_grandchild')
+    expect(confirmed(await reopenedChild.claude.openChild('toolu_grandchild')).handle.thread).toEqual(grandchildThread)
   } finally {
     await test.close()
   }
@@ -258,7 +366,7 @@ it.each([false, true])(
       let runtime = test.runtime()
       let root = confirmed(await runtime.create(test.options))
       let view = await observe(root)
-      await root.input!.submit({ inputId: inputId(), text: 'Start child', whenBusy: 'steer' })
+      await root.input!.steer!.submit({ inputId: inputId(), text: 'Start child' })
       const request = await test.request()
       request.reply.block(spawnChild('toolu_original'))
       request.reply.finish('tool_use')
@@ -280,7 +388,7 @@ it.each([false, true])(
       }
       const child = confirmed(await runtime.open(childThread))
       const childView = await observe(child)
-      await root.input!.submit({ inputId: inputId(), text: 'Continue the child', whenBusy: 'steer' })
+      await root.input!.steer!.submit({ inputId: inputId(), text: 'Continue the child' })
       const followup = await test.request()
       followup.reply.block({
         type: 'tool_use',
@@ -319,7 +427,7 @@ it.each([false, true])(
       expect(child.thread).toEqual(childThread)
       expect(textOf(childView.snapshot)).toContain('Original child answer')
       expect(
-        confirmed(await child.claude.archive()).messages.filter((message) => message.type === 'assistant')
+        confirmed(await child.claude.archive()).content.filter((message) => message.role === 'assistant')
       ).toHaveLength(2)
     } finally {
       await test.close()
@@ -328,25 +436,41 @@ it.each([false, true])(
   30000
 )
 
-it('retains product observation through compaction while the native archive selects the continuation view', async () => {
+it('compacts without admitting a product input and retains the native summary', async () => {
   const test = await fixture()
   try {
-    const root = confirmed(await test.runtime().create(test.options))
+    const root = confirmed(
+      await test.runtime().create({
+        ...test.options,
+        env: { ...test.options.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }
+      })
+    )
     const view = await observe(root)
-    await root.input!.submit({ inputId: inputId(), text: 'Original context. '.repeat(500), whenBusy: 'steer' })
+    const original = inputId()
+    await root.input!.steer!.submit({ inputId: original, text: 'Original context. '.repeat(500) })
     const request = await test.request()
     request.reply.block({ type: 'text', text: 'Original decision' })
     request.reply.finish()
     await view.event((event) => event.type === 'result')
-    await root.input!.submit({ inputId: inputId(), text: '/compact Retain decision', whenBusy: 'follow-up' })
+    const compacting = root.compact!('Retain decision')
     const compact = await test.request()
     compact.reply.block({ type: 'text', text: '<summary>Retained decision.</summary>' })
     compact.reply.finish()
-    await view.event((event) => event.type === 'system' && event.subtype === 'compact_boundary')
+    expect(confirmed(await compacting)?.summary).toContain('Retained decision.')
+    expect(view.snapshot.inputs.flatMap((input) => input.inputId ?? [])).toEqual([original])
     const archive = confirmed(await root.claude.archive())
-    expect(JSON.stringify(archive.content)).toContain('Retained decision.')
+    await view.subscription.drain()
+    expect(JSON.stringify(archive.content)).not.toContain('Retained decision.')
     expect(textOf(view.snapshot)).toContain('Original decision')
+    expect(textOf(view.snapshot)).not.toContain('Retained decision.')
     expect(archive.retracted).toEqual([])
+    const continued = await root.input!.followUp!.submit({ inputId: inputId(), text: 'Continue after compaction' })
+    expect(continued.status).toBe('acknowledged')
+    const next = await test.request()
+    expect(JSON.stringify(next.body.messages)).toContain('Retained decision.')
+    next.reply.block({ type: 'text', text: 'Continued after compaction' })
+    next.reply.finish()
+    await expect.poll(() => textOf(view.snapshot)).toContain('Continued after compaction')
   } finally {
     await test.close()
   }
@@ -359,7 +483,7 @@ it('does not retry input after process loss or claim its successful completion',
     const root = confirmed(await runtime.create(test.options))
     const view = await observe(root)
     const id = inputId()
-    await root.input!.submit({ inputId: id, text: 'Uncertain turn', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: id, text: 'Uncertain turn' })
     const request = await test.request()
     request.reply.startText('Partial before loss')
     await expect.poll(() => textOf(view.snapshot)).toContain('Partial before loss')
@@ -374,7 +498,7 @@ it('does not retry input after process loss or claim its successful completion',
     const input = view.snapshot.inputs.find((value) => value.inputId === id)
     expect(input?.outcome).toBeUndefined()
     expect(input?.error?.code).toBe('delivery-unknown')
-    expect(await root.input!.submit({ inputId: id, text: 'Uncertain turn', whenBusy: 'steer' })).toMatchObject({
+    expect(await root.input!.steer!.submit({ inputId: id, text: 'Uncertain turn' })).toMatchObject({
       status: 'rejected',
       error: { code: 'closed' }
     })
@@ -394,7 +518,7 @@ it('shares a lazy Query, binds streamed blocks once, and retains archives after 
     const other = await observe(second)
     expect(test.children).toHaveLength(0)
     const id = inputId()
-    expect(await first.input!.submit({ inputId: id, text: 'Say two blocks', whenBusy: 'steer' })).toMatchObject({
+    expect(await first.input!.steer!.submit({ inputId: id, text: 'Say two blocks' })).toMatchObject({
       status: 'acknowledged',
       facts: ['dispatch-started']
     })
@@ -413,7 +537,7 @@ it('shares a lazy Query, binds streamed blocks once, and retains archives after 
     expect(test.children).toHaveLength(1)
     await first.release()
     const nextId = inputId()
-    await second.input!.submit({ inputId: nextId, text: 'Continue', whenBusy: 'follow-up' })
+    await second.input!.followUp!.submit({ inputId: nextId, text: 'Continue' })
     const next = await test.request()
     next.reply.block({ type: 'text', text: 'Continued' })
     next.reply.finish()
@@ -431,13 +555,72 @@ it('shares a lazy Query, binds streamed blocks once, and retains archives after 
   }
 }, 30000)
 
+it('attributes background spawn and continuation until the parent has answered each notification', async () => {
+  const test = await fixture()
+  try {
+    const runtime = test.runtime()
+    const root = confirmed(await runtime.create(test.options))
+    const view = await observe(root)
+    const controls = () => view.batches.flatMap((batch) => batch.controls ?? [])
+    const pending = () => controls().findLast((event) => event.type === 'background-results')?.result
+    let taskId: string | undefined
+    for (const callId of ['toolu_spawn_result', 'toolu_continue_result']) {
+      await root.input!.steer!.submit({
+        inputId: inputId(),
+        text: taskId ? 'Continue the child' : 'Start child'
+      })
+      const request = await test.request()
+      request.reply.block(
+        taskId
+          ? {
+              type: 'tool_use',
+              id: callId,
+              name: 'SendMessage',
+              input: { to: taskId, message: 'Continue with the old context', summary: 'Continue child' }
+            }
+          : spawnChild(callId, true)
+      )
+      request.reply.finish('tool_use')
+      const requests = [await test.request(), await test.request()]
+      const parent = requests.find((value) =>
+        JSON.stringify(value.body.messages).includes(`"tool_use_id":"${callId}"`)
+      )!
+      const child = requests.find((value) => value !== parent)!
+      await expect.poll(pending).toEqual({ status: 'confirmed', value: [callId] })
+      parent.reply.block({ type: 'text', text: `Waiting for ${callId}` })
+      parent.reply.finish()
+      await expect.poll(() => controls().findLast((event) => event.type === 'result')?.terminal).toBe(true)
+      child.reply.block({ type: 'text', text: `Result for ${callId}` })
+      child.reply.finish()
+      const notification = await test.request()
+      expect(pending()).toEqual({ status: 'confirmed', value: [callId] })
+      await expect
+        .poll(() => controls().findLast((event) => event.type === 'autonomous-turn-state' && event.state === 'started'))
+        .toMatchObject({
+          sourceToolCallIds: [callId]
+        })
+      notification.reply.block({ type: 'text', text: `Summary for ${callId}` })
+      notification.reply.finish()
+      await expect.poll(pending).toEqual({ status: 'confirmed', value: [] })
+      const task = await view.event((event) => event.type === 'system' && event.subtype === 'task_started')
+      if (task.type !== 'system' || task.subtype !== 'task_started') throw new Error('Missing child task')
+      taskId = task.task_id
+    }
+    expect(
+      controls().filter((event) => event.type === 'background-results' && event.result.status !== 'confirmed')
+    ).toEqual([])
+  } finally {
+    await test.close()
+  }
+}, 30000)
+
 it('observes a background child after its parent result without adding child bodies to the root', async () => {
   const test = await fixture()
   try {
     const runtime = test.runtime()
     const root = confirmed(await runtime.create(test.options))
     const parent = await observe(root)
-    await root.input!.submit({ inputId: inputId(), text: 'Start background child', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: inputId(), text: 'Start background child' })
     const request = await test.request()
     request.reply.block(spawnChild('toolu_background', true))
     request.reply.finish('tool_use')
@@ -454,16 +637,29 @@ it('observes a background child after its parent result without adding child bod
     const child = confirmed(await runtime.open(childThread))
     expect(child.input).toBeUndefined()
     const childView = await observe(child)
+    await expect.poll(() => textOf(childView.snapshot)).toEqual(['Child toolu_background'])
     await root.release()
     childRequest.reply.block({ type: 'text', text: 'Child block one' })
     childRequest.reply.block({ type: 'text', text: 'Child block two' })
     childRequest.reply.finish()
-    await expect.poll(() => textOf(childView.snapshot)).toEqual(['Child block one', 'Child block two'])
+    await expect
+      .poll(() => textOf(childView.snapshot))
+      .toEqual(['Child toolu_background', 'Child block one', 'Child block two'])
     expect(textOf(parent.snapshot)).not.toContain('Child block one')
-    const archive = confirmed(await child.claude.archive())
-    const assistant = archive.messages.filter((message) => message.type === 'assistant')
-    expect(assistant).toHaveLength(2)
-    expect(new Set(assistant.map((message) => message.uuid)).size).toBe(2)
+    // Live text can arrive before the CLI flushes the background transcript.
+    const archive = await vi.waitFor(
+      async () => {
+        const snapshot = confirmed(await child.claude.archive())
+        expect(snapshot.content.filter((message) => message.role === 'assistant')).toHaveLength(2)
+        return snapshot
+      },
+      { timeout: 5000 }
+    )
+    await expect
+      .poll(() => childView.snapshot.messages.filter((message) => message.role === 'user').map((message) => message.id))
+      .toEqual(archive.content.filter((message) => message.role === 'user').map((message) => message.id))
+    const assistant = archive.content.filter((message) => message.role === 'assistant')
+    expect(new Set(assistant.map((message) => message.id)).size).toBe(2)
     expect(archive.content.filter((item) => item.role === 'assistant').map((item) => item.id)).toEqual(
       childView.snapshot.messages.filter((item) => item.role === 'assistant').map((item) => item.id)
     )
@@ -478,21 +674,18 @@ it('preserves interrupted partial output and later queued input, without claimin
     const runtime = test.runtime()
     const root = confirmed(await runtime.create(test.options))
     const view = await observe(root)
-    expect(root.input!.policies).toEqual(['steer', 'follow-up'])
-    expect(await root.input!.submit({ inputId: inputId(), text: 'Reject', whenBusy: 'reject' })).toMatchObject({
-      status: 'unsupported'
-    })
+    expect(root.input?.submit).toBeUndefined()
     const firstId = inputId()
-    await root.input!.submit({ inputId: firstId, text: 'Long answer', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: firstId, text: 'Long answer' })
     const first = await test.request()
     first.reply.startText('Unfinished')
     await expect.poll(() => textOf(view.snapshot)).toContain('Unfinished')
     const laterId = inputId()
-    await root.input!.submit({ inputId: laterId, text: 'Answer later', whenBusy: 'follow-up' })
+    await root.input!.followUp!.submit({ inputId: laterId, text: 'Answer later' })
     await view.event(
       (event) => (event as { type: string }).type === 'command_lifecycle' && JSON.stringify(event).includes(laterId)
     )
-    expect(await root.interrupt!()).toMatchObject({ status: 'confirmed', value: { effect: 'requested' } })
+    expect(await root.interrupt!()).toMatchObject({ status: 'confirmed', value: undefined })
     const later = await test.request()
     later.reply.block({ type: 'text', text: 'Later answer' })
     later.reply.finish()
@@ -521,7 +714,7 @@ it('reopens native history without starting work and rejects missing storage or 
     const runtime = test.runtime()
     const root = confirmed(await runtime.create(test.options))
     const view = await observe(root)
-    await root.input!.submit({ inputId: inputId(), text: 'Save a message', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: inputId(), text: 'Save a message' })
     const request = await test.request()
     request.reply.block({ type: 'text', text: 'Saved answer' })
     request.reply.finish()
@@ -553,7 +746,7 @@ it.each(['rejected-loader', 'missing-configuration', 'missing-archive'] as const
       const creator = test.runtime()
       const root = confirmed(await creator.create(test.options))
       const view = await observe(root)
-      await root.input!.submit({ inputId: inputId(), text: 'Save before reopening', whenBusy: 'steer' })
+      await root.input!.steer!.submit({ inputId: inputId(), text: 'Save before reopening' })
       const request = await test.request()
       request.reply.block({ type: 'text', text: 'Retained answer' })
       request.reply.finish()
@@ -595,23 +788,26 @@ it('closes stale admission on clear and binds the new native session to the same
     const root = confirmed(await runtime.create(test.options))
     const view = await observe(root)
     const firstId = inputId()
-    await root.input!.submit({ inputId: firstId, text: 'Before clear', whenBusy: 'steer' })
+    await root.input!.steer!.submit({ inputId: firstId, text: 'Before clear' })
     const request = await test.request()
     request.reply.block({ type: 'text', text: 'Old answer' })
     request.reply.finish()
     await view.event((event) => event.type === 'result')
     const clearId = inputId()
-    await root.input!.submit({ inputId: clearId, text: '/clear', whenBusy: 'follow-up' })
+    await expect(root.claude.executeCommand?.({ inputId: clearId, name: 'clear', args: '' })).resolves.toMatchObject({
+      status: 'acknowledged',
+      inputId: clearId
+    })
     const reset = await view.event((event) => event.type === 'conversation_reset')
     const result = await view.event((event) => event.type === 'result' && event.user_message_uuid === clearId)
     if (result.type !== 'result' || reset.type !== 'conversation_reset') throw new Error('Missing clear result')
     expect(result.session_id).not.toBe(reset.new_conversation_id)
-    expect(await root.input!.submit({ inputId: inputId(), text: 'Stale', whenBusy: 'steer' })).toMatchObject({
+    expect(await root.input!.steer!.submit({ inputId: inputId(), text: 'Stale' })).toMatchObject({
       status: 'rejected',
       error: { code: 'closed' }
     })
     const next = confirmed(await runtime.open(claudeThread(root.thread.backendId, result.session_id)))
-    await next.input!.submit({ inputId: inputId(), text: 'After clear', whenBusy: 'steer' })
+    await next.input!.steer!.submit({ inputId: inputId(), text: 'After clear' })
     const fresh = await test.request()
     expect(JSON.stringify(fresh.body.messages)).not.toContain('Before clear')
     fresh.reply.block({ type: 'text', text: 'New answer' })
@@ -620,6 +816,134 @@ it('closes stale admission on clear and binds the new native session to the same
     await expect.poll(() => view.snapshot.inputs.find((input) => input.inputId === clearId)?.outcome).toBe('completed')
     expect(view.snapshot.inputs.find((input) => input.inputId === clearId)?.facts).toContain('locally-handled')
     expect(textOf(view.snapshot)).toContain('Old answer')
+  } finally {
+    await test.close()
+  }
+}, 30000)
+
+it('does not spawn a CLI for context reads and normalizes the real native reading after a turn', async () => {
+  const test = await fixture()
+  try {
+    const runtime = test.runtime()
+    const root = confirmed(await runtime.create(test.options))
+    expect(await root.contextUsage()).toMatchObject({ status: 'unknown', error: { code: 'not-connected' } })
+    expect(test.children).toHaveLength(0)
+    const view = await observe(root)
+    const id = inputId()
+    await root.input!.steer!.submit({ inputId: id, text: 'Context reading' })
+    const request = await test.request()
+    request.reply.block({ type: 'text', text: 'A native response' })
+    request.reply.finish()
+    await expect.poll(() => view.snapshot.inputs.find((input) => input.inputId === id)?.outcome).toBe('completed')
+    const requests = test.requestCount
+    const usage = confirmed(await root.contextUsage())
+    expect(usage.contextWindow).toBeGreaterThan(0)
+    expect(usage.used?.tokens).toBeGreaterThan(0)
+    expect(usage.breakdown?.categories.some((row) => row.key === 'system-prompt')).toBe(true)
+    const archive = confirmed(await root.claude.archive())
+    await root.contextUsage()
+    expect(test.requestCount).toBe(requests)
+    expect(confirmed(await root.claude.archive())).toEqual(archive)
+    expect(test.children).toHaveLength(1)
+    await root.release()
+    expect(await root.contextUsage()).toMatchObject({ status: 'rejected', error: { code: 'released' } })
+  } finally {
+    await test.close()
+  }
+}, 30000)
+
+// This catches rejection identity being retained only by a warm owner's live SDK messages.
+it('recovers real CLI API rejection identity from raw storage with a fresh owner', async () => {
+  const test = await fixture()
+  try {
+    const options = { ...test.options, env: { ...test.options.env, CLAUDE_CODE_MAX_RETRIES: '0' } }
+    const runtime = test.runtime()
+    const root = confirmed(await runtime.create(options))
+    const view = await observe(root)
+    const reason = 'Quota exhausted; retry tomorrow.'
+    const quoted = `API Error: Request rejected (429) · ${reason}`
+    await root.input!.steer!.submit({ inputId: inputId(), text: 'Quote this diagnostic' })
+    const request = await test.request()
+    request.reply.block({ type: 'text', text: quoted })
+    request.reply.finish()
+    await view.event((message) => message.type === 'result')
+    const quotation = view.snapshot.messages.find((message) =>
+      message.parts.some((part) => part.type === 'text' && part.text === quoted)
+    )!
+
+    test.refuseRequests(429, { type: 'error', error: { type: 'rate_limit_error', message: reason } })
+    const rejectedInput = inputId()
+    await root.input!.steer!.submit({ inputId: rejectedInput, text: 'Rejected native request' })
+    const rejection = await view.event((message) => message.type === 'assistant' && message.error === 'rate_limit')
+    await expect
+      .poll(() => view.snapshot.inputs.find((input) => input.inputId === rejectedInput)?.outcome)
+      .toBe('failed')
+    const nativeFact = () =>
+      view.batches
+        .flatMap((batch) => batch.native)
+        .find((entry) => entry.message.uuid === rejection.uuid && entry.isApiErrorMessage)
+    await expect.poll(nativeFact).toBeDefined()
+    expect(
+      view.batches.flatMap((batch) => batch.native).find((entry) => entry.message.uuid === quotation.id)
+        ?.isApiErrorMessage
+    ).toBeUndefined()
+    confirmed(await runtime.shutdown())
+    await root.release()
+
+    const raw = await readArchive(test.configDir, options.cwd, root.claude.sessionId)
+    const rawRejection = raw?.entries.flatMap((batch) => batch.entries).find((entry) => entry.uuid === rejection.uuid)
+    expect(rawRejection).toMatchObject({ type: 'assistant', isApiErrorMessage: true })
+    const reopened = confirmed(await test.runtime().open(root.thread))
+    const cold = await observe(reopened)
+    const coldFact = () =>
+      cold.batches.flatMap((batch) => batch.native).find((entry) => entry.message.uuid === rejection.uuid)
+    await expect.poll(coldFact).toMatchObject({ source: 'archive', isApiErrorMessage: true })
+    expect(
+      cold.batches.flatMap((batch) => batch.native).find((entry) => entry.message.uuid === quotation.id)
+        ?.isApiErrorMessage
+    ).toBeUndefined()
+    expect(cold.snapshot.messages.find((message) => message.id === rejection.uuid)?.parts).toEqual(
+      view.snapshot.messages.find((message) => message.id === rejection.uuid)?.parts
+    )
+    expect(test.children).toHaveLength(1)
+  } finally {
+    await test.close()
+  }
+}, 30000)
+
+it('opens a saved Claude thread with call-site options and refuses declared unsupported options upfront', async () => {
+  const test = await fixture()
+  try {
+    const runtime = test.runtime()
+    const root = confirmed(await runtime.create(test.options))
+    const view = await observe(root)
+    const id = inputId()
+    await root.input!.steer!.submit({ inputId: id, text: 'Save this turn' })
+    const request = await test.request()
+    request.reply.block({ type: 'text', text: 'Persisted reply' })
+    request.reply.finish()
+    await expect.poll(() => view.snapshot.inputs.find((entry) => entry.inputId === id)?.outcome).toBe('completed')
+    confirmed(await runtime.shutdown())
+    await root.release()
+
+    const coldRuntime = createClaudeCodeRuntime({
+      backendId: root.thread.backendId,
+      configDir: test.configDir,
+      capabilities: {
+        mcpTransports: ['stdio', 'http'],
+        refusedOptions: { additionalDirectories: 'Extra directories disabled by policy' }
+      }
+    })
+    expect(coldRuntime.capabilities.mcpTransports).toEqual(['stdio', 'http'])
+    expect(await coldRuntime.open(root.thread, { ...test.options, additionalDirectories: ['/extra'] })).toMatchObject({
+      status: 'unsupported',
+      error: { operation: 'open', code: 'unsupported-option:additionalDirectories' }
+    })
+
+    const reopened = confirmed(await coldRuntime.open(root.thread, test.options))
+    const coldView = await observe(reopened)
+    await expect.poll(() => textOf(coldView.snapshot)).toContain('Persisted reply')
+    confirmed(await coldRuntime.shutdown())
   } finally {
     await test.close()
   }

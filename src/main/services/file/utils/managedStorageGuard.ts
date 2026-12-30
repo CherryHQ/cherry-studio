@@ -2,7 +2,12 @@ import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 
 import { application } from '@application'
-import { isSameOrInside } from '@main/utils/file'
+import { isOutsidePath } from '@main/utils/file'
+
+function isSameOrInside(candidate: string, container: string): boolean {
+  const relative = path.relative(container, candidate)
+  return relative === '' || !isOutsidePath(relative)
+}
 
 function overlaps(a: string, b: string): boolean {
   return isSameOrInside(a, b) || isSameOrInside(b, a)
@@ -44,4 +49,11 @@ export async function assertOutsideManagedStorageMutation(...candidates: string[
       throw new Error(`Raw path mutation overlaps FileManager-owned storage: ${candidate}`)
     }
   }
+}
+
+/** Identify managed read sources, including symlink aliases and missing descendants. */
+export async function isInsideManagedStorage(candidate: string): Promise<boolean> {
+  const managedRoot = path.resolve(application.getPath('feature.files.data'))
+  if (isSameOrInside(path.resolve(candidate), managedRoot)) return true
+  return isSameOrInside(await nearestExistingRealPath(candidate), await nearestExistingRealPath(managedRoot))
 }

@@ -25,7 +25,20 @@ export interface ContentMetadataGenerationResult {
  * to itself bypasses Drizzle's $onUpdateFn and preserves Files ordering.
  */
 export function ensureContentMetadataGeneration(): ContentMetadataGenerationResult {
-  return application.get('DbService').withWriteTx((tx) => {
+  const dbService = application.get('DbService')
+  const readMarker = (db: ReturnType<typeof dbService.getDb>) =>
+    db
+      .select({ value: appStateTable.value })
+      .from(appStateTable)
+      .where(eq(appStateTable.key, CONTENT_METADATA_GENERATION_KEY))
+      .get()
+
+  const fastParsed = ContentMetadataGenerationSchema.safeParse(readMarker(dbService.getDb())?.value)
+  if (fastParsed.success && fastParsed.data.version === CONTENT_METADATA_GENERATION_VERSION) {
+    return { invalidated: 0, applied: false }
+  }
+
+  return dbService.withWriteTx((tx) => {
     const marker = tx
       .select({ value: appStateTable.value })
       .from(appStateTable)

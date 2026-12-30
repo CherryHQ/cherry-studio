@@ -8,8 +8,9 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import CodeViewer from '@renderer/components/CodeViewer'
 import { DoctorPopup } from '@renderer/components/doctor'
 import { DoctorAgentDialog } from '@renderer/components/doctor'
+import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import i18n from '@renderer/i18n/resolver'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { createPopup, POPUP_EXIT_MS, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { SerializedAiSdkError, SerializedAiSdkErrorUnion, SerializedError } from '@renderer/types/error'
@@ -98,10 +99,10 @@ const truncateLargeData = (
   }
 }
 
-const ErrorDetailContainer = ({ className, viewportProps, ...props }: React.ComponentProps<typeof ScrollArea>) => (
+const ErrorDetailContainer = ({ className, contentProps, ...props }: React.ComponentProps<typeof ScrollArea>) => (
   <ScrollArea
     className={cn('max-h-[60vh]', className)}
-    viewportProps={{ ...viewportProps, className: cn('pr-[5px]', viewportProps?.className) }}
+    contentProps={{ ...contentProps, className: cn('pr-[5px]', contentProps?.className) }}
     {...props}
   />
 )
@@ -151,6 +152,9 @@ const TruncatedBadge = ({ className, style, ...props }: React.HTMLAttributes<HTM
 
 // --- Sub-Components ---
 
+const isHttpStatusCode = (statusCode: unknown): statusCode is number =>
+  typeof statusCode === 'number' && Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599
+
 const BuiltinError = memo(({ error }: { error: SerializedError }) => {
   const { t, i18n } = useTranslation()
   // An app-owned detail key carries the localized "why" (e.g. which OCR path failed);
@@ -173,6 +177,12 @@ const BuiltinError = memo(({ error }: { error: SerializedError }) => {
         <ErrorDetailItem>
           <ErrorDetailLabel>{t('error.message')}:</ErrorDetailLabel>
           <ErrorDetailValue className="selectable">{error.message}</ErrorDetailValue>
+        </ErrorDetailItem>
+      )}
+      {isHttpStatusCode(error.statusCode) && (
+        <ErrorDetailItem>
+          <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
+          <ErrorDetailValue className="selectable">{error.statusCode}</ErrorDetailValue>
         </ErrorDetailItem>
       )}
       {hasDetail && (
@@ -238,13 +248,6 @@ const AiSdkError = memo(({ error }: { error: SerializedAiSdkErrorUnion }) => {
 
       {isSerializedAiSdkApiCallError(error) && error.responseBody && (
         <TruncatedCodeViewer value={error.responseBody} label={t('error.responseBody')} />
-      )}
-
-      {(isSerializedAiSdkApiCallError(error) || isSerializedAiSdkDownloadError(error)) && error.statusCode && (
-        <ErrorDetailItem>
-          <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
-          <ErrorDetailValue className="selectable">{error.statusCode}</ErrorDetailValue>
-        </ErrorDetailItem>
       )}
 
       {isSerializedAiSdkApiCallError(error) && (
@@ -500,6 +503,7 @@ const ErrorDetailContent: React.FC<ErrorDetailContentInternalProps> = ({
   const { t } = useTranslation()
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [agentOpen, setAgentOpen] = useState(false)
+  const { isPresent: agentPresent } = useExitPresence(agentOpen ? true : null)
   const viewDetailsButtonRef = useRef<HTMLButtonElement>(null)
   const copyErrorDetails = useCallback(() => {
     if (!error) {
@@ -513,6 +517,11 @@ const ErrorDetailContent: React.FC<ErrorDetailContentInternalProps> = ({
       errorText = formatError(error)
     } else {
       errorText = safeToString(error)
+    }
+
+    // API call errors already include the status in formatAiSdkError.
+    if (isHttpStatusCode(error.statusCode) && !isSerializedAiSdkApiCallError(error)) {
+      errorText += `\n${t('error.statusCode')}: ${error.statusCode}`
     }
 
     void navigator.clipboard.writeText(errorText)
@@ -606,11 +615,11 @@ const ErrorDetailContent: React.FC<ErrorDetailContentInternalProps> = ({
           ) : null}
         </div>
       ) : null}
-      {subject && agentOpen ? (
+      {subject && agentPresent ? (
         <DoctorAgentDialog
           subject={subject}
           incident={incident}
-          open
+          open={agentOpen}
           onOpenChange={setAgentOpen}
           onReportProblem={diagnosticReport && onOpenDiagnosticReport ? openDiagnosticReport : undefined}
         />
@@ -694,10 +703,10 @@ export function showErrorDetailPopup(params: ErrorDetailPopupParams) {
 
   void ErrorDetailPopup.show({
     ...params,
-    onDoctorNavigate: (target) => finishHandoff(() => openSettingsTab(target)),
+    onDoctorNavigate: (target) => finishHandoff(() => openRoute(target)),
     onOpenDiagnosticReport: (initialDescription) =>
       finishHandoff(() => {
-        void DoctorPopup.show({ initialPanel: 'report', initialDescription })
+        void DoctorPopup.show({ initialPanel: 'report', initialDescription, incident: params.incident })
       })
   })
 }

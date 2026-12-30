@@ -123,7 +123,7 @@ LIMIT 100;
 ```
 
 The current registry includes chat messages, agent-session messages, paintings, jobs, translation
-history, provider logos, and mini-app logos. Do not copy that list into query code; extend
+history, provider logos, mini-app logos, assistant avatars, and agent avatars. Do not copy that list into query code; extend
 `persistentFileRefTablesBySourceType` and its exhaustive consumers instead.
 
 ### 5.2 Grace Window
@@ -173,8 +173,8 @@ current database.
 
 FileManager starts one ungated pass during initialization. It also registers a 30-minute interval;
 an interval pass runs when the system has been idle for at least 60 seconds or no pass has completed
-for two hours. `runSweep()` invokes cleanup before its DB/file orphan reports, but that legacy IPC
-method has no renderer caller. Source services do not schedule the pass after deleting refs.
+for two hours. `runSweep()` invokes cleanup before its DB/file orphan reports, but that method
+is main-only and has no renderer caller. Source services do not schedule the pass after deleting refs.
 
 `hasPendingRestore()` is checked before discovery. A staged restore can have blobs on disk that are
 not yet referenced by the live DB, so cleanup reports `skipped` and examines nothing.
@@ -216,6 +216,20 @@ errors that can include private file content or database parameters.
 Follow [File Module Architecture §5.2](./architecture.md#52-adding-a-new-reference-source): add
 the source-owned FK table, source type, registry entry, exhaustive `FileRefService` mappings, and
 tests. The cleanup anti-join then includes the source automatically.
+
+Assistant images use a roleless `assistant_avatar_file_ref` owner slot. Frozen message
+snapshots store only `avatarFileId`, with an `author_avatar` chat-message ref keeping
+the image alive independently of its assistant. Replacing or resetting the owner slot
+never deletes the old file directly. Soft deletion retains the slot; permanent owner
+deletion cascades it. Temporary topics retain captured avatar entries before dispatch
+yields, release them on deletion, and hand them off to persistent message refs only
+after promotion commits. Failed promotion keeps the runtime retention for retry.
+
+Agent images use a roleless `agent_avatar_file_ref` owner slot. Agent-session message
+snapshots store `avatarFileId`, and an `author_avatar` ref in
+`agent_session_message_file_ref` preserves the historical image after the agent avatar
+is replaced or reset. Owner deletion releases the slot without removing files still
+referenced by messages.
 
 ### 7.2 Migration Classification
 

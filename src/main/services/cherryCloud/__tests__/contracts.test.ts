@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@cherrystudio/provider-registry'
 
 import {
+  accountPlansSchema,
   cloudModelListSchema,
-  createDesktopAuthorizationResponseSchema,
   exchangeDesktopAuthorizationResponseSchema,
   refreshProductSessionResponseSchema
 } from '../contracts'
@@ -23,15 +23,6 @@ const tokenSet = {
 
 describe('Cherry Cloud response contracts', () => {
   it('accepts additional server fields', () => {
-    expect(
-      createDesktopAuthorizationResponseSchema.safeParse({
-        authorization_id: '00000000-0000-4000-8000-000000000001',
-        authorization_url: 'https://cloud.cherryai.com.cn/authorize',
-        expires_at: expiresAt,
-        authorization_metadata: { theme: 'default' }
-      }).success
-    ).toBe(true)
-
     expect(
       exchangeDesktopAuthorizationResponseSchema.safeParse({
         token_set: tokenSet,
@@ -71,13 +62,53 @@ describe('Cherry Cloud response contracts', () => {
     ).toBe(true)
   })
 
-  it('still rejects responses missing required fields', () => {
+  it('accepts the China backend billing-period quota window', () => {
     expect(
-      createDesktopAuthorizationResponseSchema.safeParse({
-        authorization_id: '00000000-0000-4000-8000-000000000001',
-        authorization_url: 'https://cloud.cherryai.com.cn/authorize'
+      accountPlansSchema.safeParse({
+        measured_at: expiresAt,
+        available_plans: [],
+        entitlements: [
+          {
+            id: '00000000-0000-4000-8000-000000000010',
+            source: 'billing',
+            plan: {
+              id: '00000000-0000-4000-8000-000000000011',
+              display_name: 'Plus',
+              is_free: false,
+              default_for_new_accounts: false,
+              quota_pool_count: 1,
+              model_count: 1,
+              purchase_available: false
+            },
+            state: 'active',
+            starts_at: expiresAt,
+            quota_pools: [
+              {
+                allocation_id: '00000000-0000-4000-8000-000000000012',
+                display_name: 'Plus',
+                measurement_kind: 'requests',
+                model_ids: ['cn-model'],
+                windows: [
+                  {
+                    window_type: 'subscription_month',
+                    duration_seconds: 2_678_400,
+                    limit_units: 100,
+                    used_units: 0,
+                    active_reserved_units: 0,
+                    remaining_units: 100,
+                    period_start: expiresAt,
+                    period_end: expiresAt
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }).success
-    ).toBe(false)
+    ).toBe(true)
+  })
+
+  it('still rejects responses missing required fields', () => {
     expect(cloudModelListSchema.safeParse({ has_more: false }).success).toBe(false)
     expect(
       cloudModelListSchema.safeParse({

@@ -5,15 +5,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n from '@renderer/i18n/resolver'
 
-import { useProviderDeepLinkImport } from '../hooks/useProviderDeepLinkImport'
 import ProviderSettingsPage from '../ProviderSettingsPage'
 
 const navigateMock = vi.fn()
 const useProvidersMock = vi.fn()
+const useModelsMock = vi.fn()
 let searchMock: Record<string, string | undefined> = {}
 
 vi.mock('@renderer/hooks/useProvider', () => ({
   useProviders: (...args: unknown[]) => useProvidersMock(...args)
+}))
+
+vi.mock('@renderer/hooks/useModel', () => ({
+  useModels: (...args: unknown[]) => useModelsMock(...args)
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -77,6 +81,7 @@ describe('ProviderSettingsPage', () => {
     vi.clearAllMocks()
     MockUseCacheUtils.resetMocks()
     searchMock = {}
+    useModelsMock.mockReturnValue({ models: [], isLoading: false })
     useProvidersMock.mockReturnValue({
       providers,
       hasLoaded: true,
@@ -84,6 +89,26 @@ describe('ProviderSettingsPage', () => {
       error: undefined,
       refetch: vi.fn().mockResolvedValue(undefined)
     })
+  })
+
+  it('opens the installed local models from a deep link and drops the provider after the last removal', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    searchMock = { id: 'local-llm' }
+    useProvidersMock.mockReturnValue({ providers: [...providers, { id: 'local-llm', isEnabled: true }] })
+    useModelsMock.mockReturnValue({ models: [], isLoading: true })
+    const view = render(<ProviderSettingsPage />)
+    expect(navigateMock).not.toHaveBeenCalled()
+
+    useModelsMock.mockReturnValue({ models: [{ id: `local-llm/${id}`, apiModelId: id, name: 'Qwen3.5 4B' }] })
+    view.rerender(<ProviderSettingsPage />)
+    expect(useModelsMock).toHaveBeenCalledWith({ providerId: 'local-llm' })
+    expect(await screen.findByText('provider-setting-local-llm')).toBeInTheDocument()
+
+    searchMock = {}
+    useModelsMock.mockReturnValue({ models: [] })
+    view.rerender(<ProviderSettingsPage />)
+    expect(await screen.findByText('provider-setting-openai')).toBeInTheDocument()
+    expect(screen.queryByText('provider-setting-local-llm')).not.toBeInTheDocument()
   })
 
   it('shows loading state without mounting the provider list', () => {
@@ -220,22 +245,6 @@ describe('ProviderSettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/provider', search: {}, replace: true })
   })
 
-  it('does not select CherryAI when it is remembered or requested by URL', async () => {
-    MockUseCacheUtils.setPersistCacheValue('settings.provider.last_selected_provider_id', 'cherryai')
-    searchMock = { id: 'cherryai' }
-    useProvidersMock.mockReturnValue({
-      providers: [{ id: 'cherryai', name: 'CherryAI', isEnabled: true }, ...providers]
-    })
-
-    render(<ProviderSettingsPage />)
-
-    await waitFor(() => {
-      expect(screen.getByText('provider-setting-openai')).toBeInTheDocument()
-    })
-    expect(screen.getByTestId('selected-provider-id')).toHaveTextContent('openai')
-    expect(screen.queryByText('provider-setting-cherryai')).not.toBeInTheDocument()
-  })
-
   it('falls back when the remembered provider is no longer returned', async () => {
     MockUseCacheUtils.setPersistCacheValue('settings.provider.last_selected_provider_id', 'openai')
     useProvidersMock.mockReturnValue({
@@ -253,15 +262,6 @@ describe('ProviderSettingsPage', () => {
 
     expect(await screen.findByText('provider-setting-zhipu')).toBeInTheDocument()
     expect(screen.queryByText('provider-setting-openai')).not.toBeInTheDocument()
-  })
-
-  it('passes a stable provider selector to deep-link import across rerenders', () => {
-    const { rerender } = render(<ProviderSettingsPage />)
-    const firstSelector = vi.mocked(useProviderDeepLinkImport).mock.calls.at(-1)?.[1]
-
-    rerender(<ProviderSettingsPage />)
-
-    expect(vi.mocked(useProviderDeepLinkImport).mock.calls.at(-1)?.[1]).toBe(firstSelector)
   })
 
   it.each([

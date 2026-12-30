@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatQuoteTokenPromptText } from '@renderer/components/composer/quoteToken'
 import { AppMarkdown } from '@renderer/components/markdown'
 import { CommandSharedPreferencesContext } from '@renderer/hooks/command'
+import { ipcApi } from '@renderer/ipc'
 
 import SelectionContextMenu from '../SelectionContextMenu'
 
@@ -29,13 +30,65 @@ function selectContents(node: Node) {
   window.getSelection()?.addRange(range)
 }
 
+describe('formula context menu', () => {
+  beforeEach(() => {
+    window.getSelection()?.removeAllRanges()
+  })
+
+  it.each([
+    { displayMode: false, source: String.raw`\frac{1}{2}` },
+    { displayMode: true, source: '\\begin{aligned}\nx&=1\\\\\ny&=2\n\\end{aligned}' }
+  ])('copies the clicked formula without a selection in display mode $displayMode', async ({ displayMode, source }) => {
+    const user = userEvent.setup()
+    const { container } = renderSelection(
+      `Previous: ${katex.renderToString('z=0')} Target: ${katex.renderToString(source, { displayMode })}`
+    )
+    const formula = container.querySelectorAll('.katex-html')[1]
+
+    await user.pointer({ target: formula, keys: '[MouseRight]' })
+    await user.click(await screen.findByRole('menuitem', { name: 'chat.message.copy_latex' }))
+
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(source))
+  })
+
+  it('offers formula copying alongside the selected text and link actions', async () => {
+    const user = userEvent.setup()
+    const source = 'E=mc^2'
+    const { container } = renderSelection(`<a href="https://example.com">Energy: ${katex.renderToString(source)}</a>`)
+    const link = screen.getByRole('link')
+    selectContents(link)
+
+    fireEvent.contextMenu(container.querySelector('.katex-html')!)
+    expect(screen.getByRole('menuitem', { name: 'common.copy' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'common.link.copy' })).toBeVisible()
+    await user.click(screen.getByRole('menuitem', { name: 'chat.message.copy_latex' }))
+
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(source))
+  })
+
+  it('omits the formula action when opening the menu on ordinary text next to selected math', () => {
+    renderSelection(`<span>Prose</span> ${katex.renderToString('x=1')}`)
+    selectContents(screen.getByTestId('message'))
+
+    fireEvent.contextMenu(screen.getByText('Prose'))
+
+    expect(screen.getByRole('menuitem', { name: 'common.copy' })).toBeVisible()
+    expect(screen.queryByRole('menuitem', { name: 'chat.message.copy_latex' })).not.toBeInTheDocument()
+  })
+})
+
+const quote = vi.fn()
+
 describe('quoting selected math', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('chat.message.math.single_dollar', true)
     window.getSelection()?.removeAllRanges()
-    window.api.quoteToMainWindow = vi.fn().mockResolvedValue(undefined)
+    quote.mockReset()
+    vi.spyOn(ipcApi, 'request').mockImplementation((async (route: string, input: unknown) => {
+      if (route === 'window.main.quote') quote(input)
+    }) as never)
   })
 
   it.each([
@@ -67,8 +120,8 @@ describe('quoting selected math', () => {
       window.getSelection()?.removeAllRanges()
       await user.click(await screen.findByRole('menuitem', { name: 'chat.message.quote' }))
 
-      await waitFor(() => expect(window.api.quoteToMainWindow).toHaveBeenCalledWith(quoted))
-      const quotedText = vi.mocked(window.api.quoteToMainWindow).mock.calls[0][0]
+      await waitFor(() => expect(quote).toHaveBeenCalledWith(quoted))
+      const quotedText = quote.mock.calls[0][0]
       view.unmount()
       const result = render(
         <AppMarkdown singleDollarMath={singleDollar}>{formatQuoteTokenPromptText(quotedText)}</AppMarkdown>
@@ -91,8 +144,8 @@ describe('quoting selected math', () => {
     fireEvent.contextMenu(message)
     await user.click(await screen.findByRole('menuitem', { name: 'chat.message.quote' }))
 
-    await waitFor(() => expect(window.api.quoteToMainWindow).toHaveBeenCalledWith('$a$\\(b\\)$c$'))
-    const quotedText = vi.mocked(window.api.quoteToMainWindow).mock.calls[0][0]
+    await waitFor(() => expect(quote).toHaveBeenCalledWith('$a$\\(b\\)$c$'))
+    const quotedText = quote.mock.calls[0][0]
     view.unmount()
     const result = render(<AppMarkdown>{formatQuoteTokenPromptText(quotedText)}</AppMarkdown>)
 
@@ -114,8 +167,8 @@ describe('quoting selected math', () => {
     fireEvent.contextMenu(message)
     await user.click(await screen.findByRole('menuitem', { name: 'chat.message.quote' }))
 
-    await waitFor(() => expect(window.api.quoteToMainWindow).toHaveBeenCalled())
-    const quotedText = vi.mocked(window.api.quoteToMainWindow).mock.calls[0][0]
+    await waitFor(() => expect(quote).toHaveBeenCalled())
+    const quotedText = quote.mock.calls[0][0]
     view.unmount()
     const result = render(<AppMarkdown>{formatQuoteTokenPromptText(quotedText)}</AppMarkdown>)
 
@@ -138,10 +191,8 @@ describe('quoting selected math', () => {
     fireEvent.contextMenu(link)
     await user.click(await screen.findByRole('menuitem', { name: 'chat.message.quote' }))
 
-    await waitFor(() =>
-      expect(window.api.quoteToMainWindow).toHaveBeenCalledWith('Hello $E=mc^2$ world\n$$\nx=1\n$$\nafter')
-    )
-    const quotedText = vi.mocked(window.api.quoteToMainWindow).mock.calls[0][0]
+    await waitFor(() => expect(quote).toHaveBeenCalledWith('Hello $E=mc^2$ world\n$$\nx=1\n$$\nafter'))
+    const quotedText = quote.mock.calls[0][0]
     view.unmount()
     const result = render(<AppMarkdown>{formatQuoteTokenPromptText(quotedText)}</AppMarkdown>)
 

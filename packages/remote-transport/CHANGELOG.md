@@ -1,5 +1,79 @@
 # @cherrystudio/remote-transport
 
+## Unreleased
+
+### Patch Changes
+
+- Declare the MIT license and include a package-local license file.
+
+## 0.3.4
+
+### Patch Changes
+
+- Updated dependencies [[`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88), [`d0eff33`](https://github.com/CherryHQ/cherry-studio/commit/d0eff33fa57f78f7d3151ac3d1ab6dfffcbdcd33), [`b7a8dc9`](https://github.com/CherryHQ/cherry-studio/commit/b7a8dc9d8b6bb3692832d24ae8e44a28f2ffe392), [`c5e2da9`](https://github.com/CherryHQ/cherry-studio/commit/c5e2da9230dc61c120f18d204969faa4ca695861), [`9814f4d`](https://github.com/CherryHQ/cherry-studio/commit/9814f4d8a380b1fad737b1c8060528b12ea3f7ad)]:
+  - @cherrystudio/remote-protocol@0.15.0
+
+## 0.3.3
+
+### Patch Changes
+
+- Updated dependencies [[`9484a1d`](https://github.com/CherryHQ/cherry-studio/commit/9484a1d692c50424d6c1208175ceb8dc00788df9)]:
+  - @cherrystudio/remote-protocol@0.14.2
+
+## 0.3.2
+
+### Patch Changes
+
+- Updated dependencies [[`273d46e`](https://github.com/CherryHQ/cherry-studio/commit/273d46e3842dc9a9749c9cabb6b9373f980a0a74)]:
+  - @cherrystudio/remote-protocol@0.14.1
+
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [[`1ea723c`](https://github.com/CherryHQ/cherry-studio/commit/1ea723c336c983f2ccc064f1841b4077272194d7)]:
+  - @cherrystudio/remote-protocol@0.14.0
+
+## 0.3.0
+
+### Minor Changes
+
+- [#26196](https://github.com/CherryHQ/cherry-studio/pull/26196) [`70201cf`](https://github.com/CherryHQ/cherry-studio/commit/70201cfe2febb611d3c5fa70017d10e2b24fb9c0) Thanks [@DeJeune](https://github.com/DeJeune)! - Expose the shared P2P DataChannel transport at `@cherrystudio/remote-transport/p2p`.
+
+### Patch Changes
+
+- Updated dependencies [[`70201cf`](https://github.com/CherryHQ/cherry-studio/commit/70201cfe2febb611d3c5fa70017d10e2b24fb9c0)]:
+  - @cherrystudio/remote-protocol@0.13.0
+
+## 0.2.9
+
+### Patch Changes
+
+- Updated dependencies [[`7fe4093`](https://github.com/CherryHQ/cherry-studio/commit/7fe40937fbf12a3412975e19f9c7d58540129f5e)]:
+  - @cherrystudio/remote-protocol@0.12.0
+
+## 0.2.8
+
+### Patch Changes
+
+- Updated dependencies [[`3cc092f`](https://github.com/CherryHQ/cherry-studio/commit/3cc092fea6b9e53a52823aee7af2e0b4a3a3b7d5)]:
+  - @cherrystudio/remote-protocol@0.10.0
+
+## 0.2.7
+
+### Patch Changes
+
+- Updated dependencies [[`aece413`](https://github.com/CherryHQ/cherry-studio/commit/aece413cdc83edabba7e9bbbf5c9e159970a3441)]:
+  - @cherrystudio/remote-protocol@0.9.0
+
+## 0.2.6
+
+### Patch Changes
+
+- [#24234](https://github.com/CherryHQ/cherry-studio/pull/24234) [`2e65759`](https://github.com/CherryHQ/cherry-studio/commit/2e6575901a59e6edb5748a2df18713f48635f658) Thanks [@DeJeune](https://github.com/DeJeune)! - Standardize public libraries on MIT and include package-local license files.
+- Updated dependencies [[`2e65759`](https://github.com/CherryHQ/cherry-studio/commit/2e6575901a59e6edb5748a2df18713f48635f658), [`0648691`](https://github.com/CherryHQ/cherry-studio/commit/06486919592b74c5996dc3485051db9250a6073f)]:
+  - @cherrystudio/remote-protocol@0.8.0
+
 ## 0.2.5
 
 ### Patch Changes

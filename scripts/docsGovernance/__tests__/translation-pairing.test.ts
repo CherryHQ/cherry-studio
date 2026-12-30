@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   blobHash,
   corpusPairAnchors,
+  isInScope,
   pairAnchor,
   pairAnchorsFromPaths,
   pairPaths,
@@ -137,5 +138,13 @@ describe('translation pairing helpers', () => {
       roots: ['.agents/notes', 'CONTRIBUTING.md'],
       excluded: []
     })
+  })
+
+  it('keeps proposed, implemented, and rejected notes in scope while exempting frozen archived notes', () => {
+    const manifest = parseManifest('{"roots":[".agents/notes"],"excluded":[".agents/notes/AGENTS.md"]}')
+    expect(isInScope('.agents/notes/proposed/architecture/2026-12-25-spec.md', manifest)).toBe(true)
+    expect(isInScope('.agents/notes/implemented/process/2026-08-18-docs.md', manifest)).toBe(true)
+    expect(isInScope('.agents/notes/rejected/feature/2026-12-01-no.md', manifest)).toBe(true)
+    expect(isInScope('.agents/notes/archived/bug-fix/2026-11-01-old.md', manifest)).toBe(false)
   })
 })

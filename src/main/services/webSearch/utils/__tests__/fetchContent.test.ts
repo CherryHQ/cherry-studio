@@ -15,7 +15,7 @@ vi.mock('@logger', () => ({
 }))
 
 vi.mock('@main/utils/remoteFetch', () => ({
-  fetchRemoteText: fetchRemoteTextMock
+  fetchRemoteDocument: fetchRemoteTextMock
 }))
 
 vi.mock('@main/services/readableContent', () => ({
@@ -31,8 +31,15 @@ describe('fetchWebSearchContent', () => {
     extractReadableMarkdownMock.mockResolvedValue({ title: '', content: '' })
   })
 
+  it('keeps literal markup and indentation in fetched source code', async () => {
+    const text = 'def page():\n    return "<script>start()</script>"\n'
+    fetchRemoteTextMock.mockResolvedValue({ text, inputKind: 'text' })
+
+    expect((await fetchWebSearchContent('https://example.com/raw')).content).toBe(text)
+  })
+
   it('normalizes empty readability output to an empty string', async () => {
-    fetchRemoteTextMock.mockResolvedValue('<html><body><div></div></body></html>')
+    fetchRemoteTextMock.mockResolvedValue({ text: '<html><body><div></div></body></html>', inputKind: 'html' })
 
     const result = await fetchWebSearchContent('https://example.com/article')
 
@@ -47,7 +54,7 @@ describe('fetchWebSearchContent', () => {
   it('parses fetched HTML in the shared worker and passes through the abort signal', async () => {
     const html = '<html><body><article><p>hello</p></article></body></html>'
     const controller = new AbortController()
-    fetchRemoteTextMock.mockResolvedValue(html)
+    fetchRemoteTextMock.mockResolvedValue({ text: html, inputKind: 'html' })
     extractReadableMarkdownMock.mockResolvedValue({ title: 'Worker title', content: 'hello' })
 
     const result = await fetchWebSearchContent('https://example.com/article', { signal: controller.signal })
@@ -57,22 +64,11 @@ describe('fetchWebSearchContent', () => {
     expect(result.content).toBe('hello')
   })
 
-  it('passes the default user-agent to the remote fetch helper', async () => {
-    fetchRemoteTextMock.mockResolvedValue('<html><body><article><p>hello</p></article></body></html>')
-
-    await fetchWebSearchContent('https://example.com/article')
-
-    const options = fetchRemoteTextMock.mock.calls[0]?.[1] as { headers: Headers }
-    expect(options.headers.get('User-Agent')).toBe(
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-    )
-  })
-
   it('follows a redirect instead of dropping the search result', async () => {
     // Mirrors fetchRemoteText: hops are opt-in, and 0 turns any 3xx into an error.
     fetchRemoteTextMock.mockImplementation(async (_url: string, options: { maxRedirects?: number }) => {
       if (!options.maxRedirects) throw new Error('HTTP error: 301')
-      return '<html><body><article><p>hello</p></article></body></html>'
+      return { text: '<html><body><article><p>hello</p></article></body></html>', inputKind: 'html' }
     })
     extractReadableMarkdownMock.mockResolvedValue({ title: 'Moved article', content: 'hello' })
 
@@ -96,7 +92,10 @@ describe('fetchWebSearchContent', () => {
 
   it('propagates caller aborts from the shared worker', async () => {
     const abortError = Object.assign(new Error('request aborted'), { name: 'AbortError' })
-    fetchRemoteTextMock.mockResolvedValue('<html><body><article><p>hello</p></article></body></html>')
+    fetchRemoteTextMock.mockResolvedValue({
+      text: '<html><body><article><p>hello</p></article></body></html>',
+      inputKind: 'html'
+    })
     extractReadableMarkdownMock.mockRejectedValue(abortError)
 
     await expect(fetchWebSearchContent('https://example.com/article')).rejects.toBe(abortError)

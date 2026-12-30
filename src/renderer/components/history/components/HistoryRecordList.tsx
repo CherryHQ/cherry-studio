@@ -1,13 +1,38 @@
 import { MessageSquareText } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { type RefObject, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@cherrystudio/ui'
+import { actionCommandIds, useActionMenu } from '@renderer/components/chat/actions/bindMenu'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
+import { CommandContextMenu, CommandFocusScope } from '@renderer/components/command'
 import EditNameDialog from '@renderer/components/EditNameDialog'
+import { useCommandHandler } from '@renderer/hooks/command'
+import { commandService } from '@renderer/services/command'
 
-import type { HistoryRecordDescriptor, HistoryRowState } from '../historyRecordsDescriptor'
+import type { HistoryRecordDescriptor, HistoryRowActions, HistoryRowState } from '../historyRecordsDescriptor'
 import type { SelectAllState } from '../useHistoryRecordsController'
 import { formatHistoryTime, HistoryRecordRow, HistoryTableHeader, HistoryVirtualTable } from './HistoryTableParts'
+
+const PERMANENT_DELETE_ACTION_IDS = new Set(['topic.delete-permanently', 'session.delete-permanently'])
+
+function findPermanentDeleteAction(actions: readonly ResolvedAction[]): ResolvedAction | undefined {
+  for (const action of actions) {
+    if (
+      PERMANENT_DELETE_ACTION_IDS.has(action.id) ||
+      (action.commandId && PERMANENT_DELETE_ACTION_IDS.has(action.commandId))
+    ) {
+      return action
+    }
+    const nested = action.children.length > 0 ? findPermanentDeleteAction(action.children) : undefined
+    if (nested) return nested
+  }
+  return undefined
+}
+
+function isRunnablePermanentDelete(action: ResolvedAction | undefined): action is ResolvedAction {
+  return Boolean(action?.availability.visible && action.availability.enabled)
+}
 
 interface HistoryRecordListProps<T> {
   descriptor: HistoryRecordDescriptor<T>
@@ -42,7 +67,16 @@ interface HistoryRecordListRowContentProps<T> extends HistoryRecordListRowProps<
   rowState: HistoryRowState
 }
 
-function HistoryRecordListRowContent<T>({
+function HistoryRecordListRowContent<T>(props: HistoryRecordListRowContentProps<T>) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  return (
+    <CommandFocusScope rootRef={rowRef} context={{ 'resource.focused': true }}>
+      <HistoryRecordListScopedRow {...props} rowRef={rowRef} />
+    </CommandFocusScope>
+  )
+}
+
+function HistoryRecordListScopedRow<T>({
   descriptor,
   isSelected,
   item,
@@ -50,15 +84,53 @@ function HistoryRecordListRowContent<T>({
   openRename,
   onTogglePin,
   rowState,
-  showFixedActionShadow
-}: HistoryRecordListRowContentProps<T>) {
+  showFixedActionShadow,
+  rowRef
+}: HistoryRecordListRowContentProps<T> & { rowRef: RefObject<HTMLDivElement | null> }) {
   const { t } = useTranslation()
   const id = descriptor.getId(item)
   const rowActions = descriptor.getRowActions(item, openRename, rowState)
+  const binding = useActionMenu({
+    location: 'topicId' in rowActions.target ? 'topic.context' : 'agent.session.context',
+    target: rowActions.target,
+    ids: actionCommandIds(rowActions.actions),
+    read: () => descriptor.getRowActions(item, openRename, rowState).actions,
+    run: rowActions.onAction
+  })
+  const execute = async (action: ResolvedAction) => {
+    const command = action.commandId ?? action.id
+    if (commandService.has(command, binding.target)) await commandService.execute(command, binding.target, action.id)
+  }
   const pinned = descriptor.isPinned(id)
+  const pendingRef = useRef(false)
+  const rowActionsRef = useRef<HistoryRowActions>(rowActions)
+  const rowStateRef = useRef(rowState)
+  rowActionsRef.current = rowActions
+  rowStateRef.current = rowState
+
+  const canRunPermanentDelete = () => {
+    if (pendingRef.current || rowStateRef.current.isRenaming) return false
+    return isRunnablePermanentDelete(findPermanentDeleteAction(rowActionsRef.current.actions))
+  }
+
+  useCommandHandler(
+    'resource.delete_permanently',
+    () => {
+      if (pendingRef.current || !canRunPermanentDelete()) return Promise.resolve()
+      const action = findPermanentDeleteAction(rowActionsRef.current.actions)
+      if (!isRunnablePermanentDelete(action)) return Promise.resolve()
+      pendingRef.current = true
+      return execute(action).finally(() => {
+        pendingRef.current = false
+      })
+    },
+    { enabled: () => canRunPermanentDelete() }
+  )
+
   const row = (
     <HistoryRecordRow
       actions={rowActions.actions}
+      rowRef={rowRef}
       avatar={descriptor.renderAvatar(item)}
       deleteLabel={descriptor.strings.deleteLabel}
       isPinned={pinned}
@@ -71,14 +143,20 @@ function HistoryRecordListRowContent<T>({
       timeLabel={formatHistoryTime(descriptor.getUpdatedAt(item), t)}
       title={descriptor.getName(item)}
       unpinLabel={descriptor.strings.unpinLabel}
-      onAction={rowActions.onAction}
+      onAction={execute}
       onOpen={() => descriptor.onOpen(item)}
       onSelectedChange={(checked, selectRange) => onToggleSelection(id, checked, selectRange)}
       onTogglePin={() => onTogglePin(item)}
     />
   )
 
-  return descriptor.renderRowMenu(item, row, rowActions)
+  return rowActions.actions.length ? (
+    <CommandContextMenu {...binding} contentClassName="z-50">
+      <div className="contents">{row}</div>
+    </CommandContextMenu>
+  ) : (
+    row
+  )
 }
 
 export function HistoryRecordList<T>({
@@ -108,7 +186,6 @@ export function HistoryRecordList<T>({
     onOpen,
     onRename,
     renderAvatar,
-    renderRowMenu,
     rowHeight,
     strings: { deleteLabel, pinLabel, unpinLabel }
   } = descriptor
@@ -129,7 +206,6 @@ export function HistoryRecordList<T>({
       onOpen,
       pinLabel,
       renderAvatar,
-      renderRowMenu,
       rowHeight,
       unpinLabel
     ]
@@ -188,7 +264,7 @@ export function HistoryRecordList<T>({
   )
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <HistoryVirtualTable
         emptyContent={emptyContent}
         estimateSize={() => descriptor.rowHeight}

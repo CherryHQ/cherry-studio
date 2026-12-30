@@ -3,9 +3,6 @@
 // A pi agent avoids republishing over the fixture: only Claude Code implements getSupportedCommands()
 // (src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts:580).
 import { randomUUID } from 'node:crypto'
-import { rm } from 'node:fs/promises'
-
-import { _electron as electron } from '@playwright/test'
 
 import enUs from '../../../src/renderer/i18n/locales/en-us.json'
 import zhCn from '../../../src/renderer/i18n/locales/zh-cn.json'
@@ -14,28 +11,8 @@ import { AgentSessionEntitySchema } from '../../../src/shared/data/api/schemas/a
 import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { selectSidebarApp } from '../regression/navigation'
-import { expect, test as base } from './fixtures/electron.fixture'
+import { expect, test } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
-
-const test = base.extend({
-  electronApp: async ({}, use, testInfo) => {
-    const profileRoot = testInfo.outputPath('profile')
-    const app = await electron.launch({
-      args: ['.'],
-      env: { ...process.env, NODE_ENV: 'development', CS_DEV_PROFILE_ROOT: profileRoot },
-      timeout: 60_000
-    })
-    try {
-      await use(app)
-    } finally {
-      try {
-        await app.close()
-      } finally {
-        await rm(profileRoot, { recursive: true, force: true, maxRetries: 3 })
-      }
-    }
-  }
-})
 
 test('localizes builtins in an open slash-command panel and preserves custom descriptions', async ({
   mainWindow: page
@@ -97,7 +74,7 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   const created = await page.evaluate(
     ({ name, model }) =>
       window.api.ipcApi.request('ai.agent.create', {
-        type: 'pi',
+        type: 'pi-durable',
         name,
         model,
         instructions: 'Do not send any model requests.'
@@ -160,8 +137,8 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   await input.fill('/')
   const panel = page.getByTestId('quick-panel').filter({ visible: true })
   await expect(panel).toBeVisible()
-  const security = panel.getByRole('button').filter({ has: page.getByText('/security-review', { exact: true }) })
-  const usage = panel.getByRole('button').filter({ has: page.getByText('/usage', { exact: true }) })
+  const security = panel.getByRole('button').filter({ has: page.getByText('security-review', { exact: true }) })
+  const usage = panel.getByRole('button').filter({ has: page.getByText('usage', { exact: true }) })
   const securityKey = 'chat.input.slash_commands.commands.security_review'
   const usageKey = 'chat.input.slash_commands.commands.usage'
   await input.fill('/security-review')
@@ -171,10 +148,10 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   await expect(usage.getByText(enUs[usageKey], { exact: true })).toBeVisible()
   await expect(usage).not.toContainText('fixture-usage-text')
   await input.fill('/deploy')
-  const deploy = panel.getByRole('button').filter({ has: page.getByText('/deploy', { exact: true }) })
+  const deploy = panel.getByRole('button').filter({ has: page.getByText('deploy', { exact: true }) })
   await expect(deploy.getByText('Deploy using the custom project workflow', { exact: true })).toBeVisible()
   await input.fill('/clear')
-  const customClear = panel.getByRole('button').filter({ has: page.getByText('/clear', { exact: true }) })
+  const customClear = panel.getByRole('button').filter({ has: page.getByText('clear', { exact: true }) })
   await expect(customClear).toHaveCount(1)
   await expect(customClear.getByText('Clear only the custom author workspace', { exact: true })).toBeVisible()
   await expect(customClear).not.toContainText(enUs['chat.input.slash_commands.commands.clear'])
@@ -184,7 +161,7 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   await page.evaluate(() => window.api.preference.set('app.language', 'zh-CN'))
   await expect(panel).toBeVisible()
   await expect(usage.getByText(zhCn[usageKey], { exact: true })).toBeVisible()
-  await expect(usage.getByText('/usage', { exact: true })).toBeVisible()
+  await expect(usage.getByText('usage', { exact: true })).toBeVisible()
   const chineseScreenshot = testInfo.outputPath('slash-commands-zh-cn.png')
   await page.screenshot({ path: chineseScreenshot })
   await testInfo.attach('slash-commands-zh-cn', { path: chineseScreenshot, contentType: 'image/png' })
@@ -192,7 +169,7 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   await page.evaluate(() => window.api.preference.set('app.language', 'en-US'))
   await expect(panel).toBeVisible()
   await expect(usage.getByText(enUs[usageKey], { exact: true })).toBeVisible()
-  await expect(usage.getByText('/usage', { exact: true })).toBeVisible()
+  await expect(usage.getByText('usage', { exact: true })).toBeVisible()
   const englishScreenshot = testInfo.outputPath('slash-commands-en-us.png')
   await page.screenshot({ path: englishScreenshot })
   await testInfo.attach('slash-commands-en-us', { path: englishScreenshot, contentType: 'image/png' })

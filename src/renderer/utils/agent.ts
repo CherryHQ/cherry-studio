@@ -3,10 +3,12 @@ import type { TFunction } from 'i18next'
 import type { PermissionModeCard } from '@renderer/types/agent'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
+import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentConfiguration, AgentType } from '@shared/data/types/agent'
 import type { ModelSnapshot } from '@shared/data/types/message'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { deriveCherryIpAvatar, DEFAULT_CHERRY_IP_OUTFIT, tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 export const DEFAULT_AGENT_AVATAR = '🤖'
 
@@ -14,14 +16,36 @@ export function getAgentAvatar(avatar?: unknown) {
   return typeof avatar === 'string' ? avatar.trim() || DEFAULT_AGENT_AVATAR : DEFAULT_AGENT_AVATAR
 }
 
-export function getAgentAvatarFromConfiguration(configuration?: Pick<AgentConfiguration, 'avatar'> | null) {
-  return getAgentAvatar(configuration?.avatar)
+/** The avatar the create wizard gave every new Agent before it picked a random one. */
+const UNTOUCHED_DEFAULT_AGENT_AVATAR = tagCherryIpAvatar(DEFAULT_CHERRY_IP_OUTFIT)
+
+/**
+ * An Agent's display avatar: `avatarSrc`, else its stored avatar.
+ * With `agentId`, a non-built-in Agent whose avatar is empty or the untouched default sprout shows
+ * a stable Cherry IP avatar derived from its ID instead, so such Agents stay distinguishable.
+ */
+export function getAgentAvatarFromConfiguration(
+  configuration?: Pick<AgentConfiguration, 'avatar' | 'builtin_role'> | null,
+  avatarSrc?: string,
+  agentId?: string
+) {
+  if (avatarSrc) return avatarSrc
+  const stored = typeof configuration?.avatar === 'string' ? configuration.avatar.trim() : ''
+  const untouched = !stored || stored === UNTOUCHED_DEFAULT_AGENT_AVATAR
+  return agentId && untouched && !configuration?.builtin_role ? deriveCherryIpAvatar(agentId) : getAgentAvatar(stored)
 }
 
 export function getAgentDescriptionForDisplay(
-  agent: { description?: string | null; configuration?: AgentConfiguration | null },
+  agent: Pick<AgentEntity, 'localRuntime'> & {
+    description?: string | null
+    configuration?: AgentConfiguration | null
+  },
   t: TFunction
 ): string {
+  if (agent.localRuntime) {
+    const preset = LOCAL_AGENT_PRESETS.find((p) => p.id === agent.localRuntime?.presetId)
+    return `${t('local_agents.badge')} · ${preset?.name ?? 'ACP'}`
+  }
   if (agent.description) return agent.description
   // Builtin contract: an empty DB description means the bundle/UI owns the localized
   // default. A non-empty user edit is user-owned and is never overwritten.
@@ -63,7 +87,7 @@ export const permissionModeCards: PermissionModeCard[] = [
     mode: 'plan',
     // t('agent.settings.tooling.permissionMode.plan.title')
     titleKey: 'agent.settings.tooling.permissionMode.plan.title',
-    titleFallback: 'Plan Only',
+    titleFallback: 'Plan Mode',
     descriptionKey: 'agent.settings.tooling.permissionMode.plan.description',
     descriptionFallback: 'Plans without editing files. Only read-only or vetted commands run.'
   },
@@ -127,7 +151,5 @@ export function getPermissionModeCards(agentType: AgentType | string | undefined
   const modes = new Set<AgentPermissionMode>(AGENT_RUNTIME_CAPABILITIES[agentType as AgentType].permissionModes)
   return permissionModeCards
     .filter((card) => modes.has(card.mode))
-    .map((card) =>
-      agentType === 'pi' || agentType === 'pi-durable' ? { ...card, ...PI_CARD_OVERRIDES[card.mode] } : card
-    )
+    .map((card) => (agentType === 'pi-durable' ? { ...card, ...PI_CARD_OVERRIDES[card.mode] } : card))
 }

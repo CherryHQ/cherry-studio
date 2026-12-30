@@ -14,6 +14,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { MINI_APP_GUEST_LIMITS } from '@shared/ipc/schemas/miniAppBridge'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { PermissionDeniedError } from '../grants'
 import { ConcurrentRateLimiter } from './quota'
@@ -46,7 +47,10 @@ export const clipboardCapability = {
     const release = readLimiter.acquire(appId)
     try {
       // Clipped, never refused: the app cannot make the user's clipboard smaller.
-      return { text: (await clipboard.readText()).slice(0, MINI_APP_GUEST_LIMITS.clipboardTextChars) }
+      const text = await clipboard.readText()
+      return {
+        text: text.slice(0, clampSurrogateBoundary(text, MINI_APP_GUEST_LIMITS.clipboardTextChars))
+      }
     } finally {
       release()
     }

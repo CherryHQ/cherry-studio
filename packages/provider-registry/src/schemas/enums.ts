@@ -32,6 +32,21 @@ export const ENDPOINT_TYPE = {
 export type EndpointType = (typeof ENDPOINT_TYPE)[keyof typeof ENDPOINT_TYPE]
 
 // ─────────────────────────────────────────────────────────────────────────────
+// ModelTask
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The primary job a bundle runs. ModelCapability lists features a model supports.
+export const MODEL_TASK = {
+  LLM: 'llm',
+  EMBEDDING: 'embedding',
+  OCR: 'ocr',
+  ASR: 'asr',
+  TTS: 'tts',
+  REDACTION: 'redaction'
+} as const
+export type ModelTask = (typeof MODEL_TASK)[keyof typeof MODEL_TASK]
+
+// ─────────────────────────────────────────────────────────────────────────────
 // ModelCapability
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -104,9 +119,12 @@ export const CANONICAL_PARAM_KEY = {
   BACKGROUND: 'background',
   BOTTOM_SCALE: 'bottomScale',
   CFG: 'cfg',
+  COMPLEXITY: 'complexity',
   CUSTOM_SIZE: 'customSize',
   DETAIL: 'detail',
   ENABLE_INTERLEAVE: 'enableInterleave',
+  FRAME_COUNT: 'frameCount',
+  FRAME_DURATION_MS: 'frameDurationMs',
   FUNCTION: 'function',
   GUIDANCE_SCALE: 'guidanceScale',
   IMAGE_RESOLUTION: 'imageResolution',

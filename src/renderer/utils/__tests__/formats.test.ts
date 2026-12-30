@@ -44,6 +44,29 @@ describe('formats', () => {
       expect(extractHtmlTitle(html)).toBe('Page Title')
     })
 
+    it('should extract a title split across lines', () => {
+      const html = '<html><head><title>\n  Quarterly\nReport\n</title></head><body>Content</body></html>'
+      expect(extractHtmlTitle(html)).toBe('Quarterly\nReport')
+      expect(getFileNameFromHtmlTitle(extractHtmlTitle(html))).toBe('Quarterly-Report')
+    })
+
+    it.each(['<title>\n  Partial Report', '<title>\n  Partial Report\n<head>'])(
+      'should extract an unclosed multiline title from %s',
+      (html) => {
+        expect(extractHtmlTitle(html)).toBe('Partial Report')
+      }
+    )
+
+    it.each([
+      ['<title>Q&amp;A Dashboard</title>', 'Q&A Dashboard', 'QA-Dashboard'],
+      ['<title>Tom &amp; Jerry&#39;s Caf&eacute;</title>', "Tom & Jerry's Café", 'Tom-Jerrys-Café'],
+      ['<title>Using the &lt;b&gt; tag</title>', 'Using the <b> tag', 'Using-the-b-tag'],
+      ['<title>\n  R&amp;D Report\n<head>', 'R&D Report', 'RD-Report']
+    ])('should decode character references in %s', (html, title, fileName) => {
+      expect(extractHtmlTitle(html)).toBe(title)
+      expect(getFileNameFromHtmlTitle(title)).toBe(fileName)
+    })
+
     it('should handle HTML without title tag', () => {
       const html = '<html><head></head><body>Content</body></html>'
       expect(extractHtmlTitle(html)).toBe('')

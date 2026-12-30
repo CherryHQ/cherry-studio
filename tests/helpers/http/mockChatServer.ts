@@ -17,8 +17,12 @@ export interface MockChatRequest {
   readonly closed: Promise<void>
   /** Sends one text delta. Only valid for streaming requests. */
   sendText(text: string): void
+  /** Sends a prompt-prefill progress-only SSE event. */
+  sendProgress(progress: { total: number; processed: number; cache: number; time_ms: number }): void
   /** Sends optional final text and completes the JSON or SSE response normally. */
   complete(text?: string): void
+  /** Finishes with a model-requested function call; the application executes the tool. */
+  completeToolCall(call: { id: string; name: string; arguments: Record<string, unknown> }): void
   /** Sends an SSE provider error, or HTTP 500 for a non-streaming request. */
   fail(message: string): void
   /** Destroys the socket without a finish chunk or [DONE]. */
@@ -53,7 +57,7 @@ function createChatRequest(
     if (res.destroyed || res.writableEnded) throw new Error('Mock chat response is already closed')
   }
   const sendEvent = (data: unknown) => res.write(`data: ${JSON.stringify(data)}\n\n`)
-  const sendChunk = (delta: object, finishReason: 'stop' | null = null) =>
+  const sendChunk = (delta: object, finishReason: 'stop' | 'tool_calls' | null = null) =>
     sendEvent({
       ...metadata,
       object: 'chat.completion.chunk',
@@ -71,6 +75,11 @@ function createChatRequest(
     method,
     body,
     closed,
+    sendProgress(progress) {
+      assertOpen()
+      if (!body.stream) throw new Error('sendProgress requires a streaming request')
+      sendEvent({ prompt_progress: progress })
+    },
     sendText(text) {
       assertOpen()
       if (!body.stream) throw new Error('sendText requires a streaming request')
@@ -87,6 +96,31 @@ function createChatRequest(
           ...metadata,
           object: 'chat.completion',
           choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }]
+        })
+      }
+    },
+    completeToolCall(call) {
+      assertOpen()
+      const toolCall = {
+        id: call.id,
+        type: 'function',
+        function: { name: call.name, arguments: JSON.stringify(call.arguments) }
+      }
+      if (body.stream) {
+        sendChunk({ tool_calls: [{ index: 0, ...toolCall }] })
+        sendChunk({}, 'tool_calls')
+        res.end('data: [DONE]\n\n')
+      } else {
+        sendJson(res, 200, {
+          ...metadata,
+          object: 'chat.completion',
+          choices: [
+            {
+              index: 0,
+              message: { role: 'assistant', content: null, tool_calls: [toolCall] },
+              finish_reason: 'tool_calls'
+            }
+          ]
         })
       }
     },
@@ -107,7 +141,9 @@ function createChatRequest(
 }
 
 /** Real loopback OpenAI-compatible HTTP server shared by Node tests and Electron E2E. */
-export async function startMockChatServer(options: { rejectOwnStore?: boolean } = {}): Promise<MockChatServer> {
+export async function startMockChatServer(
+  options: { rejectOwnStore?: boolean; rejectReturnProgress?: boolean } = {}
+): Promise<MockChatServer> {
   const modelId = 'mock-chat'
   const requests: MockChatRequest[] = []
   /** Requests that reached the server but not the chat route, for diagnosing wrong base URLs. */
@@ -134,7 +170,9 @@ export async function startMockChatServer(options: { rejectOwnStore?: boolean } 
       for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
       const body = chatRequestSchema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
       if (closing || res.destroyed) return
-      const rejected = options.rejectOwnStore && Object.hasOwn(body, 'store')
+      const rejected =
+        (options.rejectOwnStore && Object.hasOwn(body, 'store')) ||
+        (options.rejectReturnProgress && Object.hasOwn(body, 'return_progress'))
       let request: MockChatRequest
       if (rejected) {
         const closed = new Promise<void>((resolve) => res.once('close', resolve))
@@ -147,14 +185,18 @@ export async function startMockChatServer(options: { rejectOwnStore?: boolean } 
           body,
           closed,
           sendText: rejectStream,
+          sendProgress: rejectStream,
           complete: rejectStream,
+          completeToolCall: rejectStream,
           fail: rejectStream,
           disconnect: () => res.destroy()
         }
         sendJson(res, 400, {
           error: {
             message:
-              "fixture: [{'type': 'extra_forbidden', 'loc': ('body', 'store'), 'msg': 'Extra inputs are not permitted', 'input': false}]",
+              options.rejectReturnProgress && Object.hasOwn(body, 'return_progress')
+                ? 'fixture: return_progress is not supported'
+                : "fixture: [{'type': 'extra_forbidden', 'loc': ('body', 'store'), 'msg': 'Extra inputs are not permitted', 'input': false}]",
             type: 'invalid_request_error'
           }
         })

@@ -2,7 +2,11 @@ import { application } from '@application'
 import { assistantDataService } from '@data/services/AssistantService'
 import { messageService } from '@main/data/services/MessageService'
 import { modelService } from '@main/data/services/ModelService'
+import { providerService } from '@main/data/services/ProviderService'
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+
+import { AiStreamAdmissionError } from '../admission'
 
 // Sub-ms tiebreaker for back-to-back regenerate clicks. Resets per process; only needs to be session-unique.
 let siblingsGroupCounter = 0
@@ -11,32 +15,45 @@ function nextSiblingsGroupId(): number {
   return Date.now() * 1000 + siblingsGroupCounter
 }
 
+/** Reject chat dispatch when the target model's provider has been disabled in Settings. */
+function assertProviderEnabled(providerId: string): void {
+  const provider = providerService.getByProviderId(providerId)
+  if (!provider.isEnabled) {
+    throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED)
+  }
+}
+
 /** Resolve the Model list from an optional selector-selected list, falling back to the assistant default. */
 export function resolveModels(mentionedModelIds: UniqueModelId[] | undefined, defaultModelId: UniqueModelId): Model[] {
-  if (mentionedModelIds?.length) {
-    return mentionedModelIds.map((uniqueModelId) => {
-      const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
-      return modelService.getByKey(providerId, modelId)
-    })
-  }
-
-  const { providerId, modelId } = parseUniqueModelId(defaultModelId)
-  return [modelService.getByKey(providerId, modelId)]
+  const targetIds = mentionedModelIds?.length ? mentionedModelIds : [defaultModelId]
+  const checkedProviders = new Set<string>()
+  return targetIds.map((uniqueModelId) => {
+    const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+    if (!checkedProviders.has(providerId)) {
+      assertProviderEnabled(providerId)
+      checkedProviders.add(providerId)
+    }
+    return modelService.getByKey(providerId, modelId)
+  })
 }
 
 /**
- * Assistant model when `assistantId` is given, otherwise the
- * `chat.default_model_id` preference. Returned `assistantId` is
- * `undefined` (not a sentinel) for assistant-less topics.
+ * Use the persisted assistant's model, falling back to the explicit selection
+ * when unbound. Assistant-less topics use the global preference and return
+ * an undefined assistant ID.
  */
-export function resolveAssistantModelId(assistantId: string | null | undefined): {
+export function resolveAssistantModelId(
+  assistantId: string | null | undefined,
+  fallbackModelId?: UniqueModelId
+): {
   assistantId: string | undefined
   defaultModelId: UniqueModelId
 } {
   if (assistantId) {
     const assistant = assistantDataService.getById(assistantId)
-    if (!assistant.modelId) throw new Error(`Assistant ${assistantId} has no model configured`)
-    return { assistantId, defaultModelId: assistant.modelId }
+    const defaultModelId = assistant.modelId ?? fallbackModelId
+    if (!defaultModelId) throw new Error(`Assistant ${assistantId} has no model configured`)
+    return { assistantId, defaultModelId }
   }
 
   const defaultModelId = application.get('PreferenceService').get('chat.default_model_id') as UniqueModelId | null

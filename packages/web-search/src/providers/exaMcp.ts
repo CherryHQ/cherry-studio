@@ -4,6 +4,7 @@ import * as z from 'zod'
 import { WEB_SEARCH_PROVIDER_CATALOG } from '../catalog'
 import { invalidResponse, protocolError, requestText } from '../protocols/http'
 import type { ProtocolContext, WebSearchProviderModule, WebSearchResult } from '../types'
+import { WebSearchError } from '../WebSearchError'
 
 const responseSchema = z.object({
   error: z.object({ code: z.number(), message: z.string() }).optional(),
@@ -19,6 +20,19 @@ const responseSchema = z.object({
     })
     .optional()
 })
+
+/**
+ * Exa answers a keyless connection that has used up its free MCP allowance with a rate-limit
+ * rejection that also tells the caller to bring an API key. Retrying cannot succeed, so the
+ * rejection has to read as configuration rather than as a transient provider failure.
+ */
+const KEYLESS_FREE_TIER_REJECTION = /rate limit|rate-limit|quota|too many requests|\b429\b/i
+
+function providerFailure(context: ProtocolContext, message: string, providerCode?: string): WebSearchError {
+  const error = protocolError(context, 'provider_error', message, providerCode)
+  if (context.call.credentials?.apiKey || !KEYLESS_FREE_TIER_REJECTION.test(message)) return error
+  return new WebSearchError({ ...error.toJSON(), kind: 'configuration', code: 'api_key_missing' })
+}
 
 function readTexts(context: ProtocolContext, response: string): { texts: string[]; empty: boolean } {
   const frames: string[] = []
@@ -48,14 +62,13 @@ function readTexts(context: ProtocolContext, response: string): { texts: string[
     }
     const parsed = responseSchema.safeParse(value)
     if (!parsed.success) continue
-    if (parsed.data.error)
-      throw protocolError(context, 'provider_error', parsed.data.error.message, String(parsed.data.error.code))
+    if (parsed.data.error) throw providerFailure(context, parsed.data.error.message, String(parsed.data.error.code))
     const result = parsed.data.result
     if (!result) continue
     const content = result.content.flatMap((item) =>
       item.type === 'text' && item.text?.trim() ? [item.text.trim()] : []
     )
-    if (result.isError) throw protocolError(context, 'provider_error', content.join('\n') || 'Exa MCP tool failed')
+    if (result.isError) throw providerFailure(context, content.join('\n') || 'Exa MCP tool failed')
     if (result.content.length === 0) empty = true
     texts.push(...content)
   }
@@ -104,6 +117,7 @@ export const exaMcp: WebSearchProviderModule = {
   metadata: WEB_SEARCH_PROVIDER_CATALOG['exa-mcp'],
   async execute(context) {
     const { call } = context
+    if (call.capability === 'searchImages') throw new TypeError('Expected keyword search or page fetch')
     const isSearch = call.capability === 'searchKeywords'
     const args =
       call.capability === 'searchKeywords'

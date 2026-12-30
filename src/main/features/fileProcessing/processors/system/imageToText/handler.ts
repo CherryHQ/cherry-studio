@@ -14,6 +14,9 @@ import { SystemOcrOptionsSchema } from '../types'
 
 const logger = loggerService.withContext('FileProcessing:SystemImageToTextHandler')
 
+// Windows OCR rejects images beyond its MaxImageDimension (10000px) with 0x80070057.
+const SYSTEM_OCR_MAX_IMAGE_EDGE = 8000
+
 // Load the native OCR binding lazily so a missing or broken binding only fails this
 // feature when it's actually used, instead of throwing at module load and crashing the
 // whole main process at startup (some builds, e.g. macOS x64, may ship without a working
@@ -48,9 +51,11 @@ export const systemImageToTextHandler: FileProcessingCapabilityHandler<'image_to
 
         // On Windows the binding only ever reaches a PNG decoder — path input hardcodes it and
         // buffer input sniffs nothing else (#18326) — so it has to be fed PNG bytes.
-        const image = isWin
-          ? await transcodeToPng(await fs.readFile(context.file.path, { signal: executionContext.signal }))
-          : context.file.path
+        let image: string | Uint8Array = context.file.path
+        if (isWin) {
+          const bytes = await fs.readFile(context.file.path, { signal: executionContext.signal })
+          image = await transcodeToPng(bytes, SYSTEM_OCR_MAX_IMAGE_EDGE)
+        }
 
         const result = await recognize(
           image,

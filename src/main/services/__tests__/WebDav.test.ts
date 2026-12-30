@@ -1,17 +1,17 @@
+import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
+import { finished } from 'node:stream/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// WebDav only touches the logger on failures; the real service would drag the
-// whole logger pipeline into this test for no coverage gain.
-vi.mock('@logger', () => ({
-  loggerService: { withContext: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }
-}))
+import { getSentryLogContext } from '@shared/utils/sentry'
 
 import WebDav from '../WebDav'
 
@@ -75,6 +75,20 @@ describe('WebDav TLS verification', () => {
     await expect(webdav.checkConnection()).rejects.toThrow(/self-signed certificate/i)
   })
 
+  it('keeps HTTP authentication failures local without swallowing the caller error', async () => {
+    const server = http.createServer((_req, res) => {
+      res.statusCode = 401
+      res.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    servers.push(server)
+    const webdav = new WebDav({ webdavHost: `http://127.0.0.1:${(server.address() as AddressInfo).port}` })
+    await expect(webdav.getDirectoryContents()).rejects.toMatchObject({ status: 401, reportingHandled: true })
+    const entry = mockMainLoggerService.error.mock.calls.at(-1)![1]
+    expect(getSentryLogContext(entry)).toBeUndefined()
+    expect(entry.failure.reason).toBe('storage_remote_unavailable')
+  })
+
   it('accepts the self-signed certificate when allowSelfSignedTls is opted in', async () => {
     const { server, port } = await createTlsServer()
     servers.push(server)
@@ -120,6 +134,29 @@ describe('WebDav TLS verification', () => {
   })
 })
 
+it('rejects the WebDAV backup stream when the server disconnects after sending part of the file', async () => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Length': 100 })
+    res.write('partial')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const webdav = new WebDav({ webdavHost: `http://127.0.0.1:${(server.address() as AddressInfo).port}` })
+  try {
+    const stream = await webdav.createReadStream('backup.zip')
+    try {
+      const [chunk] = await once(stream, 'data')
+      expect(chunk.length).toBeGreaterThan(0)
+      const done = finished(stream)
+      server.closeAllConnections()
+      await expect(Promise.race([done, delay(2000, undefined, { ref: false })])).rejects.toThrow()
+    } finally {
+      stream.destroy()
+    }
+  } finally {
+    await closeServer(server)
+  }
+})
+
 describe('WebDAV upload error classification', () => {
   it.each([
     { status: 413, stream: false },
@@ -136,10 +173,14 @@ describe('WebDAV upload error classification', () => {
     if (status === 413) {
       await expect(webdav.putFileContents('backup.zip', data)).rejects.toMatchObject({
         message: 'BACKUP_WEBDAV_TOO_LARGE: HTTP 413',
+        reportingHandled: true,
         cause: error
       })
     } else {
       await expect(webdav.putFileContents('backup.zip', data)).rejects.toBe(error)
     }
+    const entry = mockMainLoggerService.error.mock.calls.at(-1)![1]
+    expect(entry.failure).toMatchObject({ kind: 'expected', reason: 'storage_remote_unavailable' })
+    expect(getSentryLogContext(entry)).toBeUndefined()
   })
 })

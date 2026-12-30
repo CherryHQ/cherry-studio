@@ -1,7 +1,15 @@
+vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () => {
+  const selector = await import('@renderer/components/ModelSelector')
+  return {
+    CherryCloudModelSelector: selector.ModelSelector
+  }
+})
+
 import { render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as IconLibrary from '@cherrystudio/ui/icons'
 import type { Model } from '@shared/data/types/model'
 import { MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
 
@@ -35,8 +43,8 @@ vi.mock('@renderer/hooks/useProvider', () => ({
   useProviders: () => ({ providers: [{ id: 'openai', name: 'OpenAI' }] })
 }))
 
-vi.mock('@cherrystudio/ui/icons', () => ({
-  resolveIconRef: () => undefined,
+vi.mock('@cherrystudio/ui/icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof IconLibrary>()),
   useIcon: () => undefined
 }))
 

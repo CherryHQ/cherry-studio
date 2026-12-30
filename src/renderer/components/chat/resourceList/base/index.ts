@@ -13,8 +13,10 @@ export {
   buildIconTypeActionDescriptors,
   buildResolvedIconTypeActions,
   buildResolvedIconTypeMenuAction,
+  LocalAgentBadge,
   renderAgentEntityIcon,
   renderAssistantEntityIcon,
+  supportsAgentAvatarState,
   RESOURCE_ICON_TYPE_OPTIONS
 } from './resourceEntityIcon'
 export type {
@@ -42,6 +44,7 @@ export type {
   ResourceListViewGroup,
   ResourceListViewSection
 } from './ResourceList'
+export type { ResourceListPermanentDeleteProps } from './ResourceList'
 export {
   ResourceList,
   useResourceList,
@@ -50,10 +53,22 @@ export {
   useResourceListGroupState,
   useResourceListItemAccessors,
   useResourceListMeta,
+  useResourceListPermanentDelete,
   useResourceListRowState,
   useResourceListView
 } from './ResourceList'
 export { remapResourceListCollapsedGroupIds } from './resourceListExpansion'
+export { ResourceListGroupHeaderLabel } from './ResourceListGroups'
+export {
+  estimateResourceListDefaultRowSize,
+  RESOURCE_LIST_DEFAULT_ROW_LAYOUT,
+  RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
+  RESOURCE_LIST_LABEL_CLASS,
+  RESOURCE_LIST_NAVIGATION_ROW_CLASS,
+  RESOURCE_LIST_SELECTED_ROW_CLASS,
+  RESOURCE_LIST_VISUAL_ROW_CLASS
+} from './resourceListLayout'
+export { ResourceListLeadingSlot } from './ResourceListLeadingSlot'
 export { SESSION_DISPLAY_LABEL_KEYS, SessionListOptionsMenu } from './SessionListOptionsMenu'
 export { TopicListOptionsMenu } from './TopicListOptionsMenu'
 export type { UseResourceListPinnedStateOptions, UseResourceListPinnedStateResult } from './useResourceListPinnedState'

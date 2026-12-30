@@ -2,7 +2,6 @@ import { Clipboard, FileJson, Import, Link } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { sanitizeUrl } from 'strict-url-sanitise'
 
 import {
   Alert,
@@ -20,6 +19,7 @@ import {
 import { useImportAssistantMutation } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import { AssistantTransferError, parseAssistantImportContent } from '@renderer/utils/assistantTransfer'
+import { sanitizeUrl } from '@shared/utils/url'
 
 const ALLOWED_FETCH_PROTOCOLS = new Set(['http:', 'https:'])
 const ALLOWED_FETCH_HOSTS = new Set(['gist.githubusercontent.com', 'raw.githubusercontent.com'])
@@ -188,6 +188,14 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
 
     const outcomes: DraftOutcome[] = []
     for (const draft of drafts) {
+      if (!draft.dto.name.trim()) {
+        outcomes.push({
+          kind: 'failed',
+          name: t('common.unnamed'),
+          error: t('assistants.presets.import.error.name_required')
+        })
+        continue
+      }
       try {
         const groupName = draft.groupName?.trim()
         await importAssistant({ ...draft.dto, ...(groupName ? { groupName } : {}) })
@@ -312,6 +320,7 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
       }}>
       <DialogContent
         closeOnOverlayClick={!loading}
+        guardDismiss={loading}
         className="overflow-hidden"
         onPointerDownOutside={(event) => loading && event.preventDefault()}>
         {/* Header */}

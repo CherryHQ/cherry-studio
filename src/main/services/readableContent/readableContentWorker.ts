@@ -4,6 +4,10 @@ import { Readability } from '@mozilla/readability'
 import { JSDOM } from 'jsdom'
 import TurndownService from 'turndown'
 
+import { clampSurrogateBoundary } from '@shared/utils/text'
+
+import { applyTableRules } from '../../utils/htmlToMarkdown'
+
 const SAFE_JSDOM_URL = 'http://localhost/'
 
 export type ReadableContentWorkerInput =
@@ -66,7 +70,7 @@ function formatPreview(text: string, maxLength: number): string {
   cleaned = cleaned.replace(/[-—–_=+]{3,}/g, ' ')
   cleaned = cleaned.replace(/[￥$€£¥%@#&*^()[\]{}<>~`'"\\|/_.]+/g, '')
   cleaned = cleaned.replace(/\s+/g, ' ').trim()
-  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength)}...` : cleaned
+  return cleaned.length > maxLength ? `${cleaned.slice(0, clampSurrogateBoundary(cleaned, maxLength))}...` : cleaned
 }
 
 if (!parentPort) {
@@ -88,7 +92,9 @@ try {
       content = article?.textContent || ''
 
       if (article && input.format === 'markdown') {
-        content = new TurndownService().turndown(article.content || '').trim()
+        content = applyTableRules(new TurndownService())
+          .turndown(article.content || '')
+          .trim()
       }
     } finally {
       dom.window.close()

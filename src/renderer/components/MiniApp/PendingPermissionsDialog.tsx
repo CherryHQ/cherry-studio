@@ -13,19 +13,20 @@ export const PendingPermissionsDialog: FC<{
   name: string
   leaves: readonly string[]
   busy: boolean
+  open?: boolean
   onGrant: () => void
   onSnooze: () => void
   onCancel: () => void
-}> = ({ name, leaves, busy, onGrant, onSnooze, onCancel }) => {
+}> = ({ name, leaves, busy, open = true, onGrant, onSnooze, onCancel }) => {
   const { t } = useTranslation()
   return (
     <Dialog
-      open
+      open={open}
       onOpenChange={(open) => {
         if (!open) onCancel()
       }}>
-      <DialogContent closeOnOverlayClick={false} aria-describedby={undefined} className="sm:max-w-md">
-        <DialogHeader className="min-w-0">
+      <DialogContent closeOnOverlayClick={false} aria-describedby={undefined} size="compact">
+        <DialogHeader>
           <DialogTitle className="truncate">{t('miniApp.detail.pending_title')}</DialogTitle>
           <p className="truncate text-muted-foreground text-sm">{name}</p>
         </DialogHeader>

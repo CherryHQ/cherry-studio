@@ -49,7 +49,7 @@ import { FEEDBACK_GITHUB_URL, FeedbackDialog, getFeedbackAgentRoute } from '../F
 
 function ControlledFeedbackDialog() {
   const [open, setOpen] = useState(true)
-  return <FeedbackDialog open={open} onOpenChange={setOpen} />
+  return <FeedbackDialog open={open} onOpenChange={setOpen} settingsLayout />
 }
 
 beforeAll(() => {
@@ -68,19 +68,6 @@ describe('FeedbackDialog', () => {
       configurable: true,
       value: { platform: 'darwin' }
     })
-  })
-
-  it('orders diagnostics, the feedback assistant, GitHub, and email contact', () => {
-    render(<FeedbackDialog open onOpenChange={vi.fn()} />)
-
-    const agent = screen.getByRole('button', { name: /Feedback assistant/ })
-    const github = screen.getByRole('button', { name: /GitHub Issue/ })
-    const report = screen.getByRole('button', { name: /Report a problem/i })
-    const email = screen.getByRole('button', { name: /Contact/ })
-
-    expect(report.compareDocumentPosition(agent)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(agent.compareDocumentPosition(github)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(github.compareDocumentPosition(email)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
   it('closes the chooser and opens an email draft with version and platform details', async () => {
@@ -118,7 +105,7 @@ describe('FeedbackDialog', () => {
 
     await userEvent.setup().click(screen.getByRole('button', { name: /Report a problem/i }))
 
-    await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'report' }))
+    await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'report', settingsLayout: true }))
     expect(mocks.ipcRequest).not.toHaveBeenCalled()
   })
 

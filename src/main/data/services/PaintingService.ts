@@ -42,6 +42,7 @@ import { applyMoves, insertWithOrderKey } from './utils/orderKey'
 import { timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:PaintingService')
+const SQLITE_INARRAY_CHUNK = 500
 
 const EMPTY_FILES: PaintingFiles = { output: [], input: [] }
 
@@ -57,7 +58,12 @@ interface PaintingFileSnapshot {
  * `files` is intentionally NOT in this map: file membership is owned by
  * `painting_file_ref`, not the painting row. The update path handles it separately.
  */
-export const UPDATE_PAINTING_FIELD_MAP: Array<keyof UpdatePaintingDto> = ['providerId', 'modelId', 'prompt']
+export const UPDATE_PAINTING_FIELD_MAP: Array<keyof UpdatePaintingDto> = [
+  'providerId',
+  'modelId',
+  'prompt',
+  'requestedSize'
+]
 
 function rowToPainting(row: PaintingRow, files: PaintingFiles, fileDataFingerprint?: string): Painting {
   return {
@@ -65,6 +71,7 @@ function rowToPainting(row: PaintingRow, files: PaintingFiles, fileDataFingerpri
     providerId: row.providerId,
     modelId: row.modelId,
     prompt: row.prompt,
+    requestedSize: row.requestedSize ?? undefined,
     files,
     ...(fileDataFingerprint ? { fileDataFingerprint } : {}),
     orderKey: row.orderKey,
@@ -464,16 +471,20 @@ class PaintingService {
     const dbService = application.get('DbService')
 
     dbService.withWriteTx((tx) => {
-      for (const move of moves) {
-        const [target] = tx
-          .select()
+      const uniqueIds = [...new Set(moves.map((move) => move.id))]
+      const found = new Set<string>()
+      for (let i = 0; i < uniqueIds.length; i += SQLITE_INARRAY_CHUNK) {
+        const chunk = uniqueIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+        const targets = tx
+          .select({ id: paintingTable.id })
           .from(paintingTable)
-          .where(and(eq(paintingTable.id, move.id), isNull(paintingTable.deletedAt)))
-          .limit(1)
+          .where(and(inArray(paintingTable.id, chunk), isNull(paintingTable.deletedAt)))
           .all()
-        if (!target) {
-          throw DataApiErrorFactory.notFound('Painting', move.id)
-        }
+        for (const target of targets) found.add(target.id)
+      }
+      const missing = moves.find((move) => !found.has(move.id))
+      if (missing) {
+        throw DataApiErrorFactory.notFound('Painting', missing.id)
       }
 
       applyMoves(tx, paintingTable, moves, {
@@ -499,7 +510,7 @@ class PaintingService {
  * matches the same defensive pattern the `PaintingMigrator` uses on backfill.
  *
  * The dropped ids are logged so the gap is visible in dev consoles until
- * the renderer cuts over to `window.api.file.createInternalEntry`. After
+ * the renderer cuts over to the `file.create_internal_entry` route. After
  * that cutover all ids should resolve and the filter becomes a no-op.
  */
 function buildPaintingRefRowsFiltered(

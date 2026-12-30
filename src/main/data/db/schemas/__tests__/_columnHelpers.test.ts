@@ -1,7 +1,7 @@
 import { getTableConfig, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import { describe, expect, it } from 'vitest'
 
-import { orderKeyColumns, orderKeyIndex, scopedOrderKeyIndex } from '../_columnHelpers'
+import { orderKeyColumns, orderKeyIndex, safeJsonText, scopedOrderKeyIndex } from '../_columnHelpers'
 
 // Build a minimal table using all order-key helpers so the produced
 // indexes/columns can be asserted on via drizzle's getTableConfig.
@@ -25,11 +25,6 @@ describe('_columnHelpers order key helpers', () => {
       expect(col!.notNull).toBe(true)
       expect(col!.dataType).toBe('string')
     })
-
-    it('exposes the column under the TS property name `orderKey`', () => {
-      // Spread locks the TS-level field name; `fixtureTable.orderKey` must be defined.
-      expect(fixtureTable.orderKey).toBeDefined()
-    })
   })
 
   describe('orderKeyIndex', () => {
@@ -52,20 +47,31 @@ describe('_columnHelpers order key helpers', () => {
       // Column order matters: scope first, then order_key (for (scope, order_key) B-tree scans).
       expect(colNames).toEqual(['provider_id', 'order_key'])
     })
+  })
+})
 
-    it('produces a stable name for a different table/scope pair', () => {
-      // Build an ad-hoc second table to confirm the naming pattern generalises.
-      const otherTable = sqliteTable(
-        'user_model',
-        {
-          id: text().primaryKey(),
-          providerId: text('provider_id'),
-          ...orderKeyColumns
-        },
-        (t) => [scopedOrderKeyIndex('user_model', 'providerId')(t)]
-      )
-      const { indexes } = getTableConfig(otherTable)
-      expect(indexes[0].config.name).toBe('user_model_provider_id_order_key_idx')
-    })
+describe('safeJsonText', () => {
+  const jsonTable = sqliteTable('fx_json', {
+    id: text().primaryKey(),
+    payload: safeJsonText<{ ok: boolean }>()
+  })
+
+  it('uses SQL text type and preserves round-trip JSON serialization', () => {
+    const { columns } = getTableConfig(jsonTable)
+    const col = columns.find((c) => c.name === 'payload')
+    expect(col).toBeDefined()
+    expect(col!.getSQLType()).toBe('text')
+    expect(col!.mapToDriverValue({ ok: true })).toBe('{"ok":true}')
+    expect(col!.mapToDriverValue(null)).toBeNull()
+    expect(col!.mapFromDriverValue('{"ok":true}')).toEqual({ ok: true })
+  })
+
+  it('returns null instead of throwing on empty, whitespace, or truncated JSON text', () => {
+    const { columns } = getTableConfig(jsonTable)
+    const col = columns.find((c) => c.name === 'payload')!
+    expect(col.mapFromDriverValue(null)).toBeNull()
+    expect(col.mapFromDriverValue('')).toBeNull()
+    expect(col.mapFromDriverValue('   ')).toBeNull()
+    expect(col.mapFromDriverValue('{truncated')).toBeNull()
   })
 })

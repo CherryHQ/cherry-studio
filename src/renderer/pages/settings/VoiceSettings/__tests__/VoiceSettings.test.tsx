@@ -3,7 +3,7 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { Activity } from 'react'
+import { Activity, Profiler } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
@@ -22,7 +22,7 @@ import {
   VoiceResourceOperation
 } from '@shared/ai/localVoice'
 import {
-  DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY,
+  DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
@@ -141,7 +141,7 @@ function publishAsrInstallation(snapshot: LocalModelStatusSnapshot) {
   act(() => {
     cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, {
       ...cacheService.getShared(LOCAL_MODEL_STATUS_CACHE_KEY),
-      [DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.asr]: snapshot
+      [DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK.asr]: snapshot
     })
   })
 }
@@ -151,9 +151,8 @@ function recognitionStatus() {
   const anchor = document.getElementById('setting-voice-recognition-status')!
   expect(row).toContainElement(anchor)
   expect(document.querySelectorAll('#setting-voice-recognition-status')).toHaveLength(1)
-  const status = anchor.querySelector<HTMLElement>('[role="status"]')
-  expect(status).not.toBeNull()
-  return status!
+  expect(anchor).toHaveAttribute('role', 'status')
+  return anchor
 }
 
 async function renderPreviewTest() {
@@ -232,6 +231,104 @@ describe('VoiceSettings', () => {
     voice.speech = { phase: 'idle', progress: { completed: 0, total: 0 } }
     confirm.mockReset()
     vi.clearAllMocks()
+  })
+
+  it('shows the follow-interface recognition language label while transcription locales are still loading', () => {
+    voice.listTranscriptionLocales.mockReturnValueOnce(new Promise(() => {}))
+    render(<VoiceSettings />)
+    const languageCombobox = screen.getByRole('combobox', { name: 'Recognition language' })
+    expect(languageCombobox).toBeDisabled()
+    expect(languageCombobox).toHaveTextContent(/Follow interface/i)
+  })
+
+  it('only navigates when downloading a model from Off', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'off')
+    const user = userEvent.setup()
+    render(<VoiceSettings />)
+    await user.click(screen.getByRole('combobox', { name: 'Recognition model' }))
+    await user.click(await screen.findByRole('option', { name: /FunASR Nano.*Download/i }))
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings/local-models', hash: 'voice-resources' })
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.model_id')).toBe('off')
+  })
+
+  it('persists Off across remount and restores recognition after selecting an engine', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.language', 'zh-CN')
+    const user = userEvent.setup()
+    let view = render(<VoiceSettings />)
+    const model = () => screen.getByRole('combobox', { name: 'Recognition model' })
+    await user.click(model())
+    await user.click(await screen.findByRole('option', { name: 'Off' }))
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.model_id')).toBe('off')
+    )
+    view.unmount()
+    view = render(<VoiceSettings />)
+    expect(model()).toHaveTextContent('Off')
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.language')).toBe('zh-CN')
+    expect(screen.getByRole('combobox', { name: 'Recognition language' })).toBeDisabled()
+    expect(document.getElementById('setting-voice-recognition-status')).toBeNull()
+    expect(screen.queryByText(/unsupported/i)).toBeNull()
+    await user.click(model())
+    await user.click(await screen.findByRole('option', { name: 'Apple System Speech Recognition' }))
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.model_id')).toBe(APPLE_ASR_MODEL_ID)
+    )
+    view.rerender(<VoiceSettings />)
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Recognition language' })).toBeEnabled())
+  })
+
+  it('ignores a recognition query that finishes after Off and uses a fresh query on On', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', APPLE_ASR_MODEL_ID)
+    const old = deferred<any>()
+    const fresh = deferred<any>()
+    voice.resolveTranscription.mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise)
+    const view = render(<VoiceSettings />)
+    await waitFor(() => expect(voice.resolveTranscription).toHaveBeenCalledOnce())
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'off')
+    view.rerender(<VoiceSettings />)
+    await act(async () => old.resolve({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'ready' } }))
+    expect(document.getElementById('setting-voice-recognition-status')).toBeNull()
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', APPLE_ASR_MODEL_ID)
+    view.rerender(<VoiceSettings />)
+    await waitFor(() => expect(voice.resolveTranscription).toHaveBeenCalledTimes(2))
+    expect(recognitionStatus()).not.toHaveTextContent(/^ready$/i)
+    await act(async () =>
+      fresh.resolve({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'unsupported', reason: 'unsupported' } })
+    )
+    expect(recognitionStatus()).toHaveTextContent(i18n.t('settings.voice.status.unsupported'))
+  })
+
+  it('invalidates a completed recognition status before the first On commit', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', APPLE_ASR_MODEL_ID)
+    const fresh = deferred<any>()
+    voice.resolveTranscription
+      .mockResolvedValueOnce({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'ready' } })
+      .mockReturnValueOnce(fresh.promise)
+    const commits: string[] = []
+    const content = () => (
+      <Profiler
+        id="recognition"
+        onRender={() => {
+          commits.push(document.getElementById('setting-voice-recognition-status')?.textContent ?? '')
+        }}>
+        <VoiceSettings />
+      </Profiler>
+    )
+    const view = render(content())
+    await waitFor(() => expect(recognitionStatus()).toHaveTextContent(/^ready$/i))
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'off')
+    view.rerender(content())
+    expect(document.getElementById('setting-voice-recognition-status')).toBeNull()
+    commits.length = 0
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', APPLE_ASR_MODEL_ID)
+    view.rerender(content())
+    await waitFor(() => expect(voice.resolveTranscription).toHaveBeenCalledTimes(2))
+    expect(commits.length).toBeGreaterThan(0)
+    expect(commits.some((text) => /^ready$/i.test(text))).toBe(false)
+    await act(async () =>
+      fresh.resolve({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'unsupported', reason: 'unsupported' } })
+    )
+    expect(recognitionStatus()).toHaveTextContent(i18n.t('settings.voice.status.unsupported'))
   })
 
   it('shows effective defaults without persisting platform-specific choices', async () => {
@@ -442,14 +539,17 @@ describe('VoiceSettings', () => {
     render(<VoiceSettings />)
     const user = userEvent.setup()
     await user.click(screen.getByRole('combobox', { name: 'Recognition model' }))
-    expect(await screen.findByRole('option', { name: /FunASR Nano Downloading/ })).toBeEnabled()
+    const downloading = await screen.findByRole('option', { name: /FunASR Nano Downloading/ })
+    expect(downloading).toBeEnabled()
+    expect(downloading.querySelector('[data-slot="resource-option-mark"]')).toHaveAttribute('data-state', 'busy')
+    expect(within(downloading).getByText(/^Downloading/)).toHaveClass('sr-only')
     voice.getModelStatus.mockClear()
     voice.resolveTranscription.mockClear()
     publishAsrInstallation({ status: 'downloading', percent: 75 })
     act(() => {
       cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, {
         ...cacheService.getShared(LOCAL_MODEL_STATUS_CACHE_KEY),
-        [DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.ocr]: { status: 'ready', percent: 100 }
+        [DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK.ocr]: { status: 'ready', percent: 100 }
       })
     })
     expect(voice.getModelStatus).not.toHaveBeenCalled()
@@ -637,6 +737,51 @@ describe('VoiceSettings', () => {
     await waitFor(() => expect(language).toBeEnabled())
     await user.click(language)
     expect(screen.getByRole('option', { name: /Follow interface/ })).not.toHaveTextContent('Download')
+  })
+
+  it('marks only languages that need a download, with an icon whose label is not visible text', async () => {
+    const user = userEvent.setup()
+    voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: ['en-US'] })
+    voice.resolveTranscription.mockResolvedValue({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'ready' } })
+    render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+
+    const missing = await screen.findByRole('option', { name: /Chinese.*Download/ })
+    const mark = missing.querySelector('[data-slot="resource-option-mark"]')
+    expect(mark).toHaveAttribute('data-state', 'idle')
+    expect(mark?.querySelector('svg')).toBeInTheDocument()
+    // The label reaches assistive technology and the tooltip only; the row shows the icon.
+    expect(within(missing).getByText('Download')).toHaveClass('sr-only')
+    expect(screen.getByRole('option', { name: /Follow interface/ })).not.toContainElement(
+      document.querySelector('[data-slot="resource-option-mark"]') as HTMLElement
+    )
+    expect(document.querySelectorAll('[data-slot="resource-option-mark"]')).toHaveLength(1)
+
+    await user.hover(mark as HTMLElement)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Download')
+    // Pointing at the mark only explains it; the download starts when the row is chosen.
+    expect(voice.install).not.toHaveBeenCalled()
+  })
+
+  it('starts the language download from the keyboard', async () => {
+    const user = userEvent.setup()
+    voice.install.mockReturnValue({ result: Promise.resolve() })
+    voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: ['en-US'] })
+    voice.resolveTranscription.mockResolvedValue({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'ready' } })
+    render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    language.focus()
+    await user.keyboard('{Enter}')
+    const missing = await screen.findByRole('option', { name: /Chinese.*Download/ })
+    for (let step = 0; step < 6 && document.activeElement !== missing; step += 1) await user.keyboard('{ArrowDown}')
+    expect(missing).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(voice.install).toHaveBeenCalledWith({ modelId: APPLE_ASR_MODEL_ID, language: 'zh-CN', source: 'settings' })
+    )
   })
 
   it.each(['hidden', 'visible'] as const)(
@@ -889,7 +1034,7 @@ describe('VoiceSettings', () => {
     await user.click(screen.getByRole('option', { name: /Chinese.*Download/ }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/download/i))
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.language')).toBe('zh-CN')
-    expect(language).toHaveTextContent('Chinese')
+    await waitFor(() => expect(language).toHaveTextContent('Chinese'))
     expect(voice.install).toHaveBeenCalledTimes(1)
     await user.click(language)
     await user.click(screen.getByRole('option', { name: /Chinese.*Download/ }))

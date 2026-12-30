@@ -319,4 +319,17 @@ describe('native website tools', () => {
     expect(result.output).toHaveLength(40_000)
     expect(result).not.toHaveProperty('exception')
   })
+
+  it('keeps a surrogate pair intact when the output cap lands inside it', async () => {
+    const f = setup()
+    const { tools } = await f.session.webTools.list()
+    const prefix = 'x'.repeat(39_998)
+    f.setExecute((id) =>
+      f.emit('WebMCP.toolResponded', { invocationId: id, status: 'Completed', output: `${prefix}😀tail` })
+    )
+    const result = await f.session.webTools.call(tools[0].toolId, { sku: '123' })
+    expect(result.truncated).toBe(true)
+    expect(result.output.isWellFormed()).toBe(true)
+    expect(result.output).toBe(`"${prefix}`)
+  })
 })

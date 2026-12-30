@@ -4,6 +4,10 @@ import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 
+import type { AgentEntity } from '@shared/data/types/agent'
+import { createUniqueModelId } from '@shared/data/types/model'
+import type { IpcResult } from '@shared/ipc/errors/IpcError'
+
 import {
   type BuiltinAssistantAgent,
   type BuiltinAssistantAgentIdentity,
@@ -11,8 +15,7 @@ import {
 } from '../../../../scripts/e2e/regression/builtinAgents'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import type { RegressionApp } from '../RegressionApp'
-import { selectVisibleModel } from './models'
-import { selectSidebarApp } from './navigation'
+import { selectConversationListOption, selectSidebarApp } from './navigation'
 import { revealVirtualized } from './virtualList'
 
 /**
@@ -41,10 +44,8 @@ async function showAgentList(page: Page): Promise<Locator> {
   await expect(view).toHaveCount(1, { timeout: 30_000 })
   const showSidebar = view.getByRole('button', { name: 'Show Sidebar', exact: true })
   if (await showSidebar.isVisible()) await showSidebar.click()
-  const displayMode = view.getByRole('button', { name: 'Display mode', exact: true })
-  if (await displayMode.isVisible()) {
-    await displayMode.click()
-    await page.locator('[data-slot="menu-item"]').getByText('Agent', { exact: true }).click()
+  if ((await page.evaluate(() => window.api.preference.get('agent.session.display_mode'))) !== 'agent') {
+    await selectConversationListOption(view, 'Group by', 'Agent')
   }
   return view
 }
@@ -103,17 +104,50 @@ export async function startNewAgentTask(page: Page, name: string): Promise<void>
   await expect(page.locator('[data-ui~="chat.message"]:visible')).toHaveCount(0, { timeout: 30_000 })
 }
 
-export async function openAgentPane(page: Page, name: 'Files' | 'Status'): Promise<void> {
+export async function openAgentPane(page: Page, name: 'Overview'): Promise<void> {
   const toggle = page.locator('[data-ui~="agent.view"]:visible').getByRole('button', { name, exact: true })
-  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+}
+
+export async function openAgentFiles(page: Page): Promise<Locator> {
+  const view = page.locator('[data-ui~="agent.view"]:visible')
+  const toggle = view.getByTestId('agent-workbench-toggle')
+  const pane = view.locator('[data-right-pane]')
+  const header = pane.getByTestId('agent-resource-header')
+  const files = header.getByRole('tab', { name: 'Files', exact: true })
+  const pin = view.getByTestId('workbench-pin-files')
+  if (!(await files.isVisible()) && (await pin.isVisible()) && (await pin.getAttribute('aria-pressed')) === 'false') {
+    await pin.click()
+  } else {
+    if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+    await expect(header).toBeVisible({ timeout: 20_000 })
+    if (await files.isVisible()) {
+      if ((await files.getAttribute('aria-selected')) !== 'true') await files.click()
+    } else {
+      const tile = pane.getByTestId('workbench-tool-tile-files')
+      const plus = header.getByTestId('agent-resources-plus')
+      if (!(await tile.isVisible()) && (await plus.isVisible())) await plus.click()
+      await tile.click()
+    }
+  }
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(pane).toHaveAttribute('data-right-pane-mode', 'docked')
+  await expect(header).toBeVisible()
+  await expect(files).toHaveAttribute('aria-selected', 'true')
+  return pane
 }
 
 export async function createAgent(
   page: Page,
-  options: { name: string; runtime: string; model: string; providerId?: string; permission?: string }
+  options: {
+    name: string
+    runtime: 'Claude Agent' | 'Pi'
+    model: string
+    providerId: string
+    permission: 'Full Access' | 'Ask Before Acting'
+  }
 ): Promise<void> {
-  const agentView = await showAgentList(page)
   const agents = await page.evaluate(() =>
     window.api.dataApi.request({
       id: 'existing-regression-agent',
@@ -124,47 +158,53 @@ export async function createAgent(
   )
   expect(agents.status).toBe(200)
   if ((agents.data as { items: { name: string }[] }).items.some(({ name }) => name === options.name)) {
-    await selectAgent(page, options.name)
+    await startNewAgentTask(page, options.name)
     return
   }
 
-  await agentView.getByRole('button', { name: 'Add Agent', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'New Agent', exact: true })
-  await dialog.getByPlaceholder('Enter a name', { exact: true }).fill(options.name)
-  await dialog.getByLabel('Runtime mode').getByText(options.runtime, { exact: true }).click()
-  if (options.permission) {
-    const permission = dialog.getByRole('combobox', { name: 'Permission mode', exact: true })
-    await permission.click()
-    await page.getByRole('option').filter({ hasText: options.permission }).click()
-    if (options.permission === 'Full Access') {
-      await page
-        .getByRole('dialog', { name: 'Enable Full Access?', exact: true })
-        .getByRole('button', { name: 'Enable Full Access', exact: true })
-        .click()
+  const model = createUniqueModelId(options.providerId, options.model)
+  const created = (await page.evaluate((input) => window.api.ipcApi.request('ai.agent.create', input), {
+    name: options.name,
+    type: options.runtime === 'Claude Agent' ? ('claude-code' as const) : ('pi-durable' as const),
+    model,
+    ...(options.runtime === 'Claude Agent' ? { planModel: model, smallModel: model } : {}),
+    configuration: {
+      permission_mode: options.permission === 'Full Access' ? ('bypassPermissions' as const) : ('default' as const)
     }
-    await expect(permission).toHaveText(options.permission)
-  }
-  await dialog.getByRole('button', { name: 'Model', exact: true }).click()
-  await selectVisibleModel(page, options.model, options.providerId)
-  await dialog.getByRole('button', { name: 'Next', exact: true }).click()
-  await dialog.getByRole('button', { name: 'Next', exact: true }).click()
-  await dialog.getByRole('button', { name: 'Next', exact: true }).click()
-  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
-  await expect(agentView.getByText(options.name, { exact: true }).first()).toBeVisible()
+  })) as IpcResult<AgentEntity>
+  expect(created.ok, JSON.stringify(created)).toBe(true)
+  await page.reload()
+  await startNewAgentTask(page, options.name)
+}
+
+export function agentWorkspaceTrigger(view: Locator, name: string | RegExp = /^(No project|Select project)$/): Locator {
+  return view.getByRole('button', { name, exact: true }).and(view.locator('button[aria-haspopup="dialog"]'))
 }
 
 export async function selectAgentWorkspace(app: RegressionApp, page: Page): Promise<void> {
-  const current = page.getByRole('button', { name: new RegExp(`No work directory|${app.workspaceName}`), exact: true })
-  if ((await current.textContent())?.includes(app.workspaceName)) return
+  const view = page.locator('[data-ui~="agent.view"]:visible')
+  const selected = agentWorkspaceTrigger(view, app.workspaceName)
+  const current = agentWorkspaceTrigger(view).or(selected)
+  await current.waitFor({ state: 'visible' })
+  if (await selected.isVisible()) return
   await current.click()
-  const existing = page.getByText(app.workspaceName, { exact: true })
-  if (await existing.isVisible().catch(() => false)) {
+
+  await page.getByPlaceholder('Search projects', { exact: true }).fill(app.workspaceName)
+  const existing = page.getByRole('option', { name: app.workspaceName, exact: true })
+  await existing.or(page.getByText('No projects', { exact: true })).waitFor({ state: 'visible' })
+  if (await existing.isVisible()) {
     await existing.click()
   } else {
-    await page.getByText('Add new work directory', { exact: true }).click()
+    await page.getByRole('button', { name: 'Add new project', exact: true }).click()
+    const project = page.getByRole('dialog', { name: 'Create project', exact: true })
+    await project.getByRole('tab', { name: 'Local folder', exact: true }).click()
+    await project.getByRole('button', { name: 'Select Folder', exact: true }).click()
     chooseNativeFile(app.record.platform, app.paths, app.paths.workspace)
+    await project.getByRole('textbox', { name: 'Project name', exact: true }).fill(app.workspaceName)
+    await project.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect(project).toBeHidden()
   }
-  await expect(page.getByRole('button', { name: app.workspaceName, exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(selected).toBeVisible({ timeout: 30_000 })
 }
 
 export async function runAgentFileTask(

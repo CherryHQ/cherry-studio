@@ -22,6 +22,10 @@
  * ```
  */
 
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { vaultErrorCodes } from '@shared/ipc/errors/vault'
+
+import { hasReportingOwner } from '../../utils/errorReporting'
 import type { HttpMethod } from './types'
 
 // ============================================================================
@@ -33,6 +37,8 @@ import type { HttpMethod } from './types'
  * Maps to HTTP status codes via ERROR_STATUS_MAP.
  */
 export enum ErrorCode {
+  VAULT_LOCKED = 'VAULT_LOCKED',
+  VAULT_UNAVAILABLE = 'VAULT_UNAVAILABLE',
   // ─────────────────────────────────────────────────────────────────
   // Client errors (4xx) - Issues with the request itself
   // ─────────────────────────────────────────────────────────────────
@@ -126,6 +132,8 @@ export enum ErrorCode {
  */
 export const ERROR_STATUS_MAP: Record<ErrorCode, number> = {
   // Client errors (4xx)
+  [ErrorCode.VAULT_LOCKED]: 423,
+  [ErrorCode.VAULT_UNAVAILABLE]: 503,
   [ErrorCode.BAD_REQUEST]: 400,
   [ErrorCode.INVALID_OPERATION]: 400,
   [ErrorCode.UNAUTHORIZED]: 401,
@@ -154,6 +162,8 @@ export const ERROR_STATUS_MAP: Record<ErrorCode, number> = {
  * Used when no custom message is provided.
  */
 export const ERROR_MESSAGES: Record<ErrorCode, string> = {
+  [ErrorCode.VAULT_LOCKED]: 'Vault locked',
+  [ErrorCode.VAULT_UNAVAILABLE]: 'Vault unavailable',
   [ErrorCode.BAD_REQUEST]: 'Bad request: Invalid request format or parameters',
   [ErrorCode.UNAUTHORIZED]: 'Unauthorized: Authentication required',
   [ErrorCode.NOT_FOUND]: 'Not found: Requested resource does not exist',
@@ -258,6 +268,7 @@ export interface InvalidOperationErrorDetails {
  * Details for CONFLICT - resource conflict information.
  */
 export interface ConflictErrorDetails {
+  identifiers?: string[]
   resource?: string
   description?: string
 }
@@ -353,6 +364,7 @@ export function isRetryableErrorCode(code: ErrorCode): boolean {
  * Note: Does not include stack trace - rely on Main process logs.
  */
 export interface SerializedDataApiError {
+  reportingHandled?: true
   /** Error code from ErrorCode enum */
   code: ErrorCode | string
   /** Human-readable error message */
@@ -395,6 +407,7 @@ export interface SerializedDataApiError {
  * ```
  */
 export class DataApiError<T extends ErrorCode = ErrorCode> extends Error {
+  public reportingHandled?: true
   /** Error code from ErrorCode enum */
   public readonly code: T
   /** HTTP status code */
@@ -453,7 +466,8 @@ export class DataApiError<T extends ErrorCode = ErrorCode> extends Error {
       message: this.message,
       status: this.status,
       details: this.details as Record<string, unknown> | undefined,
-      requestContext: this.requestContext
+      requestContext: this.requestContext,
+      ...(this.reportingHandled ? { reportingHandled: true as const } : {})
     }
   }
 
@@ -463,7 +477,15 @@ export class DataApiError<T extends ErrorCode = ErrorCode> extends Error {
    * @returns DataApiError instance
    */
   static fromJSON(error: SerializedDataApiError): DataApiError {
-    return new DataApiError(error.code as ErrorCode, error.message, error.status, error.details, error.requestContext)
+    const result = new DataApiError(
+      error.code as ErrorCode,
+      error.message,
+      error.status,
+      error.details,
+      error.requestContext
+    )
+    if (hasReportingOwner(error)) result.reportingHandled = true
+    return result
   }
 
   /**
@@ -478,13 +500,15 @@ export class DataApiError<T extends ErrorCode = ErrorCode> extends Error {
     code: ErrorCode = ErrorCode.INTERNAL_SERVER_ERROR,
     requestContext?: RequestContext
   ): DataApiError {
-    return new DataApiError(
+    const result = new DataApiError(
       code,
       error.message,
       ERROR_STATUS_MAP[code],
       { originalError: error.message, context: error.name },
       requestContext
     )
+    if (hasReportingOwner(error)) result.reportingHandled = true
+    return result
   }
 }
 
@@ -608,13 +632,15 @@ export class DataApiErrorFactory {
     const message = context
       ? `Internal error in ${context}: ${originalError.message}`
       : `Internal error: ${originalError.message}`
-    return new DataApiError(
+    const result = new DataApiError(
       ErrorCode.INTERNAL_SERVER_ERROR,
       message,
       ERROR_STATUS_MAP[ErrorCode.INTERNAL_SERVER_ERROR],
       { originalError: originalError.message, context },
       requestContext
     )
+    if (hasReportingOwner(originalError)) result.reportingHandled = true
+    return result
   }
 
   /**
@@ -864,6 +890,12 @@ export function toDataApiError(error: unknown, context?: string): DataApiError {
     return DataApiError.fromJSON(error)
   }
 
+  if (error instanceof IpcError) {
+    if (error.code === vaultErrorCodes.VAULT_LOCKED)
+      return DataApiErrorFactory.create(ErrorCode.VAULT_LOCKED, error.message)
+    if (error.code === vaultErrorCodes.VAULT_UNAVAILABLE)
+      return DataApiErrorFactory.create(ErrorCode.VAULT_UNAVAILABLE, error.message)
+  }
   // Convert ZodError to 422 VALIDATION_ERROR
   if (isZodError(error)) {
     const fieldErrors: Record<string, string[]> = {}

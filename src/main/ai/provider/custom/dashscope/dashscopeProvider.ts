@@ -15,13 +15,12 @@ const DASHSCOPE_RERANK_BASE_PATH = '/compatible-api/v1'
 
 export interface DashScopeProviderSettings {
   apiKey?: string
-  /** Chat / embedding endpoint, e.g. `https://dashscope.aliyuncs.com/compatible-mode/v1/`. */
+  /** Chat / embedding endpoint, e.g. `https://maas.qianwenaiapi.com/compatible-mode/v1/`. */
   baseURL?: string
   /**
-   * Image endpoint origin (no `/compatible-mode/v1/` suffix), e.g.
-   * `https://dashscope.aliyuncs.com`. Derived by `buildDashScopeConfig` from
-   * the user's chat baseURL so cn / intl / proxy hosts work without
-   * hardcoded region URLs.
+   * Image endpoint origin (no `/compatible-mode/v1/` suffix); falls back to
+   * `DEFAULT_DASHSCOPE_IMAGE_BASE_URL`. QwenCloud sets it from the chat
+   * baseURL so custom hosts work without hardcoded region URLs.
    */
   imageBaseURL?: string
   headers?: Record<string, string>
@@ -42,6 +41,40 @@ const getDashScopeRerankBaseURL = (baseURL: string) => {
   return normalized.endsWith(DASHSCOPE_CHAT_BASE_PATH)
     ? `${normalized.slice(0, -DASHSCOPE_CHAT_BASE_PATH.length)}${DASHSCOPE_RERANK_BASE_PATH}`
     : normalized
+}
+
+function serializeQwenLongMessages(body: Record<string, unknown>): Record<string, unknown> {
+  const messages = body.messages as {
+    role: string
+    content?: string | null | { type: string; text?: string }[]
+    tool_calls?: unknown[]
+  }[]
+  return {
+    ...body,
+    messages: messages.map((message) => {
+      const { content } = message
+      if (message.role === 'assistant' && content === null && message.tool_calls?.length) {
+        return { ...message, content: '' }
+      }
+      if (
+        message.role !== 'user' ||
+        !Array.isArray(content) ||
+        content.length === 0 ||
+        !content.every(
+          (part): part is { type: 'text'; text: string } => part.type === 'text' && typeof part.text === 'string'
+        )
+      ) {
+        return message
+      }
+      let text = ''
+      for (const part of content) {
+        if (!part.text) continue
+        if (text && !text.endsWith('\n') && !part.text.startsWith('\n')) text += '\n'
+        text += part.text
+      }
+      return { ...message, content: text }
+    })
+  }
 }
 
 /**
@@ -98,7 +131,8 @@ export function createDashScopeProvider(settings: DashScopeProviderSettings = {}
       url,
       headers: authHeaders,
       fetch: customFetch,
-      includeUsage: settings.includeUsage
+      includeUsage: settings.includeUsage,
+      transformRequestBody: modelId === 'qwen-long' ? serializeQwenLongMessages : undefined
     })
 
   const transport = buildDashScopeTransport(settings)

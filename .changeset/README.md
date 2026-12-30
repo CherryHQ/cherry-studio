@@ -30,11 +30,19 @@ This will:
 
 > **Note**: CI will check that PRs modifying packages include a changeset.
 
-Run `pnpm changeset:check` to validate pending changesets. Do not include packages
-listed in `config.json`'s `ignore` setting: their changesets survive versioning and
-prevent the release action from reaching npm publication. PR CI and the release
-workflow reject these entries. Empty changesets (`pnpm changeset add --empty`)
-remain valid for changes that need no package release.
+Run `pnpm changeset:check` to validate pending changesets. Entries must name an
+existing workspace package that is neither `private: true` nor listed in
+`config.json`'s `ignore` setting. A `workspace:*` dependency does not make a package
+private, and public packages can include a changeset for their first release.
+
+Run `pnpm changeset:check --base origin/main` (or your stack's base branch) to also
+reject entries for packages with no changed files in this change scope. This
+includes committed, staged, unstaged, and untracked files relative to the merge
+base. Only newly added or edited changesets receive this scope check; pending
+changesets inherited from the base remain valid. PR CI supplies its target branch
+as the base; the release workflow checks package eligibility without a PR scope.
+Empty changesets (`pnpm changeset add --empty`) remain valid when no package
+release is needed.
 
 ### Versioning and publishing
 
@@ -97,6 +105,17 @@ Multiple PRs with changesets can merge before a release — the Version Packages
 When a maintainer decides it's time to release, they **merge the Version Packages PR**. This triggers the workflow again, and since there are no more pending changesets, the action runs `pnpm changeset:publish` to publish the updated packages to npm.
 
 **In short**: changesets accumulate automatically; you control when to release by merging the Version Packages PR.
+
+### Publish a UI alpha
+
+`@cherrystudio/ui` stays outside automatic versioning while it uses alpha versions.
+Bump the alpha in `packages/ui/package.json`. Release any pending GenUI Protocol
+changes through the normal Version Packages PR first.
+
+Run **Release Packages** on the current `main` with `ui_version` set to the exact
+alpha version. This mode publishes only the checked UI tarball to the existing
+`latest` tag. It checks every export and verifies the packed protocol dependency
+on npm. Leave the input blank for normal Changesets runs.
 
 ## Learn more
 

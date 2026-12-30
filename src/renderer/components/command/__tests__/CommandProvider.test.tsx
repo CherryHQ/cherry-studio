@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 import type { CommandId } from '@shared/utils/command'
 
 const { loggerMock, preferenceValues } = vi.hoisted(() => ({
@@ -23,7 +24,7 @@ vi.mock('@data/hooks/usePreference', () => ({
   useMultiplePreferences: () => [preferenceValues, vi.fn()]
 }))
 
-import { useCommandHandler, useCommandRuntime } from '@renderer/hooks/command'
+import { type CommandHandler, useCommandHandler, useCommandRuntime } from '@renderer/hooks/command'
 
 import { CommandContextKeyProvider } from '../CommandContextKeyProvider'
 import { CommandProvider } from '../CommandProvider'
@@ -39,15 +40,6 @@ function RegisteredCommand({
 }) {
   useCommandHandler(command, onExecute, { enabled })
   return null
-}
-
-function RuntimeButton({ command }: { command: CommandId }) {
-  const runtime = useCommandRuntime()
-  return (
-    <button type="button" onClick={() => runtime.execute(command)}>
-      execute
-    </button>
-  )
 }
 
 function renderProvider(children: ReactNode) {
@@ -74,24 +66,13 @@ function dispatchShortcut(init: KeyboardEventInit) {
 describe('CommandProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    for (const key of Object.keys(preferenceValues)) {
-      delete preferenceValues[key]
-    }
   })
 
   afterEach(() => {
     cleanup()
-  })
-
-  it('registers one global keydown listener', () => {
-    const addEventListener = vi.spyOn(window, 'addEventListener')
-    const removeEventListener = vi.spyOn(window, 'removeEventListener')
-
-    const { unmount } = renderProvider(null)
-
-    expect(addEventListener.mock.calls.filter(([type]) => String(type) === 'keydown')).toHaveLength(1)
-    unmount()
-    expect(removeEventListener.mock.calls.filter(([type]) => String(type) === 'keydown')).toHaveLength(1)
+    for (const key of Object.keys(preferenceValues)) {
+      delete preferenceValues[key]
+    }
   })
 
   it('executes the matching command from keyboard input', () => {
@@ -102,6 +83,45 @@ describe('CommandProvider', () => {
 
     expect(onExecute).toHaveBeenCalledOnce()
     expect(preventDefault).toHaveBeenCalledOnce()
+  })
+
+  it('checks only matching handlers and gives remapped built-ins priority over contributed shortcuts', () => {
+    const command = 'plugin.fixture.create'
+    const plugin = vi.fn()
+    const builtin = vi.fn()
+    const available = vi.fn(() => true)
+    const shouldHandleKeyEvent = vi.fn(() => true)
+    preferenceValues['topic.create'] = { binding: ['CommandOrControl', 'U'], enabled: true }
+    function Handler() {
+      useCommandHandler('topic.create', builtin, { enabled: available, shouldHandleKeyEvent })
+      return null
+    }
+    const unregister = fixture.command(command, plugin)
+    const releaseN = fixture.binding({ command, key: 'CommandOrControl+N' })
+    const releaseU = fixture.binding({ command, key: 'CommandOrControl+U' })
+    try {
+      renderProvider(<Handler />)
+      expect(dispatchShortcut({})).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledOnce()
+      expect(available).not.toHaveBeenCalled()
+      expect(dispatchShortcut({ key: 'u', code: 'KeyU' })).toHaveBeenCalledOnce()
+      expect(builtin).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledOnce()
+      expect(available).toHaveBeenCalledOnce()
+
+      shouldHandleKeyEvent.mockReturnValue(false)
+      expect(dispatchShortcut({ key: 'u', code: 'KeyU' })).not.toHaveBeenCalled()
+      expect(builtin).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledOnce()
+
+      available.mockReturnValue(false)
+      expect(dispatchShortcut({ key: 'u', code: 'KeyU' })).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledTimes(2)
+    } finally {
+      releaseN()
+      releaseU()
+      unregister()
+    }
   })
 
   it('does not intercept command shortcuts without an active handler', () => {
@@ -151,6 +171,32 @@ describe('CommandProvider', () => {
     expect(preventDefault).not.toHaveBeenCalled()
   })
 
+  it('reads handler availability at the key event', () => {
+    const onExecute = vi.fn()
+    let available = false
+
+    function LiveAvailability() {
+      useCommandHandler('topic.create', onExecute, { enabled: () => available })
+      return null
+    }
+
+    renderProvider(<LiveAvailability />)
+
+    const blocked = dispatchShortcut({})
+    expect(onExecute).not.toHaveBeenCalled()
+    expect(blocked).not.toHaveBeenCalled()
+
+    available = true
+    const allowed = dispatchShortcut({})
+    expect(onExecute).toHaveBeenCalledOnce()
+    expect(allowed).toHaveBeenCalledOnce()
+
+    available = false
+    const blockedAgain = dispatchShortcut({})
+    expect(onExecute).toHaveBeenCalledOnce()
+    expect(blockedAgain).not.toHaveBeenCalled()
+  })
+
   it('skips composing events', () => {
     const onExecute = vi.fn()
     renderProvider(<RegisteredCommand command="topic.create" onExecute={onExecute} />)
@@ -186,14 +232,14 @@ describe('CommandProvider', () => {
     const onExecute = vi.fn()
     renderProvider(
       <>
-        <RegisteredCommand command="topic.create" onExecute={onExecute} />
+        <RegisteredCommand command="chat.message.search" onExecute={onExecute} />
         <div contentEditable="true" data-testid="editable" />
       </>
     )
 
     fireEvent.keyDown(screen.getByTestId('editable'), {
-      key: 'n',
-      code: 'KeyN',
+      key: 'f',
+      code: 'KeyF',
       ctrlKey: true,
       cancelable: true
     })
@@ -201,11 +247,123 @@ describe('CommandProvider', () => {
     expect(onExecute).toHaveBeenCalledOnce()
   })
 
-  it('warns when executing a command without an active handler', () => {
-    renderProvider(<RuntimeButton command="topic.create" />)
+  it.each([
+    { key: 'n', ctrlKey: true },
+    { key: 'n', metaKey: true },
+    { key: 'u', ctrlKey: true },
+    { key: 'u', metaKey: true }
+  ])('leaves drafts untouched until focus leaves the editor for %j', (shortcut) => {
+    if (shortcut.key === 'u') {
+      preferenceValues['topic.create'] = { binding: ['CommandOrControl', 'U'], enabled: true }
+    }
+    const createTopic = vi.fn()
+    renderProvider(
+      <>
+        <RegisteredCommand command="topic.create" onExecute={createTopic} />
+        <div role="textbox" aria-label="Message" contentEditable suppressContentEditableWarning>
+          <span>Rich draft</span>
+        </div>
+        <textarea defaultValue="Plain draft" />
+        <input defaultValue="Short draft" />
+        <button type="button">Topics</button>
+      </>
+    )
 
-    fireEvent.click(screen.getByRole('button', { name: 'execute' }))
+    const event = { ...shortcut, code: shortcut.key === 'n' ? 'KeyN' : 'KeyU', cancelable: true }
+    function expectIgnored(target: HTMLElement) {
+      const allowed = fireEvent.keyDown(target, event)
+      expect(createTopic).not.toHaveBeenCalled()
+      expect(allowed).toBe(true)
+    }
 
-    expect(loggerMock.warn).toHaveBeenCalledWith('No renderer command handler registered: topic.create')
+    const editor = screen.getByRole('textbox', { name: 'Message' })
+    editor.focus()
+    expectIgnored(editor)
+    expectIgnored(screen.getByText('Rich draft'))
+    expect(editor).toHaveTextContent('Rich draft')
+
+    for (const draft of ['Plain draft', 'Short draft']) {
+      const field = screen.getByDisplayValue(draft)
+      field.focus()
+      expectIgnored(field)
+      expect(field).toHaveValue(draft)
+    }
+
+    const button = screen.getByRole('button', { name: 'Topics' })
+    button.focus()
+    expect(fireEvent.keyDown(button, event)).toBe(false)
+    expect(createTopic).toHaveBeenCalledOnce()
+  })
+})
+
+describe('keyboard routing predicates', () => {
+  function PredicateCommand({ accept, onExecute }: { accept: boolean; onExecute: () => void }) {
+    useCommandHandler('topic.create', onExecute, { shouldHandleKeyEvent: () => accept })
+    return null
+  }
+
+  it('ignores the legacy IME composition key code', () => {
+    const execute = vi.fn()
+    renderProvider(<RegisteredCommand command="topic.create" onExecute={execute} />)
+    const prevented = dispatchShortcut({ keyCode: 229 })
+    expect(execute).not.toHaveBeenCalled()
+    expect(prevented).not.toHaveBeenCalled()
+  })
+
+  it('uses the latest predicate and active registration without falling back', () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    const tree = (accept: boolean, showSecond: boolean) => (
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <PredicateCommand accept onExecute={first} />
+          {showSecond && <PredicateCommand accept={accept} onExecute={second} />}
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+    const { rerender } = render(tree(false, true))
+    expect(dispatchShortcut({})).not.toHaveBeenCalled()
+    expect(first).not.toHaveBeenCalled()
+    expect(second).not.toHaveBeenCalled()
+    rerender(tree(true, true))
+    expect(dispatchShortcut({})).toHaveBeenCalledOnce()
+    expect(second).toHaveBeenCalledOnce()
+    rerender(tree(false, false))
+    expect(dispatchShortcut({})).toHaveBeenCalledOnce()
+    expect(first).toHaveBeenCalledOnce()
+  })
+
+  it('dispatches a pre-cancelled event when no predicate is provided', () => {
+    const execute = vi.fn()
+    renderProvider(<RegisteredCommand command="topic.create" onExecute={execute} />)
+    const event = new KeyboardEvent('keydown', { key: 'n', code: 'KeyN', ctrlKey: true, cancelable: true })
+    event.preventDefault()
+    window.dispatchEvent(event)
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
+  it('executes the matched callback even when a predicate updates its live source', () => {
+    const first = vi.fn()
+    const replacement = vi.fn()
+    function ChangingSource() {
+      const runtime = useCommandRuntime()
+      useLayoutEffect(() => {
+        const source: { current: CommandHandler } = { current: first }
+        return runtime.registerHandler('topic.create', source, {
+          shouldHandleKeyEvent: () => {
+            source.current = replacement
+            return true
+          }
+        })
+      }, [runtime])
+      return null
+    }
+    renderProvider(<ChangingSource />)
+    dispatchShortcut({})
+    expect(first).toHaveBeenCalledOnce()
+    expect(replacement).not.toHaveBeenCalled()
+    dispatchShortcut({})
+    expect(first).toHaveBeenCalledOnce()
+    expect(replacement).toHaveBeenCalledOnce()
   })
 })

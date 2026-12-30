@@ -1,5 +1,5 @@
 diff --git a/dist/RTFJS.bundle.js b/dist/RTFJS.bundle.js
-index 65cda7cd39cadb919dc688a9d1af32202a5c1c7e..c3f307575cf8fea34bbd837ce549a12ffff8234d 100644
+index 65cda7cd39cadb919dc688a9d1af32202a5c1c7e..65daf30c7720668122fb4ba4b50a03937f037873 100644
 --- a/dist/RTFJS.bundle.js
 +++ b/dist/RTFJS.bundle.js
 @@ -5918,9 +5918,6 @@ var Parser = /** @class */ (function () {
@@ -74,7 +74,15 @@ index 65cda7cd39cadb919dc688a9d1af32202a5c1c7e..c3f307575cf8fea34bbd837ce549a12f
              }
          }
          return result;
-@@ -6268,6 +6265,9 @@ var Parser = /** @class */ (function () {
+@@ -6203,7 +6200,6 @@ var Parser = /** @class */ (function () {
+                 }
+                 return;
+         }
+-        this.parser.state.skipdestination = false;
+     };
+     Parser.prototype.appendText = function (textData) {
+         this.parser.state.first = false;
+@@ -6268,6 +6264,9 @@ var Parser = /** @class */ (function () {
                      this.appendText(new _Containers__WEBPACK_IMPORTED_MODULE_4__.HexText(param, this.parser.state.chp));
                  }
              }
@@ -84,7 +92,7 @@ index 65cda7cd39cadb919dc688a9d1af32202a5c1c7e..c3f307575cf8fea34bbd837ce549a12f
              else if (process) {
                  var text = this.processKeyword(ch, null);
                  if (text != null) {
-@@ -6349,7 +6349,15 @@ var Parser = /** @class */ (function () {
+@@ -6349,7 +6348,15 @@ var Parser = /** @class */ (function () {
                              break;
                          default:
                              if (!skip) {
@@ -101,7 +109,21 @@ index 65cda7cd39cadb919dc688a9d1af32202a5c1c7e..c3f307575cf8fea34bbd837ce549a12f
                              }
                              break;
                      }
-@@ -7942,9 +7950,15 @@ var RtfDestination = /** @class */ (function (_super) {
+@@ -6641,6 +6648,13 @@ var DestinationFormattedTextBase = /** @class */ (function () {
+         });
+     };
+     DestinationFormattedTextBase.prototype.handleKeyword = function (keyword, param) {
++        // Field formatting is replayed later, but its text bytes are decoded during parsing.
++        if (keyword === "f" && param != null) {
++            this.parser.state.chp.fontfamily = param;
++        }
++        else if (keyword === "plain") {
++            this.parser.state.chp.fontfamily = findParentDestination(this.parser, "rtf")._defaultFont;
++        }
+         this._records.push(function (rtf) {
+             return rtf.handleKeyword(keyword, param);
+         });
+@@ -7942,9 +7956,15 @@ var RtfDestination = /** @class */ (function (_super) {
                  _Helper__WEBPACK_IMPORTED_MODULE_0__.Helper.log("[rtf] reset to section defaults");
                  _this.parser.state.sep = new _Containers__WEBPACK_IMPORTED_MODULE_3__.Sep(null);
              },

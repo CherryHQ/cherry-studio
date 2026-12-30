@@ -8,6 +8,7 @@ import type {
   UnifiedPreferenceType
 } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
+import { isSensitivePreference } from '@shared/data/preference/vaultPreferences'
 
 const logger = loggerService.withContext('PreferenceService')
 
@@ -30,6 +31,10 @@ export class PreferenceService {
   private changeListenerCleanup: (() => void) | null = null
 
   private subscribedKeys = new Set<string>()
+  private pendingSubscriptions = new Map<string, Promise<boolean>>()
+  private alignedKeys = new Set<string>()
+  private pendingAlignments = new Map<string, Promise<{ ok: true; value: any } | { ok: false }>>()
+  private pushVersions = new Map<string, number>()
 
   private fullCacheLoaded = false
 
@@ -71,6 +76,7 @@ export class PreferenceService {
     }
 
     this.changeListenerCleanup = window.api.preference.onChanged((key, value) => {
+      this.pushVersions.set(key, (this.pushVersions.get(key) ?? 0) + 1)
       const oldValue = this.cache[key]
 
       // Deep equality filters self-induced IPC echoes: the main-process broadcast
@@ -80,7 +86,7 @@ export class PreferenceService {
       if (!isEqual(oldValue, value)) {
         this.cache[key] = value
         this.notifyChangeListeners(key)
-        logger.debug(`Preference ${key} updated to:`, { value })
+        logger.debug(`Preference ${key} updated`)
       }
     })
   }
@@ -183,12 +189,12 @@ export class PreferenceService {
     const originalValue = isFirst ? this.cache[key] : existingState.originalValue
 
     // Update cache immediately for responsive UI
-    this.cache[key] = value
-    this.notifyChangeListeners(key)
+    if (!isSensitivePreference(key)) this.applyStoredValue(key, value)
+    const version = this.pushVersions.get(key)
 
     // Track optimistic state with proper original value protection
     this.optimisticValues.set(key, {
-      value,
+      value: isSensitivePreference(key) ? undefined : value,
       originalValue, // Use real original value (from first request) or current if first
       timestamp: Date.now(),
       requestId,
@@ -199,14 +205,17 @@ export class PreferenceService {
 
     // Attempt to persist to main process
     try {
-      await window.api.preference.set(key, value)
+      const stored = await window.api.preference.set(key, value)
+      if (this.optimisticValues.get(key)?.requestId === requestId && this.pushVersions.get(key) === version) {
+        this.applyStoredValue(key, stored)
+      }
       // Success: confirm optimistic update
       this.confirmOptimistic(key, requestId)
       logger.debug(`Optimistic update for ${key} (${requestId}) confirmed`)
     } catch (error) {
       // Failure: rollback optimistic update
       this.rollbackOptimistic(key, requestId)
-      logger.error(`Optimistic update failed for ${key} (${requestId}), rolling back:`, error as Error)
+      logger.error(`Optimistic update failed for ${key} (${requestId}), rolling back`)
       throw error
     }
   }
@@ -223,16 +232,35 @@ export class PreferenceService {
     value: UnifiedPreferenceType[K]
   ): Promise<void> {
     try {
-      await window.api.preference.set(key, value)
-
-      // Update local cache after successful database update
-      this.cache[key] = value
-      this.notifyChangeListeners(key)
+      const version = this.pushVersions.get(key)
+      const stored = await window.api.preference.set(key, value)
+      if (this.pushVersions.get(key) === version)
+        this.applyStoredValue(key, stored === undefined && !isSensitivePreference(key) ? value : stored)
 
       logger.debug(`Pessimistic update for ${key} completed`)
     } catch (error) {
-      logger.error(`Pessimistic update failed for ${key}:`, error as Error)
+      logger.error(`Pessimistic update failed for ${key}`)
       throw error
+    }
+  }
+
+  // Read the source of truth without changing the cache or subscriptions.
+  public async getAuthoritative<K extends UnifiedPreferenceKeyType>(
+    key: K
+  ): Promise<UnifiedPreferenceType[K] | undefined> {
+    try {
+      const value = await window.api.preference.get(key)
+      if (value === undefined || value === null) return undefined
+      return value
+    } catch {
+      return undefined
+    }
+  }
+
+  private applyStoredValue(key: string, value: unknown): void {
+    if (value !== undefined && !isEqual(this.cache[key], value)) {
+      this.cache[key] = value
+      this.notifyChangeListeners(key)
     }
   }
 
@@ -343,9 +371,9 @@ export class PreferenceService {
 
     // Update cache immediately and track original values
     for (const [key, value] of Object.entries(updates)) {
-      this.cache[key as UnifiedPreferenceKeyType] = value
-      this.notifyChangeListeners(key)
+      if (!isSensitivePreference(key)) this.applyStoredValue(key, value)
     }
+    const versions = new Map(keysToUpdate.map((key) => [key, this.pushVersions.get(key)]))
 
     // Track optimistic states for all keys with proper original value protection
     const timestamp = Date.now()
@@ -354,7 +382,7 @@ export class PreferenceService {
       const isFirst = !existingState
 
       this.optimisticValues.set(key, {
-        value: updates[key],
+        value: isSensitivePreference(key) ? undefined : updates[key],
         originalValue: originalValues[key], // Use protected original value
         timestamp,
         requestId: `${batchRequestId}_${key}`, // Unique ID per key in batch
@@ -366,16 +394,23 @@ export class PreferenceService {
 
     // Attempt to persist to main process
     try {
-      await window.api.preference.setMultiple(updates)
-      // Success: confirm all optimistic updates
-      keysToUpdate.forEach((key) => this.confirmOptimistic(key, `${batchRequestId}_${key}`))
+      const stored = await window.api.preference.setMultiple(updates)
+      for (const key of keysToUpdate) {
+        const requestId = `${batchRequestId}_${key}`
+        if (
+          this.optimisticValues.get(key)?.requestId === requestId &&
+          this.pushVersions.get(key) === versions.get(key)
+        ) {
+          this.applyStoredValue(key, stored?.[key])
+        }
+        this.confirmOptimistic(key, requestId)
+      }
       logger.debug(`Optimistic batch update confirmed for ${keysToUpdate.length} preferences (${batchRequestId})`)
     } catch (error) {
       // Failure: rollback all optimistic updates
       keysToUpdate.forEach((key) => this.rollbackOptimistic(key, `${batchRequestId}_${key}`))
       logger.error(
-        `Optimistic batch update failed, rolling back ${keysToUpdate.length} preferences (${batchRequestId}):`,
-        error as Error
+        `Optimistic batch update failed, rolling back ${keysToUpdate.length} preferences (${batchRequestId})`
       )
       throw error
     }
@@ -388,17 +423,20 @@ export class PreferenceService {
    */
   private async setMultiplePessimistic(updates: Partial<UnifiedPreferenceType>): Promise<void> {
     try {
-      await window.api.preference.setMultiple(updates)
-
-      // Update local cache for all updated values after successful database update
-      for (const [key, value] of Object.entries(updates)) {
-        this.cache[key as UnifiedPreferenceKeyType] = value
-        this.notifyChangeListeners(key)
+      const keys = Object.keys(updates) as UnifiedPreferenceKeyType[]
+      const versions = new Map(keys.map((key) => [key, this.pushVersions.get(key)]))
+      const stored = await window.api.preference.setMultiple(updates)
+      for (const key of keys) {
+        if (this.pushVersions.get(key) !== versions.get(key)) continue
+        this.applyStoredValue(
+          key,
+          stored?.[key] === undefined && !isSensitivePreference(key) ? updates[key] : stored?.[key]
+        )
       }
 
       logger.debug(`Pessimistic batch update completed for ${Object.keys(updates).length} preferences`)
     } catch (error) {
-      logger.error(`Pessimistic batch update failed:`, error as Error)
+      logger.error(`Pessimistic batch update failed`)
       throw error
     }
   }
@@ -408,21 +446,86 @@ export class PreferenceService {
    * @param keys Array of preference keys to subscribe to
    * @returns Promise that resolves when subscription is established
    */
-  private async subscribeToKeyInternal(keys: UnifiedPreferenceKeyType[]): Promise<void> {
-    const keysToSubscribe = keys.filter((key) => !this.subscribedKeys.has(key))
-    if (keysToSubscribe.length === 0) return
-
-    // Optimistically mark as subscribed before the IPC round-trip so concurrent
-    // callers don't send duplicate subscriptions; rolled back on failure.
-    keysToSubscribe.forEach((key) => this.subscribedKeys.add(key))
-
-    try {
-      await window.api.preference.subscribe(keysToSubscribe)
-      logger.verbose(`Subscribed to preference keys: ${keysToSubscribe.join(', ')}`)
-    } catch (error) {
-      keysToSubscribe.forEach((key) => this.subscribedKeys.delete(key))
-      logger.error(`Failed to subscribe to preference keys ${keysToSubscribe.join(', ')}:`, error as Error)
+  private async subscribeToKeyInternal(keys: UnifiedPreferenceKeyType[], align = true): Promise<boolean> {
+    if (!this.changeListenerCleanup) return false
+    const keysToSubscribe = [...new Set(keys)].filter(
+      (key) => !this.subscribedKeys.has(key) && !this.pendingSubscriptions.has(key)
+    )
+    if (keysToSubscribe.length > 0) {
+      const task = (async () => {
+        try {
+          await window.api.preference.subscribe(keysToSubscribe)
+          keysToSubscribe.forEach((key) => this.subscribedKeys.add(key))
+          logger.verbose(`Subscribed to preference keys: ${keysToSubscribe.join(', ')}`)
+          return true
+        } catch (error) {
+          logger.error(`Failed to subscribe to preference keys ${keysToSubscribe.join(', ')}:`, error as Error)
+          return false
+        }
+      })().finally(() => {
+        keysToSubscribe.forEach((key) => this.pendingSubscriptions.delete(key))
+      })
+      keysToSubscribe.forEach((key) => this.pendingSubscriptions.set(key, task))
     }
+    const results = await Promise.all(
+      keys.map(async (key) => this.pendingSubscriptions.get(key) ?? this.subscribedKeys.has(key))
+    )
+    if (!results.every(Boolean)) return false
+    if (align) {
+      await Promise.all(keys.filter((key) => !this.alignedKeys.has(key)).map((key) => this.alignSubscription(key)))
+    }
+    return true
+  }
+
+  private alignSubscription<K extends UnifiedPreferenceKeyType>(
+    key: K
+  ): Promise<{ ok: true; value: UnifiedPreferenceType[K] } | { ok: false }> {
+    const pending = this.pendingAlignments.get(key)
+    if (pending) return pending
+    const task = (async () => {
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const version = this.pushVersions.get(key)
+          const value = await window.api.preference.get(key)
+          if (value === undefined || value === null) {
+            this.alignedKeys.delete(key)
+            logger.verbose(`Failed to align subscribed preference: ${key}`)
+            return { ok: false } as const
+          }
+          // Reread on races; never return cache values that may have been rolled back.
+          if (this.pushVersions.get(key) !== version) continue
+          this.alignedKeys.add(key)
+          const changed = !isEqual(this.cache[key], value)
+          this.cache[key] = value
+          if (changed) this.notifyChangeListeners(key)
+          return { ok: true, value } as const
+        }
+        this.alignedKeys.delete(key)
+        return { ok: false } as const
+      } catch {
+        this.alignedKeys.delete(key)
+        logger.verbose(`Failed to align subscribed preference: ${key}`)
+        return { ok: false } as const
+      }
+    })().finally(() => this.pendingAlignments.delete(key))
+    this.pendingAlignments.set(key, task)
+    return task
+  }
+
+  public async ensureFreshSubscription<K extends UnifiedPreferenceKeyType>(
+    key: K
+  ): Promise<{ ok: true; value: UnifiedPreferenceType[K] } | { ok: false }> {
+    // Subscribe before reading so every change after the snapshot will arrive through pushes.
+    try {
+      if (!(await this.subscribeToKeyInternal([key], false))) return { ok: false }
+      return await this.alignSubscription(key)
+    } catch {
+      return { ok: false }
+    }
+  }
+
+  public ensureSubscription(key: UnifiedPreferenceKeyType): Promise<boolean> {
+    return this.subscribeToKeyInternal([key])
   }
 
   /**
@@ -563,9 +666,10 @@ export class PreferenceService {
   private rollbackOptimistic(key: UnifiedPreferenceKeyType, requestId: string): void {
     const optimisticState = this.optimisticValues.get(key)
     if (optimisticState && optimisticState.requestId === requestId) {
-      // Restore original value (the real original value from first request)
-      this.cache[key] = optimisticState.originalValue
-      this.notifyChangeListeners(key)
+      if (!isSensitivePreference(key)) {
+        this.cache[key] = optimisticState.originalValue
+        this.notifyChangeListeners(key)
+      }
 
       // Clear optimistic state
       this.optimisticValues.delete(key)
@@ -680,6 +784,7 @@ export class PreferenceService {
   public clearCache(): void {
     this.cache = {}
     this.fullCacheLoaded = false
+    this.alignedKeys.clear()
     logger.debug('Preference cache cleared')
   }
 
@@ -700,6 +805,7 @@ export class PreferenceService {
     this.allChangesListeners.clear()
     this.keyChangeListeners.clear()
     this.subscribedKeys.clear()
+    this.pendingAlignments.clear()
   }
 }
 

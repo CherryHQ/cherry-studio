@@ -1,7 +1,8 @@
 import { loggerService } from '@logger'
+import { logFailure } from '@main/core/logger/logFailure'
+import { classifyDataApiFailure } from '@main/data/failureFacts'
 import { toDataApiError } from '@shared/data/api/errors'
 import type { DataRequest, DataResponse, Middleware, RequestContext } from '@shared/data/api/types'
-import { redactDeep } from '@shared/utils/redaction'
 
 const logger = loggerService.withContext('DataApi:MiddlewareEngine')
 
@@ -78,9 +79,15 @@ export class MiddlewareEngine {
         try {
           await next()
         } catch (error) {
-          logger.error(`Request error: ${req.method} ${req.path}`, error as Error)
-
           const apiError = toDataApiError(error, `${req.method} ${req.path}`)
+          logFailure(
+            logger,
+            `Request error: ${req.method} ${req.path}`,
+            error,
+            'data.middleware',
+            classifyDataApiFailure(error, apiError)
+          )
+          apiError.reportingHandled = true
           res.error = apiError.toJSON() // Serialize for IPC transmission
           res.status = apiError.status
         }
@@ -92,20 +99,22 @@ export class MiddlewareEngine {
       name: 'request-logger',
       priority: 10,
       execute: async (req: DataRequest, res: DataResponse, next: () => Promise<void>) => {
-        logger.debug(`Incoming request: ${req.method} ${req.path}`, {
-          id: req.id,
-          params: redactDeep(req.params),
-          body: redactDeep(req.body)
-        })
+        if (logger.isLevelEnabled?.('debug') ?? true) {
+          logger.debug(`Incoming request: ${req.method} ${req.path}`, {
+            id: req.id
+          })
+        }
 
         await next()
 
         // Request duration is measured once, monotonically, in ApiServer.handleRequest
         // under CS_DIAGNOSTICS — not here (this middleware does not wrap the handler).
-        logger.debug(`Request completed: ${req.method} ${req.path}`, {
-          id: req.id,
-          status: res.status
-        })
+        if (logger.isLevelEnabled?.('debug') ?? true) {
+          logger.debug(`Request completed: ${req.method} ${req.path}`, {
+            id: req.id,
+            status: res.status
+          })
+        }
       }
     })
 

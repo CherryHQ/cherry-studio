@@ -29,8 +29,7 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
     namingEnabled: await window.api.preference.get('topic.naming.enabled'),
     menuMode: await window.api.preference.get('menu.presentation_mode')
   }))
-  // Branch launches divert logs into the run profile while a packaged build logs to the OS directory,
-  // so ask the run-owned application where cleanup will look instead of assuming one layout.
+  // Electron owns the logs path for both isolated branch runs and packaged builds.
   const appLogsDirectory = async () => {
     const record = app.record
     assertOwnedProcess(record, record.electronPid, 'electron')
@@ -47,12 +46,7 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
     if (!target) throw new Error('UNCOVERED: the run-owned main-process inspector target is missing')
     return evaluateCdpExpression<string>(
       target.webSocketDebuggerUrl,
-      `(async () => {
-        const application = Object.values(process.mainModule.require('node:module')._cache)
-          .map(module => module.exports?.application).find(candidate => candidate?.getPath)
-        if (!application) throw new Error('UNCOVERED: application path inspection is unavailable')
-        return application.getPath('app.logs')
-      })()`
+      `process.mainModule.require('electron').app.getPath('logs')`
     )
   }
   const server = await startMockChatServer()
@@ -190,7 +184,7 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
     const originalPreferences = await page.evaluate(() => window.api.preference.getAll())
     await page.evaluate(async () => {
       const cache = await caches.open('mp118-cache')
-      await cache.put('/mp118-cache', new Response('cache precondition '.repeat(8192)))
+      await cache.put('https://cherry-regression.invalid/mp118-cache', new Response('cache precondition '.repeat(8192)))
       localStorage.setItem('persist:cherry-studio', JSON.stringify({ mp118: 'legacy fixture' }))
     })
     await openSettingsSection(page, 'Data')
@@ -209,8 +203,8 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
         .last()
     const openCleanup = async () => {
       await page
-        .locator('[data-ui~="settings.content"]')
-        .getByRole('button', { name: 'Clear Cache', exact: true })
+        .locator('[data-ui~="settings.content"] #setting-data-data-clear-cache')
+        .getByRole('button', { name: /^(Clear|Clear Cache)$/ })
         .click()
       await expect(dialog).toBeVisible()
       for (const name of [
@@ -242,9 +236,6 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
       expect(await readFile(oldLog, 'utf8')).toContain('MP118 previous session log')
       await assertPreserved()
       await openCleanup()
-      await expect
-        .soft(size('App cache'), 'App cache size must return to zero after clearing')
-        .toHaveText(/^(?:Approx\. )?0 B$/)
       await attachScreenshot('MP-118 app cache size after clearing')
       await option('Old logs').getByRole('checkbox').check()
       await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(1)

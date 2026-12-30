@@ -51,10 +51,18 @@ index 23c5e351eb34a71f5a19576761effd709af3dd9f..3a73d985abb8a69fc0a716c88e859316
  
  /**
 diff --git a/dist/index.js b/dist/index.js
-index 5774837d8961e535a03b2037c58bdcff45cf1916..d54e9ece226f1fc9e58f1cfcbf93ae333d6f6c8d 100644
+index 5774837d8961e535a03b2037c58bdcff45cf1916..c3c911bd6331c71d780ae9c3d047405054e313b4 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -1988,7 +1988,7 @@ async function prepareToolsAndToolChoice({
+@@ -1558,6 +1558,7 @@ function convertToLanguageModelMessage({
+               return {
+                 type: "file",
+                 data,
++                ...(typeof part.data === "string" && data instanceof URL && data.protocol === "gs:" ? { originalUrl: part.data } : {}),
+                 filename: part.filename,
+                 mediaType: mediaType != null ? mediaType : part.mediaType,
+                 providerOptions
+@@ -1988,7 +1989,7 @@ async function prepareToolsAndToolChoice({
    }
    return {
      tools: languageModelTools,
@@ -63,7 +71,7 @@ index 5774837d8961e535a03b2037c58bdcff45cf1916..d54e9ece226f1fc9e58f1cfcbf93ae33
    };
  }
  
-@@ -6709,6 +6709,10 @@ function createOutputTransformStream(output) {
+@@ -6709,6 +6710,10 @@ function createOutputTransformStream(output) {
        text2 += chunk.text;
        textChunk += chunk.text;
        textProviderMetadata = (_a21 = chunk.providerMetadata) != null ? _a21 : textProviderMetadata;
@@ -74,7 +82,7 @@ index 5774837d8961e535a03b2037c58bdcff45cf1916..d54e9ece226f1fc9e58f1cfcbf93ae33
        const result = await output.parsePartialOutput({ text: text2 });
        if (result !== void 0) {
          const currentValue = typeof result.partial === "string" ? result.partial : JSON.stringify(result.partial);
-@@ -7489,7 +7493,7 @@ var DefaultStreamTextResult = class {
+@@ -7489,7 +7494,7 @@ var DefaultStreamTextResult = class {
                          break;
                        }
                        case "text-delta": {
@@ -83,7 +91,7 @@ index 5774837d8961e535a03b2037c58bdcff45cf1916..d54e9ece226f1fc9e58f1cfcbf93ae33
                            controller.enqueue({
                              type: "text-delta",
                              id: chunk.id,
-@@ -8468,6 +8472,16 @@ function createUIMessageStream({
+@@ -8468,6 +8473,16 @@ function createUIMessageStream({
  }
  
  // src/ui-message-stream/read-ui-message-stream.ts
@@ -100,7 +108,7 @@ index 5774837d8961e535a03b2037c58bdcff45cf1916..d54e9ece226f1fc9e58f1cfcbf93ae33
  function readUIMessageStream({
    message,
    stream,
-@@ -8500,7 +8514,7 @@ function readUIMessageStream({
+@@ -8500,7 +8515,7 @@ function readUIMessageStream({
          return job({
            state,
            write: () => {
@@ -109,7 +117,24 @@ index 5774837d8961e535a03b2037c58bdcff45cf1916..d54e9ece226f1fc9e58f1cfcbf93ae33
            }
          });
        },
-@@ -9636,6 +9650,14 @@ var DefaultEmbedManyResult = class {
+@@ -8698,6 +8713,7 @@ async function convertToModelMessages(messages, options) {
+                     case "output-error":
+                     case "output-available": {
+                       const toolName = getToolName(toolPart);
++                      const resultProviderMetadata = toolPart.resultProviderMetadata ?? toolPart.callProviderMetadata;
+                       content2.push({
+                         type: "tool-result",
+                         toolCallId: toolPart.toolCallId,
+@@ -8709,7 +8725,7 @@ async function convertToModelMessages(messages, options) {
+                           tool: (_g = options == null ? void 0 : options.tools) == null ? void 0 : _g[toolName],
+                           errorMode: toolPart.state === "output-error" ? "text" : "none"
+                         }),
+-                        ...toolPart.callProviderMetadata != null ? { providerOptions: toolPart.callProviderMetadata } : {}
++                        ...resultProviderMetadata != null ? { providerOptions: resultProviderMetadata } : {}
+                       });
+                       break;
+                     }
+@@ -9636,6 +9652,14 @@ var DefaultEmbedManyResult = class {
  
  // src/generate-image/generate-image.ts
  var import_provider_utils25 = require("@ai-sdk/provider-utils");
@@ -124,7 +149,7 @@ index 5774837d8961e535a03b2037c58bdcff45cf1916..d54e9ece226f1fc9e58f1cfcbf93ae33
  async function generateImage({
    model: modelArg,
    prompt: promptArg,
-@@ -9647,7 +9669,8 @@ async function generateImage({
+@@ -9647,7 +9671,8 @@ async function generateImage({
    providerOptions,
    maxRetries: maxRetriesArg,
    abortSignal,
@@ -134,7 +159,7 @@ index 5774837d8961e535a03b2037c58bdcff45cf1916..d54e9ece226f1fc9e58f1cfcbf93ae33
  }) {
    var _a21, _b;
    const model = resolveImageModel(modelArg);
-@@ -9696,11 +9719,36 @@ async function generateImage({
+@@ -9696,11 +9721,36 @@ async function generateImage({
      outputTokens: void 0,
      totalTokens: void 0
    };
@@ -175,7 +200,7 @@ index 5774837d8961e535a03b2037c58bdcff45cf1916..d54e9ece226f1fc9e58f1cfcbf93ae33
            return new DefaultGeneratedFile({
              data: image,
              mediaType: (_a22 = detectMediaType({
-@@ -9708,9 +9756,22 @@ async function generateImage({
+@@ -9708,9 +9758,22 @@ async function generateImage({
                signatures: imageMediaTypeSignatures
              })) != null ? _a22 : "image/png"
            });
@@ -200,10 +225,18 @@ index 5774837d8961e535a03b2037c58bdcff45cf1916..d54e9ece226f1fc9e58f1cfcbf93ae33
      if (result.usage != null) {
        totalUsage = addImageModelUsage(totalUsage, result.usage);
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 6862f01537bf5c2c5d47772fab0174a99180fdf6..fd291e309b550cd6d66a89389222819c35c19395 100644
+index 6862f01537bf5c2c5d47772fab0174a99180fdf6..dd27d776cc0e90479d4bb73b6b2cf1fbb6066e19 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -1881,7 +1881,7 @@ async function prepareToolsAndToolChoice({
+@@ -1451,6 +1451,7 @@ function convertToLanguageModelMessage({
+               return {
+                 type: "file",
+                 data,
++                ...(typeof part.data === "string" && data instanceof URL && data.protocol === "gs:" ? { originalUrl: part.data } : {}),
+                 filename: part.filename,
+                 mediaType: mediaType != null ? mediaType : part.mediaType,
+                 providerOptions
+@@ -1881,7 +1882,7 @@ async function prepareToolsAndToolChoice({
    }
    return {
      tools: languageModelTools,
@@ -212,7 +245,7 @@ index 6862f01537bf5c2c5d47772fab0174a99180fdf6..fd291e309b550cd6d66a89389222819c
    };
  }
  
-@@ -6630,6 +6630,10 @@ function createOutputTransformStream(output) {
+@@ -6630,6 +6631,10 @@ function createOutputTransformStream(output) {
        text2 += chunk.text;
        textChunk += chunk.text;
        textProviderMetadata = (_a21 = chunk.providerMetadata) != null ? _a21 : textProviderMetadata;
@@ -223,7 +256,7 @@ index 6862f01537bf5c2c5d47772fab0174a99180fdf6..fd291e309b550cd6d66a89389222819c
        const result = await output.parsePartialOutput({ text: text2 });
        if (result !== void 0) {
          const currentValue = typeof result.partial === "string" ? result.partial : JSON.stringify(result.partial);
-@@ -7410,7 +7414,7 @@ var DefaultStreamTextResult = class {
+@@ -7410,7 +7415,7 @@ var DefaultStreamTextResult = class {
                          break;
                        }
                        case "text-delta": {
@@ -232,7 +265,7 @@ index 6862f01537bf5c2c5d47772fab0174a99180fdf6..fd291e309b550cd6d66a89389222819c
                            controller.enqueue({
                              type: "text-delta",
                              id: chunk.id,
-@@ -8392,6 +8396,16 @@ function createUIMessageStream({
+@@ -8392,6 +8397,16 @@ function createUIMessageStream({
  }
  
  // src/ui-message-stream/read-ui-message-stream.ts
@@ -249,7 +282,7 @@ index 6862f01537bf5c2c5d47772fab0174a99180fdf6..fd291e309b550cd6d66a89389222819c
  function readUIMessageStream({
    message,
    stream,
-@@ -8424,7 +8438,7 @@ function readUIMessageStream({
+@@ -8424,7 +8439,7 @@ function readUIMessageStream({
          return job({
            state,
            write: () => {
@@ -258,7 +291,24 @@ index 6862f01537bf5c2c5d47772fab0174a99180fdf6..fd291e309b550cd6d66a89389222819c
            }
          });
        },
-@@ -9575,6 +9589,14 @@ import {
+@@ -8624,6 +8639,7 @@ async function convertToModelMessages(messages, options) {
+                     case "output-error":
+                     case "output-available": {
+                       const toolName = getToolName(toolPart);
++                      const resultProviderMetadata = toolPart.resultProviderMetadata ?? toolPart.callProviderMetadata;
+                       content2.push({
+                         type: "tool-result",
+                         toolCallId: toolPart.toolCallId,
+@@ -8635,7 +8651,7 @@ async function convertToModelMessages(messages, options) {
+                           tool: (_g = options == null ? void 0 : options.tools) == null ? void 0 : _g[toolName],
+                           errorMode: toolPart.state === "output-error" ? "text" : "none"
+                         }),
+-                        ...toolPart.callProviderMetadata != null ? { providerOptions: toolPart.callProviderMetadata } : {}
++                        ...resultProviderMetadata != null ? { providerOptions: resultProviderMetadata } : {}
+                       });
+                       break;
+                     }
+@@ -9575,6 +9591,14 @@ import {
    convertBase64ToUint8Array as convertBase64ToUint8Array4,
    withUserAgentSuffix as withUserAgentSuffix5
  } from "@ai-sdk/provider-utils";
@@ -273,7 +323,7 @@ index 6862f01537bf5c2c5d47772fab0174a99180fdf6..fd291e309b550cd6d66a89389222819c
  async function generateImage({
    model: modelArg,
    prompt: promptArg,
-@@ -9586,7 +9608,8 @@ async function generateImage({
+@@ -9586,7 +9610,8 @@ async function generateImage({
    providerOptions,
    maxRetries: maxRetriesArg,
    abortSignal,
@@ -283,7 +333,7 @@ index 6862f01537bf5c2c5d47772fab0174a99180fdf6..fd291e309b550cd6d66a89389222819c
  }) {
    var _a21, _b;
    const model = resolveImageModel(modelArg);
-@@ -9635,11 +9658,36 @@ async function generateImage({
+@@ -9635,11 +9660,36 @@ async function generateImage({
      outputTokens: void 0,
      totalTokens: void 0
    };
@@ -324,7 +374,7 @@ index 6862f01537bf5c2c5d47772fab0174a99180fdf6..fd291e309b550cd6d66a89389222819c
            return new DefaultGeneratedFile({
              data: image,
              mediaType: (_a22 = detectMediaType({
-@@ -9647,9 +9695,22 @@ async function generateImage({
+@@ -9647,9 +9697,22 @@ async function generateImage({
                signatures: imageMediaTypeSignatures
              })) != null ? _a22 : "image/png"
            });
@@ -348,6 +398,30 @@ index 6862f01537bf5c2c5d47772fab0174a99180fdf6..fd291e309b550cd6d66a89389222819c
      warnings.push(...result.warnings);
      if (result.usage != null) {
        totalUsage = addImageModelUsage(totalUsage, result.usage);
+diff --git a/dist/internal/index.js b/dist/internal/index.js
+index 1f071eb6db9ce7eb8d9629cc64d6b5c8c4ec8e62..4ee7b640cb2059d8e57f423164bed14031e2cdea 100644
+--- a/dist/internal/index.js
++++ b/dist/internal/index.js
+@@ -485,6 +485,7 @@ function convertToLanguageModelMessage({
+               return {
+                 type: "file",
+                 data,
++                ...(typeof part.data === "string" && data instanceof URL && data.protocol === "gs:" ? { originalUrl: part.data } : {}),
+                 filename: part.filename,
+                 mediaType: mediaType != null ? mediaType : part.mediaType,
+                 providerOptions
+diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
+index 7d25913a6c169bdde97eba904937dc6abf54ca4f..1b2b0d368d026b422d5d1c6bba819580518583e1 100644
+--- a/dist/internal/index.mjs
++++ b/dist/internal/index.mjs
+@@ -467,6 +467,7 @@ function convertToLanguageModelMessage({
+               return {
+                 type: "file",
+                 data,
++                ...(typeof part.data === "string" && data instanceof URL && data.protocol === "gs:" ? { originalUrl: part.data } : {}),
+                 filename: part.filename,
+                 mediaType: mediaType != null ? mediaType : part.mediaType,
+                 providerOptions
 diff --git a/src/generate-text/stream-text.ts b/src/generate-text/stream-text.ts
 index 30a50e8e93de369e3fbfe49eb1d43cf5d7730ea1..237ca34493c8a0380122e2d64ee6b35d718bdd68 100644
 --- a/src/generate-text/stream-text.ts
@@ -372,6 +446,22 @@ index 30a50e8e93de369e3fbfe49eb1d43cf5d7730ea1..237ca34493c8a0380122e2d64ee6b35d
                            controller.enqueue({
                              type: 'text-delta',
                              id: chunk.id,
+diff --git a/src/prompt/convert-to-language-model-prompt.ts b/src/prompt/convert-to-language-model-prompt.ts
+index ba607c4a1425b17a23d484a10bd8509a4350657b..28ed82fa1f3b767dbebbcbbc97382d257475b4d3 100644
+--- a/src/prompt/convert-to-language-model-prompt.ts
++++ b/src/prompt/convert-to-language-model-prompt.ts
+@@ -252,6 +252,11 @@ export function convertToLanguageModelMessage({
+                 return {
+                   type: 'file',
+                   data,
++                  ...(typeof part.data === 'string' &&
++                  data instanceof URL &&
++                  data.protocol === 'gs:'
++                    ? { originalUrl: part.data }
++                    : {}),
+                   filename: part.filename,
+                   mediaType: mediaType ?? part.mediaType,
+                   providerOptions,
 diff --git a/src/prompt/prepare-tools-and-tool-choice.ts b/src/prompt/prepare-tools-and-tool-choice.ts
 index ced51f7ecdab66d7d1b0d8496d14616b22cfda64..ca43d554c3678c0a5794adbb4ccb87cd0471c37d 100644
 --- a/src/prompt/prepare-tools-and-tool-choice.ts
@@ -385,3 +475,27 @@ index ced51f7ecdab66d7d1b0d8496d14616b22cfda64..ca43d554c3678c0a5794adbb4ccb87cd
          : typeof toolChoice === 'string'
            ? { type: toolChoice }
            : { type: 'tool' as const, toolName: toolChoice.toolName as string },
+diff --git a/src/ui/convert-to-model-messages.ts b/src/ui/convert-to-model-messages.ts
+index eb5c29e44d044a97ccf6bb3ee0755b8bea01e6c0..89079f8003d4c1c46165a1db619c1d69759afef2 100644
+--- a/src/ui/convert-to-model-messages.ts
++++ b/src/ui/convert-to-model-messages.ts
+@@ -306,6 +306,8 @@ export async function convertToModelMessages<UI_MESSAGE extends UIMessage>(
+                     case 'output-error':
+                     case 'output-available': {
+                       const toolName = getToolName(toolPart);
++                      const resultProviderMetadata =
++                        toolPart.resultProviderMetadata ?? toolPart.callProviderMetadata;
+                       content.push({
+                         type: 'tool-result',
+                         toolCallId: toolPart.toolCallId,
+@@ -321,8 +323,8 @@ export async function convertToModelMessages<UI_MESSAGE extends UIMessage>(
+                           errorMode:
+                             toolPart.state === 'output-error' ? 'text' : 'none',
+                         }),
+-                        ...(toolPart.callProviderMetadata != null
+-                          ? { providerOptions: toolPart.callProviderMetadata }
++                        ...(resultProviderMetadata != null
++                          ? { providerOptions: resultProviderMetadata }
+                           : {}),
+                       });
+                       break;

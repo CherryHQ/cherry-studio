@@ -22,36 +22,29 @@ const makeAttachment = (sourceId: string, path: string): ComposerAttachment => (
   type: 'image'
 })
 
+const getPhysicalPath = vi.fn<(...args: any[]) => any>()
+const createInternalEntry = vi.fn<(...args: any[]) => any>()
+
 describe('usePaintingComposerInputFiles', () => {
   beforeEach(() => {
-    const getPhysicalPath = vi.fn(async (params: { id: string }) => `/p/${params.id}.png` as AbsoluteFilePath)
-    const createInternalEntry = vi.fn(async (params: { path: AbsoluteFilePath }) =>
-      makeEntry(params.path.includes('new') ? 'fe-new' : 'fe-x')
-    )
-    window.api = {
-      ...window.api,
-      file: { ...window.api.file, getPhysicalPath, createInternalEntry }
-    } as typeof window.api
+    getPhysicalPath
+      .mockReset()
+      .mockImplementation(async (params: { id: string }) => `/p/${params.id}.png` as AbsoluteFilePath)
+    createInternalEntry
+      .mockReset()
+      .mockImplementation(async (params: { path: AbsoluteFilePath }) =>
+        makeEntry(params.path.includes('new') ? 'fe-new' : 'fe-x')
+      )
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'file.create_internal_entry') return { ok: true, data: await createInternalEntry(input) }
+      if (route === 'file.get_physical_path') return { ok: true, data: await getPhysicalPath(input) }
+      return undefined
+    })
   })
 
   it('seeds composer attachments from existing input files', async () => {
-    const setFiles = vi.fn()
-
-    renderHook(() =>
-      usePaintingComposerInputFiles({
-        paintingId: 'p1',
-        inputFiles: [makeEntry('fe-1')],
-        files: [],
-        setFiles,
-        inputCapability: 'accept',
-        providerId: 'openai'
-      })
-    )
-
-    await waitFor(() => expect(setFiles).toHaveBeenCalled())
-    const seeded = setFiles.mock.calls[0][0] as ComposerAttachment[]
-    expect(seeded).toHaveLength(1)
-    expect(seeded[0].path).toBe('/p/fe-1.png')
+    const { result } = renderStatefulHarness('p1', [makeEntry('fe-1')])
+    await waitFor(() => expect(result.current.files.map((file) => file.path)).toEqual(['/p/fe-1.png']))
   })
 
   it('clears attachments when the painting has no input files', () => {
@@ -106,7 +99,7 @@ describe('usePaintingComposerInputFiles', () => {
     expect(out.complete).toBe(true)
     expect(out.entries).toHaveLength(1)
     expect(out.entries[0].id).toBe('fe-new')
-    expect(window.api.file.createInternalEntry).toHaveBeenCalledWith({
+    expect(createInternalEntry).toHaveBeenCalledWith({
       source: 'path',
       path: '/tmp/new.png',
       cleanupPolicy: 'delete_when_unreferenced'
@@ -130,8 +123,8 @@ describe('usePaintingComposerInputFiles', () => {
     })
 
   it('reuses seeded entries and carries a seed-failed one to the tail', async () => {
-    ;(window.api.file.getPhysicalPath as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockImplementation(
-      async ({ id }: { id: string }) => (id === 'fe-bad' ? Promise.reject(new Error('unresolvable')) : `/p/${id}.png`)
+    getPhysicalPath.mockImplementation(async ({ id }: { id: string }) =>
+      id === 'fe-bad' ? Promise.reject(new Error('unresolvable')) : `/p/${id}.png`
     )
 
     // fe-bad fails to seed (no chip) but survives; fe-ok seeds and materializes from cache.
@@ -145,7 +138,7 @@ describe('usePaintingComposerInputFiles', () => {
     expect(out.complete).toBe(true)
     expect(out.entries.map((entry) => entry.id)).toEqual(['fe-ok', 'fe-bad'])
     // fe-ok came from the seed cache — no re-import.
-    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(createInternalEntry).not.toHaveBeenCalled()
   })
 
   it('re-imports a cached entry that was reclaimed since it was cached', async () => {
@@ -155,20 +148,14 @@ describe('usePaintingComposerInputFiles', () => {
     // would keep handing out the dead id, which PaintingService silently drops from
     // the refs: the chip stays visible while its image vanishes from the request.
     const seeded = makeEntry('fe-gone')
-    ;(window.api.file.getPhysicalPath as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockResolvedValue(
-      '/p/fe-gone.png'
-    )
+    getPhysicalPath.mockResolvedValue('/p/fe-gone.png')
 
     const { result } = renderStatefulHarness('p-reclaimed', [seeded])
     await waitFor(() => expect(result.current.files).toHaveLength(1))
 
     // The entry is reclaimed between seeding and the send: the probe now rejects.
-    ;(window.api.file.getPhysicalPath as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockRejectedValue(
-      new Error('not found')
-    )
-    ;(window.api.file.createInternalEntry as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockResolvedValue(
-      makeEntry('fe-fresh')
-    )
+    getPhysicalPath.mockRejectedValue(new Error('not found'))
+    createInternalEntry.mockResolvedValue(makeEntry('fe-fresh'))
 
     let out = { entries: [] as FileEntry[], complete: false }
     await act(async () => {
@@ -178,18 +165,16 @@ describe('usePaintingComposerInputFiles', () => {
     // Re-imported from the attachment path rather than handed the dead id.
     expect(out.complete).toBe(true)
     expect(out.entries.map((entry) => entry.id)).toEqual(['fe-fresh'])
-    expect(window.api.file.createInternalEntry).toHaveBeenCalledTimes(1)
+    expect(createInternalEntry).toHaveBeenCalledTimes(1)
   })
 
   it('carries every input through when all seeds fail to resolve their path', async () => {
-    ;(window.api.file.getPhysicalPath as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockRejectedValue(
-      new Error('blob missing')
-    )
+    getPhysicalPath.mockRejectedValue(new Error('blob missing'))
 
     const { result } = renderStatefulHarness('p-fail', [makeEntry('fe-1'), makeEntry('fe-2')])
 
     // Both fail to seed → no chips, but both are preserved.
-    await waitFor(() => expect(window.api.file.getPhysicalPath).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(getPhysicalPath).toHaveBeenCalledTimes(2))
     await act(async () => {
       await Promise.resolve()
     })
@@ -201,13 +186,12 @@ describe('usePaintingComposerInputFiles', () => {
     // A transient read error never shrinks the input list handed to generation.
     expect(out.complete).toBe(true)
     expect(out.entries.map((entry) => entry.id)).toEqual(['fe-1', 'fe-2'])
-    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(createInternalEntry).not.toHaveBeenCalled()
   })
 
   it('drops the chip and notifies when an attachment fails to materialize', async () => {
-    ;(window.api.file.createInternalEntry as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockImplementation(
-      async ({ path }: { path: string }) =>
-        path.includes('bad') ? Promise.reject(new Error('promote failed')) : makeEntry('fe-ok')
+    createInternalEntry.mockImplementation(async ({ path }: { path: string }) =>
+      path.includes('bad') ? Promise.reject(new Error('promote failed')) : makeEntry('fe-ok')
     )
     const setFiles = vi.fn()
 
@@ -337,8 +321,8 @@ describe('usePaintingComposerInputFiles', () => {
     expect(result.current.files).toEqual([])
   })
 
-  // SEED × CLEAR race. SEED's own cleanup only fires on a painting change / unmount,
-  // so before the epoch guard a SEED still awaiting `getPhysicalPath` would resolve
+  // A same-painting model switch doesn't run SEED's cleanup. Before the epoch guard,
+  // a SEED still awaiting `getPhysicalPath` would resolve
   // after the switch and reinstate the chips, cache and unseeded carry-through that
   // CLEAR had just dropped — handing images to a model that cannot take them.
   const renderRaceHarness = (initial: SwitchProps) =>
@@ -353,7 +337,7 @@ describe('usePaintingComposerInputFiles', () => {
           inputCapability: props.inputCapability,
           providerId: props.providerId
         })
-        return { files, materializeInputs }
+        return { files, setFiles, materializeInputs }
       },
       { initialProps: initial }
     )
@@ -363,10 +347,7 @@ describe('usePaintingComposerInputFiles', () => {
     const pending = new Promise<AbsoluteFilePath>((resolve) => {
       release = () => resolve('/p/fe-race.png' as AbsoluteFilePath)
     })
-    window.api = {
-      ...window.api,
-      file: { ...window.api.file, getPhysicalPath: vi.fn(() => pending) }
-    }
+    getPhysicalPath.mockImplementation(() => pending)
     return release
   }
 
@@ -407,6 +388,16 @@ describe('usePaintingComposerInputFiles', () => {
     await flushMicrotasks()
 
     expect(result.current.files).toEqual([])
+  })
+
+  it('keeps images added while saved references are loading', async () => {
+    const release = deferPhysicalPath()
+    const { result } = renderRaceHarness({ inputCapability: 'accept', providerId: 'openai' })
+    await attachChip(result)
+    release()
+    await flushMicrotasks()
+    const { entries } = await result.current.materializeInputs()
+    expect(entries.map((entry) => entry.id)).toEqual(['fe-race', 'fe-x'])
   })
 
   it('still seeds normally when no switch intervenes', async () => {

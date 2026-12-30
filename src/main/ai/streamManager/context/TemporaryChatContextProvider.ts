@@ -8,11 +8,10 @@ import { v7 as uuidv7 } from 'uuid'
 
 import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
-import { isAgentSessionTopic } from '@main/ai/agentSession/topic'
 import { resolveContextSettings } from '@main/ai/contextBuild/resolveContextSettings'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
-import { applyMaxMessagesWindow } from '@main/ai/messages/maxMessagesWindow'
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
+import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { toContentRole } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
@@ -23,6 +22,7 @@ import { TemporaryChatBackend } from '../persistence/backends/TemporaryChatBacke
 import type { CherryUIMessage, StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
+import { omitEmptyPausedTurns } from './emptyPausedTurns'
 import { resolveAssistantModelId, resolveModels } from './modelResolution'
 
 const logger = loggerService.withContext('TemporaryChatContextProvider')
@@ -87,7 +87,13 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
     // The assistant owns the model — snapshot it (model nested) onto the assistant reply.
     const assistant = assistantId ? assistantDataService.getById(assistantId) : undefined
     const messageSnapshot = assistant
-      ? { id: assistant.id, name: assistant.name, emoji: assistant.emoji, model: modelSnap }
+      ? {
+          id: assistant.id,
+          name: assistant.name,
+          emoji: assistant.emoji,
+          ...(assistant.avatarFileId ? { avatarFileId: assistant.avatarFileId } : {}),
+          model: modelSnap
+        }
       : undefined
 
     // Append user first so `history` (listMessages) includes it. User rows carry only `modelId`.
@@ -98,19 +104,19 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       modelId: model.id
     })
 
-    const prior = temporaryChatService.listMessages(req.topicId)
-    const fullHistory: CherryUIMessage[] = prior.map((m) => ({
-      id: m.id,
-      role: toContentRole(m.role),
-      parts: m.data.parts ?? []
-    }))
     // Same scope rule as the persistent provider, and likewise independent of
     // the `enabled` kill-switch, which owns the overflow policy instead.
     const contextSettings = resolveContextSettings({
       globals: resolveGlobalContextSettings(),
       assistant: assistant?.settings?.contextSettings
     })
-    const history = applyMaxMessagesWindow(fullHistory, contextSettings.maxMessages)
+    const history: CherryUIMessage[] = omitEmptyPausedTurns(
+      temporaryChatService.listMessages(req.topicId, contextSettings.maxMessages)
+    ).map((m) => ({
+      id: m.id,
+      role: toContentRole(m.role),
+      parts: m.data.parts ?? []
+    }))
 
     const messageId = uuidv7()
     const listeners: StreamListener[] = [
@@ -134,9 +140,11 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       knowledgeBaseIds: getKnowledgeBaseIdsFromParts(req.userMessageParts),
       reasoningEffort: req.trigger === 'submit-message' ? req.reasoningEffort : undefined,
       serviceTier: req.trigger === 'submit-message' ? req.serviceTier : undefined,
-      ...(req.trigger === 'submit-message' && req.fastMode ? { fastMode: true } : {})
+      ...(req.trigger === 'submit-message' && req.fastMode ? { fastMode: true } : {}),
+      ...(req.trigger === 'submit-message' && req.oneShot ? { oneShot: true } : {})
     }
 
+    temporaryChatService.retainAvatar(req.topicId, messageSnapshot?.avatarFileId)
     return {
       topicId: req.topicId,
       models: [{ modelId: model.id, request: streamRequest }],

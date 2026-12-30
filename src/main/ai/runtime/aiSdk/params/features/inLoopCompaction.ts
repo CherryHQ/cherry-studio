@@ -1,6 +1,3 @@
-import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
-import type { LanguageModelUsage, ModelMessage } from 'ai'
-
 /**
  * In-loop compaction feature: a `prepareStep` hook that rewrites the
  * about-to-send prompt in place when it crosses `compress.thresholdPercent` of
@@ -23,9 +20,21 @@ import type { LanguageModelUsage, ModelMessage } from 'ai'
  * replaces. Having both this hook and the old budget-stop active would
  * double-compact, so budgetStop is removed in the same change.
  */
-import { compactModelMessages, getContextTokens, resolveCompressionOutputTokens } from '@cherrystudio/ai-core'
+import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
+import type { LanguageModelUsage, ModelMessage } from 'ai'
+
+import {
+  compactHistory,
+  compactModelMessages,
+  createCompressionAdapter,
+  definePlugin,
+  fromAISDK,
+  getContextTokens,
+  groupIntoTurns,
+  resolveCompressionOutputTokens,
+  toAISDK
+} from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
-import { isAgentSessionTopic } from '@main/ai/agentSession/topic'
 import {
   COMPACTION_INPUT_SAFETY_RATIO,
   COMPACTION_MIN_INPUT_BUDGET,
@@ -34,14 +43,19 @@ import {
 import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
+import { omitCompactedAnthropicThinking, usesAnthropicMessagesSdk } from '@main/ai/messages/anthropicThinking'
 import { resolveModelTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
 import { estimateModelMessagesSync } from '@main/ai/tokens/footprint'
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
+import { compactionFailureReason } from '@main/ai/utils/compactionFailureReason'
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { isAbortError } from '@main/utils/error'
+import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { compactionAnchorChunkId } from '@shared/ai/compaction'
+import { isDeepSeekModel } from '@shared/utils/model'
 
 import type { RequestFeature } from '../feature'
+import { createOverflowRecoveryMiddleware } from './contextOverflowRecovery'
 
 const logger = loggerService.withContext('inLoopCompaction')
 
@@ -141,6 +155,82 @@ export const inLoopCompactionFeature: RequestFeature = {
     if (isAgentSessionTopic(topicId)) return false
     if (temporaryChatService.hasTopic(topicId)) return false
     return Boolean(scope.contextSettings.enabled && scope.contextSettings.compress.enabled && scope.compressionModel)
+  },
+  contributeModelAdapters: (scope) => {
+    const compressor = scope.compressionModel
+    const window =
+      resolveContextWindow(compressor?.contextWindow ?? undefined) ?? resolveContextWindow(scope.model.contextWindow)
+    if (!compressor || !window) return []
+    const maxOutputTokens = resolveCompressionOutputTokens(window)
+    const middleware = createOverflowRecoveryMiddleware(async (prompt, signal) => {
+      const history = fromAISDK(prompt)
+      const conversation = history.filter((message) => message.role !== 'system')
+      const lastUser = conversation.findLastIndex((message) => message.role === 'user')
+      const turns = groupIntoTurns(conversation)
+      const keepRecentTurns = Math.max(1, turns.filter((turn) => turn.startIndex >= lastUser).length)
+      const startedAt = new Date().toISOString()
+      const anchorId = compactionAnchorChunkId()
+      let completed = false
+      scope.compactionSink?.(anchorId, { status: 'compacting', phase: 'in-loop', startedAt })
+      try {
+        const compacted = await compactHistory(
+          history,
+          createCompressionAdapter(compressor.languageModel, maxOutputTokens, signal ?? scope.signal),
+          {
+            keepRecentTurns,
+            maxInputTokens: Math.max(
+              COMPACTION_MIN_INPUT_BUDGET,
+              Math.floor((window - maxOutputTokens) * COMPACTION_INPUT_SAFETY_RATIO)
+            )
+          }
+        )
+        const size = (items: typeof history) =>
+          items.reduce(
+            (sum, message) => sum + message.content.length + JSON.stringify(message.tool_calls ?? []).length,
+            0
+          )
+        if (compacted === history || size(compacted) >= size(history)) return undefined
+        const completedAt = new Date().toISOString()
+        completed = true
+        scope.compactionSink?.(anchorId, {
+          status: 'done',
+          phase: 'in-loop',
+          startedAt,
+          completedAt,
+          durationMs: Date.parse(completedAt) - Date.parse(startedAt),
+          foldedCount: Math.max(0, history.length - compacted.length)
+        })
+        const replay = toAISDK(compacted)
+        return usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) && !isDeepSeekModel(scope.model, scope.provider)
+          ? omitCompactedAnthropicThinking(replay)
+          : replay
+      } catch (error) {
+        if (!(signal ?? scope.signal)?.aborted) {
+          logger.warn('overflow recovery compaction failed', {
+            error: error instanceof Error ? error.message : String(error)
+          })
+        }
+        throw error
+      } finally {
+        if (!completed) {
+          scope.compactionSink?.(anchorId, {
+            status: 'skipped',
+            phase: 'in-loop',
+            startedAt,
+            completedAt: new Date().toISOString()
+          })
+        }
+      }
+    })
+    return [
+      definePlugin({
+        name: 'context-overflow-recovery',
+        configureContext: (context) => {
+          context.middlewares ??= []
+          context.middlewares.push(middleware)
+        }
+      })
+    ]
   },
   contributeHooks: (scope) => {
     const compressor = scope.compressionModel
@@ -248,14 +338,11 @@ export const inLoopCompactionFeature: RequestFeature = {
           // A user abort is different: that IS the turn ending, so it propagates.
           if (isAbortError(error)) throw error
           compactionDisabled = true
-          logger.warn('in-loop compaction failed; continuing without it for this request', {
-            error: error instanceof Error ? error.message : String(error)
-          })
-          // Clear the spinner: the turn continues (un-compacted), so leaving a
-          // permanent "compacting…" on screen would misreport the state. Nothing was
-          // folded, so this settles as `skipped` rather than claiming a compaction.
+          const reason = compactionFailureReason(error)
+          logger.warn('in-loop compaction failed; continuing without it for this request', { reason })
           scope.compactionSink?.(anchorId, {
-            status: 'skipped',
+            status: 'failed',
+            reason,
             phase: 'in-loop',
             startedAt,
             completedAt: new Date().toISOString()
@@ -275,6 +362,9 @@ export const inLoopCompactionFeature: RequestFeature = {
             completedAt: new Date().toISOString()
           })
           return foldCache ? { messages: candidate } : undefined
+        }
+        if (usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) && !isDeepSeekModel(scope.model, scope.provider)) {
+          compacted = omitCompactedAnthropicThinking(compacted)
         }
         const completedAt = new Date().toISOString()
         const postTokens = estimateModelMessages(compacted, dialect)
