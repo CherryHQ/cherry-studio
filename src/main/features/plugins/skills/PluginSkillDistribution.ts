@@ -197,7 +197,7 @@ export async function installSkillFromDirectory(
     const packageRoot = await stageSingleSkillTree(canonicalPath, stagingRoot)
     const existingPluginId = await manager.findMatchingLocalStandaloneSkillPluginId({
       canonicalSourcePath: canonicalPath,
-      skillName: meta.name,
+      declaredName: meta.declaredName,
       developerName: meta.author
     })
     const pluginId = existingPluginId ?? deriveDeterministicPluginId('skill-local', canonicalPath, meta.name)

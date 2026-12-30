@@ -445,6 +445,33 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(agentGlobalSkillService.getById(secondInstalled.id)).not.toBeNull()
     })
 
+    it.each(['directory', 'mixed', 'preview'])('keeps a folder-derived name separate on %s import', async (entry) => {
+      const personal = path.join(tempRoot, 'billing-review')
+      const supplier = path.join(tempRoot, 'Invoice Notes')
+      await fs.promises.mkdir(personal)
+      await fs.promises.mkdir(supplier)
+      const original = '---\nname: Invoice Notes\nauthor: Alice\n---\n# Personal instructions'
+      await fs.promises.writeFile(path.join(personal, 'SKILL.md'), original)
+      await fs.promises.writeFile(
+        path.join(supplier, 'SKILL.md'),
+        '---\ndescription: Supplier records\n---\n# Supplier'
+      )
+
+      async function install(directoryPath: string, usePreview: boolean) {
+        if (!usePreview) return (await manager.installSkillFromDirectory({ directoryPath })).sourcePluginId!
+        const preview = await manager.previewInstall({ kind: 'local_dir', target: directoryPath }, 'win-1')
+        expect(preview.isUpgrade).toBe(false)
+        return (await manager.confirmInstall(preview.previewId, 'win-1')).id
+      }
+
+      const first = await install(personal, entry === 'preview')
+      const second = await install(supplier, entry !== 'directory')
+      expect(second).not.toBe(first)
+      const installed = application.getPath('feature.plugins.packages', first)
+      expect(await fs.promises.readFile(path.join(installed, 'SKILL.md'), 'utf8')).toBe(original)
+      expect(pluginInstallationService.listAll()).toHaveLength(2)
+    })
+
     it('updates the existing PluginsPackages entry in place when re-importing the same local skill across paths, renames, or entrypoints', async () => {
       const first = path.join(tempRoot, 'copy-one', 'my-skill')
       const second = path.join(tempRoot, 'copy-two', 'my-skill')
