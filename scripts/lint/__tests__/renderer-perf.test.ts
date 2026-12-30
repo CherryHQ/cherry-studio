@@ -192,7 +192,7 @@ it('catches callback growth in an already-baselined cluster', () => {
 export function ${componentName}() {
   const [n, setN] = useState(0)
 ${callbackLines}
-  return <button type="button" onClick={c${totalCallbacks}}>{n}</button>
+  return [n, c${totalCallbacks}]
 }`
   })
 
