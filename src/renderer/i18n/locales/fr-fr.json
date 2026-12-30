@@ -2094,6 +2094,7 @@
   "error.diagnosis.free_model_unavailable": "Le diagnostic IA est temporairement indisponible",
   "error.diagnosis.go_to_settings": "Aller aux paramètres",
   "error.diagnosis.image_aspect_ratio": "Une image jointe est trop large ou trop haute pour le modèle sélectionné. Repérez-la dans les détails de l’erreur, puis recadrez-la ou découpez-la avant de réessayer.",
+  "error.diagnosis.image_count_limit": "La requête dépasse la limite du nombre d’images du fournisseur. Réduisez les images du message actuel et de l’historique de la conversation, ou démarrez une nouvelle conversation avec moins d’images, puis réessayez.",
   "error.diagnosis.image_input_rejected": "Le fournisseur a refusé les images pour ce modèle. Choisissez un modèle compatible avec les images, retirez l’image ou envoyez son texte à la place.",
   "error.diagnosis.invalid_tool_schema": "Le fournisseur a refusé un mot-clé dans le schéma d’un outil. Désactivez les outils et réessayez, ou changez de modèle.",
   "error.diagnosis.knowledge": "Échec de la vectorisation de la base de connaissances",

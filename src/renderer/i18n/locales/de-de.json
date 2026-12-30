@@ -2094,6 +2094,7 @@
   "error.diagnosis.free_model_unavailable": "Die KI-Diagnose ist vorübergehend nicht verfügbar.",
   "error.diagnosis.go_to_settings": "Zu Einstellungen",
   "error.diagnosis.image_aspect_ratio": "Ein angehängtes Bild ist für das ausgewählte Modell zu breit oder zu hoch. Suchen Sie das Bild anhand der Fehlerdetails und schneiden oder teilen Sie es, bevor Sie es erneut versuchen.",
+  "error.diagnosis.image_count_limit": "Die Anfrage überschreitet das Bilderlimit des Anbieters. Reduzieren Sie die Bilder in der aktuellen Nachricht und im Gesprächsverlauf oder beginnen Sie ein neues Gespräch mit weniger Bildern und versuchen Sie es erneut.",
   "error.diagnosis.image_input_rejected": "Der Anbieter hat die Bildeingabe für dieses Modell abgelehnt. Wählen Sie ein Modell mit Bildunterstützung, entfernen Sie das Bild oder senden Sie stattdessen dessen Text.",
   "error.diagnosis.invalid_tool_schema": "Der Anbieter hat ein Schlüsselwort im Werkzeugschema abgelehnt. Deaktivieren Sie die Werkzeuge und versuchen Sie es erneut oder wechseln Sie das Modell.",
   "error.diagnosis.knowledge": "Vektorisierung der Wissensdatenbank fehlgeschlagen",

@@ -2094,6 +2094,7 @@
   "error.diagnosis.free_model_unavailable": "Yapay zekâ tanılaması geçici olarak kullanılamıyor",
   "error.diagnosis.go_to_settings": "Ayarlara Git",
   "error.diagnosis.image_aspect_ratio": "Ekli bir görsel seçilen model için çok geniş veya çok uzun. Hata ayrıntılarından görseli bulun, ardından yeniden denemeden önce kırpın ya da bölün.",
+  "error.diagnosis.image_count_limit": "İstek, sağlayıcının görüntü sayısı sınırını aşıyor. Geçerli mesajdaki ve konuşma geçmişindeki görüntüleri azaltın veya daha az görüntüyle yeni bir konuşma başlatıp tekrar deneyin.",
   "error.diagnosis.image_input_rejected": "Sağlayıcı bu model için görsel girdisini reddetti. Görselleri destekleyen bir model seçin, görseli kaldırın veya onun yerine görseldeki metni gönderin.",
   "error.diagnosis.invalid_tool_schema": "Sağlayıcı, araç şemasındaki bir anahtar sözcüğü reddetti. Araçları kapatıp yeniden deneyin veya modeli değiştirin.",
   "error.diagnosis.knowledge": "Bilgi tabanı vektörleştirmesi başarısız oldu",

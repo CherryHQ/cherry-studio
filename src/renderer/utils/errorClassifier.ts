@@ -353,6 +353,15 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     isProviderBadRequest(providerError)
   ) {
     const detail = getSafeProviderErrorMessage(providerError)
+    if (
+      /\bat most \d+ image(?:s|\(s\))? may be provided in one prompt\b/i.test(detail) &&
+      [error.providerErrorCategory, providerError.providerErrorCategory].every(
+        (category) => !isErrorCategory(category) || ['unknown', 'bad_request', 'payload'].includes(category)
+      ) &&
+      ['unknown', 'bad_request', 'payload'].includes(classifyErrorCategory({ text: detail, status: 400 }))
+    ) {
+      return { category: 'payload', i18nKey: 'error.diagnosis.image_count_limit', navTarget: null }
+    }
     if (isAutoToolChoiceUnsupported(detail)) {
       return {
         category: 'bad_request',
