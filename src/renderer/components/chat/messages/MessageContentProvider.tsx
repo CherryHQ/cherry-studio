@@ -9,7 +9,9 @@ import { MessageListProvider } from './MessageListProvider'
 import type {
   MessageListActions,
   MessageListItem,
+  MessageListMeta,
   MessageListProviderValue,
+  MessageMenuConfig,
   MessageRenderConfig,
   MessageUserProfile
 } from './types'
@@ -24,6 +26,8 @@ interface MessageContentProviderProps {
   topic?: Topic
   renderConfig?: Partial<MessageRenderConfig>
   actions?: MessageListActions
+  meta?: Omit<MessageListMeta, 'selectionLayer'>
+  menuConfig?: MessageMenuConfig
   userProfile?: MessageUserProfile
 }
 
@@ -48,6 +52,8 @@ export function MessageContentProvider({
   children,
   topic,
   renderConfig,
+  menuConfig,
+  meta,
   actions,
   userProfile
 }: MessageContentProviderProps) {
@@ -74,6 +80,7 @@ export function MessageContentProvider({
         loadOlderDelayMs: 0,
         loadingResetDelayMs: 0,
         renderConfig: mergedRenderConfig,
+        menuConfig,
         selection: {
           enabled: false,
           isMultiSelectMode: false,
@@ -84,11 +91,22 @@ export function MessageContentProvider({
       },
       actions: resolvedActions,
       meta: {
-        selectionLayer: false,
-        userProfile
+        ...meta,
+        userProfile: userProfile ?? meta?.userProfile,
+        selectionLayer: false
       }
     }),
-    [mergedRenderConfig, messageActivity, messages, partsByMessageId, resolvedActions, resolvedTopic, userProfile]
+    [
+      mergedRenderConfig,
+      menuConfig,
+      meta,
+      messageActivity,
+      messages,
+      partsByMessageId,
+      resolvedActions,
+      resolvedTopic,
+      userProfile
+    ]
   )
 
   return <MessageListProvider value={value}>{children}</MessageListProvider>

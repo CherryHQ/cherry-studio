@@ -93,6 +93,59 @@ const CUSTOMIZE_ROW_ICON_CLASS =
   'flex size-3.5 shrink-0 items-center justify-center text-muted-foreground [&>svg]:!size-3.5'
 const TOOLBAR_ICON_CLASS = 'flex size-[18px] shrink-0 items-center justify-center [&>svg]:!size-[18px]'
 
+type ComposerToolbarButtonProps = Pick<ShortcutCandidate, 'label' | 'icon' | 'select'> &
+  Partial<
+    Pick<
+      ShortcutCandidate,
+      'actionLabel' | 'active' | 'disabled' | 'disabledReason' | 'tooltip' | 'haspopup' | 'toggle' | 'resolved'
+    >
+  > & {
+    blockedByMissingModel?: boolean
+  }
+
+export function ComposerToolbarButton({
+  label,
+  actionLabel = label,
+  icon,
+  select,
+  active = false,
+  disabled,
+  disabledReason,
+  tooltip = label,
+  haspopup,
+  toggle,
+  resolved = true,
+  blockedByMissingModel
+}: ComposerToolbarButtonProps) {
+  return (
+    <Tooltip
+      content={disabled && disabledReason ? disabledReason : tooltip}
+      placement="top"
+      isDisabled={blockedByMissingModel}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className={cn(
+          COMPOSER_SEND_ACCESSORY_BUTTON_CLASS,
+          'disabled:pointer-events-none',
+          !resolved && 'disabled:opacity-100',
+          active && 'bg-accent'
+        )}
+        aria-label={typeof actionLabel === 'string' ? actionLabel : undefined}
+        aria-haspopup={blockedByMissingModel ? undefined : haspopup}
+        aria-pressed={!blockedByMissingModel && toggle && resolved ? active : undefined}
+        disabled={!blockedByMissingModel && disabled}
+        data-active={active || undefined}
+        onClick={select}>
+        <span data-slot="composer-toolbar-icon" className={TOOLBAR_ICON_CLASS}>
+          {icon}
+        </span>
+      </Button>
+    </Tooltip>
+  )
+}
+
 const haveSameOrder = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((id, index) => id === right[index])
 
@@ -351,35 +404,13 @@ export const ComposerToolbarShortcuts = ({
           {visiblePinnedRows.map(({ candidate }) => {
             const shortcut = candidate!
             const blockedByMissingModel = isModelUnavailable && !shortcut.availableWithoutModel
-            const tooltip =
-              shortcut.disabled && shortcut.disabledReason
-                ? shortcut.disabledReason
-                : (shortcut.tooltip ?? shortcut.label)
             return (
-              <Tooltip key={shortcut.id} content={tooltip} placement="top" isDisabled={blockedByMissingModel}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className={cn(
-                    COMPOSER_SEND_ACCESSORY_BUTTON_CLASS,
-                    'disabled:pointer-events-none',
-                    !shortcut.resolved && 'disabled:opacity-100',
-                    shortcut.active && 'bg-accent'
-                  )}
-                  aria-label={typeof shortcut.actionLabel === 'string' ? shortcut.actionLabel : undefined}
-                  aria-haspopup={blockedByMissingModel ? undefined : shortcut.haspopup}
-                  aria-pressed={
-                    !blockedByMissingModel && shortcut.toggle && shortcut.resolved ? shortcut.active : undefined
-                  }
-                  disabled={!blockedByMissingModel && shortcut.disabled}
-                  data-active={shortcut.active || undefined}
-                  onClick={blockedByMissingModel ? showModelRequiredToast : shortcut.select}>
-                  <span data-slot="composer-toolbar-icon" className={TOOLBAR_ICON_CLASS}>
-                    {shortcut.icon}
-                  </span>
-                </Button>
-              </Tooltip>
+              <ComposerToolbarButton
+                key={shortcut.id}
+                {...shortcut}
+                blockedByMissingModel={blockedByMissingModel}
+                select={blockedByMissingModel ? showModelRequiredToast : shortcut.select}
+              />
             )
           })}
         </div>

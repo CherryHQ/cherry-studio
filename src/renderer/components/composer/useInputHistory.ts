@@ -15,11 +15,10 @@ interface UseInputHistoryOptions {
   applyDraft: (draft: ComposerSerializedDraft, options: UseInputHistoryApplyOptions) => void
 }
 
-export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
+export function useInputHistoryNavigation(history: string[], { applyDraft }: UseInputHistoryOptions) {
   const [historyIndex, setHistoryIndex] = useState(-1)
   const draftBeforeHistoryRef = useRef<ComposerSerializedDraft | null>(null)
   const navigationHistoryRef = useRef<string[] | null>(null)
-  const [history, setHistory] = usePersistCache('ui.composer.input_history')
 
   const applyHistoryIndex = useCallback(
     (nextIndex: number) => {
@@ -85,8 +84,20 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
     return draft
   }, [])
 
+  return {
+    isInputHistoryActive: historyIndex !== -1,
+    navigateHistory,
+    resetHistoryIndex,
+    takeDraftBeforeHistory
+  }
+}
+
+export function useInputHistory(options: UseInputHistoryOptions & { history?: string[] }) {
+  const [history, setHistory] = usePersistCache('ui.composer.input_history')
+  const navigation = useInputHistoryNavigation(options.history ?? history, options)
   const saveHistory = useCallback(
     (content: string) => {
+      if (options.history) return
       const normalizedContent = content.trim()
       if (!normalizedContent) {
         return
@@ -96,14 +107,8 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
         [normalizedContent, ...prev.filter((item) => item !== normalizedContent)].slice(0, INPUT_HISTORY_LIMIT)
       )
     },
-    [setHistory]
+    [options.history, setHistory]
   )
 
-  return {
-    isInputHistoryActive: historyIndex !== -1,
-    navigateHistory,
-    resetHistoryIndex,
-    takeDraftBeforeHistory,
-    saveHistory
-  }
+  return { ...navigation, saveHistory }
 }

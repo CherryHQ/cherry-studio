@@ -310,18 +310,28 @@ export const McpStatusComposerRuntime = ({ context }: { context: McpStatusToolCo
   const dataEnabled = dataRequested && (scope === TopicType.Session || mode !== 'disabled')
   const { mcpServers, isLoading: isMcpServersLoading } = useMcpServers(undefined, { enabled: dataEnabled })
   const mcpStatuses = useMcpRuntimeStatusMap(mcpServers)
-  const { agent } = useAgent(scope === TopicType.Session ? (session?.agentId ?? null) : null)
+  const settings = session?.settings
+  const agentId = scope === TopicType.Session && !settings ? session?.agentId : undefined
+  const { agent: storedAgent } = useAgent(agentId ?? null)
+  const agent = useMemo(
+    () => (settings ? { mcps: [...(session?.mcpServerIds ?? [])] } : storedAgent),
+    [session?.mcpServerIds, settings, storedAgent]
+  )
   const { updateAssistant } = useAssistantMutationsById(assistant?.id ?? '')
-  const { updateAgent } = useAgentMutationsById(session?.agentId ?? '')
+  const { updateAgent } = useAgentMutationsById(agentId ?? '')
   const [pendingServerId, setPendingServerId] = useState<string | null>(null)
   const bindingMutationInFlightRef = useRef(false)
   const bindingPanelEditable = scope === TopicType.Session || mode === 'manual'
   const canEditBindings =
-    scope === TopicType.Session ? Boolean(session?.agentId && agent) : Boolean(assistant?.id && mode === 'manual')
+    scope === TopicType.Session
+      ? settings
+        ? !settings.disabled
+        : Boolean(agentId && agent)
+      : Boolean(assistant?.id && mode === 'manual')
 
   const handleToggleBinding = useCallback(
     async (serverId: string, enabled: boolean) => {
-      if (bindingMutationInFlightRef.current) return
+      if (bindingMutationInFlightRef.current || settings?.disabled) return
 
       bindingMutationInFlightRef.current = true
       setPendingServerId(serverId)
@@ -332,7 +342,7 @@ export const McpStatusComposerRuntime = ({ context }: { context: McpStatusToolCo
           enabled,
           scope: scope === TopicType.Session ? TopicType.Session : TopicType.Chat,
           serverId,
-          updateAgent,
+          updateAgent: settings ? ({ mcps }) => settings.onMcpServerIdsChange(mcps) : updateAgent,
           updateAssistant
         })
       } catch (error) {
@@ -343,7 +353,7 @@ export const McpStatusComposerRuntime = ({ context }: { context: McpStatusToolCo
         setPendingServerId(null)
       }
     },
-    [agent, assistant, scope, t, updateAgent, updateAssistant]
+    [agent, assistant, scope, settings, t, updateAgent, updateAssistant]
   )
 
   const configTarget = useMemo<ResourceEditDialogTarget | null>(
@@ -351,9 +361,9 @@ export const McpStatusComposerRuntime = ({ context }: { context: McpStatusToolCo
       resolveMcpConfigTarget({
         scope: scope === TopicType.Session ? TopicType.Session : TopicType.Chat,
         assistantId: assistant?.id,
-        agentId: session?.agentId
+        agentId
       }),
-    [assistant?.id, scope, session?.agentId]
+    [agentId, assistant?.id, scope]
   )
 
   const items = useMemo(() => {

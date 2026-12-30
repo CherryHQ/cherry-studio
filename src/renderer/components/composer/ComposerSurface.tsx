@@ -381,7 +381,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
             className={cn('overflow-hidden', minimalHome && 'placeholder:text-muted-foreground')}
             ref={textareaRef}
             data-voice-target-id={voiceTargetId}
-            aria-label={props.placeholder}
+            aria-label={props.inputAriaLabel ?? props.placeholder}
             value={props.text}
             placeholder={props.promptSuggestion && !isComposing ? '' : props.placeholder}
             readOnly={props.editable === false}

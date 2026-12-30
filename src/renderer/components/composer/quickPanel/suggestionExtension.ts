@@ -32,6 +32,7 @@ export interface ComposerSuggestionItem {
 export interface ComposerSuggestionSource {
   pluginKey: string
   char: string
+  isEnabled?: () => boolean
   allowSpaces?: boolean
   allowedPrefixes?: string[] | null
   startOfLine?: boolean
@@ -158,7 +159,9 @@ export function createComposerSuggestionExtension(sources: readonly ComposerSugg
           allowedPrefixes: source.allowedPrefixes,
           startOfLine: source.startOfLine,
           allow: ({ state, range }) =>
-            !isMarkdownFencedCodePosition(state, range.from) && hasTriggerBoundary(state, range),
+            source.isEnabled?.() !== false &&
+            !isMarkdownFencedCodePosition(state, range.from) &&
+            hasTriggerBoundary(state, range),
           shouldShow: ({ transaction }) => !transaction.getMeta(COMPOSER_SUPPRESS_SUGGESTION_META),
           items: async ({ editor, query }) => {
             const itemsGeneration = ++latestItemsGeneration

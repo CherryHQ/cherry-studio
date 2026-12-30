@@ -1,19 +1,15 @@
 import {
   Bot,
-  CheckCircle,
-  Circle,
   CircleStop,
   Copy,
   FolderOpen,
   Gauge,
   ChartPie,
   ListChecks,
-  Loader2,
   Monitor,
   Package,
   Plug,
   Terminal,
-  TriangleAlert,
   Workflow,
   Zap
 } from 'lucide-react'
@@ -21,6 +17,12 @@ import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
+import type {
+  AgentRightPaneStatus,
+  AgentRunTask,
+  AgentStatusTask
+} from '@renderer/components/chat/messages/tools/model/agentTaskStatus'
+import { TaskStatusIcon } from '@renderer/components/chat/messages/tools/shared/TaskStatusIcon'
 import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -42,12 +44,7 @@ import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 import { RunTaskStopButton } from '../AgentRunTaskStops'
 import { AgentDetailsCustomize } from './AgentDetailsCustomize'
-import type {
-  AgentRightPaneStatus,
-  AgentRunTask,
-  AgentStatusTask,
-  AgentToolFlowOpenInput
-} from './agentRightPaneProjection'
+import type { AgentToolFlowOpenInput } from './agentRightPaneProjection'
 import { OverviewSection } from './OverviewSection'
 import { getAutomationsIndicator, getAutomationsSummary, SessionAutomationsList } from './SessionAutomationsSection'
 import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
@@ -228,61 +225,6 @@ function formatRunTaskUsage(
   if (typeof usage.toolUses === 'number' && formatToolUses) parts.push(formatToolUses(usage.toolUses))
   if (typeof usage.durationMs === 'number') parts.push(`${Math.round(usage.durationMs / 1000)}s`)
   return parts.length > 0 ? parts.join(' · ') : undefined
-}
-
-export function TaskStatusIcon({
-  status,
-  compact
-}: {
-  compact?: boolean
-  status: AgentStatusTask['status'] | AgentRunTask['status']
-}) {
-  const { t } = useTranslation()
-  const label = {
-    pending: t('message.tools.pending'),
-    in_progress: t('message.tools.status.running'),
-    completed: t('common.completed'),
-    error: t('message.tools.status.error'),
-    stopped: t('message.tools.cancelled')
-  }[status]
-  let icon: ReactNode
-
-  switch (status) {
-    case 'completed':
-      icon = <CheckCircle className="size-3.5" />
-      break
-    case 'in_progress':
-      icon = <Loader2 className="size-3.5 animate-spin" />
-      break
-    case 'error':
-      icon = compact ? <TriangleAlert className="size-3.5 text-error" /> : <Circle className="size-3.5" />
-      break
-    case 'stopped':
-      icon = <CircleStop className="size-3.5" />
-      break
-    case 'pending':
-    default:
-      icon = <Circle className="size-3.5" />
-  }
-
-  return (
-    <span
-      role="img"
-      aria-label={label}
-      className={cn(
-        'flex size-5 shrink-0 items-center justify-center',
-        compact && 'w-3.5',
-        {
-          completed: 'text-success',
-          in_progress: 'text-info',
-          error: 'text-error',
-          pending: 'text-muted-foreground',
-          stopped: 'text-muted-foreground'
-        }[status]
-      )}>
-      {icon}
-    </span>
-  )
 }
 
 function ShowAllToggle({ expanded, total, onToggle }: { expanded: boolean; total?: number; onToggle: () => void }) {

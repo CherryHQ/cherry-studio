@@ -5,10 +5,10 @@ import { SWRConfig } from 'swr'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ComputerUseAppIcons } from '@renderer/components/chat/messages/tools/automation/ComputerUseAppIcons'
+import type { AgentRightPaneStatus, AgentRunTask } from '@renderer/components/chat/messages/tools/model/agentTaskStatus'
 import enUsCatalog from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
 
-import type { AgentRightPaneStatus, AgentRunTask } from '../agentRightPaneProjection'
 import { AgentRunTaskStopsProvider, AgentSessionDetailsSections } from '../AgentSessionDetailsSections'
 
 vi.mock('@cherrystudio/ui', async (original) => original())

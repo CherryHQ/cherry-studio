@@ -18,12 +18,23 @@ interface Props {
   handle?: FileHandle
   inputFilePreview?: InputFilePreview
   name: string
+  namePrefix?: string
+  onPreview?: () => void
   ext: string
   createdAt?: string
   transfer?: { state: 'uploading' | 'ready' | 'error'; percent: number }
 }
 
-const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, createdAt, transfer }) => {
+const MessageAttachments: FC<Props> = ({
+  handle,
+  inputFilePreview,
+  name,
+  namePrefix,
+  onPreview,
+  ext,
+  createdAt,
+  transfer
+}) => {
   const { t } = useTranslation()
   const actions = useOptionalMessageListActions('frame')
   const messageUi = useOptionalMessageListUi()
@@ -49,7 +60,7 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
   const openFile = handle ? actions?.openFile : undefined
   const previewFile = handle ? actions?.previewFile : undefined
   const previewInputFile = inputFilePreview ? actions?.previewInputFile : undefined
-  const canPreview = !!(previewInputFile || previewFile)
+  const canPreview = !!(onPreview || previewInputFile || previewFile)
   const target = handle ? { handle, name: fileName, ext: displayExt } : undefined
 
   const handleOpen = () => {
@@ -60,6 +71,7 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
   }
 
   const handlePreview = (event: MouseEvent<HTMLButtonElement>) => {
+    if (onPreview) return onPreview()
     if (previewInputFile && inputFilePreview) {
       void previewInputFile({ ...inputFilePreview, displayName: fileName })
     } else if (target) {
@@ -80,13 +92,16 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
           className="group/preview h-auto min-w-0 flex-1 shrink gap-3 rounded-2xl p-3 text-left transition-none hover:bg-transparent focus-visible:bg-transparent disabled:opacity-100"
           onClick={canPreview ? handlePreview : handleOpen}
           title={fileName}
-          aria-label={fileName}
+          aria-label={namePrefix ? `${namePrefix} ${fileName}` : fileName}
           disabled={!canPreview && !openFile}>
           <span className="flex size-10 shrink-0 items-center justify-center" aria-hidden="true">
             <FileIcon path={iconFileName} className="size-6" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-foreground text-sm font-normal">{fileName}</span>
+            <span className="flex gap-1 text-foreground text-sm font-normal">
+              {namePrefix && <span className="shrink-0 font-mono text-muted-foreground">{namePrefix}</span>}
+              <span className="truncate">{fileName}</span>
+            </span>
             <span aria-hidden className="mt-0.5 grid min-w-0 text-muted-foreground text-xs">
               <span
                 className={cn(

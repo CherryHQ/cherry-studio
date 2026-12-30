@@ -120,8 +120,8 @@ const slashCommandsTool = defineTool({
         const hidePlanInRoot =
           slashCommandUi?.hidePlanWhenModeTogglePresent === true &&
           Boolean(findLocalPlanModeOption(session?.localPermission?.mode))
-        // Prefer the live SDK catalog for this session (custom commands included); fall back to the
-        // static builtin list before the runtime has reported one (e.g. first paint, no run yet).
+        // A scope-filtered catalog can intentionally omit every builtin.
+        if (session?.authoritativeCommands && !session.slashCommands?.length) return []
         const liveCommands = session?.slashCommands?.length ? session.slashCommands : undefined
         const slashCommands: NonNullable<typeof liveCommands> =
           liveCommands ?? getBuiltinSlashCommands(session?.agentType)
