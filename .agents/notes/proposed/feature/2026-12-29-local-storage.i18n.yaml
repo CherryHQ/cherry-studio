@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-29-local-storage.md
+2026-12-29-local-storage.md: aa7afa4695cdbb842c001ce8151498d6d31d5cba
+2026-12-29-local-storage.zh.md: 2ccb25b007fa765a2a21707b1cf2fab153cec432
