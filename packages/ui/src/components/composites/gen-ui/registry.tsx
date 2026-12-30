@@ -265,8 +265,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Stack: ({ props, children }) => {
       const axis = use(FlexAxisContext)
       const Tag = use(ButtonContentContext) ? 'span' : 'div'
-      const childAxis: FlexAxis =
-        props.direction === 'horizontal' && props.width !== 'content' ? 'horizontal' : 'vertical'
+      const childAxis: FlexAxis = props.direction === 'horizontal' ? 'horizontal' : 'vertical'
       return (
         <Tag
           className={cn(
@@ -697,7 +696,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const showMissingFieldHint = !form.streaming && state?.missingField === true
       const content = props.composed ? (
         <ButtonContentContext value={true}>
-          <FlexAxisContext value={props.width === 'fill' ? 'horizontal' : 'vertical'}>{children}</FlexAxisContext>
+          <FlexAxisContext value="horizontal">{children}</FlexAxisContext>
         </ButtonContentContext>
       ) : (
         props.label

@@ -161,10 +161,10 @@ it('maps basis=fill to basis-auto on vertical flex axes and basis-0 only on hori
   expect(classes(itemClasses({ basis: 'fill', grow: false }, 'horizontal'))).not.toContain('basis-auto')
 })
 
-it('keeps horizontal axis propagation scoped and resets it inside content-sized, Grid, and hinted Button wrappers', () => {
+it('keeps horizontal axis propagation across horizontal Stacks and composed Buttons, and resets it inside Grid, vertical Stack, and hinted Button wrappers', () => {
   const axisInput = {
     elements: [
-      { id: 'root', type: 'Stack', props: {}, children: ['horiz', 'fit-horiz', 'grid-host', 'hint-host'] },
+      { id: 'root', type: 'Stack', props: {}, children: ['horiz', 'fit-horiz', 'comp-btn', 'grid-host', 'hint-host'] },
       {
         id: 'horiz',
         type: 'Stack',
@@ -179,6 +179,25 @@ it('keeps horizontal axis propagation scoped and resets it inside content-sized,
         children: ['fit-item']
       },
       { id: 'fit-item', type: 'Text', props: { text: 'Content horizontal fill', basis: 'fill', lineClamp: 2 } },
+      {
+        id: 'comp-btn',
+        type: 'Button',
+        props: { label: 'Composed', message: 'Go', width: 'content' },
+        children: ['comp-direct', 'comp-grid', 'comp-v-stack']
+      },
+      { id: 'comp-direct', type: 'Text', props: { text: 'Composed button direct fill', basis: 'fill' } },
+      { id: 'comp-grid', type: 'Grid', props: { columns: 1 }, children: ['comp-grid-item'] },
+      {
+        id: 'comp-grid-item',
+        type: 'Text',
+        props: { text: 'Composed button grid fill', basis: 'fill', lineClamp: 2 }
+      },
+      { id: 'comp-v-stack', type: 'Stack', props: { direction: 'vertical' }, children: ['comp-v-item'] },
+      {
+        id: 'comp-v-item',
+        type: 'Text',
+        props: { text: 'Composed button vertical fill', basis: 'fill', lineClamp: 2 }
+      },
       {
         id: 'grid-host',
         type: 'Stack',
@@ -209,8 +228,24 @@ it('keeps horizontal axis propagation scoped and resets it inside content-sized,
   expect(horizItem).not.toContain('basis-auto')
 
   const fitItem = classesOf(screen.getByText('Content horizontal fill'))
-  expect(fitItem).toContain('basis-auto')
-  expect(fitItem).not.toContain('basis-0')
+  expect(fitItem).toContain('grow')
+  expect(fitItem).toContain('basis-0')
+  expect(fitItem).not.toContain('basis-auto')
+
+  const compDirect = classesOf(screen.getByText('Composed button direct fill'))
+  expect(compDirect).toContain('grow')
+  expect(compDirect).toContain('basis-0')
+  expect(compDirect).not.toContain('basis-auto')
+
+  const compGridItem = classesOf(screen.getByText('Composed button grid fill'))
+  expect(compGridItem).toContain('grow')
+  expect(compGridItem).toContain('basis-auto')
+  expect(compGridItem).not.toContain('basis-0')
+
+  const compVItem = classesOf(screen.getByText('Composed button vertical fill'))
+  expect(compVItem).toContain('grow')
+  expect(compVItem).toContain('basis-auto')
+  expect(compVItem).not.toContain('basis-0')
 
   const gridItem = classesOf(screen.getByText('Grid nested fill'))
   expect(gridItem).toContain('basis-auto')
@@ -219,4 +254,34 @@ it('keeps horizontal axis propagation scoped and resets it inside content-sized,
   const hintedButton = classesOf(screen.getByRole('button', { name: 'Hinted' }))
   expect(hintedButton).toContain('basis-auto')
   expect(hintedButton).not.toContain('basis-0')
+})
+
+it('keeps basis-0 on sibling buttons in a content-sized horizontal button row', () => {
+  // Regression for #31268 AC4: switching a content-sized horizontal Stack to vertical axis makes basis-auto resolve to w-full and wrap buttons into a column.
+  const buttonRowInput = {
+    elements: [
+      {
+        id: 'row',
+        type: 'Stack',
+        props: { direction: 'horizontal', width: 'content', gap: 'sm' },
+        children: ['save', 'send']
+      },
+      { id: 'save', type: 'Button', props: { label: 'Save', message: 'Save', width: 'fill', basis: 'fill' } },
+      { id: 'send', type: 'Button', props: { label: 'Send', message: 'Send', width: 'fill', basis: 'fill' } }
+    ]
+  }
+  render(<GenUiRenderer input={buttonRowInput} interactive onSend={vi.fn()} />)
+  const classesOf = (el: HTMLElement) => el.className.split(/\s+/)
+
+  const saveButton = screen.getByRole('button', { name: 'Save' })
+  const sendButton = screen.getByRole('button', { name: 'Send' })
+  const containerClasses = classesOf(saveButton.parentElement!)
+  expect(containerClasses).toEqual(expect.arrayContaining(['flex-row', 'w-fit', 'flex-wrap']))
+
+  for (const button of [saveButton, sendButton]) {
+    const classes = classesOf(button)
+    expect(classes).toContain('grow')
+    expect(classes).toContain('basis-0')
+    expect(classes).not.toContain('basis-auto')
+  }
 })
