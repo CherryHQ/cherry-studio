@@ -10,6 +10,7 @@ import { AutoReadService } from '@renderer/services/voice/AutoReadService'
 import type { ExecutionFinishEvent, ExecutionContentUpdate } from '@renderer/types/message'
 import HomeWindow from '@renderer/windows/quickAssistant/home/HomeWindow'
 import type { ActiveExecution } from '@shared/ai/transport'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
@@ -27,7 +28,7 @@ const state = vi.hoisted(() => ({
   quickAssistantId: '',
   chatWindowProps: undefined as { openErrorDetail?: (input: unknown) => unknown } | undefined,
   providers: [] as Array<{ id: string; name: string }>,
-  assistant: undefined as { id: string; name: string } | undefined,
+  assistantLookup: {} as { assistant?: { id: string; name: string }; error?: Error },
   defaultModel: {
     id: 'cherryai::qwen',
     modelId: 'qwen',
@@ -125,7 +126,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 }))
 
 vi.mock('@renderer/hooks/useAssistant', () => ({
-  useAssistant: () => ({ assistant: state.assistant, model: undefined })
+  useAssistant: () => state.assistantLookup
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
@@ -369,7 +370,7 @@ describe('finalizeReply', () => {
 describe('QuickAssistantView', () => {
   beforeEach(() => {
     state.quickAssistantId = ''
-    state.assistant = undefined
+    state.assistantLookup = {}
     state.quickModel = {
       id: 'anthropic::claude-sonnet',
       modelId: 'claude-sonnet',
@@ -441,6 +442,31 @@ describe('QuickAssistantView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Chat route' }))
     await screen.findByTestId('chat-window')
     expect(container.querySelector('.drag') !== null).toBe(draggable)
+  })
+
+  it.each([false, true])('uses the quick model after assistant deletion (cached: %s)', (cached) => {
+    state.quickAssistantId = 'assistant-1'
+    state.assistantLookup = {
+      assistant: cached ? { id: state.quickAssistantId, name: 'Writing' } : undefined,
+      error: DataApiErrorFactory.notFound('Assistant', state.quickAssistantId)
+    }
+    render(<HomeWindow />)
+
+    const input = screen.getByTestId('quick-input')
+    expect(input).toHaveAttribute('placeholder', 'Ask Claude Sonnet')
+    fireEvent.change(input, { target: { value: 'hello' } })
+    fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    expect(state.sendMessage).toHaveBeenCalledWith(
+      { text: 'hello' },
+      { body: { mentionedModels: [state.quickModel!.id] } }
+    )
+  })
+
+  it('does not switch models on a transient assistant lookup error', () => {
+    state.quickAssistantId = 'assistant-1'
+    state.assistantLookup = { error: new Error('Connection lost') }
+    render(<HomeWindow />)
+    expect(screen.queryByTestId('quick-input')).not.toBeInTheDocument()
   })
 
   it('uses the configured quick model in model-only mode', () => {
@@ -768,7 +794,7 @@ describe('QuickAssistantView', () => {
   // The reply already shows the failed execution; Details must name the model main dispatched to.
   it('leaves a failed execution to its reply card and opens it with the dispatched model', async () => {
     state.quickAssistantId = 'helper'
-    state.assistant = { id: 'helper', name: 'Helper' }
+    state.assistantLookup = { assistant: { id: 'helper', name: 'Helper' } }
     state.openDetail.mockClear()
     state.sendMessage.mockImplementation(() => undefined)
     render(<QuickAssistantView draggable={false} />)
@@ -807,7 +833,7 @@ describe('QuickAssistantView', () => {
   it('attributes a reply that failed before its first chunk to the dispatched model', async () => {
     // The assistant's model is still resolving at send time, so the send-time snapshot is empty.
     state.quickAssistantId = 'helper'
-    state.assistant = { id: 'helper', name: 'Helper' }
+    state.assistantLookup = { assistant: { id: 'helper', name: 'Helper' } }
     state.openDetail.mockClear()
     state.sendMessage.mockImplementation(() => undefined)
     render(<QuickAssistantView draggable={false} />)

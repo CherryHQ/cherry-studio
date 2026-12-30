@@ -10,7 +10,9 @@ import {
   type RuntimeMessage,
   type Observation,
   type ObservationPayload,
+  type OperationResult,
   type Thread,
+  type ThreadContextUsage,
   type ThreadHandle
 } from '@cherrystudio/agent-runtime'
 import type { AgentSessionContextRow, AgentSessionProjectionState } from '@data/db/schemas/agentSessionContext'
@@ -27,6 +29,7 @@ import {
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { disposeRetentions, hasInlineToolOutputMedia } from '@main/ai/contextBuild/toolMediaStore'
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
@@ -166,18 +169,12 @@ export class ChildThreadProjection {
       }
       if (event.type === 'context.changed') {
         this.contextVersion++
-        application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
-          sessionId: this.context.sessionId,
-          result: event.result
-        })
+        this.publishContextUsage(event.result)
         return
       }
       if (event.type === 'snapshot' && event.contextUsage) {
         this.contextVersion++
-        application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
-          sessionId: this.context.sessionId,
-          result: event.contextUsage
-        })
+        this.publishContextUsage(event.contextUsage)
       }
       if (event.type === 'input.changed') {
         const { input } = event
@@ -239,12 +236,34 @@ export class ChildThreadProjection {
     this.observation = result.value
     const contextVersion = this.contextVersion
     const usage = await this.handle.contextUsage()
-    if (!this.stopped && this.source === source && contextVersion === this.contextVersion)
-      application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
-        sessionId: this.context.sessionId,
-        result: usage
-      })
+    if (!this.stopped && this.source === source && contextVersion === this.contextVersion) {
+      this.publishContextUsage(usage)
+    }
     await this.flush()
+  }
+
+  private publishContextUsage(result: OperationResult<ThreadContextUsage>): void {
+    application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
+      sessionId: this.context.sessionId,
+      result
+    })
+    if (result.status === 'confirmed') {
+      try {
+        agentSessionService.saveContextUsage(
+          this.context.sessionId,
+          {
+            sessionId: this.context.sessionId,
+            result
+          },
+          this.context.spawnToolCallId ? { childToolCallId: this.context.spawnToolCallId } : undefined
+        )
+      } catch (error) {
+        logger.warn('Failed to persist child session context usage', {
+          sessionId: this.context.sessionId,
+          error
+        })
+      }
+    }
   }
 
   private applyParts(event: LivePartInput): 'accepted' | 'persist' | undefined {

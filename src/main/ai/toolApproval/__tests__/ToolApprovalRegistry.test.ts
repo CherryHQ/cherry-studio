@@ -301,4 +301,47 @@ describe('ToolApprovalRegistry (driver-neutral)', () => {
       subscription.dispose()
     }
   })
+
+  it('lists pending approvals across sessions with requestedAt, providerMetadata, and presentation filtering', () => {
+    const stream = makeEntry({
+      sessionId: 's1',
+      presentation: 'stream',
+      requestedAt: 1_700_000_001_000,
+      providerMetadata: { cherry: { toolName: 'bash' } }
+    })
+    const message = makeEntry({
+      sessionId: 's2',
+      presentation: 'message',
+      requestedAt: 1_700_000_002_000
+    })
+    const application = makeEntry({
+      sessionId: 's3',
+      presentation: 'application'
+    })
+
+    const before = Date.now()
+    toolApprovalRegistry.register(stream.entry)
+    toolApprovalRegistry.register(message.entry)
+    toolApprovalRegistry.register(application.entry)
+    const after = Date.now()
+
+    const all = toolApprovalRegistry.listPending()
+    expect(all).toHaveLength(3)
+    expect(all.find((item) => item.approvalId === stream.approvalId)).toEqual({
+      approvalId: stream.approvalId,
+      sessionId: 's1',
+      toolCallId: 'tc1',
+      toolName: 'bash',
+      input: { cmd: 'ls' },
+      presentation: 'stream',
+      requestedAt: 1_700_000_001_000,
+      providerMetadata: { cherry: { toolName: 'bash' } }
+    })
+    const appEntry = all.find((item) => item.approvalId === application.approvalId)!
+    expect(appEntry.requestedAt).toBeGreaterThanOrEqual(before)
+    expect(appEntry.requestedAt).toBeLessThanOrEqual(after)
+
+    const remoteEligible = toolApprovalRegistry.listPending({ excludePresentations: ['application'] })
+    expect(remoteEligible.map((item) => item.approvalId)).toEqual([stream.approvalId, message.approvalId])
+  })
 })

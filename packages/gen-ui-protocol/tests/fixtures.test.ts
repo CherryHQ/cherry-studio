@@ -162,4 +162,11 @@ describe('Markdown form', () => {
     ])
     expect(markdown).toBe('![Revenue \\] by \\[month\\]](https://example.org/a%29b%20%281%29.png)')
   })
+
+  it('escapes alternative text when an Image is not embedded', () => {
+    const markdown = markdownOf([
+      { id: 'img', type: 'Image', props: { src: 'diagram.png', alt: '[Revenue](https://example.org)' } }
+    ])
+    expect(markdown).toBe('\\[Revenue\\](https://example.org)')
+  })
 })

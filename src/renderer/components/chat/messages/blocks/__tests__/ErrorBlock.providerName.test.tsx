@@ -17,6 +17,7 @@ vi.mock('../../MessageListProvider', () => ({
   useMessageListActions: () => mocks.actions
 }))
 
+import { loggerService } from '@logger'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import i18n, { initI18n } from '@renderer/i18n/resolver'
 
@@ -72,6 +73,70 @@ describe('ErrorBlock provider link text', () => {
     expect(link).toBeVisible()
     expect(link.textContent).toBe(providerName)
     expect(container.querySelector('strong')).toBeNull()
+  })
+
+  // BUG-20799: a custom provider id is not a translation key, so the heading must use the configured name.
+  it('names a custom provider in the heading without a translation lookup of its id', () => {
+    const providerId = '0b6f6f0e-6c3d-4f0a-9d53-2f4f0d7c9a11'
+    const providerName = 'Acme Gateway'
+    mocks.actions = {}
+    MockUseDataApiUtils.mockQueryData('/providers/:providerId', {
+      id: providerId,
+      name: providerName
+    } as unknown as Provider)
+    const missingKeys: string[] = []
+    const onMissingKey = (_languages: readonly string[], _namespace: string, key: string) => missingKeys.push(key)
+    const logError = vi.spyOn(loggerService, 'error').mockImplementation(() => {})
+    i18n.on('missingKey', onMissingKey)
+
+    try {
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={{
+            name: 'Error',
+            message: 'Sign-in expired',
+            stack: null,
+            i18nKey: 'chat.provider_sign_in_required',
+            providerId
+          }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByText(i18n.t('error.chat.provider_sign_in_required', { provider: providerName }))).toBeVisible()
+      expect(missingKeys).toEqual([])
+      expect(logError.mock.calls.flat().filter((entry) => String(entry).includes(providerId))).toEqual([])
+    } finally {
+      i18n.off('missingKey', onMissingKey)
+      logError.mockRestore()
+    }
+  })
+
+  it('keeps the localized label for a built-in provider', () => {
+    mocks.actions = {}
+    MockUseDataApiUtils.mockQueryData('/providers/:providerId', {
+      id: 'openai',
+      name: 'Renamed'
+    } as unknown as Provider)
+
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={{
+          name: 'Error',
+          message: 'Sign-in expired',
+          stack: null,
+          i18nKey: 'chat.provider_sign_in_required',
+          providerId: 'openai'
+        }}
+        message={message}
+      />
+    )
+
+    expect(
+      screen.getByText(i18n.t('error.chat.provider_sign_in_required', { provider: i18n.t('provider.openai') }))
+    ).toBeVisible()
   })
 
   it('drops the name of a provider deleted in settings', () => {

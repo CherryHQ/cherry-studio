@@ -393,4 +393,36 @@ describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes',
       cwd: envPath
     })
   })
+
+  it('creates a posix user terminal and runs a multi-line bash command once the prompt is ready', async () => {
+    const created = await terminalHandlers['terminal.create'](
+      { sessionId: session.id, shell: 'posix', operationId: crypto.randomUUID() },
+      owner
+    )
+    expect(created.kind).toBe('resource')
+    if (created.kind !== 'resource') return
+    expect(['bash', 'zsh']).toContain(created.resource.shell)
+
+    const ran = await terminalHandlers['terminal.run_command'](
+      {
+        ref: { host: created.resource.host, id: created.resource.id },
+        command: 'printf "%s-%s\\n" \\\n  "CODEBLOCK" "OK"',
+        operationId: crypto.randomUUID(),
+        waitForPromptMs: 10_000
+      },
+      owner
+    )
+    expect(ran.kind).toBe('resource')
+
+    await vi.waitFor(
+      async () => {
+        const read = await terminalHandlers['terminal.read'](
+          { ref: { host: created.resource.host, id: created.resource.id }, cursor: 0 },
+          owner
+        )
+        expect(read.output).toContain('CODEBLOCK-OK')
+      },
+      { timeout: 10_000 }
+    )
+  })
 })

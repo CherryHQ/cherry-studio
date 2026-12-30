@@ -533,4 +533,22 @@ describe('OpenAI audio route restrictions', () => {
       expect(gemini.parts[0].type).toBe('file')
     }
   )
+
+  it('omits oversized inline audio whose data URL scheme is mixed-case', async () => {
+    const data = Buffer.alloc(40 * 1024 * 1024)
+    const part = {
+      type: 'file' as const,
+      filename: 'recording',
+      mediaType: 'audio/wav',
+      url: `DATA:audio/wav;base64,${data.toString('base64')}`
+    }
+    resolveMock.mockResolvedValue(part)
+    const [out] = await run([part, { type: 'text', text: 'Continue' }], {
+      ...ALL,
+      audioInputPolicy: 'openai-responses'
+    })
+    expect(out.parts.some((p) => p.type === 'file')).toBe(false)
+    expect(textOf(out.parts).join(' ')).toMatch(/audio.*omitted/)
+    expect(textOf(out.parts)).toContain('Continue')
+  })
 })

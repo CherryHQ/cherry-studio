@@ -13,8 +13,7 @@ function createRuntimeProvider(isEnabled = true) {
     id: 'zhipu',
     name: 'Zhipu',
     apiHost: 'https://example.com',
-    isEnabled,
-    getApiKey: vi.fn(async () => 'token')
+    isEnabled
   }
 }
 
@@ -58,8 +57,7 @@ describe('usePaintingGenerationGuard', () => {
     // a key fails at request time, not here.
     vi.mocked(usePaintingProviderRuntime).mockReturnValue({
       provider: {
-        ...createRuntimeProvider(),
-        getApiKey: vi.fn(async () => '')
+        ...createRuntimeProvider()
       },
       isLoading: false
     })

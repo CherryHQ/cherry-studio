@@ -5,8 +5,6 @@ import { Activity, type ComponentProps, type PropsWithChildren, type ReactNode }
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import { TabIdContext } from '@renderer/hooks/tab'
 import type * as TabHooks from '@renderer/hooks/tab'
@@ -16,6 +14,8 @@ import {
   WORKSPACE_ENVIRONMENT_CANCELLED_CODE
 } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import { AGENT_SESSION_READINESS_CACHE_KEY } from '@shared/ai/agentSessionReadiness'
 
 import AgentChat from '../AgentChat'
@@ -491,6 +491,33 @@ describe('AgentChat settings panel', () => {
 
     expect(screen.queryByRole('button', { name: 'edit topbar agent' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'change topbar model' })).toBeVisible()
+  })
+
+  it('allows switching an empty session workspace in minimal home and locks it once messages exist', () => {
+    const onSessionWorkspaceChange = vi.fn()
+    const renderHome = () => (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <AgentChat
+            conversationBootstrap={createConversationBootstrap()}
+            onSessionWorkspaceChange={onSessionWorkspaceChange}
+          />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+    const view = render(renderHome())
+    expect(screen.queryByRole('button', { name: 'edit topbar agent' })).not.toBeInTheDocument()
+
+    const workspaceButton = screen.getByRole('button', { name: 'change composer workspace' })
+    expect(workspaceButton).toBeEnabled()
+    fireEvent.click(workspaceButton)
+    expect(onSessionWorkspaceChange).toHaveBeenCalledWith('workspace-next')
+
+    partsByMessageIdMock.value = {
+      'message-1': [{ type: 'text', text: 'hello' }]
+    }
+    view.rerender(renderHome())
+    expect(screen.queryByRole('button', { name: 'change composer workspace' })).not.toBeInTheDocument()
   })
 
   it.each(['claude-code', 'claude', 'codex'] as const)(

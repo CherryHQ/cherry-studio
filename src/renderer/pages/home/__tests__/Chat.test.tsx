@@ -282,28 +282,59 @@ describe('Chat', () => {
     expect(openResourceEditDialogMock).toHaveBeenCalledExactlyOnceWith({ kind: 'assistant', id: 'assistant-1' })
   })
 
-  it('renames the active topic from the top bar when the sidebar is collapsed', async () => {
+  it.each([true, false])(
+    'renames or cancels from the collapsed top bar with message headers %s',
+    async (showHeader) => {
+      const user = userEvent.setup()
+      MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+      MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+      MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', showHeader)
+      const view = render(<Chat activeTopic={topic} sidebarOpen={false} />)
+      const renameTitle = () => screen.getByRole('button', { name: /(?:Edit conversation name|编辑对话名): Topic/i })
+      await user.click(renameTitle())
+
+      let dialog = screen.getByRole('dialog')
+      let input = within(dialog).getByRole('textbox')
+      expect(input).toHaveValue('Topic')
+      await user.clear(input)
+      await user.type(input, 'Cancelled Topic')
+      await user.click(within(dialog).getByRole('button', { name: /^(?:cancel|取消)$/i }))
+      expect(updateTopicMock).not.toHaveBeenCalled()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(renameTitle()).toHaveTextContent('Topic')
+
+      await user.click(renameTitle())
+      dialog = screen.getByRole('dialog')
+      input = within(dialog).getByRole('textbox')
+      expect(input).toHaveValue('Topic')
+      await user.clear(input)
+      await user.type(input, 'Renamed Topic')
+      await user.click(within(dialog).getByRole('button', { name: /^(?:save|保存)$/i }))
+
+      expect(updateTopicMock).toHaveBeenCalledExactlyOnceWith('topic-1', {
+        name: 'Renamed Topic',
+        isNameManuallyEdited: true
+      })
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      view.rerender(<Chat activeTopic={{ ...topic, name: 'Renamed Topic' }} sidebarOpen={false} />)
+      expect(screen.getByRole('button', { name: /: Renamed Topic$/i })).toHaveTextContent('Renamed Topic')
+    }
+  )
+
+  it('keeps the hidden-header title keyboard accessible after remounting', async () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    const view = render(<Chat activeTopic={topic} sidebarOpen={false} />)
+    view.unmount()
     render(<Chat activeTopic={topic} sidebarOpen={false} />)
 
-    const bar = within(screen.getByTestId('chat-navbar'))
-    await user.click(bar.getByRole('button', { name: /(?:Edit conversation name|编辑对话名): Topic/i }))
-
-    const dialog = screen.getByRole('dialog')
-    const input = within(dialog).getByRole('textbox')
-    expect(input).toHaveValue('Topic')
-
-    await user.clear(input)
-    await user.type(input, 'Renamed Topic')
-    await user.click(within(dialog).getByRole('button', { name: /^(?:save|保存)$/i }))
-
-    expect(updateTopicMock).toHaveBeenCalledExactlyOnceWith('topic-1', {
-      name: 'Renamed Topic',
-      isNameManuallyEdited: true
-    })
-    expect(toast.success).toHaveBeenCalled()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.tab()
+    await user.tab()
+    expect(screen.getByRole('button', { name: /(?:Edit conversation name|编辑对话名): Topic/i })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(within(screen.getByRole('dialog')).getByRole('textbox')).toHaveValue('Topic')
   })
 
   it('keeps the rename dialog open on failure and closes it when the active topic changes', async () => {

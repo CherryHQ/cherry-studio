@@ -61,7 +61,38 @@ icon: bridge
 
 ## 使用场景：让本机脚本调用模型
 
-先在【设置】→【模型服务】确认模型可以正常对话，再启动统一网关。脚本只保存本机网关地址和密钥，先请求模型列表，再发送一句短文本。接入完整程序前，确认客户端支持 OpenAI 或 Anthropic 兼容接口。
+打开【启动台】→【统一网关】→【API 文档】，查看当前版本支持的路径、参数和响应格式。外部程序可以通过网关列出模型、发送聊天请求。桌面应用的内部接口仅供应用自身使用。接入实验性功能前，先在 API 文档中核对是否有对应的公开接口。
+
+把下面的代码保存为 `gateway.py`，在运行 Cherry Studio 的电脑上用 Python 3 执行。输入网关页面显示的本机端口和**网关 API 密钥**。如果本机地址是 `http://127.0.0.1:23333/v1`，端口就填 `23333`。
+
+```python
+import json
+from getpass import getpass
+from urllib.request import Request, urlopen
+
+port = int(input("Gateway port: "))
+base = f"http://127.0.0.1:{port}/v1"
+headers = {"Authorization": "Bearer " + getpass("Gateway API key: ")}
+with urlopen(Request(f"{base}/models", headers=headers), timeout=10) as response:
+    ids = [model["id"] for model in json.load(response)["data"]]
+
+print(*ids, sep="\n")
+model = input("Text model ID (Enter to stop): ").strip()
+if not model:
+    raise SystemExit
+if model not in ids:
+    raise SystemExit("Copy a full ID from the list.")
+
+body = {"model": model, "messages": [{"role": "user", "content": "Reply with OK"}], "stream": False}
+headers["Content-Type"] = "application/json"
+request = Request(f"{base}/chat/completions", data=json.dumps(body).encode(), headers=headers)
+with urlopen(request, timeout=60) as response:
+    print(json.load(response)["choices"][0]["message"]["content"])
+```
+
+脚本先请求 `GET /v1/models`。如果只需检查连接，看到模型提示后直接按回车。如果列表为空，请在【设置】→【模型服务】检查服务商和模型是否已启用。
+
+要验证生成，请复制列表中一个聊天模型的完整 `id`，保留冒号前的服务商标识。脚本通过 `POST /v1/chat/completions` 将一条消息发给所选服务商并打印回复。请求不包含桌面端当前会话的历史记录。这一步可能产生费用。
 
 | 配置 | 建议起点 | 作用 | 注意事项 |
 | ------ | ---------- | --------- | ----------------- |

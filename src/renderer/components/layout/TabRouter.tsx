@@ -1,5 +1,5 @@
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { DialogPortalContainerProvider, PortalContainerProvider } from '@cherrystudio/ui'
 import { CommandFocusScope } from '@renderer/components/command'
@@ -132,10 +132,12 @@ const TabRouteSlot = ({
   const onCrossSlotNavigateRef = useRef(onCrossSlotNavigate)
   keepAliveRoutesRef.current = keepAliveRoutes
   isSlotSelectedRef.current = isSlotSelected
-  isActiveRef.current = isActive
   targetUrlRef.current = targetUrl
   onSlotUrlChangeRef.current = onSlotUrlChange
   onCrossSlotNavigateRef.current = onCrossSlotNavigate
+  useLayoutEffect(() => {
+    isActiveRef.current = isActive
+  }, [isActive])
 
   const replacementRef = useRef<{ from: string; to: string } | undefined>(undefined)
   // Each slot owns its router and replacement tracking for the same lifetime.

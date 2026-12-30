@@ -74,6 +74,8 @@ import {
   kiloAcpAdapter,
   kiloModelProfile,
   readKiloSkills,
+  mimoCodeAcpAdapter,
+  mimoCodeModelProfile,
   openCodeAcpAdapter,
   openCodeModelProfile,
   readOpenCodeGoSubscriptionUsage,
@@ -227,6 +229,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     }
   ],
   ['kilo', { profile: kiloModelProfile, readSkills: readKiloSkills, protocol: kiloAcpAdapter }],
+  ['mimocode', { profile: mimoCodeModelProfile, protocol: mimoCodeAcpAdapter }],
   [
     glmCli.id,
     {
