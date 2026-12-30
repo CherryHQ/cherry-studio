@@ -1,4 +1,4 @@
-import { buttonContent, GEN_UI_FIELD_TYPES, type GenUiFieldType } from './catalog'
+import { GEN_UI_FIELD_TYPES, type GenUiFieldType, isButtonContent } from './catalog'
 import { genUiPlaceholders } from './form'
 import { genUiImageSource } from './image'
 import { type GenUiInput, type GenUiInputElement, MAX_DEPTH } from './schema'
@@ -13,7 +13,8 @@ const compositionErrors = {
   row: 'A TableRow must belong to a Table and have exactly one child per column.',
   table: 'A Table accepts only TableRow children and needs distinct column keys.',
   filter: 'A filter needs a Select or RadioGroup outside the filtered table and a matching column key.',
-  buttonContent: 'A Button accepts only inline Text, Icon and Badge children.',
+  buttonContent: 'Use only Text, Icon and Badge inside a Button, optionally grouped by auto-height Stack or Grid.',
+  menu: 'A Menu accepts only direct Button children with nonempty labels.',
   chatButton: 'Use a message on each chat Button. Only plugin hosts can bind an actionRef.',
   data: 'Supply a scalar of the declared sort or filter type for each referenced column, or null.',
   depth: `Nest elements at most ${MAX_DEPTH} levels deep.`
@@ -52,16 +53,16 @@ export function collectGenUiIssues(
   const fields = new Map<string, GenUiFieldType>()
   for (const element of elements) {
     for (const child of 'children' in element ? (element.children ?? []) : []) {
-      const childType = byId.get(child)?.type
-      if (!childType) {
+      const target = byId.get(child)
+      if (!target) {
         issues.push({ code: 'missing_child', id: element.id, childId: child })
         continue
       }
       if (parents.has(child)) issues.push({ code: 'duplicate_child', childId: child })
       else parents.set(child, element.id)
-      if (element.type === 'Button' && !buttonContent.has(childType))
-        issues.push({ code: 'invalid_composition', id: element.id, reason: 'buttonContent' })
-      if (element.type === 'Tabs' && childType !== 'Tab')
+      if (element.type === 'Menu' && (target.type !== 'Button' || !target.props.label.trim()))
+        issues.push({ code: 'invalid_composition', id: element.id, reason: 'menu' })
+      if (element.type === 'Tabs' && target.type !== 'Tab')
         issues.push({ code: 'tabs_invalid_child', id: element.id, childId: child })
     }
     if (!isField(element)) continue
@@ -157,6 +158,8 @@ export function collectGenUiIssues(
     while (id !== undefined && id !== element.id && !ancestors.has(id)) {
       ancestors.add(id)
       const ancestor = byId.get(id)
+      if (ancestor?.type === 'Button' && !isButtonContent(element))
+        issues.push({ code: 'invalid_composition', id, reason: 'buttonContent' })
       if (ancestor?.type === 'Table' && isField(element) && ancestor.props.filter?.field === element.props.name) {
         issues.push({ code: 'invalid_composition', id, reason: 'filter' })
       }
