@@ -1180,6 +1180,45 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1229', 'daily-20261229'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-223',
+    title:
+      'Edit Model price fields keep an incomplete numeric draft (1e- or a lone minus) on ArrowUp and ArrowDown instead of stepping onto the zero lower bound or from zero, restore the pre-edit price on blur without saving a guessed one, and still step an empty field onto the zero lower bound',
+    tasks: ['settings', 'daily-1230', 'daily-20261230'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-224',
+    title: 'Markdown export and copy keep nested code fences verbatim and only process the citations outside them',
+    tasks: ['chat-core', 'daily-1230', 'daily-20261230'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-225',
+    title:
+      'A quota rejection that arrives with HTTP 400 shows only the quota diagnosis and recovery in the chat error card without the generic HTTP 400 request troubleshooting, while a plain bad request with the same status keeps that advice',
+    tasks: ['chat-core', 'daily-1230', 'daily-20261230'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-226',
+    title:
+      'DashScope moderation HTTP 400 (code or type data_inspection_failed, the inappropriate-content sentence, or a data:-prefixed gateway frame) shows the content-filter diagnosis with the provider explanation and no HTTP 400 request advice or settings recovery, while an ordinary validation 400 keeps them',
+    tasks: ['chat-core', 'daily-1230', 'daily-20261230'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-227',
+    title:
+      'Local Agents lists the built-in CodeBuddy runtime as WorkBuddy Code, keeps a user-defined name, maps the saved legacy default names and labels its CLI config files with the new name',
+    tasks: ['settings', 'daily-1230', 'daily-20261230'],
+    phase: 'settings',
+    capabilities: []
   }
 ] as const
 

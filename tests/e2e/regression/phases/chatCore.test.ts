@@ -23,6 +23,7 @@ import { branchPreviewNulText } from '../scenarios/branchPreviewNulText'
 import { chatEfficiency } from '../scenarios/chatEfficiency'
 import { chatImageGeneration } from '../scenarios/chatImageGeneration'
 import { codeBlockToolbar } from '../scenarios/codeBlockToolbar'
+import { dashscopeModerationError } from '../scenarios/dashscopeModerationError'
 import { deleteMessageBranch } from '../scenarios/deleteMessageBranch'
 import { documentAttachments } from '../scenarios/documentAttachments'
 import { dragDropPasteAttachments } from '../scenarios/dragDropPasteAttachments'
@@ -32,12 +33,14 @@ import { htmlArtifactPreview } from '../scenarios/htmlArtifactPreview'
 import { imageAttachments } from '../scenarios/imageAttachments'
 import { internalRouteLinks } from '../scenarios/internalRouteLinks'
 import { manageChatContext } from '../scenarios/manageChatContext'
+import { markdownExportFencedCitations } from '../scenarios/markdownExportFencedCitations'
 import { mcpPromptsAndResources } from '../scenarios/mcpPromptsAndResources'
 import { messageBranches } from '../scenarios/messageBranches'
 import { messageOperations } from '../scenarios/messageOperations'
 import { messageTokenDetails } from '../scenarios/messageTokenDetails'
 import { polishPrompt } from '../scenarios/polishPrompt'
 import { providerRequestHeaderError } from '../scenarios/providerRequestHeaderError'
+import { quotaErrorWithoutHttp400Advice } from '../scenarios/quotaErrorWithoutHttp400Advice'
 import { savedErrorStatusCode } from '../scenarios/savedErrorStatusCode'
 import { searchAndFetch } from '../scenarios/searchAndFetch'
 import { searchChatMessages } from '../scenarios/searchChatMessages'
@@ -943,4 +946,19 @@ test(...caseDefinition('MP-207'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-220'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(6 * 60_000)
   await providerRequestHeaderError(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-224'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await markdownExportFencedCitations(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-225'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await quotaErrorWithoutHttp400Advice(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-226'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await dashscopeModerationError(app, mainWindow, testInfo)
 })
