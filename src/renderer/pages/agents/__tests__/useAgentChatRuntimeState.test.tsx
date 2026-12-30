@@ -20,6 +20,7 @@ import en from '@renderer/i18n/locales/en-us.json'
 import zh from '@renderer/i18n/locales/zh-cn.json'
 import type * as RendererIpc from '@renderer/ipc'
 import { takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type * as ToastServiceModule from '@renderer/services/toast'
@@ -91,6 +92,7 @@ vi.mock('@renderer/ipc', async (importOriginal) => ({
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
   useAgentSessionParts: mocks.useAgentSessionParts
 }))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
 
 vi.mock('@renderer/hooks/useChatWithHistory', () => ({
   useChatWithHistory: mocks.useChatWithHistory
@@ -1190,6 +1192,29 @@ describe('useAgentChatRuntimeState', () => {
     })
   })
 
+  it.each([
+    ['AGENT_PROVIDER_DISABLED', 'error.provider_disabled'],
+    ['AGENT_MODEL_DISABLED', 'settings.doctor.error_category.model']
+  ])('keeps a rejected draft unsent and opens its provider settings for %s', async (reason, title) => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    mocks.streamOpen.mockRejectedValueOnce(new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, reason, { reason }))
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        modelId: 'ollama::gemma3:27b',
+        sessionMessagesEnabled: true,
+        reservedMessages: []
+      })
+    )
+    await act(async () => expect(await result.current.sendMessage({ text: 'Hello' })).toBe(false))
+    expect(mocks.toastWarning).toHaveBeenCalledWith(expect.objectContaining({ title }))
+    mocks.toastWarning.mock.lastCall![0].action.onClick()
+    expect(openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=ollama')
+  })
+
   it('reports a blocked stream open as not sent', async () => {
     mocks.sendTurn.mockResolvedValueOnce(false)
     const { result } = renderHook(() =>
@@ -1708,6 +1733,33 @@ describe('useAgentChatRuntimeState', () => {
     })
 
     expect(result.current.optimisticAskUserQuestionInputsByToolCallId).toEqual({})
+  })
+
+  it('recovers undelivered form answers by field id while keeping notes with the displayed question', async () => {
+    mocks.respondToolApproval.mockResolvedValueOnce({ ok: false, reason: 'undelivered' })
+    const questions = [
+      { ...askUserQuestionInput.questions[0], id: 'logger' },
+      { id: 'level', question: 'Log level?', header: 'Level', options: [], multiSelect: false }
+    ]
+    const part = makeAskUserQuestionPart({ input: { questions } })
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+
+    await act(async () => {
+      await result.current.respondToolApproval({
+        ...makeAskUserQuestionApproval(part),
+        updatedInput: {
+          questions,
+          answers: { logger: 'Winston', level: 'Warn' },
+          annotations: { 'Choose logger': { notes: 'Keep the wrapper' } }
+        }
+      })
+    })
+
+    expect(mocks.sendTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'Choose logger\nWinston\nKeep the wrapper\n\nLog level?\nWarn' })
+    )
   })
 
   it('re-sends an answer the dead card cannot deliver as the session message', async () => {
