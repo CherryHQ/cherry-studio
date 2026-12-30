@@ -9,23 +9,26 @@ import {
   type EntryRecord,
   type HookApi
 } from '@earendil-works/pi-durable'
-import { createNodePhotonImages } from '@earendil-works/pi-durable/images/node'
+import { createNodePiImages } from '@earendil-works/pi-durable/images/pi-images/node'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { makeModel } from '@main/ai/__tests__/fixtures/model'
 import {
   clearOutboundMediaVariantCacheForTest,
   DEFAULT_UPSTREAM_BODY_LIMIT,
   outboundMediaBudgetFor,
   RADEON_CLOUD_BODY_LIMIT
 } from '@main/ai/messages/outboundMediaBudget'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import {
   createDurableMediaExtension,
   createDurableMediaTasksExtension,
   IMAGE_OFFLOAD_TASK_NAME,
   planPiDurableImageOffloadEdits,
-  projectPiDurableRequestMessages
+  projectPiDurableRequestMessages,
+  resolvePiDurableMediaPolicy
 } from './durableMediaExtension'
 import { PI_TOOL_IMAGE_RESIZE } from './gatewayModelBinding'
 
@@ -108,6 +111,28 @@ function makeImageToolResult(callId: string, data: string): ToolResultMessage {
 
 afterEach(() => {
   clearOutboundMediaVariantCacheForTest()
+})
+
+describe('resolvePiDurableMediaPolicy', () => {
+  const model = makeModel()
+  const customProviderAt = (baseUrl: string) => ({
+    id: '3f2b8c1e-6a4d-4e0b-9c57-0d1e2f3a4b5c',
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl } }
+  })
+
+  it('gives a custom provider on the Radeon upstream the 5 MiB hard cap and 3 -> 1.5 MiB budget', () => {
+    const policy = resolvePiDurableMediaPolicy(customProviderAt('https://developer.amd.com.cn/radeon/api/v1'), model)
+    expect(policy.bodyLimit).toBe(RADEON_CLOUD_BODY_LIMIT)
+    expect(policy.hardBodyLimit).toBe(RADEON_CLOUD_BODY_LIMIT)
+    expect(policy.budget).toEqual(outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT, model))
+  })
+
+  it('keeps the default planning budget without a hard cap for an unrelated custom provider', () => {
+    const policy = resolvePiDurableMediaPolicy(customProviderAt('https://api.example.com/v1'), model)
+    expect(policy.bodyLimit).toBe(DEFAULT_UPSTREAM_BODY_LIMIT)
+    expect(policy).not.toHaveProperty('hardBodyLimit')
+    expect(policy.budget).toEqual(outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT, model))
+  })
 })
 
 describe('planPiDurableImageOffloadEdits', () => {
@@ -660,7 +685,7 @@ describe('DurableBackend multi-root task registration', () => {
   it('expresses PI_TOOL_IMAGE_RESIZE.maxBytes in pi-durable base64Length units for 1 MiB raw images (Finding #8)', async () => {
     expect(PI_TOOL_IMAGE_RESIZE.maxBytes).toBe(Math.ceil((1024 * 1024) / 3) * 4)
 
-    const processor = await createNodePhotonImages({ worker: false })
+    const processor = await createNodePiImages({ worker: false })
     // Build a valid ~880 KiB PNG (between 768 KiB false ceiling and 1 MiB raw) using incompressible RGB noise.
     const pngMid = await sharp(randomBytes(540 * 540 * 3), { raw: { width: 540, height: 540, channels: 3 } })
       .png()
@@ -673,6 +698,21 @@ describe('DurableBackend multi-root task registration', () => {
     expect(prepared?.mimeType).toBe('image/png')
     expect(prepared?.convertedFrom).toBeUndefined()
     expect(prepared?.resized).toBeUndefined()
+  })
+
+  it('fits an oversized image within PI_TOOL_IMAGE_RESIZE using createNodePiImages', async () => {
+    const processor = await createNodePiImages({ idleMs: 100 })
+    const largePng = await sharp(randomBytes(2400 * 1600 * 3), { raw: { width: 2400, height: 1600, channels: 3 } })
+      .png({ compressionLevel: 1 })
+      .toBuffer()
+    expect(largePng.byteLength).toBeGreaterThan(1024 * 1024)
+
+    const prepared = await processor.prepare(largePng, 'image/png', PI_TOOL_IMAGE_RESIZE)
+    expect(prepared).toBeDefined()
+    expect(prepared!.data.length).toBeLessThanOrEqual(PI_TOOL_IMAGE_RESIZE.maxBytes)
+    expect(prepared!.resized).toBeDefined()
+    expect(prepared!.resized!.to.width).toBeLessThanOrEqual(PI_TOOL_IMAGE_RESIZE.maxWidth)
+    expect(prepared!.resized!.to.height).toBeLessThanOrEqual(PI_TOOL_IMAGE_RESIZE.maxHeight)
   })
 
   it('skips entry scans under budget in afterTools and stops descending scans at latestHead when offloading (Finding #13)', async () => {
