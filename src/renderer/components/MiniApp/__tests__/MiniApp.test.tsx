@@ -66,15 +66,15 @@ vi.mock('@logger', () => ({
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems
+    contributions
   }: {
     children: ReactNode
-    extraItems: Array<{ id: string; label: string; onSelect: () => void }>
+    contributions: Array<{ id: string; label: string; run: () => void }>
   }) => (
     <div>
       {children}
-      {extraItems.map((item) => (
-        <button key={item.id} type="button" onClick={item.onSelect}>
+      {contributions.map((item) => (
+        <button key={item.id} type="button" onClick={item.run}>
           {item.label}
         </button>
       ))}

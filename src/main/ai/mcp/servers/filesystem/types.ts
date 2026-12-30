@@ -6,23 +6,21 @@ import { loggerService } from '@logger'
 import { getBinaryExecutionEnv } from '@main/utils/binaryEnv'
 import { getBinaryPath } from '@main/utils/binaryResolver'
 import { canonicalizePathForContainment, isOutsidePath } from '@main/utils/file'
+import { MB } from '@shared/utils/constants'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 export const logger = loggerService.withContext('Mcp:FileSystemServer')
 
 // Constants
 export const MAX_LINE_LENGTH = 2000
 export const DEFAULT_READ_LIMIT = 2000
+export const MAX_READ_FILE_BYTES = 50 * MB
 export const MAX_FILES_LIMIT = 100
 export const MAX_GREP_MATCHES = 100
+export const RIPGREP_TIMEOUT_MS = 30_000
+const RIPGREP_STDERR_LIMIT = 8 * 1024
 
 // Common types
-export interface FileInfo {
-  path: string
-  type: 'file' | 'directory'
-  size?: number
-  modified?: Date
-}
-
 export interface GrepMatch {
   file: string
   line: number
@@ -209,7 +207,7 @@ export const BlockAnchorReplacer: Replacer = function* (content, find) {
     return
   }
 
-  let bestMatch: { startLine: number; endLine: number } | null = null
+  const bestMatches: typeof candidates = []
   let maxSimilarity = -1
 
   for (const candidate of candidates) {
@@ -237,29 +235,20 @@ export const BlockAnchorReplacer: Replacer = function* (content, find) {
 
     if (similarity > maxSimilarity) {
       maxSimilarity = similarity
-      bestMatch = candidate
+      bestMatches.length = 0
     }
+    if (similarity === maxSimilarity) bestMatches.push(candidate)
   }
 
-  if (maxSimilarity >= MULTIPLE_CANDIDATES_SIMILARITY_THRESHOLD && bestMatch) {
-    const { startLine, endLine } = bestMatch
-    let matchStartIndex = 0
-    for (let k = 0; k < startLine; k++) {
-      matchStartIndex += originalLines[k].length + 1
-    }
-    let matchEndIndex = matchStartIndex
-    for (let k = startLine; k <= endLine; k++) {
-      matchEndIndex += originalLines[k].length
-      if (k < endLine) {
-        matchEndIndex += 1
-      }
-    }
-    yield content.substring(matchStartIndex, matchEndIndex)
+  if (maxSimilarity < MULTIPLE_CANDIDATES_SIMILARITY_THRESHOLD) return
+  for (const { startLine, endLine } of bestMatches) {
+    yield originalLines.slice(startLine, endLine + 1).join('\n')
   }
 }
 
+const normalizeWhitespace = (text: string) => text.replace(/\s+/g, ' ').trim()
+
 export const WhitespaceNormalizedReplacer: Replacer = function* (content, find) {
-  const normalizeWhitespace = (text: string) => text.replace(/\s+/g, ' ').trim()
   const normalizedFind = normalizeWhitespace(find)
 
   const lines = content.split('\n')
@@ -269,16 +258,12 @@ export const WhitespaceNormalizedReplacer: Replacer = function* (content, find) 
       yield line
     } else {
       const normalizedLine = normalizeWhitespace(line)
-      if (normalizedLine.includes(normalizedFind)) {
+      if (normalizedFind && normalizedLine.includes(normalizedFind)) {
         const words = find.trim().split(/\s+/)
         if (words.length > 0) {
           const pattern = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')
           try {
-            const regex = new RegExp(pattern)
-            const match = line.match(regex)
-            if (match) {
-              yield match[0]
-            }
+            for (const match of line.matchAll(new RegExp(pattern, 'g'))) yield match[0]
           } catch {
             // Invalid regex pattern, skip
           }
@@ -486,9 +471,9 @@ export function replaceWithFuzzyMatch(
     throw new Error('old_string and new_string must be different')
   }
 
-  let notFound = true
-
   for (const replacer of ALL_REPLACERS) {
+    // A weaker match must never break a tie found by a more specific replacer.
+    let match: string | undefined
     for (const search of replacer(content, oldString)) {
       // Replacers can yield the empty string: TrimmedBoundaryReplacer trims a
       // whitespace-only old_string to '' and content.includes('') is always
@@ -497,29 +482,32 @@ export function replaceWithFuzzyMatch(
       // would interleave new_string between every character; the single-match
       // path only avoided that by accident (indexOf('') never equals
       // lastIndexOf('')). Skip empty candidates so neither path consumes one.
-      if (search === '') continue
+      if (search === '' || search === match) continue
       const index = content.indexOf(search)
       if (index === -1) continue
-      notFound = false
-      if (replaceAll) {
-        // split/join keeps newString literal. String.prototype.replaceAll
-        // expands `$`-patterns ($&, $', $`, $$) in its replacement argument, so
-        // a replacement that legitimately contains one would be rewritten to
-        // the matched or surrounding text instead of being written verbatim.
-        return content.split(search).join(newString)
+      if (!replaceAll && (match !== undefined || index !== content.lastIndexOf(search))) {
+        throw new Error(
+          'Found multiple matches for old_string. Provide more surrounding lines in old_string to identify the correct match.'
+        )
       }
-      const lastIndex = content.lastIndexOf(search)
-      if (index !== lastIndex) continue
-      return content.substring(0, index) + newString + content.substring(index + search.length)
+      match = search
+      if (replaceAll) break
     }
+    if (match === undefined) continue
+
+    // Matching boundary lines alone can hide edits made since the caller read the file.
+    if (
+      (replacer === BlockAnchorReplacer || replacer === ContextAwareReplacer) &&
+      normalizeWhitespace(match) !== normalizeWhitespace(oldString)
+    ) {
+      continue
+    }
+
+    // Both paths must write replacement text such as `$&` literally.
+    return replaceAll ? content.split(match).join(newString) : content.replace(match, () => newString)
   }
 
-  if (notFound) {
-    throw new Error('old_string not found in content')
-  }
-  throw new Error(
-    'Found multiple matches for old_string. Provide more surrounding lines in old_string to identify the correct match.'
-  )
+  throw new Error('old_string not found in content')
 }
 
 // ============================================================================
@@ -585,4 +573,82 @@ export async function runRipgrep(args: string[], options: RipgrepOptions = {}): 
       resolve({ ok: true, stdout, stderr, exitCode: code })
     })
   })
+}
+
+export interface RipgrepStreamResult {
+  /** `false` when the ripgrep binary could not be started. */
+  started: boolean
+  /** `null` when ripgrep was killed: by the timeout, or because the consumer stopped reading early. */
+  exitCode: number | null
+  /** The first {@link RIPGREP_STDERR_LIMIT} characters of stderr. */
+  stderr: string
+  timedOut: boolean
+}
+
+export interface RipgrepStream {
+  /** ripgrep's stdout, one line at a time. Leaving the loop early kills ripgrep. */
+  lines: AsyncGenerator<string>
+  /** Settles once ripgrep has exited. */
+  result: Promise<RipgrepStreamResult>
+}
+
+export async function streamRipgrep(
+  args: string[],
+  options: { timeoutMs: number; cwd?: string }
+): Promise<RipgrepStream> {
+  const ripgrepBinaryPath = await getRipgrepBinaryPath()
+  const child = spawn(ripgrepBinaryPath, args, {
+    cwd: options.cwd ?? process.cwd(),
+    env: { ...process.env, ...getBinaryExecutionEnv() },
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+
+  let timedOut = false
+  let stderr = ''
+  const timer = setTimeout(() => {
+    timedOut = true
+    child.kill('SIGKILL')
+  }, options.timeoutMs)
+
+  let stderrRemaining = RIPGREP_STDERR_LIMIT
+  child.stderr.setEncoding('utf-8')
+  child.stderr.on('data', (chunk: string) => {
+    if (stderrRemaining <= 0) return
+    stderr += chunk.slice(0, clampSurrogateBoundary(chunk, stderrRemaining))
+    // Count discarded units too so a later chunk cannot fill the gap left by a split pair.
+    stderrRemaining -= chunk.length
+  })
+
+  const result = new Promise<RipgrepStreamResult>((resolve) => {
+    child.on('error', () => {
+      clearTimeout(timer)
+      resolve({ started: false, exitCode: null, stderr, timedOut })
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve({ started: true, exitCode: code, stderr, timedOut })
+    })
+  })
+
+  async function* readLines(): AsyncGenerator<string> {
+    child.stdout.setEncoding('utf-8')
+    let pending = ''
+    try {
+      for await (const chunk of child.stdout as AsyncIterable<string>) {
+        // Split only the new chunk: re-splitting `pending + chunk` rescans a long line on every chunk.
+        const lines = chunk.split('\n')
+        lines[0] = pending + lines[0]
+        pending = lines.pop() ?? ''
+        yield* lines
+      }
+      // ripgrep newline-terminates every record, so a trailing fragment after the timeout kill is a half-written one.
+      if (pending && !timedOut) yield pending
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL')
+      }
+    }
+  }
+
+  return { lines: readLines(), result }
 }

@@ -4,6 +4,8 @@ import type { Client } from '@modelcontextprotocol/client'
 
 import type { McpResourceObservation, McpResourceObservationState } from './McpConnection'
 
+export const MAX_RESOURCE_OBSERVATIONS = 128
+
 type Listener = (state: McpResourceObservationState) => void
 interface Observation {
   controller: AbortController
@@ -23,7 +25,8 @@ export class ResourceObservations {
     if (this.closed) throw new Error('MCP connection is closed')
     let observation = this.observations.get(uri)
     if (!observation || observation.controller.signal.aborted) {
-      if (!observation && this.observations.size >= 128) throw new Error('MCP resource observation limit reached')
+      if (!observation && this.observations.size >= MAX_RESOURCE_OBSERVATIONS)
+        throw new Error('MCP resource observation limit reached')
       const previous = observation?.done
       observation = {
         controller: new AbortController(),

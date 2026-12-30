@@ -5,63 +5,111 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
-import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import {
   getLocalAgentModelSelection,
   localAgentModelConfig,
   type LocalAgentAccount,
   type LocalAgentConfiguration,
-  type LocalAgentModelSelection,
-  LocalAgentModelSelectionSchema
+  type LocalAgentModelSelection
 } from '@shared/ai/localAgent'
+
+import {
+  inspectTurnBranchTx,
+  planSessionTransitionTx,
+  resolveBranchContextAllocationTx,
+  resolveBranchOwnershipTx
+} from './threadOwnership'
 
 export type LocalLaunchTarget = {
   providerId: string
   model: LocalAgentModelSelection
+  sessionModelOverride?: boolean
   env: LocalAgentConfiguration['env']
   account?: LocalAgentAccount
   encryptedEnv: string | null
-} & ({ kind: 'new'; replaces?: AgentSessionContextRow } | { kind: 'resume'; context: AgentSessionContextRow })
+} & (
+  | {
+      kind: 'new'
+      handoffCutoffMessageId?: string | null
+      supersedesPriorSessionContexts?: boolean
+      replaces?: AgentSessionContextRow
+    }
+  | { kind: 'resume'; context: AgentSessionContextRow }
+)
 
-function resolveLocalContextTx(tx: DbOrTx, sessionId: string, head?: string) {
+function resolveLocalOwnershipTx(tx: DbOrTx, sessionId: string, head?: string) {
   const anchor = head ?? getAgentSessionHead(tx, sessionId)
-  const context = anchor && contexts.branchTx(tx, sessionId, anchor)
-  if (!context) return
-  const backend = contexts.backendTx(tx, context.backendId)
-  if (backend.locator.kind === 'local' && backend.localProviderId) {
-    return { context, providerId: backend.localProviderId }
+  if (!anchor) return undefined
+  const view = inspectTurnBranchTx(tx, sessionId, anchor, 'local')
+  return {
+    branchHead: view.settledHead,
+    branchContext: view.branchContext,
+    hasVisibleHistory: view.hasVisibleHistory
+  }
+}
+
+export function resolveLocalContext(sessionId: string, head?: string) {
+  const ownership = resolveLocalOwnershipTx(application.get('DbService').getDb(), sessionId, head)
+  const row = ownership?.branchContext?.row
+  if (row?.runtimeKind === 'local' && row.localProviderId) {
+    return { context: row, providerId: row.localProviderId }
   }
   return undefined
 }
 
-export function resolveLocalContext(sessionId: string, head?: string) {
-  return resolveLocalContextTx(application.get('DbService').getDb(), sessionId, head)
-}
-
-export function resolveLocalLaunch(sessionId: string, agentId: string, head?: string) {
-  const selected = resolveLocalContext(sessionId, head)
+export function resolveLocalLaunch(
+  sessionId: string,
+  agentId: string,
+  head?: string,
+  options?: { headless?: boolean }
+) {
   const binding = agentProviderService.getProjection(agentId)
   if (!binding?.enabled) return
-  const providerId = selected?.providerId ?? binding.providerId
+  const providerId = binding.providerId
   const provider = agentProviderService.getProviderConfiguration(providerId)
   if (!provider) return
-  const model =
-    selected && providerId !== binding.providerId
-      ? LocalAgentModelSelectionSchema.parse(selected.context.localModel)
-      : getLocalAgentModelSelection(binding)
+  const db = application.get('DbService').getDb()
+  const sessionModel = !options?.headless && sessionId ? agentSessionService.getLocalModelTx(db, sessionId) : undefined
+  const model = sessionModel ?? getLocalAgentModelSelection(binding)
   const identity = {
     providerId,
     model,
+    sessionModelOverride: Boolean(sessionModel),
     env: provider.env,
     account: provider.account,
     encryptedEnv: provider.encryptedEnv
   }
-  const target: LocalLaunchTarget = selected
-    ? { ...identity, kind: 'resume', context: selected.context }
-    : { ...identity, kind: 'new' }
+  const anchor = sessionId ? (head ?? getAgentSessionHead(db, sessionId)) : undefined
+  const transition = anchor
+    ? planSessionTransitionTx(
+        db,
+        sessionId,
+        {
+          kind: 'local',
+          localProviderId: providerId
+        },
+        anchor
+      )
+    : undefined
+  const plan = transition?.plan
+  const target: LocalLaunchTarget =
+    plan?.kind === 'reuse' || plan?.kind === 'resume_with_delta'
+      ? { ...identity, kind: 'resume', context: contexts.context(plan.context.id) }
+      : {
+          ...identity,
+          kind: 'new',
+          ...(plan?.kind === 'create_fresh' && {
+            handoffCutoffMessageId: plan.handoffCutoffMessageId,
+            supersedesPriorSessionContexts: plan.supersedesPriorSessionContexts
+          })
+        }
   return {
     target,
+    hasVisibleHistory: transition?.hasVisibleHistory ?? false,
+    latestContext: transition?.latestContext,
     config: {
       ...resolveLocalAgentCredentials(provider),
       ...localAgentModelConfig(model),
@@ -80,21 +128,20 @@ export function localBindingMatches(
   target: LocalLaunchTarget,
   binding: ReturnType<typeof agentProviderService.getBinding>,
   browserControl: LocalAgentConfiguration['browserControl'],
-  tx: DbOrTx = application.get('DbService').getDb()
+  sessionModel?: LocalAgentModelSelection
 ): boolean {
-  if (!binding?.enabled || binding.browserControl !== browserControl) return false
-  const currentProvider = target.providerId === binding.providerId
-  const provider = currentProvider ? binding : agentProviderService.getProviderConfigurationTx(tx, target.providerId)
-  if (
-    !provider ||
-    target.encryptedEnv !== provider.encryptedEnv ||
-    !isDeepStrictEqual(target.account, provider.account) ||
-    !isDeepStrictEqual(target.env, provider.env)
-  )
+  if (!binding?.enabled || binding.browserControl !== browserControl || target.providerId !== binding.providerId) {
     return false
-  if (currentProvider) return isDeepStrictEqual(target.model, getLocalAgentModelSelection(binding))
-  const context = target.kind === 'resume' ? target.context : target.replaces
-  return !!context && isDeepStrictEqual(target.model, context.localModel)
+  }
+  if (
+    target.encryptedEnv !== binding.encryptedEnv ||
+    !isDeepStrictEqual(target.account, binding.account) ||
+    !isDeepStrictEqual(target.env, binding.env)
+  ) {
+    return false
+  }
+  if (Boolean(target.sessionModelOverride) !== Boolean(sessionModel)) return false
+  return isDeepStrictEqual(target.model, sessionModel ?? getLocalAgentModelSelection(binding))
 }
 
 export function localContext(
@@ -104,35 +151,98 @@ export function localContext(
   target: LocalLaunchTarget,
   browserControl: LocalAgentConfiguration['browserControl'],
   nativeId?: string,
-  provisional?: { id: string; nativeConfirmed: boolean }
+  provisional?: { id: string; nativeConfirmed: boolean },
+  db?: DbOrTx,
+  headless = false
 ) {
-  return application.get('DbService').withWriteTx((tx) => {
+  let detached: ReturnType<typeof contexts.detachBranchTx> | undefined
+  const reserve = (tx: DbOrTx) => {
     const binding = agentProviderService.getBindingTx(tx, agentId)
-    if (!localBindingMatches(target, binding, browserControl, tx)) return
-    const existing = contexts.branchTx(tx, sessionId, anchorMessageId)
-    const backend = contexts.ensureLocalBackendTx(tx, target.providerId)
+    const sessionModel = !headless ? agentSessionService.getLocalModelTx(tx, sessionId) : undefined
+    if (!localBindingMatches(target, binding, browserControl, sessionModel)) return
     const replaces = target.kind === 'new' ? target.replaces : undefined
+    let handoffCutoff: string | null = null
     if (replaces) {
-      if (existing?.id !== replaces.id || existing.backendId !== backend.id) return
-      contexts.detachBranchTx(tx, existing.id)
-    } else if (existing) {
-      if (existing.backendId !== backend.id) throw new Error('The selected branch belongs to another runtime backend')
-      if (!nativeId || !existing.nativeThreadId || existing.nativeThreadId === nativeId) {
-        return isDeepStrictEqual(existing.localModel, target.model)
+      const { branchContext } = resolveBranchOwnershipTx(tx, sessionId, anchorMessageId, 'local')
+      const existing = branchContext?.row
+      const compatibleExisting =
+        existing &&
+        existing.status !== 'reclaimable' &&
+        existing.runtimeKind === 'local' &&
+        existing.localProviderId === target.providerId
           ? existing
-          : contexts.setLocalModelTx(tx, existing.id, target.model)
+          : undefined
+      const transition = !compatibleExisting
+        ? planSessionTransitionTx(tx, sessionId, { kind: 'local', localProviderId: target.providerId }, anchorMessageId)
+        : undefined
+      const matchingActive =
+        transition?.plan.kind === 'reuse' || transition?.plan.kind === 'resume_with_delta'
+          ? contexts.contextTx(tx, transition.plan.context.id)
+          : undefined
+      const targetRow =
+        existing?.id === replaces.id ? existing : matchingActive?.id === replaces.id ? matchingActive : undefined
+      if (!targetRow || targetRow.runtimeKind !== 'local' || targetRow.localProviderId !== target.providerId) {
+        return
       }
+      detached = contexts.detachBranchTx(tx, targetRow.id)
+      handoffCutoff =
+        existing?.id === replaces.id
+          ? (contexts.latestMessageIdForContextTx(tx, sessionId, replaces.id) ?? anchorMessageId)
+          : (transition?.preTurnBranchHead ?? anchorMessageId)
+    } else {
+      const allocation = resolveBranchContextAllocationTx(
+        tx,
+        sessionId,
+        { kind: 'local', localProviderId: target.providerId },
+        anchorMessageId,
+        { canReuse: (row) => !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId }
+      )
+      if (allocation.kind === 'reuse') {
+        return allocation.context
+      }
+      handoffCutoff =
+        target.kind === 'new'
+          ? target.handoffCutoffMessageId !== undefined
+            ? target.handoffCutoffMessageId
+            : allocation.hasVisibleHistory
+              ? anchorMessageId
+              : null
+          : null
     }
-    return contexts.reserveBranchTx(tx, {
+    const reserved = contexts.reserveBranchTx(tx, {
       id: provisional?.id,
       sessionId,
-      backendId: backend.id,
-      anchorMessageId: replaces?.anchorMessageId ?? anchorMessageId,
+      runtimeKind: 'local',
+      localProviderId: target.providerId,
       nativeThreadId: nativeId,
-      bindingState: nativeId && provisional?.nativeConfirmed !== false ? 'bound' : 'pending',
-      localModel: target.model,
-      ...(replaces && { checkpointMapping: { referenceHistory: true } })
+      status: 'pending',
+      ...(handoffCutoff && {
+        handoffCutoffMessageId: handoffCutoff,
+        handoffStatus: 'pending' as const
+      })
     })
+    return reserved
+  }
+  const result = db ? reserve(db) : application.get('DbService').withWriteTx(reserve)
+  if (!db && detached) contexts.notifyReclaimable([detached])
+  return result
+}
+
+/** Reserve a fresh local context for an edit that rebuilds its context from product history. */
+export function reserveLocalBranchTx(tx: DbOrTx, sessionId: string, agentId: string, anchorMessageId: string) {
+  const root = ensureAgentSessionRootTx(tx, sessionId)
+  const existing = resolveBranchOwnershipTx(tx, sessionId, anchorMessageId, 'local').branchContext?.row
+  const providerId =
+    agentProviderService.getBindingTx(tx, agentId)?.providerId ??
+    (existing?.runtimeKind === 'local' ? existing.localProviderId : undefined)
+  if (!providerId) return undefined
+  const cutoff = anchorMessageId && anchorMessageId !== root ? anchorMessageId : null
+  return contexts.reserveBranchTx(tx, {
+    sessionId,
+    runtimeKind: 'local',
+    localProviderId: providerId,
+    status: 'pending',
+    ...(cutoff && { handoffCutoffMessageId: cutoff, handoffStatus: 'pending' as const })
   })
 }
 

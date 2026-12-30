@@ -154,8 +154,8 @@ function modelResponse(request: ChatCompletionRequest): FixtureResponse {
     if (discovered) return call('tool_invoke', { name: discovered, params: { a: 31415, b: 27182 } })
     return call('tool_search', { query: 'get-sum', verbose: true })
   }
-  if (KNOWLEDGE_RECALL_PROMPT.test(prompt) || prompt.startsWith(NOTE_RECALL_PROMPT)) {
-    const { title, marker, query, caseId } = prompt.startsWith(NOTE_RECALL_PROMPT)
+  if (KNOWLEDGE_RECALL_PROMPT.test(prompt) || prompt.includes(NOTE_RECALL_PROMPT)) {
+    const { title, marker, query, caseId } = prompt.includes(NOTE_RECALL_PROMPT)
       ? {
           title: /^MP79 Observatory \d+$/,
           marker: /\bORCHID-\d+-731\b/,
@@ -312,7 +312,7 @@ function modelResponse(request: ChatCompletionRequest): FixtureResponse {
     if (!bash) throw new Error('Steering fixture requires a real Bash tool')
     return { ...call(bash, { command: 'sleep 35' }), content: 'MP144_STEER_ACK' }
   }
-  if (prompt === 'MP144 preserve queued original A') return { content: 'MP144 original A acknowledged' }
+  if (prompt.includes('MP144 preserve queued original A')) return { content: 'MP144 original A acknowledged' }
   if (prompt === 'Reply with the single word OK.') return { content: 'OK' }
   if (prompt === '输出当前时间') return { content: 'Mock clock: 2026-11-16T00:00:00Z' }
   if (
@@ -379,10 +379,20 @@ export function addModelFixtures(mock: LLMock): void {
     },
     response: { content: '红苹果在桌子上。这里有七本蓝色的书。' }
   })
+  // The catalog's bare-text translation echoes may also match this user message.
+  mock.prependFixture({
+    match: {
+      systemMessage: 'Detect the language in the user message.',
+      userMessage:
+        /^(?:CherryStudio Neptune 27182 TRANSLATION_MARKER|Cherry regression PDF: PDF_TRANSLATION_MARKER_314159)$/
+    },
+    response: { content: 'en-us' }
+  })
   mock.addFixture({
     match: {
       systemMessage:
-        /^Your task is to precisely identify the language used in the user's input text[\s\S]*<text>\s*(?:CherryStudio Neptune 27182 TRANSLATION_MARKER|Cherry regression PDF: PDF_TRANSLATION_MARKER_314159)\s*<\/text>/
+        /^Your task is to precisely identify the language used in the user's input text[\s\S]*<text>\s*(?:CherryStudio Neptune 27182 TRANSLATION_MARKER|Cherry regression PDF: PDF_TRANSLATION_MARKER_314159)\s*<\/text>/,
+      userMessage: 'follow system prompt'
     },
     response: { content: 'en-us' }
   })
@@ -407,10 +417,10 @@ export function addModelFixtures(mock: LLMock): void {
           prompt.includes(
             'Use TaskCreate to create exactly three tasks first: Read orchard, Read warehouse, Summarize both.'
           ) ||
-          prompt === 'MP144 preserve queued original A' ||
+          prompt.includes('MP144 preserve queued original A') ||
           Boolean(plan(prompt)) ||
           KNOWLEDGE_RECALL_PROMPT.test(prompt) ||
-          prompt.startsWith(NOTE_RECALL_PROMPT) ||
+          prompt.includes(NOTE_RECALL_PROMPT) ||
           prompt.includes(NEWS_SEARCH_PROMPT) ||
           prompt.startsWith(TOOL_SETTINGS_PROMPT) ||
           prompt.includes(FILE_PROCESSING_PROMPT) ||

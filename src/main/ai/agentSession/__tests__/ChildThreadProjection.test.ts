@@ -13,13 +13,13 @@ import {
 } from '@cherrystudio/agent-runtime'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
-import { preparePiBranch, reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
+import { ensureAgentSessionRootTx, readAgentSessionPath } from '@data/services/agentSessionMessageTree'
+import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import type { AgentChildUpdate } from '@shared/ai/agentChildProjection'
 
-import { savedChildView } from '../childArchive'
 import { ChildThreadProjection } from '../ChildThreadProjection'
 import { prepareNativeSubmission } from '../nativeSubmission'
 import type { MessageDecorator } from '../ThreadMessageProjection'
@@ -47,9 +47,12 @@ function fixture(
     .run()
   const root = randomUUID()
   dbh.db.insert(agentSessionTable).values({ id: root, workspaceId, name: 'Root', orderKey: 'a0' }).run()
-  const parent = preparePiBranch(root)
+  const parent = prepareDurableBranch(root)
   const context = contexts.child(parent.id, 'child', 'spawn', 'Child')
-  const thread = { backendId: runtimeId<'backend'>(parent.backendId), id: runtimeId<'thread'>('child') }
+  const thread = {
+    backendId: runtimeId<'backend'>(parent.durableStoreId ?? parent.id),
+    id: runtimeId<'thread'>('child')
+  }
   let sink!: ObservationSink
   const handle: ThreadHandle = {
     thread,
@@ -277,14 +280,17 @@ it('refreshes committed child display metadata and persists it without new nativ
 // Native retraction must survive a stale archive replay; old rows remain retained off the active path.
 it('persists explicit removals and does not resurrect them after reopening', async () => {
   const f = fixture()
-  const fork = { prefix: { runtime: 'pi', runtimeSessionId: 'original', leafId: 'leaf' } }
-  application.get('DbService').withWriteTx((tx) => contexts.publishBranchTx(tx, f.context.sessionId, 'child', fork))
   await f.projection.attach()
   f.archive.messages = [f.item('native-1', 'withdrawn'), f.item('native-2', 'retained')]
   f.archive.aliases = { 'native-1': 'native-1', 'native-2': 'native-2' }
   for (const item of f.archive.messages) await f.send({ type: 'message.reconcile', message: item })
   await f.projection.flush()
   const retained = f.projection.snapshot().messages[1].id
+  const checkpoint = {
+    checkpoint: { runtime: 'pi-durable' as const, runtimeSessionId: 'original', leafId: 'leaf' },
+    excludedMessageIds: []
+  }
+  application.get('DbService').withWriteTx((tx) => contexts.saveCheckpointTx(tx, f.context.id, retained, checkpoint))
   await f.send({ type: 'message.remove', ref: { session: f.handle.thread, id: runtimeId('native-1') } })
   await f.projection.flush()
   expect(savedChildView(f.context).messages.map((message) => message.id)).toEqual([retained])
@@ -294,7 +300,7 @@ it('persists explicit removals and does not resurrect them after reopening', asy
   projections.push(reopened)
   await reopened.attach()
   expect(reopened.snapshot().messages).toMatchObject([{ id: retained, parts: [{ text: 'retained' }] }])
-  expect(contexts.context(f.context.id).checkpointMapping?.fork).toEqual(fork)
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, retained)).toEqual(checkpoint)
 })
 
 it.each([false, true])(
@@ -507,8 +513,9 @@ it('keeps a committed prompt before its streaming reply through completion and r
   const view = f.projection.snapshot()
   expect(view.messages.map((message) => message.role)).toEqual(['user', 'assistant'])
   const ids = view.messages.map((message) => message.id)
+  const childRoot = ensureAgentSessionRootTx(dbh.db, f.context.sessionId)
   expect(readAgentSessionPath(dbh.db, f.context.sessionId).map((row) => [row.id, row.parentId])).toEqual([
-    [ids[0], f.context.anchorMessageId],
+    [ids[0], childRoot],
     [ids[1], ids[0]]
   ])
 
@@ -558,7 +565,7 @@ it('reuses the saved task prompt when a fresh observer first learns its native m
   projections.push(reopened)
   await reopened.attach()
   expect(reopened.snapshot().messages).toEqual(saved)
-  expect(contexts.context(f.context.id).checkpointMapping?.child?.sources[nativeId]).toBe(saved[0].id)
+  expect(contexts.context(f.context.id).projectionState?.child?.sources[nativeId]).toBe(saved[0].id)
 })
 
 // Catches a persisted wrong parent chain being treated as authoritative on every later reopen.
@@ -588,8 +595,9 @@ it('repairs saved message order from native history without changing product ide
   projections.push(reopened)
   await reopened.attach()
   expect(reopened.snapshot().messages.map((message) => message.id)).toEqual([ids[0], uncovered, ids[1], ids[2]])
+  const childRoot = ensureAgentSessionRootTx(dbh.db, f.context.sessionId)
   expect(readAgentSessionPath(dbh.db, f.context.sessionId).map((row) => [row.id, row.parentId])).toEqual([
-    [ids[0], f.context.anchorMessageId],
+    [ids[0], childRoot],
     [uncovered, ids[0]],
     [ids[1], uncovered],
     [ids[2], ids[1]]
@@ -1057,7 +1065,7 @@ it('projects legacy split rows in native order and preserves their persisted ide
   application.get('DbService').withWriteTx((tx) => {
     messages.saveMessagesTx(tx, {
       sessionId: f.context.sessionId,
-      parentId: f.context.anchorMessageId!,
+      parentId: ensureAgentSessionRootTx(tx, f.context.sessionId),
       messages: [
         {
           id: textId,
@@ -1123,7 +1131,7 @@ it.each(['same-context', 'other-context', 'other-session'] as const)(
         : target === 'other-context'
           ? application
               .get('DbService')
-              .withWriteTx((tx) => reservePiBranchTx(tx, sessionId, user.id, 'another-branch'))
+              .withWriteTx((tx) => reserveDurableBranchTx(tx, sessionId, user.id, 'another-branch'))
           : f.context
     prepareNativeSubmission(owner.sessionId, user.id, owner.id)
     await f.projection.attach()
@@ -1245,7 +1253,7 @@ it('keeps a child observation newer than its pending context read without writin
   reading.resolve({ status: 'unknown', error: { operation: 'contextUsage', code: 'stale', message: 'Old context' } })
   await attaching
   const key = `agent.session.context_usage.${f.context.sessionId}` as const
-  expect(application.get('CacheService').getShared(key)).toEqual({ result: current })
+  expect(application.get('CacheService').getShared(key)).toEqual({ result: current, sessionId: f.context.sessionId })
   expect(readAgentSessionPath(dbh.db, f.context.sessionId)).toEqual([])
   const revision = f.projection.snapshot().revision
   await f.send({ type: 'context.changed', result: current })

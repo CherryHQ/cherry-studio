@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { getVerticalSplitterProps } from '../splitterA11y'
+import { getHorizontalSplitterProps, getVerticalSplitterProps } from '../splitterA11y'
 
 const make = (overrides: Partial<Parameters<typeof getVerticalSplitterProps>[0]> = {}) =>
   getVerticalSplitterProps({ width: 200, min: 100, max: 400, label: 'Resize panel', onResize: vi.fn(), ...overrides })
@@ -55,5 +55,40 @@ describe('getVerticalSplitterProps', () => {
     const event = press(props, 'Enter')
     expect(onResize).not.toHaveBeenCalled()
     expect(event.preventDefault).not.toHaveBeenCalled()
+  })
+})
+
+describe('getHorizontalSplitterProps', () => {
+  it('exposes horizontal separator semantics and inverts ArrowUp/ArrowDown when inverted', () => {
+    const onResize = vi.fn()
+    const props = getHorizontalSplitterProps({
+      height: 240,
+      min: 180,
+      max: 420,
+      label: 'Resize bottom panel',
+      onResize,
+      invert: true
+    })
+
+    expect(props.role).toBe('separator')
+    expect(props['aria-orientation']).toBe('horizontal')
+    expect(props['aria-valuenow']).toBe(240)
+    expect(props['aria-valuemin']).toBe(180)
+    expect(props['aria-valuemax']).toBe(420)
+
+    const pressHorizontal = (key: string) => {
+      const event = { key, preventDefault: vi.fn() } as unknown as KeyboardEvent
+      props.onKeyDown(event)
+      return event
+    }
+
+    pressHorizontal('ArrowUp')
+    expect(onResize).toHaveBeenLastCalledWith(256)
+    pressHorizontal('ArrowDown')
+    expect(onResize).toHaveBeenLastCalledWith(224)
+    pressHorizontal('Home')
+    expect(onResize).toHaveBeenLastCalledWith(180)
+    pressHorizontal('End')
+    expect(onResize).toHaveBeenLastCalledWith(420)
   })
 })

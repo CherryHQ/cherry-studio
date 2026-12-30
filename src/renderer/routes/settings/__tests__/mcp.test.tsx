@@ -1,28 +1,34 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider
+} from '@tanstack/react-router'
 import { act, cleanup, render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SettingsPage from '@renderer/pages/settings/SettingsPage'
-import {
-  OPEN_MAIN_ROUTE_EVENT,
-  type OpenMainRouteEvent,
-  openSettingsTab
-} from '@renderer/services/mainWindowNavigation'
+import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent, openRoute } from '@renderer/services/mainWindowNavigation'
 
-import { Route as MarketplaceRoute } from '../../app/marketplace'
+import { Route as MarketplaceIndexRoute } from '../../app/marketplace.index'
+import { Route as AppMcpDetailRoute } from '../../app/marketplace/mcp.$serverId'
+import { Route as AppMcpIndexRoute } from '../../app/marketplace/mcp.index'
 import { Route } from '../mcp'
 import { redirectToMcpServers } from '../mcp.index'
 import { redirectToMcpProvider } from '../mcp/$'
 import { redirectToMcpCatalog } from '../mcp/builtin'
 import { redirectToMcpSources } from '../mcp/marketplaces'
+import { Route as McpInstallRoute } from '../mcp/mcp-install'
+import { Route as NpxSearchRoute } from '../mcp/npx-search'
 import { Route as ServersRoute } from '../mcp/servers'
 import { Route as DetailRoute } from '../mcp/settings.$serverId'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
-vi.mock('@renderer/pages/settings/McpSettings/McpServersList', () => ({ default: () => <h1>Server content</h1> }))
-vi.mock('@renderer/pages/settings/McpSettings/McpSettings', () => ({ default: () => <h1>Server details</h1> }))
+vi.mock('@renderer/pages/extensions/mcp/McpServersList', () => ({ default: () => <h1>Server content</h1> }))
+vi.mock('@renderer/pages/extensions/mcp/McpSettings', () => ({ default: () => <h1>Server details</h1> }))
 vi.mock('@renderer/pages/marketplace/MarketplacePage', () => ({ default: () => <h1>Marketplace content</h1> }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn().mockResolvedValue(undefined) } }))
 
@@ -40,13 +46,31 @@ function createMcpRouter(initialEntry: string) {
     getParentRoute: () => mcp,
     path: 'servers',
     validateSearch: ServersRoute.options.validateSearch,
-    component: ServersRoute.options.component
+    beforeLoad: (ctx) => {
+      ServersRoute.options.beforeLoad?.(ctx as never)
+    }
   })
   const detail = createRoute({
     getParentRoute: () => mcp,
     path: 'settings/$serverId',
     validateSearch: DetailRoute.options.validateSearch,
-    component: DetailRoute.options.component
+    beforeLoad: (ctx) => {
+      DetailRoute.options.beforeLoad?.(ctx as never)
+    }
+  })
+  const mcpInstall = createRoute({
+    getParentRoute: () => mcp,
+    path: 'mcp-install',
+    beforeLoad: (ctx) => {
+      McpInstallRoute.options.beforeLoad?.(ctx as never)
+    }
+  })
+  const npxSearch = createRoute({
+    getParentRoute: () => mcp,
+    path: 'npx-search',
+    beforeLoad: (ctx) => {
+      NpxSearchRoute.options.beforeLoad?.(ctx as never)
+    }
   })
   const builtin = createRoute({
     getParentRoute: () => mcp,
@@ -66,13 +90,33 @@ function createMcpRouter(initialEntry: string) {
   const marketplace = createRoute({
     getParentRoute: () => root,
     path: '/app/marketplace',
-    validateSearch: MarketplaceRoute.options.validateSearch,
-    component: MarketplaceRoute.options.component
+    component: () => <Outlet />
+  })
+  const marketplaceIndex = createRoute({
+    getParentRoute: () => marketplace,
+    path: '/',
+    validateSearch: MarketplaceIndexRoute.options.validateSearch,
+    component: MarketplaceIndexRoute.options.component
+  })
+  const marketplaceMcp = createRoute({
+    getParentRoute: () => marketplace,
+    path: 'mcp',
+    validateSearch: AppMcpIndexRoute.options.validateSearch,
+    component: () => <h1>Server content</h1>
+  })
+  const marketplaceMcpDetail = createRoute({
+    getParentRoute: () => marketplace,
+    path: 'mcp/$serverId',
+    validateSearch: AppMcpDetailRoute.options.validateSearch,
+    component: () => <h1>Server details</h1>
   })
   return createRouter({
     routeTree: root.addChildren([
-      settings.addChildren([prompts, mcp.addChildren([index, servers, detail, builtin, markets, provider])]),
-      marketplace
+      settings.addChildren([
+        prompts,
+        mcp.addChildren([index, servers, detail, mcpInstall, npxSearch, builtin, markets, provider])
+      ]),
+      marketplace.addChildren([marketplaceIndex, marketplaceMcp, marketplaceMcpDetail])
     ]),
     history: createMemoryHistory({ initialEntries: [initialEntry] })
   })
@@ -88,24 +132,39 @@ afterEach(() => {
 })
 
 describe('MCP navigation', () => {
-  it.each(['/settings/mcp/servers', '/settings/mcp/servers?mcpStandalone=true'])(
-    'shows the server list without a second sidebar at %s',
+  it.each(['/settings/mcp', '/settings/mcp/servers', '/settings/mcp/mcp-install', '/settings/mcp/npx-search'])(
+    'redirects %s transparently to /app/marketplace/mcp without Settings chrome',
     async (path) => {
       const router = createMcpRouter(path)
       await router.load()
       render(<RouterProvider router={router} />)
       expect(await screen.findByRole('heading', { name: 'Server content' })).toBeVisible()
-      expect(screen.getByRole('button', { name: 'Search settings' })).toBeVisible()
-      expect(screen.queryByText('Builtin Servers')).not.toBeInTheDocument()
-      expect(screen.queryByText('ModelScope')).not.toBeInTheDocument()
+      expect(router.state.location.pathname).toBe('/app/marketplace/mcp')
+      expect(screen.queryByRole('button', { name: 'Search settings' })).not.toBeInTheDocument()
     }
   )
 
-  it('keeps list and detail navigation available after opening management and returning from other settings', async () => {
-    const user = userEvent.setup()
+  it('preserves protocolInstallRequestId and autoEnable search params across legacy redirects', async () => {
+    const requestId = '11111111-1111-4111-8111-111111111111'
+    const serversRouter = createMcpRouter(`/settings/mcp/servers?protocolInstallRequestId=${requestId}`)
+    await serversRouter.load()
+    expect(serversRouter.state.location.pathname).toBe('/app/marketplace/mcp')
+    expect(serversRouter.state.matches.at(-1)?.search).toEqual({ protocolInstallRequestId: requestId })
+
+    const detailRouter = createMcpRouter('/settings/mcp/settings/server-1?autoEnable=true')
+    await detailRouter.load()
+    render(<RouterProvider router={detailRouter} />)
+    expect(await screen.findByRole('heading', { name: 'Server details' })).toBeVisible()
+    expect(detailRouter.state.location.pathname).toBe('/app/marketplace/mcp/server-1')
+    expect(detailRouter.state.matches.at(-1)?.search).toEqual({ autoEnable: 'true' })
+  })
+
+  it('routes openRoute from Settings to /app/marketplace/mcp and omits MCP from the Settings menu', async () => {
     const router = createMcpRouter('/settings/prompts')
     await router.load()
     render(<RouterProvider router={router} />)
+    expect(screen.queryByRole('button', { name: /MCP/ })).not.toBeInTheDocument()
+
     let navigation: Promise<unknown> | undefined
     const listener = (event: Event) => {
       event.preventDefault()
@@ -115,23 +174,20 @@ describe('MCP navigation', () => {
     window.addEventListener(OPEN_MAIN_ROUTE_EVENT, listener)
     try {
       await act(async () => {
-        openSettingsTab('/settings/mcp/servers')
+        openRoute('/settings/mcp/servers')
         await navigation
       })
     } finally {
       window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, listener)
     }
     expect(await screen.findByRole('heading', { name: 'Server content' })).toBeVisible()
+    expect(router.state.location.pathname).toBe('/app/marketplace/mcp')
+
     await act(async () => {
       await router.navigate({ to: '/settings/mcp/settings/$serverId', params: { serverId: 'server-1' } })
     })
     expect(await screen.findByRole('heading', { name: 'Server details' })).toBeVisible()
-    await act(async () => {
-      await router.navigate({ to: '/settings/prompts' })
-    })
-    await user.click(screen.getByRole('button', { name: /^ModelContextProtocol MCP$/ }))
-    expect(await screen.findByRole('heading', { name: 'Server content' })).toBeVisible()
-    expect(screen.queryByText('Builtin Servers')).not.toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/app/marketplace/mcp/server-1')
   })
 
   it.each([

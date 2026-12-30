@@ -1,11 +1,20 @@
 import { spawn } from 'child_process'
+import { StringDecoder } from 'node:string_decoder'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { isMac, isWin } from '@main/core/platform'
 
-import { dedupePathSegments, getBinarySearchDirs, mergeBinaryExecutionEnv } from './binaryEnv'
+import {
+  dedupePathSegments,
+  getBinaryExecutionEnv,
+  getBinarySearchDirs,
+  getBinaryShimsDir,
+  mergeTieredPath
+} from './binaryEnv'
 import { getBundledGitDir } from './bundledGit'
+import { sanitizeSpawnEnvWithReport } from './env'
+import { getManagedPowerShellDirs } from './windowsPowerShell'
 
 const logger = loggerService.withContext('ShellEnv')
 
@@ -18,43 +27,18 @@ export function getPathFromEnvironment(env: Record<string, string | undefined>):
   return pathKey ? env[pathKey] : undefined
 }
 
-/**
- * Ensures Cherry-managed tool directories are appended to the user's PATH while
- * preserving the original key casing and avoiding duplicate segments.
- */
-const appendCherryToolDirsToPath = (env: Record<string, string>) => {
-  const pathSeparator = isWin ? ';' : ':'
-  const cherryToolDirs = getBinarySearchDirs()
-  // Bundled MinGit as a last-resort git: appended after the managed tool dirs so
-  // it lands at the very tail, letting any spawned process (agent, CLI) resolve a
-  // bare `git` with no system git — while system/mise/PATH git always win ahead.
+const applyManagedShellEnv = (env: Record<string, string>) => {
+  const shimsDir = getBinaryShimsDir()
+  const standaloneToolDirs = getBinarySearchDirs().filter((dir) => dir !== shimsDir)
   const bundledGitDir = getBundledGitDir()
-  const tailDirs = bundledGitDir ? [...cherryToolDirs, bundledGitDir] : cherryToolDirs
-  const pathKeys = Object.keys(env).filter((key) => key.toLowerCase() === 'path')
-  const canonicalPathKey = pathKeys[0] || (isWin ? 'Path' : 'PATH')
-  const existingPathValue = env[canonicalPathKey] || env.PATH || ''
-
-  // Existing segments first, tool dirs appended — dedup keeps an already-present
-  // tool dir at its original position instead of moving it to the tail.
-  const updatedPath = dedupePathSegments([...existingPathValue.split(pathSeparator), ...tailDirs]).join(pathSeparator)
-
-  if (pathKeys.length > 0) {
-    pathKeys.forEach((key) => {
-      env[key] = updatedPath
-    })
-  } else {
-    env[canonicalPathKey] = updatedPath
-  }
-
-  if (!isWin) {
-    env.PATH = updatedPath
-  }
-}
-
-const applyBinaryExecutionEnv = (env: Record<string, string>) => {
-  const merged = mergeBinaryExecutionEnv(env)
+  const binaryEnv = getBinaryExecutionEnv()
+  const merged = mergeTieredPath(env, {
+    override: [shimsDir],
+    beforeWindowsApps: getManagedPowerShellDirs(),
+    fallback: [...standaloneToolDirs, ...(bundledGitDir ? [bundledGitDir] : [])]
+  })
   Object.keys(env).forEach((key) => delete env[key])
-  Object.assign(env, merged)
+  Object.assign(env, merged, binaryEnv)
 }
 
 /**
@@ -219,6 +203,8 @@ function getLoginShellEnvironment(signal?: AbortSignal, interactive = false): Pr
 
     let output = ''
     let errorOutput = ''
+    const stdoutDecoder = new StringDecoder('utf8')
+    const stderrDecoder = new StringDecoder('utf8')
 
     // Protects against shells that wait for user input or hang during profile sourcing.
     timeoutId = setTimeout(() => {
@@ -230,12 +216,12 @@ function getLoginShellEnvironment(signal?: AbortSignal, interactive = false): Pr
       rejectOnce(new Error(errorMessage))
     }, SHELL_ENV_TIMEOUT_MS)
 
-    child.stdout.on('data', (data) => {
-      output += data.toString()
+    child.stdout.on('data', (data: Buffer | string) => {
+      output += typeof data === 'string' ? data : stdoutDecoder.write(data)
     })
 
-    child.stderr.on('data', (data) => {
-      errorOutput += data.toString()
+    child.stderr.on('data', (data: Buffer | string) => {
+      errorOutput += typeof data === 'string' ? data : stderrDecoder.write(data)
     })
 
     child.on('error', (error) => {
@@ -247,6 +233,8 @@ function getLoginShellEnvironment(signal?: AbortSignal, interactive = false): Pr
       if (settled) {
         return
       }
+      output += stdoutDecoder.end()
+      errorOutput += stderrDecoder.end()
 
       if (code !== 0) {
         const errorMessage = `Shell process exited with code ${code}. Shell: ${shellPath}. Args: ${commandArgs.join(' ')}. CWD: ${homeDirectory}. Stderr: ${errorOutput.trim()}`
@@ -297,6 +285,11 @@ function getLoginShellEnvironment(signal?: AbortSignal, interactive = false): Pr
 
 let cachedEnv: Record<string, string> | null = null
 let inflight: Promise<Record<string, string>> | null = null
+let rawCapture: {
+  controller: AbortController
+  promise: Promise<Record<string, string>>
+  waiters: number
+} | null = null
 let interactiveEnv: Promise<Record<string, string>> | null = null
 
 /** Supplement only PATH after a tool lookup misses; share successes and failures until refresh. */
@@ -318,16 +311,72 @@ export async function getInteractiveShellEnv(): Promise<Record<string, string>> 
   return { ...(await interactiveEnv) }
 }
 
+function captureSharedRawShellEnv(signal?: AbortSignal): Promise<Record<string, string>> {
+  signal?.throwIfAborted()
+  if (!rawCapture || rawCapture.controller.signal.aborted) {
+    const controller = new AbortController()
+    const current = {
+      controller,
+      waiters: 0,
+      promise: getLoginShellEnvironment(controller.signal)
+        .then((env) => {
+          const sanitized = stripNullBytes(env)
+          if (rawCapture === current) cachedEnv = sanitized
+          return sanitized
+        })
+        .finally(() => {
+          if (rawCapture === current) rawCapture = null
+        })
+    }
+    rawCapture = current
+  }
+  const active = rawCapture
+  active.waiters += 1
+  if (!signal) {
+    return active.promise.finally(() => {
+      active.waiters = Math.max(0, active.waiters - 1)
+    })
+  }
+  return new Promise<Record<string, string>>((resolve, reject) => {
+    let settled = false
+    const releaseWaiter = () => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      active.waiters = Math.max(0, active.waiters - 1)
+    }
+    const onAbort = () => {
+      releaseWaiter()
+      if (active.waiters === 0) {
+        if (rawCapture === active) rawCapture = null
+        active.controller.abort(signal.reason)
+      }
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    active.promise.then(
+      (value) => {
+        releaseWaiter()
+        resolve(value)
+      },
+      (error) => {
+        releaseWaiter()
+        reject(error)
+      }
+    )
+  })
+}
+
 async function fetchShellEnv(): Promise<Record<string, string>> {
   try {
-    return await getLoginShellEnvironment()
+    return await captureSharedRawShellEnv()
   } catch (error) {
     logger.error('Failed to get shell environment, falling back to process.env', { error })
     const fallbackEnv: Record<string, string> = {}
     for (const key in process.env) {
       fallbackEnv[key] = process.env[key] || ''
     }
-    return fallbackEnv
+    return stripNullBytes(fallbackEnv)
   }
 }
 
@@ -346,7 +395,7 @@ function loadShellEnv(): Promise<Record<string, string>> {
   // is always populated and `inflight` always cleared.
   inflight = fetchShellEnv()
     .then((env) => {
-      cachedEnv = stripNullBytes(env)
+      cachedEnv = env
       return cachedEnv
     })
     .finally(() => {
@@ -361,25 +410,12 @@ function loadShellEnv(): Promise<Record<string, string>> {
  * which otherwise fails every spawn with `must be a string without null bytes`.
  */
 function stripNullBytes(env: Record<string, string>): Record<string, string> {
-  let stripped = false
-  const out: Record<string, string> = {}
-  for (const key of Object.keys(env)) {
-    if (key.includes('\0')) {
-      stripped = true
-      continue
-    }
-    const value = env[key]
-    if (value.includes('\0')) {
-      out[key] = value.replace(/\0/g, '')
-      stripped = true
-    } else {
-      out[key] = value
-    }
+  const { env: sanitized, affectedKeys } = sanitizeSpawnEnvWithReport(env)
+  if (affectedKeys.length > 0) {
+    // Log affected variable names only so local paths and secrets are never exposed.
+    logger.warn('Captured shell environment contained NUL bytes; stripped them from the cached env', { affectedKeys })
   }
-  if (stripped) {
-    logger.warn('Captured shell environment contained NUL bytes; stripped them from the cached env')
-  }
-  return out
+  return sanitized
 }
 
 /**
@@ -392,17 +428,15 @@ function stripNullBytes(env: Record<string, string>): Record<string, string> {
  */
 export async function getRawShellEnv(signal?: AbortSignal): Promise<Record<string, string>> {
   signal?.throwIfAborted()
-  // A cancellable cold query owns its shell; aborting it must not poison the shared app cache.
-  const env = cachedEnv ?? (await (signal ? getLoginShellEnvironment(signal).then(stripNullBytes) : loadShellEnv()))
+  // Share one login-shell capture across concurrent callers while preserving rejection and cancellation semantics.
+  const env = cachedEnv ?? (await (signal ? captureSharedRawShellEnv(signal) : loadShellEnv()))
   signal?.throwIfAborted()
-  cachedEnv ??= env
   return { ...env }
 }
 
 export async function getShellEnv(signal?: AbortSignal): Promise<Record<string, string>> {
   const env = await getRawShellEnv(signal)
-  appendCherryToolDirsToPath(env)
-  applyBinaryExecutionEnv(env)
+  applyManagedShellEnv(env)
   return env
 }
 
@@ -425,11 +459,11 @@ export async function refreshShellEnv(): Promise<Record<string, string>> {
     // lookups hit the filesystem live; logged so the reuse is observable.
     logger.debug('refreshShellEnv reusing in-flight shell capture instead of re-spawning')
     const env = { ...(await inflight) }
-    appendCherryToolDirsToPath(env)
-    applyBinaryExecutionEnv(env)
+    applyManagedShellEnv(env)
     return env
   }
   interactiveEnv = null
   cachedEnv = null
+  rawCapture = null
   return getShellEnv()
 }

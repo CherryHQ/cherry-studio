@@ -1,28 +1,26 @@
 import * as fs from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
-import chardet from 'chardet'
-import iconv from 'iconv-lite'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { decodeTextWithAutoEncoding as decodeTextBuffer } from '@main/utils/textEncoding'
+import { decodeDeclaredHtml, decodeTextWithAutoEncoding as decodeTextBuffer } from '@main/utils/textEncoding'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { FileType } from '@shared/types/file'
 import { FILE_TYPE } from '@shared/types/file'
-import { MB } from '@shared/utils/constants'
 import {
   audioExts,
   documentExts,
+  FILE_NAME_MAX_LENGTH,
   imageExts,
   sanitizeFilename,
   textExts,
   validateFileName,
   videoExts
 } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 // Re-export the promoted utilities so existing import sites
 // (`@main/utils/legacyFile → sanitizeFilename / validateFileName`) keep working.
@@ -68,7 +66,7 @@ export function resolveAndValidatePath(baseDir: string, relativePath: string): s
 
 export function untildify(pathWithTilde: string) {
   if (pathWithTilde.startsWith('~')) {
-    const homeDirectory = os.homedir()
+    const homeDirectory = application.getPath('sys.home')
     return pathWithTilde.replace(/^~(?=$|\/|\\)/, homeDirectory)
   }
   return pathWithTilde
@@ -151,29 +149,8 @@ export function decodeTextWithAutoEncoding(data: Buffer): string {
  * @throws 如果路径不存在抛出错误
  */
 export async function readTextFileWithAutoEncoding(filePath: string): Promise<string> {
-  const encoding = (await chardet.detectFile(filePath, { sampleSize: MB })) || 'UTF-8'
-  logger.debug(`File ${filePath} detected encoding: ${encoding}`)
-
-  const encodings = [encoding, 'UTF-8']
   const data = await readFile(filePath)
-
-  for (const encoding of encodings) {
-    try {
-      const content = iconv.decode(data, encoding)
-      if (!content.includes('\uFFFD')) {
-        return content
-      } else {
-        logger.warn(
-          `File ${filePath} was auto-detected as ${encoding} encoding, but contains invalid characters. Trying other encodings`
-        )
-      }
-    } catch (error) {
-      logger.error(`Failed to decode file ${filePath} with encoding ${encoding}: ${error}`)
-    }
-  }
-
-  logger.error(`File ${filePath} failed to decode with all possible encodings, trying UTF-8 encoding`)
-  return iconv.decode(data, 'UTF-8')
+  return decodeDeclaredHtml(data, getFileExt(filePath)) ?? decodeTextWithAutoEncoding(data)
 }
 
 export async function writeWithLock(
@@ -261,18 +238,22 @@ export async function base64Image(file: FileMetadata): Promise<{ mime: string; b
  * @param isFile 是否为文件
  * @returns 唯一的文件名
  */
-export function getName(baseDir: string, fileName: string, isFile: boolean): string {
+export function getName(baseDir: string, fileName: string, isFile: boolean, deduplicate = true): string {
   // 首先清理文件名
   const baseName = sanitizeFilename(fileName)
-  let candidate = isFile ? baseName + '.md' : baseName
-  let counter = 1
+  const extension = isFile ? '.md' : ''
+  let counter = 0
 
-  while (fs.existsSync(path.join(baseDir, candidate))) {
-    candidate = isFile ? `${baseName}${counter}.md` : `${baseName}${counter}`
+  while (true) {
+    const suffix = counter === 0 ? '' : `${counter}`
+    const stemBudget = Math.max(0, FILE_NAME_MAX_LENGTH - extension.length - suffix.length)
+    const stem = baseName.slice(0, clampSurrogateBoundary(baseName, stemBudget)).replace(/[\s.]+$/, '') || 'untitled'
+    const candidate = `${stem}${suffix}${extension}`
+    if (!deduplicate || !fs.existsSync(path.join(baseDir, candidate))) {
+      return isFile ? candidate.slice(0, -extension.length) : candidate
+    }
     counter++
   }
-
-  return isFile ? candidate.slice(0, -3) : candidate
 }
 
 /**

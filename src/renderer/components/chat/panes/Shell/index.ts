@@ -13,6 +13,7 @@ export {
   type RightPanelComposition,
   RightPanelHeaderControls,
   type RightPanelInstance,
+  ConversationPanelPresentation,
   RightPanelProvider,
   type RightPanelReadiness,
   RightPanelShortcut,
@@ -21,6 +22,7 @@ export {
   useOptionalRightPanelActions,
   useOptionalRightPanelState,
   useRightPanelActions,
+  useRightPanelEntries,
   useRightPanelComposerElevated,
   useRightPanelPresentationMaximized,
   useRightPanelState

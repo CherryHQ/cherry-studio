@@ -160,10 +160,14 @@ const MiniAppPage: FC = () => {
             onSplit={closeSplit}
             hostShortcutEnabled={activePane === 'split'}
             onActivate={activateSplitPane}
-            className="w-1/2 border-border border-l"
+            className="w-1/2 border-border border-l-[0.5px]"
           />
         ) : (
-          <SplitPanePicker occupiedAppId={app.appId} onClose={closeSplit} className="w-1/2 border-border border-l" />
+          <SplitPanePicker
+            occupiedAppId={app.appId}
+            onClose={closeSplit}
+            className="w-1/2 border-border border-l-[0.5px]"
+          />
         ))}
     </div>
   )

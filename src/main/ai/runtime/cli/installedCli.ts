@@ -16,6 +16,15 @@ type AgentCommand = Pick<LocalCliAgentPreset, 'executable' | 'aliases'> &
 
 export type InstalledBinary = InstalledCli<string, Exclude<BinaryAvailability['source'], 'none'>>
 
+export function getClaudeSdkFallback(executable: string) {
+  if (executable !== 'claude') return undefined
+  const service = application.get('ClaudeCodeBinaryService')
+  const path = service.getInstalledExecutable()
+  if (!path) return undefined
+  const version = service.getStatus?.()?.version
+  return { componentId: executable, source: 'bundled' as const, path, ...(version ? { version } : {}) }
+}
+
 async function supportsAgentCommand(preset: AgentCommand, candidate: BinaryAvailability) {
   if (preset.protocol !== 'acp' || !preset.minimumAcpVersion || candidate.source === 'none') return true
   const version =

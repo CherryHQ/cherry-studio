@@ -2,7 +2,7 @@ import { ChevronRight, Loader2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ResourceIdentityRow } from '@renderer/components/chat/messages/tools/agent'
+import { ResourceIdentityRow } from '@renderer/components/chat/messages/tools/agent/ResourceIdentityRow'
 import { cn } from '@renderer/utils/style'
 import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agentConfigToolOutput'
 
@@ -29,7 +29,13 @@ export function AgentConfigChangePreview({
       <div data-testid="agent-config-change-preview">
         <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
           {failed || data ? (
-            t('agent.toolPermission.agent_config.error')
+            data?.unknownSkillIds ? (
+              <span className="min-w-0 break-words">
+                {t('agent.toolPermission.agent_config.unknown_skills', { ids: data.unknownSkillIds.join(', ') })}
+              </span>
+            ) : (
+              t('agent.toolPermission.agent_config.error')
+            )
           ) : (
             <>
               <Loader2 aria-hidden="true" className="size-3 animate-spin" />

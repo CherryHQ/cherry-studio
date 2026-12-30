@@ -208,6 +208,18 @@ describe('ProviderList', () => {
     )
   })
 
+  it('shows the local provider when a chat model is installed and hides it after the last removal', () => {
+    useProvidersMock.mockReturnValue({
+      providers: [{ id: 'local-llm', presetProviderId: 'local-llm', name: 'Local Models', isEnabled: true }]
+    })
+    const view = render(<ProviderList onSelectProvider={vi.fn()} />)
+    expect(screen.queryByText('Local Models')).not.toBeInTheDocument()
+    view.rerender(<ProviderList hasInstalledLocalModels onSelectProvider={vi.fn()} />)
+    expect(screen.getByText('Local Models')).toBeInTheDocument()
+    view.rerender(<ProviderList onSelectProvider={vi.fn()} />)
+    expect(screen.queryByText('Local Models')).not.toBeInTheDocument()
+  })
+
   it('loads the provider editor only when the user opens it', async () => {
     const user = userEvent.setup()
 
@@ -223,6 +235,20 @@ describe('ProviderList', () => {
     await user.click(screen.getByRole('button', { name: 'close-provider-editor' }))
 
     expect(screen.getByTestId('provider-editor-drawer')).toHaveAttribute('data-open', 'false')
+  })
+
+  it('keeps providers sharing a preset independently selectable in saved order', async () => {
+    const user = userEvent.setup()
+    const onSelectProvider = vi.fn()
+    const first = { ...providers[0], presetProviderId: 'openai' }
+    useProvidersMock.mockReturnValue({ providers: [first, providers[1], { ...first, id: 'second', name: 'OpenAI 2' }] })
+
+    render(<ProviderList selectedProviderId="anthropic" onSelectProvider={onSelectProvider} />)
+
+    const rows = screen.getAllByRole('button', { name: /^(OpenAI( 2)?|Anthropic)$/ })
+    expect(rows.map((row) => row.textContent)).toEqual(['OpenAI', 'Anthropic', 'OpenAI 2'])
+    for (const row of rows) await user.click(row)
+    expect(onSelectProvider.mock.calls).toEqual([['openai'], ['anthropic'], ['second']])
   })
 
   it('filters providers by search text and forwards selection', () => {
@@ -383,11 +409,18 @@ describe('ProviderList', () => {
     expect(scrollIntoViewMock).toHaveBeenCalledTimes(1)
   })
 
-  it('restores the provider filter after leaving and returning to the page', () => {
+  it('applies a provider filter by keyboard and restores it when returning to the page', async () => {
+    const user = userEvent.setup()
     const first = render(<ProviderList selectedProviderId="openai" onSelectProvider={vi.fn()} />)
 
-    fireEvent.click(screen.getByRole('button', { name: '筛选服务商' }))
-    fireEvent.click(screen.getByRole('button', { name: '仅已禁用' }))
+    const trigger = screen.getByRole('button', { name: '筛选服务商' })
+    trigger.focus()
+    await user.keyboard('{Enter}{End}{ArrowUp}')
+    expect(screen.getByRole('menuitemradio', { name: '仅已启用' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('menuitemradio', { name: '仅已禁用' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(trigger).toHaveFocus())
 
     expect(MockUseCacheUtils.getPersistCacheValue('settings.provider.filter_mode')).toBe('disabled')
 
@@ -396,6 +429,9 @@ describe('ProviderList', () => {
 
     expect(screen.queryByText('OpenAI')).not.toBeInTheDocument()
     expect(screen.queryByText('Anthropic')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '筛选服务商' }))
+    expect(screen.getByRole('menuitemradio', { name: '仅已禁用', checked: true })).toBeVisible()
   })
 
   it('surfaces reorder persistence errors', async () => {

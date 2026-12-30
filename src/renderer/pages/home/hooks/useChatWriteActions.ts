@@ -11,9 +11,10 @@ import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiSta
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
 import type { Topic } from '@renderer/types/topic'
+import { resolveResendModelIds } from '@renderer/utils/chat/resendModelIds'
 import { sharedMessageToUIMessage } from '@renderer/utils/message/messageProjection'
 import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
-import type { AiStreamOpenResponse } from '@shared/ai/transport'
+import { aiStreamAdmissionReasons, type AiStreamOpenResponse } from '@shared/ai/transport'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type {
   AssistantTurnOptions,
@@ -23,6 +24,7 @@ import type {
 } from '@shared/data/types/message'
 import { type UniqueModelId } from '@shared/data/types/model'
 import { createClearContextPart, hasClearContextPart } from '@shared/data/types/uiParts'
+import { aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 
 import type { useTopicMessagesCache } from './useTopicMessagesCache'
 
@@ -122,25 +124,44 @@ export function useChatWriteActions(params: Params): Result {
     setActiveNodeTrigger
   } = cache
   const { t } = useTranslation()
-  const startNewContextPromiseRef = useRef<Promise<void> | null>(null)
-  const [isStartingNewContext, setIsStartingNewContext] = useState(false)
+  const currentTopicIdRef = useRef(topic.id)
+  currentTopicIdRef.current = topic.id
+  const pendingRetries = useRef(new Set<string>())
+  const startNewContextPromisesRef = useRef(new Map<string, Promise<void>>())
+  const [startingNewContextTopicIds, setStartingNewContextTopicIds] = useState<ReadonlySet<string>>(() => new Set())
+  const isStartingNewContext = startingNewContextTopicIds.has(topic.id)
+
+  const scrollToBottomIfTopicCurrent = useCallback(
+    (expectedTopicId: string) => {
+      if (currentTopicIdRef.current === expectedTopicId) {
+        scrollToBottom()
+      }
+    },
+    [scrollToBottom]
+  )
 
   const handleStartNewContext = useCallback<ChatWriteActions['startNewContext']>(() => {
-    if (startNewContextPromiseRef.current) {
-      return startNewContextPromiseRef.current
+    const actionTopicId = topic.id
+    const inFlight = startNewContextPromisesRef.current.get(actionTopicId)
+    if (inFlight) {
+      return inFlight
     }
     if (!activeNodeId || startNewContextBlocked) {
       return Promise.resolve()
     }
 
-    setIsStartingNewContext(true)
+    setStartingNewContextTopicIds((prev) => {
+      const next = new Set(prev)
+      next.add(actionTopicId)
+      return next
+    })
     const operation = (async () => {
       const activeMessage = uiMessages.find((message) => message.id === activeNodeId)
       if (hasClearContextPart(activeMessage?.parts)) {
         await seedOptimisticBranch((items) => branchWithoutIds(items, new Set([activeNodeId])))
         try {
           await deleteMessageTrigger({ params: { id: activeNodeId }, query: { cascade: false } })
-          logger.info('Removed context boundary', { messageId: activeNodeId, topicId: topic.id })
+          logger.info('Removed context boundary', { messageId: activeNodeId, topicId: actionTopicId })
         } catch (error) {
           await rollbackBranch()
           throw error
@@ -148,7 +169,7 @@ export function useChatWriteActions(params: Params): Result {
       } else {
         try {
           const message = await createMessageTrigger({
-            params: { topicId: topic.id },
+            params: { topicId: actionTopicId },
             body: {
               parentId: activeNodeId,
               role: 'user',
@@ -157,23 +178,28 @@ export function useChatWriteActions(params: Params): Result {
             }
           })
           await seedMessagesCache([sharedMessageToUIMessage(message)])
-          logger.info('Created context boundary', { messageId: message.id, topicId: topic.id })
+          logger.info('Created context boundary', { messageId: message.id, topicId: actionTopicId })
         } catch (error) {
           await rollbackBranch()
           throw error
         }
       }
 
-      scrollToBottom()
+      scrollToBottomIfTopicCurrent(actionTopicId)
     })()
 
     const trackedOperation = operation.finally(() => {
-      if (startNewContextPromiseRef.current === trackedOperation) {
-        startNewContextPromiseRef.current = null
-        setIsStartingNewContext(false)
+      if (startNewContextPromisesRef.current.get(actionTopicId) === trackedOperation) {
+        startNewContextPromisesRef.current.delete(actionTopicId)
+        setStartingNewContextTopicIds((prev) => {
+          if (!prev.has(actionTopicId)) return prev
+          const next = new Set(prev)
+          next.delete(actionTopicId)
+          return next
+        })
       }
     })
-    startNewContextPromiseRef.current = trackedOperation
+    startNewContextPromisesRef.current.set(actionTopicId, trackedOperation)
     return trackedOperation
   }, [
     activeNodeId,
@@ -181,7 +207,7 @@ export function useChatWriteActions(params: Params): Result {
     createMessageTrigger,
     deleteMessageTrigger,
     rollbackBranch,
-    scrollToBottom,
+    scrollToBottomIfTopicCurrent,
     seedMessagesCache,
     seedOptimisticBranch,
     startNewContextBlocked,
@@ -316,19 +342,25 @@ export function useChatWriteActions(params: Params): Result {
         (regenerateModelId === undefined || regenerateModelId === target.metadata?.modelId)
 
       if (canRetryInPlace) {
-        const ack = await ipcApi.request('ai.stream.open', {
-          trigger: 'regenerate-message',
-          topicId: topic.id,
-          parentAnchorId,
-          retryMessageId: target.id,
-          mentionedModelIds: [retryModelId],
-          ...turnOptionsRequestFields(turnOptions)
-        })
-        if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
-        await seedReservedMessages(ack.reservedMessages ?? [], {
-          activeExecutions: ack.activeExecutions,
-          preserveActiveNode: ack.preserveActiveNode
-        })
+        if (pendingRetries.current.has(target.id)) return
+        pendingRetries.current.add(target.id)
+        try {
+          const ack = await ipcApi.request('ai.stream.open', {
+            trigger: 'regenerate-message',
+            topicId: topic.id,
+            parentAnchorId,
+            retryMessageId: target.id,
+            mentionedModelIds: [retryModelId],
+            ...turnOptionsRequestFields(turnOptions)
+          })
+          if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
+          await seedReservedMessages(ack.reservedMessages ?? [], {
+            activeExecutions: ack.activeExecutions,
+            preserveActiveNode: ack.preserveActiveNode
+          })
+        } finally {
+          pendingRetries.current.delete(target.id)
+        }
         return
       }
 
@@ -386,21 +418,42 @@ export function useChatWriteActions(params: Params): Result {
       ])
       await refresh()
       logger.info('Forked user message', { sourceId: messageId, newId: newMessage.id })
-      const shouldPreserveInheritedModelIds =
-        inheritedModelIds.length > 1 || (!topic.assistantId && inheritedModelIds.length === 1)
+      const resendModelIds = resolveResendModelIds(inheritedModelIds, Boolean(topic.assistantId))
 
       // Bypass `regenerateWithCapabilities` here: its `uiMessages`
       // closure is still the pre-fork snapshot in this microtask (the
       // outer ChatContent hasn't re-rendered with the refreshed SWR
       // data yet), so the anchor lookup would miss the new user. We
       // already know the anchor is the new user's own id.
-      const ack = await ipcApi.request('ai.stream.open', {
-        trigger: 'regenerate-message',
-        topicId: topic.id,
-        parentAnchorId: newMessage.id,
-        ...(shouldPreserveInheritedModelIds && { mentionedModelIds: inheritedModelIds }),
-        ...turnOptionsRequestFields(effectiveTurnOptions)
-      })
+      let ack: AiStreamOpenResponse
+      try {
+        ack = await ipcApi.request('ai.stream.open', {
+          trigger: 'regenerate-message',
+          topicId: topic.id,
+          parentAnchorId: newMessage.id,
+          ...(resendModelIds.length > 0 && { mentionedModelIds: resendModelIds }),
+          ...turnOptionsRequestFields(effectiveTurnOptions)
+        })
+      } catch (error) {
+        if (aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED) {
+          // Provider was disabled in the race window between `createSibling` and `ai.stream.open`;
+          // roll back the orphaned fork and restore the prior active branch before surfacing the error.
+          try {
+            await deleteMessageTrigger({ params: { id: newMessage.id } })
+            if (activeNodeId) {
+              await setActiveNodeTrigger({ params: { id: topic.id }, body: { nodeId: activeNodeId } })
+            }
+            await refresh()
+          } catch (rollbackError) {
+            logger.warn('Failed to roll back orphaned sibling after disabled-provider rejection', {
+              topicId: topic.id,
+              newId: newMessage.id,
+              error: rollbackError
+            })
+          }
+        }
+        throw error
+      }
 
       if (ack.mode === 'blocked') {
         throw new Error(getStreamBlockedMessage(ack))
@@ -410,9 +463,20 @@ export function useChatWriteActions(params: Params): Result {
         activeExecutions: ack.activeExecutions,
         preserveActiveNode: ack.preserveActiveNode
       })
-      scrollToBottom()
+      scrollToBottomIfTopicCurrent(topic.id)
     },
-    [createSiblingTrigger, seedReservedMessages, scrollToBottom, refresh, topic.id, topic.assistantId, uiMessages]
+    [
+      createSiblingTrigger,
+      deleteMessageTrigger,
+      setActiveNodeTrigger,
+      seedReservedMessages,
+      scrollToBottomIfTopicCurrent,
+      refresh,
+      activeNodeId,
+      topic.id,
+      topic.assistantId,
+      uiMessages
+    ]
   )
 
   const handleResend = useCallback<ChatWriteActions['resend']>(
@@ -447,9 +511,9 @@ export function useChatWriteActions(params: Params): Result {
         activeExecutions: ack.activeExecutions,
         preserveActiveNode: ack.preserveActiveNode
       })
-      scrollToBottom()
+      scrollToBottomIfTopicCurrent(topic.id)
     },
-    [regenerateWithCapabilities, seedReservedMessages, scrollToBottom, topic.id, uiMessages]
+    [regenerateWithCapabilities, seedReservedMessages, scrollToBottomIfTopicCurrent, topic.id, uiMessages]
   )
 
   const handleSetActiveNode = useCallback<ChatWriteActions['setActiveNode']>(
@@ -508,6 +572,11 @@ export function useChatWriteActions(params: Params): Result {
     })
   }, [stop, topic.id])
 
+  const getLiveDirectAssistantModelIds = useCallback(
+    (userMessageId: string) => getDirectAssistantModelIds(uiMessages, userMessageId),
+    [uiMessages]
+  )
+
   const actions = useMemo<ChatWriteActions>(
     () => ({
       canStartNewContext,
@@ -515,6 +584,7 @@ export function useChatWriteActions(params: Params): Result {
       regenerate: async (messageId, options) => regenerateWithCapabilities(messageId, options),
       resend: handleResend,
       getMessageDeleteAvailability,
+      getDirectAssistantModelIds: getLiveDirectAssistantModelIds,
       deleteMessage: handleDeleteMessage,
       deleteMessageGroup: handleDeleteMessageGroup,
       pause: handlePause,
@@ -530,6 +600,7 @@ export function useChatWriteActions(params: Params): Result {
       handleStartNewContext,
       handleResend,
       getMessageDeleteAvailability,
+      getLiveDirectAssistantModelIds,
       handleDeleteMessage,
       handleDeleteMessageGroup,
       handlePause,

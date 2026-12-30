@@ -5,7 +5,10 @@ vi.mock('../readableContentWorker?nodeWorker', async () => {
 
   return {
     default: (options: ConstructorParameters<typeof Worker>[1]) =>
-      new Worker(`${process.cwd()}/src/main/services/readableContent/readableContentWorker.ts`, options)
+      new Worker(`${process.cwd()}/src/main/services/readableContent/readableContentWorker.ts`, {
+        ...options,
+        execArgv: ['--require', 'tsx/cjs']
+      })
   }
 })
 
@@ -40,12 +43,36 @@ describe('ReadableContentService integration', () => {
     })
   })
 
+  it('preserves which limit a value belongs to when an article table has empty cells', async () => {
+    const { content } = await service.extractReadableMarkdown(`
+      <article><p>The table lists minimum and maximum parcel weights for each shipping class.</p>
+        <table><thead><tr><th>Class</th><th>Minimum</th><th>Maximum</th></tr></thead><tbody>
+          <tr><td>Priority</td><td>125</td><td></td></tr>
+          <tr><td>Economy</td><td></td><td>125</td></tr>
+        </tbody></table>
+      </article>`)
+
+    expect(content).toContain(
+      '| Class | Minimum | Maximum |\n| --- | --- | --- |\n| Priority | 125 |  |\n| Economy |  | 125 |'
+    )
+  })
+
   it('cleans and truncates preview text in a real worker', async () => {
     const body = `![hero](https://example.com/hero.png)\n[Visible](https://example.com/link)\nhttps://hidden.test --- ${'x'.repeat(110)}`
 
     await expect(service.extractPreviewText(body, { inputKind: 'text', maxLength: 100 })).resolves.toBe(
       `Visible ${'x'.repeat(92)}...`
     )
+  })
+
+  it('keeps astral characters whole when truncating preview text', async () => {
+    const preview = await service.extractPreviewText(`${'a'.repeat(99)}😀tail`, {
+      inputKind: 'text',
+      maxLength: 100
+    })
+
+    expect(preview).toBe(`${'a'.repeat(99)}...`)
+    expect(preview).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
   })
 
   it.each([

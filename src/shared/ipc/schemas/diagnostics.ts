@@ -48,7 +48,11 @@ const diagnosticDescriptionSchema = z
 
 const diagnosticUploadInputSchema = diagnosticBundleInputSchema.omit({ includeChatRecords: true }).extend({
   description: diagnosticDescriptionSchema,
-  chatTopicId: z.string().min(1).optional()
+  incident: z
+    .object({ topicId: z.string().min(1), messageId: z.string().min(1), traceAttemptId: z.uuid().optional() })
+    .strict()
+    .optional(),
+  includeIncidentContext: z.boolean().optional()
 })
 
 const nonblankStringSchema = z.string().refine((value) => value.trim().length > 0)

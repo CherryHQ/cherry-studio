@@ -17,6 +17,10 @@ describe('IMAGE_PARAM_CATALOG', () => {
     expect(parseImageParamValue('size', true)).toBeUndefined()
     expect(parseImageParamValue('unknown', 'value')).toBeUndefined()
   })
+
+  it.each(['__proto__', 'constructor', 'toString'])('ignores inherited object property %s', (key) => {
+    expect(parseImageParamValue(key, 'value')).toBeUndefined()
+  })
 })
 
 describe('imageParamsSchema (catalog-only IPC boundary schema)', () => {

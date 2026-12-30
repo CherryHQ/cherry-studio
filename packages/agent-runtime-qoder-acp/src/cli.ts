@@ -1,12 +1,15 @@
+import type { RuntimeAccountResult } from '@cherrystudio/agent-runtime'
 import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 import { parseBooleanLoginStatus } from '@cherrystudio/agent-runtime/cli'
 
 export const qoderCli = {
   id: 'qoder',
+  legacyCliId: 'qoder-cli',
+  modelSupport: { endpoints: [], providerPolicy: 'none' },
   accountProbe: {
     signedOutExitCode: 1,
     args: ['status', '-o', 'json'],
-    parse: (output) => parseBooleanLoginStatus(output, 'logged_in')
+    parse: (output): RuntimeAccountResult => parseBooleanLoginStatus(output, 'logged_in')
   },
   loginArgs: ['login'],
   terminalArgs: [],
@@ -35,6 +38,7 @@ export const qoderCli = {
 export const qoderGlobalCli = {
   ...qoderCli,
   id: 'qoder-global',
+  legacyCliId: undefined,
   name: 'Qoder',
   executable: 'qodercli',
   aliases: ['qoder'],

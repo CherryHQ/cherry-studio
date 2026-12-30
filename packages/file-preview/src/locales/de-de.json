@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "Mit Standard-App öffnen",
   "file_preview.unsupported.description": "Dieser Dateityp kann noch nicht in der Vorschau angezeigt werden.",
   "file_preview.unsupported.title": "Vorschau nicht verfügbar",
+  "preview.dialog": "Vorschaufenster öffnen",
   "preview.flip_horizontal": "Horizontal spiegeln",
   "preview.flip_vertical": "Vertikal spiegeln",
   "preview.label": "Vorschau",

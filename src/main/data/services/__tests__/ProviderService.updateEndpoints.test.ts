@@ -43,7 +43,7 @@ vi.mock('@cherrystudio/provider-registry/node', () => {
 })
 
 describe('ProviderService.update — endpoint config overrides', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   it('strips legacy reasoningFormatType from persisted endpoint configs on read', async () => {
     await dbh.db.insert(userProviderTable).values({

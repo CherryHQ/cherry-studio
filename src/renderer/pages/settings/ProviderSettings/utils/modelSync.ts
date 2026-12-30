@@ -3,16 +3,18 @@ import { isEmpty } from 'es-toolkit/compat'
 import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import type { CreateModelDto } from '@shared/data/api/schemas/models'
+import type { CreateModelDto, ProviderReasoningDto } from '@shared/data/api/schemas/models'
 import type { ConcreteApiPaths } from '@shared/data/api/types'
 import {
   type EndpointType as RuntimeEndpointType,
   type ListedModels,
   type Model,
-  parseUniqueModelId
+  parseUniqueModelId,
+  type RuntimeReasoning
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { isNewApiProvider } from '@shared/utils/provider'
+import { isNewApiProvider, matchesPreset } from '@shared/utils/provider'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 const logger = loggerService.withContext('ProviderModelSync')
 
@@ -31,6 +33,21 @@ export class ModelSyncError extends Error {
 
 type ProviderResolveModelsPath = Extract<ConcreteApiPaths, `/providers/${string}/models:resolve`>
 type ModelSyncProviderEndpointSource = Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint'>
+
+const resolveModelsPath = (providerId: string): ProviderResolveModelsPath => `/providers/${providerId}/models:resolve`
+
+/** Extract intrinsic provider controls only; catalog defaultEffort must never become a user override. */
+export function toProviderReasoningDto(
+  reasoning: Pick<RuntimeReasoning, 'controls' | 'thinkingTokenLimits'> | undefined
+): ProviderReasoningDto | undefined {
+  if (!reasoning?.controls?.length) {
+    return undefined
+  }
+  return {
+    controls: reasoning.controls,
+    ...(reasoning.thinkingTokenLimits ? { thinkingTokenLimits: reasoning.thinkingTokenLimits } : {})
+  }
+}
 
 export function resolveCreateModelEndpointTypes(
   provider: ModelSyncProviderEndpointSource | null | undefined,
@@ -59,6 +76,7 @@ export function toCreateModelDto(
   const modelId = getRawModelId(model)
   const resolvedEndpointTypes = endpointTypes?.length ? endpointTypes : model.endpointTypes
   const capabilities = !model.presetModelId && model.capabilities?.length ? model.capabilities : undefined
+  const providerReasoning = !model.presetModelId ? toProviderReasoningDto(model.reasoning) : undefined
 
   return {
     providerId,
@@ -69,8 +87,82 @@ export function toCreateModelDto(
     ...(resolvedEndpointTypes?.length ? { endpointTypes: [...resolvedEndpointTypes] } : {}),
     // Discovered rather than registry-supplied for local providers — Ollama's window comes from
     // `/api/show`, and dropping it here leaves the row without one, so no `num_ctx` is ever sent.
-    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {})
+    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+    ...(providerReasoning ? { providerReasoning } : {})
   }
+}
+
+/** How long optional OpenRouter catalog enrichment may delay a manual add before being skipped. */
+export const PROVIDER_REASONING_LOOKUP_TIMEOUT_MS = 2000
+
+/**
+ * Resolve provider-declared intrinsic reasoning controls for manually added models on providers
+ * whose model listing publishes inline reasoning metadata (OpenRouter). Non-OpenRouter providers
+ * return immediately with zero network traffic so manual add never stalls unrelated gateways.
+ */
+export async function resolveProviderReasoningForManualAdd(
+  provider: Pick<Provider, 'id' | 'presetProviderId'>,
+  modelIds: readonly string[]
+): Promise<Map<string, ProviderReasoningDto>> {
+  const reasonings = new Map<string, ProviderReasoningDto>()
+  if (!matchesPreset(provider, SystemProviderIds.openrouter)) {
+    return reasonings
+  }
+
+  const ids = [...new Set(modelIds.filter(Boolean))]
+  if (ids.length === 0) {
+    return reasonings
+  }
+
+  const unresolved: string[] = []
+  try {
+    const resolved = (await dataApiService.get(resolveModelsPath(provider.id), { query: { ids } })) as Model[]
+    const resolvedById = new Map(resolved.map((model) => [model.apiModelId ?? '', model]))
+    for (const id of ids) {
+      if (resolvedById.get(id)?.presetModelId) {
+        continue
+      }
+      unresolved.push(id)
+    }
+  } catch (error) {
+    logger.warn('Registry resolve failed for a manual model add; falling back to provider metadata', {
+      providerId: provider.id,
+      error
+    })
+    unresolved.push(...ids)
+  }
+
+  if (unresolved.length === 0) {
+    return reasonings
+  }
+
+  try {
+    let timeoutId: ReturnType<typeof setTimeout> | undefined
+    const { models } = await Promise.race([
+      ipcApi.request('ai.provider.model.list', { providerId: provider.id }),
+      new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(
+          () => reject(new Error('provider catalog lookup timed out')),
+          PROVIDER_REASONING_LOOKUP_TIMEOUT_MS
+        )
+      })
+    ]).finally(() => clearTimeout(timeoutId))
+
+    const modelsById = new Map(models.map((model) => [model.apiModelId ?? '', model]))
+    for (const id of unresolved) {
+      const dto = toProviderReasoningDto(modelsById.get(id)?.reasoning)
+      if (dto) {
+        reasonings.set(id, dto)
+      }
+    }
+  } catch (error) {
+    logger.warn('Provider model lookup failed for a manual model add; storing without provider reasoning', {
+      providerId: provider.id,
+      error
+    })
+  }
+
+  return reasonings
 }
 
 /**
@@ -86,8 +178,7 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
     return []
   }
 
-  const resolveModelsPath: ProviderResolveModelsPath = `/providers/${providerId}/models:resolve`
-  const resolved = (await dataApiService.get(resolveModelsPath, {
+  const resolved = (await dataApiService.get(resolveModelsPath(providerId), {
     query: {
       ids: filteredModels.map((model) => model.apiModelId ?? '').filter(Boolean)
     }
@@ -140,6 +231,10 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
         continue
       }
       if (field === 'name' && keepFetchedName) {
+        continue
+      }
+      // Without a preset match, registry reasoning is an id-heuristic guess; prefer provider metadata.
+      if (field === 'reasoning' && !registry.presetModelId && base.reasoning) {
         continue
       }
       const value = registry[field]

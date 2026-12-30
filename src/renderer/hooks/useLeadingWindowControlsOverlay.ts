@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 
-import { isLinux } from '@renderer/utils/platform'
+import { isLinux, isMac } from '@renderer/utils/platform'
 
 // Chromium's Window Controls Overlay API; not in TypeScript's DOM lib yet.
 interface WindowControlsOverlay extends EventTarget {
@@ -37,4 +37,36 @@ export function useLeadingWindowControlsOverlay(): boolean {
   }, [])
 
   return isLeading
+}
+
+export function useMacWindowControlsWidth(): string {
+  const [controls, setControls] = useState<{ width: number; height: number; scale: number } | null>(null)
+
+  useLayoutEffect(() => {
+    const overlay = getOverlay()
+    if (!isMac || !overlay) return
+
+    const update = () => {
+      const { x, width, height } = overlay.getTitlebarAreaRect()
+      if (!overlay.visible || height <= 0 || Math.abs(x + width - window.innerWidth) > 1) return
+
+      const scale = window.devicePixelRatio
+      // Native resize shifts x and rounds width; reserve stays fixed until titlebar height or scale changes.
+      setControls((current) =>
+        current?.height === height && current.scale === scale
+          ? current
+          : { width: window.innerWidth - width, height, scale }
+      )
+    }
+
+    update()
+    overlay.addEventListener('geometrychange', update)
+    window.addEventListener('resize', update)
+    return () => {
+      overlay.removeEventListener('geometrychange', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [])
+
+  return controls ? `${controls.width}px` : 'env(titlebar-area-x, 0px)'
 }

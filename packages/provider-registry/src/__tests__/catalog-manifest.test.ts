@@ -34,8 +34,13 @@ describe('remote registry manifest', () => {
     expect(() => CatalogManifestSchema.parse({ ...manifest, revision: -1 })).toThrow()
   })
 
-  it('limits unsigned remote updates to model metadata files', () => {
-    expect(REMOTE_REGISTRY_FILES).toEqual(['models.json', 'provider-models.json'])
+  it('allows model and runtime catalogs while keeping provider routing bundled', () => {
+    expect(REMOTE_REGISTRY_FILES).toEqual([
+      'models.json',
+      'provider-models.json',
+      'local-models.json',
+      'local-runtimes.json'
+    ])
     expect(REMOTE_REGISTRY_FILES).not.toContain('providers.json')
   })
 })

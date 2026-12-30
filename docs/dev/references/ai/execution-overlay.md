@@ -31,7 +31,7 @@ Child native observer → ChildThreadProjection ─┤
                                               ↓ ai.projection.*
                                    MessageProjectionService
                                     ↙                   ↘
-                       useStreamCommands      useAgentChildProjection
+                       useProjectedStream     useAgentChildProjection
 ```
 
 A root baseline covers the current live overlay, not the topic's saved history. Execution IDs identify either a provider/model or a provider-free native runtime (`runtime:<agent-id>`). It includes execution, attempt and message-anchor identities, so parallel models and a retry using the same model/anchor stay distinct. The child baseline covers its own archive and current content; it excludes parent and sibling content. `toolCallId` resolves a child through its owner and is not the child's durable identity.
@@ -90,13 +90,13 @@ The store shares one transport subscription among consumers of the same target i
 
 ## Root rendering and DB handoff
 
-Root pages read the topic projection through `useStreamCommands`. Mounted part readers receive addressed changes directly. Home and Agent Chat derive live rows for the selected branch. Quick Assistant keeps finished replies in its temporary conversation, and Selection reads the latest assistant reply.
+Root pages read the topic projection through `useProjectedStream`. Mounted part readers receive addressed changes directly. Home and Agent Chat derive live rows for the selected branch. Quick Assistant keeps finished replies in its temporary conversation, and Selection reads the latest assistant reply.
 
 A speech subscriber receives a baseline when it starts listening. A new text block carries its preceding text ID, even when the display anchor is a reasoning or tool block. A correction replaces the addressed text. Subsequent text appends carry the message ID, part ID, suffix, starting UTF-16 offset and turn origin. The offset lets the speech service recognize a duplicate from a second mounted consumer. Speech keeps only visible text for an eligible attempt.
 
 - Update routing retains the execution attempt and anchor. A stale active-execution cache cannot overwrite a newer attempt.
 - Finish callbacks occur once per observed attempt, including failure completion for `unresolved` attempts. Failed persistence settles recovery requests and reports errors while retaining readable output. Replayed or duplicate revisions do not repeat completion.
-- Home and Agent Chat receive the stored message ID after a durable write. On completion or attachment, they read that row and replace its slot on the loaded branch page. History takes over when the current attempt has a readable terminal row. A pending placeholder, an outstanding approval, a page miss or a failed read keeps live content visible. Explicit exclusion by the selected branch hides the reply. A late read for a previous selection cannot complete the handoff.
+- Home and Agent Chat receive the stored message ID after a durable write. On completion or attachment, they read that row and replace its slot on the loaded branch page. History takes over when the current attempt has a readable terminal row. Pending placeholders, outstanding approvals, page misses and transient read failures can keep live content visible. A branch exclusion or an addressed read confirming that the saved message no longer exists hides its live reply. Membership changes can trigger that confirmation even while normal handoff is paused. A late read for a previous selection cannot complete the handoff.
 - Quick Assistant clears its local replies on reset. Late frames from a cleared attempt stay hidden.
 - Topic status and approval indicators still use the existing shared-cache status entries. Those entries do not contain the streamed body.
 

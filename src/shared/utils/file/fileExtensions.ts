@@ -43,8 +43,8 @@ export const knowledgeSupportedFileExts = [
  * this list therefore changes which rendering an Office file gets — it does not
  * remove a duplicated pass.
  *
- * Caveat: anydoc has no `win32-arm64` build, where `.pptx`/`.xls`/`.xlsx` fall back
- * to a plain-text reader that cannot decode them (AnydocReader's docblock; #18190).
+ * Binary XLS uses SheetJS. Formats that require anydoc without a fallback reader
+ * (including PPTX and XLSX) fail to read when its native binding is unavailable.
  */
 export const knowledgeFileProcessingExts = ['.pdf'] as const
 

@@ -38,9 +38,11 @@ from the plan. Test commands are one Vitest invocation with explicit
 projects; compilers run serially. Local Vitest defaults to two workers, overridable
 through the direct Vitest command or project wrappers' `--maxWorkers` option.
 
-Required workspace packages are built before typechecks and tests. CI setup marks a
-successful installation with `VALIDATION_WORKSPACE_PREPARED=true`, so later groups
-reuse those exports in the same job. Unprepared local validation still builds them.
+Required workspace packages, including sandbox, are prepared before typechecks and tests.
+CI computes the workspace cache key before installation from the paths and contents of Git-tracked
+build inputs, excluding `dist` and `node_modules`. Renaming an input invalidates the cache.
+It restores cached exports or builds on a miss, then sets `VALIDATION_WORKSPACE_PREPARED=true`
+so later groups reuse them in the same job. Unprepared local validation still builds them.
 Do not run Electron development and Node tests concurrently in one
 worktree. Use isolated worktrees and dependency installations for concurrent agents.
 
@@ -52,13 +54,30 @@ cancelled, missing, or unexpectedly skipped jobs selected by the plan.
 ## CI
 
 PRs compare the checked-out merge commit with its first parent, so earlier commits
-remain covered. Pushes to `main` compare the event's before/after range. PRs and
-`main` pushes run the planned static checks and repository guards. Every push to
-`release/v*` runs the full plan as part of the exact-commit release gate. Nightly CI
-runs the full plan at 02:17 Beijing time. Manual dispatch also runs the full plan.
+remain covered. When the plan selects lint, affected Vitest tests run alongside the
+static checks. Each selected PR test job uses three workers on the four-core Linux
+runner, leaving one core for timer and subprocess tests. The PR diff's inserted and
+deleted lines determine the matrix size.
+Changes below 500 lines use one shard, changes from 500 through 1,999 lines use two,
+and changes of 2,000 lines or more use three. `general-test` requires the matrix to
+succeed when selected. Pushes to `main` run static checks and repository guards
+for the diff from the latest successful `main` push CI under the cumulative policy
+to the checked-out commit. The baseline must be an ancestor with the cumulative
+marker and successful required jobs from the same attempt. First use, unavailable
+history, and unverifiable baselines fall back to full static validation.
+Release pushes, Nightly CI (02:17 Beijing time), and manual
+dispatch run the complete Linux plan. The release gate checks the exact branch
+and commit. The CI plan uses Linux runners for every event.
+
+To preview eligibility for the renderer translation fast path, run
+`pnpm check --preview-locale-fast-path --base HEAD^1`. The preview prints `candidate`
+only when the committed diff changes existing string values in renderer locale catalogs
+without changing their keys, interpolation variables, markup tags, or nested translation
+references, or touching other files. It does not alter CI selection.
 Concurrency groups are isolated by event and PR number or full ref. New PR runs
 replace earlier runs for that PR. New manual runs replace earlier manual runs for
-the same ref. Pushes run independently so each pushed range is checked.
+the same ref. New `main` pushes can replace a pending run. The next successful
+run checks the cumulative diff, including changes retained from replaced pushes.
 Scheduled full validation remains independent. Pull requests targeting a parent
 stack branch also run CI.
 
@@ -83,26 +102,43 @@ Repository, typecheck, lint and i18n groups share one dependency installation in
 run after an earlier group fails. The classification job first checks workflows and
 formatting with the pinned tools, without installing workspace dependencies. Failed
 planning or preflight prevents heavy jobs from starting; required gates still report
-the failure.
+the failure. Basic repository checks reuse the successful formatting preflight. When
+the plan selects only formatting and documentation, basic checks install dependencies
+with their lifecycle scripts and skip the root workspace export builds.
 
 Main/preload uses two Vitest shards; selected package tests use a separate unsharded
 Linux job. Neither group waits for the other. Renderer uses three Vitest shards.
 Both matrices disable fail-fast so sibling shards still finish after a failure.
-Together with basic checks and one job per macOS/Windows platform, a full plan uses
-nine heavy runners and three lightweight classification/aggregation jobs. This targets
-about ten minutes of execution; shared-runner queue time is measured separately.
-macOS/Windows retain the platform-gated test inventory (including system speech).
-Portable TypeScript source changes under `packages/aiCore/src`,
-`packages/ai-sdk-provider/src`, and `packages/web-search/src` retain their Linux
-project and consumer tests without selecting native platform jobs. Any mixed input
-that otherwise selects main tests, including main/shared source, native adapters,
-package configuration, dependency locks, and unknown inputs, retains both native
-platforms. Scheduled/manual full validation always retains both platforms. The plan
-records platform selection separately from its Linux projects; the scope hash and
-required gates use that selection.
+Together with basic checks, full CI uses seven Linux runners for the general validation
+work and three lightweight classification/aggregation jobs. The sandbox matrix adds a
+Linux host and two Windows hosts to full CI and remains part of the required general gate.
+
+On macOS or Windows, run `pnpm check --all --group platform` for local native
+verification. It selects `.native.test` and `.native.spec` files by host tag and
+requires passing cases for the expected native contracts. It also builds and
+probes the real system speech helper. The Windows probe needs no installed SAPI
+voice or recognizer. The local platform command also runs sandbox tests. On Windows
+it selects the sandbox contract directory.
+
+The Linux platform leg installs Bubblewrap and checks that unprivileged user/PID/network
+namespaces can be created. It enables `SANDBOX_LINUX_TESTS=1` for native CLI/RPC
+coverage and runs file-permission, network-denial and diagnostic acceptance. A
+missing host prerequisite fails the job. Other Linux jobs retain portable contracts
+without requiring Bubblewrap.
+
+Windows Server 2025 runs platform contracts, including every sandbox contract test, without native
+sandbox execution or system-drive/Null-device preparation.
+
+A separate `windows-11-arm` matrix leg runs the sandbox CLI, Node/Python RPC,
+Windows boundary tests and CLI isolation acceptance. It installs only sandbox
+dependencies, checks Windows 11 24H2+ and requires MXC's actual `base-container`
+tier and a ready public probe. Missing isolation support fails the job; it never
+initializes or falls back to Tier 3. This leg remains part of the required
+`general-test` gate, so Server contract success does not imply native acceptance.
+See the [Windows CI decision](../../.agents/notes/implemented/testing/2026-10-19-sandbox-windows-ci.md).
 
 The required `basic-checks`, `general-test`, and `render-test` names remain stable.
-On PRs and `main` pushes, the latter two verify planning even when every test job is skipped.
+On PRs and `main` pushes, the full-suite jobs are skipped and both test gates still verify planning.
 Their verifier requires classification to succeed, checks every planned job, and
 accepts a skipped dependency only when the plan explicitly excludes it. The basic
 gate also checks all four group outcomes in the same job, rejecting missing or
@@ -123,7 +159,8 @@ The classification/preflight job declares its dependency-store cache state as
 
 The summary and 30-day JSON artifact preserve initial queue time, execution window,
 total elapsed time, and the sum of job durations. The latter is runner time, not billed
-minutes; the execution window includes later waits. Per-job created/start/end timestamps,
+minutes; the execution window includes later waits. The PR affected-test window runs from
+the first test shard's start to the last shard's completion, including setup and later shard waits. Per-job created/start/end timestamps,
 created-to-start scheduling waits, execution durations and P50/P90/max distributions expose
 later queues. Run-to-job-creation time includes dependencies and orchestration, not isolated
 dependency wait; scheduling intervals do not establish a runner-capacity cause. Without
@@ -136,9 +173,9 @@ installation/cache analysis.
 Baseline P50/P90 values use matching successful runs from the latest 20 successful
 runs of the same CI workflow/event, before the measured run. Comparisons require the
 same task/project scope hash, executed jobs, runner labels, and known cache states.
-Exact dependency-store hits are marked; misses, fallback restores, or missing cache
-instrumentation remain unknown and are excluded from baselines. Cache state here
-refers only to the pnpm store, not to every build/runtime cache. Old workflows without
+The pnpm store baseline still requires an exact hit or no store use. Workspace build
+cache states (`hit`, `miss`, `not-used`) must match separately. Legacy dependency-using
+jobs without a workspace cache marker are excluded from baselines. Old workflows without
 scope metadata are reported without comparison. Failed/cancelled runs never become
 baseline samples. The report shows sample size and applies no regression threshold.
 
