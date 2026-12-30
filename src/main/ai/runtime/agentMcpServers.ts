@@ -62,14 +62,14 @@ export type McpToolCallAuthorizer = (
 
 /** One protocol instance per connection, so each runtime transport gets its own server. */
 function serveAgentMcpServer(
-  createServer: () => McpServer | Server,
+  createServer: (modernTransport?: Transport) => McpServer | Server | Promise<Server>,
   serverId?: string,
   authorizeCall?: McpToolCallAuthorizer
 ): AgentMcpServer['connect'] {
   return async (transport) =>
     serveStdio(
-      () => {
-        const instance = createServer()
+      async ({ era }) => {
+        const instance = await createServer(era === 'modern' ? transport : undefined)
         if (authorizeCall && serverId) {
           const protocol = 'server' in instance ? instance.server : instance
           protocol.use('tools/call', async (request, ctx, next) => {
@@ -147,14 +147,8 @@ export function buildAgentMcpServers(
       if (legacyServer?.isActive === false) continue
       if (!legacyServer) throw new Error(`MCP server not found: ${mcpId}`)
       const hosted = isHostedMcpServer(legacyServer)
-      const mount = hosted ? bindHostedMount(legacyServer, session.id) : undefined
-      if (
-        hosted &&
-        (legacyServer.id !== mcpId ||
-          mount?.scope.agentId !== agent.id ||
-          mount.scope.workspacePath !== workingDirectory)
-      )
-        continue
+      const mount = hosted ? bindHostedMount(legacyServer, session.id, agent.id) : undefined
+      if (hosted && (legacyServer.id !== mcpId || !mount || mount.scope.workspacePath !== workingDirectory)) continue
       const existingMount = mountedMcpServerIds.get(legacyServer.id)
       if (existingMount !== undefined) {
         logger.warn('Skipping duplicate MCP server mount with the same server id', {
@@ -172,7 +166,19 @@ export function buildAgentMcpServers(
         ...(legacyServer.description ? { description: legacyServer.description } : {}),
         connector: resolveMcpConnector(legacyServer),
         connect: serveAgentMcpServer(
-          () => createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model', mount }),
+          async (modernTransport) => {
+            if (mount) {
+              if (!mount.live()) throw new Error('Hosted MCP mount expired')
+              if (!application.get('McpRuntimeService').getConnectedServerCapabilities(mcpId))
+                await warmAgentMcpToolCatalogs([mcpId], { timeoutMs: DEFAULT_AGENT_MCP_WARM_TIMEOUT_MS })
+            }
+            return createMcpBridgeServer(mcpId, legacyServer, {
+              interactionContext,
+              audience: 'model',
+              mount,
+              modernTransport
+            })
+          },
           legacyServer.id,
           authorizeCall
         )
@@ -255,6 +261,7 @@ export function buildAgentMcpServers(
         sessionId: session.id,
         hostAppTools: exposure.hostAppTools,
         doctor: exposure.doctor,
+        redaction: exposure.redaction,
         allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.APP),
         resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.APP)
       }),
