@@ -19,7 +19,7 @@ Issue #23914 要求额度恢复后的续发由显式注册的定时任务触发�
 - 并发：操作令牌门控提交，定时触发与手动恢复不会同时提交。迟到的回调或结果不能覆盖更新的 `snooze` 或取消。
 - 生命周期：注册与清理归属 Cloud 服务的生命周期。登出、切换账号、取消或会话失效时注销该 ID。`SchedulerService` 停止时也会自动清理。
 - 提交：未被接收的提交保留为草稿；已接收的提交走现有会话重试流程。任何输入都不会被重复提交。
-- 渲染进程交接：额度拦截发送时，归属的会话控制器调用 `cherryCloud.registerResume({ operationId, conversationId })` 注册意图。主进程捕获账号与会话代际后注册 once 触发器。触发时，主进程重新检查捕获的代际，并仅向归属窗口广播 `cherry_cloud.quota_resume_due`。该窗口通过现有发送路径提交，然后调用 `cherryCloud.claimResume({ operationId })`。主进程每个意图只授予一次 claim。手动恢复同样走 `claimResume`，因此 claim 是两条路径共用的唯一门控。若不存在归属窗口，则丢弃意图，由用户手动恢复。
+- 渲染进程交接：额度拦截发送时，归属的会话控制器调用 `cherryCloud.registerResume({ operationId, conversationId })` 注册意图。主进程捕获账号与会话代际后注册 once 触发器。触发时，主进程重新检查捕获的代际，并仅向归属窗口投递 `cherry_cloud.quota_resume_due`，使用 `IpcApiService.send(ownerWindowId, 'cherry_cloud.quota_resume_due', payload)`。主进程在注册时从 `IpcContext.senderId` 捕获该窗口 id，因此在其他窗口打开时触发的定时器不会把事件投递给它们。归属窗口先调用 `cherryCloud.claimResume({ operationId })`，只有主进程授予 claim 后才通过现有发送路径提交；claim 被拒绝意味着另一条路径已经恢复，此时不发送任何内容。主进程每个意图只授予一次 claim。手动恢复同样遵循先 claim 再发送的顺序，因此 claim 是两条路径共用的唯一门控，任何路径都无法在未取得 claim 的意图上发送。若不存在归属窗口，则丢弃意图，由用户手动恢复。
 
 ## Alternatives considered
 
@@ -33,7 +33,7 @@ Issue #23914 要求额度恢复后的续发由显式注册的定时任务触发�
 - AC1 — 定时恢复在到期时只触发一次，且仅当捕获的账号代际、会话与操作仍一致时才提交。(verification: unit; owner: main Cloud)
 - AC2 — `snooze` 替换待触发的 once 任务；被取代或迟到的回调不会提交，也不会覆盖更新的决定。(verification: unit; owner: main Cloud)
 - AC3 — 取消、登出、切换账号和会话失效都会注销该 ID，使过期账号或会话不会被恢复。(verification: unit; owner: main Cloud)
-- AC4 — 手动恢复与定时触发竞争时，最多提交一次。(verification: unit; owner: main Cloud)
+- AC4 — 手动恢复与定时触发竞争时，最多提交一次，因为两条路径都必须在提交前取得主进程对当前意图的 claim。(verification: unit; owner: main Cloud)
 - AC5 — 待发队列与提交控制器中不包含额度、计时器或 `snooze` 逻辑。(verification: docs gate and dependency scan; owner: renderer conversation)
 - AC6 — 重启后错过的触发被丢弃，不恢复任何计时器。(verification: unit; owner: main Cloud)
 
