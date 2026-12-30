@@ -1,6 +1,6 @@
-import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu'
-import { useControllableState } from '@radix-ui/react-use-controllable-state'
 import { CheckIcon, ChevronRightIcon, CircleIcon } from 'lucide-react'
+import * as DropdownMenuPrimitive from 'radix-ui/dropdown-menu'
+import { useControllableState } from 'radix-ui/internal'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

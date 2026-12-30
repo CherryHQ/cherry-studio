@@ -54,7 +54,9 @@ import {
   toSessionSummary,
   toMessageModel,
   utf8,
-  wireToolName
+  wireToolCallId,
+  wireToolName,
+  wireToolPartId
 } from './agentQueries'
 import { toMessageUsage } from './agentUsage'
 import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
@@ -782,10 +784,10 @@ export class SessionJournal {
         return
       case 'tool-input-start':
         this.createPart(messageId, {
-          partId: `${messageId}:tool:${chunk.toolCallId}:in`,
+          partId: wireToolPartId(messageId, chunk.toolCallId, 'in'),
           revision: this.next(),
           executionId: execution.executionId,
-          toolCallId: chunk.toolCallId,
+          toolCallId: wireToolCallId(chunk.toolCallId),
           kind: 'tool-input',
           toolName: wireToolName(chunk.toolName),
           content: { text: '' },
@@ -793,7 +795,7 @@ export class SessionJournal {
         })
         return
       case 'tool-input-delta':
-        this.appendText(messageId, `${messageId}:tool:${chunk.toolCallId}:in`, chunk.inputTextDelta)
+        this.appendText(messageId, wireToolPartId(messageId, chunk.toolCallId, 'in'), chunk.inputTextDelta)
         return
       case 'tool-input-available':
       case 'tool-input-error': {
@@ -806,7 +808,7 @@ export class SessionJournal {
         })
         this.replaceTool(
           messageId,
-          `${messageId}:tool:${chunk.toolCallId}:in`,
+          wireToolPartId(messageId, chunk.toolCallId, 'in'),
           formatRemoteExternalToolName(chunk.toolName, chunk.input, chunkProviderMetadata),
           chunk.toolCallId,
           'tool-input',
@@ -822,7 +824,7 @@ export class SessionJournal {
         if (chunk.type === 'tool-input-error')
           this.replaceTool(
             messageId,
-            `${messageId}:tool:${chunk.toolCallId}:out`,
+            wireToolPartId(messageId, chunk.toolCallId, 'out'),
             formatRemoteExternalToolName(chunk.toolName, chunk.input, chunkProviderMetadata),
             chunk.toolCallId,
             'tool-output',
@@ -845,7 +847,7 @@ export class SessionJournal {
         )
         this.replaceTool(
           messageId,
-          `${messageId}:tool:${chunk.toolCallId}:out`,
+          wireToolPartId(messageId, chunk.toolCallId, 'out'),
           input ? formatRemoteExternalToolName(input.toolName, input.input, input.providerMetadata) : 'tool',
           chunk.toolCallId,
           'tool-output',
@@ -871,7 +873,7 @@ export class SessionJournal {
             interactionId: chunk.approvalId,
             revision: this.next(),
             executionId: execution.executionId,
-            toolCallId: chunk.toolCallId,
+            toolCallId: wireToolCallId(chunk.toolCallId),
             status: 'pending'
           },
           registered?.toolName ?? tool?.toolName,
@@ -1183,10 +1185,20 @@ export class SessionJournal {
     const content = contentOf(partId, revision, text)
     const executionId = this.execution?.executionId
     const wireName = wireToolName(toolName)
+    const wireCallId = wireToolCallId(toolCallId)
     const part: AgentPart =
       kind === 'tool-input'
-        ? { partId, revision, executionId, toolCallId, kind, toolName: wireName, content, state: 'completed' }
-        : { partId, revision, executionId, toolCallId, kind, toolName: wireName, content, state }
+        ? {
+            partId,
+            revision,
+            executionId,
+            toolCallId: wireCallId,
+            kind,
+            toolName: wireName,
+            content,
+            state: 'completed'
+          }
+        : { partId, revision, executionId, toolCallId: wireCallId, kind, toolName: wireName, content, state }
     const existing = this.projection.parts[partId]
     if (existing) this.append({ kind: 'part.replaced', payload: { messageId, baseRevision: existing.revision, part } })
     else this.createPart(messageId, part)

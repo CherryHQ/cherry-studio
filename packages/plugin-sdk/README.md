@@ -27,10 +27,14 @@ Official Git and GitHub packages target SDK `^1.0.0` on desktop builds with the 
 Use one stable key per server during `setup(ctx)`. The [GitHub entry](../../plugins/github/src/server/official.ts) shares its adapter with the review page, but the tool works without a window.
 
 ```ts
-ctx.registerMcpServer('review', () => createReviewServer(adapter))
+ctx.registerMcpServer('review', () => createReviewServer(adapter, ctx.version))
 ```
 
-The factory returns a [PluginMcpServer](src/server/index.ts) per connection. Declare tool names and input schemas in `listTools(signal)`. Validate the input again in `callTool(name, input, call)` and use the host's `call.workspacePath` and `call.signal` for that request. Concurrent calls may belong to different Agents and sessions. Return text content and release connection resources in `close()` if needed. See the [read-only PR tool](../../plugins/github/src/server/reviewMcp.ts).
+Return an upstream `Server` or `McpServer` from `@modelcontextprotocol/server` for each connection. Register tools, resources and prompts on that instance. The host also provides the server’s `/ext/events`, `/ext/skills` and `/ext/tasks` modules. A server can advertise capabilities independently. Skills also need Resources.
+
+Import Cherry business types such as `McpTool`, `McpSkillEntry` and `McpTaskSummary` from `@cherrystudio/plugin-sdk`. They share the [host’s public contract](../protocol/src/domain/mcp.ts). Connection secrets and approval decisions stay with the host.
+
+Use `mcpReq.signal` for cancellation. A workspace is optional. The [GitHub handler](../../plugins/github/src/server/reviewMcp.ts) requests roots with `inputRequired.listRoots()` and accepts one local worktree. Never store a current session or directory on a shared adapter.
 
 The host publishes the registration after activation commits. Invalid or duplicate keys fail setup. Keep server keys and tools out of `plugin.json`. Users [select a server per Agent](../../docs/dev/references/plugin/README.md#mount-a-plugins-mcp-tools). Keeping its key preserves that choice across updates.
 

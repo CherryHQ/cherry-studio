@@ -1,5 +1,6 @@
 import type { UpdateInfo } from 'builder-util-runtime'
 
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import type {
   LocalAgentConfigOption,
   LocalAgentModelCatalog,
@@ -9,7 +10,6 @@ import type {
 import type { DoctorState } from '@shared/types/doctor'
 import type { DoctorAgentState } from '@shared/types/doctorAgent'
 import type { AbsoluteFilePath, FileType } from '@shared/types/file'
-import type { McpTool } from '@shared/types/mcp'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 
 import type { AgentSessionApiRetryState } from '../../ai/agentSessionApiRetry'
@@ -53,6 +53,10 @@ export type McpRuntimeStatus = {
   lastError?: string
   /** Set while `connecting` waits for the user to finish OAuth in the browser. */
   authorizing?: boolean
+  /** Active authorization URL exposed for manual copy/paste fallback while `authorizing`. */
+  authorizationUrl?: string
+  /** Set when automatic browser launch failed during OAuth sign-in. */
+  browserOpenFailed?: boolean
   /** Set when `error` requires explicit user OAuth sign-in. */
   authRequired?: boolean
 }

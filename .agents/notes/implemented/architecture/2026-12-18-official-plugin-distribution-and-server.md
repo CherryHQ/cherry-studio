@@ -118,7 +118,7 @@ Select exactly one checked-in `plugins/*/plugin.json` by ID. Run its reviewed bu
 | Order | Publication contract |
 | --- | --- |
 | Schema | CI commits generated files to a snapshot, tags the version in [distribution.json](../../../../src/main/features/plugins/package/official/distribution.json) and verifies anonymous raw downloads, references and hashes. Use explicit `refs/tags/` paths in schema URLs so a later branch with the same name cannot change the reference. Never overwrite published tags. An Actions artifact alone has no stable raw address. |
-| Package | Derive `@cherrystudio/official-github@1.0.0` from `cherry.github` and its version. Publish the exact tested `.tgz` containing `package.json`, `plugin.json` and the declared plugin tree. Keep SDK and contract exports separate. Publish via [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) with provenance in a protected job. Verify the public tarball against the local bytes before admission. Only identical bytes permit retry. |
+| Package | Derive `@cherrystudio/official-github@1.0.0` from `cherry.github` and its version. Publish the exact tested `.tgz` containing `package.json`, `plugin.json` and the declared plugin tree. Keep SDK and contract exports separate. Publish with provenance in a protected job using the [official npm authorization decision](../bug-fix/2026-12-30-official-plugin-npm-auth.md). Verify the public tarball against the local bytes before admission. Only identical bytes permit retry. |
 | Catalog | Sign and publish `catalog.json` on the protected `catalog` branch last. Serialize updates against the latest catalog. Bind sequence, expiry, channel, source SHA, platform, compatibility, capability digest, npm SHA-512 integrity and tarball length, minimum safe version and revocations. Derive the registry URL from the ID and exact version. Failed publication leaves the previous catalog usable until expiry. |
 
 The host pins one catalog key. The catalog authenticates one npm tarball. Use its integrity value for revocation. Separate npm publication from catalog authorization. Verify npm integrity before reading the bounded tarball. Match npm name and version to the manifest and catalog. Read bounded regular files under `package/` in memory. Reject links, duplicates and unexpected entries. Never install dependencies, follow dist-tags or run package scripts on the client. Require reviewed key rotation and emergency revocation drills before production. Development keys work only in isolated profiles.
@@ -169,34 +169,25 @@ Keep [Pi Durable assembly](../../../../src/main/ai/runtime/piDurable/durableDesk
 
 ### MCP contributions
 
-Official packages still reject hosted MCP declarations. The [per-Agent mounting decision](./2026-12-29-official-plugin-hosted-mcp.md) covers runtime registration and Tools. GitHub registers `review` for read-only PR lookups. Independent servers in other package formats keep their existing `mcp.json`, historical `mcpServers`, stdio, Streamable HTTP, SSE and MCPB/DXT import paths.
+Official packages register each server in code. The [mounting decision](./2026-12-29-official-plugin-hosted-mcp.md) covers activation and Agent access. The [standard Server decision](./2026-12-30-official-plugin-mcp-server.md) covers negotiation, public business types and delivery. GitHub registers `review` for read-only PR lookups. Other package formats keep their existing `mcp.json`, historical `mcpServers`, stdio, Streamable HTTP, SSE and MCPB/DXT import paths.
 
 The host creates and closes connections on demand without opening a public listener. Reject duplicate component keys. Do not retain a mutable current session in shared services. Installing a server does not mount it for any Agent.
 
-The diagram and table describe future extensions. Official packages currently support Tools through the Agent bridge. Resources, Prompts, Apps, Tasks and Events remain deferred.
-
 ```text
-PR page -> plugin RPC --------> GitHub domain service <------ hosted review server
-                                         |                          ^
-                                  commit draft                      |
-                                         |                  scoped tool call
-                              notify -> re-read                     |
-                                         |                          |
-                                      PR page           Agent bridge / MCP App
+PR page -> plugin RPC -> GitHub domain service <- review tool
+                                                     ^
+verified activation -> registered factory -> one server per connection
+                                                     |
+              +----------------------+---------------+-----------------+
+      Tools, Resources, Prompts    Skills          Tasks             Events
+             Agent bridge      verified reads  job coordinator  approved watches
 ```
 
-| Capability | Execution and fallback |
-| --- | --- |
-| Tools, Resources, Prompts | Negotiate per connection. Use the [Agent bridge](../../../../src/main/ai/mcp/createMcpBridgeServer.ts) for one model-visible route per operation, PR reads, scoped diff resources and opt-in templates. Recheck user, model and App audiences independently. Never silently broaden access when support is missing. |
-| [Apps](../feature/2026-11-24-desktop-mcp-apps.md) | Bind isolated HTML to the recorded call, conversation, server identity and declared resource. Restrict App-only actions and network origins. Reopening reads the UI without repeating a write. Keep plain summaries when disabled. The native page and App edit one draft. |
-| [Tasks](../feature/2026-12-16-mcp-tasks-agent-native.md) | For a long scan, monitor the handle, wait briefly or detach, handle input, expiry, cancellation and wakeup. A saved handle alone cannot recover an in-memory server task. Reattach only to a verifiable execution. Initially return `reviewId` and use read-only `open_review` for the App. Direct asynchronous App binding requires durable call provenance. |
-| [Events](../feature/2026-12-16-mcp-events-agent-native.md) | Expose selected facts with filter and payload schemas, account scope and stable event IDs. Support once, limited lifetime and persistent subscriptions via stream or poll. Deduplicate, checkpoint, throttle and treat payloads as untrusted. Desktop delivery needs no webhook. Pause on identity changes. |
+A server advertises each capability it supports. Only a handler that needs a workspace requests roots. The [Agent bridge](../../../../src/main/ai/mcp/createMcpBridgeServer.ts) exposes published resources and prompts. Skills require Resources and verified manifest membership. [Tasks](../feature/2026-12-16-mcp-tasks-agent-native.md) use the issuing connection for input, expiry, cancellation and wakeup. [Events](../feature/2026-12-16-mcp-events-agent-native.md) use approved streams or polling, checkpointing, deduplication and throttling. No public port, webhook or grant to another client is required.
 
-An MCP task tracks an operation already submitted. An event reports a fact that may happen later. Agent tasks express user goals, Pi tasks run Harness steps and Cherry jobs schedule or monitor work. Correlate identifiers instead of scheduling the same operation repeatedly. Plugin disablement closes App interaction and stops new delivery. Distinguish remote continuation, confirmed cancellation and unknown outcome. Never resubmit a write just because a connection closed.
+An MCP task tracks an operation already submitted. An event reports a fact that may happen later. Agent tasks express user goals, Pi tasks run Harness steps and Cherry jobs schedule or monitor work. Correlate identifiers to avoid submitting the same operation again. Disabling the plugin stops new delivery. Distinguish remote continuation, confirmed cancellation and unknown outcome. Never resubmit a write because a connection closed.
 
-The original sketch tied a typed provider to a manifest-generated component reference so the host could reject undeclared factories. That path never shipped. The new proposal binds the factory to a verified activation and keeps one server instance per connection with access to the shared GitHub service.
-
-Keep [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview), [Tasks](https://modelcontextprotocol.github.io/ext-tasks/specification/2026-07-28/tasks.html) and [Events Beta](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx) protocol details in adapters. A missing extension preserves plain tool output or reports the unsupported operation. No automatic public port, remote callback, or grant to another desktop client.
+[Apps](../feature/2026-11-24-desktop-mcp-apps.md) remain a separate future integration. Bind isolated HTML to the recorded call, conversation, server and declared resource. Restrict App-only actions and origins. Reopening a review should read the same draft without repeating a write. Keep plain summaries when disabled. Start with a `reviewId` and a read-only `open_review`. Direct asynchronous App binding requires durable call provenance.
 
 ### Merge, summarize and archive
 

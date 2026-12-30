@@ -294,6 +294,40 @@ describe('MCP export transfer', () => {
   it('rejects configuration that cannot pass the unchanged strict importer', () => {
     expect(() => serializeMcpServersForExport([server('bad', { timeout: NaN })])).toThrow()
   })
+
+  it('exports public oauth configuration while stripping clientSecret and empty oauth objects', () => {
+    const payload = JSON.parse(
+      serializeMcpServersForExport([
+        server('oauth-public', {
+          type: 'streamableHttp',
+          baseUrl: 'https://mcp.example.com/mcp',
+          oauth: {
+            clientId: 'cid-1',
+            clientSecret: 'do-not-export',
+            callbackPort: 8080,
+            scopes: 'read write',
+            authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
+          }
+        }),
+        server('oauth-secret-only', {
+          type: 'streamableHttp',
+          baseUrl: 'https://mcp2.example.com/mcp',
+          oauth: {
+            clientSecret: 'only-secret'
+          }
+        })
+      ])
+    )
+
+    expect(payload.mcpServers['oauth-public'].oauth).toEqual({
+      clientId: 'cid-1',
+      callbackPort: 8080,
+      scopes: 'read write',
+      authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
+    })
+    expect(payload.mcpServers['oauth-secret-only']).not.toHaveProperty('oauth')
+    expect(safeValidateMcpConfig(payload).success).toBe(true)
+  })
 })
 
 it('imports legacy tool lists without losing overlapping restrictions', () => {
@@ -305,4 +339,29 @@ it('imports legacy tool lists without losing overlapping restrictions', () => {
     write: { enabled: false, autoApprove: false },
     edit: { autoApprove: false }
   })
+})
+
+it('exports empty credential slots without vault references or masked hints', () => {
+  const output = serializeMcpServersForExport([
+    server('sample', {
+      type: 'stdio',
+      command: 'run',
+      args: ['--token', '••••••••1234'],
+      configSample: { command: 'run', args: ['--token', '••••••••[1]'] },
+      env: { TOKEN: '__cherry_vault_v1__:mcp/x/env/TOKEN' },
+      headers: { Authorization: '••••••••' }
+    })
+  ])
+  expect(JSON.parse(output).mcpServers.sample).toMatchObject({
+    args: ['--token', ''],
+    configSample: { args: ['--token', ''] },
+    env: { TOKEN: '' },
+    headers: { Authorization: '' }
+  })
+})
+
+it('keeps masked remote URLs importable without exposing a credential', () => {
+  const output = serializeMcpServersForExport([server('remote', { type: 'sse', baseUrl: '••••••••' })])
+  expect(JSON.parse(output).mcpServers.remote.url).toBe('https://example.invalid/')
+  expect(safeValidateMcpConfig(JSON.parse(output)).success).toBe(true)
 })

@@ -1,10 +1,4 @@
-export type McpServerLogEntry = {
-  timestamp: number
-  level: 'debug' | 'info' | 'warn' | 'error' | 'stderr' | 'stdout'
-  message: string
-  data?: any
-  source?: string
-}
+import type { McpServerLogEntry } from '@cherrystudio/protocol/domain/mcp'
 
 /**
  * Lightweight ring buffer for per-server MCP logs.

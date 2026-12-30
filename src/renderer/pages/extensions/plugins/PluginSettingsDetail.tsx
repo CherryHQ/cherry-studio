@@ -929,6 +929,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         enableLabel={t('settings.mcp.tools.enable')}
                         getSettings={({ name }) => ({
                           enabled: settings.toolSettings[name]?.enabled !== false,
+                          alwaysAsk: settings.toolSettings[name]?.alwaysAsk,
                           autoApprove: settings.toolSettings[name]?.autoApprove !== false
                         })}
                         disabled={locked}

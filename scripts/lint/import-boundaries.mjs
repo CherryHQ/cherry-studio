@@ -524,6 +524,13 @@ const mainBoundarySettings = {
   ]
 }
 
+const mcpProtocolTypes = [
+  '@modelcontextprotocol/core',
+  '@modelcontextprotocol/core/ext/events',
+  '@modelcontextprotocol/core/ext/skills',
+  '@modelcontextprotocol/core/ext/tasks'
+]
+
 export const overrides = [
   {
     // Bundle guard: the IpcApi zod schema *values* must never enter the renderer
@@ -1606,6 +1613,27 @@ export const overrides = [
             {
               group: ['**', '!./*', '!./**', '!../*', '!../**'],
               message: 'packages/protocol must stay a zero-dependency leaf contract package (relative imports only).'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    files: ['packages/protocol/src/domain/mcp.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: mcpProtocolTypes.map((name) => ({
+            name,
+            allowTypeImports: true,
+            message: 'The MCP protocol entry must erase all SDK imports.'
+          })),
+          patterns: [
+            {
+              group: ['**', '!./*', '!./**', '!../*', '!../**', ...mcpProtocolTypes.map((id) => '!' + id)],
+              message: 'The MCP contract may only compose public SDK types.'
             }
           ]
         }

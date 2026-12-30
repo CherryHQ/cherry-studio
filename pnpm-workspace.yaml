@@ -113,8 +113,8 @@ overrides:
   "fetch-socks>undici": "7.30.5"
 
 patchedDependencies:
-  # Cancel thumb RAF on unmount before the debounced scroll end can run.
-  "@radix-ui/react-scroll-area@1.4.0": patches/@radix-ui__react-scroll-area@1.4.0.patch
+  # Keep maxScrollPos in a ref so streaming content growth does not rebind the wheel listener.
+  "@radix-ui/react-scroll-area@1.4.7": patches/@radix-ui__react-scroll-area@1.4.7.patch
   # Preserve the parsed diagram background in the single-SVG TeaVM renderer (issue #25658).
   "@plantuml/mcp-js@0.2.4": patches/@plantuml__mcp-js@0.2.4.patch
   "@larksuiteoapi/node-sdk@1.73.0": patches/@larksuiteoapi__node-sdk@1.73.0.patch
@@ -171,11 +171,8 @@ patchedDependencies:
   # Add schema-aware durable store retention/rebuild SQL and exclude non-headEligible/reference entries from compaction cut points; remove when upstream exposes equivalent APIs.
   "@earendil-works/pi-durable@1.12.0": patches/@earendil-works__pi-durable@1.12.0.patch
   pi-acp@0.0.34: patches/pi-acp@0.0.34.patch
-  "@radix-ui/react-collapsible@1.1.12": patches/@radix-ui__react-collapsible@1.1.12.patch
-  "@radix-ui/react-presence@1.1.5": patches/@radix-ui__react-presence@1.1.5.patch
-  # Mount the tabbable edge focus guards only for modal popovers (radix-ui/primitives#4294).
-  # Remove when an upstream release includes radix-ui/primitives#4296 or an equivalent fix.
-  "@radix-ui/react-popover@1.1.19": patches/@radix-ui__react-popover@1.1.19.patch
+  "@radix-ui/react-collapsible@1.2.8": patches/@radix-ui__react-collapsible@1.2.8.patch
+  "@radix-ui/react-presence@1.1.17": patches/@radix-ui__react-presence@1.1.17.patch
   ai-retry@1.11.1: patches/ai-retry@1.11.1.patch
   # Ignore XML processing instructions when locating EPUB container and package roots.
   epub@2.1.1: patches/epub@2.1.1.patch

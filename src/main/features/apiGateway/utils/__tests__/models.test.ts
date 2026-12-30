@@ -10,7 +10,7 @@ import { MODEL_CAPABILITY } from '@shared/data/types/model'
 const mocks = vi.hoisted(() => ({
   scope: vi.fn(),
   getProvider: vi.fn(),
-  getAuthConfig: vi.fn(),
+  getAuthConfigForRuntime: vi.fn(),
   listProviders: vi.fn(),
   listModels: vi.fn(),
   syncEntitledModelsIfStale: vi.fn()
@@ -40,7 +40,7 @@ vi.mock('@application', async () => {
 vi.mock('@data/services/ProviderService', () => ({
   providerService: {
     getByProviderId: mocks.getProvider,
-    getAuthConfig: mocks.getAuthConfig,
+    getAuthConfigForRuntime: mocks.getAuthConfigForRuntime,
     list: mocks.listProviders
   }
 }))
@@ -64,7 +64,7 @@ describe('api gateway model listing', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.getProvider.mockReturnValue({ id: 'openai', name: 'OpenAI', isEnabled: true })
-    mocks.getAuthConfig.mockReturnValue({ type: 'api-key' })
+    mocks.getAuthConfigForRuntime.mockReturnValue({ type: 'api-key' })
     mocks.listProviders.mockReturnValue([
       { id: CHERRYAI_PROVIDER_ID, name: 'CherryAI' },
       { id: 'openai', name: 'OpenAI' }
@@ -124,7 +124,7 @@ describe('api gateway model listing', () => {
 
   it('does not mistake a disabled signed-in provider for missing authentication', async () => {
     mocks.getProvider.mockReturnValue({ id: 'openai-codex', isEnabled: false, authMethods: ['oauth'] })
-    mocks.getAuthConfig.mockReturnValue({ type: 'oauth', accessToken: 'test-token' })
+    mocks.getAuthConfigForRuntime.mockReturnValue({ type: 'oauth', accessToken: 'test-token' })
     await expect(resolveGatewayModelAddress('openai-codex:gpt-6.1-terra', true)).rejects.toMatchObject({ status: 400 })
   })
 

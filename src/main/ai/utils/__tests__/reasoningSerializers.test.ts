@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import {
   inferReasoningControls,
+  openaiResponsesSummaryWire,
   REASONING_FORMAT_PROFILES,
   type ReasoningEffort,
   type ReasoningWireProfile
@@ -330,5 +331,110 @@ describe('per-model user reasoning default on the Gemini wire', () => {
         })
       )
     ).toEqual({})
+  })
+})
+
+describe('adaptive always-on and between-tools default mode', () => {
+  const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+  const alwaysOnWire = REASONING_FORMAT_PROFILES.anthropic.alwaysOnWire!
+  const betweenToolsWire = REASONING_FORMAT_PROFILES.anthropic.betweenToolsWire!
+
+  const makeAdaptiveModel = (
+    id: `${string}::${string}`,
+    defaultEffort?: ReasoningEffort,
+    userDefaultReasoningEffort?: ReasoningEffort
+  ) =>
+    makeModel({
+      id,
+      ...(userDefaultReasoningEffort !== undefined ? { userDefaultReasoningEffort } : {}),
+      reasoning: {
+        controls: [{ kind: 'effort', values: [...efforts], ...(defaultEffort ? { default: defaultEffort } : {}) }],
+        selectableEfforts: [...efforts],
+        ...(defaultEffort ? { defaultEffort } : {})
+      }
+    })
+
+  it.each([
+    ['alwaysOnWire', alwaysOnWire, 'claude-fable-5-2', 'high'],
+    ['alwaysOnWire', alwaysOnWire, 'claude-opus-5-5', 'medium'],
+    ['betweenToolsWire', betweenToolsWire, 'claude-sonnet-5-5', 'high']
+  ] as const)(
+    'emits adaptive thinking with declared defaultEffort on %s for %s',
+    (_name, profile, id, defaultEffort) => {
+      const invocation = resolveReasoningInvocation({
+        selection: 'default',
+        model: makeAdaptiveModel(`anthropic::${id}`, defaultEffort),
+        profile
+      })
+      expect(invocation.effort).toBe(defaultEffort)
+      expect(encodeReasoningInvocation(invocation)).toEqual({
+        thinking: { type: 'adaptive', display: 'summarized' },
+        effort: defaultEffort
+      })
+    }
+  )
+
+  it.each([
+    ['alwaysOnWire', alwaysOnWire],
+    ['betweenToolsWire', betweenToolsWire]
+  ] as const)('omits the entire default mode on %s when the model declares no defaultEffort', (_name, profile) => {
+    const invocation = resolveReasoningInvocation({
+      selection: 'default',
+      model: makeAdaptiveModel('anthropic::claude-fable-5-2-fast'),
+      profile
+    })
+    expect(invocation).toEqual({ kind: 'omit', selection: 'default', emissions: [] })
+    expect(encodeReasoningInvocation(invocation)).toEqual({})
+  })
+
+  it.each(['low', 'high', 'max'] as const)('keeps explicit %s selection ahead of defaultEffort', (selection) => {
+    const invocation = resolveReasoningInvocation({
+      selection,
+      model: makeAdaptiveModel('anthropic::claude-fable-5-2', 'high'),
+      profile: alwaysOnWire
+    })
+    expect(encodeReasoningInvocation(invocation)).toEqual({
+      thinking: { type: 'adaptive', display: 'summarized' },
+      effort: selection
+    })
+  })
+
+  it('honors saved userDefaultReasoningEffort over catalog defaultEffort', () => {
+    const invocation = resolveReasoningInvocation({
+      selection: 'default',
+      model: makeAdaptiveModel('anthropic::claude-fable-5-2', 'high', 'low'),
+      profile: alwaysOnWire
+    })
+    expect(encodeReasoningInvocation(invocation)).toEqual({
+      thinking: { type: 'adaptive', display: 'summarized' },
+      effort: 'low'
+    })
+  })
+
+  it.each([
+    ['anthropic.wire', REASONING_FORMAT_PROFILES.anthropic.wire],
+    ['anthropic.budgetWire', REASONING_FORMAT_PROFILES.anthropic.budgetWire!],
+    ['gemini.wire', REASONING_FORMAT_PROFILES.gemini.wire]
+  ] as const)(
+    'keeps %s omitted at default selection even when defaultEffort is declared (#24476)',
+    (_name, profile) => {
+      const invocation = resolveReasoningInvocation({
+        selection: 'default',
+        model: makeAdaptiveModel('provider::model', 'high'),
+        profile
+      })
+      expect(invocation).toEqual({ kind: 'omit', selection: 'default', emissions: [] })
+      expect(encodeReasoningInvocation(invocation)).toEqual({})
+    }
+  )
+
+  it('keeps invocation.effort undefined for default modes without an effort operation', () => {
+    const invocation = resolveReasoningInvocation({
+      selection: 'default',
+      model: makeAdaptiveModel('openai::gpt-5', 'high'),
+      profile: openaiResponsesSummaryWire
+    })
+    expect(invocation.effort).toBeUndefined()
+    expect(encodeReasoningInvocation(invocation)).toEqual({ reasoningSummary: 'auto' })
   })
 })

@@ -336,3 +336,100 @@ describe('Anthropic adaptive thinking raw-body guard', () => {
     )
   })
 })
+
+describe('Anthropic output_config sibling preservation', () => {
+  const format = { type: 'json_schema', schema: { type: 'object' } }
+
+  it('merges custom output_config sibling fields with SDK output_config on Anthropic Messages', async () => {
+    const innerFetch = createInnerFetch()
+    const wrapped = createCustomParamsFetch(
+      innerFetch,
+      { output_config: { format } },
+      false,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    )
+
+    await wrapped('https://example.com/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({ output_config: { effort: 'high' }, messages: [] })
+    })
+
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+      output_config: { format, effort: 'high' },
+      messages: []
+    })
+  })
+
+  it('keeps SDK output_config subkey precedence while preserving custom sibling fields', async () => {
+    const innerFetch = createInnerFetch()
+    const wrapped = createCustomParamsFetch(
+      innerFetch,
+      { output_config: { effort: 'low', format: { type: 'text' } } },
+      false,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    )
+
+    await wrapped('https://example.com/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({ output_config: { effort: 'high' }, messages: [] })
+    })
+
+    expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+      output_config: { effort: 'high', format: { type: 'text' } },
+      messages: []
+    })
+  })
+
+  it.each([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined])(
+    'keeps shallow replacement for output_config on non-Anthropic endpoint %j',
+    async (endpointType) => {
+      const innerFetch = createInnerFetch()
+      const wrapped = createCustomParamsFetch(
+        innerFetch,
+        { output_config: { format } },
+        endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointType
+      )
+
+      await wrapped('https://example.com', {
+        method: 'POST',
+        body: JSON.stringify({ output_config: { effort: 'high' }, messages: [] })
+      })
+
+      expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+        output_config: { effort: 'high' },
+        messages: []
+      })
+    }
+  )
+
+  it.each([
+    { custom: null, sdk: { effort: 'high' } },
+    { custom: [], sdk: { effort: 'high' } },
+    { custom: 'text', sdk: { effort: 'high' } },
+    { custom: { format }, sdk: null },
+    { custom: { format }, sdk: [] },
+    { custom: { format }, sdk: 'text' }
+  ])(
+    'keeps shallow replacement when output_config is not a plain object on both sides: $custom / $sdk',
+    async ({ custom, sdk }) => {
+      const innerFetch = createInnerFetch()
+      const wrapped = createCustomParamsFetch(
+        innerFetch,
+        { output_config: custom },
+        false,
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      )
+
+      await wrapped('https://example.com/v1/messages', {
+        method: 'POST',
+        body: JSON.stringify({ output_config: sdk, messages: [] })
+      })
+
+      expect(JSON.parse(String(innerFetch.mock.calls[0][1]?.body))).toEqual({
+        output_config: sdk,
+        messages: []
+      })
+    }
+  )
+})

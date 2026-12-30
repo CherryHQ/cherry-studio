@@ -146,7 +146,9 @@ export function parseInsufficientCreditMaxTokens(text: string): { requested: num
 
 export function isQuotaErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
-  return isQuotaExhaustionMessage(msg) || msg.includes('billing') || msg.includes('payment')
+  // Upgrade links in rate-limit responses do not establish an exhausted balance.
+  const billingText = RATE_LIMIT_STATEMENT.test(msg) ? msg.replace(/https?:\/\/[^\s"'<>]+/g, '') : msg
+  return isQuotaExhaustionMessage(msg) || billingText.includes('billing') || billingText.includes('payment')
 }
 
 // A provider that rejects the image data itself can still headline the error "too many requests".
@@ -606,7 +608,44 @@ export interface ErrorCategoryInput {
 
 // A retry or stream wrapper can precede the diagnostic. The remaining text is raw tool input.
 export function getToolArgumentParseDiagnostic(text: string): string | undefined {
-  return /invalid input for tool [a-z0-9_.-]+: json parsing failed(?=:)/iu.exec(text)?.[0]
+  return /invalid input for tool [a-z0-9_.-]+(?::[a-z0-9_.-]+)*: json parsing failed(?=:)/iu.exec(text)?.[0]
+}
+
+const TOOL_INPUT_HEADER_MARKER = 'invalid input for tool'
+const TOOL_INPUT_HEADER_PREFIX_LIMIT = 512
+
+// Linear bounded scan so large multiline errors never trigger regex backtracking.
+function hasToolInputParseHeader(msg: string): boolean {
+  const head = msg.slice(0, TOOL_INPUT_HEADER_PREFIX_LIMIT)
+  const idx = head.indexOf(TOOL_INPUT_HEADER_MARKER)
+  if (idx === -1) return false
+  let cursor = idx - 1
+  while (cursor >= 0 && (head[cursor] === ' ' || head[cursor] === '\t')) cursor -= 1
+  if (
+    cursor >= 0 &&
+    head[cursor] !== ':' &&
+    head[cursor] !== '(' &&
+    head[cursor] !== '（' &&
+    head[cursor] !== '"' &&
+    head[cursor] !== '\n' &&
+    head[cursor] !== '\r'
+  )
+    return false
+  const afterMarker = head.slice(idx + TOOL_INPUT_HEADER_MARKER.length)
+  if (!afterMarker.startsWith(' ') && !afterMarker.startsWith(':')) return false
+  const lineEnd = afterMarker.search(/[\r\n]/)
+  const headerLine = lineEnd === -1 ? afterMarker : afterMarker.slice(0, lineEnd)
+  const searchStart = headerLine.startsWith(':') ? 0 : 1
+  for (let colon = headerLine.indexOf(':', searchStart); colon !== -1; colon = headerLine.indexOf(':', colon + 1)) {
+    if (searchStart > 0 && colon === 1) continue
+    const reason = headerLine.slice(colon + 1).trimStart()
+    for (const phrase of ['json parsing failed', 'type validation failed']) {
+      if (!reason.startsWith(phrase)) continue
+      const next = reason[phrase.length]
+      if (next === undefined || !/[a-z0-9_]/.test(next)) return true
+    }
+  }
+  return false
 }
 
 function isUnloadedModelMessage(text: string): boolean {
@@ -638,8 +677,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   const rawText = (text ?? '').toLowerCase()
   const rawCodes = (codes ?? '').toLowerCase()
   const msg = rawCodes ? (rawText ? `${rawText}\n${rawCodes}` : rawCodes) : rawText
+  const noHttpErrorStatus = status === undefined || (status >= 200 && status < 300)
 
-  if (status === undefined && getToolArgumentParseDiagnostic(msg)) {
+  // AI SDK tool-input errors embed the raw model payload, whose text can match unrelated
+  // keywords ("safety", "timeout", "unauthorized"); classify the header before prose rules.
+  if (noHttpErrorStatus && hasToolInputParseHeader(msg)) {
     return 'parse'
   }
 
@@ -707,6 +749,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   if (
     status === 404 ||
     msg.includes('model_not_found') ||
+    msg.includes('模型不存在') ||
     /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg) ||
     (status === undefined && isUnloadedModelMessage(rawText)) ||
     (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))
@@ -955,6 +998,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||
+    (noHttpErrorStatus && msg.includes('json parsing failed')) ||
     // Upstream "Invalid JSON payload received" (e.g. Google field rejections) is a request error, not a response parse failure.
     (msg.includes('invalid json') && !msg.includes('invalid json payload received')) ||
     msg.includes('malformed json') ||

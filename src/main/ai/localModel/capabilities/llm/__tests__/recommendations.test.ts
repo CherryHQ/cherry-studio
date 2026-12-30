@@ -188,6 +188,28 @@ it('promotes runnable models with official cloud recommendations while keeping u
 
 const fits = new Map(bundledLocalModels.models.map((release) => [release.id, 'recommended' as const]))
 
+it('keeps family priority on a recommendable quant when smaller low-bit releases also fit', () => {
+  const family = 'qwen4-35b-a3b'
+  const original = family + '-ud-q4_k_m'
+  const backup = family + '-ud-iq4_xs'
+  const catalog = {
+    ...bundledLocalModels,
+    officialProfiles: [{ profileId: 'test', match: {}, models: [{ id: original, priority: 1 }] }]
+  }
+  const recs = recommendationsFor(
+    BASE_HOST,
+    catalog,
+    new Map([
+      [original, 'runnable'],
+      [backup, 'recommended'],
+      [family + '-ud-iq2_xs', 'recommended'],
+      [family + '-ud-iq1_s', 'recommended']
+    ])
+  )
+  expect(recs.get(backup)?.priority).toBe(1)
+  expect(recs.get(original)?.priority).toBeUndefined()
+})
+
 it('moves only family priority to a better fitting variant, including a supported engine release', () => {
   const original = bundledLocalModels.models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')!
   const engine = bundledLocalModels.engineModels!.find(

@@ -4720,6 +4720,51 @@ describe('AgentSessionMessageService', () => {
     ])
   })
 
+  it('finds code in a quoted fenced example by component name', () => {
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        data: { parts: [{ type: 'text', text: '> ```jsx\n> <MCV_QuotedCheckout />\n> ```' }] }
+      }
+    })
+
+    expect(agentSessionMessageService.search({ q: 'MCV_QuotedCheckout' }).items).toMatchObject([
+      { messageId: USER_MESSAGE_ID, snippet: expect.stringContaining('<MCV_QuotedCheckout />') }
+    ])
+  })
+
+  it('finds code in a fenced example with a longer closing fence', () => {
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        data: { parts: [{ type: 'text', text: '```jsx\n<MCV_LongFenceCheckout />\n````' }] }
+      }
+    })
+
+    expect(agentSessionMessageService.search({ q: 'MCV_LongFenceCheckout' }).items).toMatchObject([
+      { messageId: USER_MESSAGE_ID, snippet: expect.stringContaining('<MCV_LongFenceCheckout />') }
+    ])
+  })
+
+  it('retains raw-only matches for bare JSX tag via search_regexp path', () => {
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        data: { parts: [{ type: 'text', text: 'Render <MCV_RawCheckout /> here.' }] }
+      }
+    })
+
+    expect(agentSessionMessageService.search({ q: 'MCV_RawCheckout' }).items).toMatchObject([
+      { messageId: USER_MESSAGE_ID }
+    ])
+  })
+
   it.each(['équipe', 'é', 'İstanbul', 'ΟΣ', 'თბილისი'])('finds Unicode text in a session message for %s', (q) => {
     const text = 'Équipe produit · İstanbul · ΚΟΣΜΟΣ · ᲗᲑᲘᲚᲘᲡᲘ'
     agentSessionMessageService.saveMessage({

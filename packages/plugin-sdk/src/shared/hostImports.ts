@@ -7,6 +7,10 @@ const hostImports = {
     '@cherrystudio/plugin-sdk/gen-ui/jsx-dev-runtime',
     '@cherrystudio/plugin-sdk/server',
     '@cherrystudio/plugin-sdk/server/agent',
+    '@modelcontextprotocol/server',
+    '@modelcontextprotocol/server/ext/events',
+    '@modelcontextprotocol/server/ext/skills',
+    '@modelcontextprotocol/server/ext/tasks',
     'node:child_process',
     'node:crypto',
     'node:fs',
@@ -14,6 +18,7 @@ const hostImports = {
     'node:os',
     'node:path',
     'node:string_decoder',
+    'node:url',
     'node:util'
   ],
   ui: [

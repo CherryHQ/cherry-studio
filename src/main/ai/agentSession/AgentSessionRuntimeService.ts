@@ -5108,12 +5108,18 @@ export class AgentSessionRuntimeService extends BaseService {
     const previous = cache.getShared(key)
     const standalone = previous?.status === 'compacting' ? previous.part : undefined
     let part: typeof standalone
+    const compactingContextId = this.currentConnection(entry)?.contextId
     if (standalone && anchor?.status === 'done') {
       const { parentId, ...pending } = standalone
       let markerParentId = parentId
       const completed = {
         ...pending,
-        data: { ...pending.data, ...anchor, completedAt: anchor.completedAt ?? new Date().toISOString() }
+        data: {
+          ...pending.data,
+          ...anchor,
+          ...(compactingContextId && !anchor.contextId ? { contextId: compactingContextId } : {}),
+          completedAt: anchor.completedAt ?? new Date().toISOString()
+        }
       }
       try {
         const db = application.get('DbService').getDb()

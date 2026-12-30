@@ -115,6 +115,7 @@ import { createCustomParamsFetch, selectCustomBodyParameters } from './customPar
 import type { RequestFeature } from './feature'
 import { hasAnchorRow } from './features/contextBuild'
 import { INTERNAL_FEATURES } from './features/internalFeatures'
+import { maybeCreatePrivacyRedactionPlugin } from './features/privacyRedaction'
 import { providerErrorBoundaryPlugin } from './features/providerErrorBoundary'
 import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSupport'
 import type { RequestScope, SdkConfig } from './scope'
@@ -1067,7 +1068,8 @@ function buildAgentOptions(
             signal: scope.signal,
             retryInvalidOutput: maxRetries !== 0,
             getUsagePlugins: getRepairUsagePlugins,
-            requestTools
+            requestTools,
+            redaction: maybeCreatePrivacyRedactionPlugin(scope, { repairInput: true })
           })
   }
 }

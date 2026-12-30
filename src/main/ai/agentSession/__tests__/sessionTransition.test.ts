@@ -13,13 +13,19 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import type { MessageSnapshot } from '@shared/data/types/message'
 
-import { DEFAULT_HANDOFF_MAX_TOKENS, readHistoryForDirective } from '../sessionHistory'
-import { resolvePendingSeedDirective, resolveTurnHandover } from '../sessionTransition'
+import { DEFAULT_HANDOFF_MAX_TOKENS, readHistoryForDirective, readSessionHistory } from '../sessionHistory'
+import {
+  previewSessionTransition,
+  resolvePendingSeedDirective,
+  resolveTargetAgentRuntime,
+  resolveTurnHandover
+} from '../sessionTransition'
 
 const dbh = setupTestDatabase()
 
@@ -458,5 +464,409 @@ describe('resolveTurnHandover', () => {
         admittedContextId: hPi.id
       })
     ).toEqual({ history: { kind: 'none' } })
+  })
+
+  it('retires prior backend on cross-backend manual /compact only on the compacted branch while preserving sibling branches and ignoring auto compaction (AC1)', async () => {
+    const piOne = agentService.getAgent('ag-pi-1')!
+    const rootId = dbh.db.transaction((tx) => ensureAgentSessionRootTx(tx, 'session-1'))
+
+    // Turn 1 on Pi (A)
+    const hPi = contexts.activateContext(prepareDurableBranch('session-1', rootId).id, 'pi-1', {
+      supersedeSession: false
+    }).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: rootId,
+      contextId: hPi.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Original goal on Pi' }] }
+      }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: u1.id,
+      contextId: hPi.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-pi-1', name: 'Pi One', emoji: '🤖' },
+        data: { parts: [{ type: 'text', text: 'Pi initial analysis' }] }
+      }
+    })
+
+    // Branch 1: Switch to Claude (B), run turns, then manual /compact on B.
+    const claudePending = prepareClaudeBranch('session-1', a1.id)
+    const hClaude = contexts.activateContext(claudePending.id, claudePending.nativeThreadId!, {
+      supersedeSession: false
+    }).activated
+    const u2 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: a1.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Claude verbose work' }] }
+      }
+    })
+    const a2 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: u2.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-cc', name: 'Claude Code' },
+        data: { parts: [{ type: 'text', text: 'Claude verbose output' }] }
+      }
+    })
+    const keptOnClaude = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: a2.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Post-cut Claude check' }] }
+      }
+    })
+    // Standalone manual compaction anchor committed by Claude (contextId: null, resolved via preceding message hClaude).
+    const manualCompactAnchor = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: keptOnClaude.id,
+      message: {
+        role: 'system',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'data-compaction-anchor',
+              data: {
+                phase: 'agent-session',
+                status: 'done',
+                trigger: 'manual',
+                summary: 'MANUAL_COMPACT_SUMMARY: settled auth architecture.',
+                firstKeptMessageId: keptOnClaude.id
+              }
+            }
+          ]
+        }
+      }
+    })
+
+    // Sibling Branch 2 off a1: Claude ran a turn WITHOUT manual /compact.
+    const u2Sibling = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: a1.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Sibling turn without compact' }] }
+      }
+    })
+    const a2Sibling = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: u2Sibling.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-cc', name: 'Claude Code' },
+        data: { parts: [{ type: 'text', text: 'Sibling reply' }] }
+      }
+    })
+    // Auto compaction on sibling branch must NOT retire Pi.
+    const autoCompactAnchor = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: a2Sibling.id,
+      message: {
+        role: 'system',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'data-compaction-anchor',
+              data: {
+                phase: 'agent-session',
+                status: 'done',
+                trigger: 'auto',
+                summary: 'AUTO_COMPACT_SUMMARY',
+                firstKeptMessageId: a2Sibling.id
+              }
+            }
+          ]
+        }
+      }
+    })
+
+    // Reassign session back to Pi One.
+    agentSessionService.update('session-1', { agentId: piOne.id })
+
+    // Branch 1 (manual /compact by Claude): both preview and resolveTurnHandover resolve create_fresh (`full`).
+    const previewBranch1 = await previewSessionTransition('session-1', manualCompactAnchor.id)
+    expect(previewBranch1).toMatchObject({ kind: 'full' })
+
+    const backOnBranch1 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: manualCompactAnchor.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Continue on Pi after manual compact' }] }
+      }
+    })
+    const handoverBranch1 = resolveTurnHandover(dbh.db, {
+      sessionId: 'session-1',
+      userMessageId: backOnBranch1.id,
+      agent: piOne,
+      target: { kind: 'pi-durable', agentId: piOne.id, agentUpdatedAt: piOne.updatedAt }
+    })
+    expect(handoverBranch1.history).toEqual({
+      kind: 'full',
+      cutoffMessageId: manualCompactAnchor.id,
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
+    })
+    expect(handoverBranch1.handoff?.mode).toBe('full')
+
+    // Fresh Pi context on Branch 1 folds Claude's verified compaction summary cleanly.
+    const freshPi = prepareDurableBranch('session-1', manualCompactAnchor.id)
+    expect(freshPi.id).not.toBe(hPi.id)
+    const freshHistory = await readSessionHistory('session-1', backOnBranch1.id, freshPi.id)
+    const freshText = freshHistory?.[0].type === 'text' ? freshHistory[0].text : ''
+    expect(freshText).toContain('MANUAL_COMPACT_SUMMARY: settled auth architecture.')
+    expect(freshText).toContain('Post-cut Claude check')
+    expect(freshText).not.toContain('Original goal on Pi')
+
+    // Sibling Branch 2 (only auto compaction, no manual /compact): Pi STILL resolves resume_with_delta!
+    const previewBranch2 = await previewSessionTransition('session-1', autoCompactAnchor.id)
+    expect(previewBranch2).toMatchObject({ kind: 'delta', deltaMessageCount: 2 })
+
+    const backOnBranch2 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: autoCompactAnchor.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Continue on Pi sibling branch' }] }
+      }
+    })
+    const handoverBranch2 = resolveTurnHandover(dbh.db, {
+      sessionId: 'session-1',
+      userMessageId: backOnBranch2.id,
+      agent: piOne,
+      target: { kind: 'pi-durable', agentId: piOne.id, agentUpdatedAt: piOne.updatedAt },
+      admittedContextId: hPi.id
+    })
+    expect(handoverBranch2.history).toEqual({
+      kind: 'delta',
+      afterMessageId: a1.id,
+      deltaMessageCount: 2,
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
+    })
+    expect(handoverBranch2.handoff?.mode).toBe('delta')
+  })
+
+  it('does not retire a backend due to its own earlier manual /compact before switching to another agent', async () => {
+    const piOne = agentService.getAgent('ag-pi-1')!
+    const rootId = dbh.db.transaction((tx) => ensureAgentSessionRootTx(tx, 'session-1'))
+
+    const hPi = contexts.activateContext(prepareDurableBranch('session-1', rootId).id, 'pi-1', {
+      supersedeSession: false
+    }).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: rootId,
+      contextId: hPi.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Pi turn 1' }] }
+      }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: u1.id,
+      contextId: hPi.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-pi-1', name: 'Pi One', emoji: '🤖' },
+        data: { parts: [{ type: 'text', text: 'Pi answer 1' }] }
+      }
+    })
+    // Manual /compact performed by Pi itself (standalone system anchor with contextId: null).
+    const piOwnCompact = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: a1.id,
+      message: {
+        role: 'system',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'data-compaction-anchor',
+              data: {
+                phase: 'agent-session',
+                status: 'done',
+                trigger: 'manual',
+                summary: 'PI_OWN_COMPACT',
+                firstKeptMessageId: a1.id
+              }
+            }
+          ]
+        }
+      }
+    })
+    const claudePending = prepareClaudeBranch('session-1', piOwnCompact.id)
+    const hClaude = contexts.activateContext(claudePending.id, claudePending.nativeThreadId!, {
+      supersedeSession: false
+    }).activated
+    const u2 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: piOwnCompact.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Claude turn after Pi compact' }] }
+      }
+    })
+    const a2 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: u2.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-cc', name: 'Claude Code' },
+        data: { parts: [{ type: 'text', text: 'Claude reply' }] }
+      }
+    })
+
+    agentSessionService.update('session-1', { agentId: piOne.id })
+    const preview = await previewSessionTransition('session-1', a2.id)
+    expect(preview).toMatchObject({ kind: 'delta', deltaMessageCount: 2 })
+  })
+
+  it('retires latestContext in preview, handover, and allocation when another backend runs standalone /compact without a reply', async () => {
+    const claude = agentService.getAgent('ag-cc')!
+    const rootId = dbh.db.transaction((tx) => ensureAgentSessionRootTx(tx, 'session-1'))
+
+    // 1. Pi runs Turn 1.
+    const hPi = contexts.activateContext(prepareDurableBranch('session-1', rootId).id, 'pi-1', {
+      supersedeSession: false
+    }).activated
+    const u1 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: rootId,
+      contextId: hPi.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Pi turn 1' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: u1.id,
+      contextId: hPi.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-pi-1', name: 'Pi One', emoji: '🤖' },
+        data: { parts: [{ type: 'text', text: 'Pi reply 1' }] }
+      }
+    })
+
+    // 2. Switch to Claude and run Turn 2 (Claude is now the latest attributed backend on the branch).
+    // Resolve the exact Claude configDir that previewSessionTransition computes so preview AND both
+    // allocations share identical runtime identity and only compaction retirement forces a fresh context.
+    const claudeTarget = await resolveTargetAgentRuntime('session-1', claude)
+    const claudeConfigDir = claudeTarget?.kind === 'claude-code' ? (claudeTarget.claudeConfigDir ?? '') : ''
+    const claudePending = prepareClaudeBranch('session-1', claudeConfigDir, undefined, a1.id)
+    const hClaude = contexts.activateContext(claudePending.id, claudePending.nativeThreadId!, {
+      supersedeSession: false
+    }).activated
+    const u2 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: a1.id,
+      contextId: hClaude.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Claude turn 2' }] } }
+    })
+    const a2 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: u2.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-cc', name: 'Claude Code', emoji: '🧠' },
+        data: { parts: [{ type: 'text', text: 'Claude reply 2' }] }
+      }
+    })
+
+    // Positive controls: before Pi's standalone /compact, BOTH preview and allocation reuse hClaude.
+    agentSessionService.update('session-1', { agentId: claude.id })
+    expect(await previewSessionTransition('session-1', a2.id)).toEqual({ kind: 'none' })
+    expect(prepareClaudeBranch('session-1', claudeConfigDir, undefined, a2.id).id).toBe(hClaude.id)
+
+    // 3. Switch back to Pi and immediately invoke standalone /compact without sending a Pi reply.
+    // The system compaction row has contextId = null and data.contextId = hPi.id, so Claude remains
+    // the newest attributed row in `ordered` (latestRow) even though Pi retired Claude.
+    const standalonePiCompact = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: a2.id,
+      message: {
+        role: 'system',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'data-compaction-anchor',
+              data: {
+                phase: 'agent-session',
+                status: 'done',
+                trigger: 'manual',
+                contextId: hPi.id,
+                summary: 'PI_STANDALONE_SUMMARY',
+                firstKeptMessageId: a1.id
+              }
+            }
+          ]
+        }
+      }
+    })
+
+    // 4. Switch back to Claude: preview flips from 'none' to 'full', allocation creates a fresh pending context,
+    // AND handover resolves 'full'.
+    const preview = await previewSessionTransition('session-1', standalonePiCompact.id)
+    expect(preview).toMatchObject({ kind: 'full' })
+
+    const allocated = prepareClaudeBranch('session-1', claudeConfigDir, undefined, standalonePiCompact.id)
+    expect(allocated.id).not.toBe(hClaude.id)
+    expect(allocated.status).toBe('pending')
+
+    const u3 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: standalonePiCompact.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Claude after Pi compact' }] } }
+    })
+    const handover = resolveTurnHandover(dbh.db, {
+      sessionId: 'session-1',
+      userMessageId: u3.id,
+      agent: claude,
+      target: {
+        kind: 'claude-code',
+        agentId: claude.id,
+        agentUpdatedAt: claude.updatedAt,
+        claudeConfigDir: claudeConfigDir || null
+      },
+      admittedContextId: allocated.id
+    })
+    expect(handover.history).toEqual({
+      kind: 'full',
+      cutoffMessageId: standalonePiCompact.id,
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
+    })
+    expect(handover.handoff?.mode).toBe('full')
   })
 })
