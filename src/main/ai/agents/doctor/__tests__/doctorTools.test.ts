@@ -3,11 +3,14 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { Client } from '@modelcontextprotocol/client'
+import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 
 const mocks = vi.hoisted(() => ({
   handleRequest: vi.fn(),
@@ -330,7 +333,17 @@ describe('doctor server binding', () => {
 })
 
 describe('doctor session tool', () => {
+  const dbh = setupTestDatabase()
+
   it('keeps readable session logs when a legacy shard cannot be read (#27625)', async () => {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'work', name: 'Workspace', path: '/doctor-test-workspace', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'session-1', name: 'Ordinary session', workspaceId: 'work', orderKey: 'a0' })
+      .run()
     const logs = path.join(userData, 'logs')
     fs.mkdirSync(logs, { recursive: true })
     const legacy = path.join(logs, 'app.2026-10-09.log.1')

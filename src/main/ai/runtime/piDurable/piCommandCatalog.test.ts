@@ -13,6 +13,7 @@ import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -96,8 +97,17 @@ describe('expandPiSkillPrompt', () => {
       .run()
     dbh.db
       .insert(agentSessionTable)
-      .values({ id: sessionId, agentId, workspaceId: 'workspace', name: 'Test', orderKey: 'a0' })
+      .values({
+        id: sessionId,
+        agentId,
+        workspaceId: 'workspace',
+        name: 'Test',
+        orderKey: 'a0',
+        purpose: role === 'personal-assistant' ? 'coordinator' : 'ordinary'
+      })
       .run()
+    if (role === 'personal-assistant')
+      dbh.db.insert(personalAssistantTable).values({ scope: 'global', agentId, mainSessionId: sessionId }).run()
   }
 
   async function managedSkill(folderName: string, isEnabled = true, source = 'local') {
@@ -144,44 +154,50 @@ describe('expandPiSkillPrompt', () => {
     expect(JSON.stringify(input)).toBe(original)
   })
 
-  it('uses bundled before managed, managed before workspace, and .claude before .agents while retaining excluded spans', async () => {
-    session('pi-durable', { builtin_role: 'assistant' })
-    const pluginDir = await setupBuiltinPlugin('cherry-assistant', ['cherry-studio-feedback'])
-    const bundled = await writeSkill(path.join(pluginDir, 'skills'), 'cherry-studio-feedback')
-    await managedSkill('cherry-studio-feedback')
-    const claude = path.join(workspace, '.claude', 'skills')
-    const agents = path.join(workspace, '.agents', 'skills')
-    await writeSkill(claude, 'cherry-studio-feedback')
-    const installed = await managedSkill('managed-first')
-    await writeSkill(claude, 'managed-first')
-    const local = await writeSkill(claude, 'workspace-first')
-    await writeSkill(agents, 'workspace-first')
-    await managedSkill('disabled', false)
-    const browserSetting = 'app.browser.agent_control.enabled'
-    const browserEnabled = MockMainPreferenceServiceUtils.getPreferenceValue(browserSetting)
-    MockMainPreferenceServiceUtils.setPreferenceValue(browserSetting, false)
-    onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue(browserSetting, browserEnabled))
-    await managedSkill('cherry-browser', true, 'builtin')
-    const missing = await managedSkill('no-descriptor')
-    await unlink(missing)
-    await writeSkill(root, 'outside')
-    const names = [
-      'cherry-studio-feedback',
-      'managed-first',
-      'disabled',
-      'workspace-first',
-      'cherry-browser',
-      'no-descriptor',
-      'unknown',
-      '../outside'
-    ]
-    const input = save(...names.map((name) => textPart(`Use the ${name} skill.`, chip(name))))
-    const result = await expandPiSkillPrompt(sessionId, input)
-    expect(textOf(result, 0)).toBe(buildSkillCommandPrompt(bundled, ''))
-    expect(textOf(result, 1)).toBe(buildSkillCommandPrompt(installed, ''))
-    expect(textOf(result, 3)).toBe(buildSkillCommandPrompt(local, ''))
-    for (const index of [2, 4, 5, 6, 7]) expect(result.data.parts?.[index]).toEqual(input.data.parts?.[index])
-  })
+  it.each(['assistant', 'personal-assistant'] as const)(
+    'uses bundled before managed, managed before workspace, and .claude before .agents for %s while retaining excluded spans',
+    async (role) => {
+      session('pi-durable', { builtin_role: role })
+      const pluginDir = await setupBuiltinPlugin('cherry-assistant', ['cherry-studio-feedback'])
+      const paDirectory = path.join(root, 'feature.agents.builtin', 'personal-assistant')
+      await mkdir(paDirectory, { recursive: true })
+      await writeFile(path.join(paDirectory, 'agent.json'), JSON.stringify({ instructions: 'Coordinate work.' }))
+      const bundled = await writeSkill(path.join(pluginDir, 'skills'), 'cherry-studio-feedback')
+      await managedSkill('cherry-studio-feedback')
+      const claude = path.join(workspace, '.claude', 'skills')
+      const agents = path.join(workspace, '.agents', 'skills')
+      await writeSkill(claude, 'cherry-studio-feedback')
+      const installed = await managedSkill('managed-first')
+      await writeSkill(claude, 'managed-first')
+      const local = await writeSkill(claude, 'workspace-first')
+      await writeSkill(agents, 'workspace-first')
+      await managedSkill('disabled', false)
+      const browserSetting = 'app.browser.agent_control.enabled'
+      const browserEnabled = MockMainPreferenceServiceUtils.getPreferenceValue(browserSetting)
+      MockMainPreferenceServiceUtils.setPreferenceValue(browserSetting, false)
+      onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue(browserSetting, browserEnabled))
+      await managedSkill('cherry-browser', true, 'builtin')
+      const missing = await managedSkill('no-descriptor')
+      await unlink(missing)
+      await writeSkill(root, 'outside')
+      const names = [
+        'cherry-studio-feedback',
+        'managed-first',
+        'disabled',
+        'workspace-first',
+        'cherry-browser',
+        'no-descriptor',
+        'unknown',
+        '../outside'
+      ]
+      const input = save(...names.map((name) => textPart(`Use the ${name} skill.`, chip(name))))
+      const result = await expandPiSkillPrompt(sessionId, input)
+      expect(textOf(result, 0)).toBe(buildSkillCommandPrompt(bundled, ''))
+      expect(textOf(result, 1)).toBe(buildSkillCommandPrompt(installed, ''))
+      expect(textOf(result, 3)).toBe(buildSkillCommandPrompt(local, ''))
+      for (const index of [2, 4, 5, 6, 7]) expect(result.data.parts?.[index]).toEqual(input.data.parts?.[index])
+    }
+  )
 
   it('resolves sealed Pi selections only through the role bundle', async () => {
     session('pi-durable', { builtin_role: 'support' })

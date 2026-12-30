@@ -314,7 +314,7 @@ export class SessionJournal {
   poll(): void {
     const manager = application.get('AiStreamManager')
     this.evict()
-    if (this.starting) return
+    if (this.starting || manager.isPrivateConversationTurn?.(this.topicId)) return
     if (!manager.hasLiveStream(this.topicId)) {
       if (!(this.execution && this.listener) && !this.pendingSettlement) return
       const settled =
@@ -1029,7 +1029,12 @@ export class SessionJournal {
     const previous = Number(this.projection.session.historyRevision)
     const historyRevision = revisionOf(session.updatedAt)
     if (Number(historyRevision) <= previous) return new Set()
-    const messages = agentSessionMessageService.listUpdatedMessageRevisions(this.sessionId, previous)
+    const messages = agentSessionMessageService.listUpdatedMessageRevisions(
+      this.sessionId,
+      previous,
+      undefined,
+      'external'
+    )
     this.append({
       kind: 'history.committed',
       payload: {

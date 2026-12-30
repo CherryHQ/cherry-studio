@@ -15,7 +15,14 @@ import { isSameOrInside } from '@main/utils/file'
 import type { DoctorAgentWrite } from '@shared/types/doctorAgent'
 import { isDoctorFixRequest } from '@shared/utils/doctor'
 
-import { incidentLogs, incidentMessages, incidentOverview, incidentRequest, incidentTranscript } from './doctorIncident'
+import {
+  canReadIncidentLogs,
+  incidentLogs,
+  incidentMessages,
+  incidentOverview,
+  incidentRequest,
+  incidentTranscript
+} from './doctorIncident'
 import {
   assertNoSecretFields,
   isDataApiPatchPath,
@@ -395,8 +402,17 @@ const READ_FILE_TOOL: DoctorTool = {
     required: ['path'],
     additionalProperties: false
   },
-  async handler(args) {
+  async handler(args, ctx) {
     const resolved = resolveDoctorReadablePath(requireString(args, 'path'))
+    const incident = application.get('DoctorAgentService').incidentForSession(ctx.sessionId)
+    if (
+      incident &&
+      !canReadIncidentLogs(incident) &&
+      [application.getPath('app.logs'), path.join(application.getPath('app.userdata'), 'logs')].some((dir) =>
+        isSameOrInside(resolved, realOrNearest(dir))
+      )
+    )
+      return { ...json({ unavailable: 'This consultation cannot access raw session logs.' }), isError: true }
     let opened: { handle: number; stat: fs.Stats }
     try {
       opened = openDoctorReadablePath(resolved)

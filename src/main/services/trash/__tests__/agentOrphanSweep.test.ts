@@ -1,3 +1,4 @@
+import '@data/services/AgentSessionMessageService'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -11,6 +12,8 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { assistantProjectTable } from '@data/db/schemas/personalAssistant'
+import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -158,6 +161,24 @@ describe('sweepAgentOrphans', () => {
     expect(existsSync(orphan)).toBe(false)
     expect(existsSync(path.join(root, AGENT_LIVE))).toBe(true)
     expect(existsSync(path.join(root, AGENT_TRASHED))).toBe(true)
+  })
+
+  it('retains a directory still claimed by an archived project after its Agent has been removed', async () => {
+    const directory = path.join(root, AGENT_GONE)
+    const output = path.join(directory, 'result.md')
+    mkdirSync(directory)
+    writeFileSync(output, 'project result')
+    makeStale(directory)
+    await seedAgent(AGENT_GONE)
+    await seedWorkspace('project-workspace', directory)
+    await dbh.db.insert(assistantProjectTable).values({ workspaceId: 'project-workspace', state: 'archived' })
+    agentService.deleteAgent(AGENT_GONE)
+    expect(agentService.deleteAgent(AGENT_GONE, { permanent: true })).toMatchObject({ deleted: true })
+
+    const { removed } = await sweepAgentOrphans()
+
+    expect(removed).not.toContain(directory)
+    expect(existsSync(output)).toBe(true)
   })
 
   it('keeps a warm agent dir — its agent row may not have committed when the keep-set was read', async () => {

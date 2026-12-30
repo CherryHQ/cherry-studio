@@ -60,7 +60,10 @@ vi.mock('@main/ai/agentSession/durableNativeContext', () => ({
   openDurableStorage: mocks.openDurableStorage,
   probeDurableStoreFile: mocks.probeDurableStoreFile
 }))
-vi.mock('../agentSessionWorkspace', () => ({ prepareAgentSessionWorkspaceDirectory: mocks.workspace }))
+vi.mock(import('../agentSessionWorkspace'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  prepareAgentSessionWorkspaceDirectory: mocks.workspace
+}))
 vi.mock('./DurableBackend', () => ({ DurableBackend: { readWork: mocks.readWork } }))
 vi.mock('./durableContext', () => ({ prepareDurableBranch: vi.fn() }))
 vi.mock('./durableFork', () => ({ forkDurable: vi.fn() }))

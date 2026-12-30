@@ -2,7 +2,7 @@
  * AC16: a database written by the release before the background-runs migrations keeps its task
  * conversations, and the jobs it queued run under the new rules after the upgrade.
  *
- * The other tables are seeded with today's schema objects, except the reuse flag that `agent_task_conversation` replaced.
+ * Seed workspaces and sessions with the columns present before the first background-run migration.
  */
 import { resolve } from 'node:path'
 
@@ -159,10 +159,22 @@ describe('upgrading task conversations (AC16)', () => {
     upgrade(dbh.db)
 
     expect(agentSessionService.getByTaskScheduleId('task-reuse')?.id).toBe('bound')
+    expect(
+      dbh.db
+        .select({ purpose: agentSessionTable.purpose })
+        .from(agentSessionTable)
+        .where(eq(agentSessionTable.id, 'bound'))
+        .get()?.purpose
+    ).toBe('ordinary')
     expect(agentTaskService.listBoundTasks().map((task) => [task.id, task.reuseSessionId])).toEqual([
       ['task-reuse', 'bound']
     ])
-    const expectedPerRun: Record<string, unknown> = { ...perRunBefore, task_id: null, completed_at: null }
+    const expectedPerRun: Record<string, unknown> = {
+      ...perRunBefore,
+      task_id: null,
+      completed_at: null,
+      purpose: 'ordinary'
+    }
     delete expectedPerRun.is_task_reuse_target
     expect(dbh.sqlite.prepare("SELECT * FROM agent_session WHERE id = 'per-run'").get()).toEqual(expectedPerRun)
     expect(messageIds(dbh.db, 'per-run')).toEqual(perRunMessages)

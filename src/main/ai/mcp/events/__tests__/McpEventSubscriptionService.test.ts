@@ -31,9 +31,11 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
+import { type CoordinatorEvent, onCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { CLAUDE_TOOL_GUARD_RULES } from '@main/ai/runtime/claudeCode/guardRules'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { BaseService, Emitter } from '@main/core/lifecycle'
@@ -979,11 +981,18 @@ describe('McpEventSubscriptionService', () => {
     expect(dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, standing.id)).all()).toHaveLength(0)
   })
 
-  it('commits and rolls back session-watch deliveries atomically with real AgentSessionDeliveryService', async () => {
+  it('publishes only committed session-watch delivery references and rolls back failed batches', async () => {
+    const publisher = internalEventRegistry.registerEvent({
+      name: 'workspace.file_changed',
+      delivery: ['push'],
+      heartbeatMs: 30_000
+    })
+    onTestFinished(() => publisher.dispose())
     const h = setupHarness()
     await h.start()
 
     const realDelivery = new AgentSessionDeliveryService()
+    vi.spyOn(realDelivery, 'kick').mockImplementation(() => {})
     MockApplicationUtils.setService('AgentSessionDeliveryService', realDelivery)
     MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
 
@@ -991,35 +1000,52 @@ describe('McpEventSubscriptionService', () => {
       scope: 'session',
       agentId: 'agent-1',
       sessionId: 'sess-1',
-      serverId: 'srv-ext',
-      eventName: 'push.item',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'workspace.file_changed',
       lifecycle: 'persistent',
       debounceMs: 5_000,
-      instruction: 'Deliver atomically'
+      instruction: 'Deliver atomically',
+      permissionProfile: 'readonly_notify'
     })
 
-    // First batch commits message and clears pendingBatch atomically.
-    h.service.ingestOccurrences(sub.id, [
-      { eventId: 'real-ev-1', name: 'push.item', timestamp: new Date().toISOString(), data: { seq: 1 } }
-    ])
-    await h.service.flushBatch(sub.id)
-    const hold = realDelivery.pause('stop-background-kick')
-    onTestFinished(() => hold.dispose())
+    const signals: CoordinatorEvent[] = []
+    const committedMessages: ReturnType<typeof agentSessionMessageService.getSessionMessage>[] = []
+    const observer = onCoordinatorEvent((event) => {
+      if (event.kind !== 'input') return
+      signals.push(event)
+      committedMessages.push(agentSessionMessageService.getSessionMessage(event.sessionId, event.ref))
+    })
+    onTestFinished(() => observer.dispose())
 
-    expect(
-      dbh.db
-        .select()
-        .from(agentSessionMessageTable)
-        .where(and(eq(agentSessionMessageTable.sessionId, 'sess-1'), eq(agentSessionMessageTable.role, 'user')))
-        .all()
-    ).toHaveLength(1)
+    // First batch commits its message and clears pendingBatch atomically.
+    const path = '/tmp/weekly-register.txt'
+    publisher.emit({ path, kind: 'changed' }, { eventId: 'real-ev-1' })
+    await h.service.flushBatch(sub.id)
+    const messages = dbh.db
+      .select()
+      .from(agentSessionMessageTable)
+      .where(and(eq(agentSessionMessageTable.sessionId, 'sess-1'), eq(agentSessionMessageTable.role, 'user')))
+      .all()
+    expect(messages).toHaveLength(1)
+    expect(signals).toEqual([{ kind: 'input', sessionId: 'sess-1', ref: messages[0].id }])
+    expect(committedMessages).toMatchObject([
+      {
+        id: messages[0].id,
+        sessionId: 'sess-1',
+        data: { parts: [{ type: 'text', text: expect.stringContaining(path) }] },
+        delivery: {
+          status: 'accepted',
+          wakeupKind: 'mcp-events',
+          autoApproveHeadlessTools: false,
+          readonlyEventTurn: true
+        }
+      }
+    ])
     const afterCommit = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()!
     expect((afterCommit.metadata as { pendingBatch?: unknown }).pendingBatch).toBeNull()
 
     // Second batch aborts inside DB tx after message insert: both message and job_schedule update roll back.
-    h.service.ingestOccurrences(sub.id, [
-      { eventId: 'real-ev-2', name: 'push.item', timestamp: new Date().toISOString(), data: { seq: 2 } }
-    ])
+    publisher.emit({ path: '/tmp/second-register.txt', kind: 'changed' }, { eventId: 'real-ev-2' })
     dbh.sqlite.exec(`
       CREATE TRIGGER fail_event_schedule_rollback
       BEFORE UPDATE ON job_schedule
@@ -1041,6 +1067,7 @@ describe('McpEventSubscriptionService', () => {
     const rolledBackBatch = (afterRollback.metadata as { pendingBatch?: { events: Array<{ eventId: string }> } | null })
       .pendingBatch
     expect(rolledBackBatch?.events.map((e) => e.eventId)).toEqual(['real-ev-2'])
+    expect(signals).toHaveLength(1)
 
     dbh.sqlite.exec('DROP TRIGGER fail_event_schedule_rollback;')
   })

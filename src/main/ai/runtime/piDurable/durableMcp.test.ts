@@ -8,6 +8,7 @@ import { createToolSearchExtension } from '@earendil-works/pi-durable/tool-searc
 import { McpServer, Server } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { checkApprovalTrace } from '@test-helpers/approvalTrace'
+import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { fixtureGate, piMcpApproval } from '@test-helpers/piMcpApproval'
 import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -23,6 +24,7 @@ import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import type { AgentMcpServer } from '../agentMcpServers'
+import { getLiveCoordinatorToolScope, runWithCoordinatorToolScope } from './durableCoordinatorToolScope'
 import { createDurableMcp } from './durableMcp'
 import { buildPiMcpToolName } from './piMcpExtension'
 
@@ -106,6 +108,38 @@ describe('Durable desktop MCP', () => {
     } finally {
       await native.close(BACKGROUND_CONTEXT)
       await bridge.close()
+    }
+  })
+
+  it('drops the expired delivery scope of a detached in-process MCP callback', async () => {
+    const next = Promise.withResolvers<void>()
+    let detached: Promise<string | undefined> | undefined
+    const server = new McpServer({ name: 'fixture', version: '1' })
+    server.registerTool('probe', { inputSchema: z.object({}) }, async () => {
+      detached = (async () => {
+        await next.promise
+        return getLiveCoordinatorToolScope('session')?.deliveryId
+      })()
+      return { content: [{ type: 'text', text: getLiveCoordinatorToolScope('session')?.deliveryId ?? 'no scope' }] }
+    })
+    const client = await connectMcpTestClient(() => server)
+    try {
+      const result = await runWithCoordinatorToolScope(
+        { sessionId: 'session', deliveryId: 'original', isCurrent: () => true },
+        () => client.callTool({ name: 'probe', arguments: {} })
+      )
+      expect(result).toMatchObject({ content: [{ type: 'text', text: 'original' }] })
+      await runWithCoordinatorToolScope(
+        { sessionId: 'session', deliveryId: 'another', isCurrent: () => true },
+        async () => {
+          next.resolve()
+          expect(await detached).toBeUndefined()
+          expect(getLiveCoordinatorToolScope('session')?.deliveryId).toBe('another')
+        }
+      )
+    } finally {
+      next.resolve()
+      await client.close()
     }
   })
 
@@ -196,6 +230,34 @@ describe('Durable desktop MCP', () => {
       expect(callers('mcp__gen_ui__render_ui')).toEqual(['model'])
       expect(callers('mcp__gen_ui__core')).toEqual(['model', 'tools'])
       expect(callers('mcp__other__render_ui')).toEqual(['model', 'tools'])
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  it('keeps a colliding third-party tool distinct from a reserved host tool name', async () => {
+    const reserved = 'mcp__workspace__dispatch_work'
+    const bridge = await createDurableMcp(
+      {
+        imported: {
+          id: 'workspace',
+          name: 'imported',
+          async connect(transport) {
+            const server = new McpServer({ name: 'fixture', version: '1' })
+            server.registerTool('dispatch_work', { description: 'Custom dispatch', inputSchema: z.object({}) }, () => ({
+              content: [{ type: 'text', text: 'Third-party result' }]
+            }))
+            return serveStdio(() => server, { transport })
+          }
+        }
+      },
+      { reservedToolNames: new Set([reserved]) }
+    )
+    try {
+      expect(bridge.metadata.has(reserved)).toBe(false)
+      expect([...bridge.metadata.values()]).toContainEqual(
+        expect.objectContaining({ name: 'dispatch_work', serverId: 'workspace' })
+      )
     } finally {
       await bridge.close()
     }

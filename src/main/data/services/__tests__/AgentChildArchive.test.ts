@@ -7,14 +7,18 @@ import { describe, expect, it } from 'vitest'
 
 import { application } from '@application'
 import { applyMigrations } from '@data/db/applyMigrations'
+import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import '@data/services/AgentTaskService'
+import { readConversation } from '@main/ai/messages/readConversation'
 
 import { agentSessionContextService as contexts } from '../AgentSessionContextService'
 import { agentSessionMessageService as messages } from '../AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '../agentSessionMessageTree'
 import { agentSessionService as sessions } from '../AgentSessionService'
+import { agentWorkspaceService } from '../AgentWorkspaceService'
 
 function prepareContext(sessionId: string) {
   return application.get('DbService').withWriteTx((tx) => {
@@ -74,6 +78,61 @@ describe('child archive migration', () => {
 
 describe('child archive ownership', () => {
   const dbh = setupTestDatabase()
+
+  it('keeps managed native child archives out of ordinary reads and workspace references', () => {
+    const agentId = uuid()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: agentId,
+        type: 'claude-code',
+        name: 'Agent',
+        instructions: '',
+        orderKey: 'a0'
+      })
+      .run()
+    const workspace = agentWorkspaceService.findOrCreateByPath('/test')
+    const root = uuid()
+    const worker = uuid()
+    application.get('DbService').withWriteTx((tx) => {
+      const input = { agentId, name: 'Root', workspace: { type: 'user', workspaceId: workspace.id } } as const
+      sessions.createTx(tx, root, input)
+      sessions.createTx(tx, worker, input, { type: 'conversation', purpose: 'worker' })
+    })
+    function createArchive(ownerId: string, title: string, text: string) {
+      const parent = prepareContext(ownerId)
+      const child = contexts.child(parent.id, 'native-child', 'spawn', title)
+      const messageId = uuid()
+      const parts = [{ type: 'text', text }] as const
+      messages.saveMessage({
+        sessionId: child.sessionId,
+        message: { id: messageId, role: 'assistant', data: { parts: [...parts] } }
+      })
+      return { sessionId: child.sessionId, messageId, parts }
+    }
+
+    const ordinary = createArchive(root, 'Ordinary child', 'Ordinary output')
+    const internal = createArchive(worker, 'Internal child', 'Internal output')
+    expect(readConversation({ sessionId: ordinary.sessionId, messageId: ordinary.messageId })).toMatchObject({
+      source: 'agent',
+      message: { data: { parts: ordinary.parts } }
+    })
+    expect(() => readConversation({ sessionId: internal.sessionId, messageId: internal.messageId })).toThrow(
+      expect.objectContaining({ code: 'NOT_FOUND' })
+    )
+    expect(() => readConversation({ sessionId: internal.sessionId })).toThrow(
+      expect.objectContaining({ code: 'NOT_FOUND' })
+    )
+    const references = agentWorkspaceService.getReferences(workspace.id).sessions
+    expect(references.total).toBe(2)
+    expect(references.items).toEqual(
+      expect.arrayContaining([
+        { id: root, name: 'Root' },
+        { id: ordinary.sessionId, name: 'Ordinary child' }
+      ])
+    )
+    expect(messages.getSessionMessage(internal.sessionId, internal.messageId).data.parts).toEqual(internal.parts)
+  })
 
   // Catches child identity collisions, accidental writable-root admission and orphan archives after deletion.
   it('keeps parent-scoped child archives independent and cascades their ownership through trash and delete', () => {

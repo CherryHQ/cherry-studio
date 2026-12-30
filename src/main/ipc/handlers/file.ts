@@ -9,6 +9,7 @@ import {
   ContentCommittedMetadataPendingError,
   classifyFileFailure,
   copyFileToClipboard,
+  createPersonalAssistantUpload,
   getClipboardCopyStatus,
   dispatchHandle,
   getMetadataByPath,
@@ -187,7 +188,10 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
   },
   'file.batch_get_dangling_states': async ({ ids }) => application.get('FileManager').batchGetDanglingStates({ ids }),
   'file.get_physical_path': async ({ id }) => application.get('FileManager').getPhysicalPath(id),
-  'file.create_internal_entry': async (params) => application.get('FileManager').createInternalEntry(params),
+  'file.create_internal_entry': async (params, { senderId }) =>
+    'purpose' in params
+      ? createPersonalAssistantUpload(params, senderId)
+      : application.get('FileManager').createInternalEntry(params),
   'file.ensure_external_entry': async (params) => application.get('FileManager').ensureExternalEntry(params),
   'file.batch_create_internal_entries': async ({ items }) =>
     application.get('FileManager').batchCreateInternalEntries(items),

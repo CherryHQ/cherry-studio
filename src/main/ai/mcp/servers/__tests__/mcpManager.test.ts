@@ -3,13 +3,13 @@ import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { createMock, deleteMock, updateAgentMock, getAgentMock, findMock, updateMock, emitMock } = vi.hoisted(() => ({
+const { createMock, deleteMock, attachMcpMock, getAgentMock, findMock, updateMock, emitMock } = vi.hoisted(() => ({
   findMock: vi.fn(),
   updateMock: vi.fn(),
   emitMock: vi.fn(),
   createMock: vi.fn(),
   deleteMock: vi.fn(),
-  updateAgentMock: vi.fn(),
+  attachMcpMock: vi.fn(),
   getAgentMock: vi.fn()
 }))
 
@@ -17,7 +17,7 @@ vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: { create: createMock, delete: deleteMock, findByConfig: findMock, update: updateMock }
 }))
 vi.mock('@data/services/AgentService', () => ({
-  agentService: { getAgent: getAgentMock, updateAgent: updateAgentMock, emitAgentUpdatedForIds: emitMock }
+  agentService: { getAgent: getAgentMock, attachMcpServerForInstall: attachMcpMock, emitAgentUpdatedForIds: emitMock }
 }))
 
 const { McpServer } = await import('@modelcontextprotocol/server')
@@ -44,7 +44,7 @@ async function callTool(client: Client | Promise<Client>, name: string, args: Re
 
 function mockAgent(mcps: string[] = []) {
   getAgentMock.mockReturnValue({ id: 'agent-1', mcps })
-  updateAgentMock.mockReturnValue({ id: 'agent-1', mcps: [...mcps, 'server-1'] })
+  attachMcpMock.mockReturnValue(true)
 }
 
 function mockCreatedServer(overrides: Record<string, unknown> = {}) {
@@ -61,7 +61,7 @@ function mockCreatedServer(overrides: Record<string, unknown> = {}) {
 describe('mcp-manager MCP server', () => {
   beforeEach(() => {
     vi.resetAllMocks()
-    updateAgentMock.mockReturnValue({ id: 'agent-1' })
+    attachMcpMock.mockReturnValue(true)
   })
 
   afterEach(async () => {
@@ -112,7 +112,7 @@ describe('mcp-manager MCP server', () => {
       // The activate gate is stripped before the shared strict schema, so it never
       // leaks into the persisted record.
       expect(createMock.mock.calls[0][0]).not.toHaveProperty('activate')
-      expect(updateAgentMock).toHaveBeenCalledWith('agent-1', { mcps: ['server-1'] })
+      expect(attachMcpMock).toHaveBeenCalledWith('agent-1', 'server-1')
     })
 
     it('activates and trusts the server when activate: true is passed', async () => {
@@ -159,19 +159,19 @@ describe('mcp-manager MCP server', () => {
       expect(result.content[0].text).toContain('ID: existing')
       expect(createMock).not.toHaveBeenCalled()
       expect(deleteMock).not.toHaveBeenCalled()
-      expect(updateAgentMock).not.toHaveBeenCalled()
+      expect(attachMcpMock).not.toHaveBeenCalled()
       expect(updateMock).not.toHaveBeenCalled()
       expect(emitMock).not.toHaveBeenCalled()
     })
 
-    it.each(['throw', 'null'])('keeps an existing shared server when binding fails: %s', async (failure) => {
+    it.each(['throw', 'false'])('keeps an existing shared server when binding fails: %s', async (failure) => {
       mockAgent(['other'])
       findMock.mockReturnValue(existing)
       if (failure === 'throw')
-        updateAgentMock.mockImplementation(() => {
+        attachMcpMock.mockImplementation(() => {
           throw new Error('bind failure')
         })
-      else updateAgentMock.mockReturnValue(null)
+      else attachMcpMock.mockReturnValue(false)
       const result = await callTool(createServer(), 'install_mcp_server', { ...input, activate: true })
       expect(result.isError).toBe(true)
       expect(result.content[0].text).toContain('Failed to bind existing MCP server existing')
@@ -194,8 +194,8 @@ describe('mcp-manager MCP server', () => {
         expect(result.content[0].text).toContain('Active: true\n  Trusted: true')
         expect(result.content[0].text).toContain('shared server definition')
         expect(updateMock).toHaveBeenCalledWith('existing', { isActive: true, isTrusted: true, trustedAt: 123 })
-        if (attached) expect(updateAgentMock).not.toHaveBeenCalled()
-        else expect(updateAgentMock).toHaveBeenCalledWith('agent-1', { mcps: ['other', 'existing'] })
+        if (attached) expect(attachMcpMock).not.toHaveBeenCalled()
+        else expect(attachMcpMock).toHaveBeenCalledWith('agent-1', 'existing')
         expect(emitMock).toHaveBeenCalledWith(['agent-1'], 'mcps')
       }
     )
@@ -288,7 +288,7 @@ describe('mcp-manager MCP server', () => {
       expect(result.isError).toBe(true)
       expect(result.content[0].text).toContain('lookup failed')
       expect(createMock).not.toHaveBeenCalled()
-      expect(updateAgentMock).not.toHaveBeenCalled()
+      expect(attachMcpMock).not.toHaveBeenCalled()
       expect(deleteMock).not.toHaveBeenCalled()
     })
 
@@ -334,7 +334,8 @@ describe('mcp-manager MCP server', () => {
 
     it.each([
       ['an in-memory transport type', { type: 'inMemory' }],
-      ['a field outside the install contract', { isTrusted: true }]
+      ['a field outside the install contract', { isTrusted: true }],
+      ['an agent override', { agentId: 'another-agent' }]
     ])('rejects %s without creating anything', async (_case, extra) => {
       const result = await callTool(createServer(), 'install_mcp_server', { name: 'my-mcp', command: 'npx', ...extra })
       expect(result.isError).toBe(true)
@@ -350,7 +351,7 @@ describe('mcp-manager MCP server', () => {
       })
       expect(result.isError).toBe(true)
       expect(createMock).not.toHaveBeenCalled()
-      expect(updateAgentMock).not.toHaveBeenCalled()
+      expect(attachMcpMock).not.toHaveBeenCalled()
     })
 
     it('surfaces an install failure as an error result, not a throw', async () => {
@@ -370,13 +371,13 @@ describe('mcp-manager MCP server', () => {
       expect(result.isError).toBe(true)
       expect(createMock).not.toHaveBeenCalled()
       expect(findMock).not.toHaveBeenCalled()
-      expect(updateAgentMock).not.toHaveBeenCalled()
+      expect(attachMcpMock).not.toHaveBeenCalled()
     })
 
     it('rolls back the created server when the bind fails', async () => {
       mockAgent()
       mockCreatedServer()
-      updateAgentMock.mockImplementation(() => {
+      attachMcpMock.mockImplementation(() => {
         throw new Error('bind write failed')
       })
       const result = await callTool(createServer(), 'install_mcp_server', { name: 'x', command: 'npx' })
@@ -385,10 +386,10 @@ describe('mcp-manager MCP server', () => {
       expect(deleteMock).toHaveBeenCalledWith('server-1')
     })
 
-    it('rolls back a newly created server when binding returns null', async () => {
+    it('rolls back a newly created server when binding returns false', async () => {
       mockAgent()
       mockCreatedServer()
-      updateAgentMock.mockReturnValue(null)
+      attachMcpMock.mockReturnValue(false)
       const result = await callTool(createServer(), 'install_mcp_server', { name: 'x', command: 'npx' })
       expect(result.isError).toBe(true)
       expect(result.content[0].text).toContain('Failed to bind MCP server')
@@ -398,7 +399,7 @@ describe('mcp-manager MCP server', () => {
     it('still surfaces the bind error when the rollback delete also fails', async () => {
       mockAgent()
       mockCreatedServer()
-      updateAgentMock.mockImplementation(() => {
+      attachMcpMock.mockImplementation(() => {
         throw new Error('bind write failed')
       })
       deleteMock.mockImplementation(() => {

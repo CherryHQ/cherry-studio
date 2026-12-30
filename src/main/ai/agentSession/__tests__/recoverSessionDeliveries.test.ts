@@ -9,6 +9,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { BaseService } from '@main/core/lifecycle/BaseService'
 
 import { AgentSessionDeliveryService } from '../AgentSessionDeliveryService'
 import { recoverSessionDeliveries } from '../recoverSessionDeliveries'
@@ -16,6 +17,7 @@ import { recoverSessionDeliveries } from '../recoverSessionDeliveries'
 const dbh = setupTestDatabase()
 
 beforeEach(() => {
+  BaseService.resetInstances()
   dbh.db
     .insert(agentTable)
     .values({ id: 'agent', type: 'pi-durable', name: 'Agent', instructions: '', orderKey: 'a0' })
@@ -29,19 +31,20 @@ beforeEach(() => {
 })
 
 /** A delivery interrupted before dispatch or before the native receipt reached Main. */
-function interruptedDelivery(dispatched: boolean) {
+function interruptedDelivery(dispatched: boolean, status: 'pending' | 'paused' = 'pending') {
   const branch = prepareDurableBranch('target')
   const context = contexts.activateContext(branch.id, '1', { supersedeSession: false }).activated
   const request = messages.acceptSessionDelivery({
     senderAgentId: 'agent',
     senderSessionId: 'sender',
     receiverSessionId: 'target',
+    replyPolicy: 'completion',
     content: 'Delivered work'
   })
   const reply = messages.saveMessage({
     sessionId: 'target',
     parentId: request.id,
-    message: { role: 'assistant', status: 'pending', data: { parts: [{ type: 'text', text: 'Partial' }] } }
+    message: { role: 'assistant', status, data: { parts: [{ type: 'text', text: 'Partial' }] } }
   })
   messages.transitionSessionDelivery('target', request.id, 'delivering', { expected: ['accepted'], turnRef: reply.id })
   if (dispatched)
@@ -79,37 +82,44 @@ it('ends a dispatched delivery whose native context was detached', () => {
   expect(messages.getSessionMessage('target', request.id).delivery?.status).not.toBe('delivering')
 })
 
-it('keeps the original delivery pending when its captured Durable target cannot reconnect', async () => {
-  const { request, reply } = interruptedDelivery(true)
-  const recoverPendingReplies = vi.fn(async () => {})
-  dbh.db.update(agentTable).set({ type: 'claude-code' }).run()
-  MockApplicationUtils.setService('AgentSessionRuntimeService', {
-    onTurnTerminal: () => ({ dispose() {} }),
-    onRuntimeIdle: () => ({ dispose() {} }),
-    isSessionBusy: () => false,
-    whenStartupRecoverySettles: async () => {},
-    recoverPendingReplies
-  })
-  MockApplicationUtils.setService('AiStreamManager', {
-    isWriteQuiesced: false,
-    hasLiveStream: () => false,
-    hasTerminalPersistenceInFlight: () => false
-  })
-  const service = new AgentSessionDeliveryService()
-  onTestFinished(async () => {
-    await service._doStop()
-    MockApplicationUtils.resetServices()
-  })
+it.each(['pending', 'paused'] as const)(
+  'keeps a delivery with a %s reply when its Durable target cannot reconnect',
+  async (status) => {
+    const { request, reply } = interruptedDelivery(true, status)
+    const recoverPendingReplies = vi.fn(async () => {})
+    dbh.db.update(agentTable).set({ type: 'claude-code' }).run()
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      onTurnTerminal: () => ({ dispose() {} }),
+      onRuntimeIdle: () => ({ dispose() {} }),
+      isDeliverySettlementPending: () => false,
+      isSessionBusy: () => false,
+      whenStartupRecoverySettles: async () => {},
+      recoverPendingReplies
+    })
+    MockApplicationUtils.setService('AiStreamManager', {
+      isWriteQuiesced: false,
+      hasLiveStream: () => false,
+      hasTerminalPersistenceInFlight: () => false
+    })
+    const service = new AgentSessionDeliveryService()
+    onTestFinished(async () => {
+      await service._doStop()
+      MockApplicationUtils.resetServices()
+    })
 
-  await service._doInit()
-  await service._doAllReady()
+    await service._doInit()
+    await service._doAllReady()
 
-  await service.drainSessionQueues(['target'])
-  expect(recoverPendingReplies).toHaveBeenCalledWith({
-    sessionId: 'target',
-    runId: reply.id,
-    deliveryInputId: request.id
-  })
-  expect(messages.getSessionMessage('target', reply.id).status).toBe('pending')
-  expect(messages.getSessionMessage('target', request.id).delivery?.status).toBe('delivering')
-})
+    await service.drainSessionQueues(['target'])
+    expect(recoverPendingReplies).toHaveBeenCalledWith({
+      sessionId: 'target',
+      runId: reply.id,
+      deliveryInputId: request.id
+    })
+    expect(messages.getSessionMessage('target', reply.id).status).toBe(status)
+    expect(messages.getSessionMessage('target', request.id).delivery?.status).toBe('delivering')
+    expect(
+      messages.listSessionDeliveries({ sessionId: 'sender', requestId: request.id }).map((message) => message.id)
+    ).toEqual([request.id])
+  }
+)
