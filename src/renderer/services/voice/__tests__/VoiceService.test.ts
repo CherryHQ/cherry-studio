@@ -178,6 +178,40 @@ describe('VoiceService state ownership', () => {
     })
   })
 
+  describe('installable recognition resources', () => {
+    const interfaceLanguage = { source: TranscriptionLanguageSource.Interface, locale: 'zh-CN' } as const
+    const describeRoutes = (status: object, resourceOperations: string[]) =>
+      request.mockImplementation(async (route) =>
+        route === 'ai.voice.transcription.resolve'
+          ? {
+              modelId: APPLE_ASR_MODEL_ID,
+              language: { source: TranscriptionLanguageSource.Explicit, locale: 'zh-CN' },
+              status
+            }
+          : { support: 'supported', model: { resourceOperations, localeSelection: { defaultLocale: 'en-US' } } }
+      )
+
+    it('names the automatically selected model and locale whose resources the app can install', async () => {
+      describeRoutes({ status: 'not_installed', reason: 'asset_required' }, ['install-locale'])
+      await expect(createService().findInstallableTranscriptionAsset({ language: interfaceLanguage })).resolves.toEqual(
+        { modelId: APPLE_ASR_MODEL_ID, language: 'zh-CN' }
+      )
+      expect(request).toHaveBeenCalledWith('ai.voice.transcription.resolve', { language: interfaceLanguage })
+      expect(request).toHaveBeenCalledWith('ai.voice.model.describe', { modelId: APPLE_ASR_MODEL_ID })
+    })
+
+    it.each([
+      ['the system cannot install locales from the app', { status: 'not_installed', reason: 'asset_required' }, []],
+      ['another requirement is missing', { status: 'not_installed', reason: 'model_required' }, ['install-locale']],
+      ['the selection is already ready', { status: 'ready' }, ['install-locale']]
+    ] as const)('offers nothing when %s', async (_case, status, resourceOperations) => {
+      describeRoutes(status, [...resourceOperations])
+      await expect(
+        createService().findInstallableTranscriptionAsset({ language: interfaceLanguage })
+      ).resolves.toBeNull()
+    })
+  })
+
   it.each([
     [APPLE_TTS_MODEL_ID, 'japanese', 'ja-JP'],
     [QWEN3_TTS_MODEL_ID, 'vivian', 'zh-CN']

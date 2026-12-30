@@ -6,6 +6,7 @@ import {
   isTranscriptionModelId,
   isSpeechModelId,
   TranscriptionLanguageSource,
+  VoiceResourceOperation,
   MAX_SPEECH_SPEED,
   MIN_SPEECH_SPEED,
   type LocalSpeechModelId,
@@ -109,6 +110,11 @@ export interface ResolvedTranscriptionPreferences {
   readonly language?: InputFor<'ai.transcription.generate'>['language']
 }
 
+export interface InstallableTranscriptionAsset {
+  readonly modelId: LocalTranscriptionModelId
+  readonly language: string
+}
+
 export interface ResolvedSpeechPreferences {
   readonly modelId: LocalSpeechModelId
   readonly voice: string
@@ -204,6 +210,24 @@ export class VoiceService {
           operation.input === TranscriptionInputKind.PcmStream && operation.output === TranscriptionOutputKind.Revisions
       )
     }
+  }
+
+  /** The locale resources a selection still needs, when this app can install them itself. */
+  async findInstallableTranscriptionAsset(
+    input: ResolvedTranscriptionPreferences
+  ): Promise<InstallableTranscriptionAsset | null> {
+    const resolved = await this.resolveTranscriptionConfiguration({
+      ...(input.modelId && { modelId: input.modelId }),
+      language: input.language
+    })
+    if (resolved.status.reason !== 'asset_required' || !resolved.modelId) return null
+    const { model } = await this.describeModel(resolved.modelId)
+    if (!model?.resourceOperations.includes(VoiceResourceOperation.InstallLocale)) return null
+    const language =
+      resolved.language && 'locale' in resolved.language
+        ? resolved.language.locale
+        : model.localeSelection?.defaultLocale
+    return language ? { modelId: resolved.modelId, language } : null
   }
 
   async readTranscriptionPreferenceInput(): Promise<ResolvedTranscriptionPreferences | null> {

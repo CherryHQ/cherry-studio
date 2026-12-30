@@ -49,6 +49,8 @@ function dictationErrorKey(error?: DictationErrorCategory) {
       return `settings.voice.status.${error}` as const
     case 'microphone_permission':
       return 'settings.voice.microphone.denied'
+    case 'preparation_failed':
+      return 'settings.voice.dictation.preparation_failed'
     default:
       return 'settings.voice.status.operation_failed'
   }
@@ -78,11 +80,17 @@ export function useDictationLauncher(t: TFunction) {
     dictationService.getSnapshot,
     dictationService.getSnapshot
   )
-  const { elapsedMs, error, phase, recoveryAvailable, retryAvailable } = snapshot
+  const { elapsedMs, error, phase, preparing, recoveryAvailable, retryAvailable } = snapshot
 
   const launcher = useMemo<ComposerToolLauncher>(() => {
     const status =
-      phase === 'failed' ? t(dictationErrorKey(error)) : phase !== 'idle' ? t(PHASE_TRANSLATION_KEYS[phase]) : undefined
+      phase === 'failed'
+        ? t(dictationErrorKey(error))
+        : preparing
+          ? t('settings.voice.dictation.phase.preparing')
+          : phase !== 'idle'
+            ? t(PHASE_TRANSLATION_KEYS[phase])
+            : undefined
     const processing = phase === 'stopping' || phase === 'transcribing'
     const active = phase !== 'idle' && (phase !== 'failed' || Boolean(retryAvailable) || recoveryAvailable)
     const actionLabel =
@@ -233,7 +241,7 @@ export function useDictationLauncher(t: TFunction) {
         }
       }
     }
-  }, [enabled, elapsedMs, error, phase, recoveryAvailable, retryAvailable, t])
+  }, [enabled, elapsedMs, error, phase, preparing, recoveryAvailable, retryAvailable, t])
 
   return { launcher, snapshot }
 }

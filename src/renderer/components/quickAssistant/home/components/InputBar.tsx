@@ -23,7 +23,8 @@ const errorTranslationKeys: Partial<Record<DictationErrorCategory, string>> = {
   microphone_unavailable: 'settings.voice.status.microphone_unavailable',
   microphone_unreadable: 'settings.voice.status.microphone_unreadable',
   transcription_failed: 'settings.voice.status.operation_failed',
-  clipboard_failed: 'settings.voice.status.operation_failed'
+  clipboard_failed: 'settings.voice.status.operation_failed',
+  preparation_failed: 'settings.voice.dictation.preparation_failed'
 }
 
 const settingsRecoveryErrors = new Set<DictationErrorCategory>([
@@ -105,7 +106,7 @@ const InputBar = ({
         })}`
       : dictation.phase === 'idle'
         ? undefined
-        : t(phaseTranslationKeys[dictation.phase])
+        : t(dictation.preparing ? 'settings.voice.dictation.phase.preparing' : phaseTranslationKeys[dictation.phase])
   const dictationError = dictation.error
     ? t(errorTranslationKeys[dictation.error] ?? 'settings.voice.status.failed')
     : ''

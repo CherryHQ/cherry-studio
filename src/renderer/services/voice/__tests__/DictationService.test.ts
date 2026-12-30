@@ -6,7 +6,11 @@ import { preferenceService } from '@renderer/data/PreferenceService'
 import { APPLE_ASR_MODEL_ID, FUNASR_MODEL_ID, TranscriptionLanguageSource } from '@shared/ai/localVoice'
 
 import { DictationService } from '../DictationService'
-import type { ResolvedTranscriptionPreferences, VoiceCommandEvent } from '../VoiceService'
+import type {
+  InstallableTranscriptionAsset,
+  ResolvedTranscriptionPreferences,
+  VoiceCommandEvent
+} from '../VoiceService'
 import { VoiceTargetManager } from '../VoiceTargetManager'
 
 const WEBM_HEADER = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])
@@ -140,7 +144,14 @@ function createHarness(
       )
     }),
     abortTranscription: vi.fn(async () => undefined),
-    discardSession: vi.fn<(sessionId: string) => Promise<void>>(async () => undefined)
+    discardSession: vi.fn<(sessionId: string) => Promise<void>>(async () => undefined),
+    findInstallableTranscriptionAsset: vi.fn<
+      (input: ResolvedTranscriptionPreferences) => Promise<InstallableTranscriptionAsset | null>
+    >(async () => null),
+    installTranscriptionAsset: vi.fn(
+      (_input: { modelId: string; language: string; source?: string }): ReturnType<typeof operation<void>> =>
+        operation('install-1', 'request-install', Promise.resolve())
+    )
   }
   const targetManager = options.targetManager ?? new VoiceTargetManager()
   const replaceRange = vi.fn(() => true)
@@ -1591,5 +1602,103 @@ describe('selected microphone recording', () => {
     expect(harness.service.getSnapshot()).toMatchObject({ phase: 'failed', error: 'microphone_unavailable' })
     expect(getUserMedia.mock.calls).toEqual([[{ audio: { deviceId: { exact: 'removed' } }, video: false }]])
     await harness.service.teardown()
+  })
+})
+
+describe('missing speech resources for the recognition language', () => {
+  const asset = { modelId: APPLE_ASR_MODEL_ID, language: 'zh-CN' }
+
+  it('installs them and starts recording without another start request', async () => {
+    const harness = createHarness()
+    const install = deferred<void>()
+    harness.voice.resolveTranscriptionPreferences.mockRejectedValueOnce({ reason: 'asset_required' })
+    harness.voice.findInstallableTranscriptionAsset.mockResolvedValue(asset)
+    harness.voice.installTranscriptionAsset.mockReturnValue(operation('install-1', 'request-install', install.promise))
+
+    const started = harness.service.start()
+    await vi.waitFor(() => expect(harness.service.getSnapshot()).toMatchObject({ phase: 'starting', preparing: true }))
+    // The install can only be admitted once the first recording session has released the lease.
+    expect(harness.voice.discardSession).toHaveBeenCalledExactlyOnceWith('session-1')
+    expect(harness.voice.installTranscriptionAsset).toHaveBeenCalledExactlyOnceWith({ ...asset, source: 'dictation' })
+    expect(harness.getUserMedia).not.toHaveBeenCalled()
+
+    install.resolve()
+    await started
+
+    expect(harness.service.getSnapshot()).toMatchObject({ phase: 'recording' })
+    expect(harness.service.getSnapshot().preparing).toBeUndefined()
+    expect(harness.voice.startRecording).toHaveBeenCalledTimes(2)
+    expect(harness.recorders).toHaveLength(1)
+    await harness.service.stop()
+    expect(harness.voice.transcribe).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session-2' }))
+    expect(harness.replaceRange).toHaveBeenCalledExactlyOnceWith({ from: 2, to: 5 }, 'hello world')
+  })
+
+  it('reports a failed installation separately and leaves the next start usable', async () => {
+    const harness = createHarness()
+    harness.voice.resolveTranscriptionPreferences.mockRejectedValueOnce({ reason: 'asset_required' })
+    harness.voice.findInstallableTranscriptionAsset.mockResolvedValue(asset)
+    harness.voice.installTranscriptionAsset.mockReturnValueOnce(
+      operation('install-1', 'request-install', Promise.reject({ reason: 'operation_failed' }))
+    )
+
+    await harness.service.start()
+
+    expect(harness.service.getSnapshot()).toEqual({
+      phase: 'failed',
+      elapsedMs: 0,
+      recoveryAvailable: false,
+      error: 'preparation_failed'
+    })
+    expect(harness.voice.startRecording).toHaveBeenCalledOnce()
+    expect(harness.getUserMedia).not.toHaveBeenCalled()
+
+    await harness.service.start()
+    expect(harness.service.getSnapshot().phase).toBe('recording')
+    await harness.service.teardown()
+  })
+
+  it('keeps the requirement visible when the resources cannot be installed from the app', async () => {
+    const harness = createHarness()
+    harness.voice.resolveTranscriptionPreferences.mockRejectedValueOnce({ reason: 'asset_required' })
+
+    await harness.service.start()
+
+    expect(harness.service.getSnapshot()).toMatchObject({ phase: 'failed', error: 'asset_required' })
+    expect(harness.voice.installTranscriptionAsset).not.toHaveBeenCalled()
+    expect(harness.voice.discardSession).toHaveBeenCalledExactlyOnceWith('session-1')
+  })
+
+  it('stops after one installation when the resources are still reported missing', async () => {
+    const harness = createHarness()
+    harness.voice.resolveTranscriptionPreferences.mockRejectedValue({ reason: 'asset_required' })
+    harness.voice.findInstallableTranscriptionAsset.mockResolvedValue(asset)
+
+    await harness.service.start()
+
+    expect(harness.service.getSnapshot()).toMatchObject({ phase: 'failed', error: 'asset_required' })
+    expect(harness.voice.installTranscriptionAsset).toHaveBeenCalledOnce()
+    expect(harness.voice.discardSession.mock.calls).toEqual([['session-1'], ['session-2']])
+  })
+
+  it('abandons the installation on cancel and never opens the microphone afterwards', async () => {
+    const harness = createHarness()
+    const install = deferred<void>()
+    harness.voice.resolveTranscriptionPreferences.mockRejectedValueOnce({ reason: 'asset_required' })
+    harness.voice.findInstallableTranscriptionAsset.mockResolvedValue(asset)
+    harness.voice.installTranscriptionAsset.mockReturnValue(operation('install-1', 'request-install', install.promise))
+
+    const started = harness.service.start()
+    await vi.waitFor(() => expect(harness.service.getSnapshot().preparing).toBe(true))
+    await harness.service.cancel()
+
+    expect(harness.voice.discardSession).toHaveBeenLastCalledWith('install-1')
+    expect(harness.service.getSnapshot()).toEqual({ phase: 'idle', elapsedMs: 0, recoveryAvailable: false })
+
+    install.resolve()
+    await started
+    expect(harness.service.getSnapshot().phase).toBe('idle')
+    expect(harness.voice.startRecording).toHaveBeenCalledOnce()
+    expect(harness.getUserMedia).not.toHaveBeenCalled()
   })
 })
