@@ -1,5 +1,14 @@
 import type { ChatRequestOptions } from 'ai'
-import { type Dispatch, type RefObject, type SetStateAction, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
@@ -96,11 +105,35 @@ interface Result {
   capabilityBody: Record<string, unknown>
 }
 
+function resolveMessageDeleteAvailability(
+  uiMessages: readonly CherryUIMessage[],
+  id: string
+): ReturnType<ChatWriteActions['getMessageDeleteAvailability']> {
+  const message = uiMessages.find((item) => item.id === id)
+  if (!message) return { enabled: false, reason: 'not-loaded' }
+  if (message.role === 'assistant' && message.metadata?.status === 'pending') {
+    return { enabled: false, reason: 'generating' }
+  }
+  return { enabled: true }
+}
+
+function clearBatchDeletedIds(
+  deletedBatchIdsByTopic: Map<string, Set<string>>,
+  topicId: string,
+  ids: readonly string[]
+) {
+  const topicDeletedIds = deletedBatchIdsByTopic.get(topicId)
+  if (!topicDeletedIds) return
+  for (const messageId of ids) topicDeletedIds.delete(messageId)
+  if (topicDeletedIds.size === 0) deletedBatchIdsByTopic.delete(topicId)
+}
+
 interface ChatWriteActionDeps extends Params {
   capabilityBody: Record<string, unknown>
   t: ReturnType<typeof useTranslation>['t']
   pendingRetries: RefObject<Set<string>>
   startNewContextPromisesRef: RefObject<Map<string, Promise<void>>>
+  deletedBatchIdsByTopicRef: RefObject<Map<string, Set<string>>>
   setStartingNewContextTopicIds: Dispatch<SetStateAction<ReadonlySet<string>>>
 }
 
@@ -109,15 +142,6 @@ function createChatWriteActionsController(depsRef: RefObject<ChatWriteActionDeps
     if (depsRef.current.topic.id === expectedTopicId) {
       depsRef.current.scrollToBottom()
     }
-  }
-
-  const getMessageDeleteAvailability: ChatWriteActions['getMessageDeleteAvailability'] = (id) => {
-    const message = depsRef.current.uiMessages.find((item) => item.id === id)
-    if (!message) return { enabled: false, reason: 'not-loaded' }
-    if (message.role === 'assistant' && message.metadata?.status === 'pending') {
-      return { enabled: false, reason: 'generating' }
-    }
-    return { enabled: true }
   }
 
   const regenerateWithCapabilities = async (
@@ -320,18 +344,21 @@ function createChatWriteActionsController(depsRef: RefObject<ChatWriteActionDeps
       })
       scrollToBottomIfTopicCurrent(topic.id)
     }) as ChatWriteActions['resend'],
-    getMessageDeleteAvailability,
-    getDirectAssistantModelIds: (userMessageId: string) =>
-      getDirectAssistantModelIds(depsRef.current.uiMessages, userMessageId),
     deleteMessage: (async (id, options) => {
-      const { deleteMessageTrigger, rollbackBranch } = depsRef.current.cache
+      const { topic, uiMessages, cache, deletedBatchIdsByTopicRef } = depsRef.current
+      const { deleteMessageTrigger, rollbackBranch } = cache
+      const topicDeletedIds = deletedBatchIdsByTopicRef.current.get(topic.id)
+      const selectedIds = options?.selectedMessageIds
       // Reject unloaded targets before the first optimistic or persistent write. First-turn
       // messages follow the same splice path as every other message; the backend reparents their
-      // children onto the topic's virtual root.
-      const selectionContainsUnavailableMessage = options?.selectedMessageIds?.some((messageId) => {
-        return !getMessageDeleteAvailability(messageId).enabled
+      // children onto the topic's virtual root. Earlier IDs already deleted by this sequential
+      // selection disappear on refresh and must not abort the remaining targets.
+      const selectionContainsUnavailableMessage = selectedIds?.some((messageId) => {
+        const availability = resolveMessageDeleteAvailability(uiMessages, messageId)
+        if (availability.enabled) return false
+        return !(availability.reason === 'not-loaded' && topicDeletedIds?.has(messageId))
       })
-      if (!getMessageDeleteAvailability(id).enabled || selectionContainsUnavailableMessage) {
+      if (!resolveMessageDeleteAvailability(uiMessages, id).enabled || selectionContainsUnavailableMessage) {
         throw new Error('Message deletion is unavailable')
       }
 
@@ -339,20 +366,34 @@ function createChatWriteActionsController(depsRef: RefObject<ChatWriteActionDeps
       // refresh to preserve the surviving replies in the group.
       try {
         await deleteMessageTrigger({ params: { id }, query: { cascade: false } })
+        if (selectedIds?.length) {
+          let batchDeletedIds = deletedBatchIdsByTopicRef.current.get(topic.id)
+          if (!batchDeletedIds) {
+            batchDeletedIds = new Set<string>()
+            deletedBatchIdsByTopicRef.current.set(topic.id, batchDeletedIds)
+          }
+          batchDeletedIds.add(id)
+          if (selectedIds.every((messageId) => batchDeletedIds.has(messageId))) {
+            clearBatchDeletedIds(deletedBatchIdsByTopicRef.current, topic.id, selectedIds)
+          }
+        }
         invalidateCachedMessageUiStates([id])
       } catch (err: unknown) {
+        if (selectedIds?.length) {
+          clearBatchDeletedIds(deletedBatchIdsByTopicRef.current, topic.id, selectedIds)
+        }
         await rollbackBranch()
         throw err
       }
       logger.info('Deleted message', { id })
     }) as ChatWriteActions['deleteMessage'],
     deleteMessageGroup: (async (messageIds) => {
-      const { branchWithoutIds, deleteMessageGroupTrigger, rollbackBranch, seedOptimisticBranch } =
-        depsRef.current.cache
+      const { uiMessages, cache } = depsRef.current
+      const { branchWithoutIds, deleteMessageGroupTrigger, rollbackBranch, seedOptimisticBranch } = cache
       const uniqueMessageIds = Array.from(new Set(messageIds))
       if (
         uniqueMessageIds.length === 0 ||
-        uniqueMessageIds.some((messageId) => !getMessageDeleteAvailability(messageId).enabled)
+        uniqueMessageIds.some((messageId) => !resolveMessageDeleteAvailability(uiMessages, messageId).enabled)
       ) {
         throw new Error('Message group deletion is unavailable')
       }
@@ -520,10 +561,11 @@ function createChatWriteActionsController(depsRef: RefObject<ChatWriteActionDeps
 }
 
 export function useChatWriteActions(params: Params): Result {
-  const { topic, activeNodeId, startNewContextBlocked, assistant } = params
+  const { topic, uiMessages, activeNodeId, startNewContextBlocked, assistant } = params
   const { t } = useTranslation()
   const pendingRetries = useRef(new Set<string>())
   const startNewContextPromisesRef = useRef(new Map<string, Promise<void>>())
+  const deletedBatchIdsByTopicRef = useRef(new Map<string, Set<string>>())
   const [startingNewContextTopicIds, setStartingNewContextTopicIds] = useState<ReadonlySet<string>>(() => new Set())
   const isStartingNewContext = startingNewContextTopicIds.has(topic.id)
 
@@ -541,6 +583,7 @@ export function useChatWriteActions(params: Params): Result {
       t,
       pendingRetries,
       startNewContextPromisesRef,
+      deletedBatchIdsByTopicRef,
       setStartingNewContextTopicIds
     }
   }))
@@ -551,12 +594,21 @@ export function useChatWriteActions(params: Params): Result {
       t,
       pendingRetries,
       startNewContextPromisesRef,
+      deletedBatchIdsByTopicRef,
       setStartingNewContextTopicIds
     }
   }, [capabilityBody, depsRef, params, t])
 
   const [controller] = useState(() => createChatWriteActionsController(depsRef))
   const canStartNewContext = Boolean(activeNodeId) && !startNewContextBlocked && !isStartingNewContext
+  const getMessageDeleteAvailability = useCallback<ChatWriteActions['getMessageDeleteAvailability']>(
+    (id) => resolveMessageDeleteAvailability(uiMessages, id),
+    [uiMessages]
+  )
+  const getDirectAssistantModelIdsForTopic = useCallback<NonNullable<ChatWriteActions['getDirectAssistantModelIds']>>(
+    (userMessageId) => getDirectAssistantModelIds(uiMessages, userMessageId),
+    [uiMessages]
+  )
 
   const actions = useMemo<ChatWriteActions>(
     () => ({
@@ -564,8 +616,8 @@ export function useChatWriteActions(params: Params): Result {
       startNewContext: controller.startNewContext,
       regenerate: controller.regenerate,
       resend: controller.resend,
-      getMessageDeleteAvailability: controller.getMessageDeleteAvailability,
-      getDirectAssistantModelIds: controller.getDirectAssistantModelIds,
+      getMessageDeleteAvailability,
+      getDirectAssistantModelIds: getDirectAssistantModelIdsForTopic,
       deleteMessage: controller.deleteMessage,
       deleteMessageGroup: controller.deleteMessageGroup,
       pause: controller.pause,
@@ -575,7 +627,7 @@ export function useChatWriteActions(params: Params): Result {
       setActiveBranch: controller.setActiveBranch,
       refresh: controller.refresh
     }),
-    [canStartNewContext, controller]
+    [canStartNewContext, controller, getDirectAssistantModelIdsForTopic, getMessageDeleteAvailability]
   )
 
   return { actions, capabilityBody, retryFailedMessage: controller.retryFailedMessage }

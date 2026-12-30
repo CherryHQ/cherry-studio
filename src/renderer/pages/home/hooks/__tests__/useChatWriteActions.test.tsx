@@ -331,6 +331,87 @@ describe('useChatWriteActions — first-turn delete', () => {
     expect(cache.deleteMessageTrigger).not.toHaveBeenCalled()
   })
 
+  it('completes sequential multi-message deletion when each delete refreshes uiMessages', async () => {
+    let currentMessages = [uiMsg('u1', 'user', 'vroot'), uiMsg('a1', 'assistant', 'u1'), uiMsg('u2', 'user', 'a1')]
+    const cache = makeCache()
+    const { result, rerender } = renderActions(currentMessages, cache)
+
+    vi.mocked(cache.deleteMessageTrigger).mockImplementation(async (args) => {
+      const deletedId = args!.params.id
+      currentMessages = currentMessages.filter((message) => message.id !== deletedId)
+      act(() => {
+        rerender({
+          composerModelId: undefined,
+          messages: currentMessages,
+          activeId: currentMessages.at(-1)?.id ?? null
+        })
+      })
+      return { deletedIds: [deletedId] }
+    })
+
+    const selectedMessageIds = ['u1', 'a1', 'u2']
+    for (const id of selectedMessageIds) {
+      await result.current.actions.deleteMessage(id, { selectedMessageIds })
+    }
+
+    expect(vi.mocked(cache.deleteMessageTrigger).mock.calls).toEqual([
+      [{ params: { id: 'u1' }, query: { cascade: false } }],
+      [{ params: { id: 'a1' }, query: { cascade: false } }],
+      [{ params: { id: 'u2' }, query: { cascade: false } }]
+    ])
+    expect(currentMessages).toEqual([])
+  })
+
+  it('rejects a multi-select plan with an unloaded id that was never deleted', async () => {
+    const cache = makeCache()
+    const { actions } = renderActions(tree(), cache)
+
+    await expect(actions.deleteMessage('u1', { selectedMessageIds: ['u1', 'missing'] })).rejects.toThrow(
+      'Message deletion is unavailable'
+    )
+    expect(cache.deleteMessageTrigger).not.toHaveBeenCalled()
+  })
+
+  it('updates getMessageDeleteAvailability and getDirectAssistantModelIds on the same render as uiMessages', () => {
+    const user = uiMsg('u1', 'user', 'vroot')
+    const pendingAssistant = uiMsg('a1', 'assistant', 'u1', false, 'pending')
+    pendingAssistant.metadata.modelId = 'provider::model-a'
+    const finishedAssistant = uiMsg('a1', 'assistant', 'u1', false, 'success')
+    finishedAssistant.metadata.modelId = 'provider::model-b'
+
+    const observedAvailability: Array<
+      ReturnType<ReturnType<typeof useChatWriteActions>['actions']['getMessageDeleteAvailability']>
+    > = []
+    const observedModels: string[][] = []
+    const cache = makeCache()
+
+    const { rerender } = renderHook(
+      ({ messages }) => {
+        const hook = useChatWriteActions({
+          topic: { id: 't1' } as Topic,
+          uiMessages: messages,
+          activeNodeId: messages.at(-1)?.id ?? null,
+          regenerate: vi.fn(async () => {}),
+          stop: vi.fn(async () => {}),
+          refresh: vi.fn(async () => {}),
+          cache,
+          seedReservedMessages: vi.fn(async () => {}),
+          scrollToBottom: vi.fn(),
+          startNewContextBlocked: false
+        })
+        observedAvailability.push(hook.actions.getMessageDeleteAvailability('a1'))
+        observedModels.push(hook.actions.getDirectAssistantModelIds?.('u1') ?? [])
+        return hook
+      },
+      { initialProps: { messages: [user, pendingAssistant] } }
+    )
+
+    rerender({ messages: [user, finishedAssistant] })
+
+    expect(observedAvailability).toEqual([{ enabled: false, reason: 'generating' }, { enabled: true }])
+    expect(observedModels).toEqual([['provider::model-a'], ['provider::model-b']])
+  })
+
   it('splices a deeper (non-first-turn) message', async () => {
     const { actions, cache } = renderActions(tree())
     await actions.deleteMessage('a1', { selectedMessageIds: ['a1'] })

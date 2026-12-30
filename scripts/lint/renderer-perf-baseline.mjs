@@ -9,7 +9,6 @@ export const rendererPerfBaseline = {
     'src/renderer/components/McpInteractionHost.tsx': ['McpComposerContext'],
     'src/renderer/components/NotificationCenter.tsx': ['NotificationCenterContext'],
     'src/renderer/components/ThemeProvider.tsx': ['ThemeContext'],
-    'src/renderer/components/layout/TabsProvider.tsx': ['TabsContext'],
     'src/renderer/pages/agents/components/AgentRightPane/AgentRightPane.tsx': ['DesktopControlsContext'],
     'src/renderer/pages/agents/components/AgentRightPane/SessionMcpConnectorsSection.tsx': [
       'SessionMcpActivityContext'
@@ -88,23 +87,11 @@ export const rendererPerfBaseline = {
       'write:activeExecutionsRef',
       'write:awaitingApprovalAnchorsRef'
     ],
-    'src/renderer/components/chat/messages/hooks/useMessageSelectionController.ts': [
-      'write:latestExportDataRef',
-      'write:latestDeleteDataRef',
-      'write:latestSelectableIdsRef'
-    ],
     'src/renderer/components/chat/messages/list/MessageListSearch.tsx': [
       'write:searchSourceRef',
       'write:currentRef',
       'write:rebuildMountedHighlightsRef',
       'write:syncPendingNavigationRef'
-    ],
-    'src/renderer/components/chat/messages/list/chatVirtualizerRuntime.tsx': [
-      'write:itemsRef',
-      'write:getItemKeyRef',
-      'write:renderItemRef',
-      'write:bottomFollowInsetRef',
-      'write:onReachTopRef'
     ],
     'src/renderer/components/chat/messages/list/useScrollPositionMemory.ts': ['write:inputsRef'],
     'src/renderer/components/chat/panes/ArtifactPane.tsx': [
@@ -368,7 +355,6 @@ export const rendererPerfBaseline = {
     'src/renderer/pages/extensions/skills/SkillFileBrowser.tsx': ['write:selectedFileRef', 'write:flushRef'],
     'src/renderer/pages/files/FilesPage.tsx': ['write:stableRef'],
     'src/renderer/pages/home/Tabs/components/topics/Topics.tsx': ['write:topicItemsReconciliationRef'],
-    'src/renderer/pages/home/hooks/useChatWriteActions.ts': ['write:currentTopicIdRef'],
     'src/renderer/pages/home/useChatRuntimeState.ts': [
       'write:currentTopicIdRef',
       'write:branchActiveExecutionsRef',
@@ -523,13 +509,6 @@ export const rendererPerfBaseline = {
       'clientHeight',
       'scrollWidth',
       'clientWidth'
-    ],
-    'src/renderer/components/composer/useComposerEditorFrameSizing.ts': [
-      'clientHeight',
-      'getBoundingClientRect',
-      'offsetHeight',
-      'offsetHeight',
-      'offsetHeight'
     ],
     'src/renderer/components/composer/variants/AskUserQuestionComposer.tsx': ['clientHeight', 'getComputedStyle'],
     'src/renderer/components/composer/variants/PermissionRequestComposer.tsx': ['clientWidth'],

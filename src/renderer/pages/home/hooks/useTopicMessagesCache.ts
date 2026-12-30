@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { SWRInfiniteKeyedMutator } from 'swr/infinite'
 
 import { useInvalidateCache, useMutation, type useWriteInfiniteCache } from '@data/hooks/useDataApi'
@@ -70,11 +70,24 @@ interface TopicMessagesCacheDeps {
   rawSetActiveNodeTrigger: ReturnType<typeof useMutation<'/topics/:id/active-node', 'PUT'>>['trigger']
 }
 
-function createTopicMessagesCacheActions(depsRef: RefObject<TopicMessagesCacheDeps>) {
+function createTopicMessagesCacheActions(deps: TopicMessagesCacheDeps) {
+  const {
+    topicId,
+    mutate,
+    writeCache,
+    invalidateCache,
+    branchCachePaths,
+    rawDeleteMessageTrigger,
+    rawDeleteMessageGroupTrigger,
+    rawPatchMessageTrigger,
+    rawCreateSiblingTrigger,
+    rawCreateMessageTrigger,
+    rawSetActiveNodeTrigger
+  } = deps
+
   const updateTopicPages = async (
     updater: (pages: BranchMessagesResponse[] | undefined) => BranchMessagesResponse[] | undefined
   ) => {
-    const { writeCache, mutate } = depsRef.current
     if (writeCache) {
       await writeCache(updater)
       return
@@ -83,27 +96,16 @@ function createTopicMessagesCacheActions(depsRef: RefObject<TopicMessagesCacheDe
   }
 
   const refreshOriginatingTopicCache = async () => {
-    const { invalidateCache, branchCachePaths } = depsRef.current
     await invalidateCache(branchCachePaths).catch(() => undefined)
   }
 
-  const wrapTrigger = <
-    K extends
-      | 'rawDeleteMessageTrigger'
-      | 'rawDeleteMessageGroupTrigger'
-      | 'rawPatchMessageTrigger'
-      | 'rawCreateSiblingTrigger'
-      | 'rawCreateMessageTrigger'
-      | 'rawSetActiveNodeTrigger'
-  >(
-    key: K
-  ): TopicMessagesCacheDeps[K] =>
-    (async (args: Parameters<TopicMessagesCacheDeps[K]>[0]) => {
-      const trigger = depsRef.current[key] as (input: typeof args) => ReturnType<TopicMessagesCacheDeps[K]>
+  const wrapTrigger = <TArgs, TResult>(trigger: (args?: TArgs) => Promise<TResult>) => {
+    return async (args?: TArgs): Promise<TResult> => {
       const result = await trigger(args)
       await refreshOriginatingTopicCache()
       return result
-    }) as TopicMessagesCacheDeps[K]
+    }
+  }
 
   return {
     branchWithoutIds,
@@ -114,9 +116,7 @@ function createTopicMessagesCacheActions(depsRef: RefObject<TopicMessagesCacheDe
       })
     },
     seedReservedMessages: async (messages: CherryUIMessage[], options: { preserveActiveNode?: boolean } = {}) => {
-      const reservedItems = messages.map((message) =>
-        reservedUIMessageToBranchMessage(depsRef.current.topicId, message)
-      )
+      const reservedItems = messages.map((message) => reservedUIMessageToBranchMessage(topicId, message))
       if (reservedItems.length === 0) return
 
       await updateTopicPages((pages) => {
@@ -183,19 +183,18 @@ function createTopicMessagesCacheActions(depsRef: RefObject<TopicMessagesCacheDe
       })
     },
     rollbackBranch: async () => {
-      const { writeCache, invalidateCache, branchCachePaths, mutate } = depsRef.current
       if (writeCache) {
         await invalidateCache(branchCachePaths)
         return
       }
       await mutate()
     },
-    deleteMessageTrigger: wrapTrigger('rawDeleteMessageTrigger'),
-    deleteMessageGroupTrigger: wrapTrigger('rawDeleteMessageGroupTrigger'),
-    patchMessageTrigger: wrapTrigger('rawPatchMessageTrigger'),
-    createSiblingTrigger: wrapTrigger('rawCreateSiblingTrigger'),
-    createMessageTrigger: wrapTrigger('rawCreateMessageTrigger'),
-    setActiveNodeTrigger: wrapTrigger('rawSetActiveNodeTrigger')
+    deleteMessageTrigger: wrapTrigger(rawDeleteMessageTrigger),
+    deleteMessageGroupTrigger: wrapTrigger(rawDeleteMessageGroupTrigger),
+    patchMessageTrigger: wrapTrigger(rawPatchMessageTrigger),
+    createSiblingTrigger: wrapTrigger(rawCreateSiblingTrigger),
+    createMessageTrigger: wrapTrigger(rawCreateMessageTrigger),
+    setActiveNodeTrigger: wrapTrigger(rawSetActiveNodeTrigger)
   }
 }
 
@@ -209,50 +208,35 @@ export function useTopicMessagesCache({ topicId, mutate, writeCache }: UseTopicM
   const { trigger: rawCreateMessageTrigger } = useMutation('POST', '/topics/:topicId/messages')
   const { trigger: rawSetActiveNodeTrigger } = useMutation('PUT', '/topics/:id/active-node')
 
-  const [depsRef] = useState<{ current: TopicMessagesCacheDeps }>(() => ({
-    current: {
-      topicId,
-      mutate,
-      writeCache,
-      invalidateCache,
+  // Bind every cache action to the originating topic and writer so in-flight
+  // mutations never write, refresh, or roll back into a newly selected topic.
+  return useMemo(
+    () =>
+      createTopicMessagesCacheActions({
+        topicId,
+        mutate,
+        writeCache,
+        invalidateCache,
+        branchCachePaths,
+        rawDeleteMessageTrigger,
+        rawDeleteMessageGroupTrigger,
+        rawPatchMessageTrigger,
+        rawCreateSiblingTrigger,
+        rawCreateMessageTrigger,
+        rawSetActiveNodeTrigger
+      }),
+    [
       branchCachePaths,
-      rawDeleteMessageTrigger,
-      rawDeleteMessageGroupTrigger,
-      rawPatchMessageTrigger,
-      rawCreateSiblingTrigger,
-      rawCreateMessageTrigger,
-      rawSetActiveNodeTrigger
-    }
-  }))
-  useLayoutEffect(() => {
-    depsRef.current = {
-      topicId,
-      mutate,
-      writeCache,
       invalidateCache,
-      branchCachePaths,
-      rawDeleteMessageTrigger,
-      rawDeleteMessageGroupTrigger,
-      rawPatchMessageTrigger,
-      rawCreateSiblingTrigger,
+      mutate,
       rawCreateMessageTrigger,
-      rawSetActiveNodeTrigger
-    }
-  }, [
-    branchCachePaths,
-    depsRef,
-    invalidateCache,
-    mutate,
-    rawCreateMessageTrigger,
-    rawCreateSiblingTrigger,
-    rawDeleteMessageGroupTrigger,
-    rawDeleteMessageTrigger,
-    rawPatchMessageTrigger,
-    rawSetActiveNodeTrigger,
-    topicId,
-    writeCache
-  ])
-
-  const [actions] = useState(() => createTopicMessagesCacheActions(depsRef))
-  return actions
+      rawCreateSiblingTrigger,
+      rawDeleteMessageGroupTrigger,
+      rawDeleteMessageTrigger,
+      rawPatchMessageTrigger,
+      rawSetActiveNodeTrigger,
+      topicId,
+      writeCache
+    ]
+  )
 }

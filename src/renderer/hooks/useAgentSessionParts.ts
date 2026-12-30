@@ -163,7 +163,6 @@ interface AgentSessionPartsActionDeps {
   path: `/agent-sessions/${string}/messages`
   pages: SessionPage[]
   error: Error | undefined
-  membership: ReturnType<typeof sessionMembership>
   locallyRemovedIds: Set<string>
   readCache: ReturnType<typeof useReadCache>
   mutate: ReturnType<typeof useAgentSessionHistoryQuery>['mutate']
@@ -223,12 +222,6 @@ function createAgentSessionPartsActions(depsRef: RefObject<AgentSessionPartsActi
       const missing = ids.filter((id) => !cachedPages.some(({ items }) => items.some((row) => row.id === id)))
       if (missing.length) await refreshMembership(missing, { append: true })
     },
-    getMessageSiblings: (messageId: string) => {
-      const { membership, pages } = depsRef.current
-      const slot = membership.byId.get(messageId)
-      const ids = slot && pages[slot.page].items[slot.item].siblings
-      return ids && ids.length > 1 ? { group: ids.map((id) => ({ id })), activeIndex: ids.indexOf(messageId) } : null
-    },
     refresh: async () => {
       const { enabled, refreshPages } = depsRef.current
       if (enabled) await refreshPages({ throwOnError: true })
@@ -236,7 +229,6 @@ function createAgentSessionPartsActions(depsRef: RefObject<AgentSessionPartsActi
     revalidate: async () => {
       await depsRef.current.mutate()
     },
-    displayIndex: (id: string) => depsRef.current.membership.byId.get(id)?.index,
     deleteMessage: async (messageId: string): Promise<void> => {
       const {
         sessionId,
@@ -334,7 +326,6 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
       path,
       pages,
       error,
-      membership,
       locallyRemovedIds,
       readCache,
       mutate,
@@ -370,7 +361,6 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
       path,
       pages,
       error,
-      membership,
       locallyRemovedIds,
       readCache,
       mutate,
@@ -390,7 +380,6 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     enabled,
     error,
     locallyRemovedIds,
-    membership,
     mutate,
     pages,
     path,
@@ -498,6 +487,16 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     if (loadAllRequested && !hasNext) actions.stopLoadAll()
   }, [actions, hasNext, loadAllRequested])
 
+  const getMessageSiblings = useCallback(
+    (messageId: string) => {
+      const slot = membership.byId.get(messageId)
+      const ids = slot && pages[slot.page].items[slot.item].siblings
+      return ids && ids.length > 1 ? { group: ids.map((id) => ({ id })), activeIndex: ids.indexOf(messageId) } : null
+    },
+    [membership, pages]
+  )
+  const displayIndex = useCallback((id: string) => membership.byId.get(id)?.index, [membership])
+
   const selectAllPagination = useMemo<MessageListSelectAllPagination>(
     () => ({
       hasOlder: hasNext,
@@ -512,7 +511,7 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     messages,
     replyHistory,
     historyActions,
-    getMessageSiblings: actions.getMessageSiblings,
+    getMessageSiblings,
     setActiveBranch: actions.setActiveBranch,
     persistedPartsByMessageId,
     isLoading: enabled && isLoading,
@@ -522,7 +521,7 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     refresh: actions.refresh,
     revalidate: actions.revalidate,
     refreshReservedMessages: actions.refreshReservedMessages,
-    displayIndex: actions.displayIndex,
+    displayIndex,
     deleteMessage: actions.deleteMessage
   }
 }
