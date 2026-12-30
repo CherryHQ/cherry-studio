@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { useProviderModelPullReconcile } from '../useProviderModelPullReconcile'
 
@@ -128,6 +128,56 @@ describe('useProviderModelPullReconcile', () => {
     expect(result.current.staleModelCount).toBe(1)
     expect(result.current.staleModelIds).toEqual(['openai::local-model'])
     expect(fetchResolvedProviderModelsMock).toHaveBeenCalledWith('openai')
+  })
+
+  it('reconciles only saved custom Ollama tags with newly reported vision by ID', async () => {
+    const saved = {
+      ...localModel,
+      id: 'ollama::local:latest',
+      providerId: 'ollama',
+      presetModelId: undefined,
+      apiModelId: 'local:latest',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    const discovered = { ...saved, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+    const unchanged = { ...discovered, id: 'ollama::vision:latest' }
+    useProviderMock.mockReturnValue({ provider: { id: 'ollama' } })
+    const unknown = { ...saved, id: 'ollama::unknown' }
+    const preset = { ...discovered, id: 'ollama::preset', presetModelId: 'preset' }
+    useModelsMock.mockReturnValue({ models: [saved, unchanged, unknown, preset] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({
+      models: [discovered, unchanged, unknown, preset, { ...discovered, id: 'ollama::new' }]
+    })
+    const { result } = renderHook(() => useProviderModelPullReconcile('ollama'))
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(reconcileTriggerMock).toHaveBeenCalledWith({
+      params: { providerId: 'ollama' },
+      body: { toAdd: [], toRemove: [], ollamaVisionIds: [saved.id] }
+    })
+    expect(createModelsMock).not.toHaveBeenCalled()
+  })
+
+  it('discards pending Ollama discovery when the drawer closes', async () => {
+    const saved = { ...fetchedModel, id: 'ollama::local', providerId: 'ollama', capabilities: [] }
+    const pending = deferred<void>()
+    useProviderMock.mockReturnValue({ provider: { id: 'ollama' } })
+    useModelsMock.mockReturnValue({ models: [saved] })
+    fetchResolvedProviderModelsMock.mockImplementationOnce(async () => {
+      await pending.promise
+      return { models: [{ ...saved, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }] }
+    })
+    const { result } = renderHook(() => useProviderModelPullReconcile('ollama'))
+    act(() => result.current.openPullReconcile())
+    act(() => result.current.closePullReconcile())
+    expect(result.current.isLoadingModels).toBe(false)
+    await act(async () => {
+      pending.resolve()
+      await pending.promise
+    })
+    expect(reconcileTriggerMock).not.toHaveBeenCalled()
+    expect(result.current.allModels).toEqual([saved])
   })
 
   it('uses current discovered metadata when a saved model has the same id', async () => {
