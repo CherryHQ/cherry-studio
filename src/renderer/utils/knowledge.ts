@@ -1,7 +1,13 @@
+import { getToolName, isToolUIPart } from 'ai'
+
+import { ipcApi } from '@renderer/ipc'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { getRenderableTextContent } from '@renderer/utils/message/find'
+import { hasInlineToolMedia, mapRecognizedToolMediaBlocks } from '@shared/ai/toolMediaRef'
+import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type CodePartData, readCherryMeta } from '@shared/data/types/uiParts'
+import { isPlainRecord } from '@shared/utils/type'
 
 /**
  * 内容类型常量定义
@@ -102,10 +108,6 @@ function getDataPart<T>(part: CherryMessagePart): Partial<T> | undefined {
   return undefined
 }
 
-function isToolPart(type: string): boolean {
-  return type.startsWith('tool-') || type === 'dynamic-tool'
-}
-
 function isImageFilePart(part: FilePartLike): boolean {
   return Boolean(part.mediaType?.startsWith('image/'))
 }
@@ -150,7 +152,7 @@ export function analyzeMessageContent(message: ExportableMessage): MessageConten
         break
       }
       default:
-        if (isToolPart(part.type)) stats.tools++
+        if (isToolUIPart(part)) stats.tools++
         break
     }
   }
@@ -162,19 +164,19 @@ export function analyzeMessageContent(message: ExportableMessage): MessageConten
  * 根据选择的内容类型，处理消息内容
  * 将选中的文本类型合并为字符串，提取文件列表
  */
-export function processMessageContent(
+export async function processMessageContent(
   message: ExportableMessage,
   selectedTypes: ContentType[]
-): MessagePreprocessResult {
+): Promise<MessagePreprocessResult> {
   const textParts: string[] = []
   const files: KnowledgeAttachment[] = []
 
   // 提高查找效率
   const selectedTypeSet = new Set(selectedTypes)
 
-  getParts(message).forEach((part, index) => {
+  for (const [index, part] of getParts(message).entries()) {
     // 处理文本内容
-    const textContent = processTextlikePart(part, index, message.id, selectedTypeSet)
+    const textContent = await processTextlikePart(part, index, message.id, selectedTypeSet)
     if (textContent.trim()) {
       textParts.push(textContent)
     }
@@ -186,7 +188,7 @@ export function processMessageContent(
         files.push(fileContent)
       }
     }
-  })
+  }
 
   return {
     text: textParts.join('\n\n'),
@@ -206,12 +208,12 @@ const CANONICAL_PART_CONTENT_TYPES: Partial<Record<CherryMessagePart['type'], Co
 /**
  * 处理所选类型的文本内容
  */
-function processTextlikePart(
+async function processTextlikePart(
   part: CherryMessagePart,
   index: number,
   messageId: string,
   selectedTypes: Set<ContentType>
-): string {
+): Promise<string> {
   const partId = `${messageId}-part-${index}`
 
   const canonicalContentType = CANONICAL_PART_CONTENT_TYPES[part.type]
@@ -241,11 +243,24 @@ function processTextlikePart(
     }
 
     default: {
-      if (!isToolPart(part.type)) return ''
-      if (!selectedTypes.has(CONTENT_TYPES.TOOL_USE)) return ''
+      if (!selectedTypes.has(CONTENT_TYPES.TOOL_USE) || !isToolUIPart(part)) return ''
+      let output = part.state === 'output-error' ? part.resultProviderMetadata?.cherry?.deferredToolOutput : part.output
+      if (isDeferredToolOutput(output)) {
+        const result = await ipcApi.request('ai.tool.get_result', { ...output.$deferredToolResult, purpose: 'full' })
+        if (result.status !== 'ready' || result.purpose !== 'full') throw new Error('Tool result unavailable')
+        output = result.output
+      }
+
       const toolInfo = {
-        id: (part as { toolCallId?: string }).toolCallId ?? partId,
-        name: ''
+        id: part.toolCallId ?? partId,
+        name: getToolName(part),
+        state: part.state,
+        input: part.input,
+        errorText: part.errorText,
+        // Keep text alongside media without indexing the binary payload as base64.
+        output: mapRecognizedToolMediaBlocks(output, (block) =>
+          isPlainRecord(block) && hasInlineToolMedia(block) ? { type: block.type, mimeType: block.mimeType } : block
+        ).output
       }
       return `<tool>\n${JSON.stringify(toolInfo, null, 2)}\n</tool>`
     }
