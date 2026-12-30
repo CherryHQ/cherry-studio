@@ -1,8 +1,12 @@
-# Agent Note: Built-in Git and GitHub plugins
+# Agent Note: Git and GitHub plugins
 
 Status: implemented
 
 English | [中文](2026-12-03-git-github-plugins.zh.md)
+
+The [host extension decision](../architecture/2026-12-28-plugin-host-extensions.md) replaces the original GitHub bootstrap with an installed server, host slots and isolated pages.
+
+The [official Git decision](../architecture/2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
 
 ## Problem
 
@@ -16,30 +20,30 @@ The host owns [shared diff rendering](../architecture/2026-12-15-host-diff-surfa
 
 ## Decision
 
-The [official plugin proposal](../../implemented/architecture/2026-12-18-official-plugin-platform.md) changes GitHub distribution and makes automated review associations durable. Git remains built in. The domain and worktree safety rules below continue to apply.
+The [distribution contract](../architecture/2026-12-18-official-plugin-distribution-and-server.md) governs installation, package verification and offline activation for both plugins.
 
 ### 1. Package layout, process boundaries, and IPC transport
 
-First-party built-in plugins live in physically isolated workspace packages under `plugins/*` (added to `pnpm-workspace.yaml`, mirroring VS Code's `extensions/*`) with **zero `@main/*` or `@renderer/*` imports**. Do **not** create a separate kitchen-sink `packages/ui-slots` package; Command, Menu, and QuickPanel stay in their existing `src/renderer/` owners.
+Official plugins live in physically isolated workspace packages under `plugins/*` (added to `pnpm-workspace.yaml`, mirroring VS Code's `extensions/*`) with **zero `@main/*` or `@renderer/*` imports**. Do **not** create a separate kitchen-sink `packages/ui-slots` package; Command, Menu, and QuickPanel stay in their existing `src/renderer/` owners.
 
 ```text
 packages/
   plugin-sdk/          # Host SDK entries: ., /api, /server, /server/agent, /ui, /ui/agent
 
 plugins/
-  vcs/                 # @cherrystudio/plugin-vcs (exports: ./contract, ./server, ./ui)
-    src/contract/      # VCS types, provider token and Git worktree request builder
-    src/server/rpcContract.ts  # IPC-free oRPC schemas, imported by UI for types only
-    src/server/        # Main entry: defineServerPlugin — built-in Git adapter, worktree/snapshot hooks, oRPC router, prompt context
-    src/ui/            # Renderer entry: defineUiPlugin — VCS diff source (agentDiffSourcePoint), Worktree/TargetBranch UI, VCS settings
-  github/              # @cherrystudio/plugin-github (exports: ./server, ./ui)
-    src/server/        # Main entry: defineServerPlugin — built-in GitHub adapter, dual auth, oRPC router, PR prompt context
-    src/ui/            # Renderer entry: defineUiPlugin — GitHub PR panel, Agent handoff, Code Hosting settings
+  vcs/                 # @cherrystudio/plugin-vcs (exports: ./contract, ./controls)
+    src/contract/      # Provider contract, worktree requests, control types and pure helpers
+    src/server/        # cherry.git: Git adapter, worktree and snapshot hooks, settings, slots, RPC
+  github/
+    src/server/        # cherry.github: GitHub adapter, review queries, settings, slots, RPC
+    src/page.html      # Isolated review page
+src/renderer/components/plugins/
+  versionControl/      # Host controls in the publishing plugin scope
 ```
 
 - **Main-process host vs domain plugins (zero domain services in `src/main/`)**:
   - `PluginRegistryService` (host): minimal domain-agnostic host loading `plugins/*` `server` entries (`ProviderToken` registry via `registerProvider`/`getProviders`, typed `HookRegistry`, and oRPC `PluginRpcRouterRegistry`). Host code owns **no** `VcsService`, `CodeHostingService`, or `vcs.*` / `code_hosting.*` IPC tables.
-  - `plugins/vcs` (`server/`, built-in Git adapter under `providers/git/`): executes Git via `execFile` argument arrays (system `PATH` with Windows MinGit fallback, `--` path separators, `GIT_TERMINAL_PROMPT=0`, `--no-optional-locks` on read queries, per-`repoCommonDir` serialization on mutating commands), manages worktrees and cached per-turn snapshots, registers `vcsProviderToken`, and serves VCS diff scopes and actions to the host `Changes` panel via `agentDiffSourcePoint` over its own oRPC router. Future VCS plugins (e.g., `plugins/jj`) import `@cherrystudio/plugin-vcs/contract` and register additional `VcsProvider` implementations onto the same diff contribution contract.
+  - `plugins/vcs` (`server/`, official Git adapter): executes Git via `execFile` argument arrays (system `PATH` with Windows MinGit fallback, `--` path separators, `GIT_TERMINAL_PROMPT=0`, `--no-optional-locks` on read queries, per-`repoCommonDir` serialization on mutating commands), manages worktrees and cached per-turn snapshots, registers `vcsProviderToken`, and serves VCS diff scopes and actions to the host `Changes` panel via `agentDiffSourcePoint` over its own oRPC router. Future VCS plugins (e.g., `plugins/jj`) import `@cherrystudio/plugin-vcs/contract` and register additional `VcsProvider` implementations onto the same diff contribution contract.
   - `plugins/github` handles remote matching, authentication, PR queries and reviews.
 - **IPC transport (zero new raw Electron channels, zero `src/preload/ipc.ts` edits)**:
   - **Unified plugin RPC funnel (oRPC over `IpcApi`)**: `plugin.rpc.call`, `plugin.rpc.cancel`, and `plugin.event` over [IpcApiService.ts](../../../../src/main/ipc/IpcApiService.ts) back an oRPC `IpcApiLink` / `RPCHandler`, letting each plugin define `@orpc/contract` routers (validated with `@standard-schema/spec`) in `shared/`, register implementations in `server/`, and call them from `ui/` via `import type` oRPC Proxy clients (`usePluginRpcClient` / `usePluginEvent`, zero Zod runtime in Renderer) without hand-rolling an RPC framework or adding per-domain host IPC tables.
@@ -55,7 +59,7 @@ Because isolated `plugins/*` UI packages cannot import `@renderer/*`, a bare `Sl
 | Turn observers | Main (plugin setup) | Subscribe to `agentTurnBeforeHook` and `agentTurnAfterHook` with `ctx.hooks.tap` | [AgentSessionRuntimeService.ts](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts) |
 | Agent Prompt Context injection (`agentContextProviderHook`) | Main (boot setup) | Collector Hook Token via `ctx.hooks.tap(agentContextProviderHook, fn)` | `AgentChatContextProvider` (injects branch/target/worktree/conflict status + optional PR summary) |
 | Typed UI slots (`agentRightPanelSlot`, `agentDiffSourcePoint`, `agentSessionHeaderSlot`, `agentSessionSidebarBadgeSlot`, `agentWorkspaceProvisionerOptionsSlot`, `settingsPage`) | Renderer (boot setup) | Domain-owned `SlotToken` (`@cherrystudio/plugin-sdk/ui/agent`) via `ctx.slots.register(token, contribution)` (all wrapped in host `ErrorBoundary`) | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx), `DiffReviewPanel.tsx`, [SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx), `AgentChat` |
-| UI Context Keys (auto-scoped `plugin.<pluginId>.<key>`, e.g., `plugin.builtin.vcs.isRepo`, `plugin.builtin.github.hasPr`) | Renderer (component render) | `usePluginContextKey(pluginId, key, value)` stacked registration (auto-scoped and auto-released on unmount/disable) | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
+| UI Context Keys (SDK) | Renderer (component render) | In the `fixture.alpha` test scope, `usePluginContextKey('hasItems', active)` sets `plugin.fixture.alpha.hasItems` until unmount. | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx). Installed Git and GitHub use host slots without registering these keys. |
 | Commands, QuickPanel entries & plugin i18n | Renderer (boot setup) | `ctx.commands.register(...)`, `ctx.i18n.registerLoaders(...)` / `registerResources(...)` into isolated `plugin:<pluginId>` namespace (`plugins/*/src/locales/*.json` auto-synced/checked by `i18n:sync` & `i18n:check`) | `CommandProvider`, `QuickPanel`, `i18next` |
 | Session and UI bindings | Renderer (component render) | `usePluginApi` for domain commands, `useAgentSessionScope` for the mounted workbench, `useAgent` for turn submission, `useWindow` for UI notifications/external URLs, `usePluginRpcClient`, `usePluginEvent`, `usePersistCache`, `usePluginTranslation` for plugin services | `PluginUiHostProvider` and `AgentSessionPluginProvider` |
 
@@ -78,12 +82,12 @@ Following Cherry's Data System rule and the generic plugin persistence architect
 | `ChangeReviewState` | **Renderer/Main Persist `Cache`** (`usePersistCache`, LRU-bounded, no SQLite table); keyed by `(sessionId, repoKey, scopeKey, filePath)` | Disposable UI review progress: `{ reviewedFingerprint, reviewedAt }`. Survives reloads without SQLite schema/migration overhead; fingerprint mismatch on later edits automatically resets reviewed status. |
 | PR / CI / Timeline projections | **Memory `Cache`** (no SQLite table); keyed by `(repoRef, headBranch)` | Remote source-of-truth projections cached in Main; refreshed on demand or while the PR panel is visible. |
 
-#### Built-in plugin lifecycle (`Enable`, `Disable`, `Clear Cache`, `Sign Out`)
+#### Installed plugin lifecycle
 
-As first-party built-in domain plugins, `plugins/vcs` and `plugins/github` support **Enable / Disable**, **Clear Cache**, and explicit domain actions (**Sign Out**, **Remove Worktree**), and do **not** expose Uninstall (general third-party Uninstall semantics live in [module boundaries](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md)):
+Users can enable, disable, clear data or uninstall either package. Signing out and removing a worktree are separate actions. The [ownership rules](../architecture/2026-12-02-plugin-module-boundaries.md) protect user assets throughout cleanup.
 
-- **Disabling `plugins/vcs`**: immediately disposes its `DisposableStore` (removing its `agentDiffSourcePoint` diff scopes, header/file actions, and subscriptions, plus the session header branch pill, sidebar worktree badge, the `worktree` provisioner, `plugin.builtin.vcs.*` UI Context Keys, `agent.turn.*` snapshot hooks, `agent.context.provide`, and `vcsProviderToken` provider, while leaving the host-owned `Changes` panel and built-in non-VCS turn/tool diffs fully functional), while **preserving** the user's Git repositories, worktree directories on disk, and `agent_workspace_environment` / `plugin_entity_state` worktree bindings so re-enabling restores state seamlessly.
-- **Disabling `plugins/github`**: immediately disposes the `PR` right panel, stops background PR/CI polling, removes `plugin.builtin.github.*` Context Keys and PR prompt context injection, while **preserving** `plugin_kv` account metadata and `plugin_secret` tokens (explicit **Sign Out** deletes credentials for that host).
+- **Disabling Git** removes its branch picker, worktree badge, diff scopes, actions and subscriptions. It retires the worktree provisioner, turn snapshot hooks, prompt context and `vcsProviderToken` provider. The host keeps the Changes panel and non-Git diffs available. Repositories, worktree directories and their `agent_workspace_environment` and `plugin_entity_state` bindings survive reactivation.
+- **Disabling GitHub** closes its PR panel, stops PR and CI polling and removes PR prompt context. It preserves `plugin_kv` account metadata and `plugin_secret` credentials. Explicit sign-out removes credentials for the selected host.
 - **Clear Cache**: clears disposable `TurnVcsSnapshot`, `ChangeReviewState`, and PR/CI/timeline caches without touching user worktrees, `plugin_entity_state`, `plugin_kv`, or `plugin_secret`.
 
 ### 4. Business logic: Git Worktree and Target Branch
@@ -164,10 +168,12 @@ To keep `packages/plugin-sdk`, `plugins/vcs`, `plugins/github`, and Cherry's hos
   - `plugins/**/*.{ts,tsx}`: ban host aliases, `electron`, `better-sqlite3`, `drizzle-orm/**`, relative imports into `src/{main,renderer,shared,preload}/**`, `window.api`, and `window.electron`.
   - `plugins/*/**/*.{ts,tsx}`: ban cross-plugin implementation imports (`@cherrystudio/plugin-*` root/`./server`/`./ui`/`./shared` and relative `plugins/` escapes), permitting **only** pure-contract `@cherrystudio/plugin-*/contract` imports.
   - `plugins/*/src/{contract,shared,server,ui}/**` & `packages/plugin-sdk/src/**`: enforce strict cross-runtime bans, ban `child_process` `exec`/`execSync` in `plugins/*/src/server/**` (requiring `execFile` argument arrays), and apply Cherry's renderer UI rules to `plugins/*/src/ui/**`.
-  - `src/main/**` & `src/renderer/**` (excluding only `src/main/services/plugins/registerBuiltinPlugins.ts` and `src/renderer/services/plugins/registerBuiltinUiPlugins.ts`): ban `@cherrystudio/plugin-*`, `(?:^|\.\./)plugins/`, and deep `@cherrystudio/plugin-sdk/{src,dist}/**` imports so `AgentRightPane.tsx`, `SettingsPage.tsx`, and host services can never import concrete plugins directly.
+  - `src/main/**` and `src/renderer/**` cannot import plugin implementations or SDK internals. Only `src/renderer/components/plugins/versionControl/contract.ts` may import the named control contract from `@cherrystudio/plugin-vcs/controls`. The contract contains event names, form helpers and types.
 - **Boundary & leak-guard tests**: add `tests/boundary/dependencies.test.ts` (matching [Pi Durable boundary tests](../../../../packages/agent-runtime-pi-durable/tests/boundary/dependencies.test.ts)) for `packages/plugin-sdk`, `plugins/vcs`, and `plugins/github` checking sealed `exports`, allowlisted runtime `dependencies`, lockfile parity, zero runtime imports in `./contract`, and the Second-Plugin Test (zero concrete plugin or domain-specific leaks inside `packages/plugin-sdk` and host plumbing).
 
-### 9. Vertical delivery plan (stacked PRs)
+### 9. Original delivery sequence
+
+The table records the original built-in rollout. For current release ownership and entry points, see the package layout above.
 
 | Layer | Scope | Verification boundary |
 | --- | --- | --- |
@@ -205,11 +211,11 @@ To keep `packages/plugin-sdk`, `plugins/vcs`, `plugins/github`, and Cherry's hos
 - AC1 — `packages/plugin-sdk/package.json`, `packages/plugin-sdk/tests/boundary/dependencies.test.ts`, `packages/plugin-sdk/tests/unit/sdk.test.ts`, `plugins/vcs/src/contract/index.ts`, `plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`, `plugins/github/src/server/__tests__/moduleBoundaries.test.ts`, `oxlint.config.mts`, and `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` enforce host-owned SDK boundaries, `./contract`-only cross-plugin imports, and oRPC transport.
 - AC2 — `plugins/vcs/src/server/worktreeProvisioner.ts`, `plugins/vcs/src/server/__tests__/worktreeProvisioner.test.ts`, and `plugins/vcs/src/server/__tests__/targetBranchRef.test.ts` cover canonical repo validation, managed worktree environment binding, session target-branch persistence, detached HEAD handling, and non-destructive session trashing.
 - AC3 — `plugins/vcs/src/server/turnSnapshots.ts`, `plugins/vcs/src/server/snapshot.ts`, and `plugins/vcs/src/server/__tests__/turnSnapshots.test.ts` verify shadow-index per-turn tree capture in `ctx.persistCache`, incomplete baseline reporting, and cache clearing without touching worktrees.
-- AC4 — `plugins/vcs/src/ui/vcsDiffSource.ts`, `plugins/vcs/src/ui/__tests__/vcsDiffSource.test.ts`, `plugins/vcs/src/ui/GitChangesSection.tsx`, `plugins/vcs/src/ui/__tests__/GitChangesSection.test.tsx`, `src/renderer/components/diff/DiffReviewPanel.tsx`, and `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` cover VCS diff scopes contributed through `agentDiffSourcePoint` inside the host Changes panel.
+- AC4 — `src/renderer/components/plugins/versionControl/vcsDiffSource.ts`, `src/renderer/components/plugins/versionControl/__tests__/vcsDiffSource.test.ts`, `src/renderer/components/plugins/versionControl/GitChangesSection.tsx`, `src/renderer/components/plugins/versionControl/__tests__/GitChangesSection.test.tsx`, `src/renderer/components/diff/DiffReviewPanel.tsx`, and `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` cover VCS diff scopes contributed through `agentDiffSourcePoint` inside the host Changes panel.
 - AC5 — `src/renderer/components/diff/DiffReviewPanel.tsx` and `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` verify fingerprint-keyed Reviewed state persistence, counts, Hide reviewed, Mark Reviewed & Next, and automatic reset on subsequent edits.
-- AC6 — `plugins/vcs/src/server/git.ts`, `plugins/vcs/src/server/vcsProvider.ts`, `plugins/vcs/src/server/__tests__/git.test.ts`, `plugins/vcs/src/server/__tests__/vcsProvider.test.ts`, `plugins/vcs/src/server/__tests__/refs.test.ts`, `plugins/vcs/src/ui/VcsDiffHeaderActions.tsx`, and `plugins/vcs/src/ui/__tests__/VcsDiffHeaderActions.test.tsx` cover argument-array Git actions, target-branch switching, and conflict reporting.
+- AC6 — `plugins/vcs/src/server/git.ts`, `plugins/vcs/src/server/vcsProvider.ts`, `plugins/vcs/src/server/__tests__/git.test.ts`, `plugins/vcs/src/server/__tests__/vcsProvider.test.ts`, `plugins/vcs/src/server/__tests__/refs.test.ts`, `src/renderer/components/plugins/versionControl/VcsDiffHeaderActions.tsx`, and `src/renderer/components/plugins/versionControl/__tests__/VcsDiffHeaderActions.test.tsx` cover argument-array Git actions, target-branch switching, and conflict reporting.
 - AC7 — `plugins/github/src/server/githubAdapter.ts`, `plugins/github/src/server/cli.ts`, `plugins/github/src/server/__tests__/githubAdapter.test.ts`, `plugins/github/src/server/__tests__/cli.test.ts`, and `plugins/github/src/server/__tests__/cli.stdin.test.ts` cover `gh` CLI detection, Device Flow and PAT storage in `ctx.storage.kv` / `ctx.secrets`, and token isolation.
 - AC8 — `plugins/github/src/ui/GitHubPrRightPanel.tsx`, `plugins/github/src/ui/__tests__/GitHubPrRightPanel.test.tsx`, `plugins/github/src/ui/GitHubPrChecksPopover.tsx`, `plugins/github/src/ui/GitHubPrConversation.tsx`, `plugins/github/src/ui/GitHubPrActionsMenu.tsx`, and `plugins/github/src/server/__tests__/prIdentityAndTarget.test.ts` cover PR discovery/creation, CI checks, review threads, timeline, merge controls, and Git sync actions.
 - AC9 — `plugins/github/src/ui/GitHubPrAgentDrawer.tsx`, `plugins/github/src/ui/__tests__/GitHubPrAgentDrawer.test.tsx`, `plugins/github/src/ui/gitActionsLogic.ts`, `plugins/github/src/ui/__tests__/gitActionsLogic.test.ts`, `plugins/github/src/ui/prReviewLogic.ts`, and `plugins/github/src/ui/__tests__/prReviewLogic.test.ts` verify Autofix, Resolve Conflict, and Address with Agent handoff through standard turn submission.
-- AC10 — `plugins/github/src/server/__tests__/githubWorkspaceMatching.test.ts`, `plugins/vcs/src/ui/__tests__/GitBranchStatusPill.test.tsx`, and `plugins/github/src/ui/__tests__/GitHubHeaderControl.test.tsx` verify graceful degradation on non-Git workspaces and non-GitHub remotes without bundling GitHub Skills or MCP servers.
-- AC11 — `plugins/vcs/src/ui/VcsSettingsCard.tsx`, `plugins/github/src/ui/GitHubSettingsCard.tsx`, `plugins/github/src/ui/__tests__/GitHubSettingsCard.test.tsx`, `plugins/vcs/src/server/agentContext.ts`, `plugins/github/src/server/agentContext.ts`, and `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` cover plugin settings surfaces, prompt context injection, and scoped UI Context Keys.
+- AC10 — `plugins/github/src/server/__tests__/githubWorkspaceMatching.test.ts`, `src/renderer/components/plugins/versionControl/__tests__/GitBranchStatusPill.test.tsx`, and `plugins/github/src/ui/__tests__/GitHubHeaderControl.test.tsx` verify graceful degradation on non-Git workspaces and non-GitHub remotes without bundling GitHub Skills or MCP servers.
+- AC11 — `VcsSettingsCard.tsx` and the packaged GitHub trial cover settings. The Git and GitHub `server/agentContext.ts` modules supply prompt context. [PluginHostIntegration.test.tsx](../../../../src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx) verifies Context Key scoping and cleanup with `fixture.alpha` and separately verifies that disabling a version control provider removes its controls.
