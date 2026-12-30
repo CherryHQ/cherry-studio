@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "Dalı yayınla",
   "header.quick.pull": "Çek",
   "header.quick.push": "Gönder",
-  "header.quick.view_pr": "PR'ı görüntüle",
   "header.status.conflicts": "Commit veya pull öncesinde çakışmaları çözün",
   "header.status.dirty_count": "{{count}} değişiklik",
   "header.status.synced": "Güncel",

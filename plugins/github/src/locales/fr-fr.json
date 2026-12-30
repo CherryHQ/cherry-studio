@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "Publier la branche",
   "header.quick.pull": "Tirer",
   "header.quick.push": "Pousser",
-  "header.quick.view_pr": "Voir la PR",
   "header.status.conflicts": "Résolvez les conflits avant de valider ou de tirer",
   "header.status.dirty_count": "{{count}} modifications",
   "header.status.synced": "À jour",

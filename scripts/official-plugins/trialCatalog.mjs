@@ -74,10 +74,16 @@ if (mode === '--updates') {
     const original = 'version: "' + githubVersion + '"'
     assert.equal(source.split(original).length, 2)
     let next = source.replace(original, 'version: "' + version + '"')
-    if (version === firstUpdate) {
+    if (version === firstUpdate || version === liveUpdate) {
       // A signed replacement changes the only tool, keeping the review component and desktop unchanged.
       assert.equal(next.split('"get_pull_request"').length, 2)
       next = next.replace('"get_pull_request"', '"read_pull_request"')
+    }
+    if (version === liveUpdate) {
+      // Only the review row padding changes between these two compatible versions.
+      const padding = 'padding: "xs"'
+      assert.equal(next.split(padding).length, 2)
+      next = next.replace(padding, 'padding: "sm"')
     }
     writeFileSync(entry, next)
     const page = join(build, 'com.cherryai.studio/apps/index.html')

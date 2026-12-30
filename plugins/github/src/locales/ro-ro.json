@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "Publică ramura",
   "header.quick.pull": "Pull",
   "header.quick.push": "Push",
-  "header.quick.view_pr": "Vezi PR",
   "header.status.conflicts": "Rezolvă conflictele înainte de commit sau pull",
   "header.status.dirty_count": "{{count}} modificări",
   "header.status.synced": "Actualizat",
