@@ -133,6 +133,7 @@ import {
   createComposerSuggestionQuickPanelItem,
   createUnifiedPanelSubmenuItems,
   createUnifiedQuickPanelOpenOptions,
+  getComposerInputText,
   getComposerPositionAtTextOffset,
   getComposerSuggestionTriggerContext,
   hasComposerQuickPanelTriggerBoundary,
@@ -1445,7 +1446,10 @@ export default function ComposerSurfaceRuntime({
             if (action === 'esc' || action === 'outsideclick' || action === 'screenshot') exit()
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
-          if (completion || /\s/.test(query) || query.includes(char)) {
+          // QuickPanel rejects root queries inside a word. Close any stale completion without reopening the root.
+          const invalidRootQuery =
+            isCommandQuery && !completion && /\S/.test(getComposerInputText(editor).charAt(cursorOffset))
+          if (completion || /\s/.test(query) || query.includes(char) || invalidRootQuery) {
             if (!completion?.items.length) {
               if (
                 quickPanel.isVisible &&

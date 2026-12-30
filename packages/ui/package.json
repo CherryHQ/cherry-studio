@@ -27,6 +27,8 @@
   ],
   "sideEffects": [
     "**/*.css",
+    "./dist/diff.mjs",
+    "./dist/diff.cjs",
     "./src/components/composites/markdown/styles.ts"
   ],
   "main": "dist/index.cjs",
@@ -77,6 +79,7 @@
       "default": "./dist/icons/providers/index.cjs"
     },
     "./styles/tokens.css": "./dist/styles/tokens.css",
+    "./styles/typography.css": "./dist/styles/typography.css",
     "./styles/theme.css": "./dist/styles/theme.css",
     "./code-highlight": {
       "import": {
@@ -86,6 +89,16 @@
       "require": {
         "types": "./dist/code-highlight.d.cts",
         "default": "./dist/code-highlight.cjs"
+      }
+    },
+    "./diff": {
+      "import": {
+        "types": "./dist/diff.d.mts",
+        "default": "./dist/diff.mjs"
+      },
+      "require": {
+        "types": "./dist/diff.d.cts",
+        "default": "./dist/diff.cjs"
       }
     },
     "./code-block": {
@@ -127,10 +140,11 @@
         "types": "./dist/gen-ui.d.cts",
         "default": "./dist/gen-ui.cjs"
       }
-    }
+    },
+    "./styles/tailwind.css": "./dist/styles/tailwind.css"
   },
   "scripts": {
-    "build": "pnpm theme:build && tsdown && mkdir -p dist/styles && cp -R src/styles/. dist/styles/",
+    "build": "pnpm theme:build && tsdown",
     "build:storybook": "storybook build",
     "clean": "rm -rf dist",
     "dev": "pnpm --workspace-root exec node ./node_modules/@typescript/native/bin/tsc -w -p packages/ui/tsconfig.json",
@@ -158,11 +172,13 @@
     "@dnd-kit/dom": "0.5.1",
     "@dnd-kit/helpers": "0.5.1",
     "@dnd-kit/react": "0.5.1",
+    "@fontsource/ubuntu": "5.2.8",
     "@json-render/core": "0.23.2",
     "@json-render/react": "0.23.2",
     "@lezer/common": "1.5.1",
     "@lezer/highlight": "1.2.3",
     "@mermanjs/web-render": "0.11.0",
+    "@pierre/diffs": "1.6.1",
     "@pierre/highlights": "0.2.0",
     "@tanstack/react-table": "^8.21.3",
     "@tanstack/react-virtual": "^3.13.24",

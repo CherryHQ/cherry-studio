@@ -2,11 +2,11 @@ import type { ToolExecutionOptions } from '@ai-sdk/provider-utils'
 import type { ModelMessage } from 'ai'
 
 import type { FileAttachmentRef } from '@main/ai/messages/attachmentTypes'
+import type { McpToolResource } from '@main/ai/messages/mcpToolResources'
 import type { AutomationRun } from '@main/services/automation'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { WindowId } from '@shared/ipc/types'
-import type { McpResource } from '@shared/types/mcp'
 
 /**
  * Per-request context constructed once in `buildAgentParams` and
@@ -50,7 +50,7 @@ export interface RequestContext {
   readonly mcpResourceServerIds?: ReadonlySet<string>
 
   /** Conversation-owned embedded resources; MCP execution adds this turn's results. */
-  readonly mcpToolResources?: Map<string, McpResource>
+  readonly mcpToolResources?: Map<string, McpToolResource>
 
   /**
    * Absolute paths of persisted tool-output blobs this conversation owns — the

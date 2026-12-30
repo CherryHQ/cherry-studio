@@ -19,7 +19,7 @@ export const LocalModelDownloadProgress = ({ percent, className }: LocalModelDow
   return (
     <div className={cn('space-y-1.5', className)}>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${percent}%` }} />
+        <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${percent}%` }} />
       </div>
       <div className="flex items-center justify-between text-muted-foreground text-xs">
         <span>{t('settings.dependencies.localModels.status.downloading')}</span>

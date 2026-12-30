@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { withCherryMeta } from '@shared/data/types/uiParts'
+
 import {
   COMPOSER_CLIPBOARD_FRAGMENT_MIME,
   createComposerAttachmentFromComposerClipboardToken,
@@ -11,6 +13,9 @@ import {
   readComposerClipboardFragmentFromSessionCache,
   writeComposerRichClipboardContent
 } from '../composerClipboard'
+
+const request = vi.hoisted(() => vi.fn())
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request } }))
 
 function mockRichClipboardWriteEnvironment(
   options: { supportsCustomFormats?: boolean; failCustomWrite?: boolean } = {}
@@ -605,6 +610,34 @@ describe('composer clipboard', () => {
         })
       )
     }
+  })
+
+  it('restores managed files from the current directory and skips missing entries', async () => {
+    mockRichClipboardWriteEnvironment()
+    const ids = [crypto.randomUUID(), crypto.randomUUID()]
+    const groups = ids.map((fileEntryId, index) => {
+      const label = `report-${index}.pdf`
+      const fileTokenSourceId = `report-${index}`
+      const token = { id: `file:${fileTokenSourceId}`, kind: 'file' as const, label, index: 0, textOffset: 0 }
+      return [
+        withCherryMeta({ type: 'text', text: ' Read' }, { composer: { version: 1, tokens: [token] } }),
+        withCherryMeta(
+          { type: 'file', filename: label, mediaType: 'application/pdf', url: `file:///old/${label}` },
+          { fileEntryId, fileTokenSourceId }
+        )
+      ]
+    })
+    request.mockResolvedValueOnce({ [ids[0]]: '/current/report.pdf', [ids[1]]: null })
+    const content = createComposerRichClipboardContentFromPartGroups(groups, '\n\n')!
+    await writeComposerRichClipboardContent(content)
+
+    const fragment = readComposerClipboardFragmentFromSessionCache(content.plainText)
+    const files = fragment?.segments.flatMap((segment) =>
+      segment.type === 'token' ? [createComposerAttachmentFromComposerClipboardToken(segment.token)] : []
+    )
+    expect(files).toEqual([expect.objectContaining({ path: '/current/report.pdf' }), null])
+    expect(JSON.stringify(content)).not.toContain(ids[0])
+    expect(JSON.stringify(content)).not.toContain('/current/')
   })
 
   it('restores Windows file URLs without adding a POSIX leading slash', () => {

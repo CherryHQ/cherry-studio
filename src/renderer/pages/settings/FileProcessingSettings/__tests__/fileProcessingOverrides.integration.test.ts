@@ -1,6 +1,9 @@
 import { act, renderHook } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
+import type { FileProcessorOverrides } from '@shared/data/preference/preferenceTypes'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
+
 vi.unmock('@data/PreferenceService')
 vi.unmock('@data/hooks/usePreference')
 
@@ -9,10 +12,11 @@ it('retains the server and model when both are edited during an API key save', a
   const firstSave = Promise.withResolvers<void>()
   const started = Promise.withResolvers<void>()
   const set = vi
-    .fn(async () => {})
-    .mockImplementationOnce(() => {
+    .fn(async (_key: string, value: FileProcessorOverrides) => value)
+    .mockImplementationOnce(async () => {
       started.resolve()
-      return firstSave.promise
+      await firstSave.promise
+      return { minicpm: { apiKeys: [MASKED_VAULT_SECRET] } }
     })
   vi.stubGlobal('api', {
     preference: {
@@ -42,7 +46,8 @@ it('retains the server and model when both are edited during an API key save', a
     await Promise.all([keys, host, model])
   })
 
-  const saved = { minicpm: { apiKeys: ['key'], capabilities: { image_to_text: { apiHost, modelId } } } }
+  expect(set).toHaveBeenNthCalledWith(1, key, { minicpm: { apiKeys: ['key'] } })
+  const saved = { minicpm: { apiKeys: [MASKED_VAULT_SECRET], capabilities: { image_to_text: { apiHost, modelId } } } }
   expect(set).toHaveBeenLastCalledWith(key, saved)
   expect(result.current.overrides).toEqual(saved)
 })

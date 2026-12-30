@@ -86,6 +86,8 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 启用 GitHub 和 Git，用 `gh` 登录，在指定 Agent 的 MCP 设置里选中 `cherry.github / review`。它和子智能体都能在当前工作区[按编号查询 PR](../../../../plugins/github/src/server/reviewMcp.ts)，无需打开页面。[注册](../../../../packages/plugin-sdk/README.md#register-an-official-mcp-server)不会自动挂载。参见[审批规则](../ai/tool-approval.md#mcp-approval-contract)。
 
+工具、事件、技能、任务、资源和提示词共用一条连接。投递内容、选择技能、插入提示词和预览限长资源时，主进程会核对 Agent 的挂载。处理器按需请求根目录。主进程和渲染进程直接导入 [MCP 类型](../../../../packages/protocol/src/domain/mcp.ts)。插件从 SDK 获取相同的目录和归属类型。连接凭据留在宿主内部。
+
 ### 可交互的插件插槽
 
 如需本地筛选，文档应与 `viewProps.summary` 或 `viewProps.header` 一起返回。[GitHub 构建脚本](../../../../plugins/github/build.mjs)把 TSX、React、匹配的 `react-reconciler` 和 [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) 打包在一起。局部 `onClick` 只影响当前挂载实例。宿主按文档绘制业务按钮，要求 ID、标签和 `actionRef` 与文档一致。

@@ -1,9 +1,12 @@
 import * as z from 'zod'
 
+import type { McpServerType } from '@cherrystudio/protocol/domain/mcp'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import {
   McpConfigSampleSchema,
   McpOAuthConfigSchema,
+  McpServerTypeSchema as serverType,
+  McpServerInstallSourceSchema as installSource,
   McpToolSettingsSchema,
   type McpToolSettings
 } from '@shared/data/types/mcpServer'
@@ -26,10 +29,12 @@ export const McpServerTypeSchema = z
       return type
     }
   })
-  .pipe(z.union([z.literal('stdio'), z.literal('sse'), z.literal('streamableHttp'), z.literal('inMemory')])) // 大多数情况下默认使用 stdio
+  .pipe(serverType)
 
-export const McpServerInstallSourceSchema = z.enum(['builtin', 'manual', 'protocol', 'unknown']).default('unknown')
-export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
+// Imported configurations cannot claim a managed plugin's provenance.
+export const McpServerInstallSourceSchema = installSource
+  .extract(['builtin', 'manual', 'protocol', 'unknown'])
+  .default('unknown')
 
 function getInMemoryTransportValidationError(name: string): string | null {
   if (isInMemoryBuiltinMcpServerName(name)) return null
@@ -263,9 +268,7 @@ export const McpConfigSchema = z.object({
   // 不在这里 refine 服务器数量，因为在类型定义文件中不能用 i18n 处理错误信息
   mcpServers: McpServersMapSchema.describe('Mapping of server aliases to their configurations')
 })
-// 数据校验用类型，McpServerType 复用于 McpServer
 
-export type McpServerType = z.infer<typeof McpServerTypeSchema>
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>
 export type McpServersMap = z.infer<typeof McpServersMapSchema>
 export type McpConfig = z.infer<typeof McpConfigSchema>

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { cacheService } from '@data/CacheService'
+import { cacheService, DEFAULT_MAX_INACTIVE_MEMORY_ENTRIES } from '@data/CacheService'
 import type { CacheChatComposerDraft } from '@shared/data/cache/cacheValueTypes'
 
 import { composerDraftService as drafts } from '../ComposerDraftService'
@@ -75,5 +75,33 @@ describe('ComposerDraftService', () => {
     drafts.write(key, { ...draft('same'), tokens: [changed] })
     accept(true)
     expect(drafts.read(key)?.tokens).toEqual([changed])
+  })
+
+  it('preserves hidden-editor drafts and 24h idle drafts across memory cache LRU churn (F1)', ({ onTestFinished }) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(hour)
+    onTestFinished(() => clock.mockRestore())
+
+    const releaseEditor = drafts.retain(key)
+    drafts.write(key, draft('unsent hidden editor draft'))
+
+    // Simulate heavy inactive cache churn while the editor is hidden (no React subscriptions).
+    for (let i = 0; i < DEFAULT_MAX_INACTIVE_MEMORY_ENTRIES + 64; i += 1) {
+      cacheService.set(`chat.scroll_anchor.churn-${i}`, { key: `k-${i}`, offset: i })
+    }
+    expect(drafts.read(key)?.text).toBe('unsent hidden editor draft')
+
+    // Closing the last editor starts the 24h idle lifetime; further churn must not evict it early.
+    releaseEditor()
+    expect(cacheService.hasTTL(key)).toBe(true)
+
+    for (let i = 0; i < DEFAULT_MAX_INACTIVE_MEMORY_ENTRIES + 64; i += 1) {
+      cacheService.set(`chat.scroll_anchor.idle-churn-${i}`, { key: `idle-${i}`, offset: i })
+    }
+    clock.mockReturnValue(24 * hour)
+    expect(drafts.read(key)?.text).toBe('unsent hidden editor draft')
+
+    // After the 24h idle expiry elapses, the draft expires as documented.
+    clock.mockReturnValue(26 * hour)
+    expect(drafts.read(key)).toBeUndefined()
   })
 })
