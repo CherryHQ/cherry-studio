@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
+import { SKILL_LIMITS } from '@modelcontextprotocol/core/ext/skills'
 import { parseDocument } from 'yaml'
 
-import { MCP_SKILL_MAX_BYTES, MCP_SKILL_MAX_FILES, type McpSkill } from '@shared/types/mcpSkills'
+import type { McpSkill } from '@cherrystudio/protocol/domain/mcp'
 
 export function skillRoot(uri: string): string {
   if (!uri.endsWith('/SKILL.md')) throw new Error('Skill URI must end with /SKILL.md')
@@ -54,7 +55,7 @@ export function validateMcpSkill(skill: McpSkill): McpSkill {
   if (decodeURIComponent(root.slice(root.lastIndexOf('/') + 1)) !== skill.frontmatter.name)
     throw new Error('Skill URI does not match its name')
   if (skill.resources === 'dynamic') return skill
-  if (!skill.resources.length || skill.resources.length > MCP_SKILL_MAX_FILES)
+  if (!skill.resources.length || skill.resources.length > SKILL_LIMITS.files)
     throw new Error('Skill must contain 1 to 512 files')
   const seen = new Set<string>()
   let size = 0
@@ -65,7 +66,7 @@ export function validateMcpSkill(skill: McpSkill): McpSkill {
     size += resource.size
   }
   if (!skill.resources.some((resource) => resource.uri === skill.uri)) throw new Error('Manifest omits SKILL.md')
-  if (size > MCP_SKILL_MAX_BYTES) throw new Error('Skill exceeds 16 MiB')
+  if (size > SKILL_LIMITS.bytes) throw new Error('Skill exceeds 16 MiB')
   return skill
 }
 

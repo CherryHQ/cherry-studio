@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 
-export const McpAppReferenceSchema = z.strictObject({
+const McpAppReferenceSchema = z.strictObject({
   serverId: z.string().min(1),
   toolName: z.string().min(1),
   serverKey: z.string().min(1),
@@ -34,12 +34,6 @@ export function hasMcpAppResult(output: unknown): boolean {
     McpAppResultReferenceMetadataSchema.safeParse(output.metadata).success
   )
 }
-
-export const McpAppMessageReferenceSchema = z.object({
-  topicId: z.string().min(1),
-  messageId: z.string().min(1),
-  toolCallId: z.string().min(1)
-})
 
 export const mcpAppGuestMessage = 'mcp-app:guest-message'
 export const mcpAppHostMessage = 'mcp-app:host-message'

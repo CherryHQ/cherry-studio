@@ -101,7 +101,7 @@ sequenceDiagram
 
 保留 `ctx.registerMcpServer(key, factory)`。主进程和插件服务端 SDK 直接使用 `@modelcontextprotocol/server` 的 `McpServerFactory`。[协议包](../../../../packages/protocol/README.md)只包含根据 MCP 核心协议结构定义的公开数据类型。六项能力的通信结构由上游 SDK 定义。工厂为每条连接返回一个新的标准 `McpServer` 或 `Server`。官方链接器提供 `@modelcontextprotocol/server` 及其 `ext/events`、`ext/skills`、`ext/tasks` 入口。宿主负责注册、激活操作计数、校验和请求检查。标准结果类型和结构化内容沿用宿主的常规限制。
 
-Cherry 在 [`@cherrystudio/protocol/domain/mcp`](../../../../packages/protocol/src/domain/mcp.ts) 中定义业务类型。主进程、渲染进程和插件 SDK 共用服务的公开身份、会话归属、来源、说明、日志条目、进度事件、工具、提示词、资源与模板、Skill 条目、事件目录与订阅摘要、任务摘要与详情。这些类型组合上游描述和 Cherry 字段，包括稳定的服务 ID、智能体与会话归属、投递状态和本地任务 ID。SDK 向插件导出这些类型，宿主在运行时校验同一套数据。配置密钥、本地文件引用、授权凭据和活动连接留在宿主内部。持有类型不会授予服务或任务的访问权。
+Cherry 在 [`@cherrystudio/protocol/domain/mcp`](../../../../packages/protocol/src/domain/mcp.ts) 中定义业务类型。主进程、渲染进程和插件 SDK 共用服务的公开身份、会话归属、来源、说明、日志条目、进度事件、工具、提示词、资源与模板、Skill 条目、事件目录与订阅摘要、任务摘要与详情。这些类型组合上游描述和 Cherry 字段，包括稳定的服务 ID、智能体与会话归属、投递状态和本地任务 ID。主进程和渲染进程直接从协议包导入，插件通过 SDK 使用同一套类型。IPC、DataApi 和存储层分别校验自己的输入。配置密钥、本地文件引用、授权凭据和活动连接留在宿主内部。持有类型不会授予服务或任务的访问权。
 
 - **工具。** 宿主在调用处理函数前复验具体工具、参数、开关和审批。GitHub 只在评审处理函数内请求 MCP 根目录。宿主根据绑定会话及其环境确定实际工作树。根目录缺失、不唯一或已失效时拒绝。定义服务和工具无需提供工作区字段。
 - **Events。** 注册标准 `EventsExtension`，复用[普通 MCP Events](../feature/2026-12-16-mcp-events-agent-native.md) 的发现、外部订阅显式审批、流式或轮询投递、去重、取消和唤醒。按挂载归属限制发现和订阅。收到唤醒不会给后续工具调用授权。
@@ -133,4 +133,4 @@ Cherry 在 [`@cherrystudio/protocol/domain/mcp`](../../../../packages/protocol/s
 - AC7 — 即使调用元数据伪造了身份，每个挂载客户端也只收到自己工作树的结构化结果。只读提示不能跳过审批。
 - AC8 — 任务服务可立即返回结果或转入后台。发起会话收到进度、已核验的根目录、输入请求和结果。其他会话和缺少会话的任务卡片均无法读取、回答或取消。已撤销的任务不能唤醒会话。
 - AC9 — 新旧协议客户端能列出、读取、订阅资源并生成提示词。[Agent 输入框](../../../../src/renderer/components/composer/tools/definitions/useComposerMcpCatalog.ts)只显示当前会话可用的条目。即使两个 Agent 选中同一服务，主进程也会拒绝会话归属不匹配的请求。慢启动时智能体先使用空工具目录，重连时再按实际能力协商。测试拒绝未发布的 URI、不匹配的内容和过期连接。[网关测试](../../../../src/main/features/apiGateway/routes/__tests__/mcp.test.ts)确认托管服务不进入网关。
-- AC10 — [SDK 消费方](../../../../packages/plugin-sdk/tests/boundary/api.consumer.ts)无需导入 Node 或桌面端内部模块即可使用公共业务类型。[宿主契约测试](../../../../src/shared/types/__tests__/mcp.test.ts)检查双向兼容性。给公共服务添加环境变量字段或把提示词 ID 改为可选，均会触发相应的类型错误。
+- AC10 — [SDK 消费方](../../../../packages/plugin-sdk/tests/boundary/api.consumer.ts)无需导入 Node 或桌面端内部模块即可使用公共业务类型。[宿主契约测试](../../../../src/shared/ipc/schemas/__tests__/mcp.test.ts)检查实际 IPC 和 DataApi 路由的双向兼容性。资源目录返回值会移除本地文件引用。给公共服务添加环境变量字段或把提示词 ID 改为可选，均会触发相应的类型错误。

@@ -2,10 +2,10 @@ import { ExternalLink } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpTaskDetail } from '@cherrystudio/protocol/domain/mcp'
 import { Button } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
-import type { McpTaskDetail } from '@shared/types/mcpTasks'
 
 import {
   type ElicitationParams,

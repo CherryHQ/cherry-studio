@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
 import { application } from '@application'
+import type { McpSessionOwner } from '@cherrystudio/protocol/domain/mcp'
 import { mcpServerService } from '@data/services/McpServerService'
 import { bindHostedMount } from '@main/ai/mcp/hostedMount'
 import { discoverLocalMcpServers, importLocalMcpServer } from '@main/ai/mcp/localMcpDiscovery'
 import { readMcpResourcePreview } from '@main/ai/mcp/resourcePreview'
 import type { mcpRequestSchemas } from '@shared/ipc/schemas/mcp'
 import type { IpcHandlersFor } from '@shared/ipc/types'
-import type { McpSessionOwner } from '@shared/types/mcp'
 import { isHostedMcpServer } from '@shared/utils/mcp'
 
 function desktopMount(serverId: string, owner: McpSessionOwner | undefined, senderId: string | null) {

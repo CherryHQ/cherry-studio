@@ -99,7 +99,7 @@
     },
     {
       "path": "docs/dev/references/ai/mcp-skills-client.md",
-      "sources": ["src/main/ai/mcp/connections/ClientMcpConnection.ts","src/main/ai/mcp/servers/skills.ts","src/main/ai/skills/mcpSkillContent.ts","src/renderer/components/composer/variants/AgentComposer.tsx","src/renderer/hooks/useMcpSkills.ts","src/renderer/pages/extensions/mcp/McpSkill.tsx","src/shared/ai/tools/mcpSourcePolicy.ts","src/shared/types/mcpSkills.ts"]
+      "sources": ["packages/protocol/src/domain/mcp.ts","src/main/ai/mcp/connections/ClientMcpConnection.ts","src/main/ai/mcp/servers/skills.ts","src/main/ai/skills/mcpSkillContent.ts","src/renderer/components/composer/variants/AgentComposer.tsx","src/renderer/hooks/useMcpSkills.ts","src/renderer/pages/extensions/mcp/McpSkill.tsx","src/shared/ai/tools/mcpSourcePolicy.ts","src/shared/ipc/schemas/mcp.ts"]
     },
     {
       "path": "docs/dev/references/ai/model-retry.md",

@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { McpSkillEntry } from '@shared/types/mcpSkills'
+import type { McpSkillEntry } from '@cherrystudio/protocol/domain/mcp'
 
 import { useMcpSkills } from '../useMcpSkills'
 

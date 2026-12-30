@@ -2,27 +2,26 @@ import type { CallToolResult } from '@modelcontextprotocol/client'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { notifyDataApiDataChange } from '@data/dataApiDataChange'
-import type { JobRow } from '@data/db/schemas/job'
-import { jobScheduleService } from '@data/services/JobScheduleService'
-import { jobService } from '@data/services/JobService'
-import { JOB_PROGRESS_KEY_PREFIX } from '@main/core/job/types'
-import type { JobScheduleSnapshot, JobSnapshot } from '@shared/data/api/schemas/jobs'
-import {
-  MCP_EVENTS_CIRCUIT_BREAKER_LIMIT,
-  McpEventDeliveryModeSchema,
-  McpEventSubscriptionLifecycleSchema,
-  McpEventSubscriptionReasonCodeSchema
-} from '@shared/types/mcpEvents'
 import type {
   McpEventDeliveryMode,
   McpEventPermissionProfile,
   McpEventSubscriptionReasonCode,
   McpEventSubscriptionScope,
   McpEventSubscriptionStatus,
-  McpEventSubscriptionSummary
-} from '@shared/types/mcpEvents'
-import type { McpTaskDetail, McpTaskStatus, McpTaskSummary } from '@shared/types/mcpTasks'
+  McpEventSubscriptionSummary,
+  McpTaskDetail,
+  McpTaskStatus,
+  McpTaskSummary,
+  McpEventSubscriptionLifecycle
+} from '@cherrystudio/protocol/domain/mcp'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import type { JobRow } from '@data/db/schemas/job'
+import { jobScheduleService } from '@data/services/JobScheduleService'
+import { jobService } from '@data/services/JobService'
+import { JOB_PROGRESS_KEY_PREFIX } from '@main/core/job/types'
+import type { JobScheduleSnapshot, JobSnapshot } from '@shared/data/api/schemas/jobs'
+import { McpEventDeliveryModeSchema } from '@shared/data/api/schemas/mcpAutomations'
+import { MCP_EVENTS_CIRCUIT_BREAKER_LIMIT } from '@shared/utils/mcp'
 
 export const MCP_TASK_JOB_TYPE = 'mcp.task' as const
 export const MCP_EVENT_SCHEDULE_TYPE = 'mcp.event' as const
@@ -74,6 +73,18 @@ export interface McpEventPendingBatch {
   events: Array<{ eventId: string; timestamp?: string; data?: unknown }>
   truncated: boolean
 }
+
+const McpEventSubscriptionLifecycleSchema = z.enum([
+  'once',
+  'ttl',
+  'manual',
+  'persistent'
+]) satisfies z.ZodType<McpEventSubscriptionLifecycle>
+const McpEventSubscriptionReasonCodeSchema = z.enum([
+  'kill_switch',
+  'server_changed',
+  'circuit_breaker'
+]) satisfies z.ZodType<McpEventSubscriptionReasonCode>
 
 export const McpEventTriggerConfigSchema = z.strictObject({
   serverId: z.string().min(1),

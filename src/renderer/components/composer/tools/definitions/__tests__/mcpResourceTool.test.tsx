@@ -2,9 +2,9 @@ import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, render, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { McpResource } from '@cherrystudio/protocol/domain/mcp'
 import { ComposerPanelSymbol } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
-import type { McpResource } from '@shared/types/mcp'
 
 const mocks = vi.hoisted(() => ({
   focus: vi.fn(),

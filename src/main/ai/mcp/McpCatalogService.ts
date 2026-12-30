@@ -1,6 +1,7 @@
 import type { CacheMode, Tool } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
+import type { McpPrompt, McpResource, McpTool, McpEventDescriptor } from '@cherrystudio/protocol/domain/mcp'
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import { loggerService } from '@logger'
@@ -10,10 +11,9 @@ import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
 import { isHostedMcpServer } from '@shared/utils/mcp'
 
-import { classifyDesktopEventSupport, type DesktopEventSupport, type EventDescriptor } from './extensions/events'
+import { classifyDesktopEventSupport, type DesktopEventSupport } from './extensions/events'
 import type { HostedAgent, HostedMount } from './hostedMount'
 import { isMcpToolVisibleTo, type McpToolListAudience } from './mcpAppTool'
 
@@ -294,7 +294,7 @@ export class McpCatalogService extends BaseService {
     serverId: string,
     signal?: AbortSignal,
     mount?: HostedAgent
-  ): Promise<Array<EventDescriptor & { desktopSupport: DesktopEventSupport }>> {
+  ): Promise<Array<McpEventDescriptor & { desktopSupport: DesktopEventSupport }>> {
     const events = await this.runtimeService().listEvents(serverId, signal, mount)
     return events.map((event) => ({
       ...event,

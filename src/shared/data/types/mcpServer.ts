@@ -9,8 +9,6 @@ import * as z from 'zod'
 
 import type * as Protocol from '@cherrystudio/protocol/domain/mcp'
 
-export type { McpServerInstallSource, McpServerType } from '@cherrystudio/protocol/domain/mcp'
-
 // ============================================================================
 // Shared Sub-Schemas
 // ============================================================================

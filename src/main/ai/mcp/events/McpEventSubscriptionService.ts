@@ -4,6 +4,15 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { EventSubscription } from '@modelcontextprotocol/client/ext/events'
 
 import { application } from '@application'
+import type {
+  McpEventCatalogItem,
+  McpEventPermissionProfile,
+  McpEventSubscriptionLifecycle,
+  McpEventSubscriptionReasonCode,
+  McpEventSubscriptionScope,
+  McpEventSubscriptionStatus,
+  McpEventSubscriptionSummary
+} from '@cherrystudio/protocol/domain/mcp'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
@@ -48,18 +57,8 @@ import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhas
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { ExternalTrigger } from '@shared/data/api/schemas/jobs'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import { MCP_EVENTS_CIRCUIT_BREAKER_LIMIT } from '@shared/types/mcpEvents'
-import type {
-  McpEventCatalogItem,
-  McpEventPermissionProfile,
-  McpEventSubscriptionLifecycle,
-  McpEventSubscriptionReasonCode,
-  McpEventSubscriptionScope,
-  McpEventSubscriptionStatus,
-  McpEventSubscriptionSummary
-} from '@shared/types/mcpEvents'
 import { KeyedMutex } from '@shared/utils/async'
-import { isHostedMcpServer } from '@shared/utils/mcp'
+import { isHostedMcpServer, MCP_EVENTS_CIRCUIT_BREAKER_LIMIT } from '@shared/utils/mcp'
 
 import { hostedRegistration } from '../hostedMcp'
 import { type HostedAgent, bindHostedAgent, bindHostedMount } from '../hostedMount'

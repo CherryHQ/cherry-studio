@@ -1,11 +1,11 @@
-import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import '@testing-library/jest-dom/vitest'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { McpTaskDetail } from '@cherrystudio/protocol/domain/mcp'
 import { dataApiService } from '@data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
-import type { McpTaskDetail } from '@shared/types/mcpTasks'
 
 import { McpTaskRespondDialog } from '../McpTaskRespondDialog'
 

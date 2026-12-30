@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-30-official-plugin-mcp-server.md
-2026-12-30-official-plugin-mcp-server.md: e44565255dd0a85df76af9836b4c7fe1a360b289
-2026-12-30-official-plugin-mcp-server.zh.md: 473a1918e874583180a2543a6e0b4c96464c639c
+2026-12-30-official-plugin-mcp-server.md: aa50d3fcea8f6edc50bfd26c2d14374cdadaa649
+2026-12-30-official-plugin-mcp-server.zh.md: 9faf9bd6ce4c7940851beb0e5c0833e71840c1cb

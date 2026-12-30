@@ -3,6 +3,7 @@ import type { ComponentPropsWithoutRef, FC } from 'react'
 import { memo, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpTaskDetail, McpTaskStatus } from '@cherrystudio/protocol/domain/mcp'
 import { Button, CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
@@ -15,7 +16,6 @@ import { useToolResult } from '@renderer/hooks/useToolResult'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
-import type { McpTaskDetail, McpTaskStatus } from '@shared/types/mcpTasks'
 
 import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import {

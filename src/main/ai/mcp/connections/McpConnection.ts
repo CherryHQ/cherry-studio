@@ -19,9 +19,8 @@ import type {
 } from '@modelcontextprotocol/client'
 import type { EventSubscription, SubscribeOptions } from '@modelcontextprotocol/client/ext/events'
 
-import type { McpSkill } from '@shared/types/mcpSkills'
+import type { McpSkill, McpEventDescriptor } from '@cherrystudio/protocol/domain/mcp'
 
-import type { EventDescriptor } from '../extensions/events'
 import type { CreateTaskResult, DetailedTask } from '../extensions/tasks'
 
 export interface McpInteractionContext {
@@ -93,7 +92,7 @@ export interface McpConnection {
   readonly supportsTasks: boolean
   readonly supportsEvents: boolean
 
-  listEvents(options?: McpRequestOptions): Promise<EventDescriptor[]>
+  listEvents(options?: McpRequestOptions): Promise<McpEventDescriptor[]>
   subscribeEvents(params: SubscribeOptions): Promise<EventSubscription>
   listSkills(options?: McpRequestOptions): Promise<McpSkill[]>
   getSkill(uri: string, options?: McpRequestOptions): Promise<McpSkill>

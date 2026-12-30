@@ -6,7 +6,8 @@ sources:
   - src/main/ai/mcp/servers/skills.ts
   - src/renderer/hooks/useMcpSkills.ts
   - src/renderer/components/composer/variants/AgentComposer.tsx
-  - src/shared/types/mcpSkills.ts
+  - packages/protocol/src/domain/mcp.ts
+  - src/shared/ipc/schemas/mcp.ts
   - src/shared/ai/tools/mcpSourcePolicy.ts
   - src/renderer/pages/extensions/mcp/McpSkill.tsx
 ---

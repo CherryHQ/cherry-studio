@@ -1,8 +1,11 @@
 import { ContentBlockSchema } from '@modelcontextprotocol/core'
 import type * as z from 'zod'
 
+import type { McpServer } from '@cherrystudio/protocol/domain/mcp'
 import { type Assistant, DEFAULT_MCP_MODE, type McpMode } from '@shared/data/types/assistant'
-import type { McpServer } from '@shared/data/types/mcpServer'
+
+export const MCP_SERVER_INSTRUCTIONS_MAX_CHARS = 32_768
+export const MCP_EVENTS_CIRCUIT_BREAKER_LIMIT = 15
 
 type ContentBlock = z.infer<typeof ContentBlockSchema>
 

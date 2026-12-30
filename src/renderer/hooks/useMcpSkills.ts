@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 
+import type { McpSkillEntry } from '@cherrystudio/protocol/domain/mcp'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import type { InputFor } from '@shared/ipc/types'
-import type { McpSkillEntry } from '@shared/types/mcpSkills'
 
 const logger = loggerService.withContext('useMcpSkills')
 const EMPTY: readonly SkillCatalogResult[] = []

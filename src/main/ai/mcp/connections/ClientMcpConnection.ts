@@ -46,14 +46,13 @@ import {
 } from '@modelcontextprotocol/core'
 import { ListSkillsResultSchema, SKILLS_GET_METHOD, SKILLS_LIST_METHOD } from '@modelcontextprotocol/core/ext/skills'
 
+import type { McpSkill, McpEventDescriptor } from '@cherrystudio/protocol/domain/mcp'
 import { validateStructuredContent } from '@main/ai/mcp/toolResult'
 import { validateMcpSkill } from '@main/ai/skills/mcpSkillContent'
-import type { McpSkill } from '@shared/types/mcpSkills'
 
 import {
   awaitEventRequest,
   EVENT_LIST_CHANGED_NOTIFICATION_METHOD,
-  type EventDescriptor,
   EventListChangedParamsSchema,
   EVENTS_EXTENSION_ID,
   EventsClientExtension
@@ -501,7 +500,7 @@ export class ClientMcpConnection implements McpConnection {
     }
   }
 
-  public async listEvents(options?: McpRequestOptions): Promise<EventDescriptor[]> {
+  public async listEvents(options?: McpRequestOptions): Promise<McpEventDescriptor[]> {
     if (!this.supportsEvents) return []
     return this.withRequestContext(options, async (signal) => {
       signal.throwIfAborted()

@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import type { McpServerType } from '@cherrystudio/protocol/domain/mcp'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import {
   McpConfigSampleSchema,
@@ -7,8 +8,7 @@ import {
   McpServerTypeSchema as serverType,
   McpServerInstallSourceSchema as installSource,
   McpToolSettingsSchema,
-  type McpToolSettings,
-  type McpServerType
+  type McpToolSettings
 } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName, isInMemoryBuiltinMcpServerName } from '@shared/utils/mcp'
 
@@ -35,7 +35,6 @@ export const McpServerTypeSchema = z
 export const McpServerInstallSourceSchema = installSource
   .extract(['builtin', 'manual', 'protocol', 'unknown'])
   .default('unknown')
-export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
 
 function getInMemoryTransportValidationError(name: string): string | null {
   if (isInMemoryBuiltinMcpServerName(name)) return null
@@ -270,7 +269,6 @@ export const McpConfigSchema = z.object({
   mcpServers: McpServersMapSchema.describe('Mapping of server aliases to their configurations')
 })
 
-export type { McpServerType }
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>
 export type McpServersMap = z.infer<typeof McpServersMapSchema>
 export type McpConfig = z.infer<typeof McpConfigSchema>

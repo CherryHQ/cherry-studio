@@ -30,6 +30,13 @@ import { v4 as uuidv4 } from 'uuid'
 import * as z from 'zod'
 
 import { application } from '@application'
+import type {
+  McpPrompt,
+  McpResource,
+  McpServerLogEntry,
+  McpSkillEntry,
+  McpEventDescriptor
+} from '@cherrystudio/protocol/domain/mcp'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import { mapMcpCredentials } from '@data/vault/vaultMigration'
@@ -43,15 +50,13 @@ import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
 import { mergeEnvironment } from '@main/utils/env'
 import { clampImageForModel } from '@main/utils/image'
+import type { McpAppReference } from '@shared/ai/mcpApp'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { InputFor, WindowId } from '@shared/ipc/types'
-import type { McpPrompt, McpResource, McpServerLogEntry } from '@shared/types/mcp'
-import type { McpAppReference } from '@shared/types/mcpApp'
-import type { McpSkillEntry } from '@shared/types/mcpSkills'
 import { type BuiltinMcpServerName, isHostedMcpServer } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
@@ -74,7 +79,6 @@ import type {
 } from './connections/McpConnection'
 import type { McpForwardMethod, McpForwardOptions, McpForwardResult } from './connections/McpConnection'
 import type { McpResourceObservationState } from './connections/McpConnection'
-import type { EventDescriptor } from './extensions/events'
 import type { DetailedTask } from './extensions/tasks'
 import { classifyMcpFailure, McpConfigurationError } from './failureFacts'
 import { createHostedMcpEndpoint, hostedRegistration } from './hostedMcp'
@@ -1154,7 +1158,7 @@ export class McpRuntimeService extends BaseService {
     return projectServerInstructions(server, this.connections.get(this.getServerKey(server))?.instructions)
   }
 
-  public async listEvents(serverId: string, signal?: AbortSignal, mount?: HostedAgent): Promise<EventDescriptor[]> {
+  public async listEvents(serverId: string, signal?: AbortSignal, mount?: HostedAgent): Promise<McpEventDescriptor[]> {
     const server = this.getServerById(serverId)
     if (!server.isActive) return []
     signal = mountedSignal(server, mount, signal)

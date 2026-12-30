@@ -1,7 +1,25 @@
+import { DeliveryModeSchema } from '@modelcontextprotocol/core/ext/events'
+import { TaskStatusSchema } from '@modelcontextprotocol/core/ext/tasks'
 import * as z from 'zod'
 
-import { McpEventSubscriptionStatusSchema, type McpEventSubscriptionSummary } from '../../../types/mcpEvents'
-import { type McpTaskDetail, McpTaskStatusSchema, type McpTaskSummary } from '../../../types/mcpTasks'
+import type {
+  McpEventSubscriptionSummary,
+  McpTaskDetail,
+  McpTaskSummary,
+  McpEventSubscriptionStatus,
+  McpEventDeliveryMode
+} from '@cherrystudio/protocol/domain/mcp'
+
+export const McpEventDeliveryModeSchema = DeliveryModeSchema.exclude([
+  'webhook'
+]) satisfies z.ZodType<McpEventDeliveryMode>
+const McpEventSubscriptionStatusSchema = z.enum([
+  'active',
+  'paused',
+  'circuit_open',
+  'error',
+  'completed'
+]) satisfies z.ZodType<McpEventSubscriptionStatus>
 
 const QueryBooleanSchema = z
   .union([z.boolean(), z.enum(['true', 'false'])])
@@ -10,7 +28,7 @@ const QueryBooleanSchema = z
 export const ListMcpTasksQuerySchema = z.strictObject({
   sessionId: z.string().optional(),
   topicId: z.string().optional(),
-  status: McpTaskStatusSchema.optional(),
+  status: TaskStatusSchema.optional(),
   includeTerminal: QueryBooleanSchema.optional()
 })
 export type ListMcpTasksQuery = z.input<typeof ListMcpTasksQuerySchema>

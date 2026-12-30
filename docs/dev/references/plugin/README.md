@@ -86,7 +86,7 @@ Official manifests reject `native.ui`, renderer stylesheets and `contributes.mcp
 
 Enable GitHub and Git, sign in with `gh` and select `cherry.github / review` for one Agent. It and its subagents can [read a PR by number](../../../../plugins/github/src/server/reviewMcp.ts) in that workspace with the page closed. [Registration](../../../../packages/plugin-sdk/README.md#register-an-official-mcp-server) grants no mount. See [approval rules](../ai/tool-approval.md#mcp-approval-contract).
 
-One connection serves Tools, Events, Skills, Tasks, Resources and Prompts. Main verifies the Agent’s mount for delivery, Skill selection, prompt insertion and bounded resource previews. Handlers request roots only when needed. [Shared MCP types](../../../../packages/protocol/src/domain/mcp.ts) describe catalogs and ownership without credentials.
+One connection serves Tools, Events, Skills, Tasks, Resources and Prompts. Main verifies the Agent’s mount for delivery, Skill selection, prompt insertion and bounded resource previews. Handlers request roots only when needed. Main and Renderer import [MCP types](../../../../packages/protocol/src/domain/mcp.ts) directly. Plugins get the same catalog and ownership types from the SDK. Credentials stay in the host.
 
 ### Interactive plugin slots
 

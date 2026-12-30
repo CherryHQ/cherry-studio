@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 
+import type { McpSessionOwner } from '@cherrystudio/protocol/domain/mcp'
 import { loggerService } from '@logger'
 import type { ToolContext } from '@renderer/components/composer/tools/types'
 import { useScopedMcpServers } from '@renderer/hooks/useMcpServer'
 import { TopicType } from '@renderer/types/topic'
-import type { McpSessionOwner } from '@shared/types/mcp'
 import { getEffectiveMcpMode, isHostedMcpServer } from '@shared/utils/mcp'
 
 const logger = loggerService.withContext('useComposerMcpCatalog')

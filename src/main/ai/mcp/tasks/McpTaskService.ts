@@ -20,6 +20,7 @@ import {
 import * as z from 'zod'
 
 import { application } from '@application'
+import type { McpTaskDetail, McpTaskStatus, McpTaskSummary } from '@cherrystudio/protocol/domain/mcp'
 import { jobService } from '@data/services/JobService'
 import { matchesTaskSession, mcpAutomationReadService } from '@data/services/McpAutomationReadService'
 import { mcpServerService } from '@data/services/McpServerService'
@@ -44,7 +45,6 @@ import { JOB_PROGRESS_KEY_PREFIX } from '@main/core/job/types'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { JobError } from '@shared/data/api/schemas/jobs'
 import type { InputFor } from '@shared/ipc/types'
-import type { McpTaskDetail, McpTaskStatus, McpTaskSummary } from '@shared/types/mcpTasks'
 
 import {
   buildDetachedTaskToolResult,

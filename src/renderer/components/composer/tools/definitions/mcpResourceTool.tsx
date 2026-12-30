@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 
+import type { McpResource } from '@cherrystudio/protocol/domain/mcp'
 import { loggerService } from '@logger'
 import { ComposerPanelSymbol, prepareComposerQuickPanelSearch } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
@@ -13,7 +14,6 @@ import { toast } from '@renderer/services/toast'
 import { isSupportedToolUse } from '@renderer/utils/assistant'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { InputFor } from '@shared/ipc/types'
-import type { McpResource } from '@shared/types/mcp'
 
 import { mcpResourceToComposerToken } from '../../variants/shared/composerTokens'
 import { useComposerMcpCatalog } from './useComposerMcpCatalog'

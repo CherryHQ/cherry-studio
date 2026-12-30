@@ -2,6 +2,7 @@ import { AlertCircle, CheckCircle2, Loader2, X, XCircle } from 'lucide-react'
 import { createContext, type ReactNode, use, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpEventSubscriptionSummary, McpTaskDetail, McpTaskSummary } from '@cherrystudio/protocol/domain/mcp'
 import { Button } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
@@ -14,8 +15,6 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
-import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
-import type { McpTaskDetail, McpTaskSummary } from '@shared/types/mcpTasks'
 
 const logger = loggerService.withContext('SessionMcpConnectors')
 const MAX_RETAINED_SETTLED_TASKS = 3
