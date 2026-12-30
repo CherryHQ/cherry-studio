@@ -11,8 +11,10 @@ vi.mock('../attachmentWorkerClient', async () => {
 import type { UIMessage } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { NativeFileSupport } from '@main/ai/runtime/aiSdk/params/nativeFileSupport'
+import { makeModel, makeProvider } from '@main/ai/__tests__/fixtures'
+import { type NativeFileSupport, resolveNativeFileSupport } from '@main/ai/runtime/aiSdk/params/nativeFileSupport'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() }) }
@@ -481,7 +483,31 @@ describe('collectFileAttachments', () => {
   })
 })
 
-describe('Astra audio route restrictions', () => {
+describe('OpenAI audio route restrictions', () => {
+  it.each([
+    ['audio/ogg', 'ogg', false],
+    ['audio/x-flac', 'flac', false],
+    ['audio/aac', 'aac', false],
+    ['audio/wav', 'wav', true],
+    ['audio/mpeg', 'mp3', true],
+    ['audio/mp3', 'mp3', true]
+  ] as const)('keeps Chat Completions history sendable with %s', async (mediaType, ext, supported) => {
+    const support = resolveNativeFileSupport(makeProvider(), makeModel({ inputModalities: ['text', 'audio'] }), {
+      aiSdkProviderId: 'openai-chat',
+      runtimeProviderId: 'openai-chat',
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    })
+    const part = { type: 'file' as const, filename: 'recording', mediaType, url: `data:${mediaType};base64,QUFB` }
+    resolveMock.mockResolvedValue(part)
+    getByIdMock.mockResolvedValue({ ext })
+    for (const source of [part, fileWithEntry('audio-entry', 'recording', mediaType)]) {
+      const [out] = await run([source, { type: 'text', text: 'Continue' }], support)
+      if (supported) expect(out.parts[0]).toEqual(part)
+      else expect(out.parts[0]).toMatchObject({ type: 'text', text: expect.stringContaining('omitted') })
+      expect(textOf(out.parts)).toContain('Continue')
+    }
+  })
+
   it.each(['audio/aac', 'audio/flac', 'audio/wav'])(
     'omits unsupported or oversized historical %s files and keeps the next turn sendable',
     async (mediaType) => {
@@ -507,4 +533,22 @@ describe('Astra audio route restrictions', () => {
       expect(gemini.parts[0].type).toBe('file')
     }
   )
+
+  it('omits oversized inline audio whose data URL scheme is mixed-case', async () => {
+    const data = Buffer.alloc(40 * 1024 * 1024)
+    const part = {
+      type: 'file' as const,
+      filename: 'recording',
+      mediaType: 'audio/wav',
+      url: `DATA:audio/wav;base64,${data.toString('base64')}`
+    }
+    resolveMock.mockResolvedValue(part)
+    const [out] = await run([part, { type: 'text', text: 'Continue' }], {
+      ...ALL,
+      audioInputPolicy: 'openai-responses'
+    })
+    expect(out.parts.some((p) => p.type === 'file')).toBe(false)
+    expect(textOf(out.parts).join(' ')).toMatch(/audio.*omitted/)
+    expect(textOf(out.parts)).toContain('Continue')
+  })
 })
