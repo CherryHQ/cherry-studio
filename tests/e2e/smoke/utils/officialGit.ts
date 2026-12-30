@@ -23,7 +23,14 @@ export async function installOfficialGit(page: Page): Promise<void> {
     })) as IpcResult<unknown>
     if (!installed.ok) throw new Error(`Cannot install the official Git plugin: ${installed.error.message}`)
 
-    return window.api.ipcApi.request('plugin.set_enabled', { pluginId, enabled: true })
+    const active = (await window.api.ipcApi.request('plugin.set_enabled', {
+      pluginId,
+      enabled: true
+    })) as IpcResult<unknown>
+    if (!active.ok) {
+      throw new Error(`Cannot enable official Git ${release.version} (${active.error.code}): ${active.error.message}`)
+    }
+    return active
   })
   expect(enabled).toMatchObject({
     ok: true,
