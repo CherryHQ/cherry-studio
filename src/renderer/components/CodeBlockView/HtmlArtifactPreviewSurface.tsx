@@ -1,5 +1,5 @@
 import type { ConsoleMessageEvent, WebviewTag } from 'electron'
-import { memo, type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   clampForwardedWheelDelta,
@@ -227,7 +227,7 @@ export const InteractiveHtmlPreview = memo(function InteractiveHtmlPreview({
     return `${HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX}${encodeURIComponent(instrumentedHtml)}`
   }, [forwardBoundaryWheel, html, messagePrefix])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const viewport = viewportRef.current
     const webview = webviewRef.current
     if (!viewport || !webview) return
@@ -260,7 +260,7 @@ export const InteractiveHtmlPreview = memo(function InteractiveHtmlPreview({
     }
   }, [forwardBoundaryWheel, messagePrefix, onHeightChange, scrollRuntime, zoomScale])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const viewport = viewportRef.current
     const contentHeight = contentHeightRef.current
     if (!viewport || contentHeight === null || !onHeightChange) return
