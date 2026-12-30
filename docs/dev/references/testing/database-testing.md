@@ -92,6 +92,7 @@ resets the mocks.
 export interface TestDatabaseOptions {
   seeders?: ISeeder[]
   beforeMigration?: string
+  vault?: boolean
   wal?: boolean
 }
 ```
@@ -101,6 +102,7 @@ Migration tests can use `setupTestDatabase({ beforeMigration: '0027_knowledge_ba
 - `seeders`: run these after schema init. Useful for the small set of
   service tests that depend on seeded data (`ProviderRegistryService`,
   preset-aware flows).
+- `vault`: use `setupTestDatabase({ vault: true })` for encryption, migration and reveal tests. The harness runs the real service with a test OS key store. Other tests use the default pass-through service in `tests/__mocks__/main/application.ts`.
 - `wal`: opt into the production journal mode for write-heavy fixtures.
   The harness still uses SQLite's default journal mode when this option is omitted.
 

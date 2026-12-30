@@ -107,6 +107,35 @@ describe('buildComposerQueuedPayload', () => {
     expect(result?.userMessageParts).toEqual([{ type: 'text', text: '  hello  ' }])
     expect(result?.reasoningEffort).toBe('high')
   })
+
+  it('preserves prePublishedPart remote attachments when their draft file token survives editing', () => {
+    const prePublishedPart = {
+      type: 'file' as const,
+      url: 'file:///internal/entry-1.txt',
+      mediaType: 'text/plain',
+      filename: 'spec.txt',
+      providerMetadata: { cherry: { fileEntryId: 'entry-1' } }
+    }
+    const remoteAttachment: ComposerAttachment = {
+      fileTokenSourceId: 'remote-entry-1',
+      previewUrl: prePublishedPart.url,
+      name: 'spec.txt',
+      origin_name: 'spec.txt',
+      ext: '.txt',
+      size: 12,
+      type: 'document',
+      prePublishedPart
+    }
+
+    const result = buildComposerQueuedPayload(draft('Edited on Desktop', ['file:remote-entry-1'], 17), {
+      files: [remoteAttachment],
+      fileTokenId
+    })
+
+    expect(result).not.toBeNull()
+    expect(result?.attachments).toEqual([remoteAttachment])
+    expect(result?.attachments?.[0]?.prePublishedPart).toEqual(prePublishedPart)
+  })
 })
 
 describe('getComposerHistoryText', () => {

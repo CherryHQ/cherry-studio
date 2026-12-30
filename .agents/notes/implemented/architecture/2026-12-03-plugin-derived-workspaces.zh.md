@@ -64,8 +64,8 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 
 - `provision` 在写事务之前、事务之外运行，响应 `ctx.signal`，并通过 `onProgress`（`agent.workspace.environment.progress`）报告进度。
 - 宿主在 provision 前用 `optionsSchema` 校验 `options`，每次读取时用 `stateSchema` 校验已存储的 `state`，因此两者的结构都由插件掌控。
-- Renderer 插槽 `agentWorkspaceProvisionerOptionsSlot`（`@cherrystudio/plugin-sdk/ui/agent`）让插件在空 Session 输入框下方的工作区模式选择器旁渲染受控的内联选项控件（`{ parentPath, value, onChange, disabled }`，例如选择基准引用）；没有贡献时宿主以 `{}` 直接 provision。
-- Renderer 插槽 `agentWorkspaceInlineStatusSlot`（`@cherrystudio/plugin-sdk/ui/agent`）让插件在空 Session 处于当前工作副本或已有环境时，在同一控制条中渲染紧凑的内联工作区状态（`{ workspacePath, isIsolated }`，例如当前 VCS 分支）。
+- Renderer 插槽 `agentWorkspaceProvisionerOptionsSlot`（`src/renderer/utils/agentPluginSlots.ts`）让插件在空 Session 输入框下方的工作区模式选择器旁渲染受控的内联选项控件（`{ parentPath, value, onChange, disabled }`，例如选择基准引用）；没有贡献时宿主以 `{}` 直接 provision。
+- Renderer 插槽 `agentWorkspaceInlineStatusSlot`（`src/renderer/utils/agentPluginSlots.ts`）让插件在空 Session 处于当前工作副本或已有环境时，在同一控制条中渲染紧凑的内联工作区状态（`{ workspacePath, isIsolated }`，例如当前 VCS 分支）。
 
 ### 3. 创建、取消与原子提交
 
@@ -105,7 +105,7 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 - AC2 — `src/main/ai/agents/WorkspaceEnvironmentService.ts` 与 `plugins/vcs/src/server/worktreeProvisioner.ts` 在单事务内原子提交 `agent_workspace_environment`、Session 绑定与可选 `entityWrites`，并实现取消与回滚补偿；由 `src/main/ai/agents/__tests__/WorkspaceEnvironmentService.test.ts` 与 `plugins/vcs/src/server/__tests__/worktreeProvisioner.test.ts` 覆盖。
 - AC3 — `src/main/ai/agents/WorkspaceEnvironmentService.ts` 与 `src/main/data/services/AgentWorkspaceEnvironmentService.ts` 强制检查活跃/可恢复 Session 引用、非强制风险拒绝、停用态 `keepFiles`、释放时清空 `provisioner_state_json` 及跨 `plugin.clear_data` 保留；由 `src/main/ai/agents/__tests__/WorkspaceEnvironmentService.test.ts` 与 `plugins/vcs/src/server/__tests__/worktreeProvisioner.test.ts` 覆盖。
 - AC4 — `src/main/ai/agents/WorkspaceEnvironmentService.ts` 的批量清理扫描仅释放未引用且无风险的环境，移入回收站绝不释放；由 `src/main/ai/agents/__tests__/WorkspaceEnvironmentService.test.ts` 覆盖。
-- AC5 — `src/renderer/pages/agents/components/WorkspaceEnvironmentAction.tsx`、`src/renderer/pages/agents/components/ForkSessionDialog.tsx`、`packages/plugin-sdk/src/ui/agent/index.ts` 与 `src/renderer/components/plugins/versionControl/addVersionControls.tsx` 接入 `agentWorkspaceProvisionerOptionsSlot` 与 `agentWorkspaceInlineStatusSlot`；由 `src/renderer/pages/agents/components/__tests__/WorkspaceEnvironmentAction.test.tsx`、`src/renderer/pages/agents/components/__tests__/ForkSessionDialog.test.tsx` 与 `src/renderer/components/plugins/versionControl/__tests__/GitBranchStatusPill.test.tsx` 覆盖。
+- AC5 — `src/renderer/pages/agents/components/WorkspaceEnvironmentAction.tsx`、`src/renderer/pages/agents/components/ForkSessionDialog.tsx`、`src/renderer/utils/agentPluginSlots.ts` 与 `src/renderer/components/plugins/versionControl/addVersionControls.tsx` 接入 `agentWorkspaceProvisionerOptionsSlot` 与 `agentWorkspaceInlineStatusSlot`；由 `src/renderer/pages/agents/components/__tests__/WorkspaceEnvironmentAction.test.tsx`、`src/renderer/pages/agents/components/__tests__/ForkSessionDialog.test.tsx` 与 `src/renderer/components/plugins/versionControl/__tests__/GitBranchStatusPill.test.tsx` 覆盖。
 
 ## Consequences
 

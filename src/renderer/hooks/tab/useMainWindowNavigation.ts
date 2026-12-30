@@ -105,14 +105,14 @@ function useMainRouteEventBridge(handleRoute: (path: string) => void) {
  *   re-attached (openTabInMainWindow rebuilt the window around it); same
  *   request-id dedupe, delivered to `attachTab`.
  *
- * Settings and Notes requests reuse their existing tab, as do bare Knowledge, Chat and Agents
- * requests; everything else goes through `openTab`'s exact-URL dedupe.
+ * Outside sidebar current-tab navigation, Settings and Notes reuse their existing tab, as do bare
+ * Knowledge, Chat and Agents requests; other routes use `openTab`'s exact-URL dedupe.
  */
 const BARE_REUSED_ROUTES: ReadonlySet<string> = new Set(['/app/knowledge', '/app/chat', '/app/agents'])
 
 export function useMainWindowNavigation() {
   const openSettingsRoute = useOpenSettingsRoute()
-  const { attachTab, openTab, tabs, updateTab, setActiveTab, activeTabId, closeTabs } = useTabs()
+  const { attachTab, openTab, replaceActiveRoute, tabs, updateTab, setActiveTab, activeTabId, closeTabs } = useTabs()
   useEffect(() => {
     const legacyTabs = tabs.filter((tab) => tab.type === 'route' && redirectLegacyCodePath(tab.url) !== tab.url)
     if (!legacyTabs.length) return
@@ -180,6 +180,16 @@ export function useMainWindowNavigation() {
   const handleRoute = useCallback(
     (requestedPath: string) => {
       const to = redirectLegacyExtensionsPath(redirectLegacyCodePath(requestedPath))
+      const activeTab = tabs.find((tab) => tab.id === activeTabId && tab.type === 'route')
+      const preserveSelection = BARE_REUSED_ROUTES.has(to) || to === EXTENSIONS_ROUTE_PREFIX
+      const sidebarUrl = preserveSelection && activeTab?.url.split('?')[0] === to ? activeTab.url : to
+      if (
+        isSettingsPath(sidebarUrl)
+          ? replaceActiveRoute(normalizeSettingsPath(sidebarUrl), { title: i18n.t('settings.title') })
+          : replaceActiveRoute(sidebarUrl)
+      )
+        return
+
       if (isSettingsPath(to)) {
         openSettingsRoute(to)
       } else if (isExtensionsPath(to)) {
@@ -215,7 +225,7 @@ export function useMainWindowNavigation() {
         openTab(to)
       }
     },
-    [openSettingsRoute, openTab, tabs, activeTabId, updateTab, setActiveTab]
+    [openSettingsRoute, openTab, replaceActiveRoute, tabs, activeTabId, updateTab, setActiveTab]
   )
 
   useIpcOn('navigation.open_route_requested', ({ to }) => handleRoute(to))

@@ -25,7 +25,15 @@ const mcpEntries = {
     isReadOnlyCommand: ['ai/runtime/claudeCode/guardRules'],
     resolveInvocationCommands: ['ai/agents/builtin/assistantCommandSafety']
   },
-  mcpApproval: { approveLocalAutomation: ['ai/mcp/servers/automationRepl'], bindSkillRead: ['ai/mcp/servers/skills'] },
+  mcpApproval: {
+    approveLocalAutomation: ['ai/mcp/servers/automationRepl'],
+    approveLocalLeasedMcpTool: ['ai/mcp/localAgentCapabilityBridge'],
+    approveLocalRedaction: ['ai/mcp/servers/redactionServer'],
+    bindSkillRead: ['ai/mcp/servers/skills'],
+    isLocalExternalMcpToolVisible: ['ai/mcp/localAgentCapabilityBridge'],
+    isLocalHeadlessBuiltinToolExposed: ['ai/mcp/localAgentCapabilityBridge'],
+    LocalLeasedMcpTarget: ['ai/mcp/localAgentCapabilityBridge']
+  },
   piToolGate: {
     createPiInteractionPorts: ['ai/runtime/piDurable/piBehaviorHost'],
     PiInteractionOptions: ['ai/runtime/piDurable/piBehaviorHost'],

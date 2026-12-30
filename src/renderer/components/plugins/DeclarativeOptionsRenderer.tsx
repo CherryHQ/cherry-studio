@@ -1,7 +1,7 @@
-import type { DeclarativeOptionsSchema } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentWorkspaceProvisionerOptionsProps } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { DeclarativeOptionsSchema } from '@cherrystudio/protocol/ui/menu'
 import { Input, Select, SelectTrigger, SelectContent, SelectItem, SelectValue, Switch } from '@cherrystudio/ui'
 import { usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
+import type { AgentWorkspaceProvisionerOptionsProps } from '@renderer/utils/agentPluginSlots'
 
 export function DeclarativeOptionsRenderer({
   schema,

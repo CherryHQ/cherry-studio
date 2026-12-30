@@ -242,6 +242,10 @@ function buildExecutionState(
         approval
       }
     }
+    // Local MCP records just the decision here. The ACP client receives the execution result separately.
+    if (approval?.approved && readCachedCherryCallMeta(part)?.transport === 'local-mcp-approval') {
+      return { execution: { phase: 'done', output: { storage: 'inline', raw: approval, isError: false } }, approval }
+    }
     return {
       execution: {
         phase: 'running',

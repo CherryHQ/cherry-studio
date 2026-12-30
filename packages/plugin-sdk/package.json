@@ -2,7 +2,7 @@
   "name": "@cherrystudio/plugin-sdk",
   "version": "0.0.1",
   "private": true,
-  "description": "Plugin contracts, typed hook tokens, oRPC helpers, and internal UI slot bridge for Cherry Studio",
+  "description": "Plugin server contracts, domain clients, and GenUI for Cherry Studio",
   "type": "module",
   "exports": {
     ".": {
@@ -33,12 +33,6 @@
       "types": "./src/worker/index.ts",
       "default": "./src/worker/index.ts"
     },
-    "./host": {
-      "cherry-host": {
-        "types": "./src/host/index.ts",
-        "default": "./src/host/index.ts"
-      }
-    },
     "./server": {
       "types": "./src/server/index.ts",
       "default": "./src/server/index.ts"
@@ -47,18 +41,18 @@
       "types": "./src/server/agent/index.ts",
       "default": "./src/server/agent/index.ts"
     },
-    "./ui": {
-      "types": "./src/ui/index.ts",
-      "default": "./src/ui/index.ts"
+    "./page/react": {
+      "types": "./src/page/react.ts",
+      "default": "./src/page/react.ts"
     },
-    "./ui/agent": {
-      "types": "./src/ui/agent/index.ts",
-      "default": "./src/ui/agent/index.ts"
+    "./page": {
+      "types": "./src/page/index.ts",
+      "default": "./src/page/index.ts"
     }
   },
   "scripts": {
     "test": "pnpm --workspace-root test:plugin-sdk",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.ui.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.worker.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.worker.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.page.json"
   },
   "dependencies": {
     "@cherrystudio/gen-ui-protocol": "workspace:*",
@@ -66,23 +60,31 @@
     "@orpc/client": "1.17.3",
     "@orpc/contract": "1.17.3",
     "@orpc/server": "1.17.3",
-    "@standard-schema/spec": "1.1.0"
+    "@standard-schema/spec": "1.1.0",
+    "@tanstack/query-core": "5.109.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
     "@types/react-reconciler": "0.34.1",
     "@typescript/native": "npm:typescript@7.1.2",
     "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-reconciler": "0.34.0",
     "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {
-    "react": "^19.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
     "react-reconciler": "0.34.0"
   },
   "peerDependenciesMeta": {
+    "react-dom": {
+      "optional": true
+    },
     "react-reconciler": {
       "optional": true
     },

@@ -477,14 +477,36 @@ describe('lifecycle', () => {
 it('exposes native bundle files and regional model sources through the catalog IPC schema', async () => {
   const { models } = localModelRequestSchemas['local_model.list'].output.parse(await localModelService.listModels())
   const builtins = models.filter((model) => model.task !== 'llm')
-  expect(builtins.map((model) => model.task).sort()).toEqual(['asr', 'asr', 'embedding', 'ocr', 'tts', 'tts'])
+  expect(builtins.map((model) => model.task).sort()).toEqual([
+    'asr',
+    'asr',
+    'embedding',
+    'ocr',
+    'redaction',
+    'tts',
+    'tts'
+  ])
   for (const { display, weightBytes } of builtins) {
     expect(display?.engine).toBeTruthy()
     expect(display?.format).toBeTruthy()
     expect(display?.repository).toBeTruthy()
-    expect(display?.modelScope?.repo).toBeTruthy()
     expect(display?.files?.reduce((sum, file) => sum + file.sizeBytes, 0)).toBe(weightBytes)
   }
+  for (const { display } of builtins.filter((model) => model.task !== 'redaction')) {
+    expect(display?.modelScope?.repo).toBeTruthy()
+  }
+
+  // AstrLink Guard uses hf-mirror for regional downloads and has no ModelScope repository.
+  const redaction = builtins.find((model) => model.task === 'redaction')
+  expect(redaction?.id).toBe(DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK.redaction)
+  expect(redaction?.display).toMatchObject({ engine: 'onnx-ner', repository: 'QuantumNous/astrlink-guard' })
+  expect(redaction?.display?.modelScope).toBeUndefined()
+  for (const { sources } of LOCAL_MODEL_BUNDLES[DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK.redaction].files) {
+    const upstream = sources.find(({ source }) => source === 'huggingface')
+    expect(upstream).toMatchObject({ repo: redaction?.display?.repository, revision: redaction?.display?.revision })
+    expect(sources).toContainEqual({ ...upstream, source: 'hf-mirror' })
+  }
+
   expect(builtins.find((model) => model.task === 'ocr')?.display?.repoLinks).toEqual([
     'PaddlePaddle/PP-OCRv6_medium_det_onnx',
     'PaddlePaddle/PP-OCRv6_medium_rec_onnx'

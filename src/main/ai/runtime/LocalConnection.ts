@@ -11,6 +11,7 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { loggerService } from '@logger'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import {
@@ -20,12 +21,13 @@ import {
   elicitationValidator,
   type ElicitationContent
 } from '@shared/ai/elicitation'
-import type { LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type { LocalAgentModelSelection, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 import { AsyncEventQueue } from '@shared/utils/async'
 
 import {
   bindLocalContext,
+  computeLocalAgentProfileSignature,
   localBindingMatches,
   localContext,
   type LocalLaunchTarget
@@ -40,6 +42,8 @@ import type {
 } from './types'
 
 export type LocalSource = { ref: ItemRef; contextId: string; nextPart: number }
+
+const localConnectionLogger = loggerService.withContext('LocalConnection')
 
 function isLocalAgentAuthenticationError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false
@@ -65,7 +69,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   protected readonly abort = new AbortController()
   protected turnAbort = new AbortController()
   private unattendedDenial?: string
-  private context?: AgentSessionContextRow
+  protected context?: AgentSessionContextRow
   private turnHasProductInput = false
   private nativeThreadId?: string
   private activeSource?: LocalSource
@@ -77,6 +81,8 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   protected closed = false
   private authFailed = false
   private readonly accountGeneration: number
+  private readonly profileSignature: string
+  private readonly profileSignatureWithoutFact: string
   private closing?: Promise<void>
   private completeTurn?: () => void
   private turnDone: Promise<void> = Promise.resolve()
@@ -96,10 +102,30 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     protected readonly agentId: string,
     protected readonly config: LocalAgentRuntime,
     protected target: LocalLaunchTarget,
-    protected readonly headless = false
+    protected readonly headless = false,
+    profileSignatures?: { profileSignature?: string; profileSignatureWithoutFact?: string }
   ) {
     if (target.kind === 'resume') this.context = target.context
     this.accountGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(config) ?? 0
+    this.profileSignature = profileSignatures?.profileSignature ?? computeLocalAgentProfileSignature(agentId)
+    this.profileSignatureWithoutFact =
+      profileSignatures?.profileSignatureWithoutFact ??
+      computeLocalAgentProfileSignature(agentId, { includeFact: false })
+  }
+
+  protected commitFallbackSystemPromptHash(nextHash: string | undefined): void {
+    if (nextHash === undefined || !this.context) return
+    try {
+      this.context = agentSessionContextService.setInjectedPromptHash(this.context.id, nextHash) ?? this.context
+      if (this.target.kind === 'resume') {
+        this.target = { ...this.target, context: this.context }
+      }
+    } catch (error) {
+      localConnectionLogger.warn('Failed to persist fallback system prompt hash', {
+        sessionId: this.sessionId,
+        error
+      })
+    }
   }
 
   abstract send(input: AgentRuntimeUserInput): Promise<void>
@@ -136,6 +162,14 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     }
   }
 
+  syncLocalModelTarget(selection: LocalAgentModelSelection): void {
+    this.target = {
+      ...this.target,
+      sessionModelOverride: selection.kind !== 'native-default',
+      model: selection
+    }
+  }
+
   async reconcile({ headless = false }: { headless?: boolean } = {}): Promise<AgentRuntimeReconcileResult> {
     if (headless !== this.headless) return 'rebuild'
     const current = agentProviderService.getBinding(this.agentId)
@@ -143,6 +177,13 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     if (this.closed || this.authFailed) return 'rebuild'
     const currentGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(this.config) ?? 0
     if (currentGeneration !== this.accountGeneration) return 'rebuild'
+    const ignoreFactRevision = Boolean(
+      'retainWhileIdle' in this && this.retainWhileIdle && !this.localSessionInfo.resume
+    )
+    const expectedSignature = ignoreFactRevision ? this.profileSignatureWithoutFact : this.profileSignature
+    if (computeLocalAgentProfileSignature(this.agentId, { includeFact: !ignoreFactRevision }) !== expectedSignature) {
+      return 'rebuild'
+    }
     return localBindingMatches(
       this.target,
       current,
@@ -521,6 +562,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
           toolName: name,
           originalInput: input,
           contextId,
+          ...(providerMetadata !== undefined && { providerMetadata }),
           signal: AbortSignal.any([this.abort.signal, turn, ...(signal ? [signal] : [])]),
           resolve: (decision) => {
             if (signal?.aborted && !turn.aborted && !this.abort.signal.aborted)

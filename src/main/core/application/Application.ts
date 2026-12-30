@@ -236,10 +236,10 @@ export class Application {
       const observer = watchStartupUpgrade?.()
       try {
         await Promise.all([this.lifecycleManager.startPhase(Phase.BeforeReady), app.whenReady()])
+        await this.lifecycleManager.startPhase(Phase.WhenReady)
       } finally {
         observer?.dispose()
       }
-      await this.lifecycleManager.startPhase(Phase.WhenReady)
 
       this.isBootstrapped = true
 

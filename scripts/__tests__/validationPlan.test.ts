@@ -5,7 +5,13 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { changedFiles, createPlan, selectedGroups, verifyResults } from '../validation/plan.mjs'
+import {
+  changedFiles,
+  createPlan,
+  isRendererTranslationValueOnly,
+  selectedGroups,
+  verifyResults
+} from '../validation/plan.mjs'
 
 const directories: string[] = []
 afterEach(() => {
@@ -60,6 +66,23 @@ describe('validation selection', () => {
     expect(plan.projects).not.toContain('ui')
     expect(selectedGroups(plan).packages).toBe(false)
   })
+  it.each([
+    'src/renderer/assets/styles/markdown.css',
+    'src/renderer/windows/databaseUpgrade/databaseUpgrade.css',
+    'packages/ui/src/styles/theme.css',
+    'src/renderer/assets/styles/__tests__/cssCompositorContract.test.ts'
+  ])('selects the CSS compositor contract repository check when audited CSS or its contract changes: %s', (file) => {
+    const plan = createPlan([file])
+    expect(plan.tasks).toContain('css-compositor')
+    expect(selectedGroups(plan).repository).toBe(true)
+  })
+  it.each(['src/renderer/pages/Chat.tsx', 'src/main/service.ts', 'packages/ui/src/components/primitives/button.tsx'])(
+    'does not add css-compositor check for non-CSS changes: %s',
+    (file) => {
+      const plan = createPlan([file])
+      expect(plan.tasks).not.toContain('css-compositor')
+    }
+  )
   it('keeps a complete translation pair out of code tests', () => {
     const plan = createPlan(['CONTRIBUTING.md', 'CONTRIBUTING.zh.md', 'CONTRIBUTING.i18n.yaml'])
     expect(plan.tasks).toEqual(['format', 'docs'])
@@ -299,6 +322,47 @@ describe('working tree changes', () => {
     git('add', '.')
     git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'upstream edits')
     expect(changedFiles(cwd, 'upstream', localHead, true)).not.toContain('upstream-only.ts')
+  })
+})
+
+describe('renderer locale fast-path preview', () => {
+  it.each([
+    ['existing text values', '{"common.copy":"$t(common.title) <strong>Copy {{count}} files</strong>"}', false, true],
+    ['changed interpolation', '{"common.copy":"<strong>Copy {{total}}</strong> $t(common.title)"}', false, false],
+    ['removed markup', '{"common.copy":"Copy {{count}} $t(common.title)"}', false, false],
+    ['changed nested reference', '{"common.copy":"<strong>Copy {{count}}</strong> $t(common.paste)"}', false, false],
+    [
+      'new key',
+      '{"common.copy":"<strong>Copy {{count}}</strong> $t(common.title)","common.paste":"Paste"}',
+      false,
+      false
+    ],
+    ['deleted key', '{}', false, false],
+    ['non-string value', '{"common.copy":1}', false, false],
+    ['malformed catalog', '{', false, false],
+    ['removed catalog', null, false, false],
+    ['code and locale mixture', '{"common.copy":"<strong>Copy text {{count}}</strong> $t(common.title)"}', true, false],
+    ['formatting only', '{ "common.copy": "<strong>Copy {{count}}</strong> $t(common.title)" }', false, false]
+  ] as const)('classifies %s using the committed first-parent diff', (_label, locale, withCode, expected) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-validation-locale-'))
+    directories.push(cwd)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+    const folder = join(cwd, 'src/renderer/i18n/locales')
+    const catalog = join(folder, 'en-us.json')
+    git('init', '-q')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(catalog, '{"common.copy":"<strong>Copy {{count}}</strong> $t(common.title)"}')
+    git('add', '.')
+    git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'base')
+    if (locale === null) rmSync(catalog)
+    else writeFileSync(catalog, locale)
+    if (withCode) writeFileSync(join(cwd, 'src/renderer/new.ts'), 'export {}')
+    git('add', '.')
+    git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'change')
+    expect(isRendererTranslationValueOnly(cwd, 'HEAD^1', 'HEAD')).toBe(expected)
+    expect(isRendererTranslationValueOnly(cwd, 'HEAD', 'HEAD')).toBe(false)
   })
 })
 

@@ -39,6 +39,7 @@ vi.mock('../useTabs', () => ({
   useTabs: () => ({
     tabs: mocks.tabs,
     openTab: mocks.openTab,
+    replaceActiveRoute: () => undefined,
     setActiveTab: mocks.setActiveTab,
     updateTab: mocks.updateTab,
     attachTab: mocks.attachTab,

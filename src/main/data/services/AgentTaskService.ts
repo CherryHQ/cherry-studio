@@ -7,17 +7,17 @@
  */
 
 import { getToolName, isToolUIPart } from 'ai'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
 import { omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentProviderBindingTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
@@ -31,6 +31,7 @@ import { registerDataService } from '@data/services/dataServiceRegistry'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
   AgentTaskRunAttention,
@@ -63,6 +64,9 @@ const RUN_PROCESS_MAX_MESSAGES = 1000
 const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
 const AGENT_TASK_TYPE = 'agent.task' as const
+
+/** Keep doctor agents invisible to task discovery and commands, matching AgentService.listAgents. */
+const notDoctorAgent: SQL = sql`coalesce(json_extract(${agentTable.configuration}, '$.builtin_role'), '') <> ${BUILTIN_AGENT_ROLE.DOCTOR}`
 
 type AgentTaskJobInputTemplate = {
   agentId: string
@@ -313,21 +317,21 @@ export class AgentTaskService {
         .select({
           id: agentTable.id,
           deletedAt: agentTable.deletedAt,
-          type: agentTable.type,
-          localEnabled: agentProviderBindingTable.enabled
+          type: agentTable.type
         })
         .from(agentTable)
-        .leftJoin(agentProviderBindingTable, eq(agentTable.id, agentProviderBindingTable.agentId))
         .where(inArray(agentTable.id, ids))
         .all()
         .map((row) => [row.id, row])
     )
+    const localIds = [...owners.values()].filter((owner) => owner.type === 'local').map((owner) => owner.id)
+    const runtimes = agentProviderService.getProjectionsTx(tx, localIds)
     const changedIds: string[] = []
     for (const schedule of schedules) {
       const template = schedule.jobInputTemplate
       if (!isPlainRecord(template) || typeof template.agentId !== 'string') continue
       const owner = owners.get(template.agentId)
-      const localDisabled = owner?.type === 'local' && owner.localEnabled !== true
+      const localDisabled = owner?.type === 'local' && runtimes.get(owner.id)?.enabled !== true
       const state = !owner ? 'missing' : owner.deletedAt !== null || localDisabled ? 'trashed' : 'active'
       if (this.transitionOwnerTx(tx, schedule, state, now)) changedIds.push(schedule.id)
       const missed = schedule.metadata.missed
@@ -429,12 +433,44 @@ export class AgentTaskService {
     return references.map(({ schedule }) => ({ id: schedule.id, name: schedule.name ?? '' }))
   }
 
-  getTaskById(taskId: string): TaskWithRevision | null {
-    const snapshot = jobScheduleService.getById(taskId)
+  private resolveTaskFromSnapshotTx(tx: DbOrTx, snapshot: JobScheduleSnapshot | null): TaskWithRevision | null {
     if (!snapshot || snapshot.type !== AGENT_TASK_TYPE) return null
     const template = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
-    if (!template || !this.getActiveAgentIds([template.agentId]).has(template.agentId)) return null
-    return this.toScheduledTaskEntity(snapshot, agentSessionService.getByTaskScheduleId(snapshot.id)?.id ?? null)
+    if (!template || !this.getActiveAgentIdsTx(tx, [template.agentId]).has(template.agentId)) return null
+    const reuseSessionId = agentSessionService.getByTaskScheduleIdTx(tx, snapshot.id)?.id ?? null
+    const channelIds = agentChannelService.getSubscribedChannelIdsByTaskIdsTx(tx, [snapshot.id]).get(snapshot.id) ?? []
+    return this.toScheduledTaskEntity(snapshot, reuseSessionId, channelIds)
+  }
+
+  getTaskByIdTx(tx: DbOrTx, taskId: string): TaskWithRevision | null {
+    return this.resolveTaskFromSnapshotTx(tx, jobScheduleService.getByIdTx(tx, taskId))
+  }
+
+  getTaskById(taskId: string): TaskWithRevision | null {
+    return this.resolveTaskFromSnapshotTx(application.get('DbService').getDb(), jobScheduleService.getById(taskId))
+  }
+
+  /** Transactional visibility + owner check for command handlers running inside withWriteTx. */
+  getTaskOwnerStateTx(tx: DbOrTx, agentId: string): 'active' | 'disabled' | 'not-found' {
+    const row = tx
+      .select({ type: agentTable.type })
+      .from(agentTable)
+      .where(and(eq(agentTable.id, agentId), isNull(agentTable.deletedAt), notDoctorAgent))
+      .limit(1)
+      .get()
+    if (!row) return 'not-found'
+    if (row.type === 'local' && !agentProviderService.isEnabledTx(tx, agentId)) return 'disabled'
+    return 'active'
+  }
+
+  /** Resolve a visible agent.task schedule's owning agent inside the caller's transaction. */
+  getTaskOwnerByIdTx(tx: DbOrTx, taskId: string): { taskId: string; agentId: string } | null {
+    const snapshot = jobScheduleService.getByIdTx(tx, taskId)
+    if (!snapshot || snapshot.type !== AGENT_TASK_TYPE) return null
+    const template = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
+    if (!template) return null
+    if (this.getTaskOwnerStateTx(tx, template.agentId) === 'not-found') return null
+    return { taskId: snapshot.id, agentId: template.agentId }
   }
 
   /**
@@ -476,6 +512,12 @@ export class AgentTaskService {
    * cases are indistinguishable (`null`) on purpose. AgentJobsService relies
    * on this as the ownership/type guard for every by-id command.
    */
+  getTaskTx(tx: DbOrTx, agentId: string, taskId: string): ScheduledTaskEntity | null {
+    const task = this.getTaskByIdTx(tx, taskId)
+    if (!task || task.agentId !== agentId) return null
+    return toTaskEntity(task)
+  }
+
   getTask(agentId: string, taskId: string): ScheduledTaskEntity | null {
     const task = this.getTaskById(taskId)
     if (!task || task.agentId !== agentId) return null
@@ -596,17 +638,19 @@ export class AgentTaskService {
     }
   }
 
-  private getActiveAgentIds(agentIds: readonly string[]): Set<string> {
+  private getActiveAgentIdsTx(tx: DbOrTx, agentIds: readonly string[]): Set<string> {
     const uniqueIds = [...new Set(agentIds)]
     if (uniqueIds.length === 0) return new Set()
-    const rows = application
-      .get('DbService')
-      .getDb()
+    const rows = tx
       .select({ id: agentTable.id })
       .from(agentTable)
-      .where(and(inArray(agentTable.id, uniqueIds), isNull(agentTable.deletedAt)))
+      .where(and(inArray(agentTable.id, uniqueIds), isNull(agentTable.deletedAt), notDoctorAgent))
       .all()
     return new Set(rows.map((row) => row.id))
+  }
+
+  private getActiveAgentIds(agentIds: readonly string[]): Set<string> {
+    return this.getActiveAgentIdsTx(application.get('DbService').getDb(), agentIds)
   }
 
   private getRunSummariesByScheduleIds(scheduleIds: readonly string[]): Map<string, TaskRunSummary> {
@@ -691,7 +735,10 @@ export class AgentTaskService {
 
   listTaskSessions(
     taskId: string,
-    query: Pick<ListAgentSessionsQuery, 'agentId' | 'workspaceId' | 'cursor' | 'limit'>
+    query: Pick<ListAgentSessionsQuery, 'agentId' | 'workspaceId' | 'cursor' | 'limit'> & {
+      q?: string
+      requireAgent?: boolean
+    }
   ): CursorPaginationResponse<AgentSessionEntity> {
     const task = this.getTaskById(taskId)
     if (!task || (query.agentId !== undefined && query.agentId !== task.agentId)) return { items: [] }

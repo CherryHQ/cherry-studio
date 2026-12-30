@@ -129,6 +129,7 @@ import {
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -1754,7 +1755,7 @@ const Sessions = ({
           {canManageAgentGroup && agentGroupId && (
             <AgentGroupMoreMenu
               agentId={agentGroupId}
-              isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
+              isLocalAgent={isBaseLocalAgent(agentById.get(agentGroupId))}
               assistantIconType={assistantIconType}
               deleteAgentDisabled={deletingAgentId !== null}
               deleteSessionsOnly={isProtectedBuiltinAgentRole(agentById.get(agentGroupId)?.configuration?.builtin_role)}
@@ -1995,7 +1996,7 @@ const Sessions = ({
 
         const actionContext: AgentGroupActionContext = {
           agentId,
-          isLocalAgent: !!agentById.get(agentId)?.localRuntime,
+          isLocalAgent: isBaseLocalAgent(agentById.get(agentId)),
           assistantIconType,
           deleteAgentDisabled: deletingAgentId !== null,
           deleteSessionsOnly: isProtectedBuiltinAgentRole(agentById.get(agentId)?.configuration?.builtin_role),

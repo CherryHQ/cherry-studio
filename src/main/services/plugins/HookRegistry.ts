@@ -19,15 +19,19 @@ interface RegisteredHookEntry {
 export class HookRegistry {
   private readonly handlers = new Map<string, RegisteredHookEntry[]>()
 
-  constructor(private readonly activeSignal: (pluginId: string, generation: number) => AbortSignal | undefined) {}
+  constructor(
+    private readonly activeSignal: (pluginId: string, generation: number, hookId: string) => AbortSignal | undefined
+  ) {}
 
   private entries(id: string) {
     return (this.handlers.get(id) ?? []).flatMap((entry) => {
       const { pluginId, generation } = entry
-      const signal = this.activeSignal(pluginId, generation)
+      const signal = this.activeSignal(pluginId, generation, id)
       if (!signal) return []
       const context: CallContext = { pluginId, generation, signal, requestId: randomUUID() }
-      return [{ ...entry, context }]
+      const isCurrent = () =>
+        !signal.aborted && this.handlers.get(id)?.includes(entry) && !!this.activeSignal(pluginId, generation, id)
+      return [{ ...entry, context, isCurrent }]
     })
   }
 
@@ -47,17 +51,21 @@ export class HookRegistry {
     handler: HookHandler<TInput, TOutput>,
     onError: HookOnErrorMode = token.mode === 'policy' || token.mode === 'transform' ? 'deny' : 'pass'
   ): Disposable {
+    const { id } = token
+    if (typeof id !== 'string' || !id.trim() || (onError !== 'pass' && onError !== 'deny')) {
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid hook ID or error policy')
+    }
     const entry: RegisteredHookEntry = { pluginId, generation, handler, onError }
-    const list = this.handlers.get(token.id) ?? []
+    const list = this.handlers.get(id) ?? []
     list.push(entry)
-    this.handlers.set(token.id, list)
+    this.handlers.set(id, list)
 
     return toDisposable(() => {
-      const current = this.handlers.get(token.id)
+      const current = this.handlers.get(id)
       if (!current) return
       const next = current.filter((item) => item !== entry)
-      if (next.length > 0) this.handlers.set(token.id, next)
-      else this.handlers.delete(token.id)
+      if (next.length > 0) this.handlers.set(id, next)
+      else this.handlers.delete(id)
     })
   }
 
@@ -72,6 +80,7 @@ export class HookRegistry {
         try {
           await entry.handler(input, entry.context)
         } catch (err) {
+          if (!entry.isCurrent()) return
           this.handleFailure(entry, err)
           onError?.(entry.pluginId, err)
         }
@@ -87,11 +96,12 @@ export class HookRegistry {
     const entries = this.entries(token.id)
     let current = input
     for (const entry of entries) {
+      if (!entry.isCurrent()) continue
       try {
         const patch = (await entry.handler(current, entry.context)) as TOutput | void
-        if (patch !== undefined) current = applyPatch(current, patch)
+        if (patch !== undefined && entry.isCurrent()) current = applyPatch(current, patch)
       } catch (error) {
-        this.handleFailure(entry, error)
+        if (entry.isCurrent()) this.handleFailure(entry, error)
       }
     }
     return current
@@ -104,7 +114,7 @@ export class HookRegistry {
     options?: { readonly timeoutMs?: number; readonly onTimeout?: (pluginId: string) => void }
   ): Promise<TItem[]> {
     const entries = this.entries(token.id)
-    const results: { signal: AbortSignal; item: TItem }[] = []
+    const results: { entry: (typeof entries)[number]; item: TItem }[] = []
     await Promise.all(
       entries.map(async (entry) => {
         const { context, pluginId } = entry
@@ -117,9 +127,9 @@ export class HookRegistry {
           options?.timeoutMs === undefined ? undefined : setTimeout(() => timeout.abort(), options.timeoutMs)
         try {
           const item = await Promise.race([entry.handler(input, { ...context, signal }), cancelled.promise])
-          if (item != null && !signal.aborted) results.push({ signal, item })
+          if (item != null && !signal.aborted) results.push({ entry, item })
         } catch (err) {
-          if (!signal.aborted) {
+          if (!signal.aborted && entry.isCurrent()) {
             this.handleFailure(entry, err)
             onError?.(pluginId, err)
           }
@@ -127,14 +137,14 @@ export class HookRegistry {
           if (timer !== undefined) clearTimeout(timer)
           signal.removeEventListener('abort', onAbort)
         }
-        if (timeout.signal.aborted) {
+        if (timeout.signal.aborted && entry.isCurrent()) {
           options?.onTimeout?.(pluginId)
           this.handleFailure(entry, new Error('Hook timed out'))
         }
       })
     )
     // Earlier results can be revoked while a slower sibling is still running.
-    return results.filter((result) => !result.signal.aborted).map((result) => result.item)
+    return results.filter(({ entry }) => entry.isCurrent()).map(({ item }) => item)
   }
 
   async runPolicy<TInput, TPatch>(
@@ -144,13 +154,14 @@ export class HookRegistry {
     const entries = this.entries(token.id)
     let lastDecision: PolicyHookDecision<TPatch>
     for (const entry of entries) {
+      if (!entry.isCurrent()) continue
       try {
         const decision = (await entry.handler(input, entry.context)) as PolicyHookDecision<TPatch>
-        if (!decision) continue
+        if (!decision || !entry.isCurrent()) continue
         if (decision.action === 'deny') return decision
         lastDecision = decision
       } catch {
-        if (entry.onError === 'deny')
+        if (entry.onError === 'deny' && entry.isCurrent())
           return { action: 'deny', reason: `Plugin "${entry.pluginId}" denied the hook after an error` }
       }
     }

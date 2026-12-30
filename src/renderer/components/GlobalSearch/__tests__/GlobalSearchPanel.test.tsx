@@ -361,6 +361,7 @@ vi.mock('@renderer/hooks/tab', () => ({
   useTabs: () => ({
     activeTab: mocks.activeTab,
     openTab: mocks.openTab,
+    replaceActiveRoute: () => undefined,
     setActiveTab: mocks.setActiveTab,
     tabs: mocks.tabs,
     updateTab: mocks.updateTab
@@ -372,7 +373,7 @@ vi.mock('@renderer/hooks/tab', () => ({
 vi.mock('@renderer/hooks/useConversationNavigation', () => ({
   useConversationNavigation: (appId: string) => {
     return {
-      openConversationTab: (key: string, title?: string, options?: { forceNew?: boolean }) => {
+      navigateToConversation: (key: string, title?: string, options?: { forceNew?: boolean }) => {
         const url =
           appId === 'agents'
             ? `/app/agents?sessionId=${encodeURIComponent(key)}`

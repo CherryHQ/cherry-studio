@@ -1344,6 +1344,56 @@ describe('MessageService', () => {
       ])
     })
 
+    it('finds code in a quoted fenced example by component name', async () => {
+      const message = messageService.create('topic-quoted-code', {
+        parentId: await seedTopicWithRoot('topic-quoted-code'),
+        role: 'user',
+        data: partsText('> ```jsx\n> <MCV_QuotedCheckout />\n> ```'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'MCV_QuotedCheckout' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<MCV_QuotedCheckout />') }
+      ])
+    })
+
+    it('finds code in a fenced example with a longer closing fence', async () => {
+      const message = messageService.create('topic-long-fence-code', {
+        parentId: await seedTopicWithRoot('topic-long-fence-code'),
+        role: 'user',
+        data: partsText('```jsx\n<MCV_LongFenceCheckout />\n````'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'MCV_LongFenceCheckout' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<MCV_LongFenceCheckout />') }
+      ])
+    })
+
+    it.each([
+      {
+        label: 'bare JSX tag via search_regexp path',
+        topicId: 'topic-raw-bare-underscore',
+        text: 'Render <MCV_RawCheckout /> here.',
+        q: 'MCV_RawCheckout'
+      },
+      {
+        label: 'bare JSX tag via FTS MATCH path',
+        topicId: 'topic-raw-bare-tag',
+        text: 'Render <RawCheckoutTag /> here.',
+        q: 'RawCheckoutTag'
+      }
+    ])('retains raw-only matches for $label', async ({ topicId, text, q }) => {
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id }])
+    })
+
     it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
       const topicId = 'topic-unicode'
       const text = 'Москва — столица России.'
@@ -2601,6 +2651,128 @@ describe('MessageService', () => {
 
       const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-sibling-status')).limit(1)
       expect(topic.activeNodeId).toBe(sibling.id)
+    })
+
+    it('rejects before mutating sibling grouping or inserting a row when the inherited resend provider is disabled (#29970)', async () => {
+      const [providerKey, modelKey] = generateOrderKeySequence(2)
+      const disabledModelId = createUniqueModelId('aimock', 'gpt-4o-mini')
+      await dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'aimock', name: 'aimock', isEnabled: false, orderKey: providerKey })
+      await dbh.db.insert(userModelTable).values({
+        id: disabledModelId,
+        providerId: 'aimock',
+        modelId: 'gpt-4o-mini',
+        presetModelId: 'gpt-4o-mini',
+        name: 'gpt-4o-mini',
+        orderKey: modelKey
+      })
+      await dbh.db.insert(topicTable).values({
+        id: 'topic-disabled-sibling',
+        name: 'Disabled Sibling',
+        activeNodeId: 'a-disabled',
+        orderKey: 'a0'
+      })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-disabled-sibling', [
+          {
+            id: 'u-disabled',
+            parentId: null,
+            topicId: 'topic-disabled-sibling',
+            role: 'user',
+            data: mainText('original prompt'),
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          },
+          {
+            id: 'a-disabled',
+            parentId: 'u-disabled',
+            topicId: 'topic-disabled-sibling',
+            role: 'assistant',
+            data: mainText('original answer'),
+            status: 'success',
+            modelId: disabledModelId,
+            siblingsGroupId: 0,
+            createdAt: 200,
+            updatedAt: 200
+          }
+        ])
+      )
+
+      const beforeRows = await dbh.db
+        .select()
+        .from(messageTable)
+        .where(eq(messageTable.topicId, 'topic-disabled-sibling'))
+
+      expect(() => messageService.createSibling('u-disabled', mainText('edited prompt'))).toThrow(
+        expect.objectContaining({
+          code: ErrorCode.INVALID_OPERATION,
+          message: expect.stringContaining('PROVIDER_DISABLED')
+        })
+      )
+
+      const afterRows = await dbh.db
+        .select()
+        .from(messageTable)
+        .where(eq(messageTable.topicId, 'topic-disabled-sibling'))
+      expect(afterRows.map((row) => row.id)).toEqual(beforeRows.map((row) => row.id))
+      expect(afterRows.find((row) => row.id === 'u-disabled')?.siblingsGroupId).toBe(0)
+      const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-disabled-sibling')).limit(1)
+      expect(topic.activeNodeId).toBe('a-disabled')
+    })
+
+    it('falls back to messageSnapshot.model when assistant modelId FK was nulled by model deletion (#29970)', async () => {
+      const [providerKey] = generateOrderKeySequence(1)
+      await dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'aimock-deleted', name: 'aimock-deleted', isEnabled: false, orderKey: providerKey })
+      await dbh.db.insert(topicTable).values({
+        id: 'topic-disabled-snapshot',
+        name: 'Disabled Snapshot',
+        activeNodeId: 'a-snapshot-disabled',
+        orderKey: 'a1'
+      })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-disabled-snapshot', [
+          {
+            id: 'u-snapshot-disabled',
+            parentId: null,
+            topicId: 'topic-disabled-snapshot',
+            role: 'user',
+            data: mainText('original prompt'),
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          },
+          {
+            id: 'a-snapshot-disabled',
+            parentId: 'u-snapshot-disabled',
+            topicId: 'topic-disabled-snapshot',
+            role: 'assistant',
+            data: mainText('original answer'),
+            status: 'success',
+            modelId: null,
+            messageSnapshot: {
+              id: 'assistant-snap',
+              name: 'Assistant',
+              model: { id: 'deleted-model', name: 'Deleted Model', provider: 'aimock-deleted' }
+            },
+            siblingsGroupId: 0,
+            createdAt: 200,
+            updatedAt: 200
+          }
+        ])
+      )
+
+      expect(() => messageService.createSibling('u-snapshot-disabled', mainText('edited prompt'))).toThrow(
+        expect.objectContaining({
+          code: ErrorCode.INVALID_OPERATION,
+          message: expect.stringContaining('PROVIDER_DISABLED')
+        })
+      )
     })
   })
 
@@ -4622,6 +4794,20 @@ describe('MessageService', () => {
       expect(duplicate?.appliedApprovalIds).toEqual([])
       expect(duplicate?.alreadySettledApprovalIds).toEqual(['ap-a'])
       expect(stateOf(duplicate?.parts, 'ap-a')).toBe('approval-responded')
+    })
+
+    it('reverts only the specified applied approval decisions back to approval-requested', async () => {
+      await seedAnchorWithTwoApprovals()
+      messageService.applyToolApprovalDecisions('anchor', [
+        { approvalId: 'ap-a', approved: true },
+        { approvalId: 'ap-b', approved: false }
+      ])
+
+      expect(messageService.revertToolApprovalDecisions('anchor', ['ap-a'])).toBe(true)
+
+      const reverted = messageService.getById('anchor')
+      expect(stateOf(reverted.data.parts, 'ap-a')).toBe('approval-requested')
+      expect(stateOf(reverted.data.parts, 'ap-b')).toBe('approval-responded')
     })
   })
 

@@ -8,8 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle'
 import { ThemeService } from '@main/services/ThemeService'
+import { mcpAppGuestMessage, mcpAppHostMessage } from '@shared/ai/mcpApp'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
-import { mcpAppGuestMessage, mcpAppHostMessage } from '@shared/types/mcpApp'
 
 const mocks = vi.hoisted(() => ({
   owner: undefined as unknown,

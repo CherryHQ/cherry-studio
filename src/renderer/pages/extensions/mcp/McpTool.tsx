@@ -1,13 +1,13 @@
 import type { Key } from 'react'
+import { useMemo, useState } from 'react'
 
 import '@cherrystudio/ui/components/composites/markdown/styles'
-import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import { Badge, ColFlex, Flex, Markdown, RequiredMark } from '@cherrystudio/ui'
 import { resolveMcpSourceToolSettings } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpTool } from '@shared/types/mcp'
 import { mcpToolTitle } from '@shared/utils/mcp'
 
 import McpPermissionTable from './McpPermissionTable'

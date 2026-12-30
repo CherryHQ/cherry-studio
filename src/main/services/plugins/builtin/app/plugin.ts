@@ -1,3 +1,4 @@
+import { REDACTION_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { doctorInstructions } from './doctorInstructions'
@@ -8,7 +9,11 @@ export const appMcp = {
   key: 'mcp',
   name: CHERRY_MCP_SERVER.APP,
   promptTools: ['apply_setting', 'diagnose'],
+  alwaysAskTools: ['redaction_update'],
+  interactiveOnlyTools: REDACTION_TOOL_NAMES,
+  readOnlyTools: ['redaction_status', 'redaction_overview'],
   tools: [
+    ...REDACTION_TOOL_NAMES,
     'navigate',
     'diagnose',
     'product_info',

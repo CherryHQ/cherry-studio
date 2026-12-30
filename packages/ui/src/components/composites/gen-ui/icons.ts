@@ -66,6 +66,13 @@ import {
 
 import type { GenUiIconName } from '@cherrystudio/gen-ui-protocol'
 
+// Only the original wire symbols override a reader's local icon name.
+export const symbolAliases = {
+  dot: Circle,
+  'pull-request': GitPullRequest,
+  'create-pull-request': GitPullRequestCreate
+}
+
 // Static imports keep the bundle to these icons; a test holds them to GEN_UI_LUCIDE_ICONS.
 export const genUiIcons: Readonly<Record<GenUiIconName, LucideIcon>> = {
   success: CircleCheck,
@@ -112,9 +119,7 @@ export const genUiIcons: Readonly<Record<GenUiIconName, LucideIcon>> = {
   image: ImageIcon,
   link: LinkIcon,
   code: Code,
-  dot: Circle,
-  'pull-request': GitPullRequest,
-  'create-pull-request': GitPullRequestCreate,
+  ...symbolAliases,
   book: BookOpen,
   search: Search,
   settings: Settings,

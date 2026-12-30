@@ -15,7 +15,7 @@ const qr = { data: { scode: 'private-code', auth_url: 'https://work.weixin.qq.co
 const success = { data: { status: 'success', bot_info: { botid: 'new-bot', secret: ' secret ' } } }
 
 describe('channel QR registration', () => {
-  setupTestDatabase()
+  setupTestDatabase({ vault: true })
   let registration: ChannelRegistration
   let window: EventEmitter
   let channelId: string
@@ -49,7 +49,7 @@ describe('channel QR registration', () => {
     expect(result).toEqual({ requestId, url: qr.data.auth_url, expiresAt: Date.now() + 300_000 })
     vi.mocked(net.fetch).mockResolvedValue(response(success))
     expect(await poll()).toEqual({ status: 'confirmed' })
-    expect(agentChannelService.getChannel(channelId)).toMatchObject({
+    expect(agentChannelService.getChannelWithSecrets(channelId)).toMatchObject({
       isActive: false,
       config: { bot_id: 'new-bot', secret: ' secret ', allowed_chat_ids: ['dm:alice'], allowed_user_ids: ['alice'] }
     })
@@ -69,7 +69,10 @@ describe('channel QR registration', () => {
     expect(await poll()).toEqual({ status: 'pending' })
     vi.mocked(net.fetch).mockResolvedValue(response({ data: { status: 'success' } }))
     expect(await poll()).toEqual({ status: 'error' })
-    expect(agentChannelService.getChannel(channelId)?.config).toMatchObject({ bot_id: 'old-bot', secret: 'old-secret' })
+    expect(agentChannelService.getChannelWithSecrets(channelId)?.config).toMatchObject({
+      bot_id: 'old-bot',
+      secret: 'old-secret'
+    })
   })
 
   it.each(['cancel', 'close', 'stop', 'expired'] as const)(
@@ -91,7 +94,7 @@ describe('channel QR registration', () => {
       if (action === 'expired') await vi.advanceTimersByTimeAsync(300_000)
       finish(response(success))
       expect(await result).toEqual({ status: action === 'expired' ? 'expired' : 'cancelled' })
-      expect(agentChannelService.getChannel(channelId)?.config).toMatchObject({ secret: 'old-secret' })
+      expect(agentChannelService.getChannelWithSecrets(channelId)?.config).toMatchObject({ secret: 'old-secret' })
     }
   )
 
@@ -105,7 +108,7 @@ describe('channel QR registration', () => {
       if (change === 'deleted') agentChannelService.deleteChannel(channelId)
       vi.mocked(net.fetch).mockResolvedValue(response(success))
       expect(await poll()).toEqual({ status: 'cancelled' })
-      expect(agentChannelService.getChannel(channelId)?.config).not.toMatchObject({ secret: ' secret ' })
+      expect(agentChannelService.getChannelWithSecrets(channelId)?.config).not.toMatchObject({ secret: ' secret ' })
     }
   )
 
@@ -153,13 +156,16 @@ describe('channel QR registration', () => {
     for (const status of ['WAITING', 'CREATING', 'CREATING']) {
       vi.mocked(net.fetch).mockResolvedValue(response({ errcode: 0, status }))
       expect(await poll()).toEqual({ status: 'pending' })
-      expect(agentChannelService.getChannel(channelId)?.config).toMatchObject({ client_id: '', client_secret: '' })
+      expect(agentChannelService.getChannelWithSecrets(channelId)?.config).toMatchObject({
+        client_id: '',
+        client_secret: ''
+      })
     }
     vi.mocked(net.fetch).mockResolvedValue(
       response({ errcode: 0, status: 'SUCCESS', client_id: 'ding-app', client_secret: ' secret ' })
     )
     expect(await poll()).toEqual({ status: 'confirmed' })
-    expect(agentChannelService.getChannel(channelId)).toMatchObject({
+    expect(agentChannelService.getChannelWithSecrets(channelId)).toMatchObject({
       isActive: false,
       config: {
         client_id: 'ding-app',
@@ -180,6 +186,6 @@ describe('channel QR registration', () => {
     await startDingTalk()
     vi.mocked(net.fetch).mockResolvedValue(response(data))
     expect(await poll()).toEqual({ status })
-    expect(agentChannelService.getChannel(channelId)?.config).toMatchObject({ client_secret: '' })
+    expect(agentChannelService.getChannelWithSecrets(channelId)?.config).toMatchObject({ client_secret: '' })
   })
 })

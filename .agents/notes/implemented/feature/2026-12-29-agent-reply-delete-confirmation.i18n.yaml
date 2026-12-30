@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-29-agent-reply-delete-confirmation.md
+2026-12-29-agent-reply-delete-confirmation.md: dabb633aae5a6fa7ce2c317588c891d28bb9df33
+2026-12-29-agent-reply-delete-confirmation.zh.md: 6d493449104ad88042601a6afdecde5fb2bd67eb

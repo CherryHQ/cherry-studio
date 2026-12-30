@@ -82,15 +82,6 @@ vi.mock('@main/i18n', () => ({
   t: vi.fn((key: string, vars?: { path?: string }) => `${key}:${vars?.path ?? ''}`)
 }))
 
-// Exercise the server factories eagerly: the real serveStdio only builds a
-// server once a wire handshake arrives, which a unit test cannot drive.
-vi.mock('@modelcontextprotocol/server/stdio', () => ({
-  serveStdio: (
-    factory: () => { connect: (transport: unknown) => Promise<unknown> },
-    options?: { transport?: unknown }
-  ) => factory().connect(options?.transport)
-}))
-
 vi.mock('@main/ai/mcp/servers/assistant', () => ({
   registerAppHostTools: vi.fn(),
   registerWorkspaceHostTools: vi.fn()

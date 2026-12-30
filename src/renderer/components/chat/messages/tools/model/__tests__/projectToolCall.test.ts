@@ -152,6 +152,24 @@ describe('projectToolCall', () => {
     expect(projectToolCall(makeToolPart({ state: 'cancelled', output: undefined }))?.execution.phase).toBe('aborted')
   })
 
+  it('keeps a settled local MCP decision distinct from an unfinished tool execution', () => {
+    const decision = (approved: boolean) =>
+      settleToolCallView(
+        projectToolCall(
+          makeToolPart({
+            toolName: 'mcp__app__redaction_update',
+            input: { retentionDays: 7 },
+            output: undefined,
+            state: 'approval-responded',
+            callProviderMetadata: { cherry: { transport: 'local-mcp-approval' } },
+            approval: { id: 'change', approved }
+          })
+        )!
+      )
+    expect(decision(true).execution).toMatchObject({ phase: 'done', output: { raw: { approved: true } } })
+    expect(decision(false).execution.phase).toBe('denied')
+  })
+
   it('detects errors from output-error, inline isError envelopes, and canonical failed status', () => {
     const sdkError = projectToolCall(
       makeToolPart({
