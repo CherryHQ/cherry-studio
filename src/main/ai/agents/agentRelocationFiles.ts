@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs'
 import { lstat, readdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 
-import { assertAgentStoragePath } from './agentDataDirectory'
+import { type AgentStoragePathOptions, assertAgentStoragePath } from './agentDataDirectory'
 
 export async function relocationArtifactExists(file: string): Promise<boolean> {
   try {
@@ -37,8 +37,12 @@ export async function isSameRelocationArtifact(source: string, target: string): 
 }
 
 /** Also validates every descendant before native readers or recursive copies see it. */
-export async function digestRelocationArtifact(root: string, file: string): Promise<string> {
-  await assertAgentStoragePath(root, file)
+export async function digestRelocationArtifact(
+  root: string,
+  file: string,
+  options?: AgentStoragePathOptions
+): Promise<string> {
+  await assertAgentStoragePath(root, file, options)
   const hash = createHash('sha256')
   async function visit(current: string) {
     const stat = await lstat(current)

@@ -67,7 +67,7 @@ async function readChecklist(agentId: string): Promise<string | null> {
   const directory = agentDataDirectoryPath(root, agentId)
   const file = path.join(directory, CHECKLIST_FILENAME)
   try {
-    await assertAgentStorageDirectory(root, directory)
+    await assertAgentStorageDirectory(root, directory, { allowLinkedRoot: true })
     // Windows ignores O_NOFOLLOW, and O_NONBLOCK keeps a FIFO from hanging the open.
     if (process.platform === 'win32' && (await lstat(file)).isSymbolicLink()) return null
     const flags = constants.O_RDONLY | constants.O_NOFOLLOW | (process.platform === 'win32' ? 0 : constants.O_NONBLOCK)

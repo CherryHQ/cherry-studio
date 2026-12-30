@@ -12,6 +12,7 @@ import {
   assertAgentStorageDirectory,
   assertAgentStoragePath,
   ensureAgentStorageDirectory,
+  isAgentStorageRootError,
   removeAgentStorageSubdirectory
 } from '@main/ai/agents/agentDataDirectory'
 import {
@@ -33,6 +34,7 @@ import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('SystemWorkspaceRelocation')
+const LINKED_ROOT = { allowLinkedRoot: true } as const
 const OperationSchema = z.union([
   z.strictObject({
     source: z.string(),
@@ -105,21 +107,21 @@ async function reconcileCopiedStorage(root: string, oldPath: string, newPath: st
   if (candidates.length !== 1) throw new Error('Workspace storage has unverified copies')
   const suffix = candidates[0]
   const target = `${newPath}${suffix}`
-  const identity = await workspaceDirectoryIdentity(root, target)
+  const identity = await workspaceDirectoryIdentity(root, target, LINKED_ROOT)
   if (JSON.stringify(identity) === JSON.stringify(record.directory)) return undefined
 
   // A copied inode is trusted only against the journal-owned source and identical contents.
   const oldRoot = workspaceLayout(oldPath).agents
   const source = `${oldPath}${suffix}`
-  const original = await inspectWorkspaceStorage(oldRoot, oldPath)
+  const original = await inspectWorkspaceStorage(oldRoot, oldPath, LINKED_ROOT)
   if (JSON.stringify(original?.record) !== JSON.stringify(record)) throw new Error('Workspace storage journal changed')
-  await assertWorkspaceDirectoryIdentity(oldRoot, source, record.directory)
+  await assertWorkspaceDirectoryIdentity(oldRoot, source, record.directory, LINKED_ROOT)
   await validateWorkspaceContents(source)
   await validateWorkspaceContents(target)
-  if ((await digest(oldRoot, source)) !== (await digest(root, target)))
+  if ((await digest(oldRoot, source, LINKED_ROOT)) !== (await digest(root, target, LINKED_ROOT)))
     throw new Error('Copied workspace contents changed')
-  await assertWorkspaceDirectoryIdentity(oldRoot, source, record.directory)
-  await assertWorkspaceDirectoryIdentity(root, target, identity)
+  await assertWorkspaceDirectoryIdentity(oldRoot, source, record.directory, LINKED_ROOT)
+  await assertWorkspaceDirectoryIdentity(root, target, identity, LINKED_ROOT)
   return { ...record, directory: identity }
 }
 
@@ -136,32 +138,34 @@ async function recover(root: string, directory: string, journal: Journal): Promi
     const backup = path.join(directory, 'backup', String(index))
     const staged = path.join(directory, 'staged', String(index))
     if (!('target' in operation)) {
-      for (const file of [source, backup]) await assertAgentStoragePath(root, file)
+      for (const file of [source, backup]) await assertAgentStoragePath(root, file, LINKED_ROOT)
       if (await exists(backup)) {
-        if ((await digest(root, backup)) !== operation.before) throw new Error('History backup changed')
+        if ((await digest(root, backup, LINKED_ROOT)) !== operation.before) throw new Error('History backup changed')
         if (await exists(source)) throw new Error('Relocation source conflict')
         if (!committed) await rename(backup, source)
-      } else if (committed ? await exists(source) : (await digest(root, source)) !== operation.before) {
+      } else if (committed ? await exists(source) : (await digest(root, source, LINKED_ROOT)) !== operation.before) {
         throw new Error('Relocation source changed')
       }
       continue
     }
     const target = artifactPath(root, operation.target, journal.newPath)
-    for (const file of [source, target, backup, staged]) await assertAgentStoragePath(root, file)
+    for (const file of [source, target, backup, staged]) await assertAgentStoragePath(root, file, LINKED_ROOT)
     if (committed) {
-      if ((await digest(root, target)) !== operation.after) throw new Error('Published history changed during recovery')
-      if ((await exists(backup)) && (await digest(root, backup)) !== operation.before)
+      if ((await digest(root, target, LINKED_ROOT)) !== operation.after)
+        throw new Error('Published history changed during recovery')
+      if ((await exists(backup)) && (await digest(root, backup, LINKED_ROOT)) !== operation.before)
         throw new Error('History backup changed')
     } else if (await exists(backup)) {
-      if ((await digest(root, backup)) !== operation.before) throw new Error('History backup changed')
+      if ((await digest(root, backup, LINKED_ROOT)) !== operation.before) throw new Error('History backup changed')
       if (await exists(target)) {
-        if ((await exists(staged)) || (await digest(root, target)) !== operation.after)
+        if ((await exists(staged)) || (await digest(root, target, LINKED_ROOT)) !== operation.after)
           throw new Error('Relocation target conflict')
         await rename(target, staged)
       }
       if (await exists(source)) throw new Error('Relocation source conflict')
       await rename(backup, source)
-    } else if ((await digest(root, source)) !== operation.before) throw new Error('Relocation source changed')
+    } else if ((await digest(root, source, LINKED_ROOT)) !== operation.before)
+      throw new Error('Relocation source changed')
   }
   // Once restoration/publication is verified, interrupted cleanup is safe to repeat.
   await atomicWriteFile(
@@ -169,7 +173,7 @@ async function recover(root: string, directory: string, journal: Journal): Promi
     JSON.stringify({ ...journal, operations: [] }),
     { mode: 0o600 }
   )
-  await removeAgentStorageSubdirectory(root, directory)
+  await removeAgentStorageSubdirectory(root, directory, LINKED_ROOT)
   application.get('AgentWorkspaceStorageService').completeRelocation(journal.oldPath, journal.newPath)
 }
 
@@ -180,7 +184,7 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
     checkpoint: row.checkpoint ? RuntimeForkAnchorSchema.shape.checkpoint.parse(JSON.parse(row.checkpoint)) : undefined
   }))
   let relocatedStorage: WorkspaceStorageRecord | undefined
-  const storage = await inspectWorkspaceStorage(root, newPath)
+  const storage = await inspectWorkspaceStorage(root, newPath, LINKED_ROOT)
   if (storage?.record) {
     const record = storage.record
     if (!history.some((row) => row.sessionId === record.sessionId))
@@ -201,14 +205,15 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
         await assertWorkspaceDirectoryIdentity(
           root,
           path.join(`${newPath}.restoring`, record.operationId),
-          record.directory
+          record.directory,
+          LINKED_ROOT
         )
       } else throw new Error('Workspace storage missing')
     }
-  } else await assertAgentStoragePath(root, newPath)
+  } else await assertAgentStoragePath(root, newPath, LINKED_ROOT)
   const directory = path.join(root, '.relocation', workspace.id)
   if (await exists(directory)) throw new Error('Unresolved workspace relocation')
-  await ensureAgentStorageDirectory(root, directory)
+  await ensureAgentStorageDirectory(root, directory, LINKED_ROOT)
   const journal: Journal = { version: 1, workspaceId: workspace.id, oldPath: workspace.path, newPath, operations: [] }
   const journalPath = path.join(directory, 'journal.json')
   try {
@@ -218,7 +223,7 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
       for (const id of await readdir(path.dirname(directory))) {
         if (id === workspace.id) continue
         const pendingFile = path.join(path.dirname(directory), id, 'journal.json')
-        await assertAgentStoragePath(root, pendingFile)
+        await assertAgentStoragePath(root, pendingFile, LINKED_ROOT)
         if (!(await exists(pendingFile))) continue
         const pending = JournalSchema.parse(JSON.parse(await readFile(pendingFile, 'utf8')))
         if (
@@ -239,16 +244,16 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
       artifactPath(root, sourceRelative, newPath)
       artifactPath(root, targetRelative, newPath)
       await assertNoPendingRelocation(sourceRelative, targetRelative)
-      await assertAgentStoragePath(root, target)
+      await assertAgentStoragePath(root, target, LINKED_ROOT)
       if ((await exists(target)) && !(await sameArtifact(source, target)))
         throw new Error(`Relocation target already exists: ${target}`)
-      const before = await digest(root, source)
+      const before = await digest(root, source, LINKED_ROOT)
       const staged = path.join(directory, 'staged', String(journal.operations.length))
       if (prepared) {
-        await digest(root, prepared)
+        await digest(root, prepared, LINKED_ROOT)
         await rename(prepared, staged)
       } else await cp(source, staged, { recursive: true, force: false, errorOnExist: true })
-      const after = await digest(root, staged)
+      const after = await digest(root, staged, LINKED_ROOT)
       if (!prepared && after !== before) throw new Error('Copied history changed')
       const operation = { source: sourceRelative, target: targetRelative, before, after }
       journal.operations.push(operation)
@@ -256,14 +261,14 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
         const relative = path.relative(root, additional)
         artifactPath(root, relative, newPath)
         await assertNoPendingRelocation(relative)
-        const before = await digest(root, additional)
+        const before = await digest(root, additional, LINKED_ROOT)
         const snapshot = path.join(directory, `source-${journal.operations.length}`)
         await cp(additional, snapshot, { recursive: true, force: false, errorOnExist: true })
-        if ((await digest(root, snapshot)) !== before) throw new Error('Copied history changed')
+        if ((await digest(root, snapshot, LINKED_ROOT)) !== before) throw new Error('Copied history changed')
         await mergeArtifacts(snapshot, staged)
         journal.operations.push({ source: relative, before })
       }
-      operation.after = await digest(root, staged)
+      operation.after = await digest(root, staged, LINKED_ROOT)
       return staged
     }
     async function mergeArtifacts(source: string, target: string): Promise<void> {
@@ -298,14 +303,14 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
     await atomicWriteFile(AbsoluteFilePathSchema.parse(journalPath), JSON.stringify(journal), { mode: 0o600 })
     for (const [index, operation] of journal.operations.entries()) {
       const source = artifactPath(root, operation.source, newPath)
-      if ((await digest(root, source)) !== operation.before)
+      if ((await digest(root, source, LINKED_ROOT)) !== operation.before)
         throw new Error('Runtime history changed during relocation')
       if (!('target' in operation)) {
         await rename(source, path.join(directory, 'backup', String(index)))
         continue
       }
       const target = artifactPath(root, operation.target, newPath)
-      await ensureAgentStorageDirectory(root, path.dirname(target))
+      await ensureAgentStorageDirectory(root, path.dirname(target), LINKED_ROOT)
       if ((await exists(target)) && !(await sameArtifact(source, target)))
         throw new Error('Runtime history target conflict')
       await rename(source, path.join(directory, 'backup', String(index)))
@@ -319,7 +324,7 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
     await recover(root, directory, journal)
   } catch (error) {
     if (await exists(journalPath)) await recover(root, directory, journal)
-    else await removeAgentStorageSubdirectory(root, directory)
+    else await removeAgentStorageSubdirectory(root, directory, LINKED_ROOT)
     throw error
   }
 }
@@ -331,26 +336,28 @@ export async function relocateSystemWorkspaces(): Promise<Set<string>> {
   const recoveryRoot = path.join(root, '.relocation')
   const protectedSessions = new Set<string>()
   const workspaces = agentWorkspaceService.list({ includeSystem: true })
+  const storageService = application.get('AgentWorkspaceStorageService')
   function failed(workspaceId: string, error: unknown) {
     logger.error('Failed to relocate system workspace; original history retained', { workspaceId, error })
     const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
-    application.get('AgentWorkspaceStorageService').blockRelocation(workspace.path)
+    storageService.blockRelocation(workspace.path)
     for (const row of agentSessionMessageService.readWorkspaceRelocationHistory(workspaceId))
       protectedSessions.add(row.sessionId)
   }
   try {
-    await assertAgentStorageDirectory(root, root)
+    await assertAgentStorageDirectory(root, root, LINKED_ROOT)
+    storageService.clearStorageRootBlocks?.()
     if (await exists(recoveryRoot)) {
-      await assertAgentStorageDirectory(root, recoveryRoot)
+      await assertAgentStorageDirectory(root, recoveryRoot, LINKED_ROOT)
       for (const id of await readdir(recoveryRoot)) {
         try {
           if (!z.uuid().safeParse(id).success) throw new Error('Invalid relocation directory')
           const directory = path.join(recoveryRoot, id)
           const file = path.join(directory, 'journal.json')
-          await assertAgentStoragePath(root, file)
+          await assertAgentStoragePath(root, file, LINKED_ROOT)
           if (await exists(file))
             await recover(root, directory, JournalSchema.parse(JSON.parse(await readFile(file, 'utf8'))))
-          else await removeAgentStorageSubdirectory(root, directory)
+          else await removeAgentStorageSubdirectory(root, directory, LINKED_ROOT)
         } catch (error) {
           try {
             failed(id, error)
@@ -361,6 +368,25 @@ export async function relocateSystemWorkspaces(): Promise<Set<string>> {
       }
     }
   } catch (error) {
+    if (isAgentStorageRootError(error)) {
+      if (error.reason === 'missing' && !workspaces.some((workspace) => workspace.type === 'system')) {
+        storageService.clearStorageRootBlocks?.()
+        return protectedSessions
+      }
+      logger.error('Agent storage root is unavailable; blocking system workspaces', {
+        reason: error.reason,
+        root: error.root,
+        resolvedTarget: error.resolvedTarget,
+        error
+      })
+      for (const workspace of workspaces) {
+        if (workspace.type !== 'system') continue
+        storageService.blockStorageRoot?.(workspace.path, error.reason)
+        for (const row of agentSessionMessageService.readWorkspaceRelocationHistory(workspace.id))
+          protectedSessions.add(row.sessionId)
+      }
+      return protectedSessions
+    }
     for (const workspace of workspaces) {
       if (workspace.type === 'system') failed(workspace.id, error)
     }

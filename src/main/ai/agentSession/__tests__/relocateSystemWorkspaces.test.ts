@@ -28,7 +28,10 @@ import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMes
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import * as workspaceStorage from '@main/ai/agents/agentWorkspaceStorage'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
-import { assertAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
+import {
+  assertAgentSessionWorkspaceDirectory,
+  prepareAgentSessionWorkspaceDirectory
+} from '@main/ai/runtime/agentSessionWorkspace'
 import { runForkWorker } from '@main/ai/runtime/fork'
 import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
 import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
@@ -1177,5 +1180,61 @@ describe('system workspace relocation', () => {
     expect(workspacePath(workspace.id)).toBe(workspace.oldPath)
     expect(await readFile(sourceFile, 'utf8')).toBe(sourceContents)
     expect(await readFile(path.join(targetDir, 'existing.txt'), 'utf8')).toBe('do not overwrite')
+  })
+
+  it('relocates a system workspace when Data/Agents itself is a valid symlink or junction', async () => {
+    const workspace = await createWorkspace('pi-durable')
+    const outsideRoot = path.join(temporaryRoot, 'external-agents-data')
+    await rename(root, outsideRoot)
+    await symlink(outsideRoot, root, process.platform === 'win32' ? 'junction' : 'dir')
+
+    expect(await relocateSystemWorkspaces()).toEqual(new Set())
+    expect(workspacePath(workspace.id)).toBe(workspace.newPath)
+    expect(agentWorkspaceStorageService.isRelocationBlocked(workspace.oldPath)).toBe(false)
+    await expect(assertAgentSessionWorkspaceDirectory(workspace.sessionId, workspace.newPath)).resolves.toBeUndefined()
+    await expect(
+      prepareAgentSessionWorkspaceDirectory({
+        id: workspace.sessionId,
+        environment: null,
+        workspace: { id: workspace.id, type: 'system', path: workspace.newPath }
+      } as never)
+    ).resolves.toBeUndefined()
+
+    const linkedSystem = path.join(root, 'system')
+    const escapedSystem = path.join(temporaryRoot, 'escaped-system')
+    await rename(linkedSystem, escapedSystem)
+    await symlink(escapedSystem, linkedSystem, process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(
+      prepareAgentSessionWorkspaceDirectory({
+        id: workspace.sessionId,
+        environment: null,
+        workspace: { id: workspace.id, type: 'system', path: workspace.newPath }
+      } as never)
+    ).rejects.toThrow(/inaccessible|not accessible|不可访问/i)
+  })
+
+  it('blocks a dangling Data/Agents link as a storage-root error and clears the block after repair', async () => {
+    const workspace = await createWorkspace('pi-durable')
+    const backupRoot = path.join(temporaryRoot, 'saved-agents-data')
+    await rename(root, backupRoot)
+    await symlink(path.join(temporaryRoot, 'does-not-exist'), root, process.platform === 'win32' ? 'junction' : 'dir')
+
+    expect(await relocateSystemWorkspaces()).toEqual(new Set([workspace.sessionId]))
+    expect(agentWorkspaceStorageService.isRelocationBlocked(workspace.oldPath)).toBe(false)
+    expect(agentWorkspaceStorageService.getStorageRootBlockReason(workspace.oldPath)).toBe('dangling_link')
+    await expect(assertAgentSessionWorkspaceDirectory(workspace.sessionId, workspace.oldPath)).rejects.toThrow(
+      /link is broken|unsafe location/i
+    )
+
+    await rm(root, { recursive: true, force: true })
+    await rename(backupRoot, root)
+    expect(await relocateSystemWorkspaces()).toEqual(new Set())
+    expect(agentWorkspaceStorageService.getStorageRootBlockReason(workspace.oldPath)).toBeUndefined()
+    await expect(assertAgentSessionWorkspaceDirectory(workspace.sessionId, workspace.newPath)).resolves.toBeUndefined()
+  })
+
+  it('treats a missing Data/Agents root with no system workspaces as clean on a fresh profile', async () => {
+    await rm(root, { recursive: true, force: true })
+    expect(await relocateSystemWorkspaces()).toEqual(new Set())
   })
 })

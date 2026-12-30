@@ -11,7 +11,8 @@ import {
   agentDataDirectoryPath,
   assertAgentStorageDirectory,
   assertAgentStoragePath,
-  ensureAgentStorageDirectory
+  ensureAgentStorageDirectory,
+  isAgentStorageRootError
 } from '@main/ai/agents/agentDataDirectory'
 import { withAgentMemoryFileLock } from '@main/ai/agents/agentMemoryFileLock'
 import { workspaceEnvironmentService } from '@main/ai/agents/WorkspaceEnvironmentService'
@@ -107,15 +108,20 @@ async function resolveMemoryPath(dir: string, name: string): Promise<string> {
   }
 }
 
+const LINKED_ROOT = { allowLinkedRoot: true } as const
+
 async function resolveAgentDirectory(agentId: string): Promise<{ root: string; directory: string }> {
   const root = application.getPath('feature.agents.data')
   const directory = agentDataDirectoryPath(root, agentId)
   try {
-    await assertAgentStorageDirectory(root, directory)
+    await assertAgentStorageDirectory(root, directory, LINKED_ROOT)
   } catch (error) {
     // A missing directory is a valid "nothing remembered yet" state: report every
     // file as missing instead of failing the whole snapshot.
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    const isMissing = isAgentStorageRootError(error)
+      ? error.reason === 'missing'
+      : (error as NodeJS.ErrnoException).code === 'ENOENT'
+    if (!isMissing) throw error
   }
   return { root, directory }
 }
@@ -134,9 +140,14 @@ async function readMemoryFile(
   file: (typeof MEMORY_FILES)[number]
 ): Promise<AgentMemoryFile> {
   const filePath = await resolveMemoryPath(fileDir(directory, file), fileName(file))
-  await assertAgentStoragePath(root, filePath)
+  let stats: FileStats | undefined
+  try {
+    await assertAgentStoragePath(root, filePath, LINKED_ROOT)
+    stats = await lstatIfExists(filePath)
+  } catch (error) {
+    if (!isAgentStorageRootError(error) || error.reason !== 'missing') throw error
+  }
 
-  const stats = await lstatIfExists(filePath)
   if (!stats) {
     return {
       key: file.key,
@@ -199,13 +210,13 @@ async function writeMemoryFile(
   if (file.key === 'journal') throw expectedMemoryWriteError('read_only')
   if (Buffer.byteLength(content, 'utf8') > MAX_FILE_BYTES) throw expectedMemoryWriteError('too_large')
 
-  await ensureAgentStorageDirectory(root, directory)
+  await ensureAgentStorageDirectory(root, directory, LINKED_ROOT)
   if (file.segments.length > 1) {
-    await ensureAgentStorageDirectory(root, path.join(directory, 'memory'))
+    await ensureAgentStorageDirectory(root, path.join(directory, 'memory'), LINKED_ROOT)
   }
 
   const filePath = await resolveMemoryPath(fileDir(directory, file), fileName(file))
-  await assertAgentStoragePath(root, filePath)
+  await assertAgentStoragePath(root, filePath, LINKED_ROOT)
 
   return withAgentMemoryFileLock(filePath, async () => {
     const existing = await lstatIfExists(filePath)

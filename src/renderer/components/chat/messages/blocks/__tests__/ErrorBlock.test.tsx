@@ -932,6 +932,48 @@ required service tier.`
   )
 
   it.each([
+    [enUS, 'dangling_link', 'agent_storage_root_invalid_link'],
+    [zhCN, 'dangling_link', 'agent_storage_root_invalid_link'],
+    [enUS, 'not_directory', 'agent_storage_root_not_directory'],
+    [zhCN, 'not_directory', 'agent_storage_root_not_directory'],
+    [enUS, 'inaccessible', 'agent_storage_root_inaccessible'],
+    [zhCN, 'inaccessible', 'agent_storage_root_inaccessible']
+  ] as const)(
+    'renders localized storage-root guidance for %s without leaking raw assertion or path',
+    (catalog, reason, i18nKey) => {
+      const key = `error.${i18nKey}` as const
+      const localPath = 'C:\\Users\\alice\\AppData\\Roaming\\CherryStudio\\Data\\Agents'
+      const diagnoseMessageError = vi.fn()
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { diagnoseMessageError, navigateErrorTarget }
+      mocks.translations = new Map(Object.entries(catalog))
+      mocks.i18nKeys.add(key)
+      const error = JSON.parse(
+        JSON.stringify(
+          serializeError(
+            Object.assign(new Error(`Agent storage root is unavailable: ${localPath}`), {
+              name: 'AgentStorageRootError',
+              reason,
+              i18nKey,
+              errorSource: 'local'
+            })
+          )
+        )
+      )
+
+      render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+      expect(screen.getAllByText(catalog[key])).toHaveLength(1)
+      expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+      expect(screen.queryByText(/Agent storage root/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/alice/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
+      expect(diagnoseMessageError).not.toHaveBeenCalled()
+      expect(navigateErrorTarget).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
     [enUS, 'durable_database_failed', 'no such table: durable_metadata'],
     [zhCN, 'durable_database_failed', 'no such table: durable_metadata'],
     [enUS, 'durable_sqlite_failed', 'SQL logic error'],
