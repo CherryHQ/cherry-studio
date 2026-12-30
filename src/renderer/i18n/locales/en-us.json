@@ -2094,6 +2094,7 @@
   "error.diagnosis.free_model_unavailable": "AI diagnosis is temporarily unavailable",
   "error.diagnosis.go_to_settings": "Go to Settings",
   "error.diagnosis.image_aspect_ratio": "An attached image is too wide or too tall for the selected model. Check the error details to locate the image, then crop or split it before retrying.",
+  "error.diagnosis.image_count_limit": "The request exceeds the provider’s image count limit. Reduce images in the current message and conversation history, or start a new conversation with fewer images, then try again.",
   "error.diagnosis.image_input_rejected": "The provider rejected image input for this model. Choose a vision-capable model, remove the image, or send its text instead.",
   "error.diagnosis.invalid_tool_schema": "The provider rejected a keyword in a tool schema. Turn off tools and retry, or switch models.",
   "error.diagnosis.knowledge": "Knowledge base vectorization failed",

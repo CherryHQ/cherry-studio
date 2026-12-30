@@ -2094,6 +2094,7 @@
   "error.diagnosis.free_model_unavailable": "Chẩn đoán AI tạm thời không khả dụng",
   "error.diagnosis.go_to_settings": "Đi tới Cài đặt",
   "error.diagnosis.image_aspect_ratio": "Ảnh đính kèm quá rộng hoặc quá cao đối với mô hình đã chọn. Xem chi tiết lỗi để xác định ảnh, sau đó cắt hoặc chia ảnh trước khi thử lại.",
+  "error.diagnosis.image_count_limit": "Yêu cầu vượt quá giới hạn số lượng hình ảnh của nhà cung cấp. Hãy giảm hình ảnh trong tin nhắn hiện tại và lịch sử trò chuyện, hoặc bắt đầu cuộc trò chuyện mới với ít hình ảnh hơn rồi thử lại.",
   "error.diagnosis.image_input_rejected": "Nhà cung cấp đã từ chối hình ảnh đầu vào cho mô hình này. Hãy chọn mô hình hỗ trợ hình ảnh, xóa hình ảnh hoặc gửi văn bản trong ảnh thay thế.",
   "error.diagnosis.invalid_tool_schema": "Nhà cung cấp đã từ chối một từ khóa trong lược đồ công cụ. Hãy tắt công cụ rồi thử lại hoặc đổi mô hình.",
   "error.diagnosis.knowledge": "Vector hóa cơ sở tri thức thất bại",

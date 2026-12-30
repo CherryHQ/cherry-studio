@@ -2277,6 +2277,36 @@ required service tier.`
     expect(screen.getByText(detail, { exact: false })).toBeVisible()
   })
 
+  it.each([
+    ['en', enUS],
+    ['zh-CN', zhCN]
+  ])('shows image-count recovery in %s and preserves the exact provider limit (#22185)', (_language, catalog) => {
+    const guidance = catalog['error.diagnosis.image_count_limit']
+    mocks.translations.set('error.diagnosis.image_count_limit', guidance)
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    const detail = 'At most 10 image(s) may be provided in one prompt. (parameter=image)'
+    const error = serializeError(
+      _language === 'en'
+        ? new APICallError({
+            message: 'Bad Request',
+            statusCode: 400,
+            responseBody: JSON.stringify({
+              error: { message: detail, type: 'BadRequestError', param: 'image', code: 'bad_request' }
+            }),
+            url: 'https://provider.test/v1/chat/completions',
+            requestBodyValues: {}
+          })
+        : new Error(
+            `400: ${JSON.stringify({ error: { message: detail, type: 'BadRequestError', param: 'image', code: 'bad_request' } })}`
+          )
+    )
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+    expect(screen.getByText(guidance)).toBeVisible()
+    expect(screen.getByText(detail, { exact: true })).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
   it('keeps the rejected document location alongside recovery guidance (#27613)', () => {
     const key = 'error.diagnosis.document_input_rejected'
     mocks.translations.set(key, enUS[key])
@@ -2534,8 +2564,36 @@ required service tier.`
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
 
+  it.each<SerializedError & { message: string }>([
+    {
+      name: null,
+      message: 'Error code: 400 - At most 3 image(s) may be provided in one prompt.',
+      stack: null,
+      streamStage: 'response-stream'
+    },
+    {
+      name: null,
+      message: 'At most 3 image(s) may be provided in one prompt.',
+      stack: null,
+      statusCode: 400,
+      providerErrorCategory: 'bad_request',
+      streamStage: 'response-stream'
+    }
+  ])('shows image-count recovery and provider detail for a streamed rejection (#22185)', (error) => {
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.image_count_limit', enUS['error.diagnosis.image_count_limit'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.image_count_limit'])).toBeVisible()
+    expect(screen.getByText(error.message, { exact: true })).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+  })
+
   it('shows the HTTP 400 diagnosis and settings for a statusless streamed error with a leading code', () => {
-    const providerMessage = 'Error code: 400 - At most 3 image(s) may be provided in one prompt.'
+    const providerMessage = 'Error code: 400 - Unsupported request parameter: custom_mode.'
     mocks.actions = { navigateErrorTarget: vi.fn() }
     mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
     mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
@@ -2555,7 +2613,7 @@ required service tier.`
   })
 
   it('shows HTTP 400 guidance and provider detail for a structured streamed error', () => {
-    const providerMessage = 'At most 3 image(s) may be provided in one prompt.'
+    const providerMessage = 'Unsupported request parameter: custom_mode.'
     mocks.actions = { navigateErrorTarget: vi.fn() }
     mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
     mocks.translations.set('HTTP 400', enUS['error.http.400'])

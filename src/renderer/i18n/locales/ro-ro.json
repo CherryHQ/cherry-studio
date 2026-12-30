@@ -2097,6 +2097,7 @@
   "error.diagnosis.free_model_unavailable": "Diagnosticul AI este temporar indisponibil",
   "error.diagnosis.go_to_settings": "Mergi la setări",
   "error.diagnosis.image_aspect_ratio": "O imagine atașată este prea lată sau prea înaltă pentru modelul selectat. Identificați imaginea în detaliile erorii, apoi decupați-o sau împărțiți-o înainte de a reîncerca.",
+  "error.diagnosis.image_count_limit": "Cererea depășește limita numărului de imagini a furnizorului. Reduceți imaginile din mesajul curent și din istoricul conversației sau începeți o conversație nouă cu mai puține imagini, apoi încercați din nou.",
   "error.diagnosis.image_input_rejected": "Furnizorul a respins imaginea pentru acest model. Alegeți un model care acceptă imagini, eliminați imaginea sau trimiteți textul acesteia.",
   "error.diagnosis.invalid_tool_schema": "Furnizorul a respins un cuvânt-cheie din schema unui instrument. Dezactivează instrumentele și încearcă din nou sau schimbă modelul.",
   "error.diagnosis.knowledge": "Vectorizarea bazei de cunoștințe a eșuat",

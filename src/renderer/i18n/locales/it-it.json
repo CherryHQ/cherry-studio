@@ -2094,6 +2094,7 @@
   "error.diagnosis.free_model_unavailable": "La diagnosi IA è temporaneamente non disponibile",
   "error.diagnosis.go_to_settings": "Vai alle impostazioni",
   "error.diagnosis.image_aspect_ratio": "Un’immagine allegata è troppo larga o troppo alta per il modello selezionato. Individua l’immagine nei dettagli dell’errore, quindi ritagliala o dividila prima di riprovare.",
+  "error.diagnosis.image_count_limit": "La richiesta supera il limite di immagini del fornitore. Riduci le immagini nel messaggio corrente e nella cronologia della conversazione oppure avvia una nuova conversazione con meno immagini, quindi riprova.",
   "error.diagnosis.image_input_rejected": "Il fornitore ha rifiutato le immagini per questo modello. Scegli un modello che supporta le immagini, rimuovi l’immagine o invia il suo testo.",
   "error.diagnosis.invalid_tool_schema": "Il fornitore ha rifiutato una parola chiave nello schema di uno strumento. Disattiva gli strumenti e riprova oppure cambia modello.",
   "error.diagnosis.knowledge": "Vettorizzazione della base di conoscenza non riuscita",

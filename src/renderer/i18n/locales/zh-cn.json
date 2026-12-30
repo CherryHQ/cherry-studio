@@ -2094,6 +2094,7 @@
   "error.diagnosis.free_model_unavailable": "AI 诊断暂时不可用",
   "error.diagnosis.go_to_settings": "前往设置",
   "error.diagnosis.image_aspect_ratio": "有张附件图片对所选模型来说过宽或过高。请在错误详情中定位该图片，裁剪或分割后重试。",
+  "error.diagnosis.image_count_limit": "请求中的图片数量超过了服务商上限。请减少当前消息和会话历史中的图片，或新建会话并使用更少的图片后重试。",
   "error.diagnosis.image_input_rejected": "服务商拒绝了此模型的图片输入。请选择支持视觉的模型、移除图片，或改为发送图片中的文字。",
   "error.diagnosis.invalid_tool_schema": "服务商不支持工具定义中的某个关键字。请关闭工具后重试，或切换模型。",
   "error.diagnosis.knowledge": "知识库向量化失败",

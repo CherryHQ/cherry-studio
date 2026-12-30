@@ -2097,6 +2097,7 @@
   "error.diagnosis.free_model_unavailable": "Diagnóza pomocí AI je dočasně nedostupná",
   "error.diagnosis.go_to_settings": "Přejít do Nastavení",
   "error.diagnosis.image_aspect_ratio": "Přiložený obrázek je pro vybraný model příliš široký nebo vysoký. V podrobnostech chyby zjistěte, o který obrázek jde, a před opakováním jej ořízněte nebo rozdělte.",
+  "error.diagnosis.image_count_limit": "Požadavek překračuje limit počtu obrázků poskytovatele. Omezte obrázky v aktuální zprávě a historii konverzace nebo zahajte novou konverzaci s menším počtem obrázků a zkuste to znovu.",
   "error.diagnosis.image_input_rejected": "Poskytovatel u tohoto modelu odmítl obrazový vstup. Vyberte model podporující obrázky, odeberte obrázek nebo místo něj odešlete jeho text.",
   "error.diagnosis.invalid_tool_schema": "Poskytovatel odmítl klíčové slovo ve schématu nástroje. Vypněte nástroje a zkuste to znovu nebo změňte model.",
   "error.diagnosis.knowledge": "Vektorizace znalostní báze se nezdařila",

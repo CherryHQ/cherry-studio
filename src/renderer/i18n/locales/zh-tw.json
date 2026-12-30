@@ -2094,6 +2094,7 @@
   "error.diagnosis.free_model_unavailable": "AI診斷暫時無法使用",
   "error.diagnosis.go_to_settings": "前往設定",
   "error.diagnosis.image_aspect_ratio": "有張附件圖片對所選模型來說過寬或過高。請在錯誤詳細資料中找出該圖片，裁切或分割後再試。",
+  "error.diagnosis.image_count_limit": "請求中的圖片數量超過了服務商上限。請減少目前訊息和對話歷史中的圖片，或建立新對話並使用更少的圖片後重試。",
   "error.diagnosis.image_input_rejected": "供應商拒絕了此模型的圖片輸入。請選擇支援視覺的模型、移除圖片，或改為傳送圖片中的文字。",
   "error.diagnosis.invalid_tool_schema": "服務供應商不支援工具定義中的某個關鍵字。請關閉工具後重試，或切換模型。",
   "error.diagnosis.knowledge": "知識庫向量化失敗",
