@@ -29,6 +29,7 @@ import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useModelById } from '@renderer/hooks/useModel'
 import { usePromptProcessor } from '@renderer/hooks/usePromptProcessor'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { MCP_MODE_OPTIONS, RESOURCE_PROMPT_POLISH_SYSTEM_PROMPT } from '@renderer/utils/resourceCatalog'
 import {
@@ -68,6 +69,7 @@ import {
   setFormValues,
   useDebouncedAutoSave
 } from '../components/EditDialogShared'
+import { GlobalPromptsSection } from '../components/GlobalPromptsSection'
 import { GroupSelector } from '../components/GroupSelector'
 import { KnowledgeCapabilityList } from '../components/KnowledgeCapabilityList'
 import { McpCapabilityList } from '../components/McpCapabilityList'
@@ -194,6 +196,7 @@ export function AssistantEditDialog({
   resource,
   open,
   onOpenChange,
+  onCloseForNavigation,
   modelFilter,
   isModelDisabled,
   initialTab
@@ -205,6 +208,7 @@ export function AssistantEditDialog({
       resource={resource}
       open={open}
       onOpenChange={onOpenChange}
+      onCloseForNavigation={onCloseForNavigation}
       modelFilter={modelFilter}
       isModelDisabled={isModelDisabled}
       initialTab={initialTab}
@@ -216,6 +220,7 @@ function AssistantEditDialogContent({
   resource,
   open,
   onOpenChange,
+  onCloseForNavigation,
   modelFilter,
   isModelDisabled,
   initialTab
@@ -356,6 +361,12 @@ function AssistantEditDialogContent({
     return true
   }
   const closeBeforeAction = useCloseBeforeAction((next) => handleOpenChange(next, false))
+  // Clear the owning target before navigating: navigation hides the host, which
+  // would cancel its delayed clear and reopen this editor on return.
+  const openGlobalPromptSettings = () => {
+    onCloseForNavigation?.()
+    openSettingsTab('/settings/prompts')
+  }
 
   const handleCreateGroup = async (name: string) => {
     try {
@@ -462,6 +473,7 @@ function AssistantEditDialogContent({
           resource={resource}
           modelName={modelLabels.modelId}
           portalContainer={dialogContentElement}
+          onManageGlobal={() => closeBeforeAction(openGlobalPromptSettings)}
         />
       ) : null}
       {page === 'knowledge' ? (
@@ -508,13 +520,15 @@ function AssistantPromptField({
   form,
   resource,
   modelName,
-  portalContainer
+  portalContainer,
+  onManageGlobal
 }: {
   visible: boolean
   form: UseFormReturn<AssistantEditFormValues>
   resource: AssistantEditDialogResource
   modelName: string | null
   portalContainer: HTMLElement | null
+  onManageGlobal?: () => void
 }) {
   const { t } = useTranslation()
   const [resetPreviewKey, setResetPreviewKey] = useState(0)
@@ -545,31 +559,38 @@ function AssistantPromptField({
   if (!visible) return null
 
   return (
-    <FormField
-      control={form.control}
-      name="prompt"
-      render={({ field }) => (
-        <PromptEditorField
-          label={
-            <FieldLabelWithHelp
-              label={t('library.config.prompt.label')}
-              helpTrigger={<PromptVariablesPopover portalContainer={portalContainer} />}
-              formLabel={false}
+    <div className="flex min-h-0 flex-1 flex-col gap-5">
+      {/* The floor keeps the global list below from squeezing the editor away
+          at short window heights; the list shrinks and scrolls internally. */}
+      <div className="flex flex-1 flex-col" style={{ minHeight: `min(${EDIT_DIALOG_PROMPT_MIN_HEIGHT}, 35vh)` }}>
+        <FormField
+          control={form.control}
+          name="prompt"
+          render={({ field }) => (
+            <PromptEditorField
+              label={
+                <FieldLabelWithHelp
+                  label={t('library.config.prompt.label')}
+                  helpTrigger={<PromptVariablesPopover portalContainer={portalContainer} />}
+                  formLabel={false}
+                />
+              }
+              value={field.value}
+              onChange={handlePromptChange}
+              placeholder={t('library.config.prompt.placeholder')}
+              previewValue={processedPrompt || prompt}
+              resetPreviewKey={resetPreviewKey}
+              actions={promptActions}
+              fill
+              minHeight={EDIT_DIALOG_PROMPT_MIN_HEIGHT}
+              maxHeight={EDIT_DIALOG_PROMPT_MAX_HEIGHT}
+              disabled={polishing}
             />
-          }
-          value={field.value}
-          onChange={handlePromptChange}
-          placeholder={t('library.config.prompt.placeholder')}
-          previewValue={processedPrompt || prompt}
-          resetPreviewKey={resetPreviewKey}
-          actions={promptActions}
-          fill
-          minHeight={EDIT_DIALOG_PROMPT_MIN_HEIGHT}
-          maxHeight={EDIT_DIALOG_PROMPT_MAX_HEIGHT}
-          disabled={polishing}
+          )}
         />
-      )}
-    />
+      </div>
+      <GlobalPromptsSection enabled={visible} onManageGlobal={onManageGlobal} />
+    </div>
   )
 }
 

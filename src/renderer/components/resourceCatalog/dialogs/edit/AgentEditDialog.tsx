@@ -20,6 +20,7 @@ import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useInstalledSkills, useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { AgentDetail } from '@renderer/types/resourceCatalog'
 import { getAgentAvatarFromConfiguration, getPermissionModeCards } from '@renderer/utils/agent'
@@ -59,6 +60,7 @@ import {
   type ModelLabels,
   useDebouncedAutoSave
 } from '../components/EditDialogShared'
+import { GlobalPromptsSection } from '../components/GlobalPromptsSection'
 import { KnowledgeCapabilityList } from '../components/KnowledgeCapabilityList'
 import { McpCapabilityList } from '../components/McpCapabilityList'
 import { ReplyLanguageSelect } from '../components/ReplyLanguageSelect'
@@ -227,6 +229,7 @@ export function AgentEditDialog({
   resource,
   open,
   onOpenChange,
+  onCloseForNavigation,
   modelFilter,
   isModelDisabled,
   sessionId,
@@ -239,6 +242,7 @@ export function AgentEditDialog({
       resource={resource}
       open={open}
       onOpenChange={onOpenChange}
+      onCloseForNavigation={onCloseForNavigation}
       modelFilter={modelFilter}
       isModelDisabled={isModelDisabled}
       initialTab={initialTab}
@@ -251,6 +255,7 @@ function AgentEditDialogContent({
   resource,
   open,
   onOpenChange,
+  onCloseForNavigation,
   modelFilter,
   isModelDisabled,
   sessionId,
@@ -498,6 +503,12 @@ function AgentEditDialogContent({
     return true
   }
   const closeBeforeAction = useCloseBeforeAction((next) => handleOpenChange(next, false))
+  // Clear the owning target before navigating: navigation hides the host, which
+  // would cancel its delayed clear and reopen this editor on return.
+  const openGlobalPromptSettings = () => {
+    onCloseForNavigation?.()
+    openSettingsTab('/settings/prompts')
+  }
   const closeConversationTabs = useCloseConversationTabs()
   const invalidateCache = useInvalidateCache()
   // Opens an empty conversation with this Agent and leaves the request in its composer, unsent. Main hands the
@@ -656,6 +667,13 @@ function AgentEditDialogContent({
             languageMode: values.languageMode,
             languageCustom: values.languageCustom
           }}
+        />
+      ) : null}
+      {open && page === 'prompt' && !promptSection ? (
+        <GlobalPromptsSection
+          enabled
+          className="mt-5"
+          onManageGlobal={() => closeBeforeAction(openGlobalPromptSettings)}
         />
       ) : null}
       {page === 'tools' ? (

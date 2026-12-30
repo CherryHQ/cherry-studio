@@ -50,10 +50,12 @@ vi.mock('../AssistantEditDialog', async () => {
     AssistantEditDialog: ({
       open,
       onOpenChange,
+      onCloseForNavigation,
       resource
     }: {
       open: boolean
       onOpenChange: (open: boolean) => void
+      onCloseForNavigation?: () => void
       resource: { id: string } | null
     }) =>
       resource ? (
@@ -63,6 +65,9 @@ vi.mock('../AssistantEditDialog', async () => {
               <DialogTitle>Edit assistant</DialogTitle>
               <button type="button" onClick={() => onOpenChange(false)}>
                 close
+              </button>
+              <button type="button" onClick={() => onCloseForNavigation?.()}>
+                close for navigation
               </button>
             </DialogContent>
           </Dialog>
@@ -77,10 +82,12 @@ vi.mock('../AgentEditDialog', async () => {
     AgentEditDialog: ({
       open,
       onOpenChange,
+      onCloseForNavigation,
       resource
     }: {
       open: boolean
       onOpenChange: (open: boolean) => void
+      onCloseForNavigation?: () => void
       resource: { id: string } | null
     }) =>
       resource ? (
@@ -90,6 +97,9 @@ vi.mock('../AgentEditDialog', async () => {
               <DialogTitle>Edit agent</DialogTitle>
               <button type="button" onClick={() => onOpenChange(false)}>
                 close
+              </button>
+              <button type="button" onClick={() => onCloseForNavigation?.()}>
+                close for navigation
               </button>
             </DialogContent>
           </Dialog>
@@ -209,6 +219,58 @@ describe('ResourceEditDialogHost', () => {
 
     await act(() => vi.advanceTimersByTime(DIALOG_UNMOUNT_DELAY_MS))
     expect(mocks.onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it('clears the target immediately when closing for navigation', () => {
+    render(<ResourceEditDialogHost target={{ kind: 'agent', id: 'agent-1' }} onOpenChange={mocks.onOpenChange} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'close for navigation' }))
+
+    expect(mocks.onOpenChange).toHaveBeenCalledTimes(1)
+    expect(mocks.onOpenChange).toHaveBeenCalledWith(false)
+    expect(screen.getByTestId('agent-edit-dialog')).toHaveAttribute('data-open', 'false')
+  })
+
+  it('flushes a pending close when the host is hidden before the unmount delay expires', () => {
+    vi.useFakeTimers()
+
+    function Workspace() {
+      const [settings, setSettings] = useState(false)
+      const [target, setTarget] = useState<ResourceEditDialogTarget | null>(null)
+      return (
+        <>
+          {settings ? (
+            <button type="button" onClick={() => setSettings(false)}>
+              Back to workspace
+            </button>
+          ) : null}
+          <Activity mode={settings ? 'hidden' : 'visible'}>
+            <button type="button" onClick={() => setTarget({ kind: 'agent', id: 'agent-1' })}>
+              Edit agent
+            </button>
+            <span>{target ? 'Pending edit' : 'No pending edit'}</span>
+            <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
+          </Activity>
+          <button type="button" onClick={() => setSettings(true)}>
+            Open settings
+          </button>
+        </>
+      )
+    }
+
+    render(<Workspace />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'close' }))
+    expect(screen.getByText('Pending edit')).toBeVisible()
+
+    // Hiding the retained workspace cancels the delayed-clear timer; the
+    // pending close must flush instead of reopening the editor on return.
+    fireEvent.click(screen.getByRole('button', { name: 'Open settings' }))
+    expect(screen.getByText('No pending edit')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to workspace' }))
+    expect(screen.getByText('No pending edit')).toBeVisible()
+    expect(screen.queryByTestId('agent-edit-dialog')).not.toBeInTheDocument()
   })
 
   it('returns focus to the opener when closing leaves focus on <body>', async () => {
