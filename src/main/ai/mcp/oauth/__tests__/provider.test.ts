@@ -962,9 +962,9 @@ describe('McpOAuthClientProvider pre-configured OAuth & manual fallback', () => 
       scopes: ' read write '
     })
 
-    expect(provider.redirectUrl).toBe('http://127.0.0.1:8080/oauth/callback')
+    expect(provider.redirectUrl).toBe('http://localhost:8080/oauth/callback')
     expect(provider.clientMetadata).toMatchObject({
-      redirect_uris: ['http://127.0.0.1:8080/oauth/callback'],
+      redirect_uris: ['http://localhost:8080/oauth/callback'],
       token_endpoint_auth_method: 'client_secret_basic',
       scope: 'read write'
     })
@@ -1165,16 +1165,23 @@ describe('McpOAuthClientProvider pre-configured OAuth & manual fallback', () => 
   it('reports authorizationUrl when open succeeds or fails while onAuthorizationUrl is registered', async () => {
     const provider = new McpOAuthClientProvider({ serverUrlHash: 'manual-fallback', configDir })
     provider.prepareAuthorization = async () => undefined
+    // The provider stamps the pending authorization state onto the URL it opens.
+    const state = await provider.state()
     const seen: Array<{ url: string; browserOpened: boolean }> = []
     provider.onAuthorizationUrl = (info) => seen.push(info)
 
     openMock.mockResolvedValueOnce(undefined)
     await provider.redirectToAuthorization(new URL('https://auth.example.com/authorize?client_id=abc'))
-    expect(seen).toEqual([{ url: 'https://auth.example.com/authorize?client_id=abc', browserOpened: true }])
+    expect(seen).toEqual([
+      { url: `https://auth.example.com/authorize?client_id=abc&state=${state}`, browserOpened: true }
+    ])
 
     openMock.mockRejectedValueOnce(new Error('No browser available'))
     await provider.redirectToAuthorization(new URL('https://auth.example.com/authorize?client_id=def'))
-    expect(seen[1]).toEqual({ url: 'https://auth.example.com/authorize?client_id=def', browserOpened: false })
+    expect(seen[1]).toEqual({
+      url: `https://auth.example.com/authorize?client_id=def&state=${state}`,
+      browserOpened: false
+    })
 
     provider.onAuthorizationUrl = undefined
     openMock.mockRejectedValueOnce(new Error('Still no browser'))
