@@ -112,18 +112,24 @@ it('projects one workspace read into a badge and a GenUI action tied to the exac
   expect(summary.actions[0].target).toEqual(selected)
   expect(JSON.stringify(summary.summary)).not.toContain(selected.account)
   expect(summary.summaryCount).toBe(1)
-  expect(summary.summary?.elements.some((node) => node.type === 'Table')).toBe(false)
+  expect(summary.header).toBeUndefined()
+  expect(summary.summary?.elements.filter((node) => node.type === 'Button')).toHaveLength(1)
+  expect(button?.props).toMatchObject({ label: '#42 Use snapshots · Failed' })
+  const text = summary.summary?.elements.filter((node) => node.type === 'Text').map((node) => node.props)
+  expect(text).toEqual([
+    expect.objectContaining({ text: 'Use snapshots', lineClamp: 2 }),
+    expect.objectContaining({ text: '#42' }),
+    expect.objectContaining({ text: en['pr.checks.state.failure'] })
+  ])
   expect(summary.summary?.elements.find((node) => node.type === 'Icon')?.props).toMatchObject({ tone: 'error' })
-  expect(summary.header?.elements.find((node) => node.type === 'Button')?.props).toMatchObject({
-    label: en['header.quick.view_pr'],
-    actionRef: summary.actions[0].ref
-  })
   pass()
   const next = await surfaces.read({ ...scope, locale: 'zh-cn' }, signal)
   expect(next.badge?.tone).toBe('success')
   expect(next.actions[0]).toEqual(summary.actions[0])
-  expect(JSON.stringify(next.header)).toContain(zh['header.quick.view_pr'])
-  expect(JSON.stringify(next.summary)).toContain(zh['pr.checks.state.success'])
+  expect(next.header).toBeUndefined()
+  expect(next.summary?.elements).toContainEqual(
+    expect.objectContaining({ type: 'Text', props: expect.objectContaining({ text: zh['pr.checks.state.success'] }) })
+  )
 })
 it('offers creation on an empty branch without treating a saved review as the current PR', async () => {
   const { workspace, bound, surfaces } = fixture(null)

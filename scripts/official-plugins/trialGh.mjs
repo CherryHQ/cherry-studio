@@ -11,7 +11,7 @@ const rollup = {
   contexts: {
     ...(state === 'more-checks' && { totalCount: 1001 }),
     nodes:
-      changed || state === 'green' || state === 'more-checks'
+      changed || state === 'green' || state === 'all-passed' || state === 'more-checks'
         ? [check('tests', 'SUCCESS')]
         : [check('tests', 'FAILURE'), check('build', 'FAILURE')]
   }
@@ -67,10 +67,11 @@ const pullRequest = {
 }
 
 const current =
-  state === 'reorder' || state === 'relogin'
+  state === 'reorder' || state === 'relogin' || state === 'all-passed'
     ? {
         ...pullRequest,
         id: 'pr-43',
+        commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [check('tests', 'SUCCESS')] } } } }] },
         number: 43,
         title: 'Update widget spacing',
         url: 'https://github.com/trial/widgets/pull/43'

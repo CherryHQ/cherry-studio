@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "Δημοσίευση κλάδου",
   "header.quick.pull": "Pull",
   "header.quick.push": "Push",
-  "header.quick.view_pr": "Προβολή PR",
   "header.status.conflicts": "Επιλύστε τις διενέξεις πριν από commit ή pull",
   "header.status.dirty_count": "{{count}} αλλαγές",
   "header.status.synced": "Ενημερωμένο",

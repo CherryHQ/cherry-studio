@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "ブランチを公開",
   "header.quick.pull": "プル",
   "header.quick.push": "プッシュ",
-  "header.quick.view_pr": "PR を表示",
   "header.status.conflicts": "コミットまたはプルする前に競合を解決してください",
   "header.status.dirty_count": "{{count}} 件の変更",
   "header.status.synced": "最新",
