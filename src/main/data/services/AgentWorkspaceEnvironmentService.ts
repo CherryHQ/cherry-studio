@@ -271,6 +271,17 @@ export class AgentWorkspaceEnvironmentService {
       .map(rowToAgentWorkspaceEnvironment)
   }
 
+  /** Storage guards need path identity, including released rows that may still have files. */
+  listStoragePaths() {
+    const { id, path, releasedAt } = agentWorkspaceEnvironmentTable
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ id, path, releasedAt })
+      .from(agentWorkspaceEnvironmentTable)
+      .all()
+  }
+
   /** Paths of all unreleased environments across workspaces. */
   listActivePaths(): string[] {
     return application

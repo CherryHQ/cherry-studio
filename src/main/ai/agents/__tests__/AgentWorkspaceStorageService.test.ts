@@ -62,6 +62,31 @@ describe(`workspace storage protocol (${process.platform})`, () => {
   const hold = (cwd: string) =>
     service.acquireUsage({ sessionId: workspace.id, cwd, owner: { kind: 'runtime', contextId: 'test' } })
 
+  it('keeps removal and terminal leases mutually exclusive but allows ordinary provisioning', async () => {
+    const terminal = await service.acquireUsage({
+      sessionId: workspace.id,
+      cwd: root,
+      owner: { kind: 'terminal', resourceId: crypto.randomUUID(), generation: crypto.randomUUID() }
+    })
+    const release = service.reserveRemovalPath(workspace.path)
+    try {
+      await expect(hold(workspace.path)).rejects.toThrow('reclaim')
+      expect(release.isCurrent()).toBe(true)
+      service.observeUsageCwd(terminal, workspace.path)
+      expect(release.isCurrent()).toBe(false)
+    } finally {
+      release()
+    }
+    service.markUsageUnconfirmed(terminal)
+    expect(() => service.reserveRemovalPath(workspace.path)).toThrow('in use')
+    service.reserveEnvironmentPath(workspace.path)()
+    service.releaseUsage(terminal)
+    const id = await hold(workspace.path)
+    expect(() => service.reserveRemovalPath(workspace.path)).toThrow('in use')
+    service.releaseUsage(id)
+    service.reserveRemovalPath(workspace.path)()
+  })
+
   it('reclaims an unrelated sibling even with an unconfirmed owner and a stale journal', async () => {
     await writeFile(path.join(root, 'workspace-usage.json'), '{truncated')
     const id = await hold(workspace.path + '-other')
