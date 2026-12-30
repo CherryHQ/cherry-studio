@@ -146,7 +146,9 @@ export function parseInsufficientCreditMaxTokens(text: string): { requested: num
 
 export function isQuotaErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
-  return isQuotaExhaustionMessage(msg) || msg.includes('billing') || msg.includes('payment')
+  // Upgrade links in rate-limit responses do not establish an exhausted balance.
+  const billingText = RATE_LIMIT_STATEMENT.test(msg) ? msg.replace(/https?:\/\/[^\s"'<>]+/g, '') : msg
+  return isQuotaExhaustionMessage(msg) || billingText.includes('billing') || billingText.includes('payment')
 }
 
 // A provider that rejects the image data itself can still headline the error "too many requests".
@@ -747,6 +749,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   if (
     status === 404 ||
     msg.includes('model_not_found') ||
+    msg.includes('模型不存在') ||
     /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg) ||
     (status === undefined && isUnloadedModelMessage(rawText)) ||
     (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))
