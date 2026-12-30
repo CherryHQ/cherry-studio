@@ -9,7 +9,6 @@ export const rendererPerfBaseline = {
     'src/renderer/components/McpInteractionHost.tsx': ['McpComposerContext'],
     'src/renderer/components/NotificationCenter.tsx': ['NotificationCenterContext'],
     'src/renderer/components/ThemeProvider.tsx': ['ThemeContext'],
-    'src/renderer/components/layout/TabsProvider.tsx': ['TabsContext'],
     'src/renderer/pages/agents/components/AgentRightPane/AgentRightPane.tsx': ['DesktopControlsContext'],
     'src/renderer/pages/agents/components/AgentRightPane/SessionMcpConnectorsSection.tsx': [
       'SessionMcpActivityContext'
@@ -88,23 +87,11 @@ export const rendererPerfBaseline = {
       'write:activeExecutionsRef',
       'write:awaitingApprovalAnchorsRef'
     ],
-    'src/renderer/components/chat/messages/hooks/useMessageSelectionController.ts': [
-      'write:latestExportDataRef',
-      'write:latestDeleteDataRef',
-      'write:latestSelectableIdsRef'
-    ],
     'src/renderer/components/chat/messages/list/MessageListSearch.tsx': [
       'write:searchSourceRef',
       'write:currentRef',
       'write:rebuildMountedHighlightsRef',
       'write:syncPendingNavigationRef'
-    ],
-    'src/renderer/components/chat/messages/list/chatVirtualizerRuntime.tsx': [
-      'write:itemsRef',
-      'write:getItemKeyRef',
-      'write:renderItemRef',
-      'write:bottomFollowInsetRef',
-      'write:onReachTopRef'
     ],
     'src/renderer/components/chat/messages/list/useScrollPositionMemory.ts': ['write:inputsRef'],
     'src/renderer/components/chat/panes/ArtifactPane.tsx': [
@@ -368,7 +355,6 @@ export const rendererPerfBaseline = {
     'src/renderer/pages/extensions/skills/SkillFileBrowser.tsx': ['write:selectedFileRef', 'write:flushRef'],
     'src/renderer/pages/files/FilesPage.tsx': ['write:stableRef'],
     'src/renderer/pages/home/Tabs/components/topics/Topics.tsx': ['write:topicItemsReconciliationRef'],
-    'src/renderer/pages/home/hooks/useChatWriteActions.ts': ['write:currentTopicIdRef'],
     'src/renderer/pages/home/useChatRuntimeState.ts': [
       'write:currentTopicIdRef',
       'write:branchActiveExecutionsRef',
@@ -524,13 +510,6 @@ export const rendererPerfBaseline = {
       'scrollWidth',
       'clientWidth'
     ],
-    'src/renderer/components/composer/useComposerEditorFrameSizing.ts': [
-      'clientHeight',
-      'getBoundingClientRect',
-      'offsetHeight',
-      'offsetHeight',
-      'offsetHeight'
-    ],
     'src/renderer/components/composer/variants/AskUserQuestionComposer.tsx': ['clientHeight', 'getComputedStyle'],
     'src/renderer/components/composer/variants/PermissionRequestComposer.tsx': ['clientWidth'],
     'src/renderer/components/diff/DiffFileSection.tsx': ['getBoundingClientRect'],
@@ -649,24 +628,6 @@ export const rendererPerfBaseline = {
         refs: 7
       }
     },
-    'src/renderer/components/chat/messages/hooks/useMessageExportActions.ts': {
-      useMessageExportActions: {
-        callbacks: 13,
-        refs: 6
-      }
-    },
-    'src/renderer/components/chat/messages/hooks/useMessageSelectionController.ts': {
-      useMessageSelectionController: {
-        callbacks: 11,
-        refs: 11
-      }
-    },
-    'src/renderer/components/chat/messages/list/chatVirtualizerRuntime.tsx': {
-      useChatVirtualizerRuntime: {
-        callbacks: 53,
-        refs: 86
-      }
-    },
     'src/renderer/components/chat/panes/useArtifactPanePreviewNavigation.ts': {
       useArtifactPanePreviewNavigation: {
         callbacks: 9,
@@ -695,12 +656,6 @@ export const rendererPerfBaseline = {
       ComposerTokenHoverPopover: {
         callbacks: 16,
         refs: 17
-      }
-    },
-    'src/renderer/components/composer/useComposerEditorFrameSizing.ts': {
-      useComposerEditorFrameSizing: {
-        callbacks: 12,
-        refs: 11
       }
     },
     'src/renderer/components/composer/variants/AgentComposer.tsx': {
@@ -751,12 +706,6 @@ export const rendererPerfBaseline = {
         refs: 13
       }
     },
-    'src/renderer/components/layout/TabsProvider.tsx': {
-      TabsProvider: {
-        callbacks: 19,
-        refs: 24
-      }
-    },
     'src/renderer/components/quickAssistant/home/QuickAssistantView.tsx': {
       QuickAssistantView: {
         callbacks: 13,
@@ -778,12 +727,6 @@ export const rendererPerfBaseline = {
     'src/renderer/hooks/doctor/useDoctorController.ts': {
       useDoctorController: {
         callbacks: 13,
-        refs: 5
-      }
-    },
-    'src/renderer/hooks/useAgentSessionParts.ts': {
-      useAgentSessionParts: {
-        callbacks: 16,
         refs: 5
       }
     },
@@ -869,18 +812,6 @@ export const rendererPerfBaseline = {
       Topics: {
         callbacks: 43,
         refs: 19
-      }
-    },
-    'src/renderer/pages/home/hooks/useChatWriteActions.ts': {
-      useChatWriteActions: {
-        callbacks: 14,
-        refs: 7
-      }
-    },
-    'src/renderer/pages/home/hooks/useTopicMessagesCache.ts': {
-      useTopicMessagesCache: {
-        callbacks: 12,
-        refs: 9
       }
     },
     'src/renderer/pages/home/messages/homeMessageListAdapter.tsx': {

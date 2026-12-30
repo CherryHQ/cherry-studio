@@ -189,6 +189,842 @@ function keysMatchAt(container: readonly string[], candidate: readonly string[],
   return candidate.every((key, index) => container[index + offset] === key)
 }
 
+interface ChatVirtualizerControllerDeps<T> {
+  items: T[]
+  getItemKey(item: T, index: number): string
+  onReachTop?: () => void
+  hasMoreTop: boolean
+  topReachOverscanItems: number
+  topPadding: number
+  topicId?: string
+  scrollerRef: RefObject<HTMLDivElement | null>
+  contentRef: RefObject<HTMLDivElement | null>
+  freezeSpacerRef: RefObject<HTMLDivElement | null>
+  vlistHandleRef: RefObject<VListHandle | null>
+  smoothScroll: ReturnType<typeof useSmoothScrollAnimation>
+  viewportFollow: ReturnType<typeof useViewportFollowState>
+  autoStick: ReturnType<typeof useAutoStickToBottom>
+  saveScrollPosition: (immediate?: boolean) => void
+  setIsScrollToBottomButtonVisible: (visible: boolean) => void
+  explicitNavigationBaseRef: RefObject<ExplicitNavigationBase | null>
+  bottomFollowInsetRef: RefObject<number>
+}
+
+class ChatVirtualizerController<T> {
+  private readonly depsRef: RefObject<ChatVirtualizerControllerDeps<T>>
+  private bottomScrollAnimating = false
+  private isScrollToBottomButtonVisible = false
+  // Viewport freeze anchor while the user drives. Stable item identity survives
+  // history prepends; a visible DOM element preserves position through reflow
+  // inside one large MessageGroup. The item-relative offset is the fallback when
+  // that element is replaced or virtualized.
+  private freezeAnchor: FreezeAnchor | null = null
+  // Temporary bottom slack keeps the old scroll range available when a collapse
+  // or late render makes content shorter while the user owns the viewport.
+  private freezeSpacerHeight = 0
+  private freezeBaselineScrollHeight: number | null = null
+  // Pending input only starts a genuine scroll gesture when a matching scroll arrives.
+  // Trackpad/keyboard motion then remains active until scrollend; a native drag has its own latch.
+  private pendingUserInput: PendingUserInput | null = null
+  private userScrollGesture = false
+  private scrollbarDragActive = false
+  private autoscrollActive = false
+  private autoscrollCandidate = false
+  private autoscrollCandidateTimer: ReturnType<typeof setTimeout> | null = null
+  private autoscrollIdleTimer: ReturnType<typeof setTimeout> | null = null
+  private autoscrollSuppressConfirm = false
+  private autoscrollSuppressTimer: ReturnType<typeof setTimeout> | null = null
+  private readNavigationActive = false
+  private lastScrollOffset = 0
+  private autoStickFrame: number | null = null
+
+  readonly scrollerProps: ScrollerEventHandlers
+
+  constructor(depsRef: RefObject<ChatVirtualizerControllerDeps<T>>) {
+    this.depsRef = depsRef
+    this.scrollerProps = {
+      onWheel: (event) => this.notifyWheelIntent(event.deltaY),
+      onScroll: () => this.onScroll(),
+      onScrollEnd: () => this.onScrollEnd(),
+      onResize: () => this.handleContentResize()
+    }
+  }
+
+  private cancelBottomScroll(): void {
+    const wasAnimating = this.bottomScrollAnimating
+    this.bottomScrollAnimating = false
+    /**
+     * @quirk virtua-cancel-scroll-on-reading: Cancel Virtua's 150ms scrollToIndex retry loop via patched VirtualizerHandle.cancelScroll()
+     * @why Virtua's scrollToIndex stays subscribed to UPDATE_SIZE_EVENT for 150ms (resetting on each resize) and scrollTo(scrollTop) starts a new 150ms loop instead of cancelling
+     * @revisit When upstream virtua exposes VirtualizerHandle.cancelScroll()
+     */
+    this.depsRef.current.vlistHandleRef.current?.cancelScroll?.()
+    if (!wasAnimating) return
+    const scroller = this.depsRef.current.scrollerRef.current
+    if (scroller) scroller.scrollTo?.({ top: scroller.scrollTop, behavior: 'instant' })
+  }
+
+  private clearAutoscrollSuppressTimer(): void {
+    if (this.autoscrollSuppressTimer) {
+      clearTimeout(this.autoscrollSuppressTimer)
+      this.autoscrollSuppressTimer = null
+    }
+    this.autoscrollSuppressConfirm = false
+  }
+
+  private suppressNextAutoscrollConfirm(): void {
+    this.autoscrollSuppressConfirm = true
+    if (this.autoscrollSuppressTimer) {
+      clearTimeout(this.autoscrollSuppressTimer)
+    }
+    this.autoscrollSuppressTimer = setTimeout(() => {
+      this.autoscrollSuppressConfirm = false
+      this.autoscrollSuppressTimer = null
+    }, 50)
+  }
+
+  private isUserScrollIntentPending(direction: ScrollDirection = 'none'): boolean {
+    if (this.autoscrollActive) return true
+    const input = this.pendingUserInput
+    if (!input) return false
+    const directionMatches = input.direction === 'none' || direction === 'none' || input.direction === direction
+    return performance.now() - input.at < USER_SCROLL_INPUT_WINDOW_MS && directionMatches
+  }
+
+  findDataIndexByKey = (key: string): number => {
+    const { items, getItemKey } = this.depsRef.current
+    for (let i = 0; i < items.length; i++) {
+      if (getItemKey(items[i], i) === key) return i
+    }
+    return -1
+  }
+
+  getDataKeyAtIndex = (index: number): string | null => {
+    const { items, getItemKey } = this.depsRef.current
+    if (index < 0 || index >= items.length) return null
+    return getItemKey(items[index], index)
+  }
+
+  private rememberNavigationBase(key: string, instant = false): void {
+    const { scrollerRef, explicitNavigationBaseRef, topicId } = this.depsRef.current
+    if (!scrollerRef.current || this.findDataIndexByKey(key) < 0) return
+    explicitNavigationBaseRef.current = { key, topicId, instant }
+  }
+
+  getNavigationBaseKey = (): string | null => {
+    const { viewportFollow, items, explicitNavigationBaseRef, topicId } = this.depsRef.current
+    if (viewportFollow.isFollowing()) {
+      return this.getDataKeyAtIndex(items.length - 1)
+    }
+    const base = explicitNavigationBaseRef.current
+    if (!base) return null
+    if (base.topicId !== topicId || this.findDataIndexByKey(base.key) < 0) {
+      explicitNavigationBaseRef.current = null
+      return null
+    }
+    return base.key
+  }
+
+  private setFreezeSpacerHeight(height: number): void {
+    const next = Math.max(0, height)
+    if (Math.abs(next - this.freezeSpacerHeight) <= FREEZE_REASSERT_TOLERANCE_PX) return
+    this.freezeSpacerHeight = next
+    this.depsRef.current.bottomFollowInsetRef.current = next
+    if (this.depsRef.current.freezeSpacerRef.current) {
+      this.depsRef.current.freezeSpacerRef.current.style.height = `${next}px`
+    }
+  }
+
+  private getNaturalScrollHeight(): number {
+    const el = this.depsRef.current.scrollerRef.current
+    return el ? Math.max(el.clientHeight, el.scrollHeight - this.freezeSpacerHeight) : 0
+  }
+
+  private maintainFreezeScrollRange(): void {
+    const naturalHeight = this.getNaturalScrollHeight()
+    const baseline = this.freezeBaselineScrollHeight ?? naturalHeight
+    this.freezeBaselineScrollHeight = baseline
+    this.setFreezeSpacerHeight(Math.max(0, baseline - naturalHeight))
+  }
+
+  private clearFreeze(): void {
+    this.freezeAnchor = null
+    this.freezeBaselineScrollHeight = null
+    this.pendingUserInput = null
+    this.userScrollGesture = false
+    this.setFreezeSpacerHeight(0)
+  }
+
+  private hideScrollToBottomButton(): void {
+    if (!this.isScrollToBottomButtonVisible) return
+    this.isScrollToBottomButtonVisible = false
+    this.depsRef.current.setIsScrollToBottomButtonVisible(false)
+  }
+
+  stickToEffectiveBottom = (behavior: ScrollBehavior = 'instant'): void => {
+    const { scrollerRef, vlistHandleRef, items, smoothScroll, bottomFollowInsetRef } = this.depsRef.current
+    const el = scrollerRef.current
+    const handle = vlistHandleRef.current
+    if (!el || !handle || items.length === 0) return
+    if (this.bottomScrollAnimating && behavior !== 'smooth') return
+    smoothScroll.cancel()
+    // Streaming updates follow the live edge through virtua's cached item offsets.
+    // Measuring the scroller here would force style and layout on every mutation.
+    const needsGeometry = behavior === 'smooth' || this.autoscrollCandidate || this.autoscrollActive
+    if (needsGeometry) {
+      const target = getRealBottom(el, bottomFollowInsetRef.current)
+      const isAwayFromBottom = Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX
+      if (isAwayFromBottom) {
+        this.suppressNextAutoscrollConfirm()
+      }
+      // Virtua must own the scroll so pending measurements cannot discard
+      // historical rows as though the user had scrolled past them.
+      this.bottomScrollAnimating = behavior === 'smooth' && isAwayFromBottom
+    } else {
+      this.bottomScrollAnimating = false
+    }
+    /**
+     * @quirk virtua-scroll-to-index-bottom: Follow bottom via VirtualizerHandle.scrollToIndex(lastIndex, { align: 'end' }) instead of setting DOM scrollTop
+     * @why Writing DOM scrollTop directly overshoots unmeasured rows and causes Virtua to drop trailing buffer and unmount historical messages
+     * @revisit Permanent Virtua programmatic scroll contract
+     */
+    handle.scrollToIndex(items.length - 1, { align: 'end', smooth: this.bottomScrollAnimating })
+    if (
+      this.bottomScrollAnimating &&
+      Math.abs(getDistanceToBottom(el, bottomFollowInsetRef.current)) <= FREEZE_REASSERT_TOLERANCE_PX
+    ) {
+      this.bottomScrollAnimating = false
+    }
+    this.lastScrollOffset = el.scrollTop
+    this.hideScrollToBottomButton()
+  }
+
+  cancelAutoStickFrame(): void {
+    if (this.autoStickFrame === null) return
+    cancelAnimationFrame(this.autoStickFrame)
+    this.autoStickFrame = null
+  }
+
+  flushAutoStick(): void {
+    this.cancelAutoStickFrame()
+    this.depsRef.current.autoStick.onContentSizeChange()
+  }
+
+  requestAutoStick(): void {
+    if (this.autoStickFrame !== null) return
+    this.autoStickFrame = requestAnimationFrame(() => {
+      this.autoStickFrame = null
+      this.depsRef.current.autoStick.onContentSizeChange()
+    })
+  }
+
+  private updateScrollToBottomButtonVisibility(): void {
+    const { scrollerRef, bottomFollowInsetRef, setIsScrollToBottomButtonVisible } = this.depsRef.current
+    const el = scrollerRef.current
+    const nextVisible = el ? isMoreThanOneViewportFromBottom(el, bottomFollowInsetRef.current) : false
+    if (this.isScrollToBottomButtonVisible === nextVisible) return
+    this.isScrollToBottomButtonVisible = nextVisible
+    setIsScrollToBottomButtonVisible(nextVisible)
+  }
+
+  private resolveSemanticAnchor(preferredAnchor?: Element | null) {
+    const scroller = this.depsRef.current.scrollerRef.current
+    if (!scroller) return null
+    let candidate = preferredAnchor
+    if (!candidate) {
+      const rect = scroller.getBoundingClientRect()
+      candidate = scroller.ownerDocument.elementFromPoint?.(rect.left + rect.width / 2, rect.top + 1) ?? null
+    }
+    const htmlCandidate = candidate instanceof HTMLElement ? candidate : candidate?.parentElement
+    if (!htmlCandidate || !scroller.contains(htmlCandidate)) return null
+    const itemElement = htmlCandidate.closest<HTMLElement>('[data-message-key]')
+    const itemKey = itemElement?.dataset.messageKey
+    if (!itemElement || !itemKey) return null
+    const semanticCandidate = htmlCandidate.closest<HTMLElement>(FREEZE_SEMANTIC_ANCHOR_SELECTOR) ?? htmlCandidate
+    if (!itemElement.contains(semanticCandidate)) return null
+    return {
+      element: findOutermostVerticalScrollContainer(semanticCandidate, itemElement) ?? semanticCandidate,
+      itemKey
+    }
+  }
+
+  private captureFreezeAnchor(preferredAnchor?: Element | null): void {
+    const { scrollerRef, vlistHandleRef, items, topPadding } = this.depsRef.current
+    const el = scrollerRef.current
+    const handle = vlistHandleRef.current
+    if (!el || !handle) return
+    // A user message grows above its bottom toggle. Only top disclosures reveal a row below.
+    const trigger = preferredAnchor?.hasAttribute('data-expands-down')
+      ? preferredAnchor.querySelector<HTMLElement>('[aria-expanded]')
+      : null
+    const semantic = this.resolveSemanticAnchor(trigger ?? preferredAnchor)
+    const visibleIndex = handle.findItemIndex(el.scrollTop)
+    const fallbackIndex = Math.min(Math.max(visibleIndex, 0), items.length - 1)
+    const semanticIndex = semantic ? this.findDataIndexByKey(semantic.itemKey) : -1
+    const itemIndex = semanticIndex >= 0 ? semanticIndex : fallbackIndex
+    const itemKey = this.getDataKeyAtIndex(itemIndex)
+    if (!itemKey) {
+      this.freezeAnchor = null
+      return
+    }
+    const scrollerTop = el.getBoundingClientRect().top
+    const element = semantic?.element ?? null
+    // Reserve one row below a newly opened trigger. Never recenter a reader's viewport.
+    let top = element ? element.getBoundingClientRect().top - scrollerTop : null
+    if (top !== null && trigger?.getAttribute('aria-expanded') === 'false') {
+      const available = el.clientHeight - trigger.getBoundingClientRect().height - 36
+      top = Math.min(top, Math.max(0, available))
+    }
+    this.freezeAnchor = {
+      itemKey,
+      offsetInItem: el.scrollTop - (Math.max(0, topPadding) + handle.getItemOffset(itemIndex)),
+      element,
+      elementViewportTop: top
+    }
+  }
+
+  private reassertFreeze(): void {
+    const { scrollerRef, contentRef, vlistHandleRef, smoothScroll, topPadding } = this.depsRef.current
+    const frozen = this.freezeAnchor
+    const el = scrollerRef.current
+    const content = contentRef.current
+    const handle = vlistHandleRef.current
+    if (!frozen || !el || !handle) return
+    if (smoothScroll.isAnimating() || this.userScrollGesture || this.scrollbarDragActive || this.autoscrollActive)
+      return
+
+    const itemIndex = this.findDataIndexByKey(frozen.itemKey)
+    if (itemIndex < 0) {
+      this.freezeAnchor = null
+      return
+    }
+
+    const elementItemKey = frozen.element?.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey
+    if (
+      frozen.element &&
+      frozen.elementViewportTop != null &&
+      frozen.element.isConnected &&
+      content?.contains(frozen.element) &&
+      frozen.element.getClientRects().length > 0 &&
+      elementItemKey === frozen.itemKey
+    ) {
+      const currentTop = frozen.element.getBoundingClientRect().top - el.getBoundingClientRect().top
+      const drift = currentTop - frozen.elementViewportTop
+      if (Math.abs(drift) > FREEZE_REASSERT_TOLERANCE_PX) {
+        this.suppressNextAutoscrollConfirm()
+        el.scrollTop += drift
+      }
+      return
+    }
+
+    const target = Math.max(0, topPadding) + handle.getItemOffset(itemIndex) + frozen.offsetInItem
+    if (Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX) {
+      this.suppressNextAutoscrollConfirm()
+      el.scrollTop = target
+    }
+  }
+
+  takeUserControl = (reason: ReadingReason, preferredAnchor?: Element | null): void => {
+    const { smoothScroll, viewportFollow } = this.depsRef.current
+    if (reason !== 'user-scrolled-up') {
+      this.pendingUserInput = null
+      this.userScrollGesture = false
+    }
+    this.readNavigationActive = false
+    this.cancelBottomScroll()
+    smoothScroll.cancel()
+    const wasFollowing = viewportFollow.isFollowing()
+    viewportFollow.enterReading(reason)
+    if (wasFollowing || this.freezeBaselineScrollHeight === null) {
+      this.setFreezeSpacerHeight(0)
+      this.freezeBaselineScrollHeight = this.getNaturalScrollHeight()
+    }
+    this.captureFreezeAnchor(preferredAnchor)
+    this.updateScrollToBottomButtonVisibility()
+  }
+
+  markUserInput = (direction: ScrollDirection = 'none'): void => {
+    if (this.bottomScrollAnimating) this.takeUserControl('navigation')
+    this.pendingUserInput = { at: performance.now(), direction }
+  }
+
+  beginScrollbarDrag = (): void => {
+    this.scrollbarDragActive = true
+    this.markUserInput()
+  }
+
+  private beginUserScrollGesture(): void {
+    if (this.userScrollGesture) return
+    this.depsRef.current.explicitNavigationBaseRef.current = null
+    this.cancelBottomScroll()
+    // Any slack belongs to the old resting position. Once the user moves the
+    // native thumb, its live scroll range must be the only range in play.
+    this.setFreezeSpacerHeight(0)
+    this.freezeBaselineScrollHeight = this.getNaturalScrollHeight()
+    this.userScrollGesture = true
+  }
+
+  private settleUserScrollGesture(): void {
+    // Native wheel/key input can produce several scroll frames before settling.
+    this.pendingUserInput = null
+    if (this.depsRef.current.viewportFollow.isFollowing() || !this.userScrollGesture) {
+      this.userScrollGesture = false
+      return
+    }
+    // Rebase after virtua has measured the newly visited rows. Carrying the
+    // pre-drag estimate forward creates phantom range when the thumb reverses.
+    this.setFreezeSpacerHeight(0)
+    this.freezeBaselineScrollHeight = this.getNaturalScrollHeight()
+    this.captureFreezeAnchor()
+    this.userScrollGesture = false
+  }
+
+  endScrollbarDrag = (): void => {
+    if (!this.scrollbarDragActive) return
+    this.scrollbarDragActive = false
+    this.settleUserScrollGesture()
+  }
+
+  private clearAutoscrollCandidateTimer(): void {
+    if (this.autoscrollCandidateTimer) {
+      clearTimeout(this.autoscrollCandidateTimer)
+      this.autoscrollCandidateTimer = null
+    }
+  }
+
+  private clearAutoscrollIdleTimer(): void {
+    if (this.autoscrollIdleTimer) {
+      clearTimeout(this.autoscrollIdleTimer)
+      this.autoscrollIdleTimer = null
+    }
+  }
+
+  private endAutoscrollInternal(): void {
+    if (!this.autoscrollActive) return
+    this.autoscrollActive = false
+    this.clearAutoscrollIdleTimer()
+    this.clearAutoscrollSuppressTimer()
+    this.pendingUserInput = null
+    this.settleUserScrollGesture()
+  }
+
+  dismissAutoscroll = (): void => {
+    const wasCandidate = this.autoscrollCandidate
+    const wasActive = this.autoscrollActive
+    if (!wasCandidate && !wasActive) return
+    this.autoscrollCandidate = false
+    this.clearAutoscrollCandidateTimer()
+    this.clearAutoscrollSuppressTimer()
+    if (wasActive) {
+      this.endAutoscrollInternal()
+    }
+  }
+
+  private beginAutoscroll(): void {
+    this.autoscrollCandidate = false
+    this.clearAutoscrollCandidateTimer()
+    this.clearAutoscrollSuppressTimer()
+    if (this.autoscrollActive) {
+      this.clearAutoscrollIdleTimer()
+    } else {
+      this.autoscrollActive = true
+    }
+    this.markUserInput()
+    this.clearAutoscrollIdleTimer()
+    this.autoscrollIdleTimer = setTimeout(() => {
+      this.autoscrollIdleTimer = null
+      if (!this.autoscrollActive) return
+      this.autoscrollActive = false
+      this.autoscrollCandidate = true
+      this.clearAutoscrollCandidateTimer()
+      this.autoscrollCandidateTimer = setTimeout(() => {
+        this.autoscrollCandidate = false
+        this.autoscrollCandidateTimer = null
+        this.clearAutoscrollSuppressTimer()
+        this.pendingUserInput = null
+        this.settleUserScrollGesture()
+      }, AUTOSCROLL_CANDIDATE_MS)
+      this.pendingUserInput = null
+    }, AUTOSCROLL_IDLE_MS)
+  }
+
+  armAutoscrollCandidate = (): void => {
+    if (this.autoscrollCandidate || this.autoscrollActive) {
+      this.dismissAutoscroll()
+      return
+    }
+    this.autoscrollCandidate = true
+    this.clearAutoscrollCandidateTimer()
+    this.autoscrollCandidateTimer = setTimeout(() => {
+      this.autoscrollCandidate = false
+      this.autoscrollCandidateTimer = null
+    }, AUTOSCROLL_CANDIDATE_MS)
+  }
+
+  confirmAutoscroll = (): void => {
+    if (this.autoscrollSuppressConfirm) return
+    if (!this.autoscrollCandidate && !this.autoscrollActive) return
+    this.beginAutoscroll()
+  }
+
+  clearAutoscrollTimers = (): void => {
+    this.clearAutoscrollCandidateTimer()
+    this.clearAutoscrollIdleTimer()
+    this.clearAutoscrollSuppressTimer()
+  }
+
+  private enterFollowingMode(reason: FollowingReason): void {
+    this.depsRef.current.explicitNavigationBaseRef.current = null
+    this.depsRef.current.viewportFollow.enterFollowing(reason)
+    this.clearFreeze()
+  }
+
+  private prepareReadingNavigation(): void {
+    this.cancelBottomScroll()
+    this.depsRef.current.viewportFollow.enterReading('navigation')
+    this.clearFreeze()
+  }
+
+  enterReadingForRestore = (): void => {
+    this.depsRef.current.viewportFollow.enterReading('restored-anchor')
+    this.clearFreeze()
+  }
+
+  settleReadingRestore = (): void => {
+    this.freezeBaselineScrollHeight = this.getNaturalScrollHeight()
+    this.captureFreezeAnchor()
+  }
+
+  enterFollowingAfterRestore = (): void => {
+    this.enterFollowingMode('restored-bottom')
+  }
+
+  handleContentResize = (): void => {
+    const isReading = !this.depsRef.current.viewportFollow.isFollowing()
+    const shouldHoldRestingViewport =
+      isReading && !this.userScrollGesture && !this.scrollbarDragActive && !this.autoscrollActive
+    if (shouldHoldRestingViewport) {
+      // Restore range from the currently committed DOM before re-asserting
+      // scrollTop. Disclosure collapse may already have let the browser clamp
+      // the frozen viewport.
+      this.maintainFreezeScrollRange()
+    }
+    this.flushAutoStick()
+    if (shouldHoldRestingViewport) {
+      // The single writer while the user drives: hold the frozen viewport
+      // against whatever just resized (streaming growth, block toggles,
+      // composer/viewport changes, async renders).
+      this.maintainFreezeScrollRange()
+      // A fresh keyboard/pointer intent means a native scroll is in flight
+      // but the gesture latch is not set yet (onScroll hasn't fired).
+      // Suppress the snap-back so the native scroll can land; onScroll will
+      // call beginUserScrollGesture() once it observes the real offset.
+      if (!this.isUserScrollIntentPending()) {
+        this.reassertFreeze()
+      }
+    }
+    if (!this.depsRef.current.viewportFollow.isFollowing()) this.updateScrollToBottomButtonVisibility()
+  }
+
+  notifyWheelIntent = (deltaY: number): void => {
+    const dir = getScrollDirection(deltaY)
+    if (this.readNavigationActive && dir !== 'none') {
+      this.takeUserControl('navigation')
+    }
+    this.markUserInput(dir)
+    if (this.depsRef.current.smoothScroll.isAnimating() && dir === 'up') {
+      this.depsRef.current.smoothScroll.cancel()
+    }
+  }
+
+  scrollByWheel = (deltaY: number): boolean => {
+    const scroller = this.depsRef.current.scrollerRef.current
+    if (!scroller) return false
+
+    const boundedDeltaY = clampForwardedWheelDelta(deltaY)
+    this.notifyWheelIntent(boundedDeltaY)
+    scroller.scrollBy({ top: boundedDeltaY })
+    return true
+  }
+
+  private maybeNotifyReachTop(offset: number): void {
+    const { hasMoreTop, vlistHandleRef, topReachOverscanItems, onReachTop } = this.depsRef.current
+    if (!hasMoreTop) return
+    const handle = vlistHandleRef.current
+    if (!handle) return
+    const topmostIdx = handle.findItemIndex(offset)
+    if (topmostIdx < topReachOverscanItems) {
+      onReachTop?.()
+    }
+  }
+
+  private onScroll(): void {
+    const { scrollerRef, smoothScroll, bottomFollowInsetRef, viewportFollow, saveScrollPosition } = this.depsRef.current
+    const el = scrollerRef.current
+    if (!el) return
+    const offset = el.scrollTop
+    const delta = offset - this.lastScrollOffset
+    // Only a genuine user scroll (recent wheel / pointer / keyboard) is treated as
+    // intent. virtua's remeasure-compensation jumps and child `scrollIntoView`
+    // calls also fire scroll events, with no preceding input.
+    const currentPendingUserInput = this.pendingUserInput
+    const direction = getScrollDirection(delta)
+    const hasRecentUserScrollIntent = this.isUserScrollIntentPending(direction)
+    if (
+      currentPendingUserInput &&
+      performance.now() - currentPendingUserInput.at < USER_SCROLL_INPUT_WINDOW_MS &&
+      currentPendingUserInput.direction !== 'none' &&
+      direction !== 'none' &&
+      currentPendingUserInput.direction !== direction
+    ) {
+      this.pendingUserInput = null
+    }
+    const isUserInitiated =
+      this.scrollbarDragActive || this.autoscrollActive || this.userScrollGesture || hasRecentUserScrollIntent
+    if (hasRecentUserScrollIntent && currentPendingUserInput?.direction === 'none' && direction !== 'none') {
+      currentPendingUserInput.direction = direction
+    }
+    if (this.bottomScrollAnimating && isUserInitiated && direction !== 'none') this.cancelBottomScroll()
+
+    // Smooth scrolling is reserved for explicit reading navigation. Any real
+    // directional user scroll cancels it; virtualizer compensation never does.
+    // Wheel cancels in onWheel already — this covers scroll keys and native
+    // scrollbar drags, in both directions: without it the next animation frame
+    // would rewrite scrollTop and take the viewport away from the user.
+    if (smoothScroll.isAnimating()) {
+      if (!isUserInitiated || direction === 'none') {
+        this.lastScrollOffset = offset
+        this.updateScrollToBottomButtonVisibility()
+        return
+      }
+      smoothScroll.cancel()
+      this.readNavigationActive = false
+      // Fall through: the user's scroll goes through the normal reading/bottom
+      // reconciliation below (an End jump to the live bottom resumes following).
+    }
+
+    const distanceToBottom = getDistanceToBottom(el, bottomFollowInsetRef.current)
+    const shouldReassertBottomAfterProgrammaticDrift =
+      !isUserInitiated && viewportFollow.isFollowing() && Math.abs(distanceToBottom) > FREEZE_REASSERT_TOLERANCE_PX
+    if (shouldReassertBottomAfterProgrammaticDrift) {
+      // Virtua may compensate a just-measured bottom item in the opposite
+      // direction of the user's final downward wheel. There is no resize for
+      // auto-stick to observe, so restore the live edge from the scroll event
+      // itself instead of leaving a persistent gap until the next line wraps.
+      this.lastScrollOffset = offset
+      this.stickToEffectiveBottom()
+      return
+    }
+
+    this.lastScrollOffset = offset
+    if (!viewportFollow.isFollowing()) {
+      if (isUserInitiated) {
+        this.beginUserScrollGesture()
+        // A held native thumb remains explicit input after the initial signal is consumed.
+        // The generic gesture latch also covers virtua compensation, so it is not sufficient.
+        if (
+          (hasRecentUserScrollIntent || this.scrollbarDragActive) &&
+          direction !== 'up' &&
+          distanceToBottom <= FREEZE_REASSERT_TOLERANCE_PX
+        ) {
+          this.enterFollowingMode('user-reached-bottom')
+          this.stickToEffectiveBottom()
+        }
+      } else {
+        // A content shrink can clamp scrollTop before this runtime's
+        // ResizeObserver runs, and virtua may apply its own remeasure
+        // compensation after that observer. Close both ordering windows at the
+        // scroll boundary: restore any lost range, then re-assert the viewport
+        // anchor synchronously before the browser paints the drift.
+        this.maintainFreezeScrollRange()
+        this.reassertFreeze()
+        this.updateScrollToBottomButtonVisibility()
+        saveScrollPosition()
+        this.maybeNotifyReachTop(offset)
+        return
+      }
+    } else if (isUserInitiated && direction === 'up') {
+      this.beginUserScrollGesture()
+      this.takeUserControl('user-scrolled-up')
+    }
+    this.updateScrollToBottomButtonVisibility()
+    saveScrollPosition()
+    this.maybeNotifyReachTop(offset)
+  }
+
+  private onScrollEnd(): void {
+    const { viewportFollow, saveScrollPosition } = this.depsRef.current
+    if (this.bottomScrollAnimating) {
+      this.bottomScrollAnimating = false
+      this.stickToEffectiveBottom()
+    }
+    // virtua synthesizes scroll-end after a short quiet period. A user can
+    // still be holding the native thumb while pausing to reverse direction.
+    if (!this.scrollbarDragActive) {
+      this.settleUserScrollGesture()
+      // A settled gesture already captured its resting anchor above. Only fill
+      // in a missing anchor here — an existing one is often the semantic target
+      // of a finished navigation and must not be replaced by whatever element
+      // happens to sit at the viewport top.
+      if (!viewportFollow.isFollowing() && !this.freezeAnchor) this.captureFreezeAnchor()
+    }
+    // Scrolling has settled — capture the exact resting position, bypassing the
+    // throttle that paces the in-flight `onScroll` saves.
+    saveScrollPosition(true)
+  }
+
+  // Reading navigations can only land within [0, realBottom]; both the scroll
+  // itself and any distance measured against it must use this same bound.
+  private clampToReachable(scroller: HTMLElement, target: number): number {
+    return Math.min(getRealBottom(scroller, this.depsRef.current.bottomFollowInsetRef.current), Math.max(0, target))
+  }
+
+  private navigateForReading(
+    getTarget: (scroller: HTMLElement) => number,
+    behavior: ScrollBehavior,
+    getPreferredAnchor?: () => Element | null
+  ): void {
+    const { scrollerRef, smoothScroll, vlistHandleRef } = this.depsRef.current
+    const el = scrollerRef.current
+    if (!el) return
+
+    this.readNavigationActive = false
+    smoothScroll.cancel()
+    this.prepareReadingNavigation()
+
+    const resolveTarget = () => {
+      const current = this.depsRef.current.scrollerRef.current
+      if (!current) return 0
+      return this.clampToReachable(current, getTarget(current))
+    }
+    const finish = () => {
+      if (!this.readNavigationActive) return
+      this.readNavigationActive = false
+      this.takeUserControl('navigation', getPreferredAnchor?.() ?? null)
+    }
+
+    // An initial locate can precede Virtua's handle. Resolve on the first frame without interpolating.
+    if (behavior === 'smooth' || !vlistHandleRef.current) {
+      this.readNavigationActive = true
+      smoothScroll.scrollTo(resolveTarget, { frames: behavior === 'smooth' ? undefined : 1, onComplete: finish })
+    } else {
+      const target = resolveTarget()
+      if (Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX) {
+        this.suppressNextAutoscrollConfirm()
+      }
+      el.scrollTop = target
+      this.takeUserControl('navigation', getPreferredAnchor?.() ?? null)
+    }
+  }
+
+  scrollToBottom = (behavior: 'instant' | 'smooth' = 'smooth'): void => {
+    this.readNavigationActive = false
+    if (behavior === 'instant') this.cancelBottomScroll()
+    this.enterFollowingMode('scroll-to-bottom')
+    this.stickToEffectiveBottom(behavior)
+  }
+
+  scrollToTop = (behavior: ScrollBehavior = 'instant'): void => {
+    const firstKey = this.getDataKeyAtIndex(0)
+    if (firstKey) this.rememberNavigationBase(firstKey)
+    this.navigateForReading(() => 0, behavior)
+  }
+
+  scrollToElement = (element: HTMLElement, align: 'start' | 'center' = 'start'): void => {
+    const { explicitNavigationBaseRef, topicId } = this.depsRef.current
+    const item = element.closest<HTMLElement>('[data-message-key]')
+    const itemKey = item?.dataset.messageKey
+    const base = explicitNavigationBaseRef.current
+    const instant = base?.instant && base.key === itemKey && base.topicId === topicId
+    if (itemKey) this.rememberNavigationBase(itemKey, instant)
+    // Remeasurement can recycle the target before the animation reaches it.
+    const rect = element.getBoundingClientRect()
+    const offsetInItem = item ? rect.top - item.getBoundingClientRect().top : 0
+    this.navigateForReading(
+      (scroller) => {
+        if (!element.isConnected) {
+          const handle = this.depsRef.current.vlistHandleRef.current
+          const index = itemKey ? this.findDataIndexByKey(itemKey) : -1
+          if (!handle || index < 0) return scroller.scrollTop
+          const start = Math.max(0, this.depsRef.current.topPadding) + handle.getItemOffset(index) + offsetInItem
+          return align === 'center' ? start - (scroller.clientHeight - rect.height) / 2 : start
+        }
+        const elementRect = element.getBoundingClientRect()
+        const scrollerRect = scroller.getBoundingClientRect()
+        const start = scroller.scrollTop + elementRect.top - scrollerRect.top
+        return align === 'center' ? start - (scroller.clientHeight - elementRect.height) / 2 : start
+      },
+      instant ? 'instant' : 'smooth',
+      () => (element.isConnected ? element : null)
+    )
+  }
+
+  scrollToRange = (range: Range): void => {
+    const getRangeElement = () => {
+      const container = range.commonAncestorContainer
+      const element = container instanceof Element ? container : container.parentElement
+      return element?.isConnected ? element : null
+    }
+    const scroller = this.depsRef.current.scrollerRef.current
+    if (!scroller || !getRangeElement()) return
+    const itemKey = getRangeElement()?.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey
+    if (itemKey) this.rememberNavigationBase(itemKey)
+
+    this.navigateForReading(
+      (currentScroller) => {
+        if (!getRangeElement()) return currentScroller.scrollTop
+
+        const rangeRect = range.getBoundingClientRect()
+        const scrollerRect = currentScroller.getBoundingClientRect()
+        return (
+          currentScroller.scrollTop +
+          rangeRect.top -
+          scrollerRect.top -
+          (currentScroller.clientHeight - rangeRect.height) / 2
+        )
+      },
+      'instant',
+      getRangeElement
+    )
+  }
+
+  scrollToKey = (key: string, align: 'start' | 'center' | 'end' = 'start', requestedBehavior?: 'instant'): void => {
+    if (this.findDataIndexByKey(key) < 0) return
+    this.rememberNavigationBase(key, requestedBehavior === 'instant')
+    const resolveTarget = (scroller: HTMLElement) => {
+      const handle = this.depsRef.current.vlistHandleRef.current
+      const idx = this.findDataIndexByKey(key)
+      if (!handle || idx < 0) return scroller.scrollTop
+      const start = Math.max(0, this.depsRef.current.topPadding) + handle.getItemOffset(idx)
+      const size = handle.getItemSize(idx)
+      if (align === 'center') return start - (scroller.clientHeight - size) / 2
+      if (align === 'end') return start + size - scroller.clientHeight
+      return start
+    }
+    // Smooth-scrolling a long jump forces the virtualizer to mount and
+    // discard every heavy message the animation flies over, frame by
+    // frame — janky over hundreds of turns. Past a few viewports the
+    // in-between content is never read anyway, so jump instantly and only
+    // mount the destination window. Measure the distance from the clamped
+    // target — the same reachable bound navigateForReading scrolls to —
+    // so an out-of-range raw offset cannot inflate a short real movement
+    // into an instant jump.
+    const scroller = this.depsRef.current.scrollerRef.current
+    const behavior: ScrollBehavior =
+      requestedBehavior === 'instant' ||
+      (scroller &&
+        Math.abs(this.clampToReachable(scroller, resolveTarget(scroller)) - scroller.scrollTop) >
+          scroller.clientHeight * LONG_JUMP_VIEWPORTS)
+        ? 'instant'
+        : 'smooth'
+    this.navigateForReading(resolveTarget, behavior, () => {
+      const elements =
+        this.depsRef.current.contentRef.current?.querySelectorAll<HTMLElement>('[data-message-key]') ?? []
+      return Array.from(elements).find((element) => element.dataset.messageKey === key) ?? null
+    })
+  }
+}
+
 export function useChatVirtualizerRuntime<T>({
   items,
   getItemKey,
@@ -207,525 +1043,41 @@ export function useChatVirtualizerRuntime<T>({
   const freezeSpacerRef = useRef<HTMLDivElement | null>(null)
   const vlistHandleRef = useRef<VListHandle | null>(null)
   const smoothScroll = useSmoothScrollAnimation(scrollerRef)
-  const bottomScrollAnimatingRef = useRef(false)
-  const cancelBottomScroll = useCallback(() => {
-    const wasAnimating = bottomScrollAnimatingRef.current
-    bottomScrollAnimatingRef.current = false
-    /**
-     * @quirk virtua-cancel-scroll-on-reading: Cancel Virtua's 150ms scrollToIndex retry loop via patched VirtualizerHandle.cancelScroll()
-     * @why Virtua's scrollToIndex stays subscribed to UPDATE_SIZE_EVENT for 150ms (resetting on each resize) and scrollTo(scrollTop) starts a new 150ms loop instead of cancelling
-     * @revisit When upstream virtua exposes VirtualizerHandle.cancelScroll()
-     */
-    vlistHandleRef.current?.cancelScroll?.()
-    if (!wasAnimating) return
-    const scroller = scrollerRef.current
-    if (scroller) scroller.scrollTo?.({ top: scroller.scrollTop, behavior: 'instant' })
-  }, [])
   const [isScrollToBottomButtonVisible, setIsScrollToBottomButtonVisible] = useState(false)
-  const isScrollToBottomButtonVisibleRef = useRef(false)
   const viewportFollow = useViewportFollowState()
-  // Viewport freeze anchor while the user drives. Stable item identity survives
-  // history prepends; a visible DOM element preserves position through reflow
-  // inside one large MessageGroup. The item-relative offset is the fallback when
-  // that element is replaced or virtualized.
-  const freezeAnchorRef = useRef<FreezeAnchor | null>(null)
-  // Temporary bottom slack keeps the old scroll range available when a collapse
-  // or late render makes content shorter while the user owns the viewport.
-  const freezeSpacerHeightRef = useRef(0)
-  const freezeBaselineScrollHeightRef = useRef<number | null>(null)
-  // Pending input only starts a genuine scroll gesture when a matching scroll arrives.
-  // Trackpad/keyboard motion then remains active until scrollend; a native drag has its own latch.
-  const pendingUserInputRef = useRef<PendingUserInput | null>(null)
-  const userScrollGestureRef = useRef(false)
-  const scrollbarDragActiveRef = useRef(false)
-  const autoscrollActiveRef = useRef(false)
-  const autoscrollCandidateRef = useRef(false)
-  const autoscrollCandidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const autoscrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const autoscrollSuppressConfirmRef = useRef(false)
-  const autoscrollSuppressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const readNavigationActiveRef = useRef(false)
   const explicitNavigationBaseRef = useRef<ExplicitNavigationBase | null>(null)
-  const lastScrollOffsetRef = useRef(0)
-  const clearAutoscrollSuppressTimer = useCallback(() => {
-    if (autoscrollSuppressTimerRef.current) {
-      clearTimeout(autoscrollSuppressTimerRef.current)
-      autoscrollSuppressTimerRef.current = null
-    }
-    autoscrollSuppressConfirmRef.current = false
-  }, [])
-  const suppressNextAutoscrollConfirm = useCallback(() => {
-    autoscrollSuppressConfirmRef.current = true
-    if (autoscrollSuppressTimerRef.current) {
-      clearTimeout(autoscrollSuppressTimerRef.current)
-    }
-    autoscrollSuppressTimerRef.current = setTimeout(() => {
-      autoscrollSuppressConfirmRef.current = false
-      autoscrollSuppressTimerRef.current = null
-    }, 50)
-  }, [])
-  const isUserScrollIntentPending = useCallback((direction: ScrollDirection = 'none') => {
-    if (autoscrollActiveRef.current) return true
-    const input = pendingUserInputRef.current
-    if (!input) return false
-    const directionMatches = input.direction === 'none' || direction === 'none' || input.direction === direction
-    return performance.now() - input.at < USER_SCROLL_INPUT_WINDOW_MS && directionMatches
-  }, [])
-  const itemsRef = useRef(items)
-  itemsRef.current = items
-  const getItemKeyRef = useRef(getItemKey)
-  getItemKeyRef.current = getItemKey
-  const renderItemRef = useRef(renderItem)
-  renderItemRef.current = renderItem
-  const findDataIndexByKey = useCallback((key: string): number => {
-    const list = itemsRef.current
-    const get = getItemKeyRef.current
-    for (let i = 0; i < list.length; i++) {
-      if (get(list[i], i) === key) return i
-    }
-    return -1
-  }, [])
-  const getDataKeyAtIndex = useCallback((index: number): string | null => {
-    const list = itemsRef.current
-    if (index < 0 || index >= list.length) return null
-    return getItemKeyRef.current(list[index], index)
-  }, [])
-  const rememberNavigationBase = useCallback(
-    (key: string, instant = false) => {
-      if (!scrollerRef.current || findDataIndexByKey(key) < 0) return
-      explicitNavigationBaseRef.current = { key, topicId, instant }
-    },
-    [findDataIndexByKey, topicId]
-  )
-  const getNavigationBaseKey = useCallback((): string | null => {
-    if (viewportFollow.isFollowing()) {
-      return getDataKeyAtIndex(itemsRef.current.length - 1)
-    }
-    const base = explicitNavigationBaseRef.current
-    if (!base) return null
-    if (base.topicId !== topicId || findDataIndexByKey(base.key) < 0) {
-      explicitNavigationBaseRef.current = null
-      return null
-    }
-    return base.key
-  }, [findDataIndexByKey, getDataKeyAtIndex, topicId, viewportFollow])
   const bottomFollowInsetRef = useRef(0)
-  bottomFollowInsetRef.current = freezeSpacerHeightRef.current
-  const setFreezeSpacerHeight = useCallback((height: number) => {
-    const next = Math.max(0, height)
-    if (Math.abs(next - freezeSpacerHeightRef.current) <= FREEZE_REASSERT_TOLERANCE_PX) return
-    freezeSpacerHeightRef.current = next
-    bottomFollowInsetRef.current = next
-    if (freezeSpacerRef.current) {
-      freezeSpacerRef.current.style.height = `${next}px`
+
+  const [controllerDepsRef] = useState<{ current: ChatVirtualizerControllerDeps<T> }>(() => ({
+    current: {
+      items,
+      getItemKey,
+      onReachTop,
+      hasMoreTop,
+      topReachOverscanItems,
+      topPadding,
+      topicId,
+      scrollerRef,
+      contentRef,
+      freezeSpacerRef,
+      vlistHandleRef,
+      smoothScroll,
+      viewportFollow,
+      autoStick: { onContentSizeChange: () => undefined },
+      saveScrollPosition: () => undefined,
+      setIsScrollToBottomButtonVisible,
+      explicitNavigationBaseRef,
+      bottomFollowInsetRef
     }
-  }, [])
-  const getNaturalScrollHeight = useCallback(() => {
-    const el = scrollerRef.current
-    return el ? Math.max(el.clientHeight, el.scrollHeight - freezeSpacerHeightRef.current) : 0
-  }, [])
-  const maintainFreezeScrollRange = useCallback(() => {
-    const naturalHeight = getNaturalScrollHeight()
-    const baseline = freezeBaselineScrollHeightRef.current ?? naturalHeight
-    freezeBaselineScrollHeightRef.current = baseline
-    setFreezeSpacerHeight(Math.max(0, baseline - naturalHeight))
-  }, [getNaturalScrollHeight, setFreezeSpacerHeight])
-  const clearFreeze = useCallback(() => {
-    freezeAnchorRef.current = null
-    freezeBaselineScrollHeightRef.current = null
-    pendingUserInputRef.current = null
-    userScrollGestureRef.current = false
-    setFreezeSpacerHeight(0)
-  }, [setFreezeSpacerHeight])
-
-  const hideScrollToBottomButton = useCallback(() => {
-    if (!isScrollToBottomButtonVisibleRef.current) return
-    isScrollToBottomButtonVisibleRef.current = false
-    setIsScrollToBottomButtonVisible(false)
-  }, [])
-
-  const stickToEffectiveBottom = useCallback(
-    (behavior: ScrollBehavior = 'instant') => {
-      const el = scrollerRef.current
-      const handle = vlistHandleRef.current
-      if (!el || !handle || itemsRef.current.length === 0) return
-      if (bottomScrollAnimatingRef.current && behavior !== 'smooth') return
-      smoothScroll.cancel()
-      // Streaming updates follow the live edge through virtua's cached item offsets.
-      // Measuring the scroller here would force style and layout on every mutation.
-      const needsGeometry = behavior === 'smooth' || autoscrollCandidateRef.current || autoscrollActiveRef.current
-      if (needsGeometry) {
-        const target = getRealBottom(el, bottomFollowInsetRef.current)
-        const isAwayFromBottom = Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX
-        if (isAwayFromBottom) {
-          suppressNextAutoscrollConfirm()
-        }
-        // Virtua must own the scroll so pending measurements cannot discard
-        // historical rows as though the user had scrolled past them.
-        bottomScrollAnimatingRef.current = behavior === 'smooth' && isAwayFromBottom
-      } else {
-        bottomScrollAnimatingRef.current = false
-      }
-      /**
-       * @quirk virtua-scroll-to-index-bottom: Follow bottom via VirtualizerHandle.scrollToIndex(lastIndex, { align: 'end' }) instead of setting DOM scrollTop
-       * @why Writing DOM scrollTop directly overshoots unmeasured rows and causes Virtua to drop trailing buffer and unmount historical messages
-       * @revisit Permanent Virtua programmatic scroll contract
-       */
-      handle.scrollToIndex(itemsRef.current.length - 1, { align: 'end', smooth: bottomScrollAnimatingRef.current })
-      if (
-        bottomScrollAnimatingRef.current &&
-        Math.abs(getDistanceToBottom(el, bottomFollowInsetRef.current)) <= FREEZE_REASSERT_TOLERANCE_PX
-      ) {
-        bottomScrollAnimatingRef.current = false
-      }
-      lastScrollOffsetRef.current = el.scrollTop
-      hideScrollToBottomButton()
-    },
-    [hideScrollToBottomButton, smoothScroll, suppressNextAutoscrollConfirm]
-  )
+  }))
+  const [controller] = useState(() => new ChatVirtualizerController(controllerDepsRef))
 
   const autoStick = useAutoStickToBottom({
     isFollowing: viewportFollow.isFollowing,
-    stickToBottom: stickToEffectiveBottom
+    stickToBottom: controller.stickToEffectiveBottom
   })
-  const autoStickFrameRef = useRef<number | null>(null)
-  const cancelAutoStickFrame = useCallback(() => {
-    if (autoStickFrameRef.current === null) return
-    cancelAnimationFrame(autoStickFrameRef.current)
-    autoStickFrameRef.current = null
-  }, [])
-  const flushAutoStick = useCallback(() => {
-    cancelAutoStickFrame()
-    autoStick.onContentSizeChange()
-  }, [autoStick, cancelAutoStickFrame])
-  const requestAutoStick = useCallback(() => {
-    if (autoStickFrameRef.current !== null) return
-    autoStickFrameRef.current = requestAnimationFrame(() => {
-      autoStickFrameRef.current = null
-      autoStick.onContentSizeChange()
-    })
-  }, [autoStick])
 
-  const updateScrollToBottomButtonVisibility = useCallback(() => {
-    const el = scrollerRef.current
-    const nextVisible = el ? isMoreThanOneViewportFromBottom(el, bottomFollowInsetRef.current) : false
-    if (isScrollToBottomButtonVisibleRef.current === nextVisible) return
-    isScrollToBottomButtonVisibleRef.current = nextVisible
-    setIsScrollToBottomButtonVisible(nextVisible)
-  }, [])
-
-  // ---- user-held viewport freeze --------------------------------------
-
-  const resolveSemanticAnchor = useCallback((preferredAnchor?: Element | null) => {
-    const scroller = scrollerRef.current
-    if (!scroller) return null
-    let candidate = preferredAnchor
-    if (!candidate) {
-      const rect = scroller.getBoundingClientRect()
-      candidate = scroller.ownerDocument.elementFromPoint?.(rect.left + rect.width / 2, rect.top + 1) ?? null
-    }
-    const htmlCandidate = candidate instanceof HTMLElement ? candidate : candidate?.parentElement
-    if (!htmlCandidate || !scroller.contains(htmlCandidate)) return null
-    const itemElement = htmlCandidate.closest<HTMLElement>('[data-message-key]')
-    const itemKey = itemElement?.dataset.messageKey
-    if (!itemElement || !itemKey) return null
-    const semanticCandidate = htmlCandidate.closest<HTMLElement>(FREEZE_SEMANTIC_ANCHOR_SELECTOR) ?? htmlCandidate
-    if (!itemElement.contains(semanticCandidate)) return null
-    return {
-      element: findOutermostVerticalScrollContainer(semanticCandidate, itemElement) ?? semanticCandidate,
-      itemKey
-    }
-  }, [])
-
-  // Capture stable item identity plus an optional visible DOM element. Virtua's
-  // findItemIndex expects the raw scroller-relative offset and applies
-  // startMargin internally, so topPadding must not be subtracted here.
-  const captureFreezeAnchor = useCallback(
-    (preferredAnchor?: Element | null) => {
-      const el = scrollerRef.current
-      const handle = vlistHandleRef.current
-      if (!el || !handle) return
-      // A user message grows above its bottom toggle. Only top disclosures reveal a row below.
-      const trigger = preferredAnchor?.hasAttribute('data-expands-down')
-        ? preferredAnchor.querySelector<HTMLElement>('[aria-expanded]')
-        : null
-      const semantic = resolveSemanticAnchor(trigger ?? preferredAnchor)
-      const visibleIndex = handle.findItemIndex(el.scrollTop)
-      const fallbackIndex = Math.min(Math.max(visibleIndex, 0), itemsRef.current.length - 1)
-      const semanticIndex = semantic ? findDataIndexByKey(semantic.itemKey) : -1
-      const itemIndex = semanticIndex >= 0 ? semanticIndex : fallbackIndex
-      const itemKey = getDataKeyAtIndex(itemIndex)
-      if (!itemKey) {
-        freezeAnchorRef.current = null
-        return
-      }
-      const scrollerTop = el.getBoundingClientRect().top
-      const element = semantic?.element ?? null
-      // Reserve one row below a newly opened trigger. Never recenter a reader's viewport.
-      let top = element ? element.getBoundingClientRect().top - scrollerTop : null
-      if (top !== null && trigger?.getAttribute('aria-expanded') === 'false') {
-        const available = el.clientHeight - trigger.getBoundingClientRect().height - 36
-        top = Math.min(top, Math.max(0, available))
-      }
-      freezeAnchorRef.current = {
-        itemKey,
-        offsetInItem: el.scrollTop - (Math.max(0, topPadding) + handle.getItemOffset(itemIndex)),
-        element,
-        elementViewportTop: top
-      }
-    },
-    [findDataIndexByKey, getDataKeyAtIndex, resolveSemanticAnchor, topPadding]
-  )
-
-  // Re-assert the semantic element first so reflow inside one large virtual item
-  // is covered. If React replaced that element, fall back to the stable item key
-  // and its current virtua offset. Active user scrolling is never fought; the
-  // resting semantic anchor is captured once at scrollend.
-  const reassertFreeze = useCallback(() => {
-    const frozen = freezeAnchorRef.current
-    const el = scrollerRef.current
-    const content = contentRef.current
-    const handle = vlistHandleRef.current
-    if (!frozen || !el || !handle) return
-    if (
-      smoothScroll.isAnimating() ||
-      userScrollGestureRef.current ||
-      scrollbarDragActiveRef.current ||
-      autoscrollActiveRef.current
-    )
-      return
-
-    const itemIndex = findDataIndexByKey(frozen.itemKey)
-    if (itemIndex < 0) {
-      freezeAnchorRef.current = null
-      return
-    }
-
-    const elementItemKey = frozen.element?.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey
-    if (
-      frozen.element &&
-      frozen.elementViewportTop != null &&
-      frozen.element.isConnected &&
-      content?.contains(frozen.element) &&
-      frozen.element.getClientRects().length > 0 &&
-      elementItemKey === frozen.itemKey
-    ) {
-      const currentTop = frozen.element.getBoundingClientRect().top - el.getBoundingClientRect().top
-      const drift = currentTop - frozen.elementViewportTop
-      if (Math.abs(drift) > FREEZE_REASSERT_TOLERANCE_PX) {
-        suppressNextAutoscrollConfirm()
-        el.scrollTop += drift
-      }
-      return
-    }
-
-    const target = Math.max(0, topPadding) + handle.getItemOffset(itemIndex) + frozen.offsetInItem
-    if (Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX) {
-      suppressNextAutoscrollConfirm()
-      el.scrollTop = target
-    }
-  }, [findDataIndexByKey, smoothScroll, suppressNextAutoscrollConfirm, topPadding])
-
-  // Explicit reading actions freeze the current semantic anchor. Passive DOM
-  // events, ordinary clicks and virtualizer compensation never call this path.
-  const takeUserControl = useCallback(
-    (reason: ReadingReason, preferredAnchor?: Element | null) => {
-      if (reason !== 'user-scrolled-up') {
-        pendingUserInputRef.current = null
-        userScrollGestureRef.current = false
-      }
-      readNavigationActiveRef.current = false
-      cancelBottomScroll()
-      smoothScroll.cancel()
-      const wasFollowing = viewportFollow.isFollowing()
-      viewportFollow.enterReading(reason)
-      if (wasFollowing || freezeBaselineScrollHeightRef.current === null) {
-        setFreezeSpacerHeight(0)
-        freezeBaselineScrollHeightRef.current = getNaturalScrollHeight()
-      }
-      captureFreezeAnchor(preferredAnchor)
-      updateScrollToBottomButtonVisibility()
-    },
-    [
-      captureFreezeAnchor,
-      cancelBottomScroll,
-      getNaturalScrollHeight,
-      setFreezeSpacerHeight,
-      smoothScroll,
-      updateScrollToBottomButtonVisibility,
-      viewportFollow
-    ]
-  )
-
-  const markUserInput = useCallback(
-    (direction: ScrollDirection = 'none') => {
-      if (bottomScrollAnimatingRef.current) takeUserControl('navigation')
-      pendingUserInputRef.current = { at: performance.now(), direction }
-    },
-    [takeUserControl]
-  )
-
-  const beginScrollbarDrag = useCallback(() => {
-    scrollbarDragActiveRef.current = true
-    markUserInput()
-  }, [markUserInput])
-
-  const beginUserScrollGesture = useCallback(() => {
-    if (userScrollGestureRef.current) return
-    explicitNavigationBaseRef.current = null
-    cancelBottomScroll()
-    // Any slack belongs to the old resting position. Once the user moves the
-    // native thumb, its live scroll range must be the only range in play.
-    setFreezeSpacerHeight(0)
-    freezeBaselineScrollHeightRef.current = getNaturalScrollHeight()
-    userScrollGestureRef.current = true
-  }, [cancelBottomScroll, getNaturalScrollHeight, setFreezeSpacerHeight])
-
-  const settleUserScrollGesture = useCallback(() => {
-    // Native wheel/key input can produce several scroll frames before settling.
-    pendingUserInputRef.current = null
-    if (viewportFollow.isFollowing() || !userScrollGestureRef.current) {
-      userScrollGestureRef.current = false
-      return
-    }
-    // Rebase after virtua has measured the newly visited rows. Carrying the
-    // pre-drag estimate forward creates phantom range when the thumb reverses.
-    setFreezeSpacerHeight(0)
-    freezeBaselineScrollHeightRef.current = getNaturalScrollHeight()
-    captureFreezeAnchor()
-    userScrollGestureRef.current = false
-  }, [captureFreezeAnchor, getNaturalScrollHeight, setFreezeSpacerHeight, viewportFollow])
-
-  const endScrollbarDrag = useCallback(() => {
-    if (!scrollbarDragActiveRef.current) return
-    scrollbarDragActiveRef.current = false
-    settleUserScrollGesture()
-  }, [settleUserScrollGesture])
-
-  const clearAutoscrollCandidateTimer = useCallback(() => {
-    if (autoscrollCandidateTimerRef.current) {
-      clearTimeout(autoscrollCandidateTimerRef.current)
-      autoscrollCandidateTimerRef.current = null
-    }
-  }, [])
-
-  const clearAutoscrollIdleTimer = useCallback(() => {
-    if (autoscrollIdleTimerRef.current) {
-      clearTimeout(autoscrollIdleTimerRef.current)
-      autoscrollIdleTimerRef.current = null
-    }
-  }, [])
-
-  const endAutoscrollInternal = useCallback(() => {
-    if (!autoscrollActiveRef.current) return
-    autoscrollActiveRef.current = false
-    clearAutoscrollIdleTimer()
-    clearAutoscrollSuppressTimer()
-    pendingUserInputRef.current = null
-    settleUserScrollGesture()
-  }, [clearAutoscrollIdleTimer, clearAutoscrollSuppressTimer, settleUserScrollGesture])
-
-  const dismissAutoscroll = useCallback(() => {
-    const wasCandidate = autoscrollCandidateRef.current
-    const wasActive = autoscrollActiveRef.current
-    if (!wasCandidate && !wasActive) return
-    autoscrollCandidateRef.current = false
-    clearAutoscrollCandidateTimer()
-    clearAutoscrollSuppressTimer()
-    if (wasActive) {
-      endAutoscrollInternal()
-    }
-  }, [clearAutoscrollCandidateTimer, clearAutoscrollSuppressTimer, endAutoscrollInternal])
-
-  const beginAutoscroll = useCallback(() => {
-    autoscrollCandidateRef.current = false
-    clearAutoscrollCandidateTimer()
-    clearAutoscrollSuppressTimer()
-    if (autoscrollActiveRef.current) {
-      clearAutoscrollIdleTimer()
-    } else {
-      autoscrollActiveRef.current = true
-    }
-    markUserInput()
-    clearAutoscrollIdleTimer()
-    autoscrollIdleTimerRef.current = setTimeout(() => {
-      autoscrollIdleTimerRef.current = null
-      if (!autoscrollActiveRef.current) return
-      autoscrollActiveRef.current = false
-      autoscrollCandidateRef.current = true
-      clearAutoscrollCandidateTimer()
-      autoscrollCandidateTimerRef.current = setTimeout(() => {
-        autoscrollCandidateRef.current = false
-        autoscrollCandidateTimerRef.current = null
-        clearAutoscrollSuppressTimer()
-        pendingUserInputRef.current = null
-        settleUserScrollGesture()
-      }, AUTOSCROLL_CANDIDATE_MS)
-      pendingUserInputRef.current = null
-    }, AUTOSCROLL_IDLE_MS)
-  }, [
-    clearAutoscrollCandidateTimer,
-    clearAutoscrollIdleTimer,
-    clearAutoscrollSuppressTimer,
-    markUserInput,
-    settleUserScrollGesture
-  ])
-
-  const armAutoscrollCandidate = useCallback(() => {
-    if (autoscrollCandidateRef.current || autoscrollActiveRef.current) {
-      dismissAutoscroll()
-      return
-    }
-    autoscrollCandidateRef.current = true
-    clearAutoscrollCandidateTimer()
-    autoscrollCandidateTimerRef.current = setTimeout(() => {
-      autoscrollCandidateRef.current = false
-      autoscrollCandidateTimerRef.current = null
-    }, AUTOSCROLL_CANDIDATE_MS)
-  }, [clearAutoscrollCandidateTimer, dismissAutoscroll])
-
-  const confirmAutoscroll = useCallback(() => {
-    if (autoscrollSuppressConfirmRef.current) return
-    if (!autoscrollCandidateRef.current && !autoscrollActiveRef.current) return
-    beginAutoscroll()
-  }, [beginAutoscroll])
-
-  useEffect(() => {
-    return () => {
-      clearAutoscrollCandidateTimer()
-      clearAutoscrollIdleTimer()
-      clearAutoscrollSuppressTimer()
-    }
-  }, [clearAutoscrollCandidateTimer, clearAutoscrollIdleTimer, clearAutoscrollSuppressTimer])
-
-  const enterFollowingMode = useCallback(
-    (reason: FollowingReason) => {
-      explicitNavigationBaseRef.current = null
-      viewportFollow.enterFollowing(reason)
-      clearFreeze()
-    },
-    [clearFreeze, viewportFollow]
-  )
-
-  const prepareReadingNavigation = useCallback(() => {
-    cancelBottomScroll()
-    viewportFollow.enterReading('navigation')
-    clearFreeze()
-  }, [cancelBottomScroll, clearFreeze, viewportFollow])
-
-  const enterReadingForRestore = useCallback(() => {
-    viewportFollow.enterReading('restored-anchor')
-    clearFreeze()
-  }, [clearFreeze, viewportFollow])
-
-  const settleReadingRestore = useCallback(() => {
-    freezeBaselineScrollHeightRef.current = getNaturalScrollHeight()
-    captureFreezeAnchor()
-  }, [captureFreezeAnchor, getNaturalScrollHeight])
-
-  const enterFollowingAfterRestore = useCallback(() => {
-    enterFollowingMode('restored-bottom')
-  }, [enterFollowingMode])
+  useEffect(() => controller.clearAutoscrollTimers, [controller])
 
   // ---- wrap items with stable DOM identity -----------------------------
 
@@ -759,22 +1111,23 @@ export function useChatVirtualizerRuntime<T>({
     [dataKeys, items]
   )
 
+  const itemCount = items.length
   const wrappedRenderItem = useCallback(
     (item: WrappedItem<T>) => {
       // Keep the bottom inset inside the measured live item. Streaming growth
       // then expands the native scroll range before virtua refreshes its cache.
-      const isLastItem = item.originalIndex === itemsRef.current.length - 1
+      const isLastItem = item.originalIndex === itemCount - 1
       return (
         <div
           key={item.key}
           data-message-index={item.originalIndex}
           data-message-key={item.key}
           style={{ width: '100%', paddingBottom: isLastItem ? bottomPadding : undefined }}>
-          {renderItemRef.current(item.value, item.originalIndex)}
+          {renderItem(item.value, item.originalIndex)}
         </div>
       )
     },
-    [bottomPadding]
+    [bottomPadding, itemCount, renderItem]
   )
 
   // ---- per-topic scroll position memory -------------------------------
@@ -785,57 +1138,59 @@ export function useChatVirtualizerRuntime<T>({
     bottomPadding,
     scrollerRef,
     vlistHandleRef,
-    getDataKeyAtIndex,
-    findDataIndexByKey,
+    getDataKeyAtIndex: controller.getDataKeyAtIndex,
+    findDataIndexByKey: controller.findDataIndexByKey,
     shouldRestore: () => viewportFollow.getState().reason === 'initializing',
     isFollowing: viewportFollow.isFollowing,
-    enterFollowingAfterRestore,
-    enterReadingForRestore,
-    settleReadingRestore,
+    enterFollowingAfterRestore: controller.enterFollowingAfterRestore,
+    enterReadingForRestore: controller.enterReadingForRestore,
+    settleReadingRestore: controller.settleReadingRestore,
     isAnimating: smoothScroll.isAnimating
   })
 
-  // ---- ResizeObserver: viewport freeze + auto-stick --------------------
-
-  const handleContentResize = useCallback(() => {
-    const isReading = !viewportFollow.isFollowing()
-    const shouldHoldRestingViewport =
-      isReading && !userScrollGestureRef.current && !scrollbarDragActiveRef.current && !autoscrollActiveRef.current
-    if (shouldHoldRestingViewport) {
-      // Restore range from the currently committed DOM before re-asserting
-      // scrollTop. Disclosure collapse may already have let the browser clamp
-      // the frozen viewport.
-      maintainFreezeScrollRange()
+  useLayoutEffect(() => {
+    controllerDepsRef.current = {
+      items,
+      getItemKey,
+      onReachTop,
+      hasMoreTop,
+      topReachOverscanItems,
+      topPadding,
+      topicId,
+      scrollerRef,
+      contentRef,
+      freezeSpacerRef,
+      vlistHandleRef,
+      smoothScroll,
+      viewportFollow,
+      autoStick,
+      saveScrollPosition,
+      setIsScrollToBottomButtonVisible,
+      explicitNavigationBaseRef,
+      bottomFollowInsetRef
     }
-    flushAutoStick()
-    if (shouldHoldRestingViewport) {
-      // The single writer while the user drives: hold the frozen viewport
-      // against whatever just resized (streaming growth, block toggles,
-      // composer/viewport changes, async renders).
-      maintainFreezeScrollRange()
-      // A fresh keyboard/pointer intent means a native scroll is in flight
-      // but the gesture latch is not set yet (onScroll hasn't fired).
-      // Suppress the snap-back so the native scroll can land; onScroll will
-      // call beginUserScrollGesture() once it observes the real offset.
-      if (!isUserScrollIntentPending()) {
-        reassertFreeze()
-      }
-    }
-    if (!viewportFollow.isFollowing()) updateScrollToBottomButtonVisibility()
   }, [
-    flushAutoStick,
-    isUserScrollIntentPending,
-    maintainFreezeScrollRange,
-    reassertFreeze,
-    updateScrollToBottomButtonVisibility,
+    autoStick,
+    controllerDepsRef,
+    getItemKey,
+    hasMoreTop,
+    items,
+    onReachTop,
+    saveScrollPosition,
+    smoothScroll,
+    topPadding,
+    topReachOverscanItems,
+    topicId,
     viewportFollow
   ])
+
+  // ---- ResizeObserver: viewport freeze + auto-stick --------------------
 
   useLayoutEffect(() => {
     const content = contentRef.current
     const scroller = scrollerRef.current
     if (!content || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(handleContentResize)
+    const observer = new ResizeObserver(controller.handleContentResize)
     observer.observe(content)
     // Also observe the scroller — the composer can expand (long paste) and
     // shrink the viewport without changing content height. Without this, the
@@ -843,7 +1198,7 @@ export function useChatVirtualizerRuntime<T>({
     // room below the messages.
     if (scroller) observer.observe(scroller)
     return () => observer.disconnect()
-  }, [handleContentResize])
+  }, [controller])
 
   useLayoutEffect(() => {
     const content = contentRef.current
@@ -857,200 +1212,15 @@ export function useChatVirtualizerRuntime<T>({
         (record) =>
           record.type === 'childList' && [...record.addedNodes].some((node) => node.nodeType === Node.ELEMENT_NODE)
       )
-      if (addedElement) flushAutoStick()
-      else requestAutoStick()
+      if (addedElement) controller.flushAutoStick()
+      else controller.requestAutoStick()
     })
     observer.observe(content, { childList: true, characterData: true, subtree: true })
     return () => {
       observer.disconnect()
-      cancelAutoStickFrame()
+      controller.cancelAutoStickFrame()
     }
-  }, [cancelAutoStickFrame, flushAutoStick, requestAutoStick])
-
-  // Initial scroll on mount is owned by `useScrollPositionMemory` above: it
-  // restores the saved anchor for this topic, or scrolls to the newest message
-  // when there is nothing to restore.
-
-  // ---- scroll / wheel handlers ---------------------------------------
-
-  const notifyWheelIntent = useCallback(
-    (deltaY: number) => {
-      const dir = getScrollDirection(deltaY)
-      if (readNavigationActiveRef.current && dir !== 'none') {
-        takeUserControl('navigation')
-      }
-      markUserInput(dir)
-      if (smoothScroll.isAnimating() && dir === 'up') {
-        smoothScroll.cancel()
-      }
-    },
-    [markUserInput, smoothScroll, takeUserControl]
-  )
-
-  const scrollByWheel = useCallback(
-    (deltaY: number) => {
-      const scroller = scrollerRef.current
-      if (!scroller) return false
-
-      const boundedDeltaY = clampForwardedWheelDelta(deltaY)
-      notifyWheelIntent(boundedDeltaY)
-      scroller.scrollBy({ top: boundedDeltaY })
-      return true
-    },
-    [notifyWheelIntent]
-  )
-
-  const onWheel = useCallback((event: WheelEvent) => notifyWheelIntent(event.deltaY), [notifyWheelIntent])
-
-  const onReachTopRef = useRef(onReachTop)
-  onReachTopRef.current = onReachTop
-
-  const maybeNotifyReachTop = useCallback(
-    (offset: number) => {
-      if (!hasMoreTop) return
-      const handle = vlistHandleRef.current
-      if (!handle) return
-      const topmostIdx = handle.findItemIndex(offset)
-      if (topmostIdx < topReachOverscanItems) {
-        onReachTopRef.current?.()
-      }
-    },
-    [hasMoreTop, topReachOverscanItems]
-  )
-
-  const onScroll = useCallback(() => {
-    const el = scrollerRef.current
-    if (!el) return
-    const offset = el.scrollTop
-    const delta = offset - lastScrollOffsetRef.current
-    // Only a genuine user scroll (recent wheel / pointer / keyboard) is treated as
-    // intent. virtua's remeasure-compensation jumps and child `scrollIntoView`
-    // calls also fire scroll events, with no preceding input.
-    const pendingUserInput = pendingUserInputRef.current
-    const direction = getScrollDirection(delta)
-    const hasRecentUserScrollIntent = isUserScrollIntentPending(direction)
-    if (
-      pendingUserInput &&
-      performance.now() - pendingUserInput.at < USER_SCROLL_INPUT_WINDOW_MS &&
-      pendingUserInput.direction !== 'none' &&
-      direction !== 'none' &&
-      pendingUserInput.direction !== direction
-    ) {
-      pendingUserInputRef.current = null
-    }
-    const isUserInitiated =
-      scrollbarDragActiveRef.current ||
-      autoscrollActiveRef.current ||
-      userScrollGestureRef.current ||
-      hasRecentUserScrollIntent
-    if (hasRecentUserScrollIntent && pendingUserInput?.direction === 'none' && direction !== 'none') {
-      pendingUserInput.direction = direction
-    }
-    if (bottomScrollAnimatingRef.current && isUserInitiated && direction !== 'none') cancelBottomScroll()
-
-    // Smooth scrolling is reserved for explicit reading navigation. Any real
-    // directional user scroll cancels it; virtualizer compensation never does.
-    // Wheel cancels in onWheel already — this covers scroll keys and native
-    // scrollbar drags, in both directions: without it the next animation frame
-    // would rewrite scrollTop and take the viewport away from the user.
-    if (smoothScroll.isAnimating()) {
-      if (!isUserInitiated || direction === 'none') {
-        lastScrollOffsetRef.current = offset
-        updateScrollToBottomButtonVisibility()
-        return
-      }
-      smoothScroll.cancel()
-      readNavigationActiveRef.current = false
-      // Fall through: the user's scroll goes through the normal reading/bottom
-      // reconciliation below (an End jump to the live bottom resumes following).
-    }
-
-    const distanceToBottom = getDistanceToBottom(el, bottomFollowInsetRef.current)
-    const shouldReassertBottomAfterProgrammaticDrift =
-      !isUserInitiated && viewportFollow.isFollowing() && Math.abs(distanceToBottom) > FREEZE_REASSERT_TOLERANCE_PX
-    if (shouldReassertBottomAfterProgrammaticDrift) {
-      // Virtua may compensate a just-measured bottom item in the opposite
-      // direction of the user's final downward wheel. There is no resize for
-      // auto-stick to observe, so restore the live edge from the scroll event
-      // itself instead of leaving a persistent gap until the next line wraps.
-      lastScrollOffsetRef.current = offset
-      stickToEffectiveBottom()
-      return
-    }
-
-    lastScrollOffsetRef.current = offset
-    if (!viewportFollow.isFollowing()) {
-      if (isUserInitiated) {
-        beginUserScrollGesture()
-        // A held native thumb remains explicit input after the initial signal is consumed.
-        // The generic gesture latch also covers virtua compensation, so it is not sufficient.
-        if (
-          (hasRecentUserScrollIntent || scrollbarDragActiveRef.current) &&
-          direction !== 'up' &&
-          distanceToBottom <= FREEZE_REASSERT_TOLERANCE_PX
-        ) {
-          enterFollowingMode('user-reached-bottom')
-          stickToEffectiveBottom()
-        }
-      } else {
-        // A content shrink can clamp scrollTop before this runtime's
-        // ResizeObserver runs, and virtua may apply its own remeasure
-        // compensation after that observer. Close both ordering windows at the
-        // scroll boundary: restore any lost range, then re-assert the viewport
-        // anchor synchronously before the browser paints the drift.
-        maintainFreezeScrollRange()
-        reassertFreeze()
-        updateScrollToBottomButtonVisibility()
-        saveScrollPosition()
-        maybeNotifyReachTop(offset)
-        return
-      }
-    } else if (isUserInitiated && direction === 'up') {
-      beginUserScrollGesture()
-      takeUserControl('user-scrolled-up')
-    }
-    updateScrollToBottomButtonVisibility()
-    saveScrollPosition()
-    maybeNotifyReachTop(offset)
-  }, [
-    beginUserScrollGesture,
-    cancelBottomScroll,
-    enterFollowingMode,
-    isUserScrollIntentPending,
-    maintainFreezeScrollRange,
-    maybeNotifyReachTop,
-    reassertFreeze,
-    saveScrollPosition,
-    smoothScroll,
-    stickToEffectiveBottom,
-    takeUserControl,
-    updateScrollToBottomButtonVisibility,
-    viewportFollow
-  ])
-
-  const onScrollEnd = useCallback(() => {
-    if (bottomScrollAnimatingRef.current) {
-      bottomScrollAnimatingRef.current = false
-      stickToEffectiveBottom()
-    }
-    // virtua synthesizes scroll-end after a short quiet period. A user can
-    // still be holding the native thumb while pausing to reverse direction.
-    if (!scrollbarDragActiveRef.current) {
-      settleUserScrollGesture()
-      // A settled gesture already captured its resting anchor above. Only fill
-      // in a missing anchor here — an existing one is often the semantic target
-      // of a finished navigation and must not be replaced by whatever element
-      // happens to sit at the viewport top.
-      if (!viewportFollow.isFollowing() && !freezeAnchorRef.current) captureFreezeAnchor()
-    }
-    // Scrolling has settled — capture the exact resting position, bypassing the
-    // throttle that paces the in-flight `onScroll` saves.
-    saveScrollPosition(true)
-  }, [captureFreezeAnchor, saveScrollPosition, settleUserScrollGesture, stickToEffectiveBottom, viewportFollow])
-  const scrollerProps = useMemo(
-    () => ({ onWheel, onScroll, onScrollEnd, onResize: handleContentResize }),
-    [handleContentResize, onScroll, onScrollEnd, onWheel]
-  )
+  }, [controller])
 
   // ---- selection-survival keepMounted --------------------------------
 
@@ -1095,178 +1265,15 @@ export function useChatVirtualizerRuntime<T>({
 
   // ---- imperative API -------------------------------------------------
 
-  // Reading navigations can only land within [0, realBottom]; both the scroll
-  // itself and any distance measured against it must use this same bound.
-  const clampToReachable = useCallback(
-    (scroller: HTMLElement, target: number) =>
-      Math.min(getRealBottom(scroller, bottomFollowInsetRef.current), Math.max(0, target)),
-    []
-  )
-
-  const navigateForReading = useCallback(
-    (
-      getTarget: (scroller: HTMLElement) => number,
-      behavior: ScrollBehavior,
-      getPreferredAnchor?: () => Element | null
-    ) => {
-      const el = scrollerRef.current
-      if (!el) return
-
-      readNavigationActiveRef.current = false
-      smoothScroll.cancel()
-      prepareReadingNavigation()
-
-      const resolveTarget = () => {
-        const current = scrollerRef.current
-        if (!current) return 0
-        return clampToReachable(current, getTarget(current))
-      }
-      const finish = () => {
-        if (!readNavigationActiveRef.current) return
-        readNavigationActiveRef.current = false
-        takeUserControl('navigation', getPreferredAnchor?.() ?? null)
-      }
-
-      // An initial locate can precede Virtua's handle. Resolve on the first frame without interpolating.
-      if (behavior === 'smooth' || !vlistHandleRef.current) {
-        readNavigationActiveRef.current = true
-        smoothScroll.scrollTo(resolveTarget, { frames: behavior === 'smooth' ? undefined : 1, onComplete: finish })
-      } else {
-        const target = resolveTarget()
-        if (Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX) {
-          suppressNextAutoscrollConfirm()
-        }
-        el.scrollTop = target
-        takeUserControl('navigation', getPreferredAnchor?.() ?? null)
-      }
-    },
-    [clampToReachable, prepareReadingNavigation, smoothScroll, suppressNextAutoscrollConfirm, takeUserControl]
-  )
-
-  const scrollToBottom = useCallback(
-    (behavior: 'instant' | 'smooth' = 'smooth') => {
-      readNavigationActiveRef.current = false
-      if (behavior === 'instant') cancelBottomScroll()
-      enterFollowingMode('scroll-to-bottom')
-      stickToEffectiveBottom(behavior)
-    },
-    [cancelBottomScroll, enterFollowingMode, stickToEffectiveBottom]
-  )
-
-  const scrollToTop = useCallback(
-    (behavior: ScrollBehavior = 'instant') => {
-      const firstKey = getDataKeyAtIndex(0)
-      if (firstKey) rememberNavigationBase(firstKey)
-      navigateForReading(() => 0, behavior)
-    },
-    [getDataKeyAtIndex, navigateForReading, rememberNavigationBase]
-  )
-
-  const scrollToElement = useCallback(
-    (element: HTMLElement, align: 'start' | 'center' = 'start') => {
-      const item = element.closest<HTMLElement>('[data-message-key]')
-      const itemKey = item?.dataset.messageKey
-      const base = explicitNavigationBaseRef.current
-      const instant = base?.instant && base.key === itemKey && base.topicId === topicId
-      if (itemKey) rememberNavigationBase(itemKey, instant)
-      // Remeasurement can recycle the target before the animation reaches it.
-      const rect = element.getBoundingClientRect()
-      const offsetInItem = item ? rect.top - item.getBoundingClientRect().top : 0
-      navigateForReading(
-        (scroller) => {
-          if (!element.isConnected) {
-            const handle = vlistHandleRef.current
-            const index = itemKey ? findDataIndexByKey(itemKey) : -1
-            if (!handle || index < 0) return scroller.scrollTop
-            const start = Math.max(0, topPadding) + handle.getItemOffset(index) + offsetInItem
-            return align === 'center' ? start - (scroller.clientHeight - rect.height) / 2 : start
-          }
-          const elementRect = element.getBoundingClientRect()
-          const scrollerRect = scroller.getBoundingClientRect()
-          const start = scroller.scrollTop + elementRect.top - scrollerRect.top
-          return align === 'center' ? start - (scroller.clientHeight - elementRect.height) / 2 : start
-        },
-        instant ? 'instant' : 'smooth',
-        () => (element.isConnected ? element : null)
-      )
-    },
-    [findDataIndexByKey, navigateForReading, rememberNavigationBase, topPadding, topicId]
-  )
-
-  const scrollToRange = useCallback(
-    (range: Range) => {
-      const getRangeElement = () => {
-        const container = range.commonAncestorContainer
-        const element = container instanceof Element ? container : container.parentElement
-        return element?.isConnected ? element : null
-      }
-      const scroller = scrollerRef.current
-      if (!scroller || !getRangeElement()) return
-      const itemKey = getRangeElement()?.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey
-      if (itemKey) rememberNavigationBase(itemKey)
-
-      navigateForReading(
-        (currentScroller) => {
-          if (!getRangeElement()) return currentScroller.scrollTop
-
-          const rangeRect = range.getBoundingClientRect()
-          const scrollerRect = currentScroller.getBoundingClientRect()
-          return (
-            currentScroller.scrollTop +
-            rangeRect.top -
-            scrollerRect.top -
-            (currentScroller.clientHeight - rangeRect.height) / 2
-          )
-        },
-        'instant',
-        getRangeElement
-      )
-    },
-    [navigateForReading, rememberNavigationBase]
-  )
-
   useImperativeHandle(
     handleRef,
     (): MessageVirtualListHandle => ({
-      scrollToBottom,
-      scrollToTop,
-      scrollToKey: (key, align = 'start', requestedBehavior) => {
-        if (findDataIndexByKey(key) < 0) return
-        rememberNavigationBase(key, requestedBehavior === 'instant')
-        const resolveTarget = (scroller: HTMLElement) => {
-          const handle = vlistHandleRef.current
-          const idx = findDataIndexByKey(key)
-          if (!handle || idx < 0) return scroller.scrollTop
-          const start = Math.max(0, topPadding) + handle.getItemOffset(idx)
-          const size = handle.getItemSize(idx)
-          if (align === 'center') return start - (scroller.clientHeight - size) / 2
-          if (align === 'end') return start + size - scroller.clientHeight
-          return start
-        }
-        // Smooth-scrolling a long jump forces the virtualizer to mount and
-        // discard every heavy message the animation flies over, frame by
-        // frame — janky over hundreds of turns. Past a few viewports the
-        // in-between content is never read anyway, so jump instantly and only
-        // mount the destination window. Measure the distance from the clamped
-        // target — the same reachable bound navigateForReading scrolls to —
-        // so an out-of-range raw offset cannot inflate a short real movement
-        // into an instant jump.
-        const scroller = scrollerRef.current
-        const behavior: ScrollBehavior =
-          requestedBehavior === 'instant' ||
-          (scroller &&
-            Math.abs(clampToReachable(scroller, resolveTarget(scroller)) - scroller.scrollTop) >
-              scroller.clientHeight * LONG_JUMP_VIEWPORTS)
-            ? 'instant'
-            : 'smooth'
-        navigateForReading(resolveTarget, behavior, () => {
-          const elements = contentRef.current?.querySelectorAll<HTMLElement>('[data-message-key]') ?? []
-          return Array.from(elements).find((element) => element.dataset.messageKey === key) ?? null
-        })
-      },
-      getNavigationBaseKey,
-      scrollToElement,
-      scrollToRange,
+      scrollToBottom: controller.scrollToBottom,
+      scrollToTop: controller.scrollToTop,
+      scrollToKey: controller.scrollToKey,
+      getNavigationBaseKey: controller.getNavigationBaseKey,
+      scrollToElement: controller.scrollToElement,
+      scrollToRange: controller.scrollToRange,
       isFollowing: viewportFollow.isFollowing,
       getScrollElement: () => scrollerRef.current,
       getDistanceToBottom: () => {
@@ -1274,19 +1281,7 @@ export function useChatVirtualizerRuntime<T>({
         return scroller ? getDistanceToBottom(scroller, bottomFollowInsetRef.current) : Infinity
       }
     }),
-    [
-      clampToReachable,
-      findDataIndexByKey,
-      getNavigationBaseKey,
-      navigateForReading,
-      rememberNavigationBase,
-      scrollToBottom,
-      scrollToElement,
-      scrollToRange,
-      scrollToTop,
-      topPadding,
-      viewportFollow.isFollowing
-    ]
+    [controller, viewportFollow.isFollowing]
   )
 
   return {
@@ -1298,19 +1293,19 @@ export function useChatVirtualizerRuntime<T>({
     wrappedRenderItem: wrappedRenderItem as ChatVirtualizerRuntime<T>['wrappedRenderItem'],
     shift,
     keepMounted,
-    scrollerProps,
+    scrollerProps: controller.scrollerProps,
     isScrollToBottomButtonVisible,
-    takeUserControl,
-    scrollToBottom,
-    scrollToElement,
-    notifyWheelIntent,
-    scrollByWheel,
-    markUserInput,
-    beginScrollbarDrag,
-    endScrollbarDrag,
-    armAutoscrollCandidate,
-    confirmAutoscroll,
-    dismissAutoscroll
+    takeUserControl: controller.takeUserControl,
+    scrollToBottom: controller.scrollToBottom,
+    scrollToElement: controller.scrollToElement,
+    notifyWheelIntent: controller.notifyWheelIntent,
+    scrollByWheel: controller.scrollByWheel,
+    markUserInput: controller.markUserInput,
+    beginScrollbarDrag: controller.beginScrollbarDrag,
+    endScrollbarDrag: controller.endScrollbarDrag,
+    armAutoscrollCandidate: controller.armAutoscrollCandidate,
+    confirmAutoscroll: controller.confirmAutoscroll,
+    dismissAutoscroll: controller.dismissAutoscroll
   }
 }
 

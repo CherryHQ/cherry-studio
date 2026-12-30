@@ -16,6 +16,7 @@ vi.mock('../useConversationHistoryQuery', async () => ({
 
 const { toAgentSessionUIMessage, useAgentSessionParts } = await import('../useAgentSessionParts')
 const { toMessageListItem } = await import('@renderer/components/chat/messages/utils/messageListItem')
+const { mergeLiveReplies } = await import('@renderer/utils/message/mergeMessagesById')
 
 function sessionMessageRow(id: string, sessionId = 'session-1'): AgentSessionMessageEntity {
   return {
@@ -630,5 +631,66 @@ describe('useAgentSessionParts', () => {
 
     expect(live.getIds('session-1')).toEqual([])
     expect(live.getIds('session-2')).toEqual(['message-2'])
+  })
+
+  it('keeps displayIndex aligned with current render messages when pagination shifts rows with a live reply', () => {
+    const makeAssistant = (id: string, text: string): AgentSessionMessageEntity => ({
+      ...sessionMessageRow(id),
+      role: 'assistant',
+      data: { parts: [{ type: 'text', text }] },
+      searchableText: text
+    })
+    const livePersisted = makeAssistant('live', 'persisted live')
+    const m0 = sessionMessageRow('m0')
+    const m1 = sessionMessageRow('m1')
+    const m2 = sessionMessageRow('m2')
+    const m3 = sessionMessageRow('m3')
+    const m4 = sessionMessageRow('m4')
+    const liveAssistant = {
+      id: 'live',
+      role: 'assistant' as const,
+      parts: [{ type: 'text' as const, text: 'streaming live' }],
+      metadata: { status: 'pending' as const }
+    }
+
+    const page0 = { items: [livePersisted, m0, m1, m2], nextCursor: 'cursor-1' }
+    const page1 = { items: [m3, m4], nextCursor: undefined }
+    mockAgentSessionPartsDataApi([page0])
+
+    const renderedMergedIds: string[][] = []
+    const { rerender } = renderHook(() => {
+      const parts = useAgentSessionParts('session-1')
+      const merged = mergeLiveReplies(parts.messages, [liveAssistant], parts.displayIndex, 'omit')
+      renderedMergedIds.push(merged.map((message) => message.id))
+      return { parts, merged }
+    })
+
+    mockAgentSessionPartsDataApi([page0, page1])
+    rerender()
+
+    expect(renderedMergedIds).toEqual([
+      ['m2', 'm1', 'm0', 'live'],
+      ['m4', 'm3', 'm2', 'm1', 'm0', 'live']
+    ])
+  })
+
+  it('returns sibling info immediately during the first populated render', () => {
+    mockAgentSessionPartsDataApi([])
+
+    const renderedSiblings: Array<ReturnType<ReturnType<typeof useAgentSessionParts>['getMessageSiblings']>> = []
+    const { rerender } = renderHook(() => {
+      const parts = useAgentSessionParts('session-1')
+      renderedSiblings.push(parts.getMessageSiblings('m1'))
+      return parts
+    })
+
+    const m1WithSiblings: AgentSessionMessageEntity = {
+      ...sessionMessageRow('m1'),
+      siblings: ['m0', 'm1']
+    }
+    mockAgentSessionPartsDataApi([{ items: [m1WithSiblings] }])
+    rerender()
+
+    expect(renderedSiblings).toEqual([null, { group: [{ id: 'm0' }, { id: 'm1' }], activeIndex: 1 }])
   })
 })

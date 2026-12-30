@@ -1,10 +1,13 @@
 import type {
   CSSProperties,
+  Dispatch,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
+  RefObject,
+  SetStateAction,
   TransitionEvent as ReactTransitionEvent
 } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { useResizeDrag } from '@renderer/hooks/useResizeDrag'
 import type { useTimer } from '@renderer/hooks/useTimer'
@@ -29,6 +32,25 @@ type ComposerEditorContentStyle = CSSProperties & {
   '--composer-editor-min-height': string
   '--composer-editor-font-size': string
   '--composer-editor-line-height': string
+}
+
+interface ComposerEditorFrameSizingDeps {
+  minHeight: number
+  maxHeight: number
+  autoMaxHeight: number
+  isExpanded: boolean
+  manualHeight: number | null
+  requestedManualHeight: number | null
+  onExpandedChange: (expanded: boolean) => void
+  focusEditor: () => void
+  setTimeoutTimer: ReturnType<typeof useTimer>['setTimeoutTimer']
+  startResizing: (event: ReactMouseEvent) => void
+  frameRef: RefObject<HTMLDivElement | null>
+  animationFrameRef: RefObject<number | null>
+  pendingExpandedRef: RefObject<boolean | null>
+  resizeDragRef: RefObject<{ startClientY: number; startHeight: number; collapseExpanded: boolean }>
+  setAnimatedHeight: Dispatch<SetStateAction<string | null>>
+  setManualHeight: Dispatch<SetStateAction<number | null>>
 }
 
 function clampComposerEditorHeightPx(height: number, minHeight: number, maxHeight: number) {
@@ -69,6 +91,185 @@ function getComposerEditorContentStyle(
     '--composer-editor-min-height': `${minHeight}px`,
     '--composer-editor-font-size': `${fontSize}px`,
     '--composer-editor-line-height': '1.4'
+  }
+}
+
+function createComposerEditorFrameSizingController(depsRef: RefObject<ComposerEditorFrameSizingDeps>) {
+  const clearAnimationFrame = () => {
+    const { animationFrameRef } = depsRef.current
+    if (animationFrameRef.current === null) return
+    window.cancelAnimationFrame(animationFrameRef.current)
+    animationFrameRef.current = null
+  }
+
+  const clearAnimatedHeightAfterTransition = () => {
+    const { setTimeoutTimer, setAnimatedHeight, pendingExpandedRef } = depsRef.current
+    setTimeoutTimer(
+      'composerEditorFrameHeightTransition',
+      () => {
+        setAnimatedHeight(null)
+        pendingExpandedRef.current = null
+      },
+      COMPOSER_EDITOR_HEIGHT_TRANSITION_MS + 80
+    )
+  }
+
+  const getCurrentHeight = () => {
+    const { frameRef, isExpanded, maxHeight, manualHeight, minHeight } = depsRef.current
+    const measuredHeight = frameRef.current?.offsetHeight
+    if (measuredHeight) return measuredHeight
+    if (isExpanded) return maxHeight
+    return manualHeight ?? minHeight
+  }
+
+  const setClampedManualHeight = (height: number) => {
+    const { pendingExpandedRef, setAnimatedHeight, setManualHeight, minHeight, maxHeight } = depsRef.current
+    clearAnimationFrame()
+    pendingExpandedRef.current = null
+    setAnimatedHeight(null)
+    setManualHeight(clampComposerEditorHeightPx(height, minHeight, maxHeight))
+  }
+
+  return {
+    clearAnimationFrame,
+    clearAnimatedHeightAfterTransition,
+    handleResizeMove: (moveEvent: MouseEvent) => {
+      const { resizeDragRef, onExpandedChange } = depsRef.current
+      const dragState = resizeDragRef.current
+      if (dragState.collapseExpanded) {
+        dragState.collapseExpanded = false
+        onExpandedChange(false)
+      }
+
+      setClampedManualHeight(dragState.startHeight + dragState.startClientY - moveEvent.clientY)
+    },
+    startResize: (event: ReactMouseEvent) => {
+      const { resizeDragRef, isExpanded, startResizing } = depsRef.current
+      resizeDragRef.current = {
+        startClientY: event.clientY,
+        startHeight: getCurrentHeight(),
+        collapseExpanded: isExpanded
+      }
+      startResizing(event)
+    },
+    handleResizeKeyDown: (event: ReactKeyboardEvent) => {
+      const { minHeight, maxHeight, isExpanded, onExpandedChange } = depsRef.current
+      const currentHeight = getCurrentHeight()
+      let nextHeight: number | null = null
+
+      switch (event.key) {
+        case 'ArrowUp':
+          nextHeight = currentHeight + COMPOSER_EDITOR_RESIZE_KEYBOARD_STEP
+          break
+        case 'ArrowDown':
+          nextHeight = currentHeight - COMPOSER_EDITOR_RESIZE_KEYBOARD_STEP
+          break
+        case 'Home':
+          nextHeight = minHeight
+          break
+        case 'End':
+          nextHeight = maxHeight
+          break
+      }
+
+      if (nextHeight === null) return
+
+      event.preventDefault()
+      if (isExpanded) onExpandedChange(false)
+      setClampedManualHeight(nextHeight)
+    },
+    toggleExpanded: (nextState?: boolean) => {
+      const {
+        isExpanded,
+        frameRef,
+        minHeight,
+        setAnimatedHeight,
+        pendingExpandedRef,
+        setManualHeight,
+        onExpandedChange,
+        focusEditor
+      } = depsRef.current
+      const target = typeof nextState === 'boolean' ? nextState : !isExpanded
+      const frame = frameRef.current
+
+      if (frame) {
+        clearAnimationFrame()
+        setAnimatedHeight(`${frame.offsetHeight || minHeight}px`)
+        pendingExpandedRef.current = target
+      }
+
+      if (!target) setManualHeight(null)
+      onExpandedChange(target)
+      focusEditor()
+    },
+    handleTransitionEnd: (event: ReactTransitionEvent<HTMLDivElement>) => {
+      if (event.propertyName && event.propertyName !== 'height') return
+
+      const { setAnimatedHeight, pendingExpandedRef } = depsRef.current
+      setAnimatedHeight(null)
+      pendingExpandedRef.current = null
+    },
+    restoreDefaultHeight: () => {
+      const {
+        frameRef,
+        pendingExpandedRef,
+        setManualHeight,
+        onExpandedChange,
+        focusEditor,
+        minHeight,
+        autoMaxHeight,
+        setAnimatedHeight,
+        animationFrameRef
+      } = depsRef.current
+      const frame = frameRef.current
+
+      clearAnimationFrame()
+      pendingExpandedRef.current = null
+
+      if (!frame) {
+        setManualHeight(null)
+        onExpandedChange(false)
+        focusEditor()
+        return
+      }
+
+      const startHeight = frame.offsetHeight || getCurrentHeight()
+      const targetHeight = getCollapsedEditorFrameHeightPx(frame, minHeight, autoMaxHeight)
+
+      setAnimatedHeight(`${startHeight}px`)
+      animationFrameRef.current = window.requestAnimationFrame(() => {
+        setManualHeight(null)
+        onExpandedChange(false)
+        setAnimatedHeight(`${targetHeight}px`)
+        animationFrameRef.current = null
+      })
+      clearAnimatedHeightAfterTransition()
+      focusEditor()
+    },
+    fitContentHeight: () => {
+      const {
+        isExpanded,
+        requestedManualHeight,
+        pendingExpandedRef,
+        setAnimatedHeight,
+        setManualHeight,
+        onExpandedChange
+      } = depsRef.current
+      if (!isExpanded && requestedManualHeight !== null) return
+
+      clearAnimationFrame()
+      pendingExpandedRef.current = null
+      setAnimatedHeight(null)
+      setManualHeight(null)
+      if (isExpanded) onExpandedChange(false)
+    },
+    resetManualHeight: () => {
+      const { pendingExpandedRef, setAnimatedHeight, setManualHeight } = depsRef.current
+      clearAnimationFrame()
+      pendingExpandedRef.current = null
+      setAnimatedHeight(null)
+      setManualHeight(null)
+    }
   }
 }
 
@@ -138,116 +339,65 @@ export function useComposerEditorFrameSizing({
   const hasManualHeight = manualHeight !== null
   const hasCustomHeight = isExpanded || hasManualHeight
 
-  const clearAnimationFrame = useCallback(() => {
-    if (animationFrameRef.current === null) return
-    window.cancelAnimationFrame(animationFrameRef.current)
-    animationFrameRef.current = null
-  }, [])
-
-  const clearAnimatedHeightAfterTransition = useCallback(() => {
-    setTimeoutTimer(
-      'composerEditorFrameHeightTransition',
-      () => {
-        setAnimatedHeight(null)
-        pendingExpandedRef.current = null
-      },
-      COMPOSER_EDITOR_HEIGHT_TRANSITION_MS + 80
-    )
-  }, [setTimeoutTimer])
-
-  const getCurrentHeight = useCallback(() => {
-    const measuredHeight = frameRef.current?.offsetHeight
-    if (measuredHeight) return measuredHeight
-    if (isExpanded) return maxHeight
-    return manualHeight ?? minHeight
-  }, [isExpanded, manualHeight, maxHeight, minHeight])
-
-  const setClampedManualHeight = useCallback(
-    (height: number) => {
-      clearAnimationFrame()
-      pendingExpandedRef.current = null
-      setAnimatedHeight(null)
-      setManualHeight(clampComposerEditorHeightPx(height, minHeight, maxHeight))
-    },
-    [clearAnimationFrame, maxHeight, minHeight]
-  )
-
-  const handleResizeMove = useCallback(
-    (moveEvent: MouseEvent) => {
-      const dragState = resizeDragRef.current
-      if (dragState.collapseExpanded) {
-        dragState.collapseExpanded = false
-        onExpandedChange(false)
-      }
-
-      setClampedManualHeight(dragState.startHeight + dragState.startClientY - moveEvent.clientY)
-    },
-    [onExpandedChange, setClampedManualHeight]
-  )
+  const [depsRef] = useState<{ current: ComposerEditorFrameSizingDeps }>(() => ({
+    current: {
+      minHeight,
+      maxHeight,
+      autoMaxHeight,
+      isExpanded,
+      manualHeight,
+      requestedManualHeight,
+      onExpandedChange,
+      focusEditor,
+      setTimeoutTimer,
+      startResizing: () => undefined,
+      frameRef,
+      animationFrameRef,
+      pendingExpandedRef,
+      resizeDragRef,
+      setAnimatedHeight,
+      setManualHeight
+    }
+  }))
+  const [controller] = useState(() => createComposerEditorFrameSizingController(depsRef))
 
   const { isResizing, startResizing } = useResizeDrag({
-    onMove: handleResizeMove,
+    onMove: controller.handleResizeMove,
     cursor: 'row-resize'
   })
 
-  const startResize = useCallback(
-    (event: ReactMouseEvent) => {
-      resizeDragRef.current = {
-        startClientY: event.clientY,
-        startHeight: getCurrentHeight(),
-        collapseExpanded: isExpanded
-      }
-      startResizing(event)
-    },
-    [getCurrentHeight, isExpanded, startResizing]
-  )
-
-  const handleResizeKeyDown = useCallback(
-    (event: ReactKeyboardEvent) => {
-      const currentHeight = getCurrentHeight()
-      let nextHeight: number | null = null
-
-      switch (event.key) {
-        case 'ArrowUp':
-          nextHeight = currentHeight + COMPOSER_EDITOR_RESIZE_KEYBOARD_STEP
-          break
-        case 'ArrowDown':
-          nextHeight = currentHeight - COMPOSER_EDITOR_RESIZE_KEYBOARD_STEP
-          break
-        case 'Home':
-          nextHeight = minHeight
-          break
-        case 'End':
-          nextHeight = maxHeight
-          break
-      }
-
-      if (nextHeight === null) return
-
-      event.preventDefault()
-      if (isExpanded) onExpandedChange(false)
-      setClampedManualHeight(nextHeight)
-    },
-    [getCurrentHeight, isExpanded, maxHeight, minHeight, onExpandedChange, setClampedManualHeight]
-  )
-
-  const toggleExpanded = useCallback(
-    (nextState?: boolean) => {
-      const target = typeof nextState === 'boolean' ? nextState : !isExpanded
-      const frame = frameRef.current
-
-      if (frame) {
-        clearAnimationFrame()
-        setAnimatedHeight(`${frame.offsetHeight || minHeight}px`)
-        pendingExpandedRef.current = target
-      }
-
-      if (!target) setManualHeight(null)
-      onExpandedChange(target)
-      focusEditor()
-    },
-    [clearAnimationFrame, focusEditor, isExpanded, minHeight, onExpandedChange]
-  )
+  useLayoutEffect(() => {
+    depsRef.current = {
+      minHeight,
+      maxHeight,
+      autoMaxHeight,
+      isExpanded,
+      manualHeight,
+      requestedManualHeight,
+      onExpandedChange,
+      focusEditor,
+      setTimeoutTimer,
+      startResizing,
+      frameRef,
+      animationFrameRef,
+      pendingExpandedRef,
+      resizeDragRef,
+      setAnimatedHeight,
+      setManualHeight
+    }
+  }, [
+    autoMaxHeight,
+    depsRef,
+    focusEditor,
+    isExpanded,
+    manualHeight,
+    maxHeight,
+    minHeight,
+    onExpandedChange,
+    requestedManualHeight,
+    setTimeoutTimer,
+    startResizing
+  ])
 
   useEffect(() => {
     const frame = frameRef.current
@@ -255,75 +405,16 @@ export function useComposerEditorFrameSizing({
 
     const targetHeight = isExpanded ? maxHeight : getCollapsedEditorFrameHeightPx(frame, minHeight, autoMaxHeight)
 
-    clearAnimationFrame()
+    controller.clearAnimationFrame()
     animationFrameRef.current = window.requestAnimationFrame(() => {
       setAnimatedHeight(`${targetHeight}px`)
       animationFrameRef.current = null
     })
 
-    clearAnimatedHeightAfterTransition()
-  }, [autoMaxHeight, clearAnimatedHeightAfterTransition, clearAnimationFrame, isExpanded, maxHeight, minHeight])
+    controller.clearAnimatedHeightAfterTransition()
+  }, [autoMaxHeight, controller, isExpanded, maxHeight, minHeight])
 
-  useEffect(() => clearAnimationFrame, [clearAnimationFrame])
-
-  const handleTransitionEnd = useCallback((event: ReactTransitionEvent<HTMLDivElement>) => {
-    if (event.propertyName && event.propertyName !== 'height') return
-
-    setAnimatedHeight(null)
-    pendingExpandedRef.current = null
-  }, [])
-
-  const restoreDefaultHeight = useCallback(() => {
-    const frame = frameRef.current
-
-    clearAnimationFrame()
-    pendingExpandedRef.current = null
-
-    if (!frame) {
-      setManualHeight(null)
-      onExpandedChange(false)
-      focusEditor()
-      return
-    }
-
-    const startHeight = frame.offsetHeight || getCurrentHeight()
-    const targetHeight = getCollapsedEditorFrameHeightPx(frame, minHeight, autoMaxHeight)
-
-    setAnimatedHeight(`${startHeight}px`)
-    animationFrameRef.current = window.requestAnimationFrame(() => {
-      setManualHeight(null)
-      onExpandedChange(false)
-      setAnimatedHeight(`${targetHeight}px`)
-      animationFrameRef.current = null
-    })
-    clearAnimatedHeightAfterTransition()
-    focusEditor()
-  }, [
-    autoMaxHeight,
-    clearAnimatedHeightAfterTransition,
-    clearAnimationFrame,
-    focusEditor,
-    getCurrentHeight,
-    minHeight,
-    onExpandedChange
-  ])
-
-  const fitContentHeight = useCallback(() => {
-    if (!isExpanded && requestedManualHeight !== null) return
-
-    clearAnimationFrame()
-    pendingExpandedRef.current = null
-    setAnimatedHeight(null)
-    setManualHeight(null)
-    if (isExpanded) onExpandedChange(false)
-  }, [clearAnimationFrame, isExpanded, onExpandedChange, requestedManualHeight])
-
-  const resetManualHeight = useCallback(() => {
-    clearAnimationFrame()
-    pendingExpandedRef.current = null
-    setAnimatedHeight(null)
-    setManualHeight(null)
-  }, [clearAnimationFrame])
+  useEffect(() => controller.clearAnimationFrame, [controller])
 
   const resolvedFrameHeight =
     animatedHeight ?? (isExpanded ? `${maxHeight}px` : manualHeight !== null ? `${manualHeight}px` : undefined)
@@ -368,12 +459,12 @@ export function useComposerEditorFrameSizing({
     resizeHandleValue: isExpanded ? maxHeight : (manualHeight ?? minHeight),
     hasCustomHeight,
     isResizing,
-    startResize,
-    handleResizeKeyDown,
-    handleTransitionEnd,
-    toggleExpanded,
-    restoreDefaultHeight,
-    fitContentHeight,
-    resetManualHeight
+    startResize: controller.startResize,
+    handleResizeKeyDown: controller.handleResizeKeyDown,
+    handleTransitionEnd: controller.handleTransitionEnd,
+    toggleExpanded: controller.toggleExpanded,
+    restoreDefaultHeight: controller.restoreDefaultHeight,
+    fitContentHeight: controller.fitContentHeight,
+    resetManualHeight: controller.resetManualHeight
   }
 }
