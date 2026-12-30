@@ -1,9 +1,18 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import type { EventSubscription } from '@modelcontextprotocol/client/ext/events'
 
 import { application } from '@application'
+import type {
+  McpEventCatalogItem,
+  McpEventPermissionProfile,
+  McpEventSubscriptionLifecycle,
+  McpEventSubscriptionReasonCode,
+  McpEventSubscriptionScope,
+  McpEventSubscriptionStatus,
+  McpEventSubscriptionSummary
+} from '@cherrystudio/protocol/domain/mcp'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
@@ -47,17 +56,13 @@ import { createInFlightWorkTracker } from '@main/core/concurrency/inFlightWork'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { ExternalTrigger } from '@shared/data/api/schemas/jobs'
-import { MCP_EVENTS_CIRCUIT_BREAKER_LIMIT } from '@shared/types/mcpEvents'
-import type {
-  McpEventCatalogItem,
-  McpEventPermissionProfile,
-  McpEventSubscriptionLifecycle,
-  McpEventSubscriptionReasonCode,
-  McpEventSubscriptionScope,
-  McpEventSubscriptionStatus,
-  McpEventSubscriptionSummary
-} from '@shared/types/mcpEvents'
+import type { McpServer } from '@shared/data/types/mcpServer'
 import { KeyedMutex } from '@shared/utils/async'
+import { isHostedMcpServer, MCP_EVENTS_CIRCUIT_BREAKER_LIMIT } from '@shared/utils/mcp'
+
+import { hostedRegistration } from '../hostedMcp'
+import { type HostedAgent, bindHostedAgent, bindHostedMount } from '../hostedMount'
+import { stableStringify } from '../tasks/taskFormatting'
 
 export { MCP_EVENTS_CIRCUIT_BREAKER_LIMIT, MCP_EVENT_SCHEDULE_TYPE, type McpEventPendingBatch }
 
@@ -134,7 +139,34 @@ class McpEventRunListener implements StreamListener {
   }
 }
 
+type EventOwner = Pick<CreateMcpEventSubscriptionInput, 'agentId' | 'sessionId'>
+
+function eventMount(server: McpServer, owner: EventOwner) {
+  try {
+    return owner.sessionId
+      ? bindHostedMount(server, owner.sessionId, owner.agentId)
+      : bindHostedAgent(server, owner.agentId)
+  } catch {
+    // A persisted watch can outlive its session. Recovery must continue for other owners.
+    return
+  }
+}
+
+function descriptorKey({
+  name,
+  description,
+  inputSchema,
+  payloadSchema,
+  delivery
+}: Pick<McpEventCatalogItem, 'name' | 'description' | 'inputSchema' | 'payloadSchema' | 'delivery'>) {
+  return createHash('sha256')
+    .update(stableStringify({ name, description, inputSchema, payloadSchema, delivery }))
+    .digest('hex')
+}
+
 interface RunnerState {
+  mount?: HostedAgent
+  validated?: boolean
   controller: AbortController
   internalUnsub?: () => void
 }
@@ -226,6 +258,13 @@ export class McpEventSubscriptionService extends BaseService {
         this.handleServerConfigChanged(serverId)
       })
     )
+    const catalogs = application.get('McpRuntimeService')?.onCatalogChanged
+    if (catalogs)
+      this.registerDisposable(
+        catalogs(({ serverId, kind }) => {
+          if (kind === 'events') this.handleServerConfigChanged(serverId, true)
+        })
+      )
     try {
       const sessionRuntime = application.get('AgentSessionRuntimeService')
       if (sessionRuntime?.onInteractiveTurnStarted) {
@@ -264,7 +303,11 @@ export class McpEventSubscriptionService extends BaseService {
     await this.inFlightWork.drain()
   }
 
-  public async listCatalog(serverId?: string, signal?: AbortSignal): Promise<McpEventCatalogItem[]> {
+  public async listCatalog(
+    serverId?: string,
+    signal?: AbortSignal,
+    owner?: EventOwner
+  ): Promise<McpEventCatalogItem[]> {
     const items: McpEventCatalogItem[] = []
     if (!serverId || serverId === CHERRY_INTERNAL_EVENTS_SERVER_ID) {
       for (const descriptor of cherryInternalEventBus.listEvents()) {
@@ -287,6 +330,7 @@ export class McpEventSubscriptionService extends BaseService {
     }
 
     const catalog = application.get('McpCatalogService')
+    const mounts = new Map<string, HostedAgent>()
     let servers: ReturnType<typeof mcpServerService.list>['items']
     if (serverId) {
       try {
@@ -300,7 +344,10 @@ export class McpEventSubscriptionService extends BaseService {
     for (const server of servers) {
       if (!server.isActive) continue
       try {
-        const events = await catalog.listEvents(server.id, signal)
+        const mount = isHostedMcpServer(server) && owner ? eventMount(server, owner) : undefined
+        if (isHostedMcpServer(server) && !mount) continue
+        if (mount) mounts.set(server.id, mount)
+        const events = await catalog.listEvents(server.id, signal, mount)
         for (const descriptor of events) {
           items.push({
             serverId: server.id,
@@ -322,16 +369,25 @@ export class McpEventSubscriptionService extends BaseService {
         logger.debug('Skipping event discovery on unavailable MCP server', { serverId: server.id, error })
       }
     }
-    return items
+    signal?.throwIfAborted()
+    return items.filter((item) => !mounts.has(item.serverId) || mounts.get(item.serverId)?.live())
   }
 
-  public async createSubscription(input: CreateMcpEventSubscriptionInput): Promise<McpEventSubscriptionSummary> {
+  public async createSubscription(
+    input: CreateMcpEventSubscriptionInput,
+    signal?: AbortSignal
+  ): Promise<McpEventSubscriptionSummary> {
     const identity = this.resolveServerIdentity(input.serverId)
     if (!identity || !identity.isActive) {
       throw new Error(`MCP server unavailable or disabled: ${input.serverId}`)
     }
 
-    const catalog = await this.listCatalog(input.serverId)
+    const mount = identity.hosted && eventMount(identity.hosted, input)
+    if (identity.hosted && (!mount || (input.scope === 'session' && !input.sessionId)))
+      throw new Error('Hosted MCP events require an Agent mount')
+    const catalog = await this.listCatalog(input.serverId, signal, input)
+    signal?.throwIfAborted()
+    if (mount && !mount.live()) throw new Error('Hosted MCP mount expired')
     const descriptor = catalog.find((item) => item.name === input.eventName)
     if (!descriptor) {
       throw new Error(`Event "${input.eventName}" is not published by server "${identity.name}"`)
@@ -389,6 +445,7 @@ export class McpEventSubscriptionService extends BaseService {
       lastErrorCode: null,
       consecutiveAutoFires: 0,
       serverKey: identity.serverKey,
+      ...(mount && { hostedDescriptor: descriptorKey(descriptor) }),
       cursor: null,
       recentEventIds: [],
       pendingBatch: null
@@ -453,6 +510,11 @@ export class McpEventSubscriptionService extends BaseService {
     const identity = this.resolveServerIdentity(current.serverId)
     if (!identity || !identity.isActive) return false
 
+    if (
+      identity.hosted &&
+      (!current.hostedDescriptor || identity.serverKey !== current.serverKey || !eventMount(identity.hosted, current))
+    )
+      return false
     const resetCheckpoint = identity.serverKey !== current.serverKey
     const updated = application.get('DbService').withWriteTx((tx) => {
       const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
@@ -555,7 +617,11 @@ export class McpEventSubscriptionService extends BaseService {
         continue
       }
       this.startRunner(row)
-      if (row.pendingBatch && (row.pendingBatch.events.length > 0 || row.pendingBatch.truncated)) {
+      if (
+        !row.hostedDescriptor &&
+        row.pendingBatch &&
+        (row.pendingBatch.events.length > 0 || row.pendingBatch.truncated)
+      ) {
         this.scheduleBatchFlush(row.id, 50)
       }
     }
@@ -659,7 +725,8 @@ export class McpEventSubscriptionService extends BaseService {
       const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
       if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return null
       const meta = readMcpEventScheduleMetadata(schedule)
-      if (meta.status !== 'active') return null
+      if (meta.status !== 'active' || (meta.hostedDescriptor && !this.runners.get(subscriptionId)?.validated))
+        return null
 
       const existingBatch = meta.pendingBatch
       const seen = new Set<string>([
@@ -711,7 +778,7 @@ export class McpEventSubscriptionService extends BaseService {
     tx: DbOrTx,
     subscriptionId: string,
     now: number,
-    batchCheck?: { deliveredEventIds: ReadonlySet<string>; deliveredTruncated: boolean }
+    batchCheck?: { deliveredEventIds: ReadonlySet<string>; deliveredTruncated: boolean; runner?: RunnerState }
   ): void {
     const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
     if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) {
@@ -721,6 +788,13 @@ export class McpEventSubscriptionService extends BaseService {
     if (!config) throw new McpEventAdmissionAbortedError()
     const meta = readMcpEventScheduleMetadata(schedule)
     if (meta.status !== 'active') throw new McpEventAdmissionAbortedError()
+    if (
+      meta.hostedDescriptor &&
+      (!batchCheck?.runner?.validated ||
+        this.runners.get(subscriptionId) !== batchCheck.runner ||
+        !batchCheck.runner.mount?.live())
+    )
+      throw new McpEventAdmissionAbortedError()
     if (config.expiresAt !== null && config.expiresAt !== undefined && config.expiresAt <= now) {
       throw new McpEventAdmissionAbortedError()
     }
@@ -840,6 +914,8 @@ export class McpEventSubscriptionService extends BaseService {
     const row = this.findRecord(subscriptionId)
     if (!row || row.status !== 'active') return
 
+    const runner = this.runners.get(subscriptionId)
+    if (row.hostedDescriptor && (!runner?.validated || !runner.mount?.live())) return
     const batch = row.pendingBatch
     if (!batch || (batch.events.length === 0 && !batch.truncated)) return
 
@@ -855,7 +931,7 @@ export class McpEventSubscriptionService extends BaseService {
 
     const deliveredEventIds = new Set(batch.events.map((evt) => evt.eventId))
     const deliveredTruncated = batch.truncated
-    const batchCheck = { deliveredEventIds, deliveredTruncated }
+    const batchCheck = { deliveredEventIds, deliveredTruncated, runner }
     const readonlyEventTurn = row.permissionProfile === 'readonly_notify'
     const content = frameMcpEventsBatch({
       subscriptionId: row.id,
@@ -914,6 +990,7 @@ export class McpEventSubscriptionService extends BaseService {
     }
 
     await this.dispatchStandingTrigger(row, content, {
+      runner,
       batchSize: batch.events.length,
       truncated: batch.truncated,
       deliveredEventIds,
@@ -978,6 +1055,7 @@ export class McpEventSubscriptionService extends BaseService {
     row: ProjectedMcpEventRecord,
     content: string,
     batchInfo: {
+      runner?: RunnerState
       batchSize: number
       truncated: boolean
       deliveredEventIds: ReadonlySet<string>
@@ -996,6 +1074,7 @@ export class McpEventSubscriptionService extends BaseService {
     const permissionModeOverride = this.resolvePermissionModeOverride(row)
     const readonlyEventTurn = row.permissionProfile === 'readonly_notify'
     const batchCheck = {
+      runner: batchInfo.runner,
       deliveredEventIds: batchInfo.deliveredEventIds,
       deliveredTruncated: batchInfo.deliveredTruncated
     }
@@ -1068,6 +1147,23 @@ export class McpEventSubscriptionService extends BaseService {
 
     const controller = new AbortController()
     const state: RunnerState = { controller }
+    if (row.hostedDescriptor) {
+      const server = mcpServerService.getById(row.serverId)
+      // Registrations disappear briefly between retiring the old package and publishing its replacement.
+      if (!hostedRegistration(server)) return
+      const mount = eventMount(server, row)
+      if (!mount) return this.invalidateForServerChange(row.id)
+      state.mount = mount
+      mount.scope.signal.addEventListener(
+        'abort',
+        () => {
+          this.stopRunner(row.id)
+          this.clearDebounceTimer(row.id)
+          if (!mount.registration.signal.aborted) this.invalidateForServerChange(row.id)
+        },
+        { once: true, signal: controller.signal }
+      )
+    }
     this.runners.set(row.id, state)
 
     if (row.serverId === CHERRY_INTERNAL_EVENTS_SERVER_ID) {
@@ -1151,6 +1247,23 @@ export class McpEventSubscriptionService extends BaseService {
       const row = this.findRecord(subscriptionId)
       if (!row || row.status !== 'active') return
       try {
+        if (state.mount) {
+          const catalog = await application.get('McpCatalogService').listEvents(row.serverId, signal, state.mount)
+          if (signal.aborted) return
+          const descriptor = catalog.find((item) => item.name === row.eventName)
+          if (
+            !state.mount.live() ||
+            !descriptor?.desktopSupport.supported ||
+            !descriptor.desktopSupport.supportedModes.includes(row.deliveryMode) ||
+            descriptorKey(descriptor) !== row.hostedDescriptor
+          ) {
+            this.invalidateForServerChange(row.id)
+            return
+          }
+          validateEventArgumentsAgainstSchema(row.eventName, descriptor.inputSchema, row.arguments ?? undefined)
+          state.validated = true
+          if (row.pendingBatch) this.scheduleBatchFlush(row.id, 50)
+        }
         const opening = runtime.subscribeEvents(
           row.serverId,
           {
@@ -1164,7 +1277,8 @@ export class McpEventSubscriptionService extends BaseService {
               this.ingestOccurrences(row.id, [], { truncated: true })
             }
           },
-          signal
+          signal,
+          state.mount
         )
         const cancel = (sub: EventSubscription) =>
           sub.cancel().catch((error) => logger.warn('Failed to cancel MCP event subscription', { error }))
@@ -1241,7 +1355,7 @@ export class McpEventSubscriptionService extends BaseService {
     })
   }
 
-  private handleServerConfigChanged(serverId: string): void {
+  private handleServerConfigChanged(serverId: string, catalogChanged = false): void {
     if (application.getExisting('VaultService')?.canAccessSecrets === false) return
     if (this.stopping || this.isWriteQuiesced) return
     const activeForServer = this.listAllRecords(true).filter(
@@ -1253,6 +1367,9 @@ export class McpEventSubscriptionService extends BaseService {
     for (const row of activeForServer) {
       if (!identity || !identity.isActive || identity.serverKey !== row.serverKey) {
         this.invalidateForServerChange(row.id)
+      } else if (identity.hosted && row.hostedDescriptor) {
+        if (catalogChanged) this.stopRunner(row.id)
+        this.startRunner(row)
       }
     }
   }
@@ -1331,6 +1448,7 @@ export class McpEventSubscriptionService extends BaseService {
   }
 
   private resolveServerIdentity(serverId: string): {
+    hosted?: McpServer
     id: string
     name: string
     serverKey: string
@@ -1346,6 +1464,14 @@ export class McpEventSubscriptionService extends BaseService {
     }
     try {
       const server = mcpServerService.getById(serverId)
+      if (isHostedMcpServer(server))
+        return {
+          id: server.id,
+          name: server.name,
+          serverKey: JSON.stringify(['hosted', server.sourcePluginId, server.id]),
+          isActive: server.isActive,
+          hosted: server
+        }
       const identity = application.get('McpRuntimeService').getTaskServerIdentity(serverId)
       if (!identity) return null
       return {
