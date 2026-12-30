@@ -57,6 +57,14 @@ const OpenAiOidcSettings: FC<Props> = ({ providerId }) => {
         oidc: { issuer: next.issuer.trim(), clientId: next.clientId.trim(), scope: next.scope.trim() }
       }
     })
+    // The saved values take over, except where the user typed again during the save.
+    setEdits((current) => {
+      const unsaved = { ...current }
+      for (const key of Object.keys(edits) as (keyof Draft)[]) {
+        if (unsaved[key] === edits[key]) delete unsaved[key]
+      }
+      return unsaved
+    })
   }, [edits, provider, updateProvider])
 
   const handleBlur = async () => {

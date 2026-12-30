@@ -135,7 +135,7 @@ OAuth tokens and releases the login so the user can retry.
 token to their own OpenAI-compatible gateway, such as LiteLLM. The issuer, client id
 and scopes come from the provider's `settings.oidc`, so discovery accepts any host but
 requires the discovered issuer to match and every endpoint to use HTTPS, except on
-loopback. Register `http://localhost:29874/oauth/callback` as the redirect URI of a
+loopback. Discovery does not follow redirects. Register `http://localhost:29874/oauth/callback` as the redirect URI of a
 public client with PKCE. The host is `localhost` because the Entra ID portal rejects
 `http://127.0.0.1`. Sign-out clears the local tokens only.
 
@@ -150,3 +150,5 @@ sign-in until logout, so a token cannot reach a server other than the one it was
 - The definition's `connectionKey` makes the runtime discard a sign-in whose connection changed
   while the browser was open.
 - The settings page disables the fields in both states.
+- `buildOpenAiOidcFetch` refuses to send a token once the connection differs from the one the
+  request was built for.

@@ -34,10 +34,11 @@ A request flows from the connection to discovery, a browser sign-in, a stored se
 
 ## Invariants
 
-- The issuer and the discovered endpoints use HTTPS. Plain HTTP is accepted on loopback only.
+- The issuer and the discovered endpoints use HTTPS. Plain HTTP is accepted on loopback only. Discovery does not follow redirects, because one could leave HTTPS and return another server's endpoints.
 - The discovered issuer equals the configured issuer, ignoring trailing slashes.
 - A gateway request carries the access token and no API-key header.
 - A stored session belongs to exactly one connection: the endpoint hosts, issuer, client ID and scopes in effect when its sign-in started. The main process enforces this, so a token does not reach a gateway other than the one it was issued for.
+- A gateway request sends a token only while the stored connection is the one the request was built for. A long request that outlives a logout and a new sign-in fails instead of sending the new token to the old gateway.
 - The app shows the display name from the access token but never uses it for authorization.
 
 ## Lifecycle, failure, and recovery
@@ -95,7 +96,9 @@ The provider is new, and its settings are optional fields in the existing provid
 - Changing the gateway, issuer, client ID or scopes requires logging out first.
 - A sign-in discarded because its connection changed shows the generic failure message, not the specific reason.
 - The API host may use plain HTTP, as other custom hosts may. The token then crosses the network unprotected; the user guide warns about it.
-- Tokens are stored unencrypted in the provider's auth config in the local database, as they are for Codex and Grok CLI.
+- Tokens are stored in the [credential vault](../../../../docs/dev/references/security/credential-vault.md), as they are for the other OAuth providers. The connection is not secret and stays in the provider row.
+- An identity provider whose discovery address redirects cannot be used. The user enters the final issuer address.
+- A provider that only signs in cannot be duplicated in the provider list, because the OAuth runtime and request builder match its fixed ID.
 - When the identity provider does not answer, a request that needs a refresh fails only after the 30-second discovery timeout.
 - The callback transport, sign-in panel and error classifier are shared, so changes to them also affect Codex and Grok CLI. The callback transport also serves CherryIN.
 - Sign-in was exercised against Keycloak, and chat through LiteLLM. Entra ID and other hosted identity providers have not been tested.
@@ -103,7 +106,7 @@ The provider is new, and its settings are optional fields in the existing provid
 ## Verification
 
 - AC1 — Packaged macOS build against Keycloak 26.3.3: sign-in with PKCE enables the provider and shows the account; `openaiOidc.test.ts` covers the authorization request.
-- AC2 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/openaiOidc.test.ts`: an insecure issuer, a different issuer and an insecure token endpoint are refused while the client is created, before the browser opens.
+- AC2 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/openaiOidc.test.ts`: an insecure issuer, a different issuer and an insecure token endpoint are refused while the client is created, before the browser opens. Discovery is requested without following redirects.
 - AC3 — `pnpm exec vitest run src/main/ai/provider/__tests__/openaiOidc.test.ts`: chat, Responses and model-list requests carry the access token, and `X-Api-Key` is removed.
 - AC4 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.test.ts`: a 401 causes one refresh and one retry, and a transient refresh failure keeps the session. A run against Keycloak confirmed that an expired token is refreshed before the request.
 - AC5 — `pnpm exec vitest run src/renderer/pages/settings/ProviderSettings/ProviderSpecific/__tests__/OpenAiOidcSettings.test.tsx`: the fields are disabled while a sign-in is pending and while signed in, and are enabled after a cancelled or failed sign-in. A development build confirmed that logout enables them.
@@ -111,4 +114,4 @@ The provider is new, and its settings are optional fields in the existing provid
 - AC7 — `pnpm exec vitest run src/renderer/utils/__tests__/errorClassifier.test.ts src/renderer/components/chat/messages/blocks/__tests__/ErrorBlock.test.tsx`: a 401 from an OAuth-only provider shows sign-in guidance without mentioning an API key.
 - AC8 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/LoopbackCallbackTransport.test.ts`: sign-in completes over IPv4 when binding `::1` fails with `EADDRNOTAVAIL` or `EAFNOSUPPORT`.
 - AC9 — Packaged macOS build against Keycloak 26.3.3: chat works after a restart without a new sign-in, and logout clears the tokens and keeps the connection.
-- AC10 — `pnpm exec vitest run src/main/data/services/__tests__/ProviderService.oidcConnection.test.ts src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.integration.test.ts`: a connection change is refused while a session is stored, other edits are accepted, and tokens are discarded when the connection changes while the browser is open.
+- AC10 — `pnpm exec vitest run src/main/data/services/__tests__/ProviderService.oidcConnection.test.ts src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.integration.test.ts`: a connection change is refused while a session is stored, other edits are accepted, and tokens are discarded when the connection changes while the browser is open. `src/main/ai/provider/__tests__/openaiOidc.test.ts` covers a request that outlives its connection.

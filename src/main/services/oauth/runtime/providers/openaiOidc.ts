@@ -53,6 +53,8 @@ async function fetchDiscoveryDocument(issuer: string, signal?: AbortSignal) {
   try {
     const response = await net.fetch(`${issuer}/.well-known/openid-configuration`, {
       headers: { Accept: 'application/json' },
+      // A redirect could leave https and return another server's endpoints.
+      redirect: 'error',
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout
     })
     if (!response.ok) throw discoveryError(`OIDC discovery failed: ${response.status}`)

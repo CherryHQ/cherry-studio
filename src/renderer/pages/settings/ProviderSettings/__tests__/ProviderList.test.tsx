@@ -90,7 +90,7 @@ vi.mock('../ProviderList/useProviderDelete', () => ({
 }))
 
 vi.mock('../ProviderList/ProviderListItemWithContextMenu', () => ({
-  default: ({ provider, selected, onSelect, onDelete, showManagementActions, onSetListItemRef }: any) => (
+  default: ({ provider, selected, onSelect, onDelete, onDuplicate, showManagementActions, onSetListItemRef }: any) => (
     <div
       data-testid={`provider-list-item-${provider.id}`}
       data-selected={selected ? 'true' : 'false'}
@@ -115,6 +115,7 @@ vi.mock('../ProviderList/ProviderListItemWithContextMenu', () => ({
         delete
       </button>
       <span data-testid={`provider-list-manage-${provider.id}`}>{showManagementActions ? 'true' : 'false'}</span>
+      <span data-testid={`provider-list-duplicate-${provider.id}`}>{onDuplicate ? 'true' : 'false'}</span>
     </div>
   )
 }))
@@ -508,6 +509,28 @@ describe('ProviderList', () => {
     expect(screen.getByTestId('provider-list-manage-openai')).toHaveTextContent('false')
     expect(screen.getByTestId('provider-list-manage-openai-work')).toHaveTextContent('true')
     expect(screen.getByTestId('provider-list-manage-my-local-llm')).toHaveTextContent('true')
+  })
+
+  // Sign-in runs only for the preset's own id, so a copy could never authenticate.
+  it('does not offer to duplicate a provider that only signs in', () => {
+    useProvidersMock.mockReturnValue({
+      providers: [
+        { id: 'openai', name: 'OpenAI', presetProviderId: 'openai', authMethods: ['api-key'], isEnabled: true },
+        {
+          id: 'openai-oidc',
+          name: 'OpenAI (OIDC)',
+          presetProviderId: 'openai-oidc',
+          authMethods: ['oauth'],
+          isEnabled: true
+        }
+      ],
+      createProvider: vi.fn()
+    })
+
+    render(<ProviderList selectedProviderId="openai" onSelectProvider={vi.fn()} />)
+
+    expect(screen.getByTestId('provider-list-duplicate-openai')).toHaveTextContent('true')
+    expect(screen.getByTestId('provider-list-duplicate-openai-oidc')).toHaveTextContent('false')
   })
 
   it('opens a confirmation modal before deleting a provider', () => {

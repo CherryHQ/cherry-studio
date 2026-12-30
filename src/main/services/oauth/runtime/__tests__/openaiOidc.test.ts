@@ -41,7 +41,10 @@ describe('OpenAI (OIDC) OAuth provider', () => {
   it('runs PKCE against the endpoints the configured issuer advertises', async () => {
     mockDiscovery()
     const client = await openAiOidcOAuthProvider.createClient()
-    expect(vi.mocked(net.fetch).mock.calls[0][0]).toBe(`${ISSUER}/.well-known/openid-configuration`)
+    const [discoveryUrl, discoveryInit] = vi.mocked(net.fetch).mock.calls[0]
+    expect(discoveryUrl).toBe(`${ISSUER}/.well-known/openid-configuration`)
+    // A followed redirect could swap in another server's endpoints over plain HTTP.
+    expect(discoveryInit?.redirect).toBe('error')
 
     const { authUrl, codeVerifier } = client.createAuthorizationRequest()
     const url = new URL(authUrl)

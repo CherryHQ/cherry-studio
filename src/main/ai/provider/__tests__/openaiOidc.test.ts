@@ -29,6 +29,7 @@ vi.mock('@main/ai/utils/customFetch', async (importOriginal) => ({
 
 const { resolveProviderAiSdkConfig } = await import('../config')
 const { listModels } = await import('../listModels')
+const { providerService } = await import('@data/services/ProviderService')
 
 const makeOidcProvider = (baseUrl: string) =>
   makeProvider({
@@ -45,6 +46,7 @@ const model = (endpointTypes?: (typeof ENDPOINT_TYPE)[keyof typeof ENDPOINT_TYPE
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.spyOn(providerService, 'getByProviderId').mockReturnValue(provider)
   authenticatedFetchMock.mockImplementation((_providerId, buildRequest, doFetch) => {
     const { input, init } = buildRequest({ accessToken: 'oidc-token' })
     return doFetch(input, init)
@@ -83,6 +85,22 @@ describe('OpenAI (OIDC) requests', () => {
     const [url, init] = customFetchMock.mock.calls[0]
     expect(String(url)).toBe('https://gateway.example.com/v1/models')
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer oidc-token')
+  })
+
+  it('does not send a later session token to the gateway a running request was started for', async () => {
+    const { config } = await resolveProviderAiSdkConfig(provider, model())
+    const settings = config.providerSettings as { fetch: typeof fetch }
+    vi.mocked(providerService.getByProviderId).mockReturnValue(makeOidcProvider('https://other.example.com'))
+
+    await expect(settings.fetch('https://gateway.example.com/v1/x', { method: 'POST' })).rejects.toThrow(
+      /connection changed/
+    )
+    expect(customFetchMock).not.toHaveBeenCalled()
+  })
+
+  it('names the missing API host when listing models', async () => {
+    await expect(listModels(makeOidcProvider(''), undefined, { throwOnError: true })).rejects.toThrow(/API host/)
+    expect(customFetchMock).not.toHaveBeenCalled()
   })
 
   it('names the missing API host instead of sending a request', async () => {

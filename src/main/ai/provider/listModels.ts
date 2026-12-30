@@ -59,7 +59,7 @@ import {
   resolveProviderHeaders
 } from '../utils/provider'
 import { refreshCodexClientVersion } from './codexClientVersion'
-import { buildCodexFetch, buildOpenAiOidcFetch } from './config'
+import { assertOpenAiOidcApiHost, buildCodexFetch, buildOpenAiOidcFetch } from './config'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
 import { partitionListableWorkflows } from './custom/comfyui/comfyuiWorkflows'
@@ -574,9 +574,11 @@ const codexFetcher: ModelFetcher = {
 
 const openAiOidcFetcher: ModelFetcher = {
   match: (p) => p.id === OPENAI_OIDC_PROVIDER_ID,
-  fetch: (provider, signal) => {
-    const oidcFetch = buildOpenAiOidcFetch()
-    return listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal, {
+  fetch: async (provider, signal) => {
+    const baseUrl = formatApiHost(getBaseUrl(provider))
+    assertOpenAiOidcApiHost(baseUrl)
+    const oidcFetch = buildOpenAiOidcFetch(provider)
+    return listOpenAICompatibleModels(provider, baseUrl, signal, {
       headers: mergeHeaders(getProviderAppHeaders(provider), getExtraHeaders(provider)),
       fetch: (input, init) => oidcFetch(input, { ...init, cache: 'no-store' })
     })

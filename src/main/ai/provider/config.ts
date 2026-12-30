@@ -19,7 +19,7 @@ import { resolveAihubmixChatFamily, resolveDmxapiChatFamily } from '@shared/data
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
-import { OPENAI_OIDC_PROVIDER_ID } from '@shared/data/presets/openaiOidc'
+import { OPENAI_OIDC_PROVIDER_ID, openAiOidcConnectionKey } from '@shared/data/presets/openaiOidc'
 import type { EndpointType, Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -754,21 +754,32 @@ function buildGrokCliFetch() {
  * freshly-resolved token instead.
  */
 function buildOpenAiOidcConfig(ctx: BuilderContext): ProviderConfig {
-  if (!ctx.baseConfig.baseURL && !ctx.routeOnly) {
-    throw new Error('OpenAI (OIDC) has no API host. Open the provider settings and enter one.')
-  }
+  if (!ctx.routeOnly) assertOpenAiOidcApiHost(ctx.baseConfig.baseURL)
   const oidcCtx = { ...ctx, baseConfig: { ...ctx.baseConfig, apiKey: 'oidc' } }
   const config =
     ctx.aiSdkProviderId === 'open-responses' ? buildOpenResponsesConfig(oidcCtx) : buildOpenAICompatibleConfig(oidcCtx)
-  config.providerSettings.fetch = buildOpenAiOidcFetch()
+  config.providerSettings.fetch = buildOpenAiOidcFetch(ctx.actualProvider)
   return config
 }
 
-export function buildOpenAiOidcFetch() {
+export function assertOpenAiOidcApiHost(baseUrl: string): void {
+  if (!baseUrl) throw new Error('OpenAI (OIDC) has no API host. Open the provider settings and enter one.')
+}
+
+const openAiOidcProviderKey = ({ endpointConfigs, settings }: Provider) =>
+  openAiOidcConnectionKey({ endpointConfigs, oidc: settings.oidc })
+
+/** Sends the current session's token, but only to the connection `provider` was read with. */
+export function buildOpenAiOidcFetch(provider: Provider) {
+  const connectionKey = openAiOidcProviderKey(provider)
   return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
     application.get('OAuthRuntimeService').authenticatedFetch(
       OPENAI_OIDC_PROVIDER_ID,
       (creds) => {
+        // A long request can outlive a logout and a new sign-in to another gateway.
+        if (openAiOidcProviderKey(providerService.getByProviderId(OPENAI_OIDC_PROVIDER_ID)) !== connectionKey) {
+          throw new Error('The OpenAI (OIDC) connection changed. Send the message again.')
+        }
         const headers = new Headers(init?.headers)
         headers.set('Authorization', `Bearer ${creds.accessToken}`)
         headers.delete('X-Api-Key')

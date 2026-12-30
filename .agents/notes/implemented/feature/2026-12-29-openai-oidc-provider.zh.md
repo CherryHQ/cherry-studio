@@ -34,10 +34,11 @@ Status: implemented
 
 ## Invariants
 
-- Issuer 和发现到的端点使用 HTTPS，仅在回环地址上接受明文 HTTP。
+- Issuer 和发现到的端点使用 HTTPS，仅在回环地址上接受明文 HTTP。发现请求不跟随重定向，因为重定向可能离开 HTTPS 并返回其他服务器的端点。
 - 忽略末尾斜杠后，发现到的 issuer 与配置的 issuer 相同。
 - 网关请求携带访问令牌，且不携带 API Key 请求头。
 - 已保存的会话只属于一个连接，即登录开始时生效的端点主机、issuer、客户端 ID 和 scope。该约束由主进程强制执行，因此令牌不会到达签发时所针对的网关以外的网关。
+- 只有当已保存的连接与构建请求时的连接相同时，网关请求才会发送令牌。如果长时间运行的请求跨越了登出和新的登录，它会失败，而不会把新令牌发送到旧网关。
 - 应用会显示访问令牌中的显示名称，但绝不将其用于授权。
 
 ## Lifecycle, failure, and recovery
@@ -95,7 +96,9 @@ Status: implemented
 - 更改网关、issuer、客户端 ID 或 scope 之前必须先登出。
 - 因连接变更而被丢弃的登录会显示通用失败消息，而不是具体原因。
 - 与其他自定义地址一样，API 地址可以使用明文 HTTP。此时令牌会在没有保护的情况下经过网络；用户指南对此有提醒。
-- 与 Codex 和 Grok CLI 相同，令牌以未加密的形式保存在本地数据库的提供商认证配置中。
+- 与其他 OAuth 提供商相同，令牌保存在[凭据保险库](../../../../docs/dev/references/security/credential-vault.md)中。连接不是机密，仍保存在提供商行中。
+- 如果身份提供方的发现地址会重定向，则无法使用。用户需要填写最终的 issuer 地址。
+- 只能登录的提供商无法在提供商列表中复制，因为 OAuth 运行时和请求构建器按其固定 ID 匹配。
 - 如果身份提供方没有响应，需要刷新令牌的请求要等到 30 秒的发现超时之后才会失败。
 - 回调传输、登录面板和错误分类器是共用的，因此对它们的改动也会影响 Codex 和 Grok CLI。回调传输还服务于 CherryIN。
 - 登录已针对 Keycloak 验证，聊天已通过 LiteLLM 验证。Entra ID 和其他托管身份提供方尚未测试。
@@ -103,7 +106,7 @@ Status: implemented
 ## Verification
 
 - AC1 — 针对 Keycloak 26.3.3 的 macOS 打包构建：通过 PKCE 登录后，提供商被启用并显示账号；`openaiOidc.test.ts` 覆盖授权请求。
-- AC2 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/openaiOidc.test.ts`：不安全的 issuer、不同的 issuer 和不安全的令牌端点会在创建客户端时被拒绝，此时浏览器尚未打开。
+- AC2 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/openaiOidc.test.ts`：不安全的 issuer、不同的 issuer 和不安全的令牌端点会在创建客户端时被拒绝，此时浏览器尚未打开。发现请求不跟随重定向。
 - AC3 — `pnpm exec vitest run src/main/ai/provider/__tests__/openaiOidc.test.ts`：聊天、Responses 和模型列表请求都携带访问令牌，并移除 `X-Api-Key`。
 - AC4 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.test.ts`：401 会触发一次刷新和一次重试，暂时性的刷新失败会保留会话。针对 Keycloak 的运行确认了过期令牌会在发送请求之前刷新。
 - AC5 — `pnpm exec vitest run src/renderer/pages/settings/ProviderSettings/ProviderSpecific/__tests__/OpenAiOidcSettings.test.tsx`：等待登录期间和已登录时字段被禁用，登录被取消或失败后重新启用。开发构建确认了登出后字段会重新启用。
@@ -111,4 +114,4 @@ Status: implemented
 - AC7 — `pnpm exec vitest run src/renderer/utils/__tests__/errorClassifier.test.ts src/renderer/components/chat/messages/blocks/__tests__/ErrorBlock.test.tsx`：仅使用 OAuth 的提供商返回 401 时，显示不提及 API Key 的登录指引。
 - AC8 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/LoopbackCallbackTransport.test.ts`：绑定 `::1` 因 `EADDRNOTAVAIL` 或 `EAFNOSUPPORT` 失败时，登录可以通过 IPv4 完成。
 - AC9 — 针对 Keycloak 26.3.3 的 macOS 打包构建：重启后无需重新登录即可聊天；登出会清除令牌并保留连接。
-- AC10 — `pnpm exec vitest run src/main/data/services/__tests__/ProviderService.oidcConnection.test.ts src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.integration.test.ts`：已保存会话时拒绝变更连接，接受其他编辑；如果连接在浏览器打开期间发生变更，则丢弃令牌。
+- AC10 — `pnpm exec vitest run src/main/data/services/__tests__/ProviderService.oidcConnection.test.ts src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.integration.test.ts`：已保存会话时拒绝变更连接，接受其他编辑；如果连接在浏览器打开期间发生变更，则丢弃令牌。`src/main/ai/provider/__tests__/openaiOidc.test.ts` 覆盖了请求持续时间超过其连接的情况。

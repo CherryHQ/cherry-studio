@@ -22,13 +22,16 @@ const { requestMock, patchMock, tMock, calls } = vi.hoisted(() => {
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: tMock }) }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: (...args: unknown[]) => requestMock(...args) } }))
 
+let provider: { endpointConfigs: Record<string, object>; settings: object }
+
 const mockProvider = (signedIn: boolean) => {
-  const provider = {
+  const initial = {
     id: 'openai-oidc',
     name: 'OpenAI (OIDC)',
     endpointConfigs: { 'openai-chat-completions': { adapterFamily: 'openai-compatible' } },
     settings: {}
   }
+  provider = initial
   const authConfig = { type: signedIn ? 'oauth' : 'api-key', clientId: 'cherry-studio' }
   mockUseQuery.mockImplementation((path) => ({
     data: path === '/providers/:providerId/auth-config' ? authConfig : provider,
@@ -52,7 +55,14 @@ beforeEach(() => {
   MockUseDataApiUtils.resetMocks()
   // The real hook is memoized; an unstable one makes the panel re-read its status on every render.
   mockUseInvalidateCache.mockReturnValue(vi.fn().mockResolvedValue(undefined))
-  patchMock.mockImplementation(async () => void calls.push('patch'))
+  patchMock.mockImplementation(async ({ body }) => {
+    calls.push('patch')
+    provider = {
+      ...provider,
+      endpointConfigs: body.endpointConfigs,
+      settings: { ...provider.settings, ...body.providerSettings }
+    }
+  })
   MockUseDataApiUtils.mockMutationWithTrigger('PATCH', '/providers/:providerId', patchMock)
 })
 
@@ -98,6 +108,43 @@ describe('OpenAiOidcSettings', () => {
 
     await waitFor(() => expect(patchMock.mock.calls.length).toBeGreaterThan(1))
     expect(calls).not.toContain('oauth.sign_in')
+    expect(toast.error).toHaveBeenCalledWith('settings.provider.save_failed')
+    expect(toast.error).not.toHaveBeenCalledWith('settings.provider.oidc.sign_in_failed')
+  })
+
+  it('shows a later change to the saved connection instead of the text typed before it was saved', async () => {
+    mockProvider(false)
+    const user = userEvent.setup()
+    const { rerender } = render(<OpenAiOidcSettings providerId="openai-oidc" />)
+    const host = await screen.findByLabelText('settings.provider.api_host')
+    await user.type(host, 'https://old.example.com')
+    await user.tab()
+    await waitFor(() => expect(patchMock).toHaveBeenCalled())
+
+    provider = { ...provider, endpointConfigs: { 'openai-chat-completions': { baseUrl: 'https://new.example.com' } } }
+    rerender(<OpenAiOidcSettings providerId="openai-oidc" />)
+
+    expect(host).toHaveValue('https://new.example.com')
+  })
+
+  it('keeps text typed while an earlier edit is still being saved', async () => {
+    mockProvider(false)
+    let finishSave: () => void = () => {}
+    const save = patchMock.getMockImplementation()!
+    patchMock.mockImplementationOnce(async (args) => {
+      await new Promise<void>((resolve) => (finishSave = resolve))
+      return save(args)
+    })
+    const user = userEvent.setup()
+    render(<OpenAiOidcSettings providerId="openai-oidc" />)
+    await user.type(await screen.findByLabelText('settings.provider.api_host'), 'https://g.example')
+    await user.type(screen.getByLabelText('settings.provider.oidc.issuer'), 'https://a')
+    finishSave()
+
+    await waitFor(() => expect(calls).toContain('patch'))
+    await user.type(screen.getByLabelText('settings.provider.oidc.issuer'), '.example')
+    expect(screen.getByLabelText('settings.provider.oidc.issuer')).toHaveValue('https://a.example')
+    expect(screen.getByLabelText('settings.provider.api_host')).toHaveValue('https://g.example')
   })
 
   it('locks the connection while the browser sign-in is pending and unlocks it after a failure', async () => {

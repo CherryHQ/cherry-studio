@@ -139,7 +139,13 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({
     signInRequestIdRef.current = requestId
     const request = Promise.resolve().then(async () => {
       try {
-        await onBeforeSignIn?.()
+        try {
+          await onBeforeSignIn?.()
+        } catch (error) {
+          logger.error(`Failed to save ${providerId} settings before sign-in`, error as Error)
+          if (mountedRef.current) toast.error(t('settings.provider.save_failed'))
+          return
+        }
         const account = await ipcApi.request('oauth.sign_in', { providerId, requestId })
         await applySignInSuccess(account)
       } catch (error) {
@@ -204,12 +210,14 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({
 
       setLoggedIn(false)
       setAccountId(null)
+      // The check clears an expired session, so the provider read before it can still say signed in.
+      void refreshProviderData()
       await attachActiveSignIn()
     } catch (error) {
       logger.error(`Failed to check ${providerId} login status`, error as Error)
       setLoggedIn(false)
     }
-  }, [attachActiveSignIn, providerId, showAccountId])
+  }, [attachActiveSignIn, providerId, refreshProviderData, showAccountId])
 
   useEffect(() => {
     void refreshStatus()

@@ -120,6 +120,18 @@ describe('LoginOauthPanel', () => {
     expect(requestMock).toHaveBeenCalledWith('oauth.logout', { providerId: 'codex' })
   })
 
+  it('re-reads the provider when the token check finds no session, since it may have just cleared one', async () => {
+    requestMock.mockImplementation((channel: string) => {
+      if (channel === 'oauth.has_token') return Promise.resolve(false)
+      if (channel === 'oauth.sign_in.attach') return Promise.resolve({ status: 'not-found' })
+      throw new Error(`unexpected channel: ${channel}`)
+    })
+
+    render(<LoginOauthPanel providerId="codex" i18nNs="codex" />)
+
+    await waitFor(() => expect(invalidateProviderCacheMock).toHaveBeenCalledWith(PROVIDER_CACHE_PATHS))
+  })
+
   it('restores the waiting state by attaching to an active main-process sign-in', async () => {
     requestMock.mockImplementation((channel: string) => {
       if (channel === 'oauth.has_token') return Promise.resolve(false)
