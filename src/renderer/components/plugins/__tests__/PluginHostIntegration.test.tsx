@@ -24,6 +24,7 @@ import {
   usePluginTranslation,
   useWindow
 } from '@renderer/hooks/plugins/pluginScope'
+import { TabIdContext, TabsContext, type TabsContextValue } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
 import { parseUiManifest } from '@renderer/services/plugins/pluginManifest'
 import {
@@ -52,6 +53,7 @@ import {
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { PluginAppPage } from '../PluginAppPage'
 import { PluginIcon, PluginPageTabIcon } from '../PluginIcon'
+import { buildPluginPageUrl } from '../pluginPageRoute'
 import { usePluginRightPanelCapabilities } from '../usePluginRightPanelCapabilities'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -1359,6 +1361,48 @@ describe('Renderer plugin host bridges', () => {
     expect(screen.getByTestId('sidebar-badge-env')).toHaveTextContent('feat/demo')
     expect(screen.queryByText('badge crash')).not.toBeInTheDocument()
     spy.mockRestore()
+  })
+
+  it('uses the registered page title in its own tab when a plugin translation arrives', async () => {
+    const pluginId = 'fixture.pages'
+    const pageId = 'plugin.fixture.pages.inbox'
+    const registry = new UiPluginRegistry()
+    const bridge = attachPluginI18nBridge(registry, i18n)
+    const labels = Promise.withResolvers<Record<string, string>>()
+    const updateTab = vi.fn<TabsContextValue['updateTab']>()
+    const tab = { id: 'inbox-tab', type: 'route' as const, url: buildPluginPageUrl(pluginId, pageId), title: pageId }
+    const tabs: Pick<TabsContextValue, 'tabs' | 'updateTab'> = { tabs: [tab], updateTab }
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        setup(ctx) {
+          ctx.i18n.registerLoaders({ 'en-us': () => labels.promise })
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: pageId,
+            titleKey: 'inbox.title',
+            icon: () => null,
+            component: () => null
+          })
+        }
+      })
+    )
+    try {
+      render(
+        <TabsContext value={tabs as TabsContextValue}>
+          <TabIdContext value={tab.id}>
+            <PluginAppPage pluginId={pluginId} pageId={pageId} registry={registry} />
+          </TabIdContext>
+        </TabsContext>
+      )
+      expect(updateTab).not.toHaveBeenCalled()
+      await act(async () => labels.resolve({ 'inbox.title': 'Review PR' }))
+      await waitFor(() =>
+        expect(updateTab).toHaveBeenCalledWith(tab.id, expect.objectContaining({ title: 'Review PR' }))
+      )
+    } finally {
+      registry.disablePlugin(pluginId)
+      bridge.dispose()
+    }
   })
 
   it('renders PluginAppPage inside PluginScopeProvider, isolates errors, and unmounts on disable', () => {

@@ -6,6 +6,7 @@ import { ConfirmDialog, Dialog, ScrollArea } from '@cherrystudio/ui'
 import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { getPluginDisplayName, getPluginMcpDisplayName } from '@renderer/utils/pluginDisplay'
 import { githubRepository } from '@renderer/utils/skillSourceAvatar'
 import type { PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
@@ -375,9 +376,7 @@ export function MarketplaceSkills({
   const uninstallPlugins =
     uninstallTarget && uninstallTarget.plan.truePlugins.length > 0 ? uninstallTarget.plan.resolvedPlugins : []
   const uninstallPluginSummary =
-    uninstallPlugins.length > 0
-      ? uninstallPlugins.map((plugin) => plugin.display?.displayName || plugin.id).join(', ')
-      : null
+    uninstallPlugins.length > 0 ? uninstallPlugins.map((plugin) => getPluginDisplayName(plugin, t)).join(', ') : null
   const uninstallStandaloneSkills = uninstallTarget?.plan.standaloneSkills ?? []
   const pluginReviewBusy = previewingSkillId !== null || pendingPluginReview !== null || confirmingPluginReview
   const installLabel = t('settings.skills.install')
@@ -599,15 +598,10 @@ export function MarketplaceSkills({
               {uninstallPlugins.length > 0 ? (
                 <>
                   {uninstallPlugins.map((plugin) => {
-                    const pluginName = plugin.display?.displayName || plugin.id
+                    const pluginName = getPluginDisplayName(plugin, t)
                     return (
                       <div key={plugin.id} className="space-y-2">
-                        <div>
-                          <p className="font-medium">{pluginName}</p>
-                          {plugin.id !== pluginName ? (
-                            <p className="font-mono text-xs text-muted-foreground">{plugin.id}</p>
-                          ) : null}
-                        </div>
+                        <p className="font-medium">{pluginName}</p>
                         {plugin.mcpServers.length > 0 ? (
                           <div className="text-muted-foreground">
                             <p>
@@ -617,7 +611,7 @@ export function MarketplaceSkills({
                             </p>
                             <ul className="mt-1 list-inside list-disc">
                               {plugin.mcpServers.map((server) => (
-                                <li key={server.key}>{server.name}</li>
+                                <li key={server.key}>{getPluginMcpDisplayName(plugin, server, t)}</li>
                               ))}
                             </ul>
                           </div>

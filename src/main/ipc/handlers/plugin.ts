@@ -143,17 +143,17 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
     ),
   'plugin.official.preview': async ({ pluginId, version }, ctx) =>
     withSendingWindow(ctx.senderId, async (sender, signal) => {
-      const { previewId, capabilityDigest, hostAccess, denied } = await application
+      const { previewId, displayName, capabilityDigest, hostAccess, denied } = await application
         .get('PluginManagerService')
         .previewOfficialInstall(pluginId, version, sender, { signal })
-      return { pluginId, version, previewId, capabilityDigest, hostAccess, denied }
+      return { pluginId, version, previewId, displayName, capabilityDigest, hostAccess, denied }
     }),
   'plugin.official.preview_update': async ({ pluginId, version, base }, ctx) =>
     withSendingWindow(ctx.senderId, async (sender, signal) => {
-      const { previewId, capabilityDigest, hostAccess, denied, update } = await application
+      const { previewId, displayName, capabilityDigest, hostAccess, denied, update } = await application
         .get('PluginManagerService')
         .previewOfficialInstall(pluginId, version, sender, { signal, base })
-      return { pluginId, version, previewId, capabilityDigest, hostAccess, denied, update }
+      return { pluginId, version, previewId, displayName, capabilityDigest, hostAccess, denied, update }
     }),
   'plugin.official.set_access': (input, ctx) =>
     withSendingWindow(ctx.senderId, (_sender, signal) =>

@@ -184,6 +184,7 @@ export type OfficialUpdateBase = z.infer<typeof officialBase>
 const officialConsent = z.strictObject({ previewId: z.uuid(), capabilityDigest: z.string().regex(/^[a-f0-9]{64}$/) })
 const officialPreview = officialConsent.extend({
   ...officialTarget.shape,
+  displayName: pluginDisplayMetadataSchema.shape.displayName.optional(),
   hostAccess: z.array(z.string()),
   denied: z.array(z.string()).optional(),
   update: z

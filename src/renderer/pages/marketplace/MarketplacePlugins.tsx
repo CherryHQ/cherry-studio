@@ -39,13 +39,17 @@ export function useMarketplacePlugins(enabled: boolean) {
   )
 }
 
+function getReleaseName({ manifest, introduction, pluginId }: OfficialPluginRelease) {
+  return manifest?.display.displayName?.trim() || introduction?.title.trim() || pluginId
+}
+
 function PluginCard({ release, onDownload }: { release: OfficialPluginRelease; onDownload: () => void }) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const [failedLogo, setFailedLogo] = useState<string>()
   const [open, setOpen] = useState(false)
   const { pluginId, introduction, manifest, version, base, tarballLength, managed, logoDataUrl } = release
-  const title = manifest?.display.displayName ?? introduction?.title ?? pluginId.replace(/^cherry\./, '')
+  const title = getReleaseName(release)
   const description = introduction?.summary ?? manifest?.display.shortDescription
   const source = t('extensions.install.official.title')
   const localizedDescription = i18n.language.toLowerCase().startsWith('zh')
@@ -244,6 +248,7 @@ export function MarketplacePlugins({
             </DialogHeader>
             <OfficialPluginInstaller
               release={target}
+              displayName={getReleaseName(target)}
               installing={installing}
               setInstalling={setInstalling}
               onCancel={() => setTarget(undefined)}
