@@ -118,7 +118,7 @@ export function MinimalAgentList({
 
   const activeAgentId = source.sessions.find((session) => session.id === activeSessionId)?.agentId
   return (
-    <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'flex flex-col px-1.5 pt-[3px] pb-3' }}>
+    <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'flex flex-col px-3 pt-[3px] pb-3' }}>
       {isLoading && agents.length === 0 && <Skeleton className={cn(RESOURCE_LIST_VISUAL_ROW_CLASS, 'w-full')} />}
       {error && (
         <div role="alert" className="px-3 py-2 text-sm text-muted-foreground">
