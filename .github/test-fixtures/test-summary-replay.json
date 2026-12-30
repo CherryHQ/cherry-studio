@@ -1,0 +1,730 @@
+[
+  {
+    "id": "50662343654",
+    "event": "schedule",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"skills\",\"knowledge\",\"migrations\",\"theme\",\"lint\",\"types-sandbox\",\"types-node\",\"types-web\",\"types-aicore\",\"types-e2e\",\"types-agent-runtime-codex\",\"types-agent-runtime-cursor\",\"types-agent-runtime-amp-acp\",\"types-agent-runtime-antigravity-acp\",\"types-agent-runtime-cline-acp\",\"types-agent-runtime-codebuddy-acp\",\"types-agent-runtime-copilot-acp\",\"types-agent-runtime-deepseek-harness-acp\",\"types-agent-runtime-factory-acp\",\"types-agent-runtime-glm-acp\",\"types-agent-runtime-goose-acp\",\"types-agent-runtime-grok-acp\",\"types-agent-runtime-hermes-acp\",\"types-agent-runtime-kimi-acp\",\"types-agent-runtime-kiro-acp\",\"types-agent-runtime-minimax-acp\",\"types-agent-runtime-omp-acp\",\"types-agent-runtime-openclaw-acp\",\"types-agent-runtime-opencode-acp\",\"types-agent-runtime-poolside-acp\",\"types-agent-runtime-qoder-acp\",\"types-agent-runtime-qwen-acp\",\"types-agent-runtime-snow-acp\",\"types-agent-runtime-trae-acp\",\"types-agent-runtime-vibe-acp\",\"types-agent-runtime-zcode-acp\",\"types-agent-runtime-pi-acp\",\"types-agent-runtime-pi-durable\",\"types-agent-runtime-acp\",\"types-agent-runtime\",\"types-agent-runtime-claude-code\",\"types-remote-protocol\",\"types-remote-transport\",\"types-gen-ui-protocol\",\"types-system-speech\",\"types-web-search\",\"types-file-preview\",\"types-cherry-avatar\",\"types-protocol\",\"types-plugin-sdk\",\"types-plugin-vcs\",\"types-plugin-github\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[\"main\",\"preload\",\"renderer\",\"aiCore\",\"ui\",\"file-preview\",\"shared\",\"provider-registry\",\"web-search\",\"scripts\",\"agent-runtime\",\"agent-runtime-pi-acp\",\"agent-runtime-pi-durable\",\"agent-runtime-acp\",\"agent-runtime-codex\",\"agent-runtime-cursor\",\"agent-runtime-claude-code\",\"ai-sdk-provider\",\"cherry-avatar\",\"remote-protocol\",\"remote-transport\",\"gen-ui-protocol\",\"system-speech\",\"sandbox\",\"protocol\",\"plugin-sdk\",\"plugins\"],\"platform\":true}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "skipped"
+      },
+      "main-test-shard": {
+        "result": "success"
+      },
+      "package-test": {
+        "result": "success"
+      },
+      "platform-test": {
+        "result": "success"
+      },
+      "renderer-test-shard": {
+        "result": "success"
+      }
+    }
+  },
+  {
+    "id": "51642559042",
+    "event": "schedule",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"skills\",\"knowledge\",\"migrations\",\"theme\",\"lint\",\"types-sandbox\",\"types-node\",\"types-web\",\"types-aicore\",\"types-e2e\",\"types-agent-runtime-codex\",\"types-agent-runtime-cursor\",\"types-agent-runtime-amp-acp\",\"types-agent-runtime-antigravity-acp\",\"types-agent-runtime-cline-acp\",\"types-agent-runtime-codebuddy-acp\",\"types-agent-runtime-copilot-acp\",\"types-agent-runtime-deepseek-harness-acp\",\"types-agent-runtime-factory-acp\",\"types-agent-runtime-glm-acp\",\"types-agent-runtime-goose-acp\",\"types-agent-runtime-grok-acp\",\"types-agent-runtime-hermes-acp\",\"types-agent-runtime-kimi-acp\",\"types-agent-runtime-kiro-acp\",\"types-agent-runtime-minimax-acp\",\"types-agent-runtime-omp-acp\",\"types-agent-runtime-openclaw-acp\",\"types-agent-runtime-opencode-acp\",\"types-agent-runtime-poolside-acp\",\"types-agent-runtime-qoder-acp\",\"types-agent-runtime-qwen-acp\",\"types-agent-runtime-snow-acp\",\"types-agent-runtime-trae-acp\",\"types-agent-runtime-vibe-acp\",\"types-agent-runtime-zcode-acp\",\"types-agent-runtime-pi\",\"types-agent-runtime-pi-acp\",\"types-agent-runtime-pi-durable\",\"types-agent-runtime-acp\",\"types-agent-runtime\",\"types-agent-runtime-claude-code\",\"types-remote-protocol\",\"types-remote-transport\",\"types-gen-ui-protocol\",\"types-system-speech\",\"types-web-search\",\"types-file-preview\",\"types-cherry-avatar\",\"types-protocol\",\"types-plugin-sdk\",\"types-plugin-vcs\",\"types-plugin-github\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[\"main\",\"preload\",\"renderer\",\"aiCore\",\"ui\",\"file-preview\",\"shared\",\"provider-registry\",\"web-search\",\"scripts\",\"agent-runtime\",\"agent-runtime-pi\",\"agent-runtime-pi-acp\",\"agent-runtime-pi-durable\",\"agent-runtime-acp\",\"agent-runtime-codex\",\"agent-runtime-cursor\",\"agent-runtime-claude-code\",\"ai-sdk-provider\",\"cherry-avatar\",\"remote-protocol\",\"remote-transport\",\"gen-ui-protocol\",\"system-speech\",\"sandbox\",\"protocol\",\"plugin-sdk\",\"plugins\"],\"platform\":true}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "skipped"
+      },
+      "main-test-shard": {
+        "result": "success"
+      },
+      "package-test": {
+        "result": "success"
+      },
+      "platform-test": {
+        "result": "success"
+      },
+      "renderer-test-shard": {
+        "result": "success"
+      }
+    }
+  },
+  {
+    "id": "51828233532",
+    "event": "schedule",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"skills\",\"knowledge\",\"migrations\",\"theme\",\"lint\",\"types-sandbox\",\"types-node\",\"types-web\",\"types-aicore\",\"types-e2e\",\"types-agent-runtime-codex\",\"types-agent-runtime-cursor\",\"types-agent-runtime-amp-acp\",\"types-agent-runtime-antigravity-acp\",\"types-agent-runtime-cline-acp\",\"types-agent-runtime-codebuddy-acp\",\"types-agent-runtime-copilot-acp\",\"types-agent-runtime-deepseek-harness-acp\",\"types-agent-runtime-factory-acp\",\"types-agent-runtime-glm-acp\",\"types-agent-runtime-goose-acp\",\"types-agent-runtime-grok-acp\",\"types-agent-runtime-hermes-acp\",\"types-agent-runtime-kimi-acp\",\"types-agent-runtime-kiro-acp\",\"types-agent-runtime-minimax-acp\",\"types-agent-runtime-omp-acp\",\"types-agent-runtime-openclaw-acp\",\"types-agent-runtime-opencode-acp\",\"types-agent-runtime-poolside-acp\",\"types-agent-runtime-qoder-acp\",\"types-agent-runtime-qwen-acp\",\"types-agent-runtime-snow-acp\",\"types-agent-runtime-trae-acp\",\"types-agent-runtime-vibe-acp\",\"types-agent-runtime-zcode-acp\",\"types-agent-runtime-pi\",\"types-agent-runtime-pi-acp\",\"types-agent-runtime-pi-durable\",\"types-agent-runtime-acp\",\"types-agent-runtime\",\"types-agent-runtime-claude-code\",\"types-remote-protocol\",\"types-remote-transport\",\"types-gen-ui-protocol\",\"types-system-speech\",\"types-web-search\",\"types-file-preview\",\"types-cherry-avatar\",\"types-protocol\",\"types-plugin-sdk\",\"types-plugin-vcs\",\"types-plugin-github\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[\"main\",\"preload\",\"renderer\",\"aiCore\",\"ui\",\"file-preview\",\"shared\",\"provider-registry\",\"web-search\",\"scripts\",\"agent-runtime\",\"agent-runtime-pi\",\"agent-runtime-pi-acp\",\"agent-runtime-pi-durable\",\"agent-runtime-acp\",\"agent-runtime-codex\",\"agent-runtime-cursor\",\"agent-runtime-claude-code\",\"ai-sdk-provider\",\"cherry-avatar\",\"remote-protocol\",\"remote-transport\",\"gen-ui-protocol\",\"system-speech\",\"sandbox\",\"protocol\",\"plugin-sdk\",\"plugins\"],\"platform\":true}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "skipped"
+      },
+      "main-test-shard": {
+        "result": "success"
+      },
+      "package-test": {
+        "result": "success"
+      },
+      "platform-test": {
+        "result": "success"
+      },
+      "renderer-test-shard": {
+        "result": "success"
+      }
+    }
+  },
+  {
+    "id": "52668428514",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"migrations\",\"lint\",\"types-node\",\"types-web\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52669931915",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "skipped"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52669932549",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"migrations\",\"theme\",\"lint\",\"types-node\",\"types-web\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52670093063",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"migrations\",\"lint\",\"types-node\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52670132629",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "skipped"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52670199943",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"migrations\",\"lint\",\"types-node\",\"types-web\",\"types-agent-runtime-codex\",\"types-agent-runtime-cursor\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52670573073",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "skipped"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52670608422",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"theme\",\"lint\",\"types-node\",\"types-web\",\"types-system-speech\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52670957781",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"theme\",\"lint\",\"types-web\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52671711935",
+    "event": "pull_request",
+    "hostedPass": false,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"theme\",\"lint\",\"types-web\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "failure"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52672656220",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"migrations\",\"lint\",\"types-node\",\"types-agent-runtime-pi-durable\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52672750311",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"migrations\",\"theme\",\"lint\",\"types-sandbox\",\"types-node\",\"types-web\",\"types-aicore\",\"types-agent-runtime-amp-acp\",\"types-agent-runtime-antigravity-acp\",\"types-agent-runtime-cline-acp\",\"types-agent-runtime-codebuddy-acp\",\"types-agent-runtime-copilot-acp\",\"types-agent-runtime-deepseek-harness-acp\",\"types-agent-runtime-factory-acp\",\"types-agent-runtime-glm-acp\",\"types-agent-runtime-goose-acp\",\"types-agent-runtime-grok-acp\",\"types-agent-runtime-hermes-acp\",\"types-agent-runtime-kimi-acp\",\"types-agent-runtime-kiro-acp\",\"types-agent-runtime-minimax-acp\",\"types-agent-runtime-omp-acp\",\"types-agent-runtime-openclaw-acp\",\"types-agent-runtime-opencode-acp\",\"types-agent-runtime-poolside-acp\",\"types-agent-runtime-qoder-acp\",\"types-agent-runtime-qwen-acp\",\"types-agent-runtime-snow-acp\",\"types-agent-runtime-trae-acp\",\"types-agent-runtime-vibe-acp\",\"types-agent-runtime-zcode-acp\",\"types-agent-runtime-pi\",\"types-agent-runtime-pi-acp\",\"types-agent-runtime-pi-durable\",\"types-agent-runtime-acp\",\"types-agent-runtime\",\"types-agent-runtime-claude-code\",\"types-remote-protocol\",\"types-remote-transport\",\"types-gen-ui-protocol\",\"types-system-speech\",\"types-web-search\",\"types-file-preview\",\"types-cherry-avatar\",\"types-protocol\",\"types-plugin-sdk\",\"types-plugin-vcs\",\"types-plugin-github\",\"types-docs-content-mapper\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52673036913",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"skills\",\"knowledge\",\"migrations\",\"theme\",\"lint\",\"types-sandbox\",\"types-node\",\"types-web\",\"types-aicore\",\"types-e2e\",\"types-agent-runtime-codex\",\"types-agent-runtime-cursor\",\"types-agent-runtime-amp-acp\",\"types-agent-runtime-antigravity-acp\",\"types-agent-runtime-cline-acp\",\"types-agent-runtime-codebuddy-acp\",\"types-agent-runtime-copilot-acp\",\"types-agent-runtime-deepseek-harness-acp\",\"types-agent-runtime-factory-acp\",\"types-agent-runtime-glm-acp\",\"types-agent-runtime-goose-acp\",\"types-agent-runtime-grok-acp\",\"types-agent-runtime-hermes-acp\",\"types-agent-runtime-kimi-acp\",\"types-agent-runtime-kiro-acp\",\"types-agent-runtime-minimax-acp\",\"types-agent-runtime-omp-acp\",\"types-agent-runtime-openclaw-acp\",\"types-agent-runtime-opencode-acp\",\"types-agent-runtime-poolside-acp\",\"types-agent-runtime-qoder-acp\",\"types-agent-runtime-qwen-acp\",\"types-agent-runtime-snow-acp\",\"types-agent-runtime-trae-acp\",\"types-agent-runtime-vibe-acp\",\"types-agent-runtime-zcode-acp\",\"types-agent-runtime-pi\",\"types-agent-runtime-pi-acp\",\"types-agent-runtime-pi-durable\",\"types-agent-runtime-acp\",\"types-agent-runtime\",\"types-agent-runtime-claude-code\",\"types-remote-protocol\",\"types-remote-transport\",\"types-gen-ui-protocol\",\"types-system-speech\",\"types-web-search\",\"types-file-preview\",\"types-cherry-avatar\",\"types-protocol\",\"types-plugin-sdk\",\"types-plugin-vcs\",\"types-plugin-github\",\"types-docs-content-mapper\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52673139845",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"theme\",\"lint\",\"types-web\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52674744087",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"skills\",\"knowledge\",\"migrations\",\"theme\",\"lint\",\"types-sandbox\",\"types-node\",\"types-web\",\"types-aicore\",\"types-e2e\",\"types-agent-runtime-codex\",\"types-agent-runtime-cursor\",\"types-agent-runtime-amp-acp\",\"types-agent-runtime-antigravity-acp\",\"types-agent-runtime-cline-acp\",\"types-agent-runtime-codebuddy-acp\",\"types-agent-runtime-copilot-acp\",\"types-agent-runtime-deepseek-harness-acp\",\"types-agent-runtime-factory-acp\",\"types-agent-runtime-glm-acp\",\"types-agent-runtime-goose-acp\",\"types-agent-runtime-grok-acp\",\"types-agent-runtime-hermes-acp\",\"types-agent-runtime-kimi-acp\",\"types-agent-runtime-kiro-acp\",\"types-agent-runtime-minimax-acp\",\"types-agent-runtime-omp-acp\",\"types-agent-runtime-openclaw-acp\",\"types-agent-runtime-opencode-acp\",\"types-agent-runtime-poolside-acp\",\"types-agent-runtime-qoder-acp\",\"types-agent-runtime-qwen-acp\",\"types-agent-runtime-snow-acp\",\"types-agent-runtime-trae-acp\",\"types-agent-runtime-vibe-acp\",\"types-agent-runtime-zcode-acp\",\"types-agent-runtime-pi\",\"types-agent-runtime-pi-acp\",\"types-agent-runtime-pi-durable\",\"types-agent-runtime-acp\",\"types-agent-runtime\",\"types-agent-runtime-claude-code\",\"types-remote-protocol\",\"types-remote-transport\",\"types-gen-ui-protocol\",\"types-system-speech\",\"types-web-search\",\"types-file-preview\",\"types-cherry-avatar\",\"types-protocol\",\"types-plugin-sdk\",\"types-plugin-vcs\",\"types-plugin-github\",\"types-docs-content-mapper\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52674836465",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"migrations\",\"lint\",\"types-node\",\"types-web\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52675717403",
+    "event": "pull_request",
+    "hostedPass": false,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"skills\",\"knowledge\",\"migrations\",\"theme\",\"lint\",\"types-sandbox\",\"types-node\",\"types-web\",\"types-aicore\",\"types-e2e\",\"types-agent-runtime-codex\",\"types-agent-runtime-cursor\",\"types-agent-runtime-amp-acp\",\"types-agent-runtime-antigravity-acp\",\"types-agent-runtime-cline-acp\",\"types-agent-runtime-codebuddy-acp\",\"types-agent-runtime-copilot-acp\",\"types-agent-runtime-deepseek-harness-acp\",\"types-agent-runtime-factory-acp\",\"types-agent-runtime-glm-acp\",\"types-agent-runtime-goose-acp\",\"types-agent-runtime-grok-acp\",\"types-agent-runtime-hermes-acp\",\"types-agent-runtime-kimi-acp\",\"types-agent-runtime-kiro-acp\",\"types-agent-runtime-minimax-acp\",\"types-agent-runtime-omp-acp\",\"types-agent-runtime-openclaw-acp\",\"types-agent-runtime-opencode-acp\",\"types-agent-runtime-poolside-acp\",\"types-agent-runtime-qoder-acp\",\"types-agent-runtime-qwen-acp\",\"types-agent-runtime-snow-acp\",\"types-agent-runtime-trae-acp\",\"types-agent-runtime-vibe-acp\",\"types-agent-runtime-zcode-acp\",\"types-agent-runtime-pi\",\"types-agent-runtime-pi-acp\",\"types-agent-runtime-pi-durable\",\"types-agent-runtime-acp\",\"types-agent-runtime\",\"types-agent-runtime-claude-code\",\"types-remote-protocol\",\"types-remote-transport\",\"types-gen-ui-protocol\",\"types-system-speech\",\"types-web-search\",\"types-file-preview\",\"types-cherry-avatar\",\"types-protocol\",\"types-plugin-sdk\",\"types-plugin-vcs\",\"types-plugin-github\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "failure"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52675739610",
+    "event": "pull_request",
+    "hostedPass": false,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"migrations\",\"lint\",\"types-node\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "failure"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52675761743",
+    "event": "pull_request",
+    "hostedPass": false,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"migrations\",\"lint\",\"types-sandbox\",\"types-node\",\"types-web\",\"types-aicore\",\"types-agent-runtime-amp-acp\",\"types-agent-runtime-antigravity-acp\",\"types-agent-runtime-cline-acp\",\"types-agent-runtime-codebuddy-acp\",\"types-agent-runtime-copilot-acp\",\"types-agent-runtime-deepseek-harness-acp\",\"types-agent-runtime-factory-acp\",\"types-agent-runtime-glm-acp\",\"types-agent-runtime-goose-acp\",\"types-agent-runtime-grok-acp\",\"types-agent-runtime-hermes-acp\",\"types-agent-runtime-kimi-acp\",\"types-agent-runtime-kiro-acp\",\"types-agent-runtime-minimax-acp\",\"types-agent-runtime-omp-acp\",\"types-agent-runtime-openclaw-acp\",\"types-agent-runtime-opencode-acp\",\"types-agent-runtime-poolside-acp\",\"types-agent-runtime-qoder-acp\",\"types-agent-runtime-qwen-acp\",\"types-agent-runtime-snow-acp\",\"types-agent-runtime-trae-acp\",\"types-agent-runtime-vibe-acp\",\"types-agent-runtime-zcode-acp\",\"types-agent-runtime-pi\",\"types-agent-runtime-pi-acp\",\"types-agent-runtime-pi-durable\",\"types-agent-runtime-acp\",\"types-agent-runtime\",\"types-agent-runtime-claude-code\",\"types-remote-protocol\",\"types-remote-transport\",\"types-gen-ui-protocol\",\"types-system-speech\",\"types-web-search\",\"types-file-preview\",\"types-cherry-avatar\",\"types-protocol\",\"types-plugin-sdk\",\"types-plugin-vcs\",\"types-plugin-github\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "failure"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52675782884",
+    "event": "pull_request",
+    "hostedPass": false,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"migrations\",\"lint\",\"types-node\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "failure"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52675807961",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"theme\",\"lint\",\"types-web\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52675842253",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"knowledge\",\"theme\",\"lint\",\"types-web\",\"i18n-catalog\",\"i18n-unused\",\"i18n-hardcoded\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  },
+  {
+    "id": "52675864187",
+    "event": "pull_request",
+    "hostedPass": true,
+    "jobs": {
+      "changes": {
+        "result": "success",
+        "outputs": {
+          "plan": "{\"tasks\":[\"format\",\"docs\",\"lint\",\"types-e2e\"],\"projects\":[],\"platform\":false}"
+        }
+      },
+      "affected-test-shard": {
+        "result": "success"
+      },
+      "main-test-shard": {
+        "result": "skipped"
+      },
+      "package-test": {
+        "result": "skipped"
+      },
+      "platform-test": {
+        "result": "skipped"
+      },
+      "renderer-test-shard": {
+        "result": "skipped"
+      }
+    }
+  }
+]

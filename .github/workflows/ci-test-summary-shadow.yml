@@ -1,0 +1,24 @@
+name: Experimental test-summary shadow (non-blocking)
+
+on:
+  push:
+    branches: ["cherry/ci-test-summary-shadow-20261230"]
+    paths: [".github/workflows/ci-test-summary-shadow.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Shadow verifier replay (not required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Replay existing outcomes and injected test failures
+        run: node .github/replay-test-summary.mjs
