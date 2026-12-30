@@ -1,4 +1,4 @@
-import type { DiffFileHunk } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { DiffFileHunk } from '@cherrystudio/protocol/ui/diff'
 const MAX_LINE_COMPARISONS = 2_000_000
 
 function splitNormalizedLines(text: string): string[] {

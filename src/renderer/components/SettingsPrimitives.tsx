@@ -72,6 +72,7 @@ export const SettingsPageHeader = ({
   help,
   action,
   actionLayout,
+  inset = true,
   className
 }: {
   title: React.ReactNode
@@ -79,11 +80,13 @@ export const SettingsPageHeader = ({
   help?: React.ReactNode
   action?: React.ReactNode
   actionLayout?: 'toolbar'
+  inset?: boolean
   className?: string
 }) => (
   <div
     className={cn(
-      'mb-5 flex min-h-8 flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 @2xl/settings:mb-6',
+      'mb-5 flex min-h-8 flex-wrap items-start justify-between gap-x-4 gap-y-2 @2xl/settings:mb-6',
+      inset && 'px-4',
       actionLayout === 'toolbar' && 'items-center',
       className
     )}>
@@ -166,7 +169,7 @@ export const SettingsContentBody = ({
   children,
   ...rest
 }: React.ComponentPropsWithoutRef<'div'> & { width?: SettingsContentWidth; innerClassName?: string }) => (
-  <div className={cn('flex min-h-full min-w-0 w-full flex-col', settingsContentPaddingClassName, className)} {...rest}>
+  <div className={cn('flex min-h-full w-full min-w-0 flex-col', settingsContentPaddingClassName, className)} {...rest}>
     <div className={cn('mx-auto w-full', settingsContentWidthClassName[width], innerClassName)}>{children}</div>
   </div>
 )

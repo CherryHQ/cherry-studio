@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpServerInstructions } from '@cherrystudio/protocol/domain/mcp'
 import { Alert, Button, Spinner } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import type { McpServerInstructions } from '@shared/types/mcp'
 
 const logger = loggerService.withContext('McpInstructions')
 

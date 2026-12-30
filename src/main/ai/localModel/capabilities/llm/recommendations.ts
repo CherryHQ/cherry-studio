@@ -83,6 +83,10 @@ export interface QuantCandidate {
   weightBytes: number
 }
 
+function isLowBitQuant({ id, quant }: Pick<QuantCandidate, 'id' | 'quant'>) {
+  return /(?:^|[^a-z0-9])(?:i?q[12](?!\d)|[12][ -]?bits?\b)/i.test([id, quant].join(' '))
+}
+
 /** Filter for compatibility and fit before comparing releases of the same model. */
 export function bestQuants(candidates: QuantCandidate[]) {
   const selected = new Map<string, string>()
@@ -94,7 +98,7 @@ export function bestQuants(candidates: QuantCandidate[]) {
       b.weightBytes - a.weightBytes
   )) {
     if (selected.has(candidate.modelId)) continue
-    if (/(?:^|[^a-z0-9])(?:i?q[12](?!\d)|[12][ -]?bits?\b)/i.test([candidate.id, candidate.quant].join(' '))) continue
+    if (isLowBitQuant(candidate)) continue
     selected.set(candidate.modelId, candidate.id)
   }
   return new Set(selected.values())
@@ -143,6 +147,7 @@ export function recommendationsFor(
       .sort(
         (a, b) =>
           confidence[b.local] - confidence[a.local] ||
+          Number(isLowBitQuant(a.release)) - Number(isLowBitQuant(b.release)) ||
           Number(b.release.id === preference.id) - Number(a.release.id === preference.id) ||
           a.bytes - b.bytes ||
           a.release.id.localeCompare(b.release.id)

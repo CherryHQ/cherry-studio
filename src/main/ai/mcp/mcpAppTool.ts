@@ -2,6 +2,7 @@ import type { Tool } from '@modelcontextprotocol/client'
 import { McpUiToolMetaSchema } from '@modelcontextprotocol/ext-apps/app-bridge'
 
 export type McpToolAudience = 'model' | 'app'
+export type McpToolListAudience = McpToolAudience | 'all'
 
 export function isMcpToolVisibleTo(tool: Pick<Tool, '_meta'>, audience: McpToolAudience): boolean {
   const ui = tool._meta?.ui

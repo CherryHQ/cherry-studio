@@ -168,7 +168,6 @@ const actionKeys = {
   ],
   menu: [
     'abortMessageTranslation',
-    'canDeleteMessage',
     'canEditMessage',
     'copyBranchToNewTopic',
     'copyImage',
@@ -186,6 +185,7 @@ const actionKeys = {
     'exportToWord',
     'exportToYuque',
     'forkSession',
+    'getDeleteMessageConfirmationDescription',
     'getMessageDeleteAvailability',
     'messagePermissions',
     'notifyError',

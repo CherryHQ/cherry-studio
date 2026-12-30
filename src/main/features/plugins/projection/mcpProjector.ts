@@ -9,11 +9,13 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 
 import type { ParsedPluginMcpServer } from '../package/parser'
 
+type Projection = Omit<ParsedPluginMcpServer, 'type' | 'sourceFile'> & Pick<PluginProjectedMcpServerInput, 'type'>
+
 function makeLegacyPluginServerRef(pluginId: string, serverKey: string): string {
   return `plugin:${pluginId}:${serverKey}`
 }
 
-function toProjectedInput(server: ParsedPluginMcpServer, enabled: boolean): PluginProjectedMcpServerInput {
+function toProjectedInput(server: Projection, enabled: boolean): PluginProjectedMcpServerInput {
   return {
     name: server.name,
     type: server.type,
@@ -41,7 +43,7 @@ function toProjectedInput(server: ParsedPluginMcpServer, enabled: boolean): Plug
 export function applyPluginMcpProjectionTx(
   tx: DbOrTx,
   pluginId: string,
-  servers: readonly ParsedPluginMcpServer[],
+  servers: readonly Projection[],
   enabled: boolean,
   options?: { readonly preserveServerKeys?: readonly string[] }
 ): PluginMcpChanges {
@@ -72,7 +74,10 @@ export function applyPluginMcpProjectionTx(
 
   for (const server of servers) {
     const prev =
-      existingByComponentKey.get(server.key) ?? existingByLegacyRef.get(makeLegacyPluginServerRef(pluginId, server.key))
+      existingByComponentKey.get(server.key) ??
+      (server.type !== 'inMemory'
+        ? existingByLegacyRef.get(makeLegacyPluginServerRef(pluginId, server.key))
+        : undefined)
     const input = toProjectedInput(server, enabled)
     let targetId: string
 
@@ -109,7 +114,12 @@ export function applyPluginMcpProjectionTx(
 
   const removed = existing
     .filter((server) => !desiredIds.has(server.id) && !preservedTargetIds.has(server.id))
-    .map((server) => ({ server, affectedAgentIds: mcpServerService.deleteTx(tx, server.id) }))
+    .map((server) => ({
+      server: server.baseUrl
+        ? { ...server, baseUrl: mcpServerService.getByIdWithSecretsTx(tx, server.id).baseUrl }
+        : server,
+      affectedAgentIds: mcpServerService.deleteTx(tx, server.id)
+    }))
 
   pluginComponentService.syncKindTx(tx, pluginId, 'mcp', componentEntries)
 

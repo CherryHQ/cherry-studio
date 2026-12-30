@@ -8,6 +8,8 @@ import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { TabIdContext } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import i18n from '@renderer/i18n/resolver'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
@@ -141,6 +143,25 @@ function renderConversation(onSessionWorkspaceChange: (workspaceId: string | nul
   )
 }
 
+function renderMinimalConversation(
+  onSessionWorkspaceChange: (workspaceId: string | null) => void,
+  conversationBootstrap: AgentConversationBootstrap = bootstrap
+) {
+  return render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <AgentChat
+            conversationBootstrap={conversationBootstrap}
+            onSessionWorkspaceChange={onSessionWorkspaceChange}
+            showResourceListControls={false}
+          />
+        </TabIdContext>
+      </MinimalModeContext>
+    </SWRConfig>
+  )
+}
+
 describe('AgentChat top-bar controls', () => {
   beforeEach(async () => {
     HTMLElement.prototype.scrollIntoView = () => {}
@@ -236,6 +257,60 @@ describe('AgentChat top-bar controls', () => {
 
     expect(onSessionWorkspaceChange).toHaveBeenCalledWith(nextWorkspace.id)
     expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('external_app.target.open', expect.anything())
+  })
+
+  it('allows switching the project directory on a blank session in minimal mode and preserves it on reopen', async () => {
+    const user = userEvent.setup()
+    const onSessionWorkspaceChange = vi.fn()
+    const view = renderMinimalConversation(onSessionWorkspaceChange)
+
+    const topBar = within(screen.getByRole('banner'))
+    expect(topBar.queryByRole('button', { name: 'My agent' })).not.toBeInTheDocument()
+    expect(topBar.queryByRole('button', { name: workspace.name })).not.toBeInTheDocument()
+
+    const center = within(screen.getByRole('main'))
+    const selectWorkspace = center.getByRole('button', { name: workspace.name })
+    expect(selectWorkspace).toBeEnabled()
+    expect(center.getByTestId('clear-workspace-button')).toBeInTheDocument()
+    await user.click(selectWorkspace)
+
+    const workspaces = await screen.findByRole('listbox')
+    await user.click(within(workspaces).getByRole('option', { name: nextWorkspace.name }))
+
+    expect(onSessionWorkspaceChange).toHaveBeenCalledWith(nextWorkspace.id)
+
+    view.unmount()
+    const reopenedBootstrap: AgentConversationBootstrap = {
+      ...bootstrap,
+      session: {
+        ...bootstrap.session!,
+        workspaceId: nextWorkspace.id,
+        workspace: nextWorkspace
+      }
+    }
+    renderMinimalConversation(onSessionWorkspaceChange, reopenedBootstrap)
+
+    const reopenedTopBar = within(screen.getByRole('banner'))
+    expect(reopenedTopBar.queryByRole('button', { name: 'My agent' })).not.toBeInTheDocument()
+    expect(reopenedTopBar.queryByRole('button', { name: nextWorkspace.name })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('main')).getByRole('button', { name: nextWorkspace.name })).toBeEnabled()
+  })
+
+  it('locks the workspace directory after the first message is sent in minimal mode', () => {
+    history.messages = [
+      {
+        id: 'message-1',
+        role: 'user',
+        parts: [{ type: 'text', text: 'Hello' }],
+        metadata: { createdAt: timestamp, status: 'success' }
+      }
+    ]
+    renderMinimalConversation(vi.fn())
+
+    expect(within(screen.getByRole('banner')).queryByText(workspace.name)).not.toBeInTheDocument()
+    const center = within(screen.getByRole('main'))
+    expect(center.queryByText(workspace.name)).not.toBeInTheDocument()
+    expect(center.queryByTestId('clear-workspace-button')).not.toBeInTheDocument()
   })
 
   it('keeps the selected workspace when switching an empty session to a local agent', async () => {

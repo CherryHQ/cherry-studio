@@ -1,4 +1,4 @@
-import { isUtf8 } from 'node:buffer'
+import { isAscii, isUtf8 } from 'node:buffer'
 
 import chardet from 'chardet'
 import { ResultType, Sniffer } from 'encoding-sniffer/sniffer'
@@ -88,6 +88,10 @@ export function decodeTextBufferWithEncoding(data: Buffer): { text: string; enco
 }
 
 export function decodeTextWithAutoEncoding(data: Buffer, logger: TextDecodingLogger): string {
+  // A lone multibyte character can lose to a single-byte guess. Keep ISO-2022 escape streams
+  // (all ASCII) and NUL-padded UTF-16 on the detection path.
+  if (!isAscii(data) && !data.includes(0) && isUtf8(data)) return iconv.decode(data, 'UTF-8')
+
   const sample = data.length > MB ? data.subarray(0, MB) : data
   const detected = chardet.detect(sample) || 'UTF-8'
 

@@ -1,5 +1,7 @@
 import { trim } from 'es-toolkit/compat'
 
+import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
+
 /**
  * Matches an API version at the end of a URL (with optional trailing slash).
  * Used to detect and extract versions only from the trailing position.
@@ -224,7 +226,7 @@ export function isBareVertexApiHost(host: string): boolean {
   try {
     const url = new URL(trim(host))
     return (
-      url.hostname.endsWith('aiplatform.googleapis.com') &&
+      (url.hostname === 'aiplatform.googleapis.com' || url.hostname.endsWith('-aiplatform.googleapis.com')) &&
       url.pathname === '/' &&
       !url.port &&
       !url.search &&
@@ -245,4 +247,74 @@ export function formatOllamaApiHost(host: string): string {
     ?.replace(/\/api$/, '')
     ?.replace(/\/chat$/, '')
   return formatApiHost(normalizedHost + '/api', false)
+}
+
+const SUPPORTED_ROUTED_ENDPOINTS = [
+  'chat/completions',
+  'responses',
+  'messages',
+  'generateContent',
+  'streamGenerateContent',
+  'images/generations',
+  'images/edits',
+  'predict'
+] as const
+
+const ENDPOINT_TYPE_ROUTED_SUFFIXES: Partial<Record<EndpointType, readonly string[]>> = {
+  [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: ['chat/completions'],
+  [ENDPOINT_TYPE.OPENAI_RESPONSES]: ['responses'],
+  [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: ['messages'],
+  [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: ['images/generations', 'images/edits'],
+  [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: ['images/edits'],
+  [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]: ['embeddings']
+}
+
+const GOOGLE_MODEL_OPERATION_PATTERN = /\/models\/[^/]+:(streamGenerateContent|generateContent)$/
+
+/**
+ * Splits a `#`-terminated full endpoint URL into its SDK `baseURL` and matched
+ * endpoint suffix so downstream SDKs and previews do not append the path twice.
+ * Without a trailing `#`, strips trailing slashes and leaves `endpoint` empty.
+ *
+ * When `endpointType` is provided, only suffixes owned by that protocol adapter
+ * are stripped (and native Gemini strips the full `/models/<id>:generateContent`
+ * resource segment that `@ai-sdk/google` re-appends). Only the URL path portion
+ * is matched so hostnames such as `http://responses#` are never altered.
+ */
+export function routeToEndpoint(apiHost: string, endpointType?: EndpointType): { baseURL: string; endpoint: string } {
+  const trimmedHost = (apiHost || '').trim()
+  if (!trimmedHost.endsWith('#')) {
+    return { baseURL: trimmedHost.replace(/\/+$/, ''), endpoint: '' }
+  }
+  const host = trimmedHost.slice(0, -1).replace(/\/+$/, '')
+  const schemeIndex = host.indexOf('://')
+  const pathStart = schemeIndex >= 0 ? host.indexOf('/', schemeIndex + 3) : host.indexOf('/')
+  if (pathStart < 0) {
+    return { baseURL: host, endpoint: '' }
+  }
+  const originPrefix = host.slice(0, pathStart)
+  const pathname = host.slice(pathStart)
+
+  if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+    const googleMatch = GOOGLE_MODEL_OPERATION_PATTERN.exec(pathname)
+    if (!googleMatch) {
+      return { baseURL: host, endpoint: '' }
+    }
+    const basePath = pathname.slice(0, googleMatch.index).replace(/\/+$/, '')
+    return { baseURL: `${originPrefix}${basePath}`, endpoint: googleMatch[1] }
+  }
+
+  const candidates = endpointType ? ENDPOINT_TYPE_ROUTED_SUFFIXES[endpointType] : SUPPORTED_ROUTED_ENDPOINTS
+  if (!candidates?.length) {
+    return { baseURL: host, endpoint: '' }
+  }
+  const endpointMatch = candidates.find((ep) => pathname.endsWith(`/${ep}`) || pathname.endsWith(`:${ep}`))
+  if (!endpointMatch) {
+    return { baseURL: host, endpoint: '' }
+  }
+  const basePath = pathname
+    .slice(0, pathname.length - endpointMatch.length)
+    .replace(/\/+$/, '')
+    .replace(/:$/, '')
+  return { baseURL: `${originPrefix}${basePath}`, endpoint: endpointMatch }
 }

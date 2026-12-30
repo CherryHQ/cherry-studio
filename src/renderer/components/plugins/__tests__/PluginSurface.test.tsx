@@ -8,14 +8,20 @@ import type { OutputFor } from '@shared/ipc/types'
 import { SurfaceBadge, SurfaceContent } from '../PluginSurface'
 
 const scope = { sessionId: 'session', workspaceId: 'work', workspacePath: '/repo', isStreaming: false }
-const { request, on, resets } = vi.hoisted(() => {
+const { request, on, resets, events } = vi.hoisted(() => {
+  const events = new Map<string, (event: unknown) => void>()
   const resets = new Set<(event: { pluginId: string; generation: number }) => void>()
   return {
     request: vi.fn(),
     resets,
+    events,
     on: (name: string, listener: Parameters<typeof resets.add>[0]) => {
       if (name === 'plugin.surface.reset') resets.add(listener)
-      return () => resets.delete(listener)
+      else events.set(name, listener as (event: unknown) => void)
+      return () => {
+        resets.delete(listener)
+        events.delete(name)
+      }
     }
   }
 })
@@ -23,6 +29,7 @@ vi.mock('@renderer/ipc', () => ({ ipcApi: { request, on } }))
 afterEach(() => {
   cleanup()
   resets.clear()
+  events.clear()
   vi.useRealTimers()
   request.mockReset()
 })
@@ -123,6 +130,68 @@ it('keeps view filters local across windows and never rolls a live reading back'
   })
 })
 
+it('refreshes one shared reading after a server mutation and ignores a pre-mutation flight', async () => {
+  const pending = Promise.withResolvers<OutputFor<'plugin.surface.read'>>()
+  request.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(reading(1, 2)).mockResolvedValueOnce(reading(0, 3))
+  const views = new SurfaceViews('cherry.demo', 3)
+  const live = render(
+    <>
+      <SurfaceBadge scope={scope} views={views} />
+      <SurfaceContent scope={scope} views={views} open={vi.fn()} />
+    </>
+  )
+  const event = { pluginId: 'cherry.demo', generation: 3, instance: request.mock.calls[0][1].instance }
+  act(() => {
+    events.get('plugin.surface.invalidate')?.({ ...event, pluginId: 'another.plugin' })
+    events.get('plugin.surface.invalidate')?.({ ...event, generation: 2 })
+    events.get('plugin.surface.invalidate')?.({ ...event, instance: 'another-session' })
+    events.get('plugin.event')?.({ pluginId: event.pluginId, event: 'item.updated', source: 'mutation' })
+  })
+  expect(request).toHaveBeenCalledTimes(1)
+  await act(async () => events.get('plugin.surface.invalidate')?.(event))
+  expect(request).toHaveBeenCalledTimes(2)
+  await act(async () => pending.resolve(reading(3, 1)))
+  const pane = within(live.container)
+  expect(pane.getByText('1 failed')).toBeTruthy()
+  expect(pane.getByText('1')).toBeTruthy()
+  await act(async () => views.invalidate())
+  expect(pane.getByText('0 failed')).toBeTruthy()
+  expect(request).toHaveBeenCalledTimes(3)
+  live.unmount()
+  views.dispose()
+  expect(events.size).toBe(0)
+})
+
+it('releases hidden slots and picks up the current result after returning without a background poll', async () => {
+  vi.useFakeTimers()
+  using hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  request.mockImplementation(async (name: string) => (name === 'plugin.surface.read' ? reading(3, 1) : undefined))
+  const views = new SurfaceViews('cherry.demo', 3)
+  const visible = { ...scope, environmentId: null, locale: 'en-us' }
+  const off = views.subscribe(visible, vi.fn())
+  await vi.advanceTimersByTimeAsync(0)
+  const first = views.current(visible)!
+  expect(first.badge?.label).toBe('3')
+  hidden.mockReturnValue(true)
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(request).toHaveBeenLastCalledWith('plugin.surface.release', first.owner)
+  request.mockClear()
+  window.dispatchEvent(new Event('focus'))
+  window.dispatchEvent(new Event('online'))
+  await vi.advanceTimersByTimeAsync(180_000)
+  expect(request).not.toHaveBeenCalled()
+  request.mockResolvedValueOnce(reading(5, 1))
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  window.dispatchEvent(new Event('focus'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(request).toHaveBeenCalledOnce()
+  expect(views.current(visible)?.owner.instance).not.toBe(first.owner.instance)
+  expect(views.current(visible)?.badge?.label).toBe('5')
+  off()
+  views.dispose()
+})
+
 it('polls shared slots once per minute and replaces a reset owner even with a read in flight', async () => {
   vi.useFakeTimers()
   const pending = Promise.withResolvers<OutputFor<'plugin.surface.read'>>()
@@ -153,6 +222,7 @@ it('polls shared slots once per minute and replaces a reset owner even with a re
   expect(request).toHaveBeenCalledTimes(1)
   const { instance, scope: source } = request.mock.calls[0][1]
   expect(source.environmentId).toBe('env')
+  expect(source.environment).toBeUndefined()
   await act(async () => vi.advanceTimersByTimeAsync(1))
   expect(request).toHaveBeenCalledTimes(2)
   expect(request.mock.calls[1][1].instance).toBe(instance)
@@ -220,5 +290,29 @@ it('refreshes translated readings while keeping only the latest selection for th
   expect(views.target({ ...en, environmentId: 'other' })).toBeUndefined()
   offEn()
   offZh()
+  views.dispose()
+})
+
+it('projects the environment label only to its owner and refreshes it on rename', async () => {
+  const environment = {
+    id: 'env',
+    name: 'repo (feat/one)',
+    path: '/other',
+    pluginId: 'cherry.owner',
+    provisionerId: 'tree'
+  }
+  const views = new SurfaceViews('cherry.owner', 1)
+  request.mockImplementation(async (method, input) => {
+    if (method !== 'plugin.surface.read') return
+    return { ...reading(1, 1), badge: { label: input.scope.environment?.label ?? 'unknown', tone: 'neutral' } }
+  })
+  const live = render(<SurfaceBadge views={views} scope={{ ...scope, environment }} />)
+  const pane = within(live.container)
+  expect(await pane.findByText('feat/one')).toBeTruthy()
+  expect(request.mock.calls[0][1].scope.environment).toEqual({ provisionerId: 'tree', label: 'feat/one' })
+  live.rerender(<SurfaceBadge views={views} scope={{ ...scope, environment: { ...environment, name: 'feat/two' } }} />)
+  expect(await pane.findByText('feat/two')).toBeTruthy()
+  expect(pane.queryByText('feat/one')).toBeNull()
+  live.unmount()
   views.dispose()
 })

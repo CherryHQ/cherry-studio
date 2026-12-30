@@ -1,0 +1,89 @@
+import { createContext, type ReactNode, useRef, useState } from 'react'
+
+import type { GenUiDocument } from '@cherrystudio/gen-ui-protocol'
+import { Button } from '@cherrystudio/ui/components/primitives/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger
+} from '@cherrystudio/ui/components/primitives/dropdown-menu'
+import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
+
+import { useGenUi } from './context'
+
+export const MenuContext = createContext(false)
+
+export function Overlay({
+  id,
+  label,
+  menu,
+  children
+}: {
+  id: string
+  label: string
+  menu?: boolean
+  children?: ReactNode
+}) {
+  const { document, root, interactive } = useGenUi()
+  const [owner, setOwner] = useState<GenUiDocument>()
+  const open = interactive && owner !== undefined && owner === document
+  if (owner && !open) setOwner(undefined)
+  const control = { open, onOpenChange: (show: boolean) => setOwner(show ? document : undefined) }
+  const anchor = useRef<HTMLButtonElement>(null)
+  const trigger = (
+    <Button
+      ref={anchor}
+      type="button"
+      data-gen-ui-trigger={id}
+      variant="outline"
+      size="sm"
+      disabled={!interactive}
+      className="w-fit max-w-full wrap-anywhere whitespace-normal">
+      {label}
+    </Button>
+  )
+
+  // Let Radix handle an unchanged trigger, including clicks outside the overlay.
+  // A replacement frame can move the same control under a new parent.
+  function restoreFocus(event: Event) {
+    const container = root?.current
+    if (!container || (anchor.current?.isConnected && !anchor.current.disabled)) return
+    event.preventDefault()
+    const replacement = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-gen-ui-trigger]:enabled')).find(
+      (node) => node.dataset.genUiTrigger === id
+    )
+    const target =
+      replacement ??
+      container.querySelector<HTMLElement>(
+        'button:enabled, input:enabled, textarea:enabled, [tabindex="0"]:not(:disabled)'
+      ) ??
+      container
+    target.focus()
+  }
+  if (menu)
+    return (
+      <DropdownMenu {...control}>
+        <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+        {open && (
+          <DropdownMenuContent
+            onCloseAutoFocus={restoreFocus}
+            className="max-w-(--radix-dropdown-menu-content-available-width)">
+            <MenuContext value={true}>{children}</MenuContext>
+          </DropdownMenuContent>
+        )}
+      </DropdownMenu>
+    )
+  return (
+    <Popover {...control}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      {open && (
+        <PopoverContent
+          aria-label={label}
+          onCloseAutoFocus={restoreFocus}
+          className="flex max-h-(--radix-popover-content-available-height) max-w-(--radix-popover-content-available-width) flex-col gap-2 overflow-y-auto overscroll-contain">
+          {children}
+        </PopoverContent>
+      )}
+    </Popover>
+  )
+}

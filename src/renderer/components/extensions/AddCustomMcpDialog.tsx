@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import type { McpServerType } from '@cherrystudio/protocol/domain/mcp'
 import {
   Accordion,
   AccordionContent,
@@ -43,6 +44,7 @@ import {
   McpEndpointField,
   type McpFormValues,
   McpIdentityFields,
+  McpOAuthFields,
   McpRuntimeFields,
   McpTransportFields,
   toMcpServerFields,
@@ -56,7 +58,7 @@ import { mcpImportConflictMessage } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
 import { cn } from '@renderer/utils/style'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
-import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
+import type { McpServer } from '@shared/data/types/mcpServer'
 
 export type CustomMcpDialogTab = 'form' | 'json'
 
@@ -288,6 +290,7 @@ export function AddCustomMcpDialog({
                       <AccordionTrigger className="py-3">{t('settings.mcp.addServer.advanced')}</AccordionTrigger>
                       <AccordionContent contentClassName="text-foreground" className="flex flex-col gap-6 pt-1 pb-1">
                         <McpTransportFields {...fieldsProps} includeArgs={false} />
+                        <McpOAuthFields {...fieldsProps} singleColumn />
                         <McpRuntimeFields {...fieldsProps} inlineCards={false} />
                       </AccordionContent>
                     </AccordionItem>

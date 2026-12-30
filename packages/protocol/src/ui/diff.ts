@@ -1,57 +1,14 @@
-export type DiffFileChangeKind = 'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'type-changed' | 'untracked'
+import type { DiffFileHunk } from '../domain/diff'
 
-export type DiffScopeKind = 'turn' | 'tool-call' | 'workspace' | 'comparison' | 'snapshot' | 'external'
-
-export type DiffScopeGroup = 'session' | 'workspace' | 'history' | 'external'
-
-export interface DiffScopeDescriptor {
-  readonly id: string
-  readonly kind: DiffScopeKind
-  readonly label: string
-  readonly description?: string
-  readonly group?: DiffScopeGroup
-  readonly badge?: string
-  readonly emptyMessage?: string
-}
-
-export interface DiffFileSummary {
-  readonly path: string
-  readonly previousPath: string | null
-  readonly kind: DiffFileChangeKind
-  /** Counts exclude edits without an observed before/after pair. */
-  readonly partial?: boolean
-  readonly additions: number
-  readonly deletions: number
-  readonly binary: boolean
-  readonly fingerprint?: string
-}
-
-export interface DiffFileHunk {
-  readonly oldString?: string
-  readonly newString?: string
-  readonly oldStartLine?: number
-  readonly newStartLine?: number
-}
-
-export type DiffFileContent =
-  | {
-      readonly format: 'patch'
-      readonly path: string
-      readonly previousPath: string | null
-      readonly kind: DiffFileChangeKind
-      readonly binary: boolean
-      readonly patch: string
-      readonly truncated: boolean
-    }
-  | {
-      readonly format: 'hunks'
-      readonly path: string
-      readonly previousPath: string | null
-      readonly kind: DiffFileChangeKind
-      readonly binary: false
-      readonly hunks: readonly DiffFileHunk[]
-      readonly truncated: boolean
-    }
+export type {
+  DiffFileChangeKind,
+  DiffFileContent,
+  DiffFileHunk,
+  DiffFileSummary,
+  DiffScopeDescriptor,
+  DiffScopeGroup,
+  DiffScopeKind
+} from '../domain/diff'
 
 export interface DiffFileFullContents {
   readonly oldContents: string

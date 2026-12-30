@@ -82,6 +82,8 @@ function getActionableAiErrorMessage(error: unknown): string | undefined {
       return t('message.error.stream_admission.execution_changed')
     case 'TOPIC_BUSY':
       return t('message.error.stream_admission.topic_busy')
+    case 'PROVIDER_DISABLED':
+      return t('error.provider_disabled')
     default:
       return undefined
   }
