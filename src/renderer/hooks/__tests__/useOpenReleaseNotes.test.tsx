@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/hooks/tab', () => ({
-  useTabs: () => ({ openTab: mocks.openTab })
+  useTabs: () => ({ openTab: mocks.openTab, replaceActiveRoute: () => undefined })
 }))
 
 vi.mock('react-i18next', () => ({

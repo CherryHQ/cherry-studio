@@ -7,8 +7,6 @@ import {
   CodeXml,
   Files,
   FolderOpen,
-  GitBranch,
-  Github,
   Globe,
   Image,
   LayoutTemplate,
@@ -19,8 +17,8 @@ import {
 import { useCallback } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 
-import type { PluginIconDescriptor } from '@cherrystudio/plugin-sdk/ui'
 import { ipcApi } from '@renderer/ipc'
+import type { PluginIconDescriptor } from '@renderer/utils/pluginUi'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
 export const PLUGIN_CATALOG_SWR_KEY = 'plugins:catalog'
@@ -46,8 +44,6 @@ export function getPluginSettingsIcon(
   registered?: PluginIconDescriptor
 ): PluginIconDescriptor {
   if (!item.builtin) return registered ?? {}
-  if (item.id === 'builtin.vcs') return { icon: GitBranch }
-  if (item.id === 'builtin.github') return { icon: Github }
   return registered ?? { icon: builtinPlugins[item.id]?.icon }
 }
 

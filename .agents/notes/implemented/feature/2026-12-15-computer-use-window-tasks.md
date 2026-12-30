@@ -12,7 +12,7 @@ A request to use Computer Use for a large mailbox can drift into shell scripts a
 
 Keep the user's choice of method with the active task through follow-ups and compaction. Explain recovery in the enabled Automation REPL description and teach bounded collection in the skill. A catalog entry or an agent reading a skill carries no user intent. Ask before changing a requested method. Keep independently authorized tools available.
 
-Extend the existing QuickJS host over the [SDK proposal](https://github.com/CherryHQ/cherry-computer-use/pull/42). Discover support per client and runtime. Bind windows to an approved app session, resolve selectors again before actions, and retain evidence of incomplete observations. Allow programs to suppress observation bodies with `emit: false`. Preserve action receipts, errors and stop decisions. Recheck [app consent](../../proposed/feature/2026-11-13-computer-use-app-approval.md) before accessing cached data or dispatching input. Serialize conflicting desktop operations across owners outside approval waits.
+Extend the existing QuickJS host over the [SDK proposal](https://github.com/CherryHQ/cherry-computer-use/pull/42). Discover support per client and runtime. Bind windows to an approved app session, resolve selectors again before actions, and retain evidence of incomplete observations. Allow programs to suppress observation bodies with `emit: false`. Preserve action receipts, errors and stop decisions. Recheck [app consent](../../implemented/feature/2026-11-13-computer-use-app-approval.md) before accessing cached data or dispatching input. Serialize conflicting desktop operations across owners outside approval waits.
 
 ## Alternatives considered
 

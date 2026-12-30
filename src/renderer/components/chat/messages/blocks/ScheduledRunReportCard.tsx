@@ -3,6 +3,7 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Markdown, Tooltip } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 
 import { useMessageListActions } from '../MessageListProvider'
@@ -56,7 +57,9 @@ export function ScheduledRunReportCard({
           <AlarmClock aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="shrink-0">{label}</span>{' '}
           {/* Clip sideways only: overflow:hidden also cut off focus indicators below the task name. */}
-          <span className="ml-1 min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap">{taskName}</span>
+          <OverflowTitle title={taskName}>
+            <span className="ml-1 min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap">{taskName}</span>
+          </OverflowTitle>
         </MessageDisclosure.Trigger>
         {failed && (
           <Tooltip content={errorMessage ?? label}>

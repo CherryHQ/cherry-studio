@@ -1220,11 +1220,19 @@ describe('provider billing through AiService and the real SDK', () => {
           { status: 400 }
         )
       })
-      .mockImplementationOnce(async (url) => {
+      .mockImplementationOnce(async (url, init) => {
         expect(String(url)).toContain('fallback.test')
+        expect(JSON.parse(String(init?.body)).messages).toContainEqual({ role: 'user', content: 'Return ok' })
         return completion()
       })
-    expect((await service.generateText({ ...request, contextOwner: 'cherry', requestOptions: {} })).text).toBe('ok')
+    const result = await service.generateText({
+      ...request,
+      contextOwner: 'cherry',
+      requestOptions: {},
+      prompt: undefined,
+      messages: [{ role: 'user', content: 'Return ok' }]
+    })
+    expect(result.text).toBe('ok')
     const rows = dbh.db.select().from(aiUsageRecordTable).all()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({

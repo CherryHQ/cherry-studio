@@ -18,6 +18,7 @@ import {
   ParameterSupportDbSchema,
   ReasoningConfigSchema,
   RuntimeModelPricingSchema,
+  ThinkingTokenLimitsSchema,
   type UniqueModelId,
   UniqueModelIdSchema
 } from '../../types/model'
@@ -32,6 +33,13 @@ export const ListModelsQuerySchema = z.object({
   enabled: z.boolean().optional()
 })
 export type ListModelsQuery = z.infer<typeof ListModelsQuerySchema>
+
+/** Intrinsic provider-declared reasoning controls only; excludes user-owned defaultEffort overrides. */
+export const ProviderReasoningSchema = z.strictObject({
+  controls: ReasoningConfigSchema.shape.controls.unwrap().min(1),
+  thinkingTokenLimits: ThinkingTokenLimitsSchema.optional()
+})
+export type ProviderReasoningDto = z.infer<typeof ProviderReasoningSchema>
 
 /** DTO for creating a new model */
 const PositiveModelTokenLimitSchema = z.number().int().positive()
@@ -71,6 +79,8 @@ export const CreateModelSchema = z.strictObject({
   reasoning: z
     .strictObject({ defaultEffort: ReasoningConfigSchema.shape.defaultEffort.unwrap().nullable().optional() })
     .optional(),
+  /** Provider-declared intrinsic controls used only when the registry has no match. */
+  providerReasoning: ProviderReasoningSchema.optional(),
   /** Pricing configuration */
   pricing: RuntimeModelPricingSchema.optional(),
   customParameters: CustomParametersSchema.optional()
@@ -96,7 +106,9 @@ export type CreateModelsDto = z.infer<typeof CreateModelsSchema>
 export const UpdateModelSchema = CreateModelSchema.omit({
   providerId: true,
   modelId: true,
-  presetModelId: true
+  presetModelId: true,
+  // Create-time provider metadata; a PATCH must not accept and drop it.
+  providerReasoning: true
 })
   .partial()
   .extend({
@@ -148,8 +160,8 @@ export type DeleteModelsQuery = z.input<typeof DeleteModelsQuerySchema>
 /**
  * `POST /providers/:providerId/models:reconcile` body.
  *
- * Pull-reconcile produces a (toAdd, toRemove) diff from the upstream provider
- * model list relative to the local snapshot; both sides must be applied as
+ * Pull-reconcile applies additions, removals and optional Ollama vision
+ * discoveries from the upstream list. Apply them as
  * one atomic step so the user never observes a half-applied diff. The cap is
  * `MODELS_RECONCILE_MAX_ITEMS` — the service
  * chunks per-INSERT inside the transaction to stay under SQLite's
@@ -157,7 +169,9 @@ export type DeleteModelsQuery = z.input<typeof DeleteModelsQuerySchema>
  */
 export const ReconcileProviderModelsSchema = z.strictObject({
   toAdd: z.array(CreateModelSchema).max(MODELS_RECONCILE_MAX_ITEMS),
-  toRemove: z.array(UniqueModelIdSchema).max(MODELS_RECONCILE_MAX_ITEMS)
+  toRemove: z.array(UniqueModelIdSchema).max(MODELS_RECONCILE_MAX_ITEMS),
+  // Positive discoveries only. An incomplete Ollama listing must never clear a saved capability.
+  ollamaVisionIds: z.array(UniqueModelIdSchema).max(MODELS_RECONCILE_MAX_ITEMS).optional()
 })
 export type ReconcileProviderModelsDto = z.infer<typeof ReconcileProviderModelsSchema>
 
@@ -240,7 +254,7 @@ export type ModelSchemas = {
   }
 
   /**
-   * Apply a provider's pull-reconcile diff atomically: removals + additions in
+   * Apply removals, additions and optional Ollama vision discoveries in
    * one transaction, response is the resulting full model list for the
    * provider. Returns 200 OK (not 201) because the response represents the
    * resulting collection state, not a newly-created single resource.

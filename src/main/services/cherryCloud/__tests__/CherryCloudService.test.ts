@@ -1785,16 +1785,18 @@ describe('CherryCloudService', () => {
     }
   )
 
-  it('returns to signed out when browser authorization expires without a callback', async () => {
+  it('returns to signed out when browser authorization expires and allows a fresh attempt', async () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
       mocks.appIsPackaged = true
       const service = await createService()
-      await startAuthorization(service)
+      const login = service.startLogin()
+      await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
 
       await vi.advanceTimersByTimeAsync(10 * 60_000)
 
+      await expect(login).resolves.toMatchObject({ outcome: 'expired', status: { phase: 'signed-out' } })
       expect(mocks.broadcast).toHaveBeenCalledWith(
         'cherry_cloud.status_changed',
         expect.objectContaining({
@@ -1803,6 +1805,11 @@ describe('CherryCloudService', () => {
           displayName: null
         })
       )
+
+      const retry = service.startLogin()
+      await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+      await service.cancelLogin()
+      await expect(retry).resolves.toMatchObject({ outcome: 'cancelled', status: { phase: 'signed-out' } })
     } finally {
       vi.useRealTimers()
     }
@@ -3404,6 +3411,31 @@ describe('CherryCloudService', () => {
       expect(refresh).toMatchObject({ status: 'fulfilled', value: { outcome: 'refreshed' } })
       expect(sync).toMatchObject({ status: 'fulfilled', value: { entitledModelIds } })
       expect(requestCalls(catalogPath)).toHaveLength(1)
+    })
+
+    it('asks for models again when a refusal drops the snapshot while the refresh ahead is reading', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => jsonResponse(accountSnapshot)),
+        jsonResponse(accountSnapshot)
+      )
+      mockCloudRoute(catalogPath, jsonResponse(cloudModelCatalog), jsonResponse(cloudModelCatalog))
+      mockCloudRoute(plansPath, accountPlansWith([]))
+      mockCloudRoute('/v1/messages', cloudErrorResponse(403, 'ENTITLEMENT_INACTIVE'))
+
+      const refresh = service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(requestCalls(catalogPath)).toHaveLength(1)
+      await service.authenticatedFetch('/v1/messages', { method: 'POST' })
+      const settled = Promise.allSettled([refresh, service.syncEntitledModelsIfStale()])
+      await vi.advanceTimersByTimeAsync(20_000)
+      const [refreshed, sync] = await settled
+
+      expect(refreshed).toMatchObject({ status: 'fulfilled', value: { outcome: 'refreshed' } })
+      expect(sync).toMatchObject({ status: 'fulfilled', value: { entitledModelIds } })
+      // The refresh read its catalog before the refusal, so the check cannot be answered from it.
+      expect(requestCalls(catalogPath)).toHaveLength(2)
     })
 
     it('reads once for full refreshes that queue up before one starts', async () => {

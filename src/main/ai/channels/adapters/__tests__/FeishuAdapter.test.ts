@@ -68,6 +68,7 @@ vi.mock('@larksuiteoapi/node-sdk', () => ({
 
 import { ChannelRuntime, type ChannelRuntimeDesired } from '../../ChannelRuntime'
 import { createFeishuAdapter } from '../feishu/FeishuAdapter'
+import { connectWithRuntime } from './connectWithRuntime'
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void
@@ -192,12 +193,15 @@ describe('FeishuAdapter', () => {
   })
 
   it('keeps active stream listeners alive while the WebSocket reconnects', async () => {
+    vi.useFakeTimers()
     const adapter = createAdapter()
     const statuses: Array<{ connected: boolean }> = []
     adapter.on('statusChange', (status) => statuses.push(status))
-    await adapter.connect()
+    await connectWithRuntime(adapter)
 
     channelHandlers.reconnecting()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mockConnect).toHaveBeenCalledOnce()
     expect(adapter.connected).toBe(true)
     channelHandlers.reconnected()
 
@@ -234,7 +238,7 @@ describe('FeishuAdapter', () => {
     const statuses: Array<{ connected: boolean }> = []
     adapter.on('statusChange', (status) => statuses.push(status))
 
-    await adapter.connect()
+    await connectWithRuntime(adapter)
     expect(adapter.connected).toBe(false)
     expect(mockConnect).toHaveBeenCalledTimes(1)
 
@@ -252,7 +256,7 @@ describe('FeishuAdapter', () => {
       .mockResolvedValueOnce(undefined)
     const adapter = createAdapter()
 
-    await adapter.connect()
+    await connectWithRuntime(adapter)
     expect(mockConnect).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(1000)
@@ -262,7 +266,6 @@ describe('FeishuAdapter', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(mockConnect).toHaveBeenCalledTimes(3)
     expect(adapter.connected).toBe(true)
-    expect(adapter.reconnectAttempts).toBe(0)
   })
 
   it('does not retry the initial handshake after disconnect (REGRESSION channel-startup-retry)', async () => {
@@ -270,8 +273,8 @@ describe('FeishuAdapter', () => {
     mockConnect.mockRejectedValueOnce(new Error('fetch failed'))
     const adapter = createAdapter()
 
-    await adapter.connect()
-    await adapter.disconnect()
+    const runtime = await connectWithRuntime(adapter)
+    await runtime.dispose()
     await vi.advanceTimersByTimeAsync(60000)
 
     expect(mockConnect).toHaveBeenCalledTimes(1)
@@ -285,7 +288,7 @@ describe('FeishuAdapter', () => {
     const commands = vi.fn()
     adapter.on('message', messages)
     adapter.on('command', commands)
-    await adapter.connect()
+    await connectWithRuntime(adapter)
     const retired = channelHandlers
     await vi.advanceTimersByTimeAsync(1000)
     expect(adapter.connected).toBe(false)
@@ -318,23 +321,52 @@ describe('FeishuAdapter', () => {
     expect(messages).not.toHaveBeenCalled()
   })
 
-  it('stops retrying after the reconnect attempt cap (REGRESSION channel-startup-retry)', async () => {
+  it('recovers when the SDK reports permission_denied without a credential rejection', async () => {
     vi.useFakeTimers()
-    mockConnect.mockRejectedValue(new Error('fetch failed'))
+    mockConnect.mockRejectedValueOnce(
+      Object.assign(new Error('bot identity unavailable'), { code: 'permission_denied' })
+    )
+    const adapter = createAdapter()
+    await connectWithRuntime(adapter)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(mockConnect).toHaveBeenCalledTimes(2)
+    expect(adapter.connected).toBe(true)
+    expect(mockDisconnect).toHaveBeenCalledOnce()
+  })
+
+  it('retires a stalled SDK handshake and ignores its late completion', async () => {
+    vi.useFakeTimers()
+    const handshake = deferred()
+    mockConnect.mockReturnValueOnce(handshake.promise)
+    const adapter = createAdapter()
+    const connecting = connectWithRuntime(adapter)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(mockDisconnect).toHaveBeenCalledOnce()
+    await connecting
+    handshake.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.connected).toBe(false)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(mockConnect).toHaveBeenCalledTimes(2)
+    expect(adapter.connected).toBe(true)
+  })
+
+  it('recovers after a prolonged outage even without an online event', async () => {
+    vi.useFakeTimers()
+    mockConnect.mockRejectedValue(new Error('offline'))
     const adapter = createAdapter()
 
-    await adapter.connect()
-    // Drain the full budget: 50 retries at capped 60s backoff after the initial attempt.
-    for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(60000)
+    await connectWithRuntime(adapter)
+    await vi.advanceTimersByTimeAsync(110 * 60_000)
+    const attempts = mockConnect.mock.calls.length
+    expect(attempts).toBeGreaterThanOrEqual(18)
+    expect(attempts).toBeLessThanOrEqual(20)
+    expect(adapter.connected).toBe(false)
 
-    expect(mockConnect).toHaveBeenCalledTimes(51)
-    expect(loggerMocks.error).toHaveBeenCalledWith(
-      'Feishu max reconnect attempts reached, giving up',
-      expect.objectContaining({ channelId: 'ch-1' })
-    )
-
-    await vi.advanceTimersByTimeAsync(60000)
-    expect(mockConnect).toHaveBeenCalledTimes(51)
+    mockConnect.mockResolvedValue(undefined)
+    await vi.advanceTimersByTimeAsync(12 * 60_000)
+    expect(mockConnect).toHaveBeenCalledTimes(attempts + 1)
+    expect(adapter.connected).toBe(true)
   })
 
   it('starts QR registration when credentials are missing', async () => {
@@ -364,8 +396,7 @@ describe('FeishuAdapter', () => {
           channelId: 'ch-1',
           url: 'https://accounts.feishu.cn/device/qr',
           status: 'pending',
-          appId: undefined,
-          appSecret: undefined
+          appId: undefined
         }
       })
       expect(onLogin).toHaveBeenCalledWith({
@@ -374,8 +405,7 @@ describe('FeishuAdapter', () => {
           channelId: 'ch-1',
           url: '',
           status: 'confirmed',
-          appId: 'new-app-id',
-          appSecret: 'new-app-secret'
+          appId: 'new-app-id'
         }
       })
     })
@@ -544,34 +574,58 @@ describe('FeishuAdapter', () => {
     expect(mockSetContent).not.toHaveBeenCalled()
   })
 
+  it('cancels a resource request when disconnecting after a successful retry', async () => {
+    vi.useFakeTimers()
+    const adapter = createAdapter()
+    mockConnect.mockRejectedValueOnce(new Error('offline'))
+    await connectWithRuntime(adapter)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(adapter.connected).toBe(true)
+
+    const download = deferred<Response>()
+    vi.stubGlobal('fetch', (_url: string, { signal }: RequestInit) => {
+      signal?.addEventListener('abort', () => download.reject(signal.reason), { once: true })
+      return download.promise
+    })
+    try {
+      const request = channelOptions!.httpInstance.get('https://open.feishu.cn/resource')
+      await adapter.disconnect()
+      download.resolve(new Response('late'))
+      await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('logs callback failures instead of leaving a rejected SDK handler promise', async () => {
     const adapter = createAdapter()
     await adapter.connect()
     vi.spyOn(adapter, 'downloadResources').mockRejectedValueOnce(new Error('download failed'))
 
-    expect(channelHandlers.message(incomingMessage())).toBeUndefined()
-    await vi.waitFor(() => {
-      expect(loggerMocks.error).toHaveBeenCalledWith(
-        'Failed to handle Feishu message',
-        expect.objectContaining({ chatId: 'oc_123', messageId: 'msg-in-1', error: 'download failed' })
-      )
-    })
+    await channelHandlers.message(incomingMessage())
+    expect(loggerMocks.error).toHaveBeenCalledWith(
+      'Failed to handle Feishu message',
+      expect.objectContaining({ chatId: 'oc_123', messageId: 'msg-in-1', error: 'download failed' })
+    )
   })
 
-  it('emits normalized text, sender identity, and reply message id', async () => {
+  it.each(['Hello agent', '/compact:notes weekly', '/help.md'])('emits %s with sender and reply ID', async (text) => {
     const adapter = createAdapter()
     const onMessage = vi.fn()
+    const onCommand = vi.fn()
     adapter.on('message', onMessage)
+    adapter.on('command', onCommand)
     await adapter.connect()
 
-    await channelHandlers.message(incomingMessage())
+    await channelHandlers.message(incomingMessage({ content: text }))
 
+    expect(onCommand).not.toHaveBeenCalled()
     expect(onMessage).toHaveBeenCalledWith({
       chatId: 'oc_123',
       userId: 'ou_user1',
       userName: 'Alice',
       messageId: 'msg-in-1',
-      text: 'Hello agent'
+      text
     })
   })
 
@@ -658,10 +712,12 @@ describe('FeishuAdapter', () => {
     expect(mockWsClose.mock.invocationCallOrder[0]).toBeLessThan(mockDisconnect.mock.invocationCallOrder[0])
   })
 
-  it('downloads normalized image and file resources for the agent', async () => {
+  it('delivers images and files before the next /new in the SDK chat queue', async () => {
     const adapter = createAdapter()
     const onMessage = vi.fn()
+    const onCommand = vi.fn()
     adapter.on('message', onMessage)
+    adapter.on('command', onCommand)
     await adapter.connect()
     const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
     const pdf = Buffer.from('%PDF-1.7')
@@ -677,7 +733,8 @@ describe('FeishuAdapter', () => {
         }
       })
 
-    channelHandlers.message(
+    // The SDK awaits each handler before dispatching the next message from the same chat.
+    await channelHandlers.message(
       incomingMessage({
         content: '<image>\n<file name="report.pdf">',
         resources: [
@@ -686,7 +743,10 @@ describe('FeishuAdapter', () => {
         ]
       })
     )
-    await vi.waitFor(() => expect(mockMessageResourceGet).toHaveBeenCalledTimes(2))
+    await channelHandlers.message(incomingMessage({ messageId: 'msg-in-2', content: '/new' }))
+
+    expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({ command: 'new' }))
+    expect(onMessage).toHaveBeenCalledBefore(onCommand)
 
     expect(mockMessageResourceGet).toHaveBeenNthCalledWith(1, {
       path: { message_id: 'msg-in-1', file_key: 'img-1' },
@@ -1036,12 +1096,12 @@ describe('FeishuAdapter', () => {
     expect(qrLoginSpy).not.toHaveBeenCalled()
   })
 
-  it('clears pending reconnect timers on abortConnect() before a fresh connect()', async () => {
+  it('skips a scheduled attempt after abortConnect() before a fresh connect()', async () => {
     vi.useFakeTimers()
     mockConnect.mockRejectedValueOnce(new Error('fetch failed')).mockResolvedValue(undefined)
     const adapter = createAdapter()
 
-    await adapter.connect()
+    await connectWithRuntime(adapter)
     expect(adapter.connected).toBe(false)
     expect(mockConnect).toHaveBeenCalledTimes(1)
 
@@ -1061,26 +1121,24 @@ describe('FeishuAdapter', () => {
     await adapter.disconnect()
   })
 
-  it('resets reconnect state on disconnect() and keeps a fresh connect() isolated from unsettled reconnect attempts', async () => {
+  it('supersedes an in-flight retry without waiting for the old SDK handshake', async () => {
     vi.useFakeTimers()
     const retryHandshake = deferred<void>()
     mockConnect
       .mockRejectedValueOnce(new Error('offline'))
       .mockReturnValueOnce(retryHandshake.promise)
       .mockResolvedValueOnce(undefined)
-    const adapter = createAdapter()
-
-    await adapter.connect()
+    const first = createAdapter()
+    const adapter = createAdapter({ app_id: 'app-new' })
+    const runtime = await connectWithRuntime(first, () => adapter)
     await vi.advanceTimersByTimeAsync(1000)
     expect(mockConnect).toHaveBeenCalledTimes(2)
-    expect(adapter.reconnectAttempts).toBe(1)
-
-    await adapter.disconnect()
-    expect(adapter.reconnectAttempts).toBe(0)
 
     const statuses: Array<{ connected: boolean }> = []
     adapter.on('statusChange', (status) => statuses.push(status))
-    await adapter.connect()
+    await runtime.reconcile()
+    expect(runtime.adapter).toBe(adapter)
+    expect(channelOptions?.appId).toBe('app-new')
     expect(adapter.connected).toBe(true)
     expect(mockConnect).toHaveBeenCalledTimes(3)
 
@@ -1102,7 +1160,6 @@ describe('FeishuAdapter', () => {
 
     await channelHandlers.message(incomingMessage())
     expect(onMessage).toHaveBeenCalledOnce()
-    await adapter.disconnect()
   })
 
   it('ignores late settlement of an abortConnect()-cancelled reconnect handshake after a fresh connect()', async () => {
@@ -1114,7 +1171,7 @@ describe('FeishuAdapter', () => {
       .mockResolvedValueOnce(undefined)
     const adapter = createAdapter()
 
-    await adapter.connect()
+    await connectWithRuntime(adapter)
     await vi.advanceTimersByTimeAsync(1000)
     expect(mockConnect).toHaveBeenCalledTimes(2)
 

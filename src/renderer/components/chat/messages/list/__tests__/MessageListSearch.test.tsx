@@ -77,6 +77,90 @@ function installCustomHighlightsMock() {
 }
 
 describe('MessageListSearch', () => {
+  it.each(['Ready<br>Ready then Ready', '> <p>Ready<br>Ready then Ready</p>'])(
+    'counts and navigates every whole word in %s',
+    async (source) => {
+      const user = userEvent.setup()
+      const { container: scope } = render(
+        <p data-message-part-id="a1-part-0">
+          Ready
+          <br />
+          Ready then Ready
+        </p>
+      )
+      const paragraph = scope.firstElementChild!
+      const scrollToRange = vi.fn<(range: Range) => void>()
+      render(
+        <MessageListSearch
+          messages={[{ id: 'a1', role: 'assistant', status: 'success', topicId: 't1', createdAt: '2026-01-01' }]}
+          partsByMessageId={{ a1: [{ type: 'text', text: source }] }}
+          renderUserTextAsMarkdown={false}
+          excludedMessageIds={NO_EXCLUDED_MESSAGE_IDS}
+          isStreaming={false}
+          locateMessage={vi.fn()}
+          scrollToRange={scrollToRange}
+          getOuterScroller={() => scope}
+          scopeRef={{ current: scope }}
+        />
+      )
+
+      act(() => commandMock.handler?.())
+      await user.type(screen.getByRole('textbox'), 'Ready')
+      await user.click(screen.getByRole('button', { name: 'button.whole_word' }))
+      expect(screen.getByText('3')).toBeInTheDocument()
+
+      const next = screen.getByRole('button', { name: 'common.next' })
+      for (const [node, offset] of [
+        [paragraph.firstChild, 0],
+        [paragraph.lastChild, 0],
+        [paragraph.lastChild, 11]
+      ] as const) {
+        await user.click(next)
+        const range = scrollToRange.mock.lastCall?.[0]
+        expect(range?.toString()).toBe('Ready')
+        expect(range?.startContainer).toBe(node)
+        expect(range?.startOffset).toBe(offset)
+      }
+    }
+  )
+
+  it('navigates only visible label or body text, not a file-link destination', async () => {
+    const user = userEvent.setup()
+    const { container: scope } = render(
+      <div data-message-part-id="a1-part-0">
+        <p>
+          See <a href="file:///tmp/needle/summary.txt">the local file</a>
+          <br />
+        </p>
+        <p>The needle is ready.</p>
+      </div>
+    )
+    const scrollToRange = vi.fn<(range: Range) => void>()
+    render(
+      <MessageListSearch
+        messages={[{ id: 'a1', role: 'assistant', status: 'success', topicId: 't1', createdAt: '2026-01-01' }]}
+        partsByMessageId={{
+          a1: [
+            { type: 'text', text: 'See [the local file](file:///tmp/needle/summary.txt)<br>\n\nThe needle is ready.' }
+          ]
+        }}
+        renderUserTextAsMarkdown={false}
+        excludedMessageIds={NO_EXCLUDED_MESSAGE_IDS}
+        isStreaming={false}
+        locateMessage={vi.fn()}
+        scrollToRange={scrollToRange}
+        getOuterScroller={() => scope}
+        scopeRef={{ current: scope }}
+      />
+    )
+    act(() => commandMock.handler?.())
+    await user.type(screen.getByRole('textbox'), 'needle')
+    await user.click(screen.getByRole('button', { name: 'button.whole_word' }))
+    expect(screen.getByText('1')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'common.next' }))
+    expect(scrollToRange.mock.lastCall?.[0].startContainer).toBe(scope.querySelector('p:last-child')?.firstChild)
+  })
+
   it('labels icon controls and exposes filter pressed states', async () => {
     const user = userEvent.setup()
     render(

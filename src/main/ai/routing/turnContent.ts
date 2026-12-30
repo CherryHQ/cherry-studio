@@ -1,9 +1,11 @@
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
+import { isDataUrl } from '@shared/utils/dataUrl'
 
 import type { TurnContent } from './types'
 
 const IMAGE_NODE_TYPES = new Set(['image', 'image_url', 'input_image'])
-// Inline media payloads: Anthropic/Gemini/Pi `data`, OpenAI `file_data`; a data URL counts under any key.
+// A prompt can start with "Data:" and contain a comma. Only attachment fields carry media URLs.
+const MEDIA_URL_KEYS = new Set(['url', 'image_url', 'file_url', 'file_data', 'fileUri'])
 const MEDIA_PAYLOAD_KEYS = new Set(['data', 'file_data'])
 const MEDIA_STRING_MIN_LENGTH = 1_000
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
@@ -65,7 +67,7 @@ export function measureTurnBody(params: unknown): TurnContent {
   const text = JSON.stringify(params, (key, value: unknown) => {
     if (typeof value === 'string') {
       const media =
-        value.startsWith('data:') ||
+        (MEDIA_URL_KEYS.has(key) && isDataUrl(value)) ||
         (MEDIA_PAYLOAD_KEYS.has(key) && value.length > MEDIA_STRING_MIN_LENGTH && BASE64.test(value))
       return media ? '' : value
     }

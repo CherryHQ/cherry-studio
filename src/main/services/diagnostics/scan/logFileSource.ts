@@ -4,6 +4,7 @@ import path from 'node:path'
 import { compareLogFileNames, parseLogFileName } from '@main/core/logger/logFileName'
 import { openReadableFileSnapshot } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { logMayOverlapRange, parseLogTimestampString, readRawLines } from '../sourceCollector'
 import type { DiagnosticTimeRange } from '../types'
@@ -44,7 +45,10 @@ function serializeDetail(rest: Record<string, unknown>): { text: string; truncat
 
   fields.sort((left, right) => left.length - right.length)
   const text = `{${fields.join(',')}}`
-  return { text: text.slice(0, MAX_DETAIL_CHARS), truncated: text.length > MAX_DETAIL_CHARS }
+  return {
+    text: text.slice(0, clampSurrogateBoundary(text, MAX_DETAIL_CHARS)),
+    truncated: text.length > MAX_DETAIL_CHARS
+  }
 }
 
 /**
@@ -79,11 +83,13 @@ export function parseErrorLogLine(text: string): Omit<LogRecord, 'source'> | und
   return {
     timestampMs,
     level: value.level as ScanLevel,
-    message: value.message.slice(0, MAX_TEXT_CHARS),
+    message: value.message.slice(0, clampSurrogateBoundary(value.message, MAX_TEXT_CHARS)),
     ...(typeof value.module === 'string' && { module: value.module }),
     ...((value.process === 'main' || value.process === 'renderer') && { process: value.process }),
     ...(typeof value.window === 'string' && { window: value.window }),
-    ...(typeof value.stack === 'string' && { stack: value.stack.slice(0, MAX_TEXT_CHARS) }),
+    ...(typeof value.stack === 'string' && {
+      stack: value.stack.slice(0, clampSurrogateBoundary(value.stack, MAX_TEXT_CHARS))
+    }),
     ...(detail !== undefined && { detail: detail.text }),
     ...((value.message.length > MAX_TEXT_CHARS ||
       (typeof value.stack === 'string' && value.stack.length > MAX_TEXT_CHARS) ||

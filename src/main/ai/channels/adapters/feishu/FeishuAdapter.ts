@@ -7,13 +7,15 @@ import type { FeishuDomain } from '@shared/data/types/channel'
 import type { ChannelQrStatus } from '@shared/ipc/schemas/channel'
 
 import {
+  CHANNEL_HANDSHAKE_TIMEOUT_MS,
   ChannelAdapter,
   type ChannelAdapterConfig,
+  channelFailureRecovery,
   type ChannelQrLoginEvent,
   type SendMessageOptions
 } from '../../ChannelAdapter'
 import { isSlashCommand } from '../../constants'
-import { FILE_EXTENSION_MIME_MAP, splitMarkdownMessage } from '../../utils'
+import { FILE_EXTENSION_MIME_MAP, formatChannelError, splitMarkdownMessage } from '../../utils'
 import { registrationBegin, registrationPoll } from './FeishuAppRegistration'
 import { createFeishuHttpInstance } from './FeishuHttpInstance'
 
@@ -122,21 +124,12 @@ class FeishuAdapter extends ChannelAdapter {
   private readonly chatReactions = new Map<string, ChatReaction>()
   private readonly lastDropNotificationAt = new Map<string, number>()
   private static readonly DROP_NOTIFICATION_COOLDOWN_MS = 5 * 60 * 1000
-  // Initial-connect retry (offline-at-startup). Mirrors TelegramAdapter's backoff convention
-  // (Slack/Discord/QQ use the same shape). Unlike Telegram, Feishu's handshake *rejects* on
-  // failure before markConnected, so resetting the budget on a successful connect is safe:
-  // a persistent failure never reaches the reset and drains to the cap.
   private shouldStop = false
-  private reconnectAttempts = 0
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  private reconnectAbort: AbortController | null = null
   private activeConnectAbort: AbortController | null = null
   private isConnecting = false
   // Bumped on disconnect/abort/new attempt so unsettled handshakes cannot hijack a newer session.
   private connectAttemptId = 0
   private channelAttemptId = 0
-  private readonly reconnectDelays = [1000, 2000, 5000, 10000, 30000, 60000]
-  private readonly maxReconnectAttempts = 50
 
   constructor(config: ChannelAdapterConfig<'feishu'>) {
     super(config)
@@ -161,9 +154,6 @@ class FeishuAdapter extends ChannelAdapter {
     this.shouldStop = false
     this.connectAttemptId++
     this.isConnecting = false
-    this.reconnectAttempts = 0
-    this.clearReconnectTimer()
-    this.abortReconnect()
     this.activeConnectAbort?.abort()
     this.activeConnectAbort = null
 
@@ -172,15 +162,13 @@ class FeishuAdapter extends ChannelAdapter {
       return
     }
 
-    await this.startChannel(signal)
+    await this.performReconnect(signal)
   }
 
   override abortConnect(): void {
     super.abortConnect()
     this.connectAttemptId++
     this.isConnecting = false
-    this.clearReconnectTimer()
-    this.abortReconnect()
     this.activeConnectAbort?.abort()
     this.activeConnectAbort = null
     if (this.channel) {
@@ -190,7 +178,7 @@ class FeishuAdapter extends ChannelAdapter {
     }
   }
 
-  private async startChannel(signal: AbortSignal): Promise<void> {
+  protected override async performReconnect(signal: AbortSignal): Promise<void> {
     if (this.isConnecting || this.shouldStop || signal.aborted) return
     this.isConnecting = true
     const attemptId = ++this.connectAttemptId
@@ -267,7 +255,8 @@ class FeishuAdapter extends ChannelAdapter {
       const unsubscribe = channel.on({
         message: (message) => {
           if (!isCurrent()) return
-          void this.handleMessage(message, isCurrent).catch((error) => {
+          // The SDK waits for this handler before delivering the next message in the same chat.
+          return this.handleMessage(message, isCurrent).catch((error) => {
             this.log.error('Failed to handle Feishu message', {
               chatId: message.chatId,
               messageId: message.messageId,
@@ -309,24 +298,20 @@ class FeishuAdapter extends ChannelAdapter {
         const wasCurrent = this.channel === channel && this.channelAttemptId === attemptId
         if (wasCurrent) {
           this.channel = null
+          attemptAbort.abort()
           await this.disconnectChannel(channel)
         } else if (this.channel !== channel) {
           await this.channelDisconnects.get(channel)
         }
-        if (
-          attemptAbort.signal.aborted ||
-          signal.aborted ||
-          this.shouldStop ||
-          this.connectAttemptId !== attemptId ||
-          !wasCurrent ||
-          this.channel
-        ) {
+        if (signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId || !wasCurrent || this.channel) {
           return
         }
-        const message = `Feishu WebSocket connection failed: ${error instanceof Error ? error.message : String(error)}`
+        const details = formatChannelError(error)
+        const message = `Feishu WebSocket connection failed: ${details.error}`
         this.log.error(message)
-        this.markDisconnected(message)
-        this.scheduleReconnect()
+        // The SDK wraps token errors and also labels throttling as permission_denied.
+        const cause = error instanceof Error ? (error.cause ?? error) : error
+        this.markDisconnected(message, channelFailureRecovery(cause, 'resume'))
         return
       }
 
@@ -348,8 +333,6 @@ class FeishuAdapter extends ChannelAdapter {
         }
         return
       }
-
-      this.reconnectAttempts = 0
       this.markConnected()
       this.log.info('Feishu bot connected (WebSocket)')
     } catch (error) {
@@ -358,8 +341,7 @@ class FeishuAdapter extends ChannelAdapter {
       }
       const message = `Feishu WebSocket connection failed: ${error instanceof Error ? error.message : String(error)}`
       this.log.error(message)
-      this.markDisconnected(message)
-      this.scheduleReconnect()
+      this.markDisconnected(message, 'resume')
     } finally {
       if (attemptAbort && this.activeConnectAbort === attemptAbort) {
         this.activeConnectAbort = null
@@ -369,9 +351,6 @@ class FeishuAdapter extends ChannelAdapter {
       }
       if (this.connectAttemptId === attemptId) {
         this.isConnecting = false
-        if (this.reconnectAbort?.signal === signal) {
-          this.reconnectAbort = null
-        }
       }
     }
   }
@@ -383,55 +362,19 @@ class FeishuAdapter extends ChannelAdapter {
     if (signal.aborted) return true
 
     let onAbort: (() => void) | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
     return await Promise.race([
       connectPromise.then(() => false),
-      new Promise<boolean>((resolve) => {
+      new Promise<boolean>((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(t('common.channel_handshake_timeout'))), CHANNEL_HANDSHAKE_TIMEOUT_MS)
+        timer.unref?.()
         onAbort = () => resolve(true)
         signal.addEventListener('abort', onAbort, { once: true })
       })
     ]).finally(() => {
+      clearTimeout(timer)
       if (onAbort) signal.removeEventListener('abort', onAbort)
     })
-  }
-
-  private scheduleReconnect(): void {
-    if (this.shouldStop || this.reconnectTimer) return
-
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      this.log.error('Feishu max reconnect attempts reached, giving up')
-      return
-    }
-
-    const delay = this.reconnectDelays[Math.min(this.reconnectAttempts, this.reconnectDelays.length - 1)]
-    this.reconnectAttempts++
-    this.log.info(`Feishu reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})`)
-
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null
-      if (this.shouldStop || this.isConnecting) return
-      const controller = new AbortController()
-      this.reconnectAbort = controller
-      void this.startChannel(controller.signal).catch((error) => {
-        if (controller.signal.aborted || this.shouldStop) return
-        const msg = error instanceof Error ? error.message : String(error)
-        this.markDisconnected(msg)
-        this.log.error(`Feishu reconnect failed: ${msg}`)
-        this.scheduleReconnect()
-      })
-    }, delay)
-    this.reconnectTimer.unref?.()
-  }
-
-  private abortReconnect(): void {
-    this.reconnectAbort?.abort()
-    this.reconnectAbort = null
-  }
-
-  private clearReconnectTimer(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer)
-      this.reconnectTimer = null
-    }
   }
 
   private startRegistrationInBackground(signal: AbortSignal): void {
@@ -452,7 +395,7 @@ class FeishuAdapter extends ChannelAdapter {
         this.appId = result.appId
         this.appSecret = result.appSecret
         this.emit('credentials', { appId: result.appId, appSecret: result.appSecret })
-        this.emitQrLogin('', 'confirmed', result.appId, result.appSecret)
+        this.emitQrLogin('', 'confirmed', result.appId)
         this.log.info('Feishu app registration completed')
       })
       .catch((error) => {
@@ -463,10 +406,10 @@ class FeishuAdapter extends ChannelAdapter {
       })
   }
 
-  private emitQrLogin(url: string, status: ChannelQrStatus, appId?: string, appSecret?: string): void {
+  private emitQrLogin(url: string, status: ChannelQrStatus, appId?: string): void {
     this.emit('qrLogin', {
       type: 'feishu',
-      data: { channelId: this.channelId, url, status, appId, appSecret }
+      data: { channelId: this.channelId, url, status, appId }
     } satisfies ChannelQrLoginEvent)
   }
 
@@ -474,9 +417,6 @@ class FeishuAdapter extends ChannelAdapter {
     this.shouldStop = true
     this.connectAttemptId++
     this.isConnecting = false
-    this.reconnectAttempts = 0
-    this.clearReconnectTimer()
-    this.abortReconnect()
     this.activeConnectAbort?.abort()
     this.activeConnectAbort = null
 

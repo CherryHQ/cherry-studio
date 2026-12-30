@@ -1,8 +1,7 @@
-import type { FileMetadata } from '@renderer/types/file'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { getRenderableTextContent } from '@renderer/utils/message/find'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import type { CodePartData } from '@shared/data/types/uiParts'
+import { type CodePartData, readCherryMeta } from '@shared/data/types/uiParts'
 
 /**
  * 内容类型常量定义
@@ -43,6 +42,14 @@ export interface TopicContentStats extends MessageContentStats {
   messages: number // 消息数量
 }
 
+export interface KnowledgeAttachment {
+  name: string
+  origin_name?: string
+  path: string
+  type: string
+  fileEntryId?: string
+}
+
 /**
  * 消息预处理结果
  */
@@ -51,7 +58,7 @@ export interface MessagePreprocessResult {
   text: string
 
   // 文件列表
-  files: FileMetadata[]
+  files: KnowledgeAttachment[]
 }
 
 /**
@@ -62,7 +69,7 @@ export interface TopicPreprocessResult {
   text: string
 
   // 文件列表
-  files: FileMetadata[]
+  files: KnowledgeAttachment[]
 }
 
 // ── Parts helpers ────────────────────────────────────────────────────
@@ -160,7 +167,7 @@ export function processMessageContent(
   selectedTypes: ContentType[]
 ): MessagePreprocessResult {
   const textParts: string[] = []
-  const files: FileMetadata[] = []
+  const files: KnowledgeAttachment[] = []
 
   // 提高查找效率
   const selectedTypeSet = new Set(selectedTypes)
@@ -248,14 +255,15 @@ function processTextlikePart(
 /**
  * 将非图片文件 part 转换为文件元信息（图片不计入文件列表）
  */
-function filePartToMetadata(part: CherryMessagePart): FileMetadata | null {
+function filePartToMetadata(part: CherryMessagePart): KnowledgeAttachment | null {
   if (part.type !== 'file') return null
   const filePart = part as FilePartLike
   if (isImageFilePart(filePart)) return null
   if (!filePart.url) return null
   return {
+    fileEntryId: readCherryMeta(part)?.fileEntryId,
     name: filePart.filename ?? '',
     path: filePartUrlToPath(filePart.url),
     type: filePart.mediaType ?? ''
-  } as FileMetadata
+  }
 }

@@ -188,7 +188,7 @@ export async function loadInitialConfigDraft({
   let rawFiles: CliConfigFileDraft[] = []
 
   try {
-    rawFiles = await readCliConfigFiles(cliTool, { includeEmpty: true })
+    rawFiles = await readCliConfigFiles(cliTool, providerId)
 
     if (!initialModelId && !initialDraftOptions.cliConfigModelId) {
       return {

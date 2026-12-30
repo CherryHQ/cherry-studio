@@ -101,7 +101,7 @@ export function BuiltinToolsField({
         return (
           <div key={group.id} className="flex min-w-0 flex-col gap-2">
             <div className="flex items-center justify-between">
-              <span className="font-medium text-muted-foreground text-xs">
+              <span className="text-xs font-medium text-muted-foreground">
                 {t(group.groupTitleKey ?? group.labelKey)}
               </span>
               {settingsPath ? (
@@ -109,7 +109,7 @@ export function BuiltinToolsField({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-6 min-h-0 px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
+                  className="h-6 min-h-0 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
                   onClick={() => openSettingsTab(settingsPath)}>
                   {t('settings.title')}
                 </Button>
@@ -132,7 +132,7 @@ export function BuiltinToolsField({
       })}
       {sections.map((section) => (
         <div key={section.category} className="flex min-w-0 flex-col gap-2">
-          <span className="font-medium text-muted-foreground text-xs">{section.label}</span>
+          <span className="text-xs font-medium text-muted-foreground">{section.label}</span>
           <div className="flex min-w-0 flex-col gap-1.5">
             {section.items.map(({ tool, ...item }) => {
               const available = isAvailable(tool.preference)

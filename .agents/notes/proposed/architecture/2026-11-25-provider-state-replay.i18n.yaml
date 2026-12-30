@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-11-25-provider-state-replay.md
-2026-11-25-provider-state-replay.md: b1bc44564a8b5f02e7a20761124c512a61bb9a0c
-2026-11-25-provider-state-replay.zh.md: 1518434b2098d667b03fcd4c2001bc9df21a1d57

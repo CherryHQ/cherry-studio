@@ -111,11 +111,41 @@ describe('AgentBrowserRuntimeHost', () => {
   afterEach(() => {
     cleanup()
     window.getSelection()?.removeAllRanges()
-    for (const key of ['getWebContentsId', 'isLoading', 'getTitle', 'getURL'])
+    for (const key of ['getWebContentsId', 'isLoading', 'getTitle', 'getURL', 'loadURL'])
       Reflect.deleteProperty(HTMLElement.prototype, key)
     runtime.dispose()
     topicRuntime.dispose()
     vi.unstubAllGlobals()
+  })
+
+  it('loads topic guests through src in separate tabs without calling loadURL', async () => {
+    const loadURL = vi.fn().mockResolvedValue(undefined)
+    Object.assign(HTMLElement.prototype, { isLoading: () => true, loadURL })
+    bridge.tabs = [{ id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }]
+    const firstUrl = 'https://example.com/'
+    const secondUrl = 'https://other.example/'
+    const view = render(<AgentBrowserRuntimeHost />)
+
+    act(() => {
+      topicRuntime.openPage('topic-a', firstUrl)
+    })
+    const guest = await view.findByTestId('webview-browser-guest')
+
+    await act(async () => {
+      guest.dispatchEvent(new Event('dom-ready'))
+    })
+
+    expect(guest).toHaveAttribute('src', firstUrl)
+    expect(loadURL).not.toHaveBeenCalled()
+
+    act(() => {
+      topicRuntime.openPage('topic-a', secondUrl)
+    })
+    const guests = await view.findAllByTestId('webview-browser-guest')
+    expect(guests).toHaveLength(2)
+    expect(guests[0]).toHaveAttribute('src', firstUrl)
+    expect(guests[1]).toHaveAttribute('src', secondUrl)
+    expect(loadURL).not.toHaveBeenCalled()
   })
 
   it.each([

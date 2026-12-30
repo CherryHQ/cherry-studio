@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 
+import { translationMarkerMismatch } from './translationMarkers.mjs'
+
 const acpAdapters = [
   'amp',
   'antigravity',
@@ -66,6 +68,17 @@ export const checkTasks = {
   knowledge: { group: 'repository', args: ['build:builtin-knowledge:check'] },
   migrations: { group: 'repository', args: ['db:migrations:check'] },
   theme: { group: 'repository', args: ['--filter', '@cherrystudio/ui', 'theme:check'] },
+  'css-compositor': {
+    group: 'repository',
+    args: [
+      'exec',
+      'vitest',
+      'run',
+      '--project',
+      'renderer',
+      'src/renderer/assets/styles/__tests__/cssCompositorContract.test.ts'
+    ]
+  },
   lint: { group: 'lint', args: ['lint'] },
   'types-sandbox': { group: 'types', args: ['--filter', '@cherrystudio/sandbox', 'typecheck'] },
   'types-node': { group: 'types', args: ['typecheck:node'] },
@@ -245,6 +258,12 @@ export function createPlan(files, fullReason) {
     }
     add('knowledge', file)
     if (file.startsWith('src/renderer/') && /\.(?:tsx?|css)$/.test(file)) add('theme', file)
+    if (
+      ((file.startsWith('src/renderer/') || file.startsWith('packages/ui/src/')) && file.endsWith('.css')) ||
+      file === 'src/renderer/assets/styles/__tests__/cssCompositorContract.test.ts'
+    ) {
+      add('css-compositor', file)
+    }
     const affected = scope === 'preload' ? ['main', 'preload', 'renderer'] : consumers[scope]
     if (affected.includes('main') && !/^packages\/(?:aiCore|ai-sdk-provider|web-search)\/src\/.*\.tsx?$/.test(file))
       platform = true
@@ -309,6 +328,35 @@ export function changedFiles(cwd, base = 'origin/main', head = 'HEAD', local = t
     files.push(...git('ls-files', '--others', '--exclude-standard', '-z').split('\0'))
   }
   return [...new Set(files.filter(Boolean))]
+}
+
+export function isRendererTranslationValueOnly(cwd, base, head) {
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  try {
+    const from = git('rev-parse', '--verify', '--end-of-options', `${base}^{commit}`).trim()
+    const to = git('rev-parse', '--verify', '--end-of-options', `${head}^{commit}`).trim()
+    const files = git('diff', '--name-status', '--no-renames', '-z', from, to).split('\0').slice(0, -1)
+    if (!files.length) return false
+    const isCatalog = (value) =>
+      value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      Object.values(value).every((entry) => typeof entry === 'string')
+    for (let i = 0; i < files.length; i += 2) {
+      const [status, path] = [files[i], files[i + 1]]
+      if (status !== 'M' || !/^src\/renderer\/i18n\/locales\/[a-z]{2}-[a-z]{2}\.json$/.test(path)) return false
+      const before = JSON.parse(git('cat-file', 'blob', `${from}:${path}`))
+      const after = JSON.parse(git('cat-file', 'blob', `${to}:${path}`))
+      if (!isCatalog(before) || !isCatalog(after)) return false
+      const keys = Object.keys(before)
+      if (keys.length !== Object.keys(after).length || keys.some((key) => !Object.hasOwn(after, key))) return false
+      if (!keys.some((key) => before[key] !== after[key])) return false
+      if (keys.some((key) => translationMarkerMismatch(before[key], after[key]))) return false
+    }
+    return true
+  } catch {
+    return false
+  }
 }
 
 export function selectedGroups(plan) {

@@ -4,10 +4,14 @@ import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentWorkspaceSourceDraft, AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agent'
-import { agentWorkspaceSourceSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import enUs from '@renderer/i18n/locales/en-us.json'
+import {
+  type AgentWorkspaceSourceDraft,
+  type AgentWorkspaceSourceProps,
+  agentWorkspaceSourceSlot
+} from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -78,7 +82,7 @@ vi.mock('react-i18next', async (importOriginal) => {
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string, options?: { count?: number; name?: string; defaultValue?: string }) => {
+      t: (key: string, options?: { count?: number; name?: string; max?: number; defaultValue?: string }) => {
         const translations: Record<string, string> = {
           'agent.session.new': 'New task',
           'agent.session.workdir.delete.channels_count': `${options?.count} channels`,
@@ -113,6 +117,10 @@ vi.mock('react-i18next', async (importOriginal) => {
           'agent.workspace.create.empty.invalid_name':
             'Project name cannot contain path separators or invalid filename characters',
           'agent.workspace.create.empty.location_label': 'Location',
+          'agent.workspace.create.empty.name_too_long': enUs['agent.workspace.create.empty.name_too_long'].replace(
+            '{{max}}',
+            String(options?.max ?? '')
+          ),
           'agent.workspace.create.icon_aria': 'Choose project icon',
           'agent.workspace.create.icon_reset': 'Reset to default folder icon',
           'agent.workspace.create.icon_tab_emoji': 'Emoji',
@@ -405,16 +413,6 @@ describe('WorkspaceSelector', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith(null))
   })
 
-  it('filters workspaces by name or path', () => {
-    renderSelector()
-    openPopover()
-
-    fireEvent.change(screen.getByPlaceholderText('Search work directories'), { target: { value: 'projects' } })
-
-    expect(screen.queryByRole('option', { name: /\/Users\/jd\/cherry-studio/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('option', { name: /cherry-studio-1/ })).toBeInTheDocument()
-  })
-
   it('scrolls the selected workspace to the start when opened', async () => {
     const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
     const onChange = vi.fn()
@@ -433,13 +431,80 @@ describe('WorkspaceSelector', () => {
     scrollIntoView.mockRestore()
   })
 
-  it('fires onChange with the selected workspace id', async () => {
+  it('reveals the active row on Home and when a filter replaces it at the same index', async () => {
+    const user = userEvent.setup()
     const { onChange } = renderSelector()
-    openPopover()
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const revealed = (name: string) => {
+      const option = screen.getByRole('option', { name })
+      return scroll.mock.contexts.some((row) => row instanceof HTMLElement && row.contains(option))
+    }
+    try {
+      await user.keyboard('{Home}')
+      expect(revealed('cherry-studio')).toBe(true)
+      scroll.mockClear()
+      await user.keyboard('p')
+      expect(revealed('cherry-studio-1')).toBe(true)
+      expect(onChange).not.toHaveBeenCalled()
+    } finally {
+      scroll.mockRestore()
+    }
+  })
 
-    fireEvent.click(screen.getByText('cherry-studio-1'))
+  it('selects the clicked project by id', async () => {
+    const user = userEvent.setup()
+    const { onChange } = renderSelector()
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    await user.click(screen.getByRole('option', { name: 'cherry-studio-1' }))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('workspace-beta')
+  })
 
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-beta'))
+  it('opens only the active filtered project on Enter and ignores IME confirmation', async () => {
+    const user = userEvent.setup()
+    const { onChange } = renderSelector()
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    const search = screen.getByRole('textbox', { name: 'Search work directories' })
+    const getTarget = () => screen.getByRole('option', { name: 'cherry-studio-1' })
+    await user.keyboard('{ArrowDown}')
+    expect(search).toHaveAttribute('aria-activedescendant', getTarget().id)
+    await user.type(search, 'projects')
+    await user.keyboard('{ArrowDown}')
+    expect(search).toHaveFocus()
+    const list = screen.getByRole('listbox')
+    expect(search).toHaveAttribute('aria-controls', list.id)
+    expect(screen.queryByRole('option', { name: 'cherry-studio' })).not.toBeInTheDocument()
+    expect(search).toHaveAttribute('aria-activedescendant', getTarget().id)
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(search, { key: 'Enter', keyCode: 229 })
+    expect(onChange).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('workspace-beta')
+  })
+
+  it('ignores keyboard selection while disabled and closes on Enter for the current project', async () => {
+    const user = userEvent.setup()
+    const props = {
+      trigger: <button type="button">Open</button>,
+      open: true,
+      value: 'workspace-beta',
+      onChange: vi.fn(),
+      onOpenChange: vi.fn()
+    }
+    const view = render(<WorkspaceSelector {...props} disabled />)
+    const search = screen.getByRole('textbox', { name: 'Search work directories' })
+    await user.click(search)
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(props.onOpenChange).not.toHaveBeenCalled()
+    expect(props.onChange).not.toHaveBeenCalled()
+    expect(search).not.toHaveAttribute('aria-activedescendant')
+
+    view.rerender(<WorkspaceSelector {...props} />)
+    const current = screen.getByRole('option', { name: 'cherry-studio-1' })
+    expect(search).toHaveAttribute('aria-activedescendant', current.id)
+    await user.keyboard('{Enter}')
+    expect(props.onOpenChange).toHaveBeenCalledWith(false)
+    expect(props.onChange).not.toHaveBeenCalled()
   })
 
   it('does nothing when the create project dialog is canceled', async () => {
@@ -559,7 +624,8 @@ describe('WorkspaceSelector', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-created'))
   })
 
-  it('renders custom emoji workspace icons on selector rows', () => {
+  it('renders and selects a workspace with a fixed emoji', async () => {
+    const user = userEvent.setup()
     useQueryMock.mockImplementation((path: string) => {
       if (path === '/agent-workspaces/:workspaceId/references') return referencesQueryResult
       return {
@@ -572,10 +638,12 @@ describe('WorkspaceSelector', () => {
       }
     })
 
-    renderSelector()
-    openPopover()
-
-    expect(screen.getAllByRole('option')[0]).toHaveTextContent('🚀')
+    const { onChange } = renderSelector()
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    const project = screen.getByRole('option', { name: 'cherry-studio' })
+    expect(project).toHaveTextContent('🚀')
+    await user.click(project)
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('workspace-alpha')
   })
 
   it('renders plugin agentWorkspaceSourceSlot tabs, syncs suggestedName, and aborts prepare on Cancel', async () => {
@@ -811,12 +879,14 @@ describe('WorkspaceSelector', () => {
 
   it('previews capped affected resource summaries before deleting a workspace', async () => {
     const user = userEvent.setup()
-    renderSelector()
-    openPopover()
+    const { onChange } = renderSelector()
+    await user.click(screen.getByRole('button', { name: 'Open' }))
 
-    await user.click(screen.getAllByRole('button', { name: 'Delete work directory' })[0])
+    screen.getAllByRole('button', { name: 'Delete work directory' })[0].focus()
+    await user.keyboard('{Enter}')
 
     const dialog = await screen.findByRole('dialog')
+    expect(onChange).not.toHaveBeenCalled()
     expect(dialog).toHaveTextContent('cherry-studio')
     expect(dialog).toHaveTextContent('5 sessions')
     expect(dialog).toHaveTextContent('Fix workspace selector')
@@ -1033,7 +1103,7 @@ describe('WorkspaceSelector', () => {
       )
 
       // 1. Submit background source -> modal closes right away and dock appears with progress & logs.
-      openPopover()
+      await user.click(screen.getByRole('button', { name: 'Open' }))
       await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
       await user.click(await screen.findByRole('tab', { name: /bg-async/ }))
       await user.click(screen.getByRole('button', { name: 'Configure async repo' }))
@@ -1061,9 +1131,15 @@ describe('WorkspaceSelector', () => {
       )
 
       // Selector also displays the in-progress task section
-      openPopover()
+      await user.click(screen.getByRole('button', { name: 'Open' }))
       expect(screen.getByTestId('workspace-selector-tasks')).toHaveTextContent('In progress')
       expect(screen.getByTestId('workspace-selector-tasks')).toHaveTextContent('async-repo')
+      const search = screen.getByRole('textbox', { name: 'Search work directories' })
+      await user.type(search, 'async-repo')
+      await user.keyboard('{ArrowDown}{Enter}')
+      expect(search).not.toHaveAttribute('aria-activedescendant')
+      expect(onChange).not.toHaveBeenCalled()
+      await user.clear(search)
 
       // Fail first attempt -> Retry -> Fail second attempt -> Edit -> Reopen pre-filled dialog -> Complete!
       act(() => {
@@ -1231,7 +1307,12 @@ describe('WorkspaceSelector', () => {
       openPopover()
       await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
       await user.click(await screen.findByRole('button', { name: 'Select folder' }))
-      await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveValue('team\\repo'))
+      // Folder selection resolves async (`file.select_folder` → local path →
+      // suggested-name sync effect), so the name input updates after the click
+      // settles; asserting synchronously races that update.
+      await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveValue('team\\repo'), {
+        timeout: 10_000
+      })
 
       await user.click(screen.getByRole('button', { name: 'Create project' }))
       await waitFor(() => expect(resolveRegister).toBeDefined())
@@ -1252,6 +1333,35 @@ describe('WorkspaceSelector', () => {
     } finally {
       disposable.dispose()
     }
+  })
+
+  it('blocks the reported 260-character empty project name and accepts 255 characters', async () => {
+    const user = userEvent.setup()
+    const { onChange } = renderSelector()
+
+    openPopover()
+    await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await user.click(await screen.findByRole('tab', { name: 'Empty project' }))
+    await screen.findByText('/Users/jd/.cherrystudio/projects')
+
+    const input = screen.getByRole('textbox', { name: 'Project name' })
+    const create = screen.getByRole('button', { name: 'Create project' })
+    await user.click(input)
+    await user.paste('x'.repeat(260))
+    expect(create).toBeDisabled()
+    const lengthHint = 'Project name must be 255 characters or fewer'
+    expect(screen.getByText(lengthHint)).toBeVisible()
+    expect(input).toHaveAccessibleDescription(lengthHint)
+    await user.keyboard('{Enter}')
+    expect(createEmptyWorkspaceMock).not.toHaveBeenCalled()
+
+    const boundaryName = 'x'.repeat(255)
+    await user.clear(input)
+    await user.paste(boundaryName)
+    expect(create).toBeEnabled()
+    await user.click(create)
+    expect(createEmptyWorkspaceMock).toHaveBeenCalledWith(expect.objectContaining({ name: boundaryName }))
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('ws-empty-created'))
   })
 
   it('creates an empty project with optional Git initialization and validates folder names and conflicts', async () => {

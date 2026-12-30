@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpTaskDetail } from '@cherrystudio/protocol/domain/mcp'
 import { Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import {
@@ -12,7 +13,6 @@ import {
 } from '@renderer/components/mcp/McpElicitationFields'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { EventPayload } from '@shared/ipc/types'
-import type { McpTaskDetail } from '@shared/types/mcpTasks'
 
 import { McpComposerContext } from './mcp/McpComposerContext'
 import { getMcpTextInput, McpRequestSurface } from './mcp/McpRequestSurface'

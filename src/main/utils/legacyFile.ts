@@ -2,17 +2,14 @@ import * as fs from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 
-import chardet from 'chardet'
-import iconv from 'iconv-lite'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { decodeTextWithAutoEncoding as decodeTextBuffer } from '@main/utils/textEncoding'
+import { decodeDeclaredHtml, decodeTextWithAutoEncoding as decodeTextBuffer } from '@main/utils/textEncoding'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { FileType } from '@shared/types/file'
 import { FILE_TYPE } from '@shared/types/file'
-import { MB } from '@shared/utils/constants'
 import {
   audioExts,
   documentExts,
@@ -152,29 +149,8 @@ export function decodeTextWithAutoEncoding(data: Buffer): string {
  * @throws 如果路径不存在抛出错误
  */
 export async function readTextFileWithAutoEncoding(filePath: string): Promise<string> {
-  const encoding = (await chardet.detectFile(filePath, { sampleSize: MB })) || 'UTF-8'
-  logger.debug(`File ${filePath} detected encoding: ${encoding}`)
-
-  const encodings = [encoding, 'UTF-8']
   const data = await readFile(filePath)
-
-  for (const encoding of encodings) {
-    try {
-      const content = iconv.decode(data, encoding)
-      if (!content.includes('\uFFFD')) {
-        return content
-      } else {
-        logger.warn(
-          `File ${filePath} was auto-detected as ${encoding} encoding, but contains invalid characters. Trying other encodings`
-        )
-      }
-    } catch (error) {
-      logger.error(`Failed to decode file ${filePath} with encoding ${encoding}: ${error}`)
-    }
-  }
-
-  logger.error(`File ${filePath} failed to decode with all possible encodings, trying UTF-8 encoding`)
-  return iconv.decode(data, 'UTF-8')
+  return decodeDeclaredHtml(data, getFileExt(filePath)) ?? decodeTextWithAutoEncoding(data)
 }
 
 export async function writeWithLock(

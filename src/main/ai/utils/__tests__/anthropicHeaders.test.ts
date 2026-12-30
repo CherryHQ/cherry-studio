@@ -37,6 +37,18 @@ describe('addAnthropicHeaders', () => {
     expect(headers).toContain('web-search-2025-03-05')
   })
 
+  it.each(['claude-opus-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-mythos-5'])(
+    'adds web-search beta for Claude 5 series %s on Vertex when search routed to the server side',
+    (id) => {
+      const headers = addAnthropicHeaders(
+        makeModel({ id: `anthropic::${id}`, providerId: 'anthropic' }),
+        makeProvider({ id: 'google-vertex', presetProviderId: 'google-vertex', authType: 'iam-gcp' }),
+        true
+      )
+      expect(headers).toContain('web-search-2025-03-05')
+    }
+  )
+
   it('does NOT add web-search on Vertex when search is off or routed to the client tools', () => {
     const headers = addAnthropicHeaders(
       makeModel({ id: 'anthropic::claude-sonnet-4-20250101', providerId: 'anthropic' }),

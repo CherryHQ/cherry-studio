@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
@@ -24,6 +24,7 @@ import {
   type TerminalHostInit,
   type TerminalLaunch
 } from '../contracts'
+import { ManagedProcess } from '../utilityEntries/ManagedProcess'
 import { TerminalHost } from '../utilityEntries/TerminalHost'
 
 const { TerminalService } = await import('../TerminalService')
@@ -719,6 +720,142 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
       await service.userAction(view, 'window', 3, current().controlRevision, { kind: 'return-control' })
     ).toMatchObject({ kind: 'rejected', reason: 'stale_context' })
     await service.closeView(view, 'window')
+  })
+
+  describe('screen change announcements', () => {
+    const agent = { conversationId: 'announced', contextId: 'agent' }
+    let send: ReturnType<typeof vi.fn>
+    const announced = () => send.mock.calls.map(([owner, event, { viewId }]) => [owner, event, viewId])
+    const read = (viewId: string, owner: string) => service.viewFrame(viewId, owner, 0, 0, null)
+    const openEcho = async (replayKey: string, bindingId = 'one') => {
+      const lease = await service.attachRuntime({ ...agent, bindingId })
+      const receipt = await service.start({
+        lease,
+        replayKey,
+        turnId: 'turn',
+        launch: { kind: 'pty', shell: 'other', file: '/bin/cat', args: [], cwd: root, env: {}, cols: 80, rows: 24 }
+      })
+      if (receipt.kind !== 'resource') throw new Error('No terminal')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      const taken = await service.mutate(ref, {
+        kind: 'control',
+        id: ref.id,
+        actor: { kind: 'user' },
+        controlRevision: receipt.resource.controlRevision,
+        target: { kind: 'user' }
+      })
+      if (taken.kind !== 'resource') throw new Error('No control')
+      const print = async (text: string) => {
+        const { controlRevision } = taken.resource
+        await service.mutate(ref, { kind: 'input', id: ref.id, actor: { kind: 'user' }, controlRevision, data: text })
+        // The terminal echoes the line before cat repeats it.
+        await expect.poll(() => service.readText(ref).output.split(text.trim()).length).toBe(3)
+      }
+      return { lease, ref, print }
+    }
+    beforeEach(() => {
+      send = vi.fn()
+      MockApplicationUtils.setService('IpcApiService', { send })
+    })
+
+    it('tells only the window of the changed terminal, once for each read', async () => {
+      const first = await openEcho('first')
+      const second = await openEcho('second')
+      const view = service.openView(first.ref, 'window-one')
+      const mirror = service.openView(first.ref, 'window-two')
+      const other = service.openView(second.ref, 'window-one')
+      await first.print('unread\n')
+      expect(announced()).toEqual([])
+
+      await read(view, 'window-one')
+      await read(other, 'window-one')
+      await first.print('seen\n')
+      expect(announced()).toEqual([['window-one', 'terminal.view.changed', view]])
+
+      send.mockClear()
+      await read(view, 'window-one')
+      await read(mirror, 'window-two')
+      expect(announced()).toEqual([])
+      await first.print('again\n')
+      expect(announced()).toEqual([
+        ['window-one', 'terminal.view.changed', view],
+        ['window-two', 'terminal.view.changed', mirror]
+      ])
+    })
+
+    it('tells the window about output that arrives after the Host took the snapshot of an unfinished read', async () => {
+      const { ref, print } = await openEcho('unfinished')
+      const view = service.openView(ref, 'window')
+      const [host] = created
+      const snapshot = host.view.bind(host)
+      vi.spyOn(host, 'view').mockImplementationOnce((input) => {
+        const frame = snapshot(input)
+        return print('late\n').then(() => frame) as never
+      })
+      const frame = await read(view, 'window')
+      expect(JSON.stringify(frame.snapshot.rowData)).not.toContain('late')
+      expect(announced()).toEqual([['window', 'terminal.view.changed', view]])
+      expect((await read(view, 'window')).snapshot.rowData[0].text).toContain('late')
+    })
+
+    it('tells the remaining view when the controlling view closes', async () => {
+      const { ref } = await openEcho('handover')
+      const controlling = service.openView(ref, 'window-one')
+      const observing = service.openView(ref, 'window-two')
+      expect((await read(controlling, 'window-one')).controlling).toBe(true)
+      expect((await read(observing, 'window-two')).controlling).toBe(false)
+      await service.closeView(controlling, 'window-one')
+      expect(announced()).toEqual([['window-two', 'terminal.view.changed', observing]])
+      expect((await read(observing, 'window-two')).controlling).toBe(true)
+    })
+
+    it('claims a released terminal on a later read when an unfinished reply blocked the first attempt', async () => {
+      const replying = Promise.withResolvers<void>()
+      const write = vi.spyOn(ManagedProcess.prototype, 'write').mockImplementation(() => replying.promise)
+      onTestFinished(() => write.mockRestore())
+      const lease = await service.attachRuntime({ ...agent, bindingId: 'one' })
+      const receipt = await service.start({
+        lease,
+        replayKey: 'reply',
+        turnId: 'turn',
+        launch: {
+          kind: 'pty',
+          shell: 'other',
+          file: '/bin/sh',
+          args: ['-c', "printf '\\033[6n'; exec /bin/cat"],
+          cwd: root,
+          env: {},
+          cols: 80,
+          rows: 24
+        }
+      })
+      if (receipt.kind !== 'resource') throw new Error('No terminal')
+      await expect.poll(() => write.mock.calls.length).toBe(1)
+      await service.releaseRuntime(lease)
+      const view = service.openView({ host: receipt.resource.host, id: receipt.resource.id }, 'window')
+      expect(await read(view, 'window')).toMatchObject({
+        controlling: false,
+        agentConnected: false,
+        resource: { process: { kind: 'running' }, control: { kind: 'unassigned' } }
+      })
+      replying.resolve()
+      await expect.poll(async () => (await read(view, 'window')).controlling).toBe(true)
+    })
+
+    it.each(['released', 'replaced'])(
+      'tells the view that the Agent was %s while the user has control',
+      async (how) => {
+        const { lease, ref } = await openEcho('agent')
+        const view = service.openView(ref, 'window')
+        expect((await read(view, 'window')).agentConnected).toBe(true)
+        await service.attachRuntime({ ...agent, bindingId: 'one' })
+        expect(announced()).toEqual([])
+        if (how === 'released') await service.releaseRuntime(lease)
+        else await service.attachRuntime({ ...agent, bindingId: 'two' })
+        expect(announced()).toEqual([['window', 'terminal.view.changed', view]])
+        expect((await read(view, 'window')).agentConnected).toBe(false)
+      }
+    )
   })
 
   it('evicts old completed captures while keeping replay receipts and resource state', async () => {

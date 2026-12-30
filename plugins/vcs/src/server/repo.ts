@@ -1,6 +1,16 @@
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 
 import { type Git, GitCommandError } from './git'
+
+export function normalizeWorkspaceKeyPath(workspacePath: string): string {
+  const resolved = path.resolve(workspacePath)
+  try {
+    return realpathSync(resolved)
+  } catch {
+    return resolved
+  }
+}
 
 export interface GitRepo {
   /** Top level of the checkout `cwd` belongs to. */

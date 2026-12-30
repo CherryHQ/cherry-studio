@@ -12,7 +12,7 @@ At `8d93a03ef66`, [live and completed groups](../../../../src/renderer/component
 
 ## Decision
 
-Extend the [tool timeline](../../proposed/feature/2026-12-18-tool-timeline-and-composer.md) in the shared Chat and Agent renderer. The following rules refine group titles and disclosure. Keep existing tool actions, reasoning visibility, permissions, composer routing and stored messages. No new model call, harness field or setting is required.
+Extend the [tool timeline](../../implemented/feature/2026-12-18-tool-timeline-and-composer.md) in the shared Chat and Agent renderer. The following rules refine group titles and disclosure. Keep existing tool actions, reasoning visibility, permissions, composer routing and stored messages. No new model call, harness field or setting is required.
 
 ### One place for each action
 

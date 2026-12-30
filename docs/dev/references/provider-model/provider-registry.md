@@ -66,8 +66,9 @@ the user-owned display name, and any required auth shell.
 
 Canonical preset providers cannot be deleted by users. Most have
 `providerId === presetProviderId`; aliases/grouped presets are also protected
-through a registry lookup. User-created providers that inherit from a preset
-can be deleted.
+through a registry lookup. Users can delete custom providers, including copies
+of presets. If a provider supplies a default model for chat, Quick Assistant,
+or translation, users must switch those defaults to another provider first.
 
 ### 2. On-Demand: Model Creation
 

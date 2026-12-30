@@ -152,6 +152,9 @@ const TruncatedBadge = ({ className, style, ...props }: React.HTMLAttributes<HTM
 
 // --- Sub-Components ---
 
+const isHttpStatusCode = (statusCode: unknown): statusCode is number =>
+  typeof statusCode === 'number' && Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599
+
 const BuiltinError = memo(({ error }: { error: SerializedError }) => {
   const { t, i18n } = useTranslation()
   // An app-owned detail key carries the localized "why" (e.g. which OCR path failed);
@@ -176,15 +179,12 @@ const BuiltinError = memo(({ error }: { error: SerializedError }) => {
           <ErrorDetailValue className="selectable">{error.message}</ErrorDetailValue>
         </ErrorDetailItem>
       )}
-      {typeof error.statusCode === 'number' &&
-        Number.isInteger(error.statusCode) &&
-        error.statusCode >= 100 &&
-        error.statusCode <= 599 && (
-          <ErrorDetailItem>
-            <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
-            <ErrorDetailValue className="selectable">{error.statusCode}</ErrorDetailValue>
-          </ErrorDetailItem>
-        )}
+      {isHttpStatusCode(error.statusCode) && (
+        <ErrorDetailItem>
+          <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
+          <ErrorDetailValue className="selectable">{error.statusCode}</ErrorDetailValue>
+        </ErrorDetailItem>
+      )}
       {hasDetail && (
         <ErrorDetailItem>
           <ErrorDetailLabel>{t('common.detail')}:</ErrorDetailLabel>
@@ -517,6 +517,11 @@ const ErrorDetailContent: React.FC<ErrorDetailContentInternalProps> = ({
       errorText = formatError(error)
     } else {
       errorText = safeToString(error)
+    }
+
+    // API call errors already include the status in formatAiSdkError.
+    if (isHttpStatusCode(error.statusCode) && !isSerializedAiSdkApiCallError(error)) {
+      errorText += `\n${t('error.statusCode')}: ${error.statusCode}`
     }
 
     void navigator.clipboard.writeText(errorText)

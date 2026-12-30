@@ -135,7 +135,7 @@ describe('file editing lifetime', () => {
     expect(new TextDecoder().decode(disk.data)).toBe('current')
   })
 
-  it('flush pins the undo revision behind an older write even when that undo initially looks clean', async () => {
+  it('keeps an undo available to save while an older write is pending', async () => {
     const lease = await manager.acquire('notes', handle)
     const gate = Promise.withResolvers<void>()
     holdWrite = gate.promise
@@ -143,6 +143,7 @@ describe('file editing lifetime', () => {
     const first = lease.flush()
     await Promise.resolve()
     lease.acceptEdit('a')
+    expect(lease.getSnapshot().isDirty).toBe(true)
     const undo = lease.flush()
     lease.acceptEdit('c')
     gate.resolve()
@@ -152,6 +153,24 @@ describe('file editing lifetime', () => {
     expect(lease.getSnapshot()).toMatchObject({ draft: 'c', isDirty: true })
     await lease.flush()
     expect(writes).toEqual(['b', 'a', 'c'])
+  })
+
+  it('saves an undo on release even with autosave off and a write in flight', async () => {
+    const lease = await manager.acquire('artifact', handle)
+    lease.setAutoSave(false)
+    const gate = Promise.withResolvers<void>()
+    holdWrite = gate.promise
+    lease.acceptEdit('b')
+    const saving = lease.flush()
+    await Promise.resolve()
+    lease.acceptEdit('a')
+    lease.release()
+    gate.resolve()
+    await saving
+
+    await vi.waitFor(() => expect(lease.getSnapshot().isSaving).toBe(false))
+    expect(writes).toEqual(['b', 'a'])
+    expect(manager.listRetained()).toEqual([])
   })
 
   it('holds edits until an explicit flush while autosave is off, and saves pending edits when it turns back on', async () => {
