@@ -1,6 +1,6 @@
 import { LRUCache } from 'lru-cache'
 
-import type { DiffFileContent, DiffFileFullContents } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { DiffFileContent, DiffFileFullContents } from '@cherrystudio/protocol/ui/diff'
 
 type Result = DiffFileContent | DiffFileFullContents | null
 function cost(value: Result) {
