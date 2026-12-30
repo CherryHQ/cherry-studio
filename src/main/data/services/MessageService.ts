@@ -20,6 +20,7 @@ import { fileEntryTable } from '@data/db/schemas/file'
 import { chatMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { type MessageRow, messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
+import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
@@ -1007,7 +1008,7 @@ export class MessageService {
       }
 
       if (source.role === 'user') {
-        this.assertUserSiblingProvidersEnabledTx(tx, sourceId, source.topicId)
+        this.assertResendTargetsAvailableTx(tx, sourceId, source.topicId)
       }
 
       let siblingsGroupId = source.siblingsGroupId ?? 0
@@ -1055,11 +1056,8 @@ export class MessageService {
     return message
   }
 
-  /**
-   * Authoritative pre-write guard for edit-and-resend: reject before mutating sibling grouping
-   * or inserting the forked user row when any target resend provider has been disabled.
-   */
-  private assertUserSiblingProvidersEnabledTx(tx: DbOrTx, sourceId: string, topicId: string): void {
+  /** Check resend targets before changing sibling groups or switching the active branch. */
+  private assertResendTargetsAvailableTx(tx: DbOrTx, sourceId: string, topicId: string): void {
     const inheritedModelIds = Array.from(
       new Set(
         tx
@@ -1104,7 +1102,6 @@ export class MessageService {
       targetModelIds = defaultModelId ? [defaultModelId] : []
     }
 
-    const checkedProviders = new Set<string>()
     for (const uniqueModelId of targetModelIds) {
       let providerId: string
       try {
@@ -1112,16 +1109,18 @@ export class MessageService {
       } catch {
         continue
       }
-      if (checkedProviders.has(providerId)) continue
-      checkedProviders.add(providerId)
-      const provider = tx
-        .select({ isEnabled: userProviderTable.isEnabled })
+      // Deleting a model clears the message FK, but the snapshot still identifies the resend target.
+      const target = tx
+        .select({ isEnabled: userProviderTable.isEnabled, modelId: userModelTable.id })
         .from(userProviderTable)
+        .leftJoin(userModelTable, eq(userModelTable.id, uniqueModelId))
         .where(eq(userProviderTable.providerId, providerId))
         .get()
-      if (provider && !provider.isEnabled) {
+      if (!target) throw DataApiErrorFactory.notFound('Provider', providerId)
+      if (!target.isEnabled) {
         throw DataApiErrorFactory.invalidOperation('create sibling message', aiStreamAdmissionReasons.PROVIDER_DISABLED)
       }
+      if (!target.modelId) throw DataApiErrorFactory.notFound('Model', uniqueModelId)
     }
   }
 

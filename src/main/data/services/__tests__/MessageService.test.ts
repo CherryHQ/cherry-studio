@@ -2734,6 +2734,36 @@ describe('MessageService', () => {
       expect(topic.activeNodeId).toBe(sibling.id)
     })
 
+    it.each(['model', 'provider'])('keeps the active branch when a resend %s was deleted', async (removed) => {
+      await seedMultiModelTree()
+      dbh.db.update(userProviderTable).set({ isEnabled: true }).run()
+      dbh.db
+        .update(messageTable)
+        .set({
+          messageSnapshot: {
+            id: 'assistant',
+            name: 'Assistant',
+            model: { id: 'model-B', name: 'B', provider: 'provider-b' }
+          }
+        })
+        .where(eq(messageTable.id, 'm-a2'))
+        .run()
+      if (removed === 'provider') {
+        dbh.db.delete(userProviderTable).where(eq(userProviderTable.providerId, 'provider-b')).run()
+      } else {
+        dbh.db
+          .delete(userModelTable)
+          .where(eq(userModelTable.id, createUniqueModelId('provider-b', 'model-B')))
+          .run()
+      }
+
+      expect(() => messageService.createSibling('m-root', mainText('edited'))).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+      expect(topicService.getById('topic-1').activeNodeId).toBe('m-follow')
+      expect(messageService.getById('m-root').siblingsGroupId).toBe(0)
+    })
+
     it('rejects before mutating sibling grouping or inserting a row when the inherited resend provider is disabled (#29970)', async () => {
       const [providerKey, modelKey] = generateOrderKeySequence(2)
       const disabledModelId = createUniqueModelId('aimock', 'gpt-4o-mini')
