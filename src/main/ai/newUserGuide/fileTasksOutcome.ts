@@ -2,11 +2,17 @@ import { isToolUIPart } from 'ai'
 import * as z from 'zod'
 
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { fileTasksCallSchema } from '@main/ai/messages/shownFileTasksPlan'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 const PAGE_SIZE = 20
+
+/** A finished call that names the script of the `cherry-file-tasks` skill. */
+const fileTasksCallSchema = z.object({
+  state: z.literal('output-available'),
+  input: z.object({ command: z.string().includes('file-tasks.mjs') }),
+  output: z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) })
+})
 
 const resultSchema = z.discriminatedUnion('command', [
   z.object({ ok: z.literal(true), command: z.literal('plan'), plan: z.string(), task: z.enum(['tidy', 'rename']) }),

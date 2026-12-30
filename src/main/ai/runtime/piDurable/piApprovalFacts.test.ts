@@ -236,7 +236,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       buildGate({
         builtinRole: 'assistant',
         getPermissionMode: () => mode,
-        fileTasks: { scriptPath, agentDataPath: agentData, searchPath: outside, shownPlan: () => id }
+        fileTasks: { scriptPath, agentDataPath: agentData, searchPath: outside, shownPlan: async () => id }
       })
 
     it('scans without a card and shows one summarized card for each apply', async () => {

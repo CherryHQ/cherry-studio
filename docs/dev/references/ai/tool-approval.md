@@ -302,16 +302,20 @@ The `file-tasks` rule covers the script of the Assistant's `cherry-file-tasks` s
 such a call does not show that it moves files. In `auto`, `scan`, `plan`, `status` and `sheet` run
 without a card, and every `apply`, `undo` and unrecognized call asks. Recognition only withholds this
 rule's own question, so `default` still asks for each command and Full Access still asks for none. A
-recognized call is one direct command with only literal words: a Bun that Cherry Studio manages, found
-first on the session's `PATH`; the installed script with unchanged contents; and no `bunfig.toml` in the
-working directory. The Pi Durable runtime passes these facts as `fileTasks`. Cherry Assistant on Claude
+recognized call is one direct command with only literal words: the Bun that ships with Cherry Studio, found
+first on the command's `PATH`; the installed script with unchanged contents; and no `bunfig.toml` in the
+working directory. The Pi Durable runtime passes these facts as `fileTasks` and puts the shipped Bun first
+on the `PATH` of every command that names the script. A Bun installed in the dependency settings is a mise
+shim, which would first run what a `mise.toml` in the working directory names. Cherry Assistant on Claude
 Code does not pass them and an open terminal can have its own shell state, so there each call asks.
 Reading the script file does not ask.
 
 The `file-tasks-unseen-plan` rule denies, in every permission mode, an `apply` of any plan but the newest
 one that the user saw before their latest message, or of a plan edited since. Main looks the plan up in
 the stored conversation, so the rule holds after a restart. A plan counts as seen once the run that saved
-it has finished with a reply; a run that failed, was stopped or is still going does not count. Messages
+it has finished with a reply; a run that failed, was stopped or is still going does not count. The plan's
+ID is read only from the output of a recognized `plan` call, so other tools and commands that print the
+same line do not count. Messages
 from other sessions and background work are not the user's, and scheduled runs have no plan that anyone
 saw.
 
