@@ -10,7 +10,7 @@ Git and GitHub shipped 1.1.0 while their private workspaces still report 0.0.1. 
 
 ## Proposal
 
-Use the existing Changesets version PR as the release decision. An author names a private plugin workspace in a changeset, selects a semver bump and supplies English and Chinese notes. The version PR advances the workspace version, `plugin.json` and both histories together. Only explicitly selected plugins advance. Keep ordinary workspace publication separate. The only npm artifact for an official plugin is its reviewed archive.
+Use the existing Changesets version PR as the release decision. An author names a private plugin workspace in a changeset, selects a semver bump and supplies English and Chinese notes. Require a changeset for that plugin in each PR that changes its runtime source or build entry. Tests and documentation alone need no release. The version PR advances the workspace version, `plugin.json` and both histories together. Only explicitly selected plugins advance. Keep ordinary workspace publication separate. The only npm artifact for an official plugin is its reviewed archive.
 
 When the repository's `changeset-release/main` PR merges into protected `main`, select the plugin version increases from that merge and build from its exact commit. Check the public schemas, catalog checkpoint and host key pin. Build each archive twice without secrets. Publish the identical archive with provenance, then sign its digest and length into the latest catalog. Serialize catalog updates. A successful npm publish needs no immediate public download. On retry, reuse an existing npm version only after comparing its bytes. A failed npm step cannot advance discovery. Replaying a completed release leaves the signed sequence unchanged.
 
@@ -22,7 +22,7 @@ Publishing private workspaces directly would distribute source packages without 
 
 ## Acceptance criteria
 
-- AC1 — A plugin changeset produces matching workspace, manifest and bilingual history versions. Ordinary package changes still work and other private workspaces stay unchanged. (verification: release tooling owner, isolated Changesets fixture)
+- AC1 — CI flags plugin code changes without a corresponding changeset in the PR. A plugin changeset produces matching workspace, manifest and bilingual history versions. Ordinary package changes still work and other private workspaces stay unchanged. (verification: release tooling owner, isolated Changesets fixture)
 - AC2 — Only the merged version PR selects increased plugin versions from its exact commit. Unrelated changes select none and a multi-plugin merge releases each selected plugin once. (verification: CI owner, event and Git fixtures)
 - AC3 — A fresh publish signs the tested archive without a public tarball readback. Failed publication and conflicting existing bytes cannot advance the catalog. Identical retries are idempotent. (verification: distribution owner, local registry and catalog rehearsal)
 - AC4 — After the documented environment cutover, routine releases have no manual prompt. Schema writes and maintenance keep a separate approval. The PR itself changes no live permissions. (verification: workflow owner, workflow checks and cutover review)
