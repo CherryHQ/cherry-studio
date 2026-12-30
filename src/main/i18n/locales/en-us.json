@@ -187,6 +187,8 @@
   "command_approval.incomplete": "This command could not be fully analyzed. Approval is required.",
   "command_approval.inline-interpreter": "Running inline interpreter code",
   "command_approval.mass-process-termination": "Mass process termination",
+  "command_approval.outside-workspace-move": "Moving or renaming files outside the working directory",
+  "command_approval.outside-workspace-overwrite": "Could overwrite files outside the working directory",
   "command_approval.package-publish": "Publishing a package",
   "command_approval.permanent-deletion": "Permanent deletion",
   "command_approval.permission_required": "This command requires approval.",

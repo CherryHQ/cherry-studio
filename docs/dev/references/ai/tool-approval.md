@@ -39,6 +39,9 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/policySchema.ts
   - src/main/ai/toolApproval/commandPolicy/command-policy.json
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
+  - src/main/ai/toolApproval/commandPolicy/outsideWorkspaceMove.ts
+  - src/main/ai/toolApproval/commandPolicy/outsideWorkspaceOverwrite.ts
+  - src/main/ai/toolApproval/commandPolicy/overwriteTargets.ts
   - src/main/ai/toolApproval/piToolGate.ts
   - src/main/ai/runtime/piDurable/durableMcp.ts
   - packages/agent-runtime-pi-durable/src/behavior/harness.ts
@@ -226,8 +229,9 @@ commands included) and whether any part stayed unresolved; it makes no policy de
 `isReadOnlyCommand` from the same barrel to allow only provably read-only `Bash` and
 `PowerShell` invocations in `plan` mode. The parser, semantic adapters, JSON document and the
 built-in role's destructive-operation detector are private to the directory; lint rejects
-deep imports. Decisions are cached per command, dialect and role, because one call is
-checked by a hook, a permission callback and again after approval.
+deep imports. Decisions are cached per command, dialect, role and directories, because one call
+is checked by a hook, a permission callback and again after approval. A decision about a move
+or an overwrite depends on the file system and is never cached.
 
 The bundled [`command-policy.json`](../../../../src/main/ai/toolApproval/commandPolicy/command-policy.json)
 is validated atomically. Unknown versions, fields, roles, detectors, invalid selectors,
@@ -264,9 +268,37 @@ responder, child approvals remain answerable after the parent finishes. Without 
 asks block rather than running or waiting indefinitely. Codemode itself remains automatic;
 its nested tools pass the same gate.
 
+The `outside-workspace-move` rule asks before a command moves, renames or trashes anything outside
+the Agent's workspace. It judges where a path leads, not how it is written: `~`, variables,
+relative segments, preceding directory changes, globs and symlinks are resolved against the file
+system, for the source and the destination. Whatever cannot be resolved without running the
+command counts as outside. The rule covers `mv`, `git mv`, `rename`, the trash commands,
+`rsync --remove-source-files`, `robocopy /mov`, `Move-Item` and `Rename-Item`, in every Agent that
+uses this policy. Moves that stay inside the workspace and commands that only read are unaffected.
+Relative paths start from the directory the runtime reports for the shell, which can differ from
+the workspace root. The [decision note](../../../../.agents/notes/implemented/bug-fix/2026-12-29-outside-workspace-move-approval.md)
+records the trade-offs.
+
+The `outside-workspace-overwrite` rule asks before a command replaces the content of a file that
+already exists outside the workspace. It follows the shell and its paths with the same functions as
+the move rule and then looks at the real target. New files stay automatic. A directory target counts
+with the names the command puts there; when those names are unknown, any existing entry asks. The rule
+covers output redirections, `cp`, `install`, `rsync`, `ditto`, `scp`, `tee`, `sed -i`, `ln -f`, `curl`,
+`wget`, archive tools, `gzip -f` and its relatives, and the PowerShell cmdlets that write files. `dd`,
+`truncate` and `cp -f` ask through their own rules, wherever the file is. Forms that keep the existing
+content, such as `>>`, `tee -a` and `cp -n`, stay automatic.
+
+Two locations are exempt, by real path: the system temporary directory and the Agent's own data
+directory. Cherry Studio's own files are not, even when they lie in the temporary directory: its
+working files there (except the sandbox's per-session temporary directories), the profile and
+`~/.cherrystudio`. Native write and edit tools do not use this rule; outside the workspace and the
+Agent's data directory they already ask for new files too. The
+[decision note](../../../../.agents/notes/implemented/bug-fix/2026-12-29-outside-workspace-overwrite-approval.md)
+records the trade-offs.
+
 This is a usability guard, not operating-system isolation or proof of safety. Unmatched
 programs, script files, aliases, Git hooks and ambient configuration can still have arbitrary
-side effects. Shell filesystem access is not contained by this policy. SQLite protection,
+side effects, including moving or overwriting files. Shell filesystem access is not contained by this policy. SQLite protection,
 disabled tools, install and role-specific guards can independently tighten the outcome.
 
 ## Shell sandbox

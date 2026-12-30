@@ -8,6 +8,7 @@ import { parseDocument } from 'yaml'
 import { application } from '@application'
 import type { AcpHostBinary } from '@cherrystudio/agent-runtime-acp/profile'
 import type { InstalledCli } from '@cherrystudio/agent-runtime/cli'
+import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { appendBundledGitPathTail, mergeBinaryExecutionEnv, mergePathPrefixes } from '@main/utils/binaryEnv'
@@ -19,10 +20,13 @@ import { getRawShellEnv } from '@main/utils/shellEnv'
 import { getLocalAgentPreset, type LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { CliConfigTarget } from '@shared/cliConfig'
 
+import type { LocalAgentSkillMountResult } from '../localAgentSkillMount'
 import { readModelProfile, type CliModelBinding, type CliModelProfile } from './cliModelProfile'
 import { getClaudeSdkFallback, type InstalledBinary, selectAvailableInstallation } from './installedCli'
 import { bindLaunchModel } from './launchBinding'
 import { resolveRequiredRuntime } from './runtimeDependency'
+
+const logger = loggerService.withContext('CliProgram')
 
 type LaunchPurpose = 'session' | 'chat' | 'models' | 'account' | 'terminal-account' | 'cli'
 
@@ -130,7 +134,7 @@ export async function resolveCliProgram(
   signal?: AbortSignal,
   policy?: CliLaunchPolicy,
   /** `bindModel` hands the Agent's Cherry model to this launch; the caller owns `modelBinding.dispose`. */
-  options: { sessionId?: string; bindModel?: boolean } = {}
+  options: { sessionId?: string; bindModel?: boolean; skillMount?: LocalAgentSkillMountResult } = {}
 ) {
   // Hold a shared launch lease while resolving so install/update/uninstall cannot swap the executable mid-resolution.
   const launchLease = config.presetId
@@ -148,7 +152,7 @@ async function resolveCliProgramWithLease(
   purpose: LaunchPurpose,
   signal?: AbortSignal,
   policy?: CliLaunchPolicy,
-  options: { sessionId?: string; bindModel?: boolean } = {}
+  options: { sessionId?: string; bindModel?: boolean; skillMount?: LocalAgentSkillMountResult } = {}
 ) {
   const terminal = purpose === 'cli' || purpose === 'terminal-account'
   const definition = getLocalAgentPreset(config.presetId)
@@ -266,17 +270,43 @@ async function resolveCliProgramWithLease(
   }
   if (profile?.format === 'yaml' && profile.launch) targets.add(profile.target)
   if (scheduled) targets.add(scheduled.target)
+  const skillConfigEnv =
+    !terminal && options.skillMount?.mode === 'config-content' ? options.skillMount.envOverrides : undefined
+  const effectiveConfigEnv = skillConfigEnv ? mergeEnvironment(config.env, skillConfigEnv) : config.env
+  const overlayHomeLinks =
+    !terminal && options.skillMount?.mode === 'home-overlay'
+      ? { envVar: options.skillMount.envVar, links: options.skillMount.links }
+      : undefined
   const modelBinding = options.bindModel
-    ? await bindLaunchModel(config, mergeEnvironment(env, preset?.env, config.env), {
+    ? await bindLaunchModel(config, mergeEnvironment(env, preset?.env, effectiveConfigEnv), {
         sessionId: options.sessionId,
         terminal,
-        launchHook: (files, hookEnv) => injectPresetConfigEnv(policy?.profile, files, hookEnv, 'chat', lookupEnv)
+        launchHook: (files, hookEnv) => injectPresetConfigEnv(policy?.profile, files, hookEnv, 'chat', lookupEnv),
+        overlayHomeLinks
       })
     : undefined
+  let standaloneSkillOverlay: { home: string; dispose(): Promise<void> } | undefined
+  let skillMountFallback = false
+  if (!terminal && options.skillMount?.mode === 'home-overlay' && !modelBinding?.mergedOverlayLinks) {
+    const overlayService = application.getExisting('LocalAgentOverlayService')
+    if (overlayService) {
+      try {
+        standaloneSkillOverlay = await overlayService.create(options.skillMount.realHome, [], options.skillMount.links)
+      } catch (error) {
+        logger.warn('Failed to create launch overlay for attached skills; falling back to MCP skills bridge', {
+          presetId: config.presetId,
+          error
+        })
+        skillMountFallback = true
+      }
+    } else {
+      skillMountFallback = true
+    }
+  }
   try {
     return await finishCliProgram()
   } catch (error) {
-    await modelBinding?.dispose()
+    await Promise.allSettled([modelBinding?.dispose(), standaloneSkillOverlay?.dispose()])
     throw error
   }
 
@@ -286,7 +316,10 @@ async function resolveCliProgramWithLease(
           (
             await application
               .get('CodeCliService')
-              .readConfigFiles([...targets], scheduled ? mergeEnvironment(env, preset?.env, config.env) : undefined)
+              .readConfigFiles(
+                [...targets],
+                scheduled ? mergeEnvironment(env, preset?.env, effectiveConfigEnv) : undefined
+              )
           ).map(({ target, content }) => [target, content])
         )
       : {}
@@ -301,7 +334,7 @@ async function resolveCliProgramWithLease(
     )
     const boundProfileFile = profile && boundFiles?.[profile.target]
     if (!nativeModel && profile && boundProfileFile) nativeModel = readModelProfile(profile, boundProfileFile)
-    let childEnv = mergeEnvironment(env, preset?.env, config.env)
+    let childEnv = mergeEnvironment(env, preset?.env, effectiveConfigEnv)
     const windowsShell = definition?.windowsShell ?? policy?.windowsShell
     if (isWin && windowsShell && !getEnvironmentValue(childEnv, windowsShell.variable)) {
       const shell = await resolveWindowsShellPath(childEnv, windowsShell.allowSh)
@@ -313,12 +346,15 @@ async function resolveCliProgramWithLease(
       childEnv = scheduled.merge(
         mergeEnvironment(env, preset?.env),
         parseJsonRecord(content),
-        config.env,
+        effectiveConfigEnv,
         mergeEnvironment
       )
       if (content && policy?.profile) nativeModel = readModelProfile(policy.profile, content)
     }
     Object.assign(childEnv, modelBinding?.env)
+    if (standaloneSkillOverlay && options.skillMount?.mode === 'home-overlay') {
+      childEnv[options.skillMount.envVar] = standaloneSkillOverlay.home
+    }
     const binary = policy?.hostBinary
     if (binary && !config.executableOverride) {
       const available = await binary.resolve(childEnv, {
@@ -354,12 +390,24 @@ async function resolveCliProgramWithLease(
     }
     const prepared = !terminal && !config.executableOverride ? await policy?.prepareCommand?.(command) : undefined
     const launch = prepared ?? command
+    const combinedModelBinding =
+      modelBinding && standaloneSkillOverlay
+        ? {
+            ...modelBinding,
+            async dispose() {
+              await Promise.allSettled([modelBinding.dispose(), standaloneSkillOverlay.dispose()])
+            }
+          }
+        : modelBinding
+    const skillOverlayLease = !modelBinding && standaloneSkillOverlay ? standaloneSkillOverlay : undefined
     return {
       ...launch,
       installation: prepared ? undefined : installed,
       ...(nativeModel ? { nativeModel } : {}),
       source: prepared?.source ?? source,
-      ...(modelBinding && { modelBinding })
+      ...(combinedModelBinding && { modelBinding: combinedModelBinding }),
+      ...(skillOverlayLease && { skillOverlayLease }),
+      ...(skillMountFallback && { skillMountFallback: true })
     }
   }
 }

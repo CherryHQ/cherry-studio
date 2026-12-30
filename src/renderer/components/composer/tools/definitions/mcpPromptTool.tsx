@@ -11,7 +11,10 @@ import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import type { QuickPanelCallBackOptions, QuickPanelListItem } from '@renderer/components/QuickPanel'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import {
+  AGENT_RUNTIME_CAPABILITIES,
+  resolveEffectiveLocalRuntimeCapabilities
+} from '@shared/ai/agentRuntimeCapabilities'
 import type { InputFor } from '@shared/ipc/types'
 
 import { collectMcpPromptArgs, McpPromptArgumentDialog, mcpPromptNeedsArgumentForm } from './mcpPromptArgumentDialog'
@@ -253,7 +256,11 @@ const mcpPromptTool = defineTool({
   key: 'mcp_prompts',
   label: (t) => t('chat.input.mcp_prompts.title'),
   visibleInScopes: [TopicType.Chat, TopicType.Session],
-  condition: ({ session }) => !session?.agentType || AGENT_RUNTIME_CAPABILITIES[session.agentType].mcp,
+  condition: ({ session }) =>
+    !session?.agentType ||
+    (AGENT_RUNTIME_CAPABILITIES[session.agentType].mcp &&
+      (session.agentType !== 'local' ||
+        resolveEffectiveLocalRuntimeCapabilities(session.localPermission).supportsSessionMcp)),
 
   dependencies: {
     actions: ['onTextChange'] as const

@@ -187,6 +187,8 @@
   "command_approval.incomplete": "このコマンドを完全に解析できません。承認が必要です。",
   "command_approval.inline-interpreter": "インタープリターのインラインコードを実行",
   "command_approval.mass-process-termination": "プロセスの一括終了",
+  "command_approval.outside-workspace-move": "作業ディレクトリ外のファイルの移動または名前変更",
+  "command_approval.outside-workspace-overwrite": "作業ディレクトリ外のファイルを上書きする可能性",
   "command_approval.package-publish": "パッケージの公開",
   "command_approval.permanent-deletion": "完全な削除",
   "command_approval.permission_required": "このコマンドには承認が必要です。",

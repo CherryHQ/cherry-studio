@@ -1,7 +1,8 @@
 import type { ChannelDraftItem } from '@renderer/components/channel/channelDraft'
 import type { ResourceCreateValues } from '@renderer/types/resourceCatalog'
 import type { AgentCreateSettings } from '@shared/ai/agentForm'
-import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
+import type { AgentPermissionMode, CreateLocalAgentBindingDto } from '@shared/data/api/schemas/agents'
 import type { AgentType } from '@shared/data/types/agent'
 import type { UniqueModelId } from '@shared/data/types/model'
 
@@ -33,6 +34,12 @@ export type ResourceCreateWizardFormValues = {
   description: string
   /** Agent runtime driver. Ignored for the assistant kind. */
   agentType: AgentType
+  /** Shared local runtime provider ID when `agentType === 'local'`. */
+  localProviderId: string | null
+  /** Optional preset ID of the selected local runtime. */
+  localPresetId?: LocalAgentConfiguration['presetId']
+  /** Effective browser-control mode inherited from the selected local runtime provider. */
+  localBrowserControl?: LocalAgentConfiguration['browserControl']
   /** Agent permission policy. Ignored for the assistant kind. */
   permissionMode: AgentPermissionMode
   modelId: UniqueModelId | null
@@ -54,11 +61,13 @@ export type ResourceCreateWizardFormValues = {
 
 /**
  * Validated submit payload handed to the caller's `onSubmit`. `modelId` is
- * guaranteed non-null (both the basic step and the entry view require a model).
+ * guaranteed non-null for non-local agents; local-runtime agents pass `localRuntime`.
  */
-export type ResourceCreateWizardValues = ResourceCreateValues & {
+export type ResourceCreateWizardValues = Omit<ResourceCreateValues, 'modelId' | 'localRuntime'> & {
   /** Agent runtime driver. Assistant callers ignore it. */
   agentType: AgentType
   /** Agent permission policy. Assistant callers ignore it. */
   permissionMode: AgentPermissionMode
+  modelId: UniqueModelId | null
+  localRuntime?: CreateLocalAgentBindingDto
 }

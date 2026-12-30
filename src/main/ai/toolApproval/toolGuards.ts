@@ -37,6 +37,8 @@ export interface ToolGuardContext {
   /** Loaded plugin directories by manifest name, for conditions that resolve plugin-owned files. */
   readonly pluginDirectories: ReadonlyMap<string, string>
   readonly cwd: string
+  /** Where the runtime's shell is now, when it keeps a directory change between calls. */
+  readonly shellCwd?: string
   readonly agentDataPath: string
   /** Canonical roots for the enabled managed Skills in this connection. */
   readonly skillRoots?: readonly string[]

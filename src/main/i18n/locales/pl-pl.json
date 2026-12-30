@@ -187,6 +187,8 @@
   "command_approval.incomplete": "Tego polecenia nie można w pełni przeanalizować. Wymagane jest zatwierdzenie.",
   "command_approval.inline-interpreter": "Uruchamianie kodu interpretera podanego w poleceniu",
   "command_approval.mass-process-termination": "Masowe kończenie procesów",
+  "command_approval.outside-workspace-move": "Przenoszenie lub zmiana nazwy plików poza katalogiem roboczym",
+  "command_approval.outside-workspace-overwrite": "Możliwe nadpisanie plików poza katalogiem roboczym",
   "command_approval.package-publish": "Publikowanie pakietu",
   "command_approval.permanent-deletion": "Trwałe usunięcie",
   "command_approval.permission_required": "To polecenie wymaga zatwierdzenia.",
