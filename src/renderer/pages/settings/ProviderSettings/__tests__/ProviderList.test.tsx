@@ -511,8 +511,8 @@ describe('ProviderList', () => {
     expect(screen.getByTestId('provider-list-manage-my-local-llm')).toHaveTextContent('true')
   })
 
-  // Sign-in runs only for the preset's own id, so a copy could never authenticate.
-  it('does not offer to duplicate a provider that only signs in', () => {
+  // App-run sign-in works only for the preset's own id. Claude Code uses the CLI's login instead.
+  it('does not offer to duplicate a provider that only signs in through the app', () => {
     useProvidersMock.mockReturnValue({
       providers: [
         { id: 'openai', name: 'OpenAI', presetProviderId: 'openai', authMethods: ['api-key'], isEnabled: true },
@@ -521,6 +521,13 @@ describe('ProviderList', () => {
           name: 'OpenAI (OIDC)',
           presetProviderId: 'openai-oidc',
           authMethods: ['oauth'],
+          isEnabled: true
+        },
+        {
+          id: 'claude-code',
+          name: 'Claude Code',
+          presetProviderId: 'claude-code',
+          authMethods: ['external-cli'],
           isEnabled: true
         }
       ],
@@ -531,6 +538,7 @@ describe('ProviderList', () => {
 
     expect(screen.getByTestId('provider-list-duplicate-openai')).toHaveTextContent('true')
     expect(screen.getByTestId('provider-list-duplicate-openai-oidc')).toHaveTextContent('false')
+    expect(screen.getByTestId('provider-list-duplicate-claude-code')).toHaveTextContent('true')
   })
 
   it('opens a confirmation modal before deleting a provider', () => {

@@ -98,7 +98,7 @@ The provider is new, and its settings are optional fields in the existing provid
 - The API host may use plain HTTP, as other custom hosts may. The token then crosses the network unprotected; the user guide warns about it.
 - Tokens are stored in the [credential vault](../../../../docs/dev/references/security/credential-vault.md), as they are for the other OAuth providers. The connection is not secret and stays in the provider row.
 - An identity provider whose discovery address redirects cannot be used. The user enters the final issuer address.
-- A provider that only signs in cannot be duplicated in the provider list, because the OAuth runtime and request builder match its fixed ID.
+- A provider that only signs in through the app cannot be duplicated in the provider list, because the OAuth runtime and request builder match its fixed ID.
 - When the identity provider does not answer, a request that needs a refresh fails only after the 30-second discovery timeout.
 - The callback transport, sign-in panel and error classifier are shared, so changes to them also affect Codex and Grok CLI. The callback transport also serves CherryIN.
 - Sign-in was exercised against Keycloak, and chat through LiteLLM. Entra ID and other hosted identity providers have not been tested.
