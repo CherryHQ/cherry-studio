@@ -176,22 +176,18 @@ describe('Mistral tool-call delta patch', () => {
     [true, 'tool_calls'],
     [true, null],
     [false, null]
-  ] as const)('rejects unresolved skeleton on done=%s finish=%s', async (done, finish) => {
+  ] as const)('ignores empty unresolved skeleton on done=%s finish=%s', async (done, finish) => {
     const { parts, rejected } = await read([delta({ index: 0 })], finish, done)
-    expect(rejected).toMatchObject({
-      name: 'AI_InvalidResponseDataError',
-      message: "Expected 'function.name' to be a string."
-    })
+    expect(rejected).toBeUndefined()
     expect(calls(parts)).toEqual([])
   })
 
-  it('checks all skeletons before emitting any final call', async () => {
+  it('emits completed calls even when a trailing empty ghost skeleton is present', async () => {
     const { parts, rejected } = await read([delta(complete()), delta({ index: 1 })])
-    expect(rejected).toMatchObject({
-      name: 'AI_InvalidResponseDataError',
-      message: "Expected 'function.name' to be a string."
-    })
-    expect(calls(parts)).toEqual([])
+    expect(rejected).toBeUndefined()
+    expect(calls(parts)).toEqual([
+      { type: 'tool-call', toolCallId: 'native001', toolName: 'lookup', input: '{"query":"cherry"}' }
+    ])
   })
 
   it('keeps interleaved calls separate', async () => {
@@ -208,7 +204,15 @@ describe('Mistral tool-call delta patch', () => {
     ])
   })
 
-  it.each([null, 'x', [], 1])('rejects invalid function %j', async (value) => {
+  it('tolerates explicit null function skeleton', async () => {
+    const { parts, rejected } = await read([delta({ index: 0, function: null }), delta(complete())])
+    expect(rejected).toBeUndefined()
+    expect(calls(parts)).toEqual([
+      { type: 'tool-call', toolCallId: 'native001', toolName: 'lookup', input: '{"query":"cherry"}' }
+    ])
+  })
+
+  it.each(['x', [], 1])('rejects invalid function %j', async (value) => {
     const { parts } = await read([delta({ index: 0, function: value })])
     expect(parts.filter((part) => part.type === 'error')).toEqual([
       expect.objectContaining({ error: expect.objectContaining({ name: 'AI_TypeValidationError' }) })

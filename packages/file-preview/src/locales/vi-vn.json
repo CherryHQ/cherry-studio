@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "Mở bằng ứng dụng mặc định",
   "file_preview.unsupported.description": "Loại tệp này chưa thể xem trước được.",
   "file_preview.unsupported.title": "Xem trước không khả dụng",
+  "preview.dialog": "Mở hộp thoại",
   "preview.flip_horizontal": "Lật ngang",
   "preview.flip_vertical": "Lật dọc",
   "preview.label": "Xem trước",

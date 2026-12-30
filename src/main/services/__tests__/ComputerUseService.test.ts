@@ -5,7 +5,10 @@ import { BaseService } from '@main/core/lifecycle'
 
 import { ComputerUseService } from '../ComputerUseService'
 
-vi.mock('@cherrystudio/computer-use', () => ({ ComputerUse: { start: vi.fn() } }))
+vi.mock(import('@cherrystudio/computer-use'), async (original) => ({
+  ...(await original()),
+  ComputerUse: { start: vi.fn() }
+}))
 
 class TestService extends ComputerUseService {
   stop() {
@@ -17,17 +20,27 @@ const unknown: PermissionStatus = {
   permissions: [{ id: 'accessibility', label: 'Accessibility', status: 'unknown', interaction: 'systemSettings' }]
 }
 
+function permissionResult(status: PermissionStatus) {
+  return process.platform === 'darwin' ? { ...status, features: { pointerActivity: false, lockedUse: false } } : status
+}
+
 function client(overrides: Partial<ComputerUseClient> = {}): ComputerUseClient {
   return {
     getAppIcon: async () => ({ status: 'unavailable' }),
-    getCapabilities: vi.fn(),
+    getCapabilities: async () => ({ platform: 'darwin', capabilities: [] }),
     listApps: vi.fn(),
     openAppSession: vi.fn(),
     listAppSessions: vi.fn(),
     stopAppSession: vi.fn(),
     getAppState: vi.fn(),
     act: vi.fn(),
-    ...{ resolveApp: vi.fn(), resolveAppIdentity: vi.fn(), perform: vi.fn() },
+    resolveApp: vi.fn(),
+    resolveAppIdentity: vi.fn(),
+    perform: vi.fn(),
+    listWindows: vi.fn(),
+    getWindowInventory: vi.fn(),
+    queryControls: vi.fn(),
+    query: vi.fn(),
     onClosed: vi.fn(),
     getPermissionStatus: vi.fn().mockResolvedValue(unknown),
     requestPermissions: vi.fn().mockResolvedValue(unknown),
@@ -55,16 +68,16 @@ describe('ComputerUseService permission sessions', () => {
       .mockResolvedValueOnce(refreshed)
     const service = new TestService()
     expect(ComputerUse.start).not.toHaveBeenCalled()
-    expect(await service.getPermissionStatus()).toEqual(unknown)
+    expect(await service.getPermissionStatus()).toEqual(permissionResult(unknown))
     expect(first.requestPermissions).not.toHaveBeenCalled()
     expect(first.close).toHaveBeenCalledOnce()
-    expect(await service.requestPermissions(['accessibility'])).toEqual(unknown)
+    expect(await service.requestPermissions(['accessibility'])).toEqual(permissionResult(unknown))
     expect(request.requestPermissions).toHaveBeenCalledWith(
       { ids: ['accessibility'] },
       { signal: expect.any(AbortSignal) }
     )
     expect(request.close).toHaveBeenCalledOnce()
-    expect(await service.getPermissionStatus()).toEqual(granted)
+    expect(await service.getPermissionStatus()).toEqual(permissionResult(granted))
     expect(refreshed.close).toHaveBeenCalledOnce()
   })
 
@@ -89,8 +102,8 @@ describe('ComputerUseService permission sessions', () => {
     expect(request.close).not.toHaveBeenCalled()
     expect(ComputerUse.start).toHaveBeenCalledOnce()
     dismissed.resolve(unknown)
-    expect(await pending).toEqual(unknown)
-    expect(await refresh).toEqual(granted)
+    expect(await pending).toEqual(permissionResult(unknown))
+    expect(await refresh).toEqual(permissionResult(granted))
     expect(request.close).toHaveBeenCalledOnce()
     expect(refreshed.close).toHaveBeenCalledOnce()
   })
@@ -101,7 +114,7 @@ describe('ComputerUseService permission sessions', () => {
     const service = new TestService()
     await expect(service.getPermissionStatus()).rejects.toThrow('disconnected')
     expect(failed.close).toHaveBeenCalledOnce()
-    expect(await service.getPermissionStatus()).toEqual(unknown)
+    expect(await service.getPermissionStatus()).toEqual(permissionResult(unknown))
   })
 
   it('shutdown cancels active work, drains cleanup, and prevents queued prompts from starting', async () => {

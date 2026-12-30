@@ -102,15 +102,15 @@ describe('detectLanguageByLLM', () => {
     expect(generateTextMock.mock.calls[0][0].utilityTask).toBe(true)
   })
 
-  it('interpolates every prompt placeholder once and preserves replacement tokens in input', async () => {
+  it('sends the original text as the user message and keeps it out of the detection rules', async () => {
     const input = "$$E=mc^2$$ | $& | $` | $' | {{list_lang}}"
 
     await expect(detectLanguageByLLM(input, [lang('en-us'), lang('zh-cn')], TEST_MODEL)).resolves.toBe('en-us')
 
-    const systemPrompt = generateTextMock.mock.lastCall?.[0].system
-    expect(systemPrompt).toContain('predefined list ["en-us","zh-cn"]')
-    expect(systemPrompt).toContain('not found in the ["en-us","zh-cn"] list')
-    expect(systemPrompt).toContain(`<text>\n${input}\n</text>`)
+    const request = generateTextMock.mock.lastCall?.[0]
+    expect(request?.prompt).toBe(input)
+    expect(request?.system).toContain('["en-us","zh-cn"]')
+    expect(request?.system).not.toContain(input)
   })
 
   it('throws when no model is supplied', async () => {

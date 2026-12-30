@@ -30,6 +30,7 @@ import {
 } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
+import { useRestoreTopic } from '@renderer/hooks/useConversationRestore'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic as RendererTopic } from '@renderer/types/topic'
@@ -100,6 +101,7 @@ export function mapApiTopicToRendererTopic(t: Topic): RendererTopic {
   return {
     id: t.id,
     assistantId: t.assistantId,
+    groupId: t.groupId,
     name: t.name ?? '',
     lastActivityAt: t.lastActivityAt,
     createdAt: t.createdAt,
@@ -317,9 +319,7 @@ export function useTopicMutations() {
   })
   const { trigger: moveTrigger } = useMutation('POST', '/topics/:id/move')
   const { trigger: deleteTrigger, isLoading: isDeleting } = useMutation('DELETE', '/topics/:id')
-  const { trigger: restoreTrigger } = useMutation('POST', '/topics/:id/restore', {
-    refresh: ({ args }) => ['/topics', `/topics/${args!.params.id}`]
-  })
+  const restoreTopic = useRestoreTopic()
 
   const refreshTopics = useCallback(() => invalidate('/topics'), [invalidate])
 
@@ -394,15 +394,6 @@ export function useTopicMutations() {
     [closeConversationTabs, deleteTrigger, invalidate, t]
   )
 
-  const restoreTopic = useCallback(
-    async (topicId: string): Promise<Topic> => {
-      const topic = await restoreTrigger({ params: { id: topicId } })
-      logger.info('Restored topic', { id: topicId })
-      return topic
-    },
-    [restoreTrigger]
-  )
-
   const deleteTopics = useCallback(
     async (ids: string[]): Promise<DeleteTopicsResult> => {
       const result = await ipcApi.request('trash.topic.archive', { topicIds: ids })
@@ -442,27 +433,39 @@ export function useTopicMutations() {
   const moveTopic = useCallback(
     async (
       topicId: string,
-      { assistantId, anchor }: { assistantId?: string | null; anchor: OrderRequest }
+      { assistantId, groupId, anchor }: { assistantId?: string | null; groupId?: string | null; anchor: OrderRequest }
     ): Promise<void> => {
       const assistantChanged = assistantId !== undefined
-      const refreshKeys = assistantChanged ? ['/topics', `/topics/${topicId}`] : '/topics'
+      const groupChanged = groupId !== undefined
+      const ownershipChanged = assistantChanged || groupChanged
+      const refreshKeys = ownershipChanged ? ['/topics', `/topics/${topicId}`] : '/topics'
 
       try {
-        if (assistantChanged && assistantId) {
-          const topic = await moveTrigger({ params: { id: topicId }, body: { assistantId, order: anchor } })
+        if (ownershipChanged && assistantId !== null) {
+          const topic = await moveTrigger({
+            params: { id: topicId },
+            body: {
+              ...(assistantId ? { assistantId } : {}),
+              ...(groupChanged ? { groupId } : {}),
+              order: anchor
+            }
+          })
           await writeCache(`/topics/${topicId}`, topic)
         } else {
-          // Ownership-only unlinking keeps the ordinary PATCH contract.
-          // The drag UI currently only moves into concrete Assistant groups.
-          if (assistantChanged) {
-            const topic = await dataApiService.patch(`/topics/${topicId}`, { body: { assistantId } })
+          if (ownershipChanged) {
+            const topic = await dataApiService.patch(`/topics/${topicId}`, {
+              body: {
+                ...(assistantChanged ? { assistantId } : {}),
+                ...(groupChanged ? { groupId } : {})
+              }
+            })
             await writeCache(`/topics/${topicId}`, topic)
           }
           await dataApiService.patch(`/topics/${topicId}/order`, { body: anchor })
         }
         await invalidate(refreshKeys)
       } catch (err) {
-        if (assistantChanged) {
+        if (ownershipChanged) {
           try {
             await invalidate(refreshKeys)
           } catch (refreshErr) {

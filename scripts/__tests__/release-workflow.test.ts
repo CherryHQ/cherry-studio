@@ -338,6 +338,21 @@ function builderYaml(notes: string, extra = ''): string {
 }
 
 describe('hotfix release notes', () => {
+  it.each(['--check', ''])('warns and skips a single-language note during hotfix processing (%s)', (mode) => {
+    const { repo } = createGitFixture()
+    write(repo, 'package.json', JSON.stringify({ version: '1.0.0' }))
+    const script = path.resolve(import.meta.dirname, '../release/hotfix-release-notes.js')
+    const result = spawnSync(process.execPath, mode ? [script, mode] : [script], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...process.env, RUNNER_TEMP: repo, PR_BODY: '```release-note\nFix missing translations.\n```' }
+    })
+
+    expect(result.status).toBe(0)
+    expect(result.stderr).toContain('::warning::Skipping hotfix release note')
+    expect(fs.existsSync(path.join(repo, 'backport-failure-message'))).toBe(false)
+  })
+
   it('accepts an optional bilingual note for an automatically backported hotfix', () => {
     expect(extractHotfixReleaseNote(HOTFIX_BODY)).toEqual({
       english: '[Chat] Fix messages disappearing after restart.',
@@ -960,6 +975,39 @@ describe('release publication state', () => {
     expect(bodyWithoutChanges).toContain('<summary>Release Notes</summary>\n\nEnglish notes\n\n</details>')
   })
 
+  it('keeps downloads, curated notes and contributor credits when generated changes overflow the draft', () => {
+    const contributors = '## New Contributors\n* @new made their first contribution'
+    const link = '**Full Changelog**: https://github.com/CherryHQ/cherry-studio/compare/v1.1.0...v1.2.0'
+    const body = composeReleaseBody({
+      previousTag: 'v1.1.0',
+      builderContent: builderYaml(releaseNotes('1.2.0', 'Curated fix')),
+      generatedNotes: `## What's Changed\n${'* Fix by @author\n'.repeat(8000)}\n${contributors}\n\n${link}`,
+      productName: 'Cherry Studio',
+      repository: 'CherryHQ/cherry-studio',
+      tag: 'v1.2.0'
+    })
+
+    expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThanOrEqual(64 * 1024)
+    expect(body).toContain('## Downloads (v1.2.0)')
+    expect(body).toContain('Curated fix')
+    expect(body).toContain(contributors)
+    expect(body).toContain(link)
+  })
+
+  it('links the selected release range when contributor credits alone exceed the byte budget', () => {
+    const body = composeReleaseBody({
+      builderContent: builderYaml(releaseNotes('1.2.0', 'Curated fix')),
+      generatedNotes: `## New Contributors\n${'贡献者'.repeat(8000)}`,
+      productName: 'Cherry Studio',
+      repository: 'CherryHQ/cherry-studio',
+      previousTag: 'v1.1.0',
+      tag: 'v1.2.0'
+    })
+
+    expect(body).not.toContain('## New Contributors')
+    expect(body).toContain('https://github.com/CherryHQ/cherry-studio/compare/v1.1.0...v1.2.0')
+  })
+
   it.each([
     ['a missing Chinese marker', '<!--LANG:en-->\nEnglish notes\n<!--LANG:END-->', 'bilingual markers'],
     [
@@ -1342,6 +1390,116 @@ describe('release workflow gates', () => {
     expect(publish.run).toBe('pnpm changeset publish --tag snapshot --no-git-tag')
   })
 
+  it('resumes only a failed main release with a validated all-platform draft for this commit', () => {
+    const { jobs } = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
+    const finalizer = jobs['finalize-build']
+    const gate = jobs.prepare.steps.find((step: { name?: string }) => step.name === 'Verify failed all-platform upload')
+    const sha = 'a'.repeat(40)
+    const run = {
+      path: '.github/workflows/release.yml',
+      event: 'workflow_dispatch',
+      head_branch: 'main',
+      display_title: `Release build all release/v1.2.0 @ ${sha}`,
+      conclusion: 'failure'
+    }
+    const check = (source = run, validation = 'success', platform = 'all') =>
+      spawnSync(
+        'bash',
+        [
+          '-eo',
+          'pipefail',
+          '-c',
+          `
+        gh() {
+          case "$*" in
+            *runs/200/jobs*) echo "$JOBS" ;;
+            *runs/200) echo "$RUN" ;;
+            *) return 1 ;;
+          esac
+        }
+        ${gate.run}`
+        ],
+        {
+          env: {
+            ...process.env,
+            SOURCE_RUN_ID: '200',
+            PLATFORM: platform,
+            RELEASE_BRANCH: 'release/v1.2.0',
+            RELEASE_SHA: sha,
+            RUN: JSON.stringify(source),
+            JOBS: JSON.stringify({
+              jobs: [
+                {
+                  name: 'Update draft release',
+                  conclusion: 'failure',
+                  steps: [{ name: 'Validate complete draft inventory', conclusion: validation }]
+                }
+              ]
+            })
+          }
+        }
+      ).status
+
+    expect(check()).toBe(0)
+    expect(check({ ...run, head_branch: 'feature' })).not.toBe(0)
+    expect(check({ ...run, display_title: run.display_title.replace(sha, 'b'.repeat(40)) })).not.toBe(0)
+    expect(check(run, 'failure')).not.toBe(0)
+    expect(check(run, 'success', 'mac')).not.toBe(0)
+    for (const job of [
+      jobs.bundle,
+      jobs.release,
+      jobs.prepare.steps.find((step: { id?: string }) => step.id === 'draft'),
+      finalizer.steps.find((step: { id?: string }) => step.id === 'draft-release')
+    ]) {
+      expect(job.if).toBe("inputs.mode != 'finalize-only'")
+    }
+    expect(finalizer.if).toContain("needs.prepare.result == 'success'")
+    expect(finalizer.if).toContain("inputs.mode == 'finalize-only' && needs.release.result == 'skipped'")
+  })
+
+  it('refuses to reuse a draft after its tag moved or disappeared', () => {
+    const { jobs } = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
+    const gate = jobs['finalize-build'].steps.find((step: { id?: string }) => step.id === 'current-draft')
+    const sha = 'a'.repeat(40)
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-draft-'))
+    roots.push(root)
+    const output = path.join(root, 'output')
+    const check = (tagSha: string) =>
+      spawnSync(
+        'bash',
+        [
+          '-eo',
+          'pipefail',
+          '-c',
+          `
+      gh() {
+        case "$*" in
+          *releases*) echo '[[{"id":42,"draft":true,"tag_name":"v1.2.0"}]]' ;;
+          *) echo "$RELEASE_SHA" ;;
+        esac
+      }
+      git() { echo "$TAG_SHA"; }
+      python() { test "$2" = check-build; }
+      ${gate.run.replace('${{ inputs.platform }}', 'all')}`
+        ],
+        {
+          env: {
+            ...process.env,
+            SOURCE_RUN_ID: '200',
+            TAG_SHA: tagSha,
+            RELEASE_SHA: sha,
+            TAG: 'v1.2.0',
+            GITHUB_OUTPUT: output
+          },
+          encoding: 'utf8'
+        }
+      )
+    expect(check(sha).status).toBe(0)
+    expect(fs.readFileSync(output, 'utf8').trim()).toBe('id=42')
+    expect(check('b'.repeat(40)).status).not.toBe(0)
+    expect(check('').status).not.toBe(0)
+  })
+
   it('accepts the release-notes publication script as valid shell syntax', () => {
     const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
     const notesStep = workflow.jobs['finalize-build'].steps.find(
@@ -1360,7 +1518,9 @@ describe('release workflow gates', () => {
 
     expect(workflow).not.toHaveProperty('concurrency')
     expect(workflow.jobs.approve.needs).toContain('finalize-build')
-    expect(workflow.jobs.approve.if).toBe("inputs.platform == 'all'")
+    expect(workflow.jobs.approve.if).toContain("inputs.platform == 'all'")
+    expect(workflow.jobs.approve.if).toContain("needs.finalize-build.result == 'success'")
+    expect(workflow.jobs.publish.if).toContain("needs.approve.result == 'success'")
     expect(workflow.jobs.approve.environment).toBe('release')
     expect(workflow.jobs.publish.needs).toContain('approve')
     expect(publishStep.env.RELEASE_JOB_RESULTS).toBe('${{ toJSON(needs) }}')
@@ -1452,6 +1612,8 @@ describe('release workflow gates', () => {
     ['mac', 'arm64'],
     ['linux', 'x64'],
     ['linux', 'arm64'],
+    ['windows', 'x64'],
+    ['windows', 'arm64'],
     ['windows', 'all']
   ])('validates only the selected preview target %s-%s and rejects missing output', (platform, architecture) => {
     const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
@@ -1468,7 +1630,8 @@ describe('release workflow gates', () => {
       platform,
       architecture: architecture === 'all' ? undefined : architecture,
       productName: 'Cherry Studio',
-      version
+      version,
+      previewOnly: true
     })
     fs.rmSync(path.join(root, 'dist'), { recursive: true, force: true })
     for (const file of expected.files) write(root, `dist/${file}`, 'installer')
@@ -1782,4 +1945,151 @@ describe('release workflow gates', () => {
       ])
     }
   )
+
+  it.each([
+    ['release-target.yml', 'package'],
+    ['nightly-build.yml', 'nightly-build'],
+    ['preview-release.yml', 'build']
+  ])('runs apt-get update before apt-get install in %s Build Linux step', (workflowFile, jobName) => {
+    const workflow = parse(fs.readFileSync(path.join(workflowRoot, workflowFile), 'utf8'))
+    const buildLinuxStep = workflow.jobs[jobName].steps.find((step: { name?: string }) => step.name === 'Build Linux')
+
+    expect(buildLinuxStep?.run).toBeDefined()
+    const updateIndex = buildLinuxStep.run.indexOf('apt-get update')
+    const installIndex = buildLinuxStep.run.indexOf('apt-get install')
+    expect(updateIndex).toBeGreaterThanOrEqual(0)
+    expect(installIndex).toBeGreaterThan(updateIndex)
+  })
+
+  it('restores and saves unit JS bundle caches in release workflow and gates pnpm install on full hit', () => {
+    const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
+    expect(workflow.on.workflow_dispatch.inputs.rebuild_bundle).toMatchObject({
+      type: 'boolean',
+      default: false
+    })
+
+    const bundleSteps = workflow.jobs.bundle.steps as Array<{
+      id?: string
+      name?: string
+      if?: string
+      uses?: string
+      run?: string
+      with?: Record<string, unknown>
+      env?: Record<string, string>
+    }>
+
+    const trustedToolsStep = bundleSteps.find((step) => step.name === 'Check out trusted cache scripts')
+    expect(trustedToolsStep?.with).toMatchObject({
+      ref: '${{ github.workflow_sha }}',
+      path: 'release-tools',
+      'sparse-checkout': 'scripts/release'
+    })
+
+    const restoreStep = bundleSteps.find((step) => step.id === 'js-cache')
+    expect(restoreStep?.env?.CHERRY_BUNDLE_CACHE_HELPER).toBe('release-tools/scripts/release/release-cos.py')
+    expect(restoreStep?.env?.CHERRY_REBUILD_BUNDLE).toBe('${{ inputs.rebuild_bundle }}')
+    expect(restoreStep?.run).toContain('restore-cache')
+
+    const installStep = bundleSteps.find((step) => step.name === 'Install Dependencies')
+    expect(installStep?.if).toBe("steps.js-cache.outputs.all-hit != 'true'")
+
+    const agentCacheStep = bundleSteps.find((step) => step.id === 'agent-runtimes-cache')
+    expect(agentCacheStep?.if).toBe(
+      "steps.js-cache.outputs.all-hit != 'true' && steps.js-cache.outputs.needs-agent-runtimes == 'true'"
+    )
+
+    const saveStep = bundleSteps.find((step) => step.name === 'Save JS bundle unit caches')
+    expect(saveStep?.if).toBe("steps.js-cache.outputs.all-hit != 'true'")
+    expect(saveStep?.run).toContain('save-cache')
+  })
+
+  it('caches ui-icons and passes CHERRY_SKIP_UI_ICONS in preview-release workflow', () => {
+    const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
+    const bundleSteps = workflow.jobs.bundle.steps as Array<{
+      id?: string
+      name?: string
+      uses?: string
+      with?: Record<string, unknown>
+      env?: Record<string, string>
+    }>
+
+    const uiIconsCache = bundleSteps.find((step) => step.id === 'ui-icons-cache')
+    expect(uiIconsCache?.uses).toBe('actions/cache@v6')
+    expect(uiIconsCache?.with?.path).toBe('out/ui-icons')
+
+    const buildStep = bundleSteps.find((step) => step.name === 'Build JS bundle')
+    expect(buildStep?.env?.CHERRY_SKIP_UI_ICONS).toBe(
+      "${{ steps.ui-icons-cache.outputs.cache-hit == 'true' && 'true' || 'false' }}"
+    )
+  })
+
+  it('uses sparse script checkouts, shared macOS pnpm store, Electron caches, and single-target previews', () => {
+    const releaseWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
+    const prepareTools = releaseWorkflow.jobs.prepare.steps.find(
+      (step: { name?: string }) => step.name === 'Check out workflow scripts'
+    )
+    expect(prepareTools.with['sparse-checkout']).toBe('scripts/release')
+    const finalizeTools = releaseWorkflow.jobs['finalize-build'].steps.find(
+      (step: { name?: string }) => step.name === 'Check out trusted workflow scripts'
+    )
+    expect(finalizeTools.with['sparse-checkout']).toBe('scripts/release')
+    const publishTools = releaseWorkflow.jobs.publish.steps.find(
+      (step: { name?: string }) => step.name === 'Check out trusted publication code without credentials'
+    )
+    expect(publishTools.with['sparse-checkout']).toBe('scripts/release')
+    expect(publishTools.with['fetch-depth']).toBe(0)
+
+    const targetWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'release-target.yml'), 'utf8'))
+    const targetCacheLabel = targetWorkflow.jobs.package.steps.find((step: { name?: string }) =>
+      step.name?.startsWith('Dependency cache: ')
+    )
+    const targetInstall = targetWorkflow.jobs.package.steps.find(
+      (step: { name?: string }) => step.name === 'Install Dependencies'
+    )
+    expect(targetCacheLabel?.name).toContain('restore-key-hit')
+    expect(targetCacheLabel?.name).toContain('miss')
+    expect(targetInstall?.run).toContain('pnpm install --frozen-lockfile --ignore-scripts')
+    expect(targetInstall?.run).toContain('@cherrystudio/sandbox...')
+    const savePnpm = targetWorkflow.jobs.package.steps.find(
+      (step: { name?: string }) => step.name === 'Save pnpm dependencies'
+    )
+    expect(savePnpm.if).toContain("arch == 'arm64'")
+    const electronCache = targetWorkflow.jobs.package.steps.find(
+      (step: { id?: string }) => step.id === 'electron-cache'
+    )
+    expect(electronCache?.uses).toBe('actions/cache/restore@v6')
+
+    const previewWorkflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
+    const previewCacheLabel = previewWorkflow.jobs.build.steps.find((step: { name?: string }) =>
+      step.name?.startsWith('Dependency cache: ')
+    )
+    const previewInstall = previewWorkflow.jobs.build.steps.find(
+      (step: { name?: string }) => step.name === 'Install dependencies'
+    )
+    expect(previewCacheLabel?.name).toContain('restore-key-hit')
+    expect(previewCacheLabel?.name).toContain('miss')
+    expect(previewInstall?.run).toContain('pnpm install --frozen-lockfile --ignore-scripts')
+    expect(previewInstall?.run).toContain('@cherrystudio/agent-runtime-pi-durable...')
+    const selectTargets = previewWorkflow.jobs.resolve.steps.find(
+      (step: { name?: string }) => step.name === 'Select preview targets'
+    )
+    const restoreElectron = previewWorkflow.jobs.build.steps.find(
+      (step: { id?: string }) => step.id === 'electron-cache'
+    )
+    const cacheNative = previewWorkflow.jobs.build.steps.find(
+      (step: { name?: string }) => step.name === 'Cache Electron native artifacts'
+    )
+    const buildLinux = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Linux')
+    const buildMac = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Mac')
+    const buildWin = previewWorkflow.jobs.build.steps.find((step: { name?: string }) => step.name === 'Build Windows')
+    expect(selectTargets.run).toContain('--preview')
+    expect(restoreElectron.if).toBeUndefined()
+    expect(restoreElectron.with.path).toContain('AppData/Local/electron')
+    expect(cacheNative.if).toContain("matrix.target.platform == 'windows'")
+    expect(buildLinux.run).toContain('electron-builder --linux AppImage')
+    expect(buildMac.run).toContain('electron-builder --mac dmg')
+    expect(buildWin.run).toContain('electron-builder --win nsis --${{ matrix.target.arch }}')
+    expect(buildWin.env.CHERRY_ELECTRON_NATIVE_CACHE).toBe('${{ github.workspace }}/.cache/electron-native')
+    expect(buildLinux.env.ELECTRON_BUILDER_COMPRESSION_LEVEL).toBe('5')
+  })
 })

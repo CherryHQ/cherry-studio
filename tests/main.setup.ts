@@ -15,6 +15,19 @@ vi.mock('@main/ai/messages/attachmentWorker?nodeWorker', () => ({
   })
 }))
 
+vi.mock('@main/data/db/databaseUpgradeWorker?nodeWorker', async () => {
+  const { Worker } = await import('node:worker_threads')
+  const { resolve } = await import('node:path')
+  return {
+    default: (options: ConstructorParameters<typeof Worker>[1]) =>
+      new Worker("require('tsx/cjs'); require('./src/main/data/db/databaseUpgradeWorker.ts')", {
+        ...options,
+        eval: true,
+        env: { ...process.env, TSX_TSCONFIG_PATH: resolve('tsconfig.node.json') }
+      })
+  }
+})
+
 vi.mock('@main/services/file/watcherWorker?nodeWorker', async () => {
   const { Worker } = await import('node:worker_threads')
   return {
@@ -38,7 +51,9 @@ vi.mock('@main/data/PreferenceService', async () => {
   const { MockMainPreferenceServiceExport } = await import('./__mocks__/main/PreferenceService')
   return {
     ...MockMainPreferenceServiceExport,
-    PreferenceService: vi.fn() // Class export for serviceRegistry
+    PreferenceService: (
+      await vi.importActual<typeof import('@main/data/PreferenceService')>('@main/data/PreferenceService')
+    ).PreferenceService
   }
 })
 
@@ -198,6 +213,7 @@ vi.mock('electron', async () => {
     Notification: vi.fn(),
     net: {
       fetch: vi.fn(),
+      isOnline: vi.fn(() => true),
       request: vi.fn()
     }
   }

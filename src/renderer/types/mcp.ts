@@ -1,7 +1,16 @@
 import * as z from 'zod'
 
-import { McpConfigSampleSchema } from '@shared/data/types/mcpServer'
-import { isBuiltinMcpServerName } from '@shared/utils/mcp'
+import type { McpServerType } from '@cherrystudio/protocol/domain/mcp'
+import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
+import {
+  McpConfigSampleSchema,
+  McpOAuthConfigSchema,
+  McpServerTypeSchema as serverType,
+  McpServerInstallSourceSchema as installSource,
+  McpToolSettingsSchema,
+  type McpToolSettings
+} from '@shared/data/types/mcpServer'
+import { isBuiltinMcpServerName, isInMemoryBuiltinMcpServerName } from '@shared/utils/mcp'
 
 /**
  * 定义 MCP 服务器的通信类型。
@@ -20,10 +29,25 @@ export const McpServerTypeSchema = z
       return type
     }
   })
-  .pipe(z.union([z.literal('stdio'), z.literal('sse'), z.literal('streamableHttp'), z.literal('inMemory')])) // 大多数情况下默认使用 stdio
+  .pipe(serverType)
 
-export const McpServerInstallSourceSchema = z.enum(['builtin', 'manual', 'protocol', 'unknown']).default('unknown')
-export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
+// Imported configurations cannot claim a managed plugin's provenance.
+export const McpServerInstallSourceSchema = installSource
+  .extract(['builtin', 'manual', 'protocol', 'unknown'])
+  .default('unknown')
+
+function getInMemoryTransportValidationError(name: string): string | null {
+  if (isInMemoryBuiltinMcpServerName(name)) return null
+  if (!isBuiltinMcpServerName(name)) {
+    return 'Server type is inMemory but this is not a builtin MCP server, which is not allowed'
+  }
+
+  const preset = PRESET_MCP_SERVERS.find((p) => p.name === name)
+  const transport = preset?.type === 'streamableHttp' || preset?.type === 'sse' ? `HTTP (${preset.type})` : preset?.type
+  return transport
+    ? `Server type is inMemory, but this is a built-in MCP preset that only supports the ${transport} transport type`
+    : 'Server type is inMemory, which is not supported by this built-in MCP preset'
+}
 
 /**
  * 定义单个 MCP 服务器的配置。
@@ -67,6 +91,7 @@ export const McpServerConfigSchema = z
      * 可选。
      */
     command: z.string().optional().describe("The command to execute (e.g., 'uvx', 'npx')"),
+    cwd: z.string().optional().describe('Working directory for the server process'),
     /**
      * registry URL
      * 可选。用于指定服务器的 registry 地址。
@@ -89,6 +114,11 @@ export const McpServerConfigSchema = z
      * 可选。用于设置请求时的自定义headers。
      */
     headers: z.record(z.string(), z.string()).optional().describe('Custom headers configuration'),
+    /**
+     * OAuth 配置
+     * 可选。用于配置自定义 OAuth 客户端凭证、回调端口、权限范围和元数据发现地址。
+     */
+    oauth: McpOAuthConfigSchema.optional().describe('Per-server OAuth configuration'),
     /**
      * provider 名称
      * 可选。用于指定服务器的提供商。
@@ -156,6 +186,7 @@ export const McpServerConfigSchema = z
      * 禁用的工具列表
      * 可选。用于指定该服务器上禁用的工具。
      */
+    toolSettings: McpToolSettingsSchema.optional(),
     disabledTools: z.array(z.string()).optional().describe('List of disabled tools for this server'),
     /**
      * 禁用自动批准的工具列表
@@ -182,17 +213,12 @@ export const McpServerConfigSchema = z
   })
   .strict()
   // 在这里定义额外的校验逻辑
-  .refine(
-    (schema) => {
-      if (schema.type === 'inMemory' && schema.name && !isBuiltinMcpServerName(schema.name)) {
-        return false
-      }
-      return true
-    },
-    {
-      message: 'Server type is inMemory but this is not a builtin MCP server, which is not allowed'
-    }
-  )
+  .superRefine((schema, ctx) => {
+    if (schema.type !== 'inMemory' || !schema.name) return
+
+    const message = getInMemoryTransportValidationError(schema.name)
+    if (message) ctx.addIssue({ code: 'custom', message })
+  })
   .transform((schema) => {
     // 显式传入的type会覆盖掉从url推断的逻辑
     if (!schema.type) {
@@ -208,11 +234,27 @@ export const McpServerConfigSchema = z
     }
     return schema
   })
+  .transform(({ disabledTools, disabledAutoApproveTools, ...server }) => {
+    if (!disabledTools && !disabledAutoApproveTools) return server
+    const toolSettings: McpToolSettings = Object.assign(Object.create(null), server.toolSettings)
+    for (const name of disabledTools ?? []) toolSettings[name] = { ...toolSettings[name], enabled: false }
+    for (const name of disabledAutoApproveTools ?? [])
+      toolSettings[name] = { ...toolSettings[name], autoApprove: false }
+    return { ...server, toolSettings }
+  })
 /**
  * 将服务器别名（字符串ID）映射到其配置的对象。
  * 例如: { "my-tools": { command: "...", args: [...] }, "github": { ... } }
  */
-export const McpServersMapSchema = z.record(z.string(), McpServerConfigSchema)
+export const McpServersMapSchema = z.record(z.string(), McpServerConfigSchema).superRefine((servers, ctx) => {
+  // Import uses the map key as the server name when the config omits it.
+  for (const [key, server] of Object.entries(servers)) {
+    if (server.type !== 'inMemory' || server.name) continue
+
+    const message = getInMemoryTransportValidationError(key)
+    if (message) ctx.addIssue({ code: 'custom', path: [key], message })
+  }
+})
 /**
  * 顶层配置对象Schema。
  * 表示整个MCP配置文件的结构。
@@ -226,9 +268,7 @@ export const McpConfigSchema = z.object({
   // 不在这里 refine 服务器数量，因为在类型定义文件中不能用 i18n 处理错误信息
   mcpServers: McpServersMapSchema.describe('Mapping of server aliases to their configurations')
 })
-// 数据校验用类型，McpServerType 复用于 McpServer
 
-export type McpServerType = z.infer<typeof McpServerTypeSchema>
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>
 export type McpServersMap = z.infer<typeof McpServersMapSchema>
 export type McpConfig = z.infer<typeof McpConfigSchema>

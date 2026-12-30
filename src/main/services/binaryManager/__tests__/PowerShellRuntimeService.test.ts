@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { createPiPowerShellOperations, mergePiShellExecutionEnv } from '@main/ai/runtime/pi/piShell'
+import { createPiPowerShellOperations, mergePiShellExecutionEnv } from '@main/ai/runtime/piDurable/piShell'
 import { BaseService } from '@main/core/lifecycle'
 import type * as Platform from '@main/core/platform'
 import { regionService } from '@main/services/RegionService'
@@ -247,10 +247,7 @@ describe('PowerShellRuntimeService', () => {
     const expectedExe = path.win32.join(installDir, 'pwsh.exe')
     const storeAlias = 'C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe'
     const legacyPs = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
-    const spawnSpy = vi.fn((shell: string, args: readonly string[], opts: unknown) => {
-      void shell
-      void args
-      void opts
+    const spawnSpy = vi.fn((_shell: string, _args: readonly string[], _opts: unknown) => {
       const child = new EventEmitter() as ChildProcess & {
         stdout: PassThrough
         stderr: PassThrough

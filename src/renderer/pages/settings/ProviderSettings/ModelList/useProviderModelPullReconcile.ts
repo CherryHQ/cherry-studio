@@ -15,8 +15,10 @@ import { enableProviderWhenModelsAvailable } from '@renderer/pages/settings/Prov
 import { toast } from '@renderer/services/toast'
 import { serializeHealthCheckError } from '@renderer/utils/error'
 import { classifyError } from '@renderer/utils/errorClassifier'
-import { MODELS_BATCH_MAX_ITEMS } from '@shared/data/api/schemas/models'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { MODELS_BATCH_MAX_ITEMS, MODELS_RECONCILE_MAX_ITEMS } from '@shared/data/api/schemas/models'
+import { MODEL_CAPABILITY, type Model, type UniqueModelId } from '@shared/data/types/model'
+import { getRawModelId } from '@shared/utils/model'
+import { isOllamaProvider, isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 import { chunkArray } from '../utils/chunkArray'
 import { getModelInUseAsDefaultUniqueModelId } from './errorMessage'
@@ -86,7 +88,7 @@ export function useProviderModelPullReconcile(providerId: string) {
   const { trigger: reconcileModels, isLoading: isReconciling } = useMutation(
     'POST',
     '/providers/:providerId/models:reconcile',
-    { refresh: ['/models'] }
+    { refresh: ['/models', '/models/*'] }
   )
 
   const allModels = useMemo(() => uniqueById([...fetchedModels, ...models]), [fetchedModels, models])
@@ -110,9 +112,12 @@ export function useProviderModelPullReconcile(providerId: string) {
     }
 
     return models.filter(
-      (model) => !remoteModelIds.has(model.id) && model.presetModelId != null && model.presetModelId !== ''
+      (model) =>
+        !remoteModelIds.has(model.id) &&
+        ((model.presetModelId != null && model.presetModelId !== '') ||
+          (provider && !isSupportedOpenRouterChatModel(provider, getRawModelId(model))))
     )
-  }, [hasLoadedCompleteRemoteModels, models, remoteModelIds])
+  }, [hasLoadedCompleteRemoteModels, models, provider, remoteModelIds])
   const defaultModelIdList = useMemo(() => [...defaultModelIds], [defaultModelIds])
   const staleModelIds = useMemo(() => staleModels.map((model) => model.id), [staleModels])
 
@@ -127,6 +132,15 @@ export function useProviderModelPullReconcile(providerId: string) {
       if (!isLatestLoad()) return null
 
       const fetched = models.filter((model) => model.name?.trim())
+      if (provider && isOllamaProvider(provider)) {
+        const discovered = uniqueById(fetched)
+          .filter((model) => !model.presetModelId && model.capabilities?.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION))
+          .map((model) => model.id)
+        for (const ollamaVisionIds of chunkArray(discovered, MODELS_RECONCILE_MAX_ITEMS)) {
+          await reconcileModels({ params: { providerId }, body: { toAdd: [], toRemove: [], ollamaVisionIds } })
+          if (!isLatestLoad()) return null
+        }
+      }
       if (skippedModels.length > 0) {
         toast.warning({
           title: t('settings.models.manage.models_not_listed', { count: skippedModels.length }),
@@ -152,7 +166,7 @@ export function useProviderModelPullReconcile(providerId: string) {
     } finally {
       if (isLatestLoad()) setIsLoadingModels(false)
     }
-  }, [providerId, t])
+  }, [provider, providerId, reconcileModels, t])
 
   const openPullReconcile = useCallback(() => {
     setPullReconcileDrawerOpen(true)
@@ -244,7 +258,9 @@ export function useProviderModelPullReconcile(providerId: string) {
           count: uniqueIds.length,
           error
         })
-        toast.error(t('settings.models.manage.operation_failed'))
+        // Write failures propagate so the in-dialog bulk confirmation can stay open and offer a
+        // retry; row- and group-level removals catch this and toast the failure themselves.
+        throw error
       }
     },
     [deleteModels, providerId, t]

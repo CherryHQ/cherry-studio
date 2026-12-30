@@ -1,10 +1,43 @@
 import { copyJson, isJsonValue } from '@earendil-works/chord/json'
+import { utf8ByteLength } from '@earendil-works/chord/output'
 import type { AssistantMessage, ToolResultMessage, UserMessage } from '@earendil-works/pi-ai'
-import type { EntryRecord, LiveState, ToolSlot } from '@earendil-works/pi-durable'
+import {
+  AssistantEntry,
+  ToolResultEntry,
+  UserEntry,
+  type EntryRecord,
+  type LiveState,
+  type ToolSlot
+} from '@earendil-works/pi-durable'
 
 import { immutable, projectNestedTool, snapshotToolPart, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 
+import { ENTRY_KINDS } from './behavior/core/facts'
 import { productInputId } from './inputLookup'
+import { hasOversizedPatchLine } from './tools'
+
+const MAX_EDIT_PATCH_BYTES = 256 * 1024
+
+function sanitizeEditToolDetails(details: ToolResultMessage['details']): ToolResultMessage['details'] {
+  if (!details || typeof details !== 'object' || !('patch' in details || 'diff' in details)) return details
+  const { diff, patch, firstChangedLine } = details
+  const text = typeof patch === 'string' ? patch : diff
+  if (typeof text !== 'string') return details
+  const bytes = utf8ByteLength(text)
+  if (bytes > MAX_EDIT_PATCH_BYTES || hasOversizedPatchLine(text)) {
+    return {
+      diffTruncated: true,
+      diffTruncatedReason: bytes > MAX_EDIT_PATCH_BYTES ? 'total_size' : 'line_length',
+      diffSummary: `[Diff omitted: ${bytes} bytes]`,
+      ...(typeof patch === 'string' ? { originalPatchBytes: bytes } : { originalDiffBytes: bytes }),
+      ...(typeof firstChangedLine === 'number' && { firstChangedLine })
+    }
+  }
+  if (typeof patch !== 'string' || typeof diff !== 'string') return details
+  const rest = { ...details }
+  delete rest.diff
+  return rest
+}
 
 type ToolPart = Extract<RuntimeMessage['parts'][number], { type: 'dynamic-tool' }>
 type AvailableTool = Extract<ToolPart, { state: 'output-available' }>
@@ -81,11 +114,11 @@ export class ContentProjection {
   }
 
   entry(entry: EntryRecord, responseIds?: Map<string, string>): void {
-    if (!entry.model || entry.kind === 'cherry.imported-history' || entry.kind === 'cherry.reference-context') return
+    if (!entry.model || !isProjectedEntry(entry)) return
     for (const [index, message] of entry.model.entries()) {
       if (message.role === 'system') continue
       if (message.role === 'toolResult') {
-        this.result(message)
+        this.result(message, entry.byTaskId)
         continue
       }
       const id = entryMessageId(entry, index)
@@ -150,18 +183,25 @@ export class ContentProjection {
     if (part.type === 'dynamic-tool') return { ...owner, id: message.id, part }
   }
 
-  result(result: ToolResultMessage): { id: string; index: number; part: CompletedTool } | undefined {
+  result(
+    result: ToolResultMessage,
+    taskId?: ToolSlot['taskId']
+  ): { id: string; index: number; part: CompletedTool } | undefined {
     const tool = this.tool(result.toolCallId)
     if (!tool) return
+    const details =
+      tool.part.toolName === 'edit' || result.toolName === 'edit'
+        ? sanitizeEditToolDetails(result.details)
+        : result.details
     const output = immutable({
       content: result.content,
       ...(result.nestedCalls && { nestedCalls: result.nestedCalls }),
-      ...(result.details !== undefined && { details: result.details }),
+      ...(details !== undefined && { details }),
       isError: result.isError
     })
     for (const record of output.nestedCalls?.calls ?? [])
       this.putNested(tool.message, projectNestedTool(record, providerResult), this.calls.get(record.id))
-    const part = completedToolOutput(tool.part, output)
+    const part = completedToolOutput(withTask(tool.part, taskId), output)
     this.write(tool.message).parts[tool.index] = part
     return { id: tool.id, index: tool.index, part }
   }
@@ -170,7 +210,7 @@ export class ContentProjection {
     const messages = this.seal()
     const assistant = live?.generation?.message
     if (
-      !live?.tools?.some((slot) => hasToolProgress(slot) || slot.nestedCalls?.calls.length) &&
+      !live?.tools?.some((slot) => isLiveShell(slot) || hasToolProgress(slot) || slot.nestedCalls?.calls.length) &&
       !live?.nestedTools?.some((slot) => !slot.summary)
     )
       return assistant && previewId ? [...messages, previewMessage(previewId, assistant.content)] : messages
@@ -188,24 +228,62 @@ export class ContentProjection {
       if (part.type === 'dynamic-tool') draft.write(owner.message).parts[owner.index] = previewToolOutput(part, text)
     }
     for (const slot of live.tools ?? []) {
+      if (isLiveShell(slot)) {
+        const owner = location(slot.callId)
+        if (owner) {
+          const part = draft.messages[owner.message].parts[owner.index]
+          if (part.type === 'dynamic-tool') draft.write(owner.message).parts[owner.index] = withTask(part, slot.taskId)
+        }
+      }
       if (hasToolProgress(slot)) progress(slot.callId, slot.output)
     }
     for (const slot of live.tools ?? [])
       for (const record of slot.nestedCalls?.calls ?? []) nested(slot.callId, projectNestedTool(record, providerResult))
     for (const slot of live.nestedTools ?? []) {
       if (slot.summary) continue
-      nested(slot.parentCallId, {
-        type: 'dynamic-tool',
-        toolName: slot.name,
-        toolCallId: slot.callId,
-        state: 'input-available',
-        input: slot.arguments,
-        callProviderMetadata: { pi: { parentToolCallId: slot.parentCallId, nested: true } }
-      })
+      nested(
+        slot.parentCallId,
+        withTask(
+          {
+            type: 'dynamic-tool',
+            toolName: slot.name,
+            toolCallId: slot.callId,
+            state: 'input-available',
+            input: slot.arguments,
+            callProviderMetadata: { pi: { parentToolCallId: slot.parentCallId, nested: true } }
+          },
+          slot.taskId
+        )
+      )
       if (slot.output !== undefined) progress(slot.callId, slot.output)
       for (const child of slot.nestedCalls?.calls ?? []) nested(slot.callId, projectNestedTool(child, providerResult))
     }
     return draft.seal()
+  }
+}
+
+function isProjectedEntry(entry: EntryRecord): boolean {
+  return (
+    UserEntry.is(entry) ||
+    AssistantEntry.is(entry) ||
+    ToolResultEntry.is(entry) ||
+    entry.kind === 'cherry.user-input' ||
+    entry.kind === ENTRY_KINDS.subagentMessage
+  )
+}
+
+function isLiveShell(slot: ToolSlot) {
+  return (slot.name === 'bash' || slot.name === 'powershell') && slot.taskId !== undefined && slot.entry === undefined
+}
+
+export function withTask(part: ToolPart, taskId: ToolSlot['taskId']): ToolPart {
+  if ((part.toolName !== 'bash' && part.toolName !== 'powershell') || taskId === undefined) return part
+  return {
+    ...part,
+    callProviderMetadata: {
+      ...part.callProviderMetadata,
+      pi: { ...part.callProviderMetadata?.pi, toolTaskId: String(taskId) }
+    }
   }
 }
 

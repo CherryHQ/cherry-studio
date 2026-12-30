@@ -1,18 +1,16 @@
 import dayjs from 'dayjs'
 import type { TFunction } from 'i18next'
 import { Archive, PinIcon } from 'lucide-react'
-import type { ReactElement, ReactNode, Ref } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode, Ref } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { Button, Checkbox, RowFlex } from '@cherrystudio/ui'
-import { ActionConfirmDialog } from '@renderer/components/chat/actions/ActionConfirmDialog'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
-import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { cn } from '@renderer/utils/style'
 
-const historyTableClassName = 'rounded-none border-0 bg-card shadow-none'
+const historyTableClassName = 'rounded-none border-0 shadow-none'
 const historyTableContentClassName = 'w-full min-w-[784px] px-3 pt-3 pb-2'
 export const historyTableGridClassName =
   'grid min-w-[760px] grid-cols-[44px_minmax(180px,1fr)_minmax(280px,2.5fr)_100px_84px]'
@@ -201,105 +199,26 @@ interface HistoryTitleButtonProps {
 }
 
 export const HistoryTitleButton = ({ title, onOpen }: HistoryTitleButtonProps) => (
-  <span
-    data-history-record-title
-    role="button"
-    tabIndex={0}
-    className="text-muted-foreground -mx-1 block w-full max-w-full min-w-0 cursor-pointer truncate rounded-sm px-1 py-0 text-left font-medium transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
-    title={title}
-    onClick={(event) => {
-      event.stopPropagation()
-      onOpen?.()
-    }}
-    onKeyDown={(event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return
-      event.preventDefault()
-      event.stopPropagation()
-      onOpen?.()
-    }}>
-    {title}
-  </span>
+  <OverflowTitle title={title}>
+    <span
+      data-history-record-title
+      role="button"
+      tabIndex={0}
+      className="text-muted-foreground -mx-1 block w-full max-w-full min-w-0 cursor-pointer truncate rounded-sm px-1 py-0 text-left font-medium transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-hidden"
+      onClick={(event) => {
+        event.stopPropagation()
+        onOpen?.()
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        event.stopPropagation()
+        onOpen?.()
+      }}>
+      {title}
+    </span>
+  </OverflowTitle>
 )
-
-interface HistoryActionContextMenuProps<TContext = unknown> {
-  actions: readonly ResolvedAction<TContext>[]
-  children: ReactElement
-  className?: string
-  onAction: (action: ResolvedAction<TContext>) => void | Promise<void>
-}
-
-export function HistoryActionContextMenu<TContext = unknown>({
-  actions,
-  children,
-  className,
-  onAction
-}: HistoryActionContextMenuProps<TContext>) {
-  const runAction = useCallback(
-    async (action: ResolvedAction<TContext>) => {
-      if (!action.availability.enabled) return
-      const confirm = action.confirm
-      if (confirm) {
-        // Confirm gates a fallible action: ConfirmActionPopup runs it in-dialog and
-        // surfaces failures (toast + retry), so a rejected action is never silent.
-        await ConfirmActionPopup.show({
-          title: confirm.title,
-          content: confirm.description ?? confirm.content,
-          okText: confirm.confirmText,
-          cancelText: confirm.cancelText,
-          danger: confirm.destructive,
-          action: () => onAction(action)
-        })
-        return
-      }
-      await onAction(action)
-    },
-    [onAction]
-  )
-
-  const extraItems = useMemo<CommandContextMenuExtraItem[]>(() => {
-    const toItems = (list: readonly ResolvedAction<TContext>[]): CommandContextMenuExtraItem[] => {
-      const items: CommandContextMenuExtraItem[] = []
-      let previousGroup: string | undefined
-      for (const action of list) {
-        if (!action.availability.visible) continue
-        if (items.length > 0 && action.group !== previousGroup) {
-          items.push({ type: 'separator' })
-        }
-        previousGroup = action.group
-        const label = String(action.label)
-        if (action.children.length > 0) {
-          items.push({
-            type: 'submenu',
-            id: action.id,
-            label,
-            icon: action.icon,
-            enabled: action.availability.enabled,
-            children: toItems(action.children)
-          })
-        } else {
-          items.push({
-            type: 'item',
-            id: action.id,
-            label,
-            icon: action.icon,
-            enabled: action.availability.enabled,
-            destructive: action.danger,
-            shortcutLabel: action.shortcut,
-            onSelect: () => runAction(action)
-          })
-        }
-      }
-      return items
-    }
-    return toItems(actions)
-  }, [actions, runAction])
-
-  return (
-    <CommandContextMenu location="webcontents.context" extraItems={extraItems} contentClassName={className}>
-      {children}
-    </CommandContextMenu>
-  )
-}
 
 interface HistoryActionsCellProps<TContext = unknown> {
   actions: readonly ResolvedAction<TContext>[]
@@ -320,7 +239,6 @@ export function HistoryActionsCell<TContext = unknown>({
   onAction,
   onTogglePin
 }: HistoryActionsCellProps<TContext>) {
-  const [pendingDeleteAction, setPendingDeleteAction] = useState<ResolvedAction<TContext> | undefined>()
   const deleteAction = useMemo(() => findRowDeleteAction(actions), [actions])
   const handleAction = useCallback(
     (action: ResolvedAction<TContext>) => {
@@ -332,36 +250,10 @@ export function HistoryActionsCell<TContext = unknown>({
   )
 
   return (
-    <>
-      <RowFlex className="items-center justify-center gap-1" onClick={(event) => event.stopPropagation()}>
-        <PinActionButton isPinned={isPinned} pinLabel={pinLabel} unpinLabel={unpinLabel} onClick={onTogglePin} />
-        <DeleteActionButton
-          action={deleteAction}
-          label={deleteLabel}
-          onClick={(action) => {
-            if (action.confirm) {
-              setPendingDeleteAction(action)
-              return
-            }
-            handleAction(action)
-          }}
-        />
-      </RowFlex>
-      <ActionConfirmDialog
-        open={!!pendingDeleteAction}
-        confirm={pendingDeleteAction?.confirm}
-        contentClassName="z-50"
-        overlayClassName="z-40"
-        onOpenChange={(open) => {
-          if (!open) setPendingDeleteAction(undefined)
-        }}
-        onConfirm={async () => {
-          if (!pendingDeleteAction) return
-          handleAction(pendingDeleteAction)
-          setPendingDeleteAction(undefined)
-        }}
-      />
-    </>
+    <RowFlex className="items-center justify-center gap-1" onClick={(event) => event.stopPropagation()}>
+      <PinActionButton isPinned={isPinned} pinLabel={pinLabel} unpinLabel={unpinLabel} onClick={onTogglePin} />
+      <DeleteActionButton action={deleteAction} label={deleteLabel} onClick={handleAction} />
+    </RowFlex>
   )
 }
 
@@ -418,7 +310,6 @@ const PinActionButton = ({ isPinned, pinLabel, unpinLabel, onClick }: PinActionB
       className="text-muted-foreground hover:bg-accent hover:text-foreground"
       data-testid="history-pin-button"
       size="icon-sm"
-      title={label}
       variant="ghost"
       onClick={(event) => {
         event.stopPropagation()

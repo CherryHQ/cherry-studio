@@ -15,28 +15,14 @@ sources:
   - packages/sandbox/src/diagnostics
   - packages/sandbox/src/cli/lab.ts
   - src/main/services/SandboxService.ts
-  - src/main/services/SandboxDiagnosticsService.ts
-  - src/shared/ipc/schemas/sandbox.ts
-  - src/renderer/components/sandbox/SandboxDialog.tsx
+  - src/main/ai/runtime/piDurable/durableSandbox.ts
 ---
 
 # Sandbox 当前架构
 
 本文描述当前实际代码：**Cherry 管理实例、权限映射、生命周期和双向 RPC；MXC 负责操作系统隔离。** 独立包 `@cherrystudio/sandbox` 已接通 macOS Seatbelt 和 Windows ProcessContainer，CLI 与程序调用使用同一实现。Windows 不接受上游尚未可靠执行的显式 deny 覆盖策略。自研 Seatbelt 后端、C supervisor 和对应构建脚本已删除。
 
-包仍为 private `0.0.1`，已由 Cherry Electron 主进程的无头 `SandboxService`（无 `WindowManager` 依赖，统一拥有 `MXC_FFI_DIR`、`SandboxManager` 与运行时 spec 构造）托管；设置 → 关于中的沙箱诊断入口由 `SandboxDiagnosticsService`（`@DependsOn(['SandboxService', 'WindowManager'])`）通过类型化 IPC 提供环境检测、JavaScript 执行、固定诊断与停止。Electron 45.2.2 内置 Node 24，满足 Windows 标准流要求。本文是当前实现说明；[design](./design.md)、[api](./api.md)保留更完整的设计目标，不代表这些目标已经实现。运行命令与示例见[包 README](../../packages/sandbox/README.md)。
-
-脚本执行 IPC 固定使用内置 Electron 的 Node 模式，禁止网络，只授予运行时文件读取和单次临时目录写入，限制 30 秒及 64 KiB 输出。调用窗口身份来自主进程，不接受 renderer 指定权限、命令或 owner。每个窗口最多一个操作，最多四个窗口同时运行；停止、窗口销毁和应用退出均会取消运行。源码写入单次临时目录中的 CommonJS 文件后执行，避免有效的 32,768 字符脚本超过 Windows 命令行长度限制。后端完成清理后删除脚本和临时目录，状态未知时保留并记录日志。当前后端不执行内存和进程数配额。SDK 与 Koffi 在打包时解包，通过 `MXC_FFI_DIR` 指向真实原生库目录。应用入口不提供 Python 执行；固定功能诊断通过独立包的双向 RPC 调用沙盒 guest。
-
-诊断弹窗默认展示文件权限、双向 RPC、实例管理和网络白名单四组功能测试。分组入口说明检查范围并保留各自结果，选择分组后可运行此组或查看已有结果；重新运行仅替换对应组的结果。逐项结果使用本地化名称，预期、实际证据和完整报告按需展开。运行与停止按钮位于固定操作栏。RPC 和网络分组还提供交互输入：编辑数值与回调授权，或编辑请求 URL 与来源 URL 白名单，点击“发送请求”后查看实际生效策略、请求、宿主回调、返回值和清理记录。调用过程在请求结束后展示，并非实时事件流。
-
-独立的“自定义脚本”页签提供可编辑的测试示例：运行时信息、目录内文件操作、越界写入、环境变量名称、回环网络探测、非零退出、超时及输出上限。选择示例会加载脚本、对应时限和预期结果，仍使用同一个 `sandbox.run` 入口。实际输出需与预期对照，不自动标记验收通过；编辑脚本后隐藏原示例的预期提示。网络探测只把 `EACCES` / `EPERM` 归为权限拒绝，连接拒绝或超时显示 `inconclusive`，不能证明隔离生效。
-
-交互入口 `sandbox.request` 只接收有界 RPC 数值、回调授权或 HTTP(S) URL 与最多 64 个白名单来源；禁止 URL 凭据，renderer 不能选择宿主方法、可执行文件、owner 或文件授权。RPC 固定调用 `compute(value) → host.double(value) → +1`，网络在沙盒内使用 HTTP/HTTPS 代理发出 GET，保留 TLS 证书校验，最多显示 4 KiB 响应且不自动跟随重定向。手动请求结果不自动标记为隔离验收通过，外部服务不可达与策略拒绝需分别判断。
-
-固定功能诊断通过 `sandbox.diagnose` 仅接收分组名，支持单组、顺序运行全部和停止。文件权限检查原文件即时写入、只读目录、未授权同级目录与拒绝后的内容完整性；RPC 检查嵌套回调、授权拒绝、并发响应和取消恢复；实例管理检查独立授权及停止 A 后 B 继续响应。单组最多两个实例，30 秒总时限，由现有 SandboxService 管理取消与临时目录。
-
-网络组在宿主创建两个真实可达 HTTP 服务，以请求计数验证白名单访问、其他 host/port 拒绝、CONNECT 放行/拒绝、重定向后再次授权及直连绕过被 OS 拒绝。结果逐项显示通过、失败、不支持、取消或无法判定，并附预期和实际证据。macOS 已接通；Windows 代理模式仍拒绝，不会放宽策略或误标通过。此组验证 HTTP/CONNECT，不等于 HTTPS 证书链验收。
+包仍为 private `0.0.1`，已由 Cherry Electron 主进程的无头 `SandboxService`（无 `WindowManager` 依赖，统一拥有 `MXC_FFI_DIR`、`SandboxManager` 与运行时 spec 构造）托管；Pi Durable 上声明了沙箱 overlay 的 Agent（目前是 Cherry Support）通过服务的 `probe(spec)` / `start(spec)` 在沙箱中逐条执行 Bash 命令，策略见 [tool-approval](../dev/references/ai/tool-approval.md#shell-sandbox)。SDK 与 Koffi 在打包时解包，通过 `MXC_FFI_DIR` 指向真实原生库目录。Electron 45.2.2 内置 Node 24，满足 Windows 标准流要求。本文是当前实现说明；[design](./design.md)、[api](./api.md)保留更完整的设计目标，不代表这些目标已经实现。运行命令与示例见[包 README](../../packages/sandbox/README.md)。
 
 ## 1. 进程与依赖边界
 
@@ -63,7 +49,7 @@ flowchart TB
     Guest -->|macOS proxy 模式的网络出口| Proxy
 ```
 
-`@microsoft/mxc-sdk@1.1.0` 在宿主内加载原生库并启动目标进程；Cherry 没有再启动一个自研沙盒管理进程，也不通过上游 MXC CLI 执行命令。目标必须是独立进程，OS 隔离约束施加在该进程上，宿主保留管理及执行授权方法的能力。
+`@microsoft/mxc-sdk@1.2.0` 在宿主内加载原生库并启动目标进程；Cherry 没有再启动一个自研沙盒管理进程，也不通过上游 MXC CLI 执行命令。目标必须是独立进程，OS 隔离约束施加在该进程上，宿主保留管理及执行授权方法的能力。
 
 RPC 使用 `vscode-jsonrpc@9.0.3`，通过 MXC 暴露的标准流传输。图中的 RPC 连线表示消息路径；实际字节经过 lease、输出队列和 Node 流适配。它不要求目标加载 MXC SDK，也不通过后端控制 API 分派业务方法。
 
@@ -105,9 +91,9 @@ RPC 使用 `vscode-jsonrpc@9.0.3`，通过 MXC 暴露的标准流传输。图中
 
 MXC 还提供运行所需的系统资源基线。`effectivePolicy.runtimeAccess` 当前概括报告该基线，并未逐文件列举所有额外访问。`limitations` 明示路径硬链接、Unix socket、进程组回收差异；2026-10-12 决策接受这些差异，不把它们作为启动阻断条件。
 
-Windows 根据 SDK 探测选择隔离层；本机使用 AppContainer/DACL，授权期间会修改目标路径 ACL，停止后回收。Node/Python 初始化需要 Win32k，因此请求 `ui.disable: false`，剪贴板和输入注入仍请求禁止；UI 隔离未专项验收，23H2 缺少新的 Job 输入注入限制。Windows SDK 1.0.0 实测未执行可写父目录内的 deny 覆盖；适配器对所有显式 denyRead/denyWrite 返回 POLICY_UNSUPPORTED，要求使用分开的授权目录。
+Windows 在 MXC 1.2.0 下仅使用原生 BaseContainer（PSEC），不再修改目标路径 ACL，并已移除早期 Tier 3 AppContainer/DACL 的 `setup:windows` / `wxc-host-prep` 回落路径；当原生探测未报告 `base-container` 时直接返回 `unavailable`。Node/Python 初始化需要 Win32k，因此请求 `ui.disable: false`，剪贴板和输入注入仍请求禁止；UI 隔离未专项验收，23H2 缺少新的 Job 输入注入限制。Windows SDK 1.0.0 实测未执行可写父目录内的 deny 覆盖；适配器仍对所有显式 `denyRead`/`denyWrite` 返回 `POLICY_UNSUPPORTED`，要求使用分开的授权目录，直到在 Windows CI 实测 BaseContainer 原生行为后另行评估放开。
 
-Tier 3 AppContainer/DACL 的 setup:windows 脚本保留为早期实验工具，不再维护或用于 CI。其 Null 设备初始化每次重启后需重新执行；probe 缺少初始化时仍返回 setup-required。原生验收改用 GitHub 托管的 windows-11-arm，要求 Windows 11 24H2+、实际 BaseContainer 隔离层及 public probe 就绪；Windows Server 只运行普通契约测试。该原生任务纳入必需 CI gate，环境不支持时失败，不回落到 Tier 3。23H2 x64 历史结果与新的 ARM64 验收不能互相替代。
+原生验收使用 GitHub 托管的 `windows-11-arm`，要求 Windows 11 24H2+、实际 BaseContainer 隔离层及 public probe 就绪；Windows Server 只运行普通契约测试。该原生任务纳入必需 CI gate，环境不支持时失败，不回落到 Tier 3。23H2 x64 历史结果与新的 ARM64 验收不能互相替代。
 
 ## 4. 原始标准流与双向 RPC
 
@@ -170,7 +156,7 @@ sequenceDiagram
 | Linux | MXC Bubblewrap；目录授权、deny 网络、CLI 与 stdio RPC 已接入；需 Bubblewrap 0.5.0+ 和非特权 user namespace。原生验收由独立 Ubuntu CI 任务执行，当前 macOS 开发机未实测 |
 | 内存/进程数配额、挂载映射、专用通道、unrestricted 网络及 Windows proxy | 当前拒绝请求，不声称已强制执行 |
 | macOS 网络白名单 | HTTP/CONNECT 代理和固定诊断已实现；不包含 TLS 身份校验 |
-| Electron 集成 | Electron 44.9.3 / Node 24.22.0；主进程服务与开发者诊断入口已接通，Windows 原生库在 ASAR 外加载；签名分发另行验证 |
+| Electron 集成 | Electron 44.9.3 / Node 24.22.0；主进程 `SandboxService` 已接通，Windows 原生库在 ASAR 外加载；签名分发另行验证 |
 | 插件加载、编排、Durable API | 不属于本包职责 |
 
 复现方式、平台前置条件和测试命令见[包 README](../../packages/sandbox/README.md#tests)。[后端调研](./backend-options.md)保留机制和历史实验；本机功能测试不代表三平台或打包后的验收。

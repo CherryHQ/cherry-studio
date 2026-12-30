@@ -6,7 +6,12 @@ import { loggerService } from '@renderer/services/LoggerService'
 
 const logger = loggerService.withContext('useLocalAgentVersion')
 
-export function useLocalAgentVersion(presetId: string | undefined, path: string | undefined) {
+export function useLocalAgentVersion(
+  presetId: string | undefined,
+  path: string | undefined,
+  options?: { autoUpgrade?: boolean }
+) {
+  const autoUpgrade = options?.autoUpgrade === true
   const [revision, setRevision] = useState(0)
   const [versions, setVersions] = useCache('local_agent.versions')
   useIpcOn('binary.availability_changed', () => setRevision((value) => value + 1))
@@ -24,7 +29,11 @@ export function useLocalAgentVersion(presetId: string | undefined, path: string 
               ? previous[presetId]
               : { path, ...current }
         }))
-        const latest = await ipcApi.request('ai.local_agents.version', { presetId, latest: true })
+        const latest = await ipcApi.request('ai.local_agents.version', {
+          presetId,
+          latest: true,
+          ...(autoUpgrade ? { autoUpgrade: true } : {})
+        })
         if (active) setVersions((previous) => ({ ...previous, [presetId]: { path, ...latest } }))
       } catch (error) {
         logger.debug('Agent version lookup unavailable', { presetId, error })
@@ -34,7 +43,7 @@ export function useLocalAgentVersion(presetId: string | undefined, path: string 
     return () => {
       active = false
     }
-  }, [presetId, path, revision, setVersions])
+  }, [presetId, path, autoUpgrade, revision, setVersions])
   const result = presetId ? versions[presetId] : undefined
   return path && result?.path === path ? result : undefined
 }

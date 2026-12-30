@@ -1,7 +1,17 @@
 import { RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Input, InputNumber, RadioGroup, RadioGroupItem, Slider, Switch, Textarea } from '@cherrystudio/ui'
+import {
+  Button,
+  ControlRow,
+  Input,
+  InputNumber,
+  RadioGroup,
+  RadioGroupItem,
+  Slider,
+  Switch,
+  Textarea
+} from '@cherrystudio/ui'
 
 import { type BaseConfigItem, isOptionsConfigItem } from '../form/baseConfigItem'
 import { fieldRegistry } from './fieldRegistry'
@@ -88,10 +98,12 @@ export function PaintingFieldRenderer({ item, painting, onChange, onGenerateRand
             const optionValue = String(option.value)
             const inputId = `${fieldKey}-${optionValue}`
             return (
-              <label key={optionValue} htmlFor={inputId} className="flex cursor-pointer items-center gap-2 text-sm">
-                <RadioGroupItem id={inputId} value={optionValue} />
+              <ControlRow
+                key={optionValue}
+                htmlFor={inputId}
+                control={<RadioGroupItem id={inputId} value={optionValue} />}>
                 <span>{option.label}</span>
-              </label>
+              </ControlRow>
             )
           })}
         </RadioGroup>
@@ -189,7 +201,7 @@ export function PaintingFieldRenderer({ item, painting, onChange, onGenerateRand
             <label
               key={String(option.value)}
               htmlFor={`${fieldKey}-${option.value}`}
-              className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-2 py-1.5 text-[11px] transition-all ${
+              className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-2 py-1.5 text-[11px] transition-[color,background-color,box-shadow] ${
                 value === String(option.value)
                   ? 'bg-secondary-active text-foreground ring-1 ring-[color:color-mix(in_oklch,var(--foreground)_33.3333%,transparent)]'
                   : 'bg-muted text-foreground-tertiary hover:bg-secondary-hover hover:text-foreground'
@@ -224,7 +236,7 @@ export function PaintingFieldRenderer({ item, painting, onChange, onGenerateRand
             <button
               type="button"
               key={String(option.value)}
-              className={`rounded-[6px] border px-[6px] py-[2px] transition-all ${
+              className={`rounded-[6px] border px-[6px] py-[2px] transition-colors ${
                 value === String(option.value)
                   ? 'border-primary bg-primary text-primary-foreground'
                   : 'border-border bg-background hover:bg-accent'

@@ -53,11 +53,9 @@ const toSourceState = (probe: PathReadability): KnowledgeItemSourceState =>
   probe === 'readable' ? 'rebuildable' : probe
 
 /**
- * Classify what a *restore* would copy out of this base: a file leaf's own material file
- * (`indexedRelativePath ?? relativePath`, copied into the new base), a directory's original folder
- * (`data.source`, rescanned by the new base); note/url carry their content or snapshot. The
- * `unverifiable` state (a transient/permission error rather than a genuine ENOENT) lets restore
- * avoid dropping a source it could not confirm is gone.
+ * Check every file restore copies: the stored document and any processed artifact, or a URL's
+ * captured snapshot. Directories are rescanned. Notes carry their own text, and URLs without
+ * a snapshot are fetched on first index. Only a confirmed missing source skips an item.
  *
  * Deliberately *not* the reindex question — see {@link classifyKnowledgeItemReacquireSource}. A file
  * whose original was deleted still restores perfectly from this base's copy.
@@ -69,12 +67,20 @@ export async function classifyKnowledgeItemRestoreSource(
   if (item.type === 'directory') {
     return toSourceState(await probeKnowledgeSourcePath(item.data.source))
   }
+  if (item.type === 'url' && item.data.relativePath) {
+    return toSourceState(await probeKnowledgeFile(baseId, item.data.relativePath))
+  }
   if (item.type === 'file') {
     // A `preparing` file's bytes are not in this base yet; restore copies its original instead.
-    if (item.status === 'preparing') {
-      return toSourceState(await probeKnowledgeSourcePath(item.data.source))
+    const source =
+      item.status === 'preparing'
+        ? await probeKnowledgeSourcePath(item.data.source)
+        : await probeKnowledgeFile(baseId, item.data.relativePath)
+    if (source === 'missing' || !item.data.indexedRelativePath) {
+      return toSourceState(source)
     }
-    return toSourceState(await probeKnowledgeFile(baseId, toMaterialRelativePath(item)))
+    const artifact = await probeKnowledgeFile(baseId, item.data.indexedRelativePath)
+    return toSourceState(artifact === 'readable' ? source : artifact)
   }
   return 'rebuildable'
 }

@@ -94,7 +94,8 @@ describe('native context migrate-forward', () => {
     ).toEqual({ input_context_id: null, native_input_id: null })
     expect(
       dbh.sqlite.prepare('SELECT runtime_kind, status, native_thread_id FROM agent_session_context').all()
-    ).toEqual([{ runtime_kind: 'pi', status: 'reclaimable', native_thread_id: 'old-native-token' }])
+    ).toEqual([])
+    expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
     expect(
       (dbh.sqlite.pragma('table_info(agent_session_message)') as { name: string }[]).map((column) => column.name)
     ).not.toContain('submission')

@@ -21,6 +21,7 @@ const EXPECTED_SKILL_COMMANDS: Record<CodeCli, string> = {
   [CodeCli.QODER_CLI]: 'qoderclicn -p "<prompt>" -o json --no-session-persistence',
   [CodeCli.GITHUB_COPILOT_CLI]: 'copilot -p "<prompt>" -s --output-format json --no-ask-user',
   [CodeCli.PI]: 'pi --mode json --no-session "<prompt>"',
+  [CodeCli.OMP]: 'omp --mode json --no-session "<prompt>"',
   [CodeCli.HERMES]: 'hermes -z "<prompt>"',
   [CodeCli.MINIMAX_CODE]: 'mcode exec "<prompt>"'
 }

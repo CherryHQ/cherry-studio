@@ -1,8 +1,3 @@
-import {
-  clampHeartbeatIntervalMinutes,
-  isHeartbeatEnabled,
-  normalizeHeartbeatTimeoutMinutes
-} from '@shared/ai/agentHeartbeat'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import {
   type AgentPromptOverrides,
@@ -53,11 +48,9 @@ export interface AgentFormState {
   // configuration.* derived fields we edit in the library UI.
   avatar: string
   permissionMode: string
+  bootstrapDisabled: boolean
   /** Raw multi-line `KEY=VALUE` text; parsed at save time. */
   envVarsText: string
-  heartbeatEnabled: boolean
-  heartbeatInterval: number
-  heartbeatTimeoutMinutes: number
   /** Tri-state driver for `configuration.language`: inherit (undefined), off (null), custom (string). */
   languageMode: AgentLanguageMode
   /** Draft label; only meaningful when `languageMode` is custom. */
@@ -124,14 +117,12 @@ export function buildInitialAgentFormState(agent?: AgentEntity | null, skillIds:
     knowledgeBaseIds: [...(agent?.knowledgeBaseIds ?? [])],
     skillIds: [...skillIds],
     disabledTools: (agent?.disabledTools ?? []).map((name) =>
-      agent?.type === 'pi' || agent?.type === 'pi-durable' ? normalizePiDisabledToolId(name) : name
+      agent?.type === 'pi-durable' ? normalizePiDisabledToolId(name) : name
     ),
     avatar: asString(cfg.avatar),
     permissionMode: asString(cfg.permission_mode),
+    bootstrapDisabled: cfg.bootstrap_disabled === true,
     envVarsText: envVarsToText(cfg.env_vars),
-    heartbeatEnabled: isHeartbeatEnabled(cfg),
-    heartbeatInterval: clampHeartbeatIntervalMinutes(cfg.heartbeat_interval),
-    heartbeatTimeoutMinutes: normalizeHeartbeatTimeoutMinutes(cfg.heartbeat_timeout_minutes),
     ...initialLanguageFields(cfg.language),
     claudeCodeNativePromptEnabled: cfg.claude_code_native_prompt_enabled !== false,
     promptOverrides: { ...cfg.prompt_overrides }
@@ -245,23 +236,12 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
     cfgPatch.permission_mode = normalizePermissionMode(next.permissionMode)
     cfgDirty = true
   }
+  if (baseline.bootstrapDisabled !== next.bootstrapDisabled) {
+    cfgPatch.bootstrap_disabled = next.bootstrapDisabled
+    cfgDirty = true
+  }
   if (baseline.envVarsText !== next.envVarsText) {
     cfgPatch.env_vars = envVarsFromText(next.envVarsText)
-    cfgDirty = true
-  }
-  if (baseline.heartbeatEnabled !== next.heartbeatEnabled) {
-    cfgPatch.heartbeat_enabled = next.heartbeatEnabled
-    cfgDirty = true
-  }
-  if (baseline.heartbeatInterval !== next.heartbeatInterval) {
-    if (next.heartbeatEnabled) {
-      cfgPatch.heartbeat_enabled = true
-    }
-    cfgPatch.heartbeat_interval = next.heartbeatInterval
-    cfgDirty = true
-  }
-  if (baseline.heartbeatTimeoutMinutes !== next.heartbeatTimeoutMinutes) {
-    cfgPatch.heartbeat_timeout_minutes = normalizeHeartbeatTimeoutMinutes(next.heartbeatTimeoutMinutes)
     cfgDirty = true
   }
   if (baseline.claudeCodeNativePromptEnabled !== next.claudeCodeNativePromptEnabled) {
@@ -290,16 +270,8 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
   return { dto }
 }
 
-/** Reply language, heartbeat and env vars in the edit form's shape, so create saves what edit would. */
-export type AgentCreateSettings = Pick<
-  AgentFormState,
-  | 'languageMode'
-  | 'languageCustom'
-  | 'heartbeatEnabled'
-  | 'heartbeatInterval'
-  | 'heartbeatTimeoutMinutes'
-  | 'envVarsText'
-> &
+/** Reply language and env vars in the edit form's shape, so create saves what edit would. */
+export type AgentCreateSettings = Pick<AgentFormState, 'languageMode' | 'languageCustom' | 'envVarsText'> &
   Partial<Pick<AgentFormState, 'claudeCodeNativePromptEnabled'>>
 
 /**

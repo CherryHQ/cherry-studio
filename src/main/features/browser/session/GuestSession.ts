@@ -8,6 +8,7 @@ import { loggerService } from '@logger'
 import { snapshotOptionsSchema } from '@main/ai/mcp/browserToolDefinitions'
 import { type Disposable, Emitter } from '@main/core/lifecycle'
 import type { WebviewAnnotation } from '@shared/types/webviewAnnotation'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   type BrowserDialog,
@@ -30,6 +31,7 @@ import { cdpAllowList, type CdpCommandArgs, type CdpEvent, cdpEventMethods, type
 import { WebMcpTools } from './WebMcpTools'
 
 const logger = loggerService.withContext('GuestSession')
+const truncateText = (text: string, limit: number): string => text.slice(0, clampSurrogateBoundary(text, limit))
 
 export class GuestSession implements Disposable {
   readonly ownership: SessionOwnership['ownership']
@@ -465,8 +467,8 @@ export class GuestSession implements Disposable {
     const candidates = nodes.filter((node) => !node.ignored && node.backendDOMNodeId !== undefined)
     const matches = candidates.slice(0, 100).map((node) => ({
       ref: this.allocateRef(node.backendDOMNodeId!),
-      role: String(node.role?.value ?? '').slice(0, 200),
-      name: String(node.name?.value ?? '').slice(0, 200)
+      role: truncateText(String(node.role?.value ?? ''), 200),
+      name: truncateText(String(node.name?.value ?? ''), 200)
     }))
     this.rememberRefTargets(nodes)
     return { matches, truncated: candidates.length > matches.length }

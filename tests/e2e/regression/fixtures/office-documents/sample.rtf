@@ -1,0 +1,8 @@
+{\rtf1\ansi\deff0{\fonttbl{\f0 Helvetica;}}\f0\fs24
+{\b MP-176 Rich Text Fixture}\par
+This paragraph proves that an RTF data source is converted to readable prose before indexing. The validation label is MP176_RTF_MARKER_72071.\par
+{\i Italic} and {\b bold} runs must not leak RTF control words into the indexed chunks.\par
+Knowledge bases accept .rtf files since the extension whitelist expanded, so the status reaches Ready instead of reporting an unsupported format.\par
+Conversion runs locally through anydoc, which turns the control words into GitHub-flavored Markdown while headings, emphasis and paragraphs survive into the index.\par
+A reader who opens the chunk list should see sentences such as this one, never a raw backslash-prefixed token from the source file.\par
+}

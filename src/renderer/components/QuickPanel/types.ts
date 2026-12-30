@@ -86,10 +86,14 @@ export type QuickPanelFilterFn = (
 export type QuickPanelSortFn = (items: QuickPanelListItem[], searchText: string) => QuickPanelListItem[]
 
 export type QuickPanelOpenOptions = {
-  /** Displayed at the bottom left, similar to a placeholder. */
+  /** Displayed in the header of read-only panels and the footer of other panels. */
   title?: string
+  /** Optional title next to the footer actions. */
+  footerTitle?: string
   /** default: [] */
   list: QuickPanelListItem[]
+  /** More search results may arrive with the next list update. */
+  isLoading?: boolean
   /** Compact actions rendered in the panel footer, outside search and result scrolling. */
   footerActions?: QuickPanelFooterAction[]
   /** default: 0 */
@@ -180,13 +184,15 @@ export interface QuickPanelContextType {
   readonly open: (options: QuickPanelOpenOptions) => void
   readonly close: (action?: QuickPanelCloseAction, searchText?: string) => void
   readonly updateItemSelection: (targetItem: QuickPanelListItem, isSelected: boolean) => void
-  readonly updateList: (newList: QuickPanelListItem[]) => void
+  readonly updateList: (newList: QuickPanelListItem[], options?: { isLoading?: boolean }) => void
   readonly updateFooterActions: (actions: QuickPanelFooterAction[]) => void
   readonly isVisible: boolean
+  readonly isLoading: boolean
   readonly symbol: string
   readonly list: QuickPanelListItem[]
   readonly footerActions?: QuickPanelFooterAction[]
   readonly title?: string
+  readonly footerTitle?: string
   readonly defaultIndex: number
   readonly pageSize: number
   readonly multiple: boolean

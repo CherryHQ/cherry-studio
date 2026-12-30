@@ -1,5 +1,8 @@
+import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+
+import { validate as isUuid } from 'uuid'
 
 import { application } from '@application'
 import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/commands'
@@ -18,14 +21,14 @@ import {
 } from './claudeCode'
 import { LocalRuntimeDriver } from './LocalRuntimeDriver'
 import { listEntries, reclaimStale } from './orphanSessionReclaim'
-import { PiRuntimeDriver } from './pi/PiRuntimeDriver'
 import { PiDurableRuntimeDriver } from './piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from './registry'
 import type {
   AgentRuntimeConnectInput,
   AgentRuntimeConnection,
   AgentSessionRuntimeDriver,
-  OrphanSessionReclaimOptions
+  OrphanSessionReclaimOptions,
+  ValidateSessionOptions
 } from './types'
 import { mintVerifiedStorageReclaim, unlinkVerifiedStorage } from './verifiedStorageUnlink'
 
@@ -47,6 +50,16 @@ function isDirectChildPath(parentDir: string, targetPath: string): boolean {
   return path.dirname(targetPath) === parentDir && targetPath !== parentDir
 }
 
+/** Claude Code session artifacts are always UUID-keyed (`{uuid}.jsonl` and `{uuid}/`); project dirs like `memory/` are never tokens. */
+function extractClaudeSessionToken(entry: Dirent): string | null {
+  const candidate = entry.isDirectory()
+    ? entry.name
+    : entry.isFile() && entry.name.endsWith('.jsonl')
+      ? entry.name.slice(0, -'.jsonl'.length)
+      : null
+  return candidate && isUuid(candidate) ? candidate : null
+}
+
 class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly workspaceRelocation = claudeWorkspaceRelocation
   readonly type = 'claude-code'
@@ -60,7 +73,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
 
   private implementationPromise: Promise<AgentSessionRuntimeDriver> | undefined
 
-  validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): Promise<void> {
+  validateSession(session: AgentSessionEntity, opts?: ValidateSessionOptions): Promise<void> {
     return this.loadImplementation().then((driver) => driver.validateSession(session, opts))
   }
 
@@ -74,6 +87,10 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     input.signal.throwIfAborted()
     if (!driver.fork) throw new AgentSessionForkError('unsupported_checkpoint')
     return driver.fork(input)
+  }
+
+  retryWorkspaceCleanup(usageId: string): Promise<boolean> {
+    return application.get('ClaudeCodeWarmQueryManager').retryWorkspaceCleanup(usageId)
   }
 
   onSessionIdle(sessionId: string): void {
@@ -104,16 +121,11 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     for (const projectEntry of await listEntries(projectsRoot)) {
       if (!projectEntry.isDirectory()) continue
       const projectDir = path.resolve(projectsRoot, projectEntry.name)
+      const seenTokens = new Set<string>()
       for (const entry of await listEntries(projectDir)) {
-        // A project dir holds only `{id}.jsonl` and `{id}/`, so either names the session.
-        // The dir has to stand on its own: its jsonl sibling may already be gone, and
-        // keying solely off the file would strand the transcripts forever.
-        const token = entry.isDirectory()
-          ? entry.name
-          : entry.name.endsWith('.jsonl')
-            ? entry.name.slice(0, -'.jsonl'.length)
-            : null
-        if (!token || keptResumeTokens.has(token)) continue
+        const token = extractClaudeSessionToken(entry)
+        if (!token || seenTokens.has(token) || keptResumeTokens.has(token)) continue
+        seenTokens.add(token)
         for (const target of [path.resolve(projectDir, `${token}.jsonl`), path.resolve(projectDir, token)]) {
           if (await reclaimStale(target, options)) removed.push(target)
         }
@@ -132,11 +144,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
       const projectDir = path.resolve(projectsRoot, projectEntry.name)
       let removedFromProject = false
       for (const entry of await listEntries(projectDir)) {
-        const token = entry.isDirectory()
-          ? entry.name
-          : entry.isFile() && entry.name.endsWith('.jsonl')
-            ? entry.name.slice(0, -'.jsonl'.length)
-            : null
+        const token = extractClaudeSessionToken(entry)
         if (!token || !purgedResumeTokens.has(token)) continue
 
         const target = path.resolve(projectDir, entry.name)
@@ -252,6 +260,5 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
 export function registerRuntimeDrivers(): void {
   runtimeDriverRegistry.register(new LocalRuntimeDriver())
   runtimeDriverRegistry.register(new LazyClaudeCodeRuntimeDriver())
-  runtimeDriverRegistry.register(new PiRuntimeDriver())
   runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
 }

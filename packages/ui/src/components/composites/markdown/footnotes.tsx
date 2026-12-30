@@ -1,12 +1,12 @@
 import type { ComponentPropsWithoutRef } from 'react'
-import type { ExtraProps } from 'streamdown'
+
+import type { ExtraProps } from './types'
 
 export function FootnoteSection({
   children,
   node,
   ...props
 }: ComponentPropsWithoutRef<'section'> & ExtraProps & Record<string, unknown>) {
-  // Streamdown memoizes generated nodes without positions as equal even when their contents change.
   return (
     <section key={JSON.stringify(node)} {...props}>
       {children}
@@ -19,11 +19,10 @@ export function FootnoteLink({
   node,
   ...props
 }: ComponentPropsWithoutRef<'a'> & ExtraProps & Record<string, unknown>) {
-  void node
   return (
     <a
       {...props}
-      className="rounded-sm text-primary underline focus-visible:outline-2 focus-visible:outline-ring"
+      className="rounded-sm text-primary underline"
       onClick={(event) => {
         event.preventDefault()
         const href = event.currentTarget.getAttribute('href')

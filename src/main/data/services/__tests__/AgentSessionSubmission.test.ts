@@ -12,7 +12,6 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
-import { reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 
 describe('message-owned native input bindings', () => {
@@ -99,12 +98,26 @@ describe('message-owned native input bindings', () => {
   )
 
   it('keeps a saved follow-up off the branch until placement and publishes it only once', () => {
+    const beforeUpdatedAt = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, sessionId))
+      .get()!.updatedAt
+    const staleTimestamp = beforeUpdatedAt - 60_000
+    dbh.db.update(agentSessionTable).set({ updatedAt: staleTimestamp }).where(eq(agentSessionTable.id, sessionId)).run()
+
     const id = uuid()
     messages.saveMessage({
       sessionId,
       stageFollowup: true,
       message: { id, role: 'user', data: { parts: [{ type: 'text', text: 'waiting question' }] } }
     })
+    const afterStageUpdatedAt = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, sessionId))
+      .get()!.updatedAt
+    expect(afterStageUpdatedAt).toBe(staleTimestamp)
     expect(messages.getSessionMessage(sessionId, id).data.parts).toEqual([{ type: 'text', text: 'waiting question' }])
     expect(messages.captureHead(sessionId)).toBe(messageId)
     expect(messages.branchTip(sessionId, messageId)).toBe(messageId)
@@ -120,6 +133,37 @@ describe('message-owned native input bindings', () => {
     expect(messages.listSessionMessages(sessionId).items.map((item) => item.id)).toEqual([reply?.id, id, messageId])
   })
 
+  it('preserves session.updatedAt when staging a follow-up and advances it when promoted', () => {
+    const pinnedUpdatedAt = Date.now() - 120_000
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: pinnedUpdatedAt, lastActivityAt: pinnedUpdatedAt })
+      .where(eq(agentSessionTable.id, sessionId))
+      .run()
+
+    const id = uuid()
+    messages.saveMessage({
+      sessionId,
+      stageFollowup: true,
+      message: { id, role: 'user', data: { parts: [{ type: 'text', text: 'staged only' }] } }
+    })
+
+    const afterStage = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, sessionId))
+      .get()!
+    expect(afterStage.updatedAt).toBe(pinnedUpdatedAt)
+
+    messages.publishStagedFollowup(sessionId, id)
+    const afterPromote = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, sessionId))
+      .get()!
+    expect(afterPromote.updatedAt).toBeGreaterThan(pinnedUpdatedAt)
+  })
+
   it('publishes an unplaced withdrawal as an unsent message without assigning a placement', () => {
     const id = uuid()
     messages.saveMessage({
@@ -131,6 +175,61 @@ describe('message-owned native input bindings', () => {
     messages.markUserMessageUnsent(sessionId, id, contextId)
     expect(messages.listSessionMessages(sessionId).items[0]).toMatchObject({ id, status: 'paused', pos: null })
     expect(messages.saveInputTimelinePosition(sessionId, id, contextId)).toBeUndefined()
+  })
+
+  // The withdrawal is durable. A later Delete must work without a live runtime.
+  it('deletes a withdrawn follow-up and restores the previous conversation head', () => {
+    const id = uuid()
+    messages.saveMessage({
+      sessionId,
+      stageFollowup: true,
+      message: { id, role: 'user', data: { parts: [{ type: 'text', text: 'queued' }] } }
+    })
+    prepareNativeSubmission(sessionId, id, contextId)
+    expect(() => messages.deleteSessionMessage(sessionId, id)).toThrow('native input binding')
+    messages.markUserMessageUnsent(sessionId, id, contextId)
+    expect(messages.captureHead(sessionId)).toBe(id)
+    messages.deleteSessionMessage(sessionId, id)
+    expect(messages.hasSessionMessage(sessionId, id)).toBe(false)
+    expect(messages.captureHead(sessionId)).toBe(messageId)
+    expect(messages.hasContextInput(sessionId, contextId)).toBe(false)
+  })
+
+  it('restores the withdrawn binding if deletion rolls back', () => {
+    prepareNativeSubmission(sessionId, messageId, contextId)
+    messages.markUserMessageUnsent(sessionId, messageId, contextId)
+    expect(() =>
+      application.get('DbService').withWriteTx((tx) => {
+        messages.deleteSessionMessageTx(tx, sessionId, messageId)
+        throw new Error('rollback')
+      })
+    ).toThrow('rollback')
+    expect(messages.inputBinding(sessionId, messageId)?.contextId).toBe(contextId)
+    expect(messages.getSessionMessage(sessionId, messageId).status).toBe('paused')
+  })
+
+  it('protects a paused input with a legacy reply linked only by parent', () => {
+    prepareNativeSubmission(sessionId, messageId, contextId)
+    messages.markUserMessageUnsent(sessionId, messageId, contextId)
+    messages.saveMessage({
+      sessionId,
+      parentId: messageId,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    expect(() => messages.deleteSessionMessage(sessionId, messageId)).toThrow('native input binding')
+    expect(messages.inputBinding(sessionId, messageId)?.contextId).toBe(contextId)
+  })
+
+  it('keeps a native receipt locked even if a user row is paused', () => {
+    prepareNativeSubmission(sessionId, messageId, contextId)
+    messages.markUserMessageUnsent(sessionId, messageId, contextId)
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ nativeInputId: 'receipt' })
+      .where(eq(agentSessionMessageTable.id, messageId))
+      .run()
+    expect(() => messages.deleteSessionMessage(sessionId, messageId)).toThrow('native input binding')
+    expect(messages.inputBinding(sessionId, messageId)?.nativeInputId).toBe('receipt')
   })
 
   it('holds legacy inputs still found in the native inbox and attaches them in placement order', () => {
@@ -252,7 +351,7 @@ describe('message-owned native input bindings', () => {
     })
     const other = application
       .get('DbService')
-      .withWriteTx((tx) => reservePiBranchTx(tx, sessionId, edited.id, 'other-thread'))
+      .withWriteTx((tx) => reserveDurableBranchTx(tx, sessionId, edited.id, 'other-thread'))
     contexts.activateContext(other.id, 'other-thread', { supersedeSession: false })
     expect(messages.saveInputTimelinePosition(sessionId, messageId, other.id)).toBeUndefined()
     expect(messages.inputBinding(sessionId, messageId)).toEqual({ contextId, nativeInputId: null })
@@ -264,7 +363,7 @@ describe('message-owned native input bindings', () => {
     const legacyAssistant = uuid()
     const legacyCtx = contexts.reserveBranchTx(dbh.db, {
       sessionId,
-      runtimeKind: 'pi',
+      runtimeKind: 'claude-code',
       nativeThreadId: 'legacy-session',
       status: 'active'
     })
@@ -359,7 +458,7 @@ describe('message-owned native input bindings', () => {
       .set({ replyId: reply.id })
       .where(eq(agentSessionMessageTable.id, durableInput.id))
       .run()
-    expect(messages.findCrashOrphanedAssistantMessages(['pi'])).toEqual([])
+    expect(messages.findCrashOrphanedAssistantMessages(['claude-code'])).toEqual([])
   })
 
   it('cascades the input binding with its owning session without preventing permanent deletion', () => {
