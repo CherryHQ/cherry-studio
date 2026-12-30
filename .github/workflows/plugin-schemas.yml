@@ -51,6 +51,9 @@ jobs:
           pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive,officialTrust,officialDownload}.test.ts scripts/official-plugins/{schemas,package,release,community,registry}.test.ts
       - name: Check the plugin CLI and Vite adapter
         run: pnpm exec vitest run packages/plugin-cli/tests/*.test.ts
+      - name: Build an independent project with the packaged plugin tools
+        run: pnpm --filter @cherrystudio/plugin-cli test:package
+
       - name: Check plugin selection and reject changed outputs
         run: bash scripts/official-plugins/reproduce.test.sh
       - name: Reproduce each official plugin and test publication locally

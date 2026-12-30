@@ -8,7 +8,7 @@ import { maxTarballBytes } from '@cherrystudio/agent-plugin-format/archive'
 import { previewCommunityPackage } from '@cherrystudio/agent-plugin-format/community'
 import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
 
-import { readRegularFile } from './package'
+import { readRegularFile } from '../../packages/plugin-cli/src/archive'
 import { buildIndex, pluginIdFor, type RecordEntry, recordSchema, resolvePin } from './registry'
 
 function readRecords(root: string) {

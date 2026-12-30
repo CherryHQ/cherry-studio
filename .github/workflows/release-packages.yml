@@ -17,6 +17,8 @@ on:
       - "packages/remote-transport/**"
       - "packages/gen-ui-protocol/**"
       - "packages/plugin-sdk/**"
+      - "packages/plugin-cli/**"
+      - "packages/agent-plugin-format/**"
       - "packages/ui/package.json"
       - "packages/cherry-avatar/**"
   workflow_dispatch:
@@ -85,6 +87,9 @@ jobs:
         run: |
           pnpm --filter @cherrystudio/ui pack --out "$RUNNER_TEMP/ui.tgz" --json > "$RUNNER_TEMP/ui-pack.json"
           node scripts/release/check-ui-package.mjs "$RUNNER_TEMP/ui.tgz" "$UI_VERSION"
+
+      - name: Build an independent project with the packaged plugin tools
+        run: pnpm --filter @cherrystudio/plugin-cli test:package
 
       - name: Check Web Search Package
         run: |
