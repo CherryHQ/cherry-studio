@@ -109,6 +109,8 @@ Each plugin tests its own built behavior, including actions, settings, UI contri
 
 ### Publication and trust
 
+The [Changesets proposal](../../proposed/process/2026-12-30-official-plugin-changesets.md) revisits release triggers, approval and npm readback timing.
+
 The package tooling owns the npm layout, file limits and integrity checks. It can pack and verify a local build without a publisher, network access or an installed plugin. The publisher signs catalog entries for those bytes. The downloader, installer and activation service consume them unchanged. Only the host decides whether to admit a package.
 
 Anyone may submit source through a PR. Only reviewed plugin source merged under `plugins/` on protected `CherryHQ/cherry-studio` main and released by `plugin-release.yml` is eligible. A manifest, external artifact URL, npm owner or package name alone grants no official status. CI generates discovery data in `CherryHQ/cherry-studio-plugins` from approved releases. No publisher registry or second hand-edited list is required.
