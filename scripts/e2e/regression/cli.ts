@@ -173,13 +173,21 @@ async function launchCommand(): Promise<void> {
     if (run.metadata.platform === 'macos') prepareHostedMacRuntimeKeychain(paths)
   }
   const profile = 'authenticated'
+  const startupDiagnostics =
+    run.metadata.mode === 'branch' &&
+    run.metadata.platform === 'macos' &&
+    run.metadata.providerMode === 'mock' &&
+    run.metadata.task === 'startup-smoke' &&
+    process.env.GITHUB_ACTIONS === 'true' &&
+    process.env.RUNNER_ENVIRONMENT === 'github-hosted'
   try {
     await launchApp(paths, {
       mode: run.metadata.mode,
       platform: run.metadata.platform,
       profile,
       runKey,
-      targetRoot
+      targetRoot,
+      startupDiagnostics
     })
   } catch (error) {
     if (run.metadata.mode === 'branch' && run.metadata.platform === 'macos') {

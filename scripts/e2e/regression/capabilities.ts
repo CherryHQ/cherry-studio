@@ -58,8 +58,7 @@ function probeDesktopAutomation(platform: Platform): CapabilityResult {
   }
 }
 
-function probeScreenCapture(platform: Platform, paths: RunPaths): CapabilityResult {
-  const outputPath = join(paths.evidence, 'capability-screen.png')
+export function captureDesktopScreen(platform: Platform, outputPath: string): CapabilityResult {
   try {
     if (platform === 'macos') {
       execFileSync('screencapture', ['-x', outputPath], { stdio: 'ignore', timeout: 15_000 })
@@ -102,7 +101,7 @@ function probeLanInterface(): CapabilityResult {
 
 export function probeCapabilities(platform: Platform, paths: RunPaths): Record<string, CapabilityResult> {
   const desktopAutomation = probeDesktopAutomation(platform)
-  const screenCapture = probeScreenCapture(platform, paths)
+  const screenCapture = captureDesktopScreen(platform, join(paths.evidence, 'capability-screen.png'))
   const directCdp = commandAvailable(process.execPath, [
     '-e',
     "require.resolve('ws'); process.stdout.write('Direct CDP connection available')"

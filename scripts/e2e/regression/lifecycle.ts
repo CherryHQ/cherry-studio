@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
+import { captureDesktopScreen } from './capabilities'
 import type { InstallationRecord } from './installation'
 import { macRuntimeExecutable } from './macRuntime'
 import type { RunPaths } from './paths'
@@ -246,6 +247,7 @@ export async function launchApp(
     restartCount?: number
     readyTimeoutMs?: number
     locale?: string
+    startupDiagnostics?: boolean
   }
 ): Promise<AppRecord> {
   if (existsSync(paths.appRecord)) await stopOwnedApp(paths)
@@ -260,6 +262,11 @@ export async function launchApp(
     )
   const targetRoot = resolve(options.targetRoot)
   const spec = getLaunchSpec(paths, options.mode, targetRoot, options.profile, options.locale)
+  if (options.startupDiagnostics) {
+    spec.environment.CS_DIAGNOSTICS = '1'
+    spec.environment.CSLOGGER_MAIN_LEVEL = 'debug'
+    spec.environment.CSLOGGER_MAIN_SHOW_MODULES = 'Lifecycle,VaultService'
+  }
   const logFd = openSync(spec.logPath, 'a', 0o600)
   appendFileSync(spec.logPath, `\n[${new Date().toISOString()}] Launching ${spec.command} ${spec.args.join(' ')}\n`)
   const child = spawn(spec.command, spec.args, {
@@ -306,6 +313,10 @@ export async function launchApp(
     return record
   } catch (error) {
     logLifecycleStage(launchRecord, 'launch-failed')
+    if (options.startupDiagnostics) {
+      const screen = captureDesktopScreen(options.platform, join(paths.evidence, 'launch-failure-screen.png'))
+      appendFileSync(spec.logPath, `[launch-failure] ${screen.detail}\n`)
+    }
     if (child.exitCode === null && !isAlive(child.pid)) {
       await new Promise<void>((resolve) => {
         const finish = () => {
