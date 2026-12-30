@@ -35,6 +35,16 @@ async function openCodeTool(page: Page, name: string): Promise<void> {
     .click()
 }
 
+async function selectCustomAgentServiceModel(codeView: Locator, modelName: string): Promise<void> {
+  const models = codeView.getByRole('region', { name: 'Models', exact: true })
+  await models.getByRole('button', { name: 'Search', exact: true }).click()
+  await models.getByRole('textbox', { name: 'Search models...', exact: true }).fill(CUSTOM_CHAT_PROVIDER)
+  await expect(models.getByRole('button', { name: CUSTOM_CHAT_PROVIDER, exact: true })).toBeVisible()
+  const model = models.getByRole('button', { name: modelName, exact: true })
+  await model.click()
+  await expect(model).toHaveAttribute('aria-pressed', 'true')
+}
+
 async function configureTool(page: Page, model: string, provider: string): Promise<void> {
   const codeView = page.locator('[data-ui~="code.view"]:visible').first()
   const providerCard: Locator = codeView
@@ -98,14 +108,7 @@ test(...caseDefinition('CODE-01'), async ({ app, mainWindow: page }) => {
   await expect(terminal.or(legacyLaunch)).toBeVisible({ timeout: 30_000 })
   if (await terminal.isVisible()) {
     await expect(terminal).toBeEnabled({ timeout: 30_000 })
-    const models = codeView.getByRole('region', { name: 'Models', exact: true })
-    await models.getByRole('button', { name: 'Search', exact: true }).click()
-    await models
-      .getByRole('textbox', { name: 'Search models...', exact: true })
-      .fill(app.config.customProvider.chatModel)
-    const model = models.getByRole('button', { name: app.config.customProvider.chatModel, exact: true })
-    await model.click()
-    await expect(model).toHaveAttribute('aria-pressed', 'true')
+    await selectCustomAgentServiceModel(codeView, app.config.customProvider.chatModel)
     await launchWithWorkspace(app, page, terminal)
   } else {
     await configureTool(page, app.config.customProvider.chatModel, 'Unified Gateway')
@@ -221,14 +224,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
         await openCodeTool(page, 'OpenClaw')
       }
       await expect(enable).toBeChecked()
-      const models = codeView.getByRole('region', { name: 'Models', exact: true })
-      await models.getByRole('button', { name: 'Search', exact: true }).click()
-      await models
-        .getByRole('textbox', { name: 'Search models...', exact: true })
-        .fill(app.config.customProvider.chatModel)
-      const model = models.getByRole('button', { name: app.config.customProvider.chatModel, exact: true })
-      await model.click()
-      await expect(model).toHaveAttribute('aria-pressed', 'true')
+      await selectCustomAgentServiceModel(codeView, app.config.customProvider.chatModel)
       await expect(startService).toBeEnabled()
     } else {
       await configureTool(page, app.config.customProvider.chatModel, CUSTOM_CHAT_PROVIDER)

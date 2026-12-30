@@ -199,6 +199,8 @@ async function verifyStreamFailure(
   const recoveryText = 'The light leaves the raindrop.'
   let page = mainWindow
   let assistantId: string | undefined
+  let providerCreated = false
+  let scenarioError: unknown
   const diagnostics: Record<string, unknown> = { observations: [] }
   const observations = diagnostics.observations as unknown[]
   const observe = async (messageId: string, topicId: string) => {
@@ -295,6 +297,7 @@ async function verifyStreamFailure(
       { providerId, baseUrl: server.baseUrl, endpoint }
     )
     expect(provider.status).toBe(201)
+    providerCreated = true
     const enabled = await page.evaluate(
       (providerId) =>
         window.api.dataApi.request({
@@ -541,6 +544,7 @@ async function verifyStreamFailure(
       contentType: 'image/png'
     })
   } catch (error) {
+    scenarioError = error
     diagnostics.failure = String(error)
     try {
       await testInfo.attach(`${caseId} restart diagnostics`, {
@@ -560,27 +564,50 @@ async function verifyStreamFailure(
     }
     throw error
   } finally {
-    await server.close()
-    page = await app.mainWindow()
-    await page.evaluate(
-      async ({ assistantId, providerId, namingEnabled }) => {
-        await window.api.preference.set('topic.naming.enabled', namingEnabled)
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
-        await window.api.dataApi.request({
-          id: `${providerId}-delete`,
-          method: 'DELETE',
-          path: `/providers/${providerId}`
+    try {
+      await server.close()
+      page = await app.mainWindow()
+      await page.evaluate((enabled) => window.api.preference.set('topic.naming.enabled', enabled), namingEnabled)
+      if (assistantId) {
+        // A persisted reply can precede the terminal dispatch that releases the topic for deletion.
+        await expect
+          .poll(() => hasOwnedAppActiveTasks(app.record), {
+            message: `${caseId} must release main-process activity before fixture cleanup`
+          })
+          .toBe(false)
+      }
+      const cleanup = await page.evaluate(
+        async ({ assistantId, providerId, providerCreated }) => {
+          const assistant = assistantId
+            ? ((await window.api.ipcApi.request('trash.assistant.delete_permanently', {
+                assistantId,
+                deleteTopics: true
+              })) as IpcResult<{ deleted: boolean }>)
+            : undefined
+          const provider = providerCreated
+            ? await window.api.dataApi.request({
+                id: `${providerId}-delete`,
+                method: 'DELETE',
+                path: `/providers/${providerId}`
+              })
+            : undefined
+          return { assistant, providerStatus: provider?.status }
+        },
+        { assistantId, providerId, providerCreated }
+      )
+      if (assistantId) {
+        expect(cleanup.assistant, `${caseId} must permanently remove the case-owned assistant`).toMatchObject({
+          ok: true,
+          data: { deleted: true }
         })
-      },
-      { assistantId, providerId, namingEnabled }
-    )
+      }
+      if (providerCreated) expect(cleanup.providerStatus, `${caseId} must remove the case-owned provider`).toBe(204)
+    } catch (cleanupError) {
+      if (scenarioError !== undefined) {
+        throw new AggregateError([scenarioError, cleanupError], `${caseId} failed in the scenario and cleanup`)
+      }
+      throw cleanupError
+    }
   }
 }
 
