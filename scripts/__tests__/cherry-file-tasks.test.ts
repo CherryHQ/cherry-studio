@@ -1,0 +1,533 @@
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import os from 'node:os'
+import path from 'node:path'
+
+import JSZip from 'jszip'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+const projectRoot = path.resolve(import.meta.dirname, '../..')
+const script = path.join(
+  projectRoot,
+  'resources/builtin-agents/cherry-assistant/.claude/skills/cherry-file-tasks/scripts/file-tasks.mjs'
+)
+// The app runs the script on its bundled Bun. Set this to a Bun binary to run the same cases there.
+const runtime = process.env.CHERRY_FILE_TASKS_RUNTIME ?? process.execPath
+const ExcelJS = createRequire(path.join(projectRoot, 'packages/file-preview/package.json'))('exceljs')
+const MARKER = 'SECRET-MARKER-7f3a'
+
+let root: string
+let downloads: string
+let workspace: string
+let agentData: string
+
+beforeEach(() => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'file-tasks-')))
+  downloads = path.join(root, 'home', 'Downloads')
+  workspace = path.join(root, 'workspace')
+  agentData = path.join(root, 'agent')
+  for (const directory of [downloads, workspace, agentData, path.join(root, 'userdata')])
+    fs.mkdirSync(directory, { recursive: true })
+})
+
+afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+
+interface Result {
+  status: number | null
+  text: string
+  /** Every printed object, merged; the names used below occur once per run. */
+  facts: Record<string, any>
+  rows: any[][]
+}
+
+function run(args: string[], runtimeArgs: string[] = []): Result {
+  const home = path.join(root, 'home')
+  const { status, stdout, stderr } = spawnSync(runtime, [...runtimeArgs, script, ...args], {
+    cwd: workspace,
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      TMPDIR: process.env.TMPDIR,
+      HOME: home,
+      USERPROFILE: home,
+      CHERRY_STUDIO_AGENT_DATA_DIR: agentData,
+      CHERRY_STUDIO_DOWNLOADS_DIR: downloads,
+      CHERRY_STUDIO_USER_DATA_DIR: path.join(root, 'userdata')
+    }
+  })
+  const lines = stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+  return {
+    status,
+    text: stdout + stderr,
+    facts: Object.assign({}, ...lines.filter((line) => !Array.isArray(line))),
+    rows: lines.filter((line) => Array.isArray(line))
+  }
+}
+
+/** Creates a file whose modification day is `day` of March 2026. */
+function put(name: string, content = name, day = 1, directory = downloads): string {
+  const file = path.join(directory, name)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, content)
+  const time = new Date(2026, 2, day, 12)
+  fs.utimesSync(file, time, time)
+  return file
+}
+
+/** Every path below a folder with its kind and content. */
+function snapshot(folder = downloads): Record<string, string> {
+  return Object.fromEntries(
+    fs
+      .readdirSync(folder, { recursive: true, withFileTypes: true })
+      .map((entry): [string, string] => {
+        const file = path.join(entry.parentPath, entry.name)
+        const value = entry.isSymbolicLink()
+          ? `link to ${fs.readlinkSync(file)}`
+          : entry.isDirectory()
+            ? 'folder'
+            : `file ${fs.readFileSync(file, 'utf8')}`
+        return [path.relative(folder, file).split(path.sep).join('/'), value]
+      })
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+  )
+}
+
+function makePlan(request: object, scanArguments = ['--downloads']): Result {
+  const scan = run(['scan', ...scanArguments])
+  expect(scan.facts.ok).toBe(true)
+  fs.writeFileSync(scan.facts.next.write_plan_to, JSON.stringify({ lang: 'en', ...request }))
+  return run(['plan', '--scan', scan.facts.scan])
+}
+
+const byType = (name: string, ...types: string[]) => ({ name, types })
+const tidy = (...folders: object[]) => makePlan({ task: 'tidy', folders })
+const storedPlan = (id: string) => path.join(agentData, 'file-tasks', 'plans', `${id}.json`)
+const record = (id: string) => path.join(agentData, 'file-tasks', 'records', `${id}.jsonl`)
+
+async function readSheet(file: string) {
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.readFile(file)
+  return workbook.worksheets[0]
+}
+
+describe('tidying a folder', () => {
+  it('moves only what the plan names, lists every file, and puts everything back', async () => {
+    put('photo one.jpg')
+    put("it's $HOME & 发票 (1).jpg")
+    put('report.pdf', 'same', 1)
+    put('report copy.pdf', 'same', 2)
+    put('notes.txt')
+    put('.hidden')
+    put('sub/inner.jpg')
+    const before = snapshot()
+
+    const plan = tidy(byType('Pictures', 'jpg'), byType('Documents', 'pdf'), { name: 'Duplicates', duplicates: true })
+    expect(snapshot()).toEqual(before)
+
+    const applied = run(['apply', '--plan', plan.facts.plan])
+    expect(applied.facts).toMatchObject({ ok: true, moved: 4, not_moved: 0 })
+    expect(snapshot()).toEqual({
+      '.hidden': 'file .hidden',
+      Documents: 'folder',
+      'Documents/report.pdf': 'file same',
+      Duplicates: 'folder',
+      'Duplicates/report copy.pdf': 'file same',
+      Pictures: 'folder',
+      "Pictures/it's $HOME & 发票 (1).jpg": "file it's $HOME & 发票 (1).jpg",
+      'Pictures/photo one.jpg': 'file photo one.jpg',
+      'notes.txt': 'file notes.txt',
+      sub: 'folder',
+      'sub/inner.jpg': 'file sub/inner.jpg'
+    })
+
+    const sheet = await readSheet(applied.facts.list)
+    expect(path.dirname(applied.facts.list)).toBe(workspace)
+    const listed = new Map<string, string>()
+    sheet.eachRow((row: any, index: number) => {
+      if (index > 1) listed.set(row.getCell(2).value, row.getCell(3).value)
+    })
+    expect(listed.size).toBe(4)
+    for (const [from, to] of listed) {
+      expect(fs.existsSync(from)).toBe(false)
+      expect(fs.existsSync(to)).toBe(true)
+    }
+
+    expect(run(['undo', '--plan', plan.facts.plan]).facts).toMatchObject({ ok: true, put_back: 4, not_put_back: 0 })
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('refuses a plan whose target names are taken, also in another case or Unicode form', () => {
+    put('Caf\u00e9.TXT', 'new')
+    put('Texts/cafe\u0301.txt', 'old')
+    const before = snapshot()
+    expect(tidy(byType('Texts', 'txt')).facts).toMatchObject({ ok: false, error: 'target_exists', count: 1 })
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('keeps both files when a target name is taken after the plan was made', () => {
+    put('a.txt', 'mine')
+    put('b.txt', 'other')
+    const { plan } = tidy(byType('Texts', 'txt')).facts
+    put('Texts/a.txt', 'came later')
+    const applied = run(['apply', '--plan', plan])
+    expect(applied.facts).toMatchObject({ ok: true, moved: 1, not_moved: 1 })
+    expect(applied.rows).toContainEqual(['name_taken', 'a.txt'])
+    expect(snapshot()).toMatchObject({ 'a.txt': 'file mine', 'Texts/a.txt': 'file came later' })
+  })
+
+  // Catches a check followed by a separate replacing move, which loses a file that arrives in between.
+  it.skipIf(process.env.CHERRY_FILE_TASKS_RUNTIME)('keeps a file that takes the target name at the last moment', () => {
+    put('a.txt', 'mine')
+    const { plan } = tidy(byType('Texts', 'txt')).facts
+    const preload = path.join(root, 'race.mjs')
+    fs.writeFileSync(
+      preload,
+      `import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+for (const name of ['linkSync', 'renameSync', 'copyFileSync']) {
+  const original = fs[name]
+  fs[name] = (from, to, ...rest) => {
+    fs.writeFileSync(to, 'came first')
+    return original(from, to, ...rest)
+  }
+}
+syncBuiltinESMExports()`
+    )
+    const applied = run(['apply', '--plan', plan], ['--import', `file://${preload}`])
+    expect(applied.rows).toContainEqual(['name_taken', 'a.txt'])
+    expect(snapshot()).toMatchObject({ 'a.txt': 'file mine', 'Texts/a.txt': 'file came first' })
+  })
+
+  it('leaves downloads in progress and files changed since the scan alone, and names them', () => {
+    put('movie.mkv', 'half')
+    put('movie.mkv.part', '')
+    put('setup.exe.crdownload')
+    put('draft.txt', 'first')
+    put('done.txt')
+    const scan = run(['scan', '--downloads'])
+    expect(scan.facts.left_alone.still_downloading).toBe(3)
+    fs.writeFileSync(
+      scan.facts.next.write_plan_to,
+      JSON.stringify({ task: 'tidy', folders: [byType('Texts', 'txt'), byType('Videos', 'mkv')] })
+    )
+    const { plan } = run(['plan', '--scan', scan.facts.scan]).facts
+    fs.writeFileSync(path.join(downloads, 'draft.txt'), 'second version')
+    const applied = run(['apply', '--plan', plan])
+    expect(applied.rows).toContainEqual(['changed', 'draft.txt'])
+    expect(snapshot()).toMatchObject({
+      'Texts/done.txt': 'file done.txt',
+      'draft.txt': 'file second version',
+      'movie.mkv': 'file half',
+      'movie.mkv.part': 'file ',
+      'setup.exe.crdownload': 'file setup.exe.crdownload'
+    })
+  })
+
+  it('leaves links where they are', () => {
+    const target = put('target.txt', 'outside', 1, path.join(root, 'outside'))
+    put('a.txt')
+    fs.symlinkSync(target, path.join(downloads, 'link.txt'))
+    const scan = run(['scan', '--downloads'])
+    expect(scan.facts).toMatchObject({ files: 1, left_alone: { links: 1 } })
+    expect(scan.text).not.toContain('link.txt')
+    run(['apply', '--plan', tidy(byType('Texts', 'txt')).facts.plan])
+    expect(snapshot()).toEqual({ Texts: 'folder', 'Texts/a.txt': 'file a.txt', 'link.txt': `link to ${target}` })
+  })
+
+  it('does not move a file through a link that took the place of a subfolder', () => {
+    const outside = path.join(root, 'outside')
+    put('target.txt', 'outside', 1, outside)
+    put('a.txt')
+    const { plan } = tidy(byType('Texts', 'txt')).facts
+    fs.symlinkSync(outside, path.join(downloads, 'Texts'), process.platform === 'win32' ? 'junction' : 'dir')
+    const applied = run(['apply', '--plan', plan])
+    expect(applied.facts).toMatchObject({ ok: false, error: 'folder_name_taken', moved: 0 })
+    expect(applied.status).toBe(1)
+    expect(fs.readdirSync(outside)).toEqual(['target.txt'])
+    expect(snapshot()).toMatchObject({ 'a.txt': 'file a.txt' })
+  })
+
+  it('stays within 500 files a round, oldest first, and says how many remain', () => {
+    for (let index = 0; index < 505; index++) put(`f${index}.txt`, `${index}`, index < 5 ? 20 : 1)
+    const first = tidy(byType('Texts', 'txt'))
+    expect(first.facts.files).toBe(500)
+    expect(run(['apply', '--plan', first.facts.plan]).facts).toMatchObject({ moved: 500 })
+    expect(Object.keys(snapshot()).filter((name) => !name.startsWith('Texts'))).toHaveLength(5)
+    expect(snapshot()).toMatchObject({ 'f0.txt': 'file 0' })
+    expect(run(['scan', '--downloads']).facts).toMatchObject({ files: 5, remaining: 0 })
+  })
+
+  it('keeps the scan of long names below the shell output limit and counts the rest', () => {
+    for (let index = 0; index < 400; index++) put(`${'长'.repeat(60)}${index}.txt`)
+    const scan = run(['scan', '--downloads'])
+    expect(Buffer.byteLength(scan.text)).toBeLessThan(50_000)
+    expect(scan.facts.listed + scan.facts.remaining).toBe(400)
+    expect(scan.facts.remaining).toBeGreaterThan(0)
+  })
+})
+
+describe('an interrupted run', () => {
+  it('stops at the first unexpected failure, reports what moved, and undoes it', () => {
+    put('1.txt', '1', 1)
+    put('2.jpg', '2', 2)
+    put('3.txt', '3', 3)
+    const before = snapshot()
+    const { plan } = tidy(byType('Texts', 'txt'), byType('Pictures', 'jpg')).facts
+    fs.writeFileSync(path.join(downloads, 'Pictures'), 'a file where the folder should go')
+    expect(run(['apply', '--plan', plan]).facts).toMatchObject({ ok: false, moved: 1, not_moved: 2 })
+
+    const status = run(['status', '--plan', plan])
+    expect(status.facts).toMatchObject({ moved: 1, waiting: 2 })
+    expect(status.rows).toContainEqual(['moved', '1.txt', 'Texts/1.txt'])
+
+    fs.rmSync(path.join(downloads, 'Pictures'))
+    expect(run(['undo', '--plan', plan]).facts).toMatchObject({ ok: true, put_back: 1 })
+    expect(snapshot()).toEqual(before)
+  })
+
+  /** The state a crash leaves between adding the new name and removing the old one. */
+  function crashHalfway(): { plan: string; before: Record<string, string> } {
+    put('1.txt', '1', 1)
+    put('2.txt', '2', 2)
+    const before = snapshot()
+    const { plan } = tidy(byType('Texts', 'txt')).facts
+    fs.mkdirSync(path.join(downloads, 'Texts'))
+    fs.linkSync(path.join(downloads, '1.txt'), path.join(downloads, 'Texts', '1.txt'))
+    fs.mkdirSync(path.dirname(record(plan)), { recursive: true })
+    fs.writeFileSync(record(plan), '\n{"folder":"Texts"}\n{"command":"apply","file":0,"step":"start"}\n{"command":"app')
+    return { plan, before }
+  }
+
+  it('finishes a move that a crash cut in half', () => {
+    const { plan } = crashHalfway()
+    expect(run(['status', '--plan', plan]).facts).toMatchObject({ moved: 1, waiting: 1 })
+    expect(run(['apply', '--plan', plan]).facts).toMatchObject({ ok: true, moved: 2 })
+    expect(snapshot()).toEqual({ Texts: 'folder', 'Texts/1.txt': 'file 1', 'Texts/2.txt': 'file 2' })
+  })
+
+  it('undoes a move that a crash cut in half', () => {
+    const { plan, before } = crashHalfway()
+    expect(run(['undo', '--plan', plan]).facts).toMatchObject({ ok: true, not_put_back: 0 })
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('leaves a file in place when its old name was taken again, and says so', () => {
+    put('a.txt', 'mine')
+    const { plan } = tidy(byType('Texts', 'txt')).facts
+    run(['apply', '--plan', plan])
+    put('a.txt', 'newer')
+    const undone = run(['undo', '--plan', plan])
+    expect(undone.facts).toMatchObject({ put_back: 0, not_put_back: 1 })
+    expect(undone.rows).toContainEqual(['name_taken', 'Texts/a.txt'])
+    expect(snapshot()).toMatchObject({ 'a.txt': 'file newer', 'Texts/a.txt': 'file mine' })
+  })
+})
+
+describe('renaming files', () => {
+  it('numbers files by date without reusing a taken name, and restores the names', () => {
+    put('IMG_1.JPG', 'one', 1)
+    put('scan.tar.gz', 'two', 1)
+    put('2026-03-01-01.jpg', 'already named', 1)
+    put('later.png', 'three', 2)
+    const before = snapshot()
+    const { plan } = makePlan({ task: 'rename', pattern: '{date}-{number}' }, ['--folder', downloads]).facts
+    expect(run(['apply', '--plan', plan]).facts).toMatchObject({ ok: true, renamed: 3 })
+    const after = snapshot()
+    expect(Object.values(after).sort()).toEqual(Object.values(before).sort())
+    expect(after).toMatchObject({ '2026-03-01-01.jpg': 'file already named', '2026-03-02-01.png': 'file three' })
+    expect(Object.keys(after).every((name) => /^2026-03-0[12]-\d{2}\.(?:jpg|JPG|tar\.gz|png)$/.test(name))).toBe(true)
+    run(['undo', '--plan', plan])
+    expect(snapshot()).toEqual(before)
+  })
+
+  it.each([
+    ['another extension', { 1: 'a.exe' }, 'extension_changed'],
+    ['a path', { 1: '../a.txt' }, 'bad_name'],
+    ['a reserved Windows name', { 1: 'con.txt' }, 'bad_name'],
+    ['a trailing dot', { 1: 'a.txt.' }, 'bad_name'],
+    ['one name for two files', { 1: 'c.txt', 2: 'C.txt' }, 'target_exists']
+  ])('refuses %s', (_, names, error) => {
+    put('a.txt', 'a', 1)
+    put('b.txt', 'b', 2)
+    expect(makePlan({ task: 'rename', names }).facts).toMatchObject({ ok: false, error })
+  })
+})
+
+describe('stored plans', () => {
+  it('does not run a plan that changed after it was stored', () => {
+    put('a.txt')
+    put('b.txt')
+    const { plan } = tidy({ name: 'Texts', files: [1] }).facts
+    const before = snapshot()
+    const file = storedPlan(plan)
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('a.txt', 'b.txt'))
+    expect(run(['apply', '--plan', plan]).facts).toMatchObject({ ok: false, error: 'plan_changed' })
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('does not run a plan that reaches outside its folder, even under a matching digest', () => {
+    const stat = fs.lstatSync(put('a.txt'), { bigint: true })
+    const text = JSON.stringify({
+      task: 'rename',
+      lang: 'en',
+      folder: downloads,
+      files: [{ from: 'a.txt', to: null, name: '../a.txt', id: `${stat.size}:${stat.mtimeNs}:${stat.ino}` }]
+    })
+    const id = createHash('sha256').update(text).digest('hex').slice(0, 32)
+    fs.mkdirSync(path.dirname(storedPlan(id)), { recursive: true })
+    fs.writeFileSync(storedPlan(id), text)
+    expect(run(['apply', '--plan', id]).facts).toMatchObject({ ok: false, error: 'plan_broken' })
+    expect(fs.existsSync(path.join(downloads, 'a.txt'))).toBe(true)
+  })
+})
+
+describe('folders', () => {
+  it('refuses the disk root, the home folder and the data of Cherry Studio', () => {
+    const inside = path.join(root, 'userdata', 'Files')
+    fs.mkdirSync(inside)
+    for (const folder of [path.parse(root).root, path.join(root, 'home'), path.join(root, 'userdata'), inside])
+      expect(run(['scan', '--folder', folder]).facts, folder).toEqual({ ok: false, error: 'folder_not_allowed' })
+  })
+
+  // Root ignores permission bits, and Windows does not have them.
+  it.skipIf(!process.getuid?.())('says that a folder cannot be read without quoting the system', () => {
+    fs.chmodSync(downloads, 0)
+    try {
+      const scan = run(['scan', '--downloads'])
+      expect(scan.text.trim()).toBe('{"ok":false,"error":"folder_no_permission"}')
+    } finally {
+      fs.chmodSync(downloads, 0o700)
+    }
+  })
+})
+
+describe('what leaves the script', () => {
+  async function textOf(file: string): Promise<string> {
+    if (!file.endsWith('.xlsx')) return fs.readFileSync(file, 'utf8')
+    const { files } = await JSZip.loadAsync(fs.readFileSync(file))
+    return (await Promise.all(Object.values(files).map((entry) => entry.async('string')))).join('\n')
+  }
+
+  it('never carries file contents, hashes or broken input into output, records or lists', async () => {
+    const content = `${MARKER} in the contents`
+    const secrets = [MARKER, createHash('sha256').update(content).digest('hex')]
+    put('a.txt', content, 1)
+    put('b.txt', content, 2)
+    put('c.txt', `${MARKER} other`, 3)
+    if (process.platform === 'darwin')
+      spawnSync('/usr/bin/xattr', ['-w', 'com.apple.metadata:kMDItemWhereFroms', MARKER, path.join(downloads, 'a.txt')])
+
+    const outputs: string[] = []
+    const keep = (result: Result) => {
+      outputs.push(result.text)
+      return result
+    }
+    const scan = keep(run(['scan', '--downloads'])).facts
+    expect(scan.duplicates).toBe(1)
+    const planning = ['plan', '--scan', scan.scan]
+    for (const broken of [`{"task": ${MARKER}`, `[${JSON.stringify(MARKER)}]`, JSON.stringify({ task: MARKER })]) {
+      fs.writeFileSync(scan.next.write_plan_to, broken)
+      expect(keep(run(planning)).facts.ok).toBe(false)
+    }
+    fs.writeFileSync(
+      scan.next.write_plan_to,
+      JSON.stringify({ task: 'tidy', note: MARKER, folders: [byType('Texts', 'txt')] })
+    )
+    const { plan } = keep(run(planning)).facts
+    put('Texts/c.txt', 'taken', 1)
+    keep(run(['apply', '--plan', plan]))
+    keep(run(['status', '--plan', plan]))
+    keep(run(['undo', '--plan', plan]))
+    keep(run(['undo', '--plan', plan]))
+    fs.appendFileSync(storedPlan(plan), MARKER)
+    for (const command of ['apply', 'undo', 'status']) expect(keep(run([command, '--plan', plan])).facts.ok).toBe(false)
+    keep(run(['status']))
+    keep(run([MARKER]))
+    keep(run(['scan', '--folder', path.join(root, MARKER)]))
+    const sheet = keep(run(['sheet'])).facts
+    fs.writeFileSync(sheet.next.write_rows_to, `{"files": ["${MARKER}"`)
+    keep(run(['sheet', '--id', sheet.sheet]))
+
+    const written = [record(plan), ...fs.readdirSync(workspace).map((name) => path.join(workspace, name))]
+    expect(written.length).toBeGreaterThan(1)
+    for (const text of [...outputs, ...(await Promise.all(written.map(textOf)))])
+      for (const secret of secrets) expect(text).not.toContain(secret)
+  })
+})
+
+describe('the invoice sheet', () => {
+  const rows = [
+    { file: 'a.pdf', date: '2026-03-01', item: '办公用品', total: 0.1, tax: 0.01 },
+    { file: 'b.pdf', date: '2026-03-02', item: '=1+1', total: '¥1,234.20', tax: null },
+    { file: 'c.pdf', date: null, item: null, total: null, tax: null },
+    { file: 'd.pdf', date: '2026-03-04', item: '餐费', total: 0.2, tax: 0.02, unclear: ['total'] }
+  ]
+
+  function write(request: object, runtimeArgs?: string[]): Result {
+    const { sheet, next } = run(['sheet']).facts
+    fs.writeFileSync(next.write_rows_to, JSON.stringify({ lang: 'zh', ...request }))
+    return run(['sheet', '--id', sheet], runtimeArgs)
+  }
+
+  it('writes one row per invoice, exact totals, and yellow for what needs checking', async () => {
+    const result = write({ files: rows.map(({ file }) => file), rows })
+    expect(result.facts).toMatchObject({ ok: true, rows: 4, total: '1234.50', tax: '0.03', cells_to_check: 6 })
+    const sheet = await readSheet(result.facts.file)
+    const yellow: string[] = []
+    sheet.eachRow((row: any) =>
+      row.eachCell({ includeEmpty: true }, (cell: any) => {
+        if (cell.fill?.fgColor?.argb === 'FFFFFF00') yellow.push(cell.address)
+      })
+    )
+    expect(yellow).toEqual(['D3', 'A4', 'B4', 'C4', 'D4', 'C5', 'C6', 'D6'])
+    expect(sheet.getCell('A2').value).toEqual(new Date(Date.UTC(2026, 2, 1)))
+    expect(sheet.getCell('B3').value).toBe('=1+1')
+    expect(sheet.getCell('C3').value).toBe(1234.2)
+    expect(sheet.getCell('C6').value).toMatchObject({ formula: 'SUM(C2:C5)', result: 1234.5 })
+    expect([2, 3, 4, 5].map((row) => sheet.getCell(`E${row}`).value)).toEqual(['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf'])
+  })
+
+  it.each([
+    ['an invoice without a row', { files: ['a.pdf', 'x.pdf'], rows: [rows[0]] }, 'file_without_row'],
+    ['two rows for one invoice', { files: ['a.pdf'], rows: [rows[0], rows[0]] }, 'one_row_per_file'],
+    ['an amount that is not a number', { files: ['a.pdf'], rows: [{ ...rows[0], total: '12?4' }] }, 'bad_amount'],
+    ['a date that does not exist', { files: ['a.pdf'], rows: [{ ...rows[0], date: '2026-02-30' }] }, 'bad_date']
+  ])('refuses %s', (_, request, error) => {
+    expect(write(request).facts).toMatchObject({ ok: false, error })
+    expect(fs.readdirSync(workspace)).toEqual([])
+  })
+
+  it('never replaces an earlier sheet', () => {
+    const request = { files: ['a.pdf'], rows: [rows[0]] }
+    const first = write(request).facts.file
+    const content = fs.readFileSync(first)
+    expect(write(request).facts.file).not.toBe(first)
+    expect(fs.readFileSync(first)).toEqual(content)
+  })
+
+  it.skipIf(process.env.CHERRY_FILE_TASKS_RUNTIME)(
+    'writes a CSV that names the cells to check when it cannot write a workbook',
+    () => {
+      const preload = path.join(root, 'no-deflate.mjs')
+      fs.writeFileSync(
+        preload,
+        `import zlib from 'node:zlib'
+import { syncBuiltinESMExports } from 'node:module'
+zlib.deflateRawSync = () => { throw new Error('${MARKER}') }
+syncBuiltinESMExports()`
+      )
+      const result = write({ files: rows.map(({ file }) => file), rows }, ['--import', `file://${preload}`])
+      expect(result.facts).toMatchObject({ ok: true, format: 'csv', rows: 4 })
+      const lines = fs.readFileSync(result.facts.file, 'utf8').split('\r\n')
+      expect(lines[2]).toBe("2026-03-02,'=1+1,1234.20,,b.pdf,税额")
+      expect(lines[3]).toBe(',,,,c.pdf,日期 / 项目 / 合计 / 税额')
+      expect(result.text).not.toContain(MARKER)
+    }
+  )
+})
