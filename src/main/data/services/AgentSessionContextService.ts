@@ -596,7 +596,12 @@ class AgentSessionContextService {
     const attachedRows = tx
       .select({ contextId: messages.contextId, inputContextId: messages.inputContextId })
       .from(messages)
-      .where(and(eq(messages.sessionId, sessionId), sql`json_extract(${messages.data}, '$.stagedFollowup') IS NULL`))
+      .where(
+        and(
+          eq(messages.sessionId, sessionId),
+          sql`(CASE WHEN json_valid(${messages.data}) THEN json_extract(${messages.data}, '$.stagedFollowup') END) IS NULL`
+        )
+      )
       .all()
     const attachedIds = new Set<string>()
     for (const row of attachedRows) {
@@ -666,7 +671,7 @@ class AgentSessionContextService {
           m.status,
           m.context_id,
           m.input_context_id,
-          coalesce(json_extract(m.data, '$.locallyHandled'), 0),
+          coalesce(CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.locallyHandled') END, 0),
           m.delivery_status,
           m.message_snapshot,
           0,
@@ -683,7 +688,7 @@ class AgentSessionContextService {
           parent.status,
           parent.context_id,
           parent.input_context_id,
-          coalesce(json_extract(parent.data, '$.locallyHandled'), 0),
+          coalesce(CASE WHEN json_valid(parent.data) THEN json_extract(parent.data, '$.locallyHandled') END, 0),
           parent.delivery_status,
           parent.message_snapshot,
           path.depth + 1,
@@ -995,10 +1000,11 @@ class AgentSessionContextService {
       visited.add(sessionId)
       const leaves = tx.all<{ id: string }>(sql`
         SELECT m.id FROM agent_session_message m
-        WHERE m.session_id = ${sessionId} AND json_extract(m.data, '$.stagedFollowup') IS NULL
+        WHERE m.session_id = ${sessionId}
+        AND (CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.stagedFollowup') END) IS NULL
         AND NOT EXISTS (SELECT 1 FROM agent_session_message child
           WHERE child.parent_id = m.id AND child.session_id = m.session_id
-          AND json_extract(child.data, '$.stagedFollowup') IS NULL)
+          AND (CASE WHEN json_valid(child.data) THEN json_extract(child.data, '$.stagedFollowup') END) IS NULL)
       `)
       const heads = new Set(leaves.map((row) => row.id))
       if (activeNodeId) heads.add(activeNodeId)
@@ -1034,9 +1040,10 @@ class AgentSessionContextService {
             .select({
               messageId: messages.id,
               nativeInputId: messages.nativeInputId,
-              locallyHandled: sql<boolean>`coalesce(json_extract(${messages.data}, '$.locallyHandled'),0) != 0`.mapWith(
-                Boolean
-              )
+              locallyHandled:
+                sql<boolean>`coalesce(CASE WHEN json_valid(${messages.data}) THEN json_extract(${messages.data}, '$.locallyHandled') END, 0) != 0`.mapWith(
+                  Boolean
+                )
             })
             .from(messages)
             .where(and(eq(messages.inputContextId, id), eq(messages.role, 'user')))
@@ -1237,7 +1244,7 @@ class AgentSessionContextService {
         )
       )
       .orderBy(
-        sql`json_type(${contexts.projectionState}, '$.claudeCodeReplay') IS NULL`,
+        sql`(CASE WHEN json_valid(${contexts.projectionState}) THEN json_type(${contexts.projectionState}, '$.claudeCodeReplay') END) IS NULL`,
         contexts.createdAt,
         contexts.id
       )
@@ -1273,12 +1280,22 @@ class AgentSessionContextService {
     const row = application
       .get('DbService')
       .getDb()
-      .select({ removed: sql<string | null>`json_extract(${contexts.projectionState}, '$.root.removed')` })
+      .select({
+        removed: sql<
+          string | null
+        >`CASE WHEN json_valid(${contexts.projectionState}) THEN json_extract(${contexts.projectionState}, '$.root.removed') END`
+      })
       .from(contexts)
       .where(eq(contexts.id, contextId))
       .get()
     if (!row) throw new Error('Native context does not exist')
-    return row.removed ? JSON.parse(row.removed) : []
+    if (!row.removed) return []
+    try {
+      const parsed = JSON.parse(row.removed)
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
   }
 
   saveRootProjectionTx(tx: DbOrTx, sessionId: string, checkpoint: RootProjectionCheckpoint): void {
@@ -1459,13 +1476,31 @@ class AgentSessionContextService {
 
   childPageMetadata(contextId: string, messageIds: readonly string[]) {
     type Composition = NonNullable<NonNullable<AgentSessionProjectionState['child']>['composition']>
-    const saved = application.get('DbService').getDb().get<{ gap: string | null; groups: string }>(sql`
-      SELECT json_extract(projection_state, '$.child.gap') AS gap,
-        (SELECT json_group_object(g.key, json(g.value)) FROM json_each(projection_state, '$.child.composition') AS g
-         WHERE g.key IN (SELECT value FROM json_each(${JSON.stringify(messageIds)}))) AS groups
+    const saved = application.get('DbService').getDb().get<{ gap: string | null; groups: string | null }>(sql`
+      SELECT
+        CASE WHEN json_valid(projection_state) THEN json_extract(projection_state, '$.child.gap') END AS gap,
+        CASE
+          WHEN json_valid(projection_state) AND json_type(projection_state, '$.child.composition') = 'object'
+          THEN (
+            SELECT json_group_object(g.key, json(g.value))
+            FROM json_each(projection_state, '$.child.composition') AS g
+            WHERE g.key IN (SELECT value FROM json_each(${JSON.stringify(messageIds)}))
+          )
+        END AS groups
       FROM agent_session_context WHERE id = ${contextId}
     `)
-    return { diagnostic: saved?.gap ?? undefined, composition: JSON.parse(saved?.groups ?? '{}') as Composition }
+    let composition: Composition = {}
+    if (saved?.groups) {
+      try {
+        const parsed = JSON.parse(saved.groups)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          composition = parsed as Composition
+        }
+      } catch {
+        composition = {}
+      }
+    }
+    return { diagnostic: saved?.gap ?? undefined, composition }
   }
 
   saveProjectionTx(
