@@ -196,9 +196,19 @@ describe('hosted macOS runtime Keychain', () => {
     const defaultKeychain = join(directory, 'login.keychain-db')
     const secondaryKeychain = join(directory, 'other store.keychain-db')
     const keychain = join(realpathSync(paths.private), 'mac-runtime.keychain-db')
-    exec.mockImplementation((_command: string, args: string[]) => {
+    const home = join(paths.profiles, 'authenticated', 'home')
+    const nextHome = join(paths.profiles, 'clean', 'home')
+    for (const directory of [home, nextHome]) mkdirSync(directory, { recursive: true })
+    const selectedByHome = new Map<string, string>()
+    exec.mockImplementation((_command: string, args: string[], options: { env?: NodeJS.ProcessEnv }) => {
       const [operation] = args
-      if (operation === 'default-keychain' && !args.includes('-s')) return `"${defaultKeychain}"\n`
+      if (operation === 'default-keychain') {
+        const profileHome = options.env?.HOME
+        if (args.includes('-s') && profileHome) selectedByHome.set(profileHome, args.at(-1)!)
+        if (!args.includes('-s')) {
+          return `"${profileHome ? selectedByHome.get(profileHome) : defaultKeychain}"\n`
+        }
+      }
       if (operation === 'list-keychains' && !args.includes('-s')) {
         return `"${defaultKeychain}"\n"${secondaryKeychain}"\n`
       }
@@ -207,10 +217,20 @@ describe('hosted macOS runtime Keychain', () => {
       return ''
     })
 
-    prepareHostedMacRuntimeKeychain(paths)
+    prepareHostedMacRuntimeKeychain(paths, { HOME: home })
+    prepareHostedMacRuntimeKeychain(paths, { HOME: nextHome })
+    prepareHostedMacRuntimeKeychain(paths, { HOME: home })
     expect(existsSync(keychain)).toBe(true)
     expect(exec.mock.calls.map(([, args]) => args)).toContainEqual(['list-keychains', '-d', 'user', '-s', keychain])
-    expect(exec.mock.calls.map(([, args]) => args)).toContainEqual(['default-keychain', '-d', 'user', '-s', keychain])
+    expect(selectedByHome).toEqual(
+      new Map([
+        [home, keychain],
+        [nextHome, keychain]
+      ])
+    )
+    const creations = exec.mock.calls.filter(([, args]) => args[0] === 'create-keychain')
+    expect(creations).toHaveLength(1)
+    expect(creations[0][2].env?.HOME).toBe(home)
 
     cleanupHostedMacRuntimeKeychain(paths)
     const cleanup = exec.mock.calls.slice(-3).map(([, args]) => args)
@@ -229,7 +249,7 @@ describe('hosted macOS runtime Keychain', () => {
     vi.stubEnv('GITHUB_ACTIONS', 'true')
     vi.stubEnv('RUNNER_ENVIRONMENT', 'self-hosted')
     const paths = getRunPaths(join(directory, 'local-run'))
-    prepareHostedMacRuntimeKeychain(paths)
+    prepareHostedMacRuntimeKeychain(paths, { HOME: directory })
     cleanupHostedMacRuntimeKeychain(paths)
     expect(exec).not.toHaveBeenCalled()
   })

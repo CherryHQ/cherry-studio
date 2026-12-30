@@ -15,7 +15,7 @@ import {
   writeSourceCheckoutInstallation
 } from './installationEvidence'
 import { launchApp, stopOwnedApp } from './lifecycle'
-import { cleanupHostedMacRuntimeKeychain, prepareHostedMacRuntimeKeychain, prepareMacRuntime } from './macRuntime'
+import { cleanupHostedMacRuntimeKeychain, prepareMacRuntime } from './macRuntime'
 import { assertMockRequests, startMockProvider, stopMockProvider, verifyMockProvider } from './mockProvider'
 import { ensureRunDirectories, getRunPaths } from './paths'
 import { runPhase } from './phases'
@@ -170,14 +170,13 @@ async function launchCommand(): Promise<void> {
       targetRoot: resolve(targetRoot),
       command: process.execPath
     })
-    if (run.metadata.platform === 'macos') prepareHostedMacRuntimeKeychain(paths)
   }
   const profile = 'authenticated'
   const startupDiagnostics =
     run.metadata.mode === 'branch' &&
     run.metadata.platform === 'macos' &&
     run.metadata.providerMode === 'mock' &&
-    run.metadata.task === 'startup-smoke' &&
+    run.metadata.task.split(',').includes('startup-smoke') &&
     process.env.GITHUB_ACTIONS === 'true' &&
     process.env.RUNNER_ENVIRONMENT === 'github-hosted'
   try {

@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 
 import { captureDesktopScreen } from './capabilities'
 import type { InstallationRecord } from './installation'
-import { macRuntimeExecutable } from './macRuntime'
+import { macRuntimeExecutable, prepareHostedMacRuntimeKeychain } from './macRuntime'
 import type { RunPaths } from './paths'
 import { isPathInside } from './paths'
 import {
@@ -262,6 +262,9 @@ export async function launchApp(
     )
   const targetRoot = resolve(options.targetRoot)
   const spec = getLaunchSpec(paths, options.mode, targetRoot, options.profile, options.locale)
+  if (options.mode === 'branch' && options.platform === 'macos') {
+    prepareHostedMacRuntimeKeychain(paths, spec.environment)
+  }
   if (options.startupDiagnostics) {
     spec.environment.CS_DIAGNOSTICS = '1'
     spec.environment.CSLOGGER_MAIN_LEVEL = 'debug'

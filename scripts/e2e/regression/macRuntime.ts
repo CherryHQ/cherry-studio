@@ -46,10 +46,11 @@ function hostedKeychainPaths(paths: RunPaths) {
   }
 }
 
-function runtimeSecurity(args: string[]): string {
+function runtimeSecurity(args: string[], environment?: NodeJS.ProcessEnv): string {
   try {
     return execFileSync('/usr/bin/security', args, {
       encoding: 'utf8',
+      env: environment,
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 15_000
     })
@@ -66,25 +67,44 @@ function keychainPaths(output: string): string[] {
     .filter(Boolean)
 }
 
-export function prepareHostedMacRuntimeKeychain(paths: RunPaths): void {
+export function prepareHostedMacRuntimeKeychain(paths: RunPaths, environment: NodeJS.ProcessEnv): void {
   const owned = hostedKeychainPaths(paths)
   if (!owned) return
-  const [defaultKeychain] = keychainPaths(runtimeSecurity(['default-keychain', '-d', 'user']))
-  const searchList = keychainPaths(runtimeSecurity(['list-keychains', '-d', 'user']))
-  if (!defaultKeychain || defaultKeychain === owned.keychain || searchList.includes(owned.keychain)) {
-    throw new Error('Cannot establish the original macOS runtime Keychain settings')
+  const home = environment.HOME && realpathSync(environment.HOME)
+  const profiles = realpathSync(paths.profiles)
+  if (!home || home === profiles || !isPathInside(profiles, home)) {
+    throw new Error('The macOS runtime Keychain requires an isolated profile home')
   }
-  if (existsSync(owned.keychain)) throw new Error('The run-owned macOS Keychain already exists')
-  writeFileSync(owned.state, JSON.stringify({ defaultKeychain, searchList }), { flag: 'wx', mode: 0o600 })
-  const password = randomBytes(32).toString('hex')
+  mkdirSync(join(home, 'Library', 'Keychains'), { recursive: true })
+  mkdirSync(join(home, 'Library', 'Preferences'), { recursive: true })
+
+  const isNew = !existsSync(owned.state)
+  if (isNew) {
+    const [defaultKeychain] = keychainPaths(runtimeSecurity(['default-keychain', '-d', 'user']))
+    const searchList = keychainPaths(runtimeSecurity(['list-keychains', '-d', 'user']))
+    if (!defaultKeychain || defaultKeychain === owned.keychain || searchList.includes(owned.keychain)) {
+      throw new Error('Cannot establish the original macOS runtime Keychain settings')
+    }
+    if (existsSync(owned.keychain)) throw new Error('The run-owned macOS Keychain already exists')
+    writeFileSync(owned.state, JSON.stringify({ defaultKeychain, searchList }), { flag: 'wx', mode: 0o600 })
+  } else if (!existsSync(owned.keychain)) {
+    throw new Error('The run-owned macOS Keychain is missing')
+  }
+
   try {
-    runtimeSecurity(['create-keychain', '-p', password, owned.keychain])
-    runtimeSecurity(['set-keychain-settings', '-lut', '21600', owned.keychain])
-    runtimeSecurity(['unlock-keychain', '-p', password, owned.keychain])
-    // Give the signed test app a fresh OS-backed store for its credentials across profile restarts.
-    runtimeSecurity(['list-keychains', '-d', 'user', '-s', owned.keychain])
-    runtimeSecurity(['default-keychain', '-d', 'user', '-s', owned.keychain])
+    if (isNew) {
+      const password = randomBytes(32).toString('hex')
+      runtimeSecurity(['create-keychain', '-p', password, owned.keychain], environment)
+      runtimeSecurity(['set-keychain-settings', '-lut', '21600', owned.keychain], environment)
+      runtimeSecurity(['unlock-keychain', '-p', password, owned.keychain], environment)
+    }
+    // macOS resolves the user Keychain settings in the launched app's home.
+    runtimeSecurity(['list-keychains', '-d', 'user', '-s', owned.keychain], environment)
+    runtimeSecurity(['default-keychain', '-d', 'user', '-s', owned.keychain], environment)
+    const [selected] = keychainPaths(runtimeSecurity(['default-keychain', '-d', 'user'], environment))
+    if (selected !== owned.keychain) throw new Error('The isolated home did not select the run-owned macOS Keychain')
   } catch (error) {
+    if (!isNew) throw error
     try {
       cleanupHostedMacRuntimeKeychain(paths)
     } catch (cleanupError) {
