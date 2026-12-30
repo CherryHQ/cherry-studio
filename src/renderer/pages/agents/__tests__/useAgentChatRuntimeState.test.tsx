@@ -1676,6 +1676,60 @@ describe('useAgentChatRuntimeState', () => {
     expect(mocks.invalidateMessages).toHaveBeenCalledWith(['assistant-1'])
   })
 
+  it('keeps an in-flight multi-message deletion batch bound to the originating session after a session switch', async () => {
+    const firstDelete = Promise.withResolvers<void>()
+    const deleteSessionA = vi.fn((messageId: string) =>
+      messageId === 'msg-a1' ? firstDelete.promise : Promise.resolve()
+    )
+    const deleteSessionB = vi.fn(async () => undefined)
+    const makeSessionParts = (deleteMessage: (messageId: string) => Promise<void>) => ({
+      messages: [assistantMessage],
+      persistedPartsByMessageId: { [assistantMessage.id]: assistantMessage.parts },
+      isLoading: false,
+      hasOlder: false,
+      loadOlder: vi.fn(),
+      refresh: mocks.refresh,
+      displayIndex: (id: string) => (id === assistantMessage.id ? 0 : undefined),
+      revalidate: mocks.revalidate,
+      refreshReservedMessages: mocks.refreshReservedMessages,
+      deleteMessage
+    })
+    const partsBySession: Record<string, ReturnType<typeof makeSessionParts>> = {
+      'session-1': makeSessionParts(deleteSessionA),
+      'session-2': makeSessionParts(deleteSessionB)
+    }
+    mocks.useAgentSessionParts.mockImplementation((sessionId: string) => partsBySession[sessionId])
+
+    const { result, rerender } = renderHook(
+      ({ sessionId }) =>
+        useAgentChatRuntimeState({
+          sessionId,
+          sessionMessagesEnabled: true,
+          reservedMessages: []
+        }),
+      { initialProps: { sessionId: 'session-1' } }
+    )
+
+    // Mirrors useMessageSelectionController awaiting the captured deleteMessage sequentially.
+    const deleteFromSessionA = result.current.deleteMessage
+    const batch = (async () => {
+      await deleteFromSessionA('msg-a1')
+      await deleteFromSessionA('msg-a2')
+    })()
+
+    expect(deleteSessionA).toHaveBeenCalledExactlyOnceWith('msg-a1')
+    rerender({ sessionId: 'session-2' })
+
+    await act(async () => {
+      firstDelete.resolve()
+      await batch
+    })
+
+    expect(deleteSessionA.mock.calls).toEqual([['msg-a1'], ['msg-a2']])
+    expect(deleteSessionB).not.toHaveBeenCalled()
+    expect(mocks.invalidateMessages.mock.calls).toEqual([[['msg-a1']], [['msg-a2']]])
+  })
+
   it('merges live assistant metadata into displayed session messages', () => {
     mocks.useHistoryReplies.mockReturnValue([
       {
@@ -1838,6 +1892,50 @@ describe('useAgentChatRuntimeState', () => {
     })
     expect(mocks.sendTurn).not.toHaveBeenCalled()
     expect(takeAgentDraftHandoffs('session-1')).toEqual([expect.objectContaining({ text: 'Only inspect' })])
+  })
+
+  it('preserves the follow-up draft on the originating session without opening a stream on the switched session', async () => {
+    takeAgentDraftHandoffs('session-1')
+    takeAgentDraftHandoffs('session-2')
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    mocks.respondToolApproval.mockResolvedValueOnce({ ok: true })
+    mocks.streamOpen.mockResolvedValue({ mode: 'started', activeExecutions: [], reservedMessages: [] })
+
+    const key = 'topic.stream.statuses.agent-session:session-1'
+    const turn = { turnId: 'turn-1', activeExecutions: [], awaitingApprovalAnchors: [] }
+    cacheService.setShared(key, { ...turn, status: 'awaiting-approval' })
+
+    const { result, rerender } = renderHook(
+      ({ sessionId }) => useAgentChatRuntimeState({ sessionId, sessionMessagesEnabled: true, reservedMessages: [] }),
+      { initialProps: { sessionId: 'session-1' } }
+    )
+
+    let response!: Promise<void>
+    await act(async () => {
+      response = result.current.respondToolApproval({
+        match: makeAskUserQuestionApproval().match,
+        approved: false,
+        reason: 'Follow-up for session A',
+        denialDelivery: 'followUp'
+      })
+      await Promise.resolve()
+    })
+
+    rerender({ sessionId: 'session-2' })
+
+    await act(async () => {
+      cacheService.setShared(key, { ...turn, status: 'aborted' })
+      await expect(response).rejects.toThrow('Answer message was not accepted')
+    })
+
+    expect(mocks.streamOpen).not.toHaveBeenCalled()
+    expect(takeAgentDraftHandoffs('session-1')).toEqual([
+      { text: 'Follow-up for session A', tokens: [], files: [], knowledgeBaseIds: [] }
+    ])
+    expect(takeAgentDraftHandoffs('session-2')).toEqual([])
   })
 
   it('does not replay an approval already answered in another window', async () => {

@@ -367,7 +367,6 @@ function reportAgentEditError(
 interface AgentChatRuntimeActionDeps {
   readonly autoReadEnabled: boolean
   readonly currentSessionRef: React.RefObject<string>
-  readonly deleteSessionMessage: (messageId: string) => Promise<void>
   readonly editActivationRef: React.RefObject<number>
   readonly editBusy: boolean
   readonly editing: (AgentSessionEditDraft & { sessionId: string }) | undefined
@@ -392,11 +391,6 @@ interface AgentChatRuntimeActionDeps {
 function createAgentChatRuntimeActions(depsRef: { readonly current: AgentChatRuntimeActionDeps }) {
   const sendMessage = async (message?: { text: string }, options?: AgentSendOptions) => {
     return depsRef.current.send({ text: message?.text ?? '', options })
-  }
-
-  const deleteMessage = async (messageId: string) => {
-    await depsRef.current.deleteSessionMessage(messageId)
-    invalidateCachedMessageUiStates([messageId])
   }
 
   const handleExecutionFinish = (_executionId: string, event: ExecutionFinishEvent) => {
@@ -426,7 +420,7 @@ function createAgentChatRuntimeActions(depsRef: { readonly current: AgentChatRun
   }
 
   const respondToolApproval = async (input: MessageToolApprovalInput) => {
-    const { refresh, sessionId, setOptimisticAskUserQuestionInputsByToolCallId, streamTopicId } = depsRef.current
+    const { refresh, send, sessionId, setOptimisticAskUserQuestionInputsByToolCallId, streamTopicId } = depsRef.current
     const { match, approved, reason, updatedInput } = input
     const approvalId = match.approvalId
     const optimisticToolCallId = isAskUserQuestionApprovalResponse(input) ? match.toolCallId : undefined
@@ -470,7 +464,7 @@ function createAgentChatRuntimeActions(depsRef: { readonly current: AgentChatRun
       try {
         if (instruction && input.denialDelivery === 'followUp')
           await waitForApprovalTurnEnd(streamTopicId, approvalTurnId)
-        if (!(await sendMessage({ text }))) throw new Error('Answer message was not accepted')
+        if (!(await send({ text }))) throw new Error('Answer message was not accepted')
       } catch (error) {
         handOffAgentDraft(sessionId, { text, tokens: [], files: [], knowledgeBaseIds: [] })
         throw error
@@ -640,7 +634,6 @@ function createAgentChatRuntimeActions(depsRef: { readonly current: AgentChatRun
 
   return {
     cancelEditing,
-    deleteMessage,
     handleExecutionFinish,
     resendEditedMessage,
     respondToolApproval,
@@ -834,7 +827,6 @@ export function useAgentChatRuntimeState({
     current: {
       autoReadEnabled,
       currentSessionRef,
-      deleteSessionMessage,
       editActivationRef,
       editBusy: false,
       editing,
@@ -853,6 +845,13 @@ export function useAgentChatRuntimeState({
     }
   }))
   const [actions] = useState(() => createAgentChatRuntimeActions(depsRef))
+  const deleteMessage = useCallback(
+    async (messageId: string) => {
+      await deleteSessionMessage(messageId)
+      invalidateCachedMessageUiStates([messageId])
+    },
+    [deleteSessionMessage]
+  )
 
   useTopicCompletion(streamTopicId, activeExecutions, (executionId, event) => {
     errorToastsRef.current?.onFinish(executionId, event)
@@ -888,7 +887,6 @@ export function useAgentChatRuntimeState({
     depsRef.current = {
       autoReadEnabled,
       currentSessionRef,
-      deleteSessionMessage,
       editActivationRef,
       editBusy,
       editing,
@@ -905,29 +903,9 @@ export function useAgentChatRuntimeState({
       streamTopicId,
       t
     }
-  }, [
-    depsRef,
-    autoReadEnabled,
-    deleteSessionMessage,
-    editBusy,
-    editing,
-    getMessageSiblings,
-    refresh,
-    send,
-    sessionId,
-    streamTopicId,
-    t
-  ])
+  }, [depsRef, autoReadEnabled, editBusy, editing, getMessageSiblings, refresh, send, sessionId, streamTopicId, t])
 
-  const {
-    cancelEditing,
-    deleteMessage,
-    resendEditedMessage,
-    respondToolApproval,
-    retryMessage,
-    sendMessage,
-    startEditing
-  } = actions
+  const { cancelEditing, resendEditedMessage, respondToolApproval, retryMessage, sendMessage, startEditing } = actions
 
   const composerContext = useMemo<ComposerContextValue>(
     () => ({
