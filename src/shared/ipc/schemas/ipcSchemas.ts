@@ -47,7 +47,6 @@ import { proxyRequestSchemas } from './proxy'
 import { type QuickAssistantEventSchemas, quickAssistantRequestSchemas } from './quickAssistant'
 import { type RedactionEventSchemas, redactionRequestSchemas } from './redaction'
 import { runtimeProvenanceRequestSchemas } from './runtimeProvenance'
-import { sandboxRequestSchemas } from './sandbox'
 import { type ScreenshotEventSchemas, screenshotRequestSchemas } from './screenshot'
 import { screenshotChatRequestSchemas, type ScreenshotChatEventSchemas } from './screenshotChat'
 import { type SelectionEventSchemas, selectionRequestSchemas } from './selection'
@@ -124,7 +123,6 @@ export const ipcRequestSchemas = {
   ...quickAssistantRequestSchemas,
   ...redactionRequestSchemas,
   ...runtimeProvenanceRequestSchemas,
-  ...sandboxRequestSchemas,
   ...screenshotRequestSchemas,
   ...screenshotChatRequestSchemas,
   ...selectionRequestSchemas,
