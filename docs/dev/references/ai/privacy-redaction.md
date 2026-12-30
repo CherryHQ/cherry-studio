@@ -69,7 +69,7 @@ False-positive filtering (`filters/falsePositiveFilter.ts`) honors exact whiteli
 
 ## Rules and whitelist ownership
 
-The `feature.redaction.settings` preference holds switches, policies and exemption IDs. Migrations 0073 and 0074 create `redaction_rule` and `redaction_whitelist`, then move previously saved entries in order and remove both arrays from the preference in one transaction. These user-authored records persist as local text until deleted. Clearing the encrypted audit history does not remove them.
+The `feature.redaction.settings` preference holds switches, policies and exemption IDs. Migration 0072 creates `redaction_rule` and `redaction_whitelist`, copies existing entries in their original order and removes both arrays from the preference in the same transaction. These user-authored records persist as local text until deleted. Clearing the encrypted audit history does not remove them.
 
 The configuration view reads `/redaction/entries` through DataApi. Managed-window IPC validates edits, including additions from audit hashes. After a successful write, `RedactionEntryService` invalidates the cached snapshot for that database and sends only the endpoint name. Open configuration views refetch. The next enabled request reads the new snapshot while requests in progress keep their original one. If entries are unavailable, strict mode blocks detection and fail-open mode records degraded coverage while keeping built-in detectors active.
 
