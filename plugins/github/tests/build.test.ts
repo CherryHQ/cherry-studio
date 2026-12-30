@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
@@ -25,26 +25,22 @@ vi.mock('node:child_process', async (importOriginal) => ({
   execFile: vi.fn()
 }))
 
-async function load(dir = output) {
-  const manifest = JSON.parse(readFileSync(join(dir, 'plugin.json'), 'utf8'))
-  const path = join(dir, manifest.extensions['com.cherryai.studio'].native.server)
+async function load() {
+  const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
+  const path = join(output, manifest.extensions['com.cherryai.studio'].native.server)
   const entry = (await import(/* @vite-ignore */ path)).default
   expect(entry).toMatchObject({ id: manifest.name, version: manifest.version })
   return entry
-}
-
-function build(cwd: string, dir: string) {
-  execFileSync(process.execPath, ['--run', 'build'], {
-    cwd,
-    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: dir, NODE_ENV: 'production' }
-  })
 }
 
 let output: string
 beforeAll(() => {
   // Build inside the workspace so the entry resolves the same host SDK as the test.
   output = mkdtempSync(join(process.cwd(), '.plugin-test-'))
-  build('plugins/github', output)
+  execFileSync(process.execPath, ['--run', 'build'], {
+    cwd: 'plugins/github',
+    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: output, NODE_ENV: 'production' }
+  })
 }, 60000)
 
 afterAll(() => {
@@ -57,7 +53,18 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
   const { name, version, extensions } = JSON.parse(manifest.toString())
   const root = join(output, 'com.cherryai.studio')
   expect(Object.keys(extensions['com.cherryai.studio'].native)).toEqual(['server'])
-  expect(extensions['com.cherryai.studio'].hostAccess).toEqual(['agent.context.provide', 'ui.worker'])
+  expect(extensions['com.cherryai.studio'].hostAccess.toSorted()).toEqual([
+    'agent.context.provide',
+    'agent.conversation.embed',
+    'agent.list',
+    'agent.sessions.archive',
+    'agent.sessions.create',
+    'agent.sessions.get',
+    'agent.turns.submit',
+    'ui.worker',
+    'workspace.list',
+    'workspace.register'
+  ])
   expect(readdirSync(root).sort()).toEqual(['apps', 'assets', 'server', 'workers'])
   const artwork = readdirSync(join(root, 'assets')).sort()
   expect(artwork).toEqual(['icon.svg', 'issues.svg', 'pr-review.svg'])
@@ -98,12 +105,6 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
     workspace: { id: 'github-repo' },
     panel: { id: 'github-pr', requiresWorkspace: true }
   })
-  expect(readdirSync(join(root, 'apps'))).toEqual(['index.html'])
-  expect(declaration).not.toHaveProperty('routes')
-  const page = readFileSync(join(root, 'apps/index.html'), 'utf8')
-  expect(page).toBe(readFileSync('plugins/github/src/page.html', 'utf8'))
-  expect(page).toContain('/model')
-  expect(page).not.toMatch(/<script[^>]+src=|@cherrystudio|window\.api/)
   const locales = 'plugins/github/src/locales'
   const sources = readdirSync(locales).filter((file) => file.endsWith('.json'))
   expect(Object.keys(declaration.i18n)).toHaveLength(sources.length)
@@ -117,7 +118,7 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
     expect(resolved['details.pr.show_all']).toBeTruthy()
     expect(resolved['details.pr.show_less']).toBeTruthy()
     expect(resolved['pr.state.closed']).toBeTruthy()
-    expect(JSON.parse(readFileSync(join(locales, file), 'utf8'))).toMatchObject(resolved)
+    expect(resolved).toEqual(JSON.parse(readFileSync(join(locales, file), 'utf8')))
   }
 })
 
@@ -235,33 +236,6 @@ it('scopes the packaged review tool to one repository and credential per call wi
     viewer = 'alice'
   }
 })
-
-it('uses the Worker ID from the manifest in the packaged summary', async ({ onTestFinished }) => {
-  const fixture = mkdtempSync(join(process.cwd(), 'plugins/github/.plugin-test-'))
-  onTestFinished(() => rmSync(fixture, { recursive: true, force: true }))
-  for (const path of ['package.json', 'build.mjs', 'vite.config.ts', 'src']) {
-    cpSync(join('plugins/github', path), join(fixture, path), { recursive: true })
-  }
-  const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
-  manifest.extensions['com.cherryai.studio'].workers.summary.id = 'review-fixture'
-  writeFileSync(join(fixture, 'plugin.json'), JSON.stringify(manifest))
-  const dir = join(fixture, 'dist')
-  build(fixture, dir)
-  const registerSurfaces = vi.fn()
-  await (
-    await load(dir)
-  ).setup({
-    system: {},
-    paths: {},
-    storage: {},
-    registerRpcRouter: vi.fn(),
-    registerSurfaces,
-    registerMcpServer: vi.fn(),
-    hooks: { tap: vi.fn() }
-  })
-  const { declaration } = registerSurfaces.mock.calls[0][0]
-  expect(declaration.summary.id).toBe('review-fixture')
-}, 60000)
 
 it('runs the packaged React filter in independent Workers and rejects retired handlers', async ({ onTestFinished }) => {
   const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))

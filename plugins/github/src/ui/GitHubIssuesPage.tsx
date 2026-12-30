@@ -26,7 +26,6 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { usePersistCache, usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import {
   Button,
   DropdownMenu,
@@ -52,6 +51,8 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
+import { getGitHubIdentityKey } from '../review'
+import type { ListView } from '../server/listView'
 import type {
   AccountIssueDetail,
   AccountIssueItem,
@@ -59,22 +60,8 @@ import type {
   AccountIssueScope,
   AccountIssueSort,
   AccountIssueStateFilter,
-  GhAuthStatus,
-  GitHubRpcContract
+  GhAuthStatus
 } from '../server/rpcContract'
-import {
-  getGitHubIdentityKey,
-  getLastGitHubIdentityKey,
-  invalidateIssueCaches,
-  issueDetailCache,
-  issueDetailCacheKey,
-  issueListCache,
-  issueListCacheKey,
-  subscribeGitHubCacheCleared,
-  syncGitHubIdentity,
-  useIntentPrefetch,
-  useLoadGitHubListOnEntry
-} from './githubDataCache'
 import { IssueDetailGhost } from './GitHubDetailGhosts'
 import {
   FilterCountBadge,
@@ -87,6 +74,9 @@ import {
   SmallAvatar
 } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
+import { useGitHubClient, usePageInvalidation, usePluginTranslation, useWindow } from './pageApi'
+import { reviewKey, issueQueryKey, useIntentPrefetch, useLoadGitHubListOnEntry } from './reviewView'
+import { useListView } from './useListView'
 
 interface IssueTabRef {
   readonly key: string
@@ -97,7 +87,7 @@ interface IssueTabRef {
 }
 
 function issueTabKey(identityKey: string, owner: string, repo: string, number: number): string {
-  return issueDetailCacheKey(identityKey, owner, repo, number)
+  return reviewKey(identityKey, owner, repo, number)
 }
 
 const SCOPE_LABEL_KEYS: Record<AccountIssueScope, string> = {
@@ -120,15 +110,9 @@ const STATE_FILTER_LABEL_KEYS: Record<AccountIssueStateFilter, string> = {
   ALL: 'inbox.state_filter.ALL'
 }
 
-type IssueViewMode = 'grouped' | 'flat'
-
-interface IssueQueryPreferences {
-  scope: AccountIssueScope
-  selectedRepo: string | null
-  selectedLabel: string | null
-  stateFilter: AccountIssueStateFilter
-  sort: AccountIssueSort
-}
+type View = Extract<ListView, { route: 'issues' }>
+type IssueViewMode = View['mode']
+type IssueQueryPreferences = View['preferences']
 
 const DEFAULT_ISSUE_QUERY_PREFERENCES: IssueQueryPreferences = {
   scope: 'involves',
@@ -137,8 +121,6 @@ const DEFAULT_ISSUE_QUERY_PREFERENCES: IssueQueryPreferences = {
   stateFilter: 'OPEN',
   sort: 'updated'
 }
-
-const EMPTY_PREFERENCES_BY_ACCOUNT: Readonly<Record<string, IssueQueryPreferences>> = {}
 
 const VIEW_LABEL_KEYS: Record<IssueViewMode, string> = {
   grouped: 'inbox.view.grouped',
@@ -164,7 +146,7 @@ export function GitHubIssuesPage() {
     },
     [windowApi]
   )
-  const client = usePluginRpcClient<GitHubRpcContract>()
+  const client = useGitHubClient()
 
   const [auth, setAuth] = useState<GhAuthStatus | null>(null)
   const [issueList, setIssueList] = useState<AccountIssueList | null>(null)
@@ -177,17 +159,18 @@ export function GitHubIssuesPage() {
   const listLoadSeqRef = useRef(0)
 
   // Filters
-  const [searchInput, setSearchInput] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
-  const [preferencesByAccount, setPreferencesByAccount] = usePersistCache(
-    'issue_query_preferences',
-    EMPTY_PREFERENCES_BY_ACCOUNT
-  )
-  const [viewMode, setViewMode] = usePersistCache<IssueViewMode>('issue_list_view_mode', 'grouped')
+  const {
+    preferencesByAccount,
+    setPreferencesByAccount,
+    viewMode,
+    setViewMode,
+    searchInput,
+    setSearchInput,
+    debouncedQuery
+  } = useListView<View>('issues', DEFAULT_ISSUE_QUERY_PREFERENCES)
   const accountKey = getGitHubIdentityKey(auth)
-  const queryIdentity = accountKey ?? getLastGitHubIdentityKey()
   const { scope, selectedRepo, selectedLabel, stateFilter, sort } =
-    (queryIdentity && preferencesByAccount[queryIdentity]) || DEFAULT_ISSUE_QUERY_PREFERENCES
+    (accountKey && preferencesByAccount[accountKey]) || DEFAULT_ISSUE_QUERY_PREFERENCES
 
   const setPreferences = (update: (previous: IssueQueryPreferences) => IssueQueryPreferences) => {
     if (!accountKey) return
@@ -219,26 +202,9 @@ export function GitHubIssuesPage() {
   }, [])
 
   useEffect(() => {
-    return subscribeGitHubCacheCleared(() => {
-      listLoadSeqRef.current += 1
-      activeIdentityRef.current = null
-      setAuth(null)
-      setListError(null)
-      setLoadingList(false)
-      setLoadingDetailKey(null)
-      resetPerAccountState()
-    })
-  }, [resetPerAccountState])
-
-  useEffect(() => {
     setNewLabelName('')
     setLabelPopoverOpen(false)
   }, [activeKey])
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(searchInput.trim()), 260)
-    return () => window.clearTimeout(timer)
-  }, [searchInput])
 
   const loadErrorMessage = t('toast.action_failed')
   const loadIssues = useCallback(
@@ -260,39 +226,21 @@ export function GitHubIssuesPage() {
       }
       const fetchIssues = (params: ReturnType<typeof getQuery>, force: boolean) => {
         const { identityKey: _identityKey, repo, label, query, ...options } = params
-        return issueListCache.fetch(
-          issueListCacheKey(params),
-          () =>
-            client.issues.list({
-              ...options,
-              query: query || undefined,
-              repo: repo ?? undefined,
-              label: label ?? undefined,
-              force
-            }),
-          { force, shouldCache: () => listLoadSeqRef.current === seq }
-        )
+        return client.issues.list({
+          ...options,
+          query: query || undefined,
+          repo: repo ?? undefined,
+          label: label ?? undefined,
+          force
+        })
       }
-      const cachedIdentity = revalidate ? getLastGitHubIdentityKey() : null
-      if (revalidate && activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
-        activeIdentityRef.current = null
-        setAuth(null)
-        resetPerAccountState()
-      }
-      const displayedIdentity = activeIdentityRef.current ?? cachedIdentity
-      if (cachedIdentity) {
-        const preview = issueListCache.get(issueListCacheKey(getQuery(cachedIdentity)))
-        if (preview) {
-          activeIdentityRef.current = cachedIdentity
-          setIssueList(preview.value)
-        }
-      }
+      const displayedIdentity = activeIdentityRef.current
       setListError(null)
       try {
         // A reopened page must also detect account switches made in the CLI.
         const authRes = await client.auth.status({ force: force || revalidate || activeIdentityRef.current === null })
         if (listLoadSeqRef.current !== seq) return
-        let identityKey = syncGitHubIdentity(authRes)
+        let identityKey = getGitHubIdentityKey(authRes)
         if (displayedIdentity !== null && displayedIdentity !== identityKey) {
           resetPerAccountState()
         }
@@ -304,12 +252,8 @@ export function GitHubIssuesPage() {
         }
 
         const params = getQuery(identityKey)
-        const cacheKey = issueListCacheKey(params)
-        const snapshot = force ? null : issueListCache.get(cacheKey)
-        if (snapshot) setIssueList(snapshot.value)
-        if (force || revalidate || !snapshot || snapshot.isStale) setLoadingList(true)
-
-        let next = await fetchIssues(params, force || revalidate)
+        setLoadingList(true)
+        let next = await fetchIssues(params, force)
         if (listLoadSeqRef.current !== seq) return
 
         if (
@@ -317,22 +261,18 @@ export function GitHubIssuesPage() {
           (!authRes.username || next.viewerLogin.toLowerCase() !== authRes.username.toLowerCase())
         ) {
           const nextAuth = { ...authRes, username: next.viewerLogin }
-          const nextIdentity = syncGitHubIdentity(nextAuth)
+          const nextIdentity = getGitHubIdentityKey(nextAuth)
           if (nextIdentity && nextIdentity !== identityKey) {
-            issueListCache.delete(cacheKey)
             resetPerAccountState()
             identityKey = nextIdentity
             activeIdentityRef.current = nextIdentity
             setAuth(nextAuth)
             const nextParams = getQuery(nextIdentity)
-            const nextCacheKey = issueListCacheKey(nextParams)
-            if (nextCacheKey === issueListCacheKey({ ...params, identityKey: nextIdentity })) {
-              issueListCache.set(nextCacheKey, next)
-            } else {
+            const nextQueryKey = issueQueryKey(nextParams)
+            if (nextQueryKey !== issueQueryKey({ ...params, identityKey: nextIdentity })) {
               next = await fetchIssues(nextParams, true)
               if (listLoadSeqRef.current !== seq) return
               if (next.viewerLogin && next.viewerLogin.toLowerCase() !== nextAuth.username.toLowerCase()) {
-                issueListCache.delete(nextCacheKey)
                 throw new Error(loadErrorMessage)
               }
             }
@@ -372,43 +312,28 @@ export function GitHubIssuesPage() {
 
   useLoadGitHubListOnEntry(listLoadSeqRef, loadIssues)
 
+  const detailLoadSeqByKeyRef = useRef(new Map<string, number>())
   const loadDetail = useCallback(
     async (tab: IssueTabRef, force = false) => {
-      const cached = force ? null : issueDetailCache.get(tab.key)
-      if (cached) {
-        if (activeIdentityRef.current !== tab.identityKey) return
-        setDetailsByKey((prev) => (prev[tab.key] ? prev : { ...prev, [tab.key]: cached.value }))
-        if (!cached.isStale) return
-      }
+      const seq = (detailLoadSeqByKeyRef.current.get(tab.key) ?? 0) + 1
+      detailLoadSeqByKeyRef.current.set(tab.key, seq)
+      const current = () =>
+        activeIdentityRef.current === tab.identityKey && detailLoadSeqByKeyRef.current.get(tab.key) === seq
       setLoadingDetailKey(tab.key)
       try {
-        const detail = await issueDetailCache.fetch(
-          tab.key,
-          async () => {
-            const fetched = await client.issues.detail({
-              owner: tab.owner,
-              repo: tab.repo,
-              number: tab.number,
-              force
-            })
-            if (!fetched) throw new Error(t('issues.detail_unavailable'))
-            return fetched
-          },
-          { force }
-        )
-        if (activeIdentityRef.current !== tab.identityKey) return
+        const detail = await client.issues.detail({ owner: tab.owner, repo: tab.repo, number: tab.number, force })
+        if (!detail) throw new Error(t('issues.detail_unavailable'))
+        if (!current()) return
         setDetailsByKey((prev) => ({ ...prev, [tab.key]: detail }))
       } catch (err) {
-        if (activeIdentityRef.current !== tab.identityKey) return
-        if (!cached) {
-          notify({
-            level: 'error',
-            title: t('toast.action_failed'),
-            description: err instanceof Error ? err.message : String(err)
-          })
-        }
+        if (!current()) return
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
       } finally {
-        setLoadingDetailKey((cur) => (cur === tab.key ? null : cur))
+        if (current()) setLoadingDetailKey((cur) => (cur === tab.key ? null : cur))
       }
     },
     [client, notify, t]
@@ -417,24 +342,15 @@ export function GitHubIssuesPage() {
   const prefetchIssue = useIntentPrefetch<AccountIssueItem>((item) => {
     const identityKey = activeIdentityRef.current
     if (!identityKey || accountKey !== identityKey) return
-    const key = issueDetailCacheKey(identityKey, item.owner, item.repo, item.number)
-    const existing = issueDetailCache.get(key)
-    if (existing && !existing.isStale) return
-    void issueDetailCache
-      .fetch(key, async () => {
-        const fetched = await client.issues.detail({ owner: item.owner, repo: item.repo, number: item.number })
-        if (!fetched) throw new Error('Issue not found')
-        return fetched
-      })
-      .then((detail) => {
-        if (activeIdentityRef.current !== identityKey) return
-        setDetailsByKey((prev) => (prev[key] ? prev : { ...prev, [key]: detail }))
-      })
-      .catch(() => {})
+    void client.issues.detail({ owner: item.owner, repo: item.repo, number: item.number }).catch(() => {})
   }, 150)
 
   const activeTabIndex = useMemo(() => openTabs.findIndex((tab) => tab.key === activeKey), [activeKey, openTabs])
   const activeTab = activeTabIndex >= 0 ? openTabs[activeTabIndex] : null
+  usePageInvalidation(() => {
+    void loadIssues(false, true)
+    if (activeTab) void loadDetail(activeTab)
+  })
   const activeDetail = activeKey ? (detailsByKey[activeKey] ?? null) : null
   const activeCommentDraft = activeKey ? (commentDraftsByKey[activeKey] ?? '') : ''
   const activeSeedItem = useMemo(
@@ -533,7 +449,6 @@ export function GitHubIssuesPage() {
         level: 'success',
         title: state === 'CLOSED' ? t('issues.toast.closed') : t('issues.toast.reopened')
       })
-      invalidateIssueCaches(targetTab.key)
       await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
@@ -570,7 +485,6 @@ export function GitHubIssuesPage() {
         return next
       })
       notify({ level: 'success', title: t('toast.comment_posted') })
-      invalidateIssueCaches(targetTab.key)
       await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
@@ -602,7 +516,6 @@ export function GitHubIssuesPage() {
         assigned: !isAssigned
       })
       if (activeIdentityRef.current !== targetIdentity) return
-      invalidateIssueCaches(targetTab.key)
       await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
@@ -634,7 +547,6 @@ export function GitHubIssuesPage() {
       if (activeIdentityRef.current !== targetIdentity) return
       setNewLabelName('')
       setLabelPopoverOpen(false)
-      invalidateIssueCaches(targetTab.key)
       await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
@@ -663,7 +575,6 @@ export function GitHubIssuesPage() {
         added: false
       })
       if (activeIdentityRef.current !== targetIdentity) return
-      invalidateIssueCaches(targetTab.key)
       await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {

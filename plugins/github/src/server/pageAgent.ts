@@ -1,0 +1,200 @@
+import { PluginError } from '@cherrystudio/plugin-sdk'
+import type { PageWindowAction, ServerPluginContext, SurfacePageAction } from '@cherrystudio/plugin-sdk/server'
+import { gitReviewWorktree, gitWorktreeHeadMoved } from '@cherrystudio/plugin-vcs/contract'
+
+import { githubEvents } from '../events'
+import { buildPrWorktreeBranchName } from '../worktree'
+import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
+import type { GitHubAdapter } from './githubAdapter'
+import type { GitHubCall } from './pageContract'
+import type { AccountPullRequestDetail } from './rpcContract'
+
+type Queries = Extract<GitHubCall, { method: 'agent.session' | 'agent.list' | 'agent.workspaces' }>
+type Commands = Exclude<Extract<GitHubCall, { method: `agent.${string}` }>, Queries>
+const sessionPrefix = (account: string, pr: AccountPullRequestDetail) =>
+  'pr.session.' + JSON.stringify([account, pr.owner, pr.repo, pr.number]) + '.'
+const keyFor = (account: string, pr: AccountPullRequestDetail) =>
+  account + '\0' + pr.owner + '/' + pr.repo + '#' + pr.number
+
+export function pageAgent(ctx: ServerPluginContext, adapter: GitHubAdapter) {
+  async function sessions(account: string, pr: AccountPullRequestDetail) {
+    const links = await ctx.storage.kv.list(sessionPrefix(account, pr))
+    return [...links]
+      .sort((a, b) => b.record.updatedAt - a.record.updatedAt)
+      .flatMap(({ record }) => (typeof record.value === 'string' ? [record.value] : []))
+  }
+  async function linked(account: string, pr: AccountPullRequestDetail, id: string) {
+    const key = sessionPrefix(account, pr) + id
+    if ((await ctx.storage.kv.get(key))?.value !== id) throw new Error('Unlinked session')
+    const session = await ctx.api.agent.sessions.get(id)
+    if (!session) await ctx.storage.kv.delete(key)
+    return session
+  }
+  async function query(account: string, pr: AccountPullRequestDetail, { method, input }: Queries) {
+    if (method === 'agent.list') return ctx.api.agent.list()
+    if (method === 'agent.workspaces') return ctx.api.workspace.list()
+    if (method === 'agent.session') return linked(account, pr, input.id)
+    throw new Error('Unknown Agent query')
+  }
+  async function prepare(
+    account: string,
+    host: string,
+    pr: AccountPullRequestDetail,
+    { method, input }: Commands,
+    labels: Record<string, string>,
+    sessionId: string | undefined,
+    signal: AbortSignal
+  ): Promise<SurfacePageAction> {
+    const { owner, repo, number, title, headRefName, headRefOid } = pr
+    const issue = host + '/' + owner + '/' + repo + '#' + number
+    const key = keyFor(account, pr)
+    const conversation = (id: string): PageWindowAction => ({
+      kind: 'conversation',
+      sessionId: id,
+      title: ('#' + number + ' ' + title).slice(0, 180),
+      context: { id: key, content: JSON.stringify({ host, owner, repo, number, title, head: headRefName }) }
+    })
+    if (sessionId) {
+      const task = { prNumber: number, prTitle: title }
+      let prompt: string
+      if (method === 'agent.address') {
+        const thread = pr.reviewThreads.find((thread) => thread.id === input.id)
+        if (!thread) throw new Error('Unknown review thread')
+        prompt = buildReviewAddressPrompt({ ...task, thread })
+      } else if (method === 'agent.autofix') {
+        const check = pr.checks.find((check) => check.id === input.id)
+        if (!check) throw new Error('Unknown check')
+        const log = check.runId
+          ? await adapter
+              .getCheckLog(
+                undefined,
+                check.runId,
+                { host, owner, repo, jobId: check.jobId, jobName: check.name },
+                signal
+              )
+              .catch(() => undefined)
+          : undefined
+        signal.throwIfAborted()
+        prompt = buildAutofixPrompt({ ...task, check, logExcerpt: log?.log, logScope: log?.scope })
+      } else throw new Error('Unknown Agent operation')
+      const label = labels[method === 'agent.autofix' ? 'pr.checks.autofix' : 'pr.reviews.address_with_agent']
+      return {
+        kind: 'command',
+        preview: [label, issue, prompt].join('\n'),
+        async run() {
+          if (!(await ctx.api.agent.turns.submit(sessionId, prompt))) throw new Error('Agent declined the prompt')
+        }
+      }
+    }
+    if (method === 'agent.pick')
+      return {
+        kind: 'command',
+        preview: labels['pr.agent.pick_folder'] + '\n' + issue,
+        async run() {
+          return { data: null, window: { kind: 'workspace' } }
+        }
+      }
+    if (method === 'agent.clone')
+      return {
+        kind: 'command',
+        preview: labels['pr.agent.clone_repo'].replace('{{repo}}', host + '/' + owner + '/' + repo),
+        async run(signal) {
+          const { path } = await adapter.cloneRepo(owner, repo, signal, { host })
+          signal.throwIfAborted()
+          const { id } = await ctx.api.workspace.register(path, owner + '/' + repo)
+          return { data: { id } }
+        }
+      }
+    if (method === 'agent.create') {
+      const { agentId, workspaceId, worktree, headRefOid: expected } = input
+      const [agents, workspaces] = await Promise.all([ctx.api.agent.list(), ctx.api.workspace.list()])
+      const agent = agents.find((agent) => agent.id === agentId)
+      const workspace = workspaces.find((workspace) => workspace.id === workspaceId)
+      if (!workspace || !agent || (worktree && (!expected || expected !== headRefOid)))
+        throw new Error('Wrong Agent target')
+      const branch = buildPrWorktreeBranchName(number, headRefName)
+      const preview = [
+        labels[worktree ? 'pr.agent.create_worktree_session' : 'pr.agent.create_session'],
+        issue,
+        agent.name,
+        workspace.path,
+        ...(worktree ? [branch, expected] : [])
+      ].join('\n')
+      return {
+        kind: 'command',
+        preview,
+        async run(signal) {
+          let provisioner
+          if (worktree) {
+            const matches = await adapter.matchLocalWorkspaces(owner, repo, [workspace.path], signal, host)
+            const match = matches.find((m) => m.path === workspace.path)
+            if (!match?.remoteName) throw new Error('Repository no longer matched')
+            provisioner = gitReviewWorktree({
+              branch,
+              remote: match.remoteName,
+              ref: 'refs/pull/' + number + '/head',
+              expectedCommitOid: expected
+            })
+          }
+          signal.throwIfAborted()
+          let created
+          try {
+            created = await ctx.api.agent.sessions.create(
+              { agentId, name: ('PR #' + number + ': ' + title).slice(0, 120), workspaceId, provisioner },
+              { signal }
+            )
+          } catch (error) {
+            if (worktree && error instanceof PluginError && error.code === gitWorktreeHeadMoved)
+              return { data: { headMoved: true } }
+            throw error
+          }
+          const target = { host, owner, repo, number }
+          await ctx.storage.batch([
+            { op: 'setKv', key: sessionPrefix(account, pr) + created.id, value: created.id },
+            {
+              op: 'setEntity',
+              entityType: 'session',
+              entityId: created.id,
+              namespace: 'review',
+              key: 'last',
+              value: { account, target }
+            }
+          ])
+          githubEvents.emit(ctx.events, 'github.pr.sessions.changed', target)
+          return { data: created, window: conversation(created.id) }
+        }
+      }
+    }
+    if (method === 'agent.address' || method === 'agent.autofix') throw new Error('Missing Agent session')
+    const { id } = input
+    const session = await linked(account, pr, id)
+    if (!session) throw new Error('Unknown session')
+    const preview = (label: string) => [labels[label], issue, session.name].join('\n')
+    if (method === 'agent.chat')
+      return {
+        kind: 'command',
+        preview: preview('pr.agent.back_to_chat'),
+        async run() {
+          return { data: null, window: conversation(id) }
+        }
+      }
+    if (method === 'agent.open')
+      return {
+        kind: 'command',
+        preview: preview('pr.agent.open_in_host'),
+        async run() {
+          return { data: null, window: { kind: 'open-session', sessionId: id } }
+        }
+      }
+    if (method === 'agent.delete')
+      return {
+        kind: 'command',
+        preview: preview('pr.agent.cleanup_session'),
+        async run() {
+          return { data: true, window: { kind: 'delete-session', sessionId: id } }
+        }
+      }
+    throw new Error('Unknown Agent operation')
+  }
+  return { sessions, query, prepare }
+}

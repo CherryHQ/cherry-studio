@@ -46,6 +46,22 @@ for id in cherry.git cherry.github; do
 done
 ```
 
+### Run the packaged GitHub trial
+
+Run from the repository root on macOS arm64. If Electron is missing or cannot open in-memory SQLite, the script runs `pnpm rebuild:electron` and retries.
+
+```sh
+pnpm install
+pnpm build:utility-process
+bash scripts/official-plugins/trial.sh --verify
+```
+
+The [trial build](../../../../scripts/official-plugins/trial.config.ts) rejects bundled Git or GitHub implementations. The [replay](../../../../scripts/official-plugins/trialCheck.mjs) installs GitHub first, verifies remote reads with Git absent, then installs Git. For each plugin, it cancels a download preview, confirms installation and separately enables the disabled package. It uses a local repository, fixture `gh` and a loopback model. The approved command writes one fixture record across crash recovery and restart.
+
+Trial and release use the same `build` and [manifest](../../../../plugins/github/plugin.json). The replay checks keyboard and mouse filtering, focus and unchanged read and selection counts. `bash scripts/official-plugins/trial.sh --static` withholds Worker approval for that same package.
+
+The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. After restart it checks branch switching, diffs and worktree preservation through data clearing and uninstall. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
+
 ## Release order
 
 Before shipping the desktop without built-in Git, verify that the desktop release candidate with host SDK `1.0.0` can install both reviewed versions from the public catalog. Run steps 2 and 3 separately for each plugin. Users can install either package on its own.
@@ -74,6 +90,6 @@ For an installed plugin, select **Check for updates** in its settings or reopen 
 
 If the catalog is unavailable at startup, the host can resume an already enabled version from the last signed catalog even after it expires. The host rechecks the installed archive, known revocations and the minimum safe version. Installation, re-enabling and updates require a current catalog. An approved update waits for a later restart if the enabled version resumes offline with an expired catalog.
 
-After the [packaged trial setup](README.md#run-the-packaged-github-trial), run `bash scripts/official-plugins/trial.sh --updates` to replay signed fixture releases on the same build. Two windows skip an incompatible version, wait for an open review or clone, and switch the page and Worker together. The final update needs a restart. Its summary stays static until the matching approval arrives. Git keeps its original version throughout.
+After the [packaged trial setup](publishing.md#run-the-packaged-github-trial), run `bash scripts/official-plugins/trial.sh --updates` to replay signed fixture releases on the same build. Two windows skip an incompatible version, wait for an open review or clone, and switch the page and Worker together. The final update needs a restart. Its summary stays static until the matching approval arrives. Git keeps its original version throughout.
 
 The same trial mounts GitHub's `review` server on one Agent and reads PR 42 with the page closed. It holds a read open to check that an update waits. After the switch the same mount discovers `read_pull_request` in place of `get_pull_request`. On restart, the restored `get_pull_request` stays disabled and the fixture records no replay. The rename exists only in the signed test releases.

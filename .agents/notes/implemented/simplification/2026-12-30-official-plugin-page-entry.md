@@ -10,7 +10,7 @@ A GitHub review and an issue list open different views of one application. Namin
 
 ## Current behavior and evidence
 
-At `24a788d24aa3`, a clean GitHub build emits four identical 16,278-byte files for `create`, `detail`, `inbox` and `issues`. [The page](../../../../plugins/github/src/page.html) already switches views using the model's `route`. The [declaration decision](2026-12-29-plugin-contribution-declarations.md) brought the lists together but left file selection tied to each route.
+At `24a788d24aa3`, a clean GitHub build emits four identical 16,278-byte files for `create`, `detail`, `inbox` and `issues`. [The page](https://github.com/CherryHQ/cherry-studio/blob/24a788d24aa3/plugins/github/src/page.html) already switches views using the model's `route`. The [declaration decision](2026-12-29-plugin-contribution-declarations.md) brought the lists together but left file selection tied to each route.
 
 ## Bounded context and domain model
 
@@ -64,6 +64,6 @@ Adding a view no longer changes the package layout. The host cannot know which i
 
 ## Verification
 
-- AC1 — The [build test](../../../../plugins/github/tests/build.test.ts) checks that the single document matches its source. The package and community tests reject extra official HTML in a build and an independently assembled archive while accepting a named community page.
+- AC1 — The [CLI build test](../../../../packages/plugin-cli/tests/vite.test.ts) checks the single self-contained page and rejects unresolved resources. The package and community tests reject extra official HTML while accepting a named community page.
 - AC2 — `SurfacePublication.test.ts` and `PluginSurfaceSlots.test.tsx` cover independent placements, a missing document, mismatched launchers, stale selections and old route tables. `PluginManagerService.test.ts` confirms that catching a missing entry during setup cannot publish a previously registered MCP server.
 - AC3 — On macOS arm64, `trial.sh --verify` opened the inbox, issues, review and creation views and observed one confirmed creation across a crash and restart. `trial.sh --updates` rejected an old click, showed 1.1.0 and 1.3.0 in two windows and opened PR 17 with version 1.4.0 after restart. The GitHub provider test rejects an unknown destination even for a valid review.

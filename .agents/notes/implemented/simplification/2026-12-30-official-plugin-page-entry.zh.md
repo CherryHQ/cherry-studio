@@ -10,7 +10,7 @@ GitHub 的评审详情和议题列表是同一应用的两个视图。按目的�
 
 ## 当前行为与证据
 
-在 `24a788d24aa3` 上，全新构建 GitHub 插件会为 `create`、`detail`、`inbox` 和 `issues` 各生成一份完全相同的 16,278 字节文件。[页面](../../../../plugins/github/src/page.html)已经根据模型中的 `route` 切换视图。[声明收敛决策](2026-12-29-plugin-contribution-declarations.md)合并了清单，但仍按路由选择文件。
+在 `24a788d24aa3` 上，全新构建 GitHub 插件会为 `create`、`detail`、`inbox` 和 `issues` 各生成一份完全相同的 16,278 字节文件。[页面](https://github.com/CherryHQ/cherry-studio/blob/24a788d24aa3/plugins/github/src/page.html)已经根据模型中的 `route` 切换视图。[声明收敛决策](2026-12-29-plugin-contribution-declarations.md)合并了清单，但仍按路由选择文件。
 
 ## 限界上下文与领域模型
 
@@ -64,6 +64,6 @@ flowchart LR
 
 ## 验证
 
-- AC1 — [构建测试](../../../../plugins/github/tests/build.test.ts)检查唯一文档与源码一致。打包与社区测试在构建目录和独立组装的官方归档中拒绝额外 HTML，同时允许社区包保留具名页面。
+- AC1 — [CLI 构建测试](../../../../packages/plugin-cli/tests/vite.test.ts)检查自包含的单页产物，并拒绝未解析的资源。打包和社区测试会拒绝额外的官方 HTML，同时允许具名的社区页面。
 - AC2 — `SurfacePublication.test.ts` 和 `PluginSurfaceSlots.test.tsx` 覆盖独立展示位置、缺少文档、启动项不匹配、过期选择和旧路由表。`PluginManagerService.test.ts` 确认初始化时即使捕获入口缺失异常，也无法发布先前注册的 MCP 服务。
 - AC3 — 在 macOS arm64 上，`trial.sh --verify` 打开收件箱、议题、评审和创建视图，确认创建后经历崩溃和重启也只执行一次。`trial.sh --updates` 拒绝旧点击，两个窗口先后显示 1.1.0 和 1.3.0，重启后使用 1.4.0 打开 PR 17。GitHub 提供方测试确认即使评审目标有效，也会拒绝未知目的地。

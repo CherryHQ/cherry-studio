@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  buildCompactedDiffFileTree,
-  collectDirectoryPaths,
-  formatCompactDiffPath,
-  isLineInFileDiff,
-  isTestFilePath,
-  parseUnifiedDiffFiles
-} from '../../diffFileTreeModel'
+import { parseUnifiedDiffFiles } from '../../diffFileTreeModel'
 
 describe('diffFileTreeModel', () => {
   it('keeps filename whitespace while discarding tab-delimited header timestamps', () => {
@@ -35,43 +28,6 @@ describe('diffFileTreeModel', () => {
     )
     expect(files.map((file) => file.path)).toEqual(['name', 'name ', 'name\t '])
     expect(files.map((file) => file.status)).toEqual(['M', 'M', 'M'])
-  })
-
-  it('compacts single-child directory chains and sorts folders before files', () => {
-    const tree = buildCompactedDiffFileTree([
-      { path: 'README.md', status: 'M', additions: 2, deletions: 1 },
-      { path: 'src/a/b/FileTwo.tsx', status: 'A', additions: 10, deletions: 0 },
-      { path: 'src/a/b/FileOne.tsx', status: 'M', additions: 1, deletions: 1 }
-    ])
-
-    expect(tree).toHaveLength(2)
-    expect(tree[0]).toMatchObject({
-      kind: 'dir',
-      path: 'src/a/b',
-      name: 'src/a/b',
-      filePaths: ['src/a/b/FileOne.tsx', 'src/a/b/FileTwo.tsx']
-    })
-    expect(tree[1]).toMatchObject({
-      kind: 'file',
-      path: 'README.md',
-      name: 'README.md'
-    })
-    expect(collectDirectoryPaths(tree)).toEqual(['src/a/b'])
-  })
-
-  it('detects test file paths and compact header path split', () => {
-    expect(isTestFilePath('src/foo/__tests__/bar.test.ts')).toBe(true)
-    expect(isTestFilePath('plugins/github/src/ui/GitHubIssuesPage.tsx')).toBe(false)
-    expect(isTestFilePath('pkg/handler_test.go')).toBe(true)
-
-    expect(formatCompactDiffPath('src/components/Agent.tsx')).toEqual({
-      dir: 'src/components/',
-      fileName: 'Agent.tsx'
-    })
-    expect(formatCompactDiffPath('package.json')).toEqual({
-      dir: '',
-      fileName: 'package.json'
-    })
   })
 
   it('parses multi-file unified diffs, statuses, quoted UTF-8 paths, whitespace-only changes, and hunk ranges', () => {
@@ -126,8 +82,7 @@ describe('diffFileTreeModel', () => {
       deletions: 1,
       isWhitespaceOnly: true
     })
-    expect(isLineInFileDiff(wsFile, 1)).toBe(true)
-    expect(isLineInFileDiff(wsFile, 50)).toBe(false)
+    expect(wsFile.hunks).toEqual([{ oldStart: 1, oldCount: 2, newStart: 1, newCount: 2 }])
 
     expect(codeFile).toMatchObject({
       path: 'code.ts',
@@ -137,9 +92,7 @@ describe('diffFileTreeModel', () => {
       isWhitespaceOnly: false
     })
     expect(codeFile.patch).toContain('diff --git a/code.ts b/code.ts')
-    expect(isLineInFileDiff(codeFile, 10, 'deletions')).toBe(true)
-    expect(isLineInFileDiff(codeFile, 11, 'additions')).toBe(true)
-    expect(isLineInFileDiff(codeFile, 12, 'additions')).toBe(false)
+    expect(codeFile.hunks).toEqual([{ oldStart: 10, oldCount: 2, newStart: 10, newCount: 2 }])
 
     expect(addedUtf8).toMatchObject({
       path: 'docs/中文.md',
@@ -156,7 +109,7 @@ describe('diffFileTreeModel', () => {
       additions: 1,
       deletions: 1
     })
-    expect(isLineInFileDiff(renamedFile, 4)).toBe(true)
+    expect(renamedFile.hunks).toEqual([{ oldStart: 4, oldCount: 1, newStart: 4, newCount: 1 }])
 
     expect(deletedFile).toMatchObject({
       path: 'removed.ts',
@@ -165,8 +118,7 @@ describe('diffFileTreeModel', () => {
       deletions: 2,
       isWhitespaceOnly: false
     })
-    expect(isLineInFileDiff(deletedFile, 3, 'deletions')).toBe(true)
-    expect(isLineInFileDiff(deletedFile, 1, 'additions')).toBe(false)
+    expect(deletedFile.hunks).toEqual([{ oldStart: 2, oldCount: 2, newStart: 0, newCount: 0 }])
   })
 
   it('does not misclassify files whose path contains " b/" as renames and handles quoted rename targets', () => {

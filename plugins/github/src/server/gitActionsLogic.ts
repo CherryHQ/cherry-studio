@@ -1,4 +1,4 @@
-import type { PullRequestCheck, PullRequestReviewThread } from '../server/rpcContract'
+import type { PullRequestCheck, PullRequestReviewThread } from './rpcContract'
 
 const MAX_AUTOFIX_LOG_CHARS = 6_000
 const MAX_REVIEW_COMMENTS_CHARS = 8_000
