@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { loggerService } from '@logger'
 import { useLatest } from '@renderer/hooks/useLatest'
 import { ipcApi } from '@renderer/ipc'
-import { getStreamBlockedError, getStreamBlockedMessage } from '@renderer/services/aiTransport'
+import { getStreamBlockedError, getStreamBlockedMessage, streamDispatchService } from '@renderer/services/aiTransport'
 import { toast } from '@renderer/services/toast'
 import type { AiStreamOpenRequest, AiStreamOpenResponse } from '@shared/ai/transport'
 
@@ -48,16 +48,29 @@ export function useConversationTurnController<TInput, TConversation>(
       const isCurrentScope = () => scopeEpochRef.current === scopeEpoch
       let conversation: TConversation | null = null
       try {
-        setPhase('persisting')
-        conversation = await ensureConversation(input)
-        if (!conversation) {
-          if (isCurrentScope()) setPhase('draft')
-          return false
-        }
+        let ack: AiStreamOpenResponse
+        const finishScopeTurnStart = streamDispatchService.beginTurnStart(scopeKey)
+        let finishRequestTurnStart: ((started?: boolean) => void) | undefined
+        let turnStarted = false
+        try {
+          setPhase('persisting')
+          conversation = await ensureConversation(input)
+          if (!conversation) {
+            if (isCurrentScope()) setPhase('draft')
+            return false
+          }
 
-        if (isCurrentScope()) setPhase('opening')
-        const request = buildStreamRequest(input, conversation)
-        const ack = await (openStream ? openStream(request, input) : ipcApi.request('ai.stream.open', request))
+          if (isCurrentScope()) setPhase('opening')
+          const request = buildStreamRequest(input, conversation)
+          if (request.topicId && request.topicId !== scopeKey) {
+            finishRequestTurnStart = streamDispatchService.beginTurnStart(request.topicId)
+          }
+          ack = await (openStream ? openStream(request, input) : ipcApi.request('ai.stream.open', request))
+          turnStarted = ack.mode !== 'blocked'
+        } finally {
+          finishRequestTurnStart?.(turnStarted)
+          finishScopeTurnStart(turnStarted)
+        }
         // The captured conversation may have committed even if the user switched scopes while
         // Main was opening the stream. Its metadata cache still must converge; only scope-owned
         // adapter/phase/toast state is suppressed below.

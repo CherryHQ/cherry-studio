@@ -98,6 +98,10 @@ export const navigationRequestSchemas = {
     }),
     output: z.void()
   }),
+  'navigation.has_browser_turn': defineRoute({
+    input: z.object({ target: conversationNavigationTargetSchema }),
+    output: z.boolean()
+  }),
   // Renderer replies use IpcContext.senderId as the trusted owner identity; no
   // window id is accepted from the payload. The same requestId is reported once
   // for the ownership snapshot and again after a selected renderer has committed
@@ -124,6 +128,7 @@ export type NavigationEventSchemas = {
     target: ConversationNavigationTarget
     activeOnly?: boolean
     browserOwner?: boolean
+    turnStarting?: boolean
   }
   // Directed to exactly one selected owner/destination. The renderer confirms the
   // committed result through `navigation.report_conversation_ownership` above.

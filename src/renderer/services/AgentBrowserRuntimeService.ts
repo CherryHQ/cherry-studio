@@ -1,6 +1,8 @@
 import type { WebviewTag } from 'electron'
 
 import { cacheService } from '@renderer/data/CacheService'
+import { ipcApi } from '@renderer/ipc'
+import { streamDispatchService } from '@renderer/services/aiTransport'
 import { getBrowserStartPageUrl, rememberBrowserPageUrl } from '@renderer/services/browserStartPage'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -265,20 +267,29 @@ export class AgentBrowserRuntimeService {
     }
   }
 
-  private releaseUnowned(sessionId: string): void {
+  private releaseUnowned(sessionId: string, confirmedIdle = false): void {
     if (this.owners.get(sessionId)?.size) return
     const routeKey = this.scope === 'agent' ? AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId) : undefined
     const topicId = routeKey ? (cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)) : sessionId
     const key = `topic.stream.statuses.${topicId}` as const
-    if (!classifyTurn(cacheService.getShared(key)?.status).isTurnActive) {
-      this.close(sessionId)
+    const dispatchTopicId = this.scope === 'agent' ? buildAgentSessionTopicId(sessionId) : sessionId
+    if (
+      !classifyTurn(cacheService.getShared(key)?.status).isTurnActive &&
+      !streamDispatchService.isStarting(dispatchTopicId)
+    ) {
+      if (confirmedIdle) this.close(sessionId)
+      else this.checkOtherWindows(sessionId)
       return
     }
     if (this.turnSubscriptions.has(sessionId)) return
     const update = () => this.releaseUnowned(sessionId)
     let offStatus = cacheService.subscribe(key, update)
+    const offDispatch = streamDispatchService.subscribeStarting(dispatchTopicId, update)
     if (!routeKey) {
-      this.turnSubscriptions.set(sessionId, offStatus)
+      this.turnSubscriptions.set(sessionId, () => {
+        offDispatch()
+        offStatus()
+      })
       return
     }
     const offTopic = cacheService.subscribe(routeKey, () => {
@@ -288,9 +299,32 @@ export class AgentBrowserRuntimeService {
       update()
     })
     this.turnSubscriptions.set(sessionId, () => {
+      offDispatch()
       offTopic()
       offStatus()
     })
+  }
+
+  private checkOtherWindows(sessionId: string): void {
+    this.turnSubscriptions.get(sessionId)?.()
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const cancel = () => clearTimeout(retry)
+    this.turnSubscriptions.set(sessionId, cancel)
+    void ipcApi
+      .request('navigation.has_browser_turn', {
+        target: { conversationType: this.scope === 'agent' ? 'agent' : 'assistant', conversationId: sessionId }
+      })
+      .catch(() => true)
+      .then((busy) => {
+        // Reopening the tab or replacing the guest invalidates this reply.
+        if (this.turnSubscriptions.get(sessionId) !== cancel) return
+        const recheck = () => {
+          this.turnSubscriptions.delete(sessionId)
+          this.releaseUnowned(sessionId, !busy)
+        }
+        if (busy) retry = setTimeout(recheck, 1000)
+        else recheck()
+      })
   }
 
   syncOwners(sessionByTab: ReadonlyMap<string, string>): void {

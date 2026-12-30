@@ -67,6 +67,18 @@ describe('ConversationNavigationService', () => {
     service = new ConversationNavigationService()
   })
 
+  it('checks other windows for starts before releasing the browser host', async () => {
+    const busy = service.hasBrowserTurn({ conversationType: 'assistant', conversationId: 'topic-1' }, 'main-1')
+    const requestId = ownershipRequestId('sub-1')
+    expect(mocks.send).toHaveBeenCalledWith(
+      'sub-1',
+      'navigation.conversation_ownership_requested',
+      expect.objectContaining({ requestId, turnStarting: true })
+    )
+    service.reportOwnership(requestId, 'sub-1', true)
+    await expect(busy).resolves.toBe(true)
+  })
+
   it('selects one browser runtime owner even when two windows report ownership', async () => {
     const owner = service.findBrowserOwner('topic-1', new AbortController().signal)
     const requestId = ownershipRequestId()
@@ -78,6 +90,38 @@ describe('ConversationNavigationService', () => {
     service.reportOwnership(requestId, 'main-1', true)
     service.reportOwnership(requestId, 'sub-1', true)
     await expect(owner).resolves.toBe('sub-1')
+  })
+
+  it('discovers a minimized detached browser owner without querying the hidden standby', async () => {
+    mocks.getWindowInfosByType.mockImplementation((type: WindowType) =>
+      type === WindowType.Main
+        ? [windowInfo('main-1', WindowType.Main, { isFocused: true })]
+        : [
+            windowInfo('sub-1', WindowType.SubWindow, { isVisible: false }),
+            windowInfo('sub-idle', WindowType.SubWindow, { isVisible: false })
+          ]
+    )
+    mocks.getWindow.mockImplementation((id: string) => ({
+      ...subWindow,
+      isMinimized: () => id === 'sub-1'
+    }))
+    const controller = new AbortController()
+    const owner = service.findBrowserOwner('topic-1', controller.signal)
+    try {
+      const requestId = ownershipRequestId()
+      expect(ownershipRequestId('sub-1')).toBe(requestId)
+      expect(mocks.send).not.toHaveBeenCalledWith(
+        'sub-idle',
+        'navigation.conversation_ownership_requested',
+        expect.anything()
+      )
+      service.reportOwnership(requestId, 'main-1', false)
+      service.reportOwnership(requestId, 'sub-1', true)
+      await expect(owner).resolves.toBe('sub-1')
+    } finally {
+      controller.abort()
+      await owner.catch(() => undefined)
+    }
   })
 
   it.each([WindowType.Main, WindowType.SubWindow])('detects an active task only in the focused %s', async (type) => {

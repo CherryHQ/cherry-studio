@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { streamDispatchService } from '@renderer/services/aiTransport'
 import type { AiStreamOpenResponse } from '@shared/ai/transport'
 
 import { useConversationTurnController } from '../useConversationTurnController'
@@ -66,8 +67,13 @@ function renderController(initialScopeKey = 'topic-a', onError?: (error: unknown
 
 describe('useConversationTurnController', () => {
   beforeEach(() => {
+    streamDispatchService.dispose()
     vi.clearAllMocks()
     mocks.streamOpen.mockReset()
+  })
+
+  afterEach(() => {
+    streamDispatchService.dispose()
   })
 
   it('keeps send stable across projection renders and snapshots the current opener for each turn', async () => {
@@ -111,6 +117,42 @@ describe('useConversationTurnController', () => {
       expect(await send('old draft')).toBe(false)
     })
     expect(mocks.streamOpen).not.toHaveBeenCalled()
+  })
+
+  it('marks the topic as starting across async conversation preparation and clears on blocked admission', async () => {
+    const conversation = createDeferred<{ topicId: string }>()
+    const ack = createDeferred<AiStreamOpenResponse>()
+    mocks.streamOpen.mockReturnValueOnce(ack.promise)
+    const { result } = renderHook(() =>
+      useConversationTurnController<string, { topicId: string }>({
+        scopeKey: 'topic-a',
+        ensureConversation: () => conversation.promise,
+        buildStreamRequest: (_input, { topicId }) => ({
+          trigger: 'submit-message',
+          topicId,
+          userMessageParts: []
+        }),
+        onRollback: vi.fn()
+      })
+    )
+
+    let pendingSend!: Promise<boolean>
+    act(() => {
+      pendingSend = result.current.send('hello')
+    })
+    expect(streamDispatchService.isStarting('topic-a')).toBe(true)
+
+    await act(async () => {
+      conversation.resolve({ topicId: 'topic-a' })
+      await Promise.resolve()
+    })
+    expect(streamDispatchService.isStarting('topic-a')).toBe(true)
+
+    await act(async () => {
+      ack.resolve({ mode: 'blocked', reason: 'paused' })
+      expect(await pendingSend).toBe(false)
+    })
+    expect(streamDispatchService.isStarting('topic-a')).toBe(false)
   })
 
   it('ignores a stream-open acknowledgement from a previous scope', async () => {

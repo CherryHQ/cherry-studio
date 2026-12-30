@@ -2,6 +2,8 @@ import { application } from '@application'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { type WindowInfo, WindowType } from '@main/core/window/types'
 import { getFullChromeWindowInfos } from '@main/utils/fullChromeWindows'
+import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { WindowId } from '@shared/ipc/types'
 import type { ConversationDraft, ConversationNavigationTarget } from '@shared/types/navigation'
 import { conversationRouteUrl } from '@shared/utils/conversationRoute'
@@ -115,14 +117,28 @@ export class ConversationNavigationService extends BaseService {
     return false
   }
 
+  public async hasBrowserTurn(target: ConversationNavigationTarget, senderId: WindowId | null): Promise<boolean> {
+    const others = getFullChromeWindowInfos(true).filter((window) => window.id !== senderId)
+    const snapshot = await this.queryOwners(others, target, false, 'turnStarting')
+    if (!snapshot || snapshot.ownerWindowIds.length || snapshot.respondingWindowIds.length < others.length) return true
+
+    // Check main after the renderer replies so an admitted dispatch cannot fall between the two checks.
+    const topicId =
+      target.conversationType === 'agent'
+        ? (application.get('CacheService').getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(target.conversationId)) ??
+          buildAgentSessionTopicId(target.conversationId))
+        : target.conversationId
+    return application.get('AiStreamManager').hasUnsettledTopicWork(topicId)
+  }
+
   public async findBrowserOwner(topicId: string, signal: AbortSignal): Promise<WindowId | undefined> {
     const target: ConversationNavigationTarget = { conversationType: 'assistant', conversationId: topicId }
     while (!this.isStopping) {
       signal.throwIfAborted()
-      const snapshot = await this.queryOwners(getFullChromeWindowInfos(), target, false, true)
+      const snapshot = await this.queryOwners(getFullChromeWindowInfos(true), target, false, 'browserOwner')
       signal.throwIfAborted()
       if (!snapshot || this.isStopping) return undefined
-      const liveWindows = getFullChromeWindowInfos()
+      const liveWindows = getFullChromeWindowInfos(true)
       if (liveWindows.every((window) => snapshot.respondingWindowIds.includes(window.id))) {
         const owner = liveWindows
           .filter((window) => snapshot.ownerWindowIds.includes(window.id))
@@ -279,7 +295,7 @@ export class ConversationNavigationService extends BaseService {
     windows: WindowInfo[],
     target: ConversationNavigationTarget,
     activeOnly = false,
-    browserOwner = false
+    probe?: 'browserOwner' | 'turnStarting'
   ): Promise<({ requestId: string } & OwnershipSnapshot) | null> {
     const requestId = `conversation-navigation:${this.nextRequestId++}`
     if (windows.length === 0) {
@@ -302,7 +318,8 @@ export class ConversationNavigationService extends BaseService {
           requestId,
           target,
           ...(activeOnly ? { activeOnly: true } : {}),
-          ...(browserOwner ? { browserOwner: true } : {})
+          ...(probe === 'browserOwner' ? { browserOwner: true } : {}),
+          ...(probe === 'turnStarting' ? { turnStarting: true } : {})
         })
       }
     })

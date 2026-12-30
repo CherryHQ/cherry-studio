@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
+import { streamDispatchService } from '@renderer/services/aiTransport'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
 import {
@@ -236,7 +237,14 @@ export function useFollowupQueue({
   )
 
   const sendId = useCallback(
-    (id: string) => ipcApi.request('ai.followups.send', { topicId: scopeKey, id }).catch(() => false),
+    (id: string) =>
+      streamDispatchService
+        .trackTurnStart(
+          scopeKey,
+          () => ipcApi.request('ai.followups.send', { topicId: scopeKey, id }),
+          (sent) => sent === true
+        )
+        .catch(() => false),
     [scopeKey]
   )
 

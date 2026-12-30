@@ -34,6 +34,8 @@ export const navigationHandlers: IpcHandlersFor<typeof navigationRequestSchemas>
   'navigation.focus_or_open_conversation': async ({ target, title, draft, messageId }, { senderId }) => {
     await application.get('ConversationNavigationService').focusOrOpen(target, title, senderId, draft, messageId)
   },
+  'navigation.has_browser_turn': async ({ target }, { senderId }) =>
+    application.get('ConversationNavigationService').hasBrowserTurn(target, senderId),
   'navigation.report_conversation_ownership': async ({ requestId, ownsTarget }, { senderId }) => {
     if (!senderId) return
     application.get('ConversationNavigationService').reportOwnership(requestId, senderId, ownsTarget)

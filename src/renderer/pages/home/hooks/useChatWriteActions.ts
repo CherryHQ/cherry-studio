@@ -6,7 +6,7 @@ import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import type { ChatWriteActions } from '@renderer/hooks/chat/ChatWriteContext'
 import { ipcApi } from '@renderer/ipc'
-import { getStreamBlockedError } from '@renderer/services/aiTransport'
+import { getStreamBlockedError, streamDispatchService } from '@renderer/services/aiTransport'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
@@ -353,14 +353,19 @@ export function useChatWriteActions(params: Params): Result {
         if (pendingRetries.current.has(target.id)) return
         pendingRetries.current.add(target.id)
         try {
-          const ack = await ipcApi.request('ai.stream.open', {
-            trigger: 'regenerate-message',
-            topicId: topic.id,
-            parentAnchorId,
-            retryMessageId: target.id,
-            mentionedModelIds: [retryModelId],
-            ...turnOptionsRequestFields(turnOptions)
-          })
+          const ack = await streamDispatchService.trackTurnStart(
+            topic.id,
+            () =>
+              ipcApi.request('ai.stream.open', {
+                trigger: 'regenerate-message',
+                topicId: topic.id,
+                parentAnchorId,
+                retryMessageId: target.id,
+                mentionedModelIds: [retryModelId],
+                ...turnOptionsRequestFields(turnOptions)
+              }),
+            (response) => response.mode !== 'blocked'
+          )
           if (ack.mode === 'blocked') throw getStreamBlockedError(ack)
           await seedReservedMessages(ack.reservedMessages ?? [], {
             activeExecutions: ack.activeExecutions,
@@ -374,14 +379,19 @@ export function useChatWriteActions(params: Params): Result {
 
       // Main decides atomically whether the chosen model can join a still-live reply group.
       if (target?.role === 'assistant' && parentAnchorId && effectiveRegenerateModelId) {
-        const ack = await ipcApi.request('ai.stream.open', {
-          trigger: 'regenerate-message',
-          topicId: topic.id,
-          parentAnchorId,
-          appendToLiveGroupMessageId: target.id,
-          mentionedModelIds: [effectiveRegenerateModelId],
-          ...turnOptionsRequestFields(turnOptions)
-        })
+        const ack = await streamDispatchService.trackTurnStart(
+          topic.id,
+          () =>
+            ipcApi.request('ai.stream.open', {
+              trigger: 'regenerate-message',
+              topicId: topic.id,
+              parentAnchorId,
+              appendToLiveGroupMessageId: target.id,
+              mentionedModelIds: [effectiveRegenerateModelId],
+              ...turnOptionsRequestFields(turnOptions)
+            }),
+          (response) => response.mode !== 'blocked'
+        )
         if (ack.mode === 'blocked') throw getStreamBlockedError(ack)
         await seedReservedMessages(ack.reservedMessages ?? [], {
           activeExecutions: ack.activeExecutions,
@@ -404,64 +414,69 @@ export function useChatWriteActions(params: Params): Result {
 
   const handleForkAndResend = useCallback<ChatWriteActions['forkAndResend']>(
     async (messageId, editedParts, turnOptions) => {
-      const inheritedModelIds = getDirectAssistantModelIds(uiMessages, messageId)
-      const sourceMessage = uiMessages.find((message) => message.id === messageId)
-      const effectiveTurnOptions = turnOptions ?? getInheritedTurnOptions(uiMessages, sourceMessage)
-      const newMessage = await createSiblingTrigger({
-        params: { id: messageId },
-        body: { parts: editedParts }
-      })
-      await seedReservedMessages([
-        {
-          id: newMessage.id,
-          role: 'user',
-          parts: editedParts,
-          metadata: {
-            parentId: newMessage.parentId,
-            siblingsGroupId: newMessage.siblingsGroupId ?? undefined,
-            status: newMessage.status,
-            createdAt: newMessage.createdAt
-          }
-        }
-      ])
-      await refresh()
-      logger.info('Forked user message', { sourceId: messageId, newId: newMessage.id })
-      const resendModelIds = resolveResendModelIds(inheritedModelIds, Boolean(topic.assistantId))
-
-      // Bypass `regenerateWithCapabilities` here: its `uiMessages`
-      // closure is still the pre-fork snapshot in this microtask (the
-      // outer ChatContent hasn't re-rendered with the refreshed SWR
-      // data yet), so the anchor lookup would miss the new user. We
-      // already know the anchor is the new user's own id.
-      let ack: AiStreamOpenResponse
-      try {
-        ack = await ipcApi.request('ai.stream.open', {
-          trigger: 'regenerate-message',
-          topicId: topic.id,
-          parentAnchorId: newMessage.id,
-          ...(resendModelIds.length > 0 && { mentionedModelIds: resendModelIds }),
-          ...turnOptionsRequestFields(effectiveTurnOptions)
-        })
-      } catch (error) {
-        if (aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED) {
-          // Provider was disabled in the race window between `createSibling` and `ai.stream.open`;
-          // roll back the orphaned fork and restore the prior active branch before surfacing the error.
-          try {
-            await deleteMessageTrigger({ params: { id: newMessage.id } })
-            if (activeNodeId) {
-              await setActiveNodeTrigger({ params: { id: topic.id }, body: { nodeId: activeNodeId } })
+      const ack = await streamDispatchService.trackTurnStart(
+        topic.id,
+        async () => {
+          const inheritedModelIds = getDirectAssistantModelIds(uiMessages, messageId)
+          const sourceMessage = uiMessages.find((message) => message.id === messageId)
+          const effectiveTurnOptions = turnOptions ?? getInheritedTurnOptions(uiMessages, sourceMessage)
+          const newMessage = await createSiblingTrigger({
+            params: { id: messageId },
+            body: { parts: editedParts }
+          })
+          await seedReservedMessages([
+            {
+              id: newMessage.id,
+              role: 'user',
+              parts: editedParts,
+              metadata: {
+                parentId: newMessage.parentId,
+                siblingsGroupId: newMessage.siblingsGroupId ?? undefined,
+                status: newMessage.status,
+                createdAt: newMessage.createdAt
+              }
             }
-            await refresh()
-          } catch (rollbackError) {
-            logger.warn('Failed to roll back orphaned sibling after disabled-provider rejection', {
+          ])
+          await refresh()
+          logger.info('Forked user message', { sourceId: messageId, newId: newMessage.id })
+          const resendModelIds = resolveResendModelIds(inheritedModelIds, Boolean(topic.assistantId))
+
+          // Bypass `regenerateWithCapabilities` here: its `uiMessages`
+          // closure is still the pre-fork snapshot in this microtask (the
+          // outer ChatContent hasn't re-rendered with the refreshed SWR
+          // data yet), so the anchor lookup would miss the new user. We
+          // already know the anchor is the new user's own id.
+          try {
+            return await ipcApi.request('ai.stream.open', {
+              trigger: 'regenerate-message',
               topicId: topic.id,
-              newId: newMessage.id,
-              error: rollbackError
+              parentAnchorId: newMessage.id,
+              ...(resendModelIds.length > 0 && { mentionedModelIds: resendModelIds }),
+              ...turnOptionsRequestFields(effectiveTurnOptions)
             })
+          } catch (error) {
+            if (aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED) {
+              // Provider was disabled in the race window between `createSibling` and `ai.stream.open`;
+              // roll back the orphaned fork and restore the prior active branch before surfacing the error.
+              try {
+                await deleteMessageTrigger({ params: { id: newMessage.id } })
+                if (activeNodeId) {
+                  await setActiveNodeTrigger({ params: { id: topic.id }, body: { nodeId: activeNodeId } })
+                }
+                await refresh()
+              } catch (rollbackError) {
+                logger.warn('Failed to roll back orphaned sibling after disabled-provider rejection', {
+                  topicId: topic.id,
+                  newId: newMessage.id,
+                  error: rollbackError
+                })
+              }
+            }
+            throw error
           }
-        }
-        throw error
-      }
+        },
+        (response) => response.mode !== 'blocked'
+      )
 
       if (ack.mode === 'blocked') {
         throw getStreamBlockedError(ack)
@@ -503,13 +518,18 @@ export function useChatWriteActions(params: Params): Result {
 
       const modelId = target?.role === 'assistant' ? (target.metadata?.modelId as UniqueModelId | undefined) : undefined
       const turnOptions = getInheritedTurnOptions(uiMessages, target)
-      const ack = await ipcApi.request('ai.stream.open', {
-        trigger: 'regenerate-message',
-        topicId: topic.id,
-        parentAnchorId,
-        ...(modelId && { mentionedModelIds: [modelId] }),
-        ...turnOptionsRequestFields(turnOptions)
-      })
+      const ack = await streamDispatchService.trackTurnStart(
+        topic.id,
+        () =>
+          ipcApi.request('ai.stream.open', {
+            trigger: 'regenerate-message',
+            topicId: topic.id,
+            parentAnchorId,
+            ...(modelId && { mentionedModelIds: [modelId] }),
+            ...turnOptionsRequestFields(turnOptions)
+          }),
+        (response) => response.mode !== 'blocked'
+      )
 
       if (ack.mode === 'blocked') {
         throw getStreamBlockedError(ack)

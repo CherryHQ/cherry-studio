@@ -1,6 +1,6 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { mockPreferenceService, mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@renderer/data/CacheService'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
@@ -356,13 +356,14 @@ describe('conversation browser pages', () => {
     expect(runtime.getPages('one')).toHaveLength(3)
   })
 
-  it('releases every page only after the last application tab relinquishes the conversation', () => {
+  it('releases every page only after the last application tab relinquishes the conversation', async () => {
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: true, data: false })
     runtime.openPage('one')
     runtime.openPage('one')
     runtime.syncOwners(new Map([['app-two', 'one']]))
     expect(runtime.getPages('one')).toHaveLength(2)
     runtime.syncOwners(new Map())
-    expect(runtime.getPages('one')).toEqual([])
+    await vi.waitFor(() => expect(runtime.getPages('one')).toEqual([]))
     expect(runtime.openPage('one')).toBeUndefined()
   })
 })
