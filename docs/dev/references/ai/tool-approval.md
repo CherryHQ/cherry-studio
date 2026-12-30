@@ -328,7 +328,8 @@ A command names its plan by the digest of the stored plan, and both Main and the
 `apply` and `undo`, Main reads that plan and adds a `summary` to the approval details: the action, the
 number of files, the folder, and the old and new place of each file, never text from the model. The card
 shows the sentence first and keeps the files behind **View files** and the command behind **View
-command**. The summary is part of the `context` fingerprint, so a plan that changes while the card is
+command**. Spaces, line breaks and invisible characters that a page would hide in a file name are marked
+the same way as in the plan that the script writes for the reply. The summary is part of the `context` fingerprint, so a plan that changes while the card is
 open invalidates the grant. Without a readable plan the card shows the command as before. `summary` is
 optional and not specific to this skill.
 

@@ -40,6 +40,8 @@ interface Result {
   /** Every printed object, merged; the names used below occur once per run. */
   facts: Record<string, any>
   rows: any[][]
+  /** The lines between BEGIN and END, which the user sees. */
+  shown: string[]
 }
 
 function run(args: string[], runtimeArgs: string[] = []): Result {
@@ -58,15 +60,16 @@ function run(args: string[], runtimeArgs: string[] = []): Result {
       CHERRY_STUDIO_USER_DATA_DIR: path.join(root, 'userdata')
     }
   })
-  const lines = stdout
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line))
+  const printed = stdout.split('\n').filter(Boolean)
+  const [begin, end] = [printed.indexOf('BEGIN'), printed.indexOf('END')]
+  const shown = printed.slice(begin + 1, Math.max(end, 0))
+  const lines = printed.filter((_, index) => begin < 0 || index < begin || index > end).map((line) => JSON.parse(line))
   return {
     status,
     text: stdout + stderr,
     facts: Object.assign({}, ...lines.filter((line) => !Array.isArray(line))),
-    rows: lines.filter((line) => Array.isArray(line))
+    rows: lines.filter((line) => Array.isArray(line)),
+    shown
   }
 }
 
@@ -297,6 +300,98 @@ syncBuiltinESMExports()`
     expect(Buffer.byteLength(scan.text)).toBeLessThan(50_000)
     expect(scan.facts.listed + scan.facts.remaining).toBe(400)
     expect(scan.facts.remaining).toBeGreaterThan(0)
+  })
+})
+
+// The model copies these lines into its reply, so a wrong name or number here is what the user agrees to.
+describe('the plan that the user sees', () => {
+  it('lists real names, counts, duplicates, large files and what stays', () => {
+    for (let index = 1; index <= 7; index++) put(`p${index}.jpg`, `${index}`, index)
+    put('b.pdf', 'same', 1)
+    put('b (1).pdf', 'same', 2)
+    put('untitled 26')
+    fs.truncateSync(put('setup.dmg'), 12_000_000)
+    const plan = tidy(byType('Pictures', 'jpg'), byType('Documents', 'pdf'), byType('Installers', 'dmg'), {
+      name: 'Copies',
+      duplicates: true
+    })
+    expect(plan.text).toMatch(/^\{"ok":true,"command":"plan","plan":"[0-9a-f]{32}"/)
+    expect(plan.shown).toEqual([
+      'Files to move: 10. Subfolders: 4. Nothing is deleted or overwritten, and it can be undone.',
+      '| Subfolder | Files | Examples |',
+      '| --- | --- | --- |',
+      '| `Documents` | 1 | `b.pdf` |',
+      '| `Pictures` | 7 | `p1.jpg`, `p2.jpg`, `p3.jpg`, `p4.jpg`, `p5.jpg`, … |',
+      '| `Copies` | 1 | `b (1).pdf` |',
+      '| `Installers` | 1 | `setup.dmg` |',
+      '**Largest files**',
+      expect.stringMatching(/^- `setup\.dmg` 12(?:\.0)? MB, \d{4}-\d\d-\d\d$/),
+      '**Duplicates (1, each with the same contents as an older file)**',
+      '- `b (1).pdf`',
+      '**Staying where they are (1)**',
+      '- `untitled 26`'
+    ])
+  })
+
+  it('pairs every old name with its new one, and counts those beyond the first 60', () => {
+    for (let index = 1; index <= 62; index++) put(`IMG_${index}.jpg`, `${index}`, 1 + (index % 28))
+    const plan = makePlan({ task: 'rename', lang: 'zh', pattern: '{date}-{number}', stay: [1] })
+    const stored = JSON.parse(fs.readFileSync(storedPlan(plan.facts.plan), 'utf8')).files
+    expect(stored).toHaveLength(61)
+    expect(plan.shown.slice(0, 3)).toEqual([
+      '给 61 个文件改名。不删除，不覆盖，之后可以改回原来的名字。',
+      '| 原来的名字 | 新名字 |',
+      '| --- | --- |'
+    ])
+    expect(plan.shown.slice(3, 63)).toEqual(
+      stored.slice(0, 60).map(({ from, name }: any) => `| \`${from}\` | \`${name}\` |`)
+    )
+    expect(plan.shown.slice(63)).toEqual([
+      '还有 1 个没有列在这里。',
+      '**留在原处的文件（1 个）**',
+      expect.stringMatching(/^- `IMG_\d+\.jpg`$/)
+    ])
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- Windows does not allow these file names.
+  it.skipIf(process.platform === 'win32').each([
+    ['spaces that a page collapses', ' a  b.txt', '`␣a␣␣b.txt`', true],
+    ['a line break', 'a\nb.txt', '`a↵b.txt`', true],
+    ['a tab', 'a\tb.txt', '`a⇥b.txt`', true],
+    ['a direction mark', 'a\u202eb.txt', '`a<U+202E>b.txt`', true],
+    ['a column separator', 'a|b.txt', '`a\\|b.txt`', false],
+    ['backticks', '`a``b.txt', '``` `a``b.txt ```', false],
+    ['Markdown', '**a** [b](c) <d>.txt', '`**a** [b](c) <d>.txt`', false],
+    ['joined emoji', '\u{1f468}\u200d\u{1f469}.txt', '`\u{1f468}\u200d\u{1f469}.txt`', false]
+  ])('keeps %s in a name readable', (_, name, shown, isMarked) => {
+    put(name)
+    const plan = tidy(byType('Texts', 'txt'))
+    expect(plan.shown[3]).toBe(`| \`Texts\` | 1 | ${shown} |`)
+    expect(plan.shown.some((line) => line.startsWith('In file names, '))).toBe(isMarked)
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- Windows does not allow these file names.
+  it.skipIf(process.platform === 'win32')('marks the same names when it reports what did not move', () => {
+    const file = put('a\nb.txt')
+    put('c\td.txt')
+    const { plan } = tidy(byType('Texts', 'txt')).facts
+    fs.writeFileSync(file, 'changed since the plan')
+    expect(run(['apply', '--plan', plan]).rows).toContainEqual(['changed', 'a↵b.txt'])
+    expect(run(['status', '--plan', plan]).rows).toContainEqual(['moved', 'c⇥d.txt', 'Texts/c⇥d.txt'])
+    put('c\td.txt', 'taken')
+    expect(run(['undo', '--plan', plan]).rows).toContainEqual(['name_taken', 'Texts/c⇥d.txt'])
+  })
+
+  it('stays below the shell output limit with the longest names in many subfolders', () => {
+    const types = Array.from({ length: 45 }, (_, index) => `t${index + 10}`)
+    for (let index = 0; index < 135; index++) put(`${'长'.repeat(82)}${index + 100}.${types[index % 45]}`, 'same')
+    const plan = tidy(...types.map((type) => byType(`${'夹'.repeat(84)}${type}`, type)))
+    expect(plan.facts).toMatchObject({ ok: true, files: 135, subfolders: 45 })
+    expect(Buffer.byteLength(plan.text)).toBeLessThan(50_000)
+    expect(plan.shown.filter((line) => /^\| `夹+t\d\d` \| 3 \| /.test(line))).toHaveLength(45)
+    const duplicates = plan.shown.filter((line) => line.startsWith('- `长')).length
+    expect(plan.shown).toContain(`Not listed here: ${134 - duplicates} more.`)
+    expect(plan.facts.next.after_the_user_agrees).toContain(plan.facts.plan)
   })
 })
 

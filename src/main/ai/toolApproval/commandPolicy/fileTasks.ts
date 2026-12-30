@@ -284,14 +284,26 @@ async function describe(command: 'apply' | 'undo', plan: Plan, affected: Plan['f
   return t('command_approval.file_tasks.tidy', { files, folder, subfolders })
 }
 
-/** Line breaks and direction marks in a name must not rearrange the text around it. */
-const visibleName = (name: string) => name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')
+const NAME_MARKS: Record<string, string> = { '\n': '↵', '\r': '↵', '\u2028': '↵', '\u2029': '↵', '\t': '⇥' }
+
+/** Marks what a page would hide or swallow, the same way as the script does in the plan that the user saw. */
+const visibleName = (name: string) =>
+  name
+    .replace(
+      /(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+      (character) =>
+        NAME_MARKS[character] ?? `<U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`
+    )
+    .replace(/^\s+|\s+$|\s{2,}/g, (spaces) => '␣'.repeat(spaces.length))
+
+/** Line breaks and direction marks in a folder name must not rearrange the sentence around it. */
+const nameInSentence = (name: string) => name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')
 
 async function folderLabel(folder: string): Promise<string> {
   const downloads = application.getPath('sys.downloads')
   if (isSamePath(folder, await realpath(downloads).catch(() => downloads)))
     return t('command_approval.file_tasks.downloads')
-  const name = visibleName(path.basename(folder))
+  const name = nameInSentence(path.basename(folder))
   const characters = [...name]
   return t('command_approval.file_tasks.folder', {
     name: characters.length > 60 ? `${characters.slice(0, 59).join('')}…` : name

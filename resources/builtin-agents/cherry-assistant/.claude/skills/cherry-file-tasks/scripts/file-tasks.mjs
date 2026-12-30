@@ -19,7 +19,10 @@ const MAX_OUTPUT_BYTES = 40_000
 const MAX_INPUT_BYTES = 4_000_000
 const MAX_COMPARE_MS = 60_000
 const LARGE_FILE_BYTES = 10_000_000n
-const EXAMPLES = 8
+/** How many names the plan writes out: per subfolder, per list and of a rename. The approval card has them all. */
+const EXAMPLES = 5
+const MAX_LISTED = 20
+const MAX_RENAMES = 60
 const isWindows = process.platform === 'win32'
 
 const DOWNLOADING =
@@ -38,7 +41,21 @@ const TEXT = {
     kept: '未处理',
     sheetHeader: ['日期', '项目', '合计', '税额', '来源文件名'],
     check: '需要核对',
-    sum: '合计'
+    sum: '合计',
+    plan: {
+      tidy: (files, subfolders) => `把 ${files} 个文件移到 ${subfolders} 个子文件夹。不删除，不覆盖，之后可以放回原处。`,
+      rename: (files) => `给 ${files} 个文件改名。不删除，不覆盖，之后可以改回原来的名字。`,
+      tidyHeader: ['子文件夹', '数量', '文件举例'],
+      renameHeader: ['原来的名字', '新名字'],
+      largest: '占用空间最大的文件',
+      duplicates: (count) => `重复文件（${count} 个，内容和另一个更早的文件相同）`,
+      staying: (count) => `留在原处的文件（${count} 个）`,
+      unlisted: (count) => `还有 ${count} 个没有列在这里。`,
+      remaining: (files, count) => `这一轮只处理最早的 ${files} 个文件，还剩 ${count} 个。`,
+      marks: '文件名里的 `␣` 表示空格，`↵` 表示换行，`⇥` 表示制表符，`<U+…>` 表示看不见的字符。',
+      comma: '、',
+      more: ' 等'
+    }
   },
   en: {
     tidyList: 'Tidy list',
@@ -50,7 +67,23 @@ const TEXT = {
     kept: 'Not changed',
     sheetHeader: ['Date', 'Item', 'Total', 'Tax', 'Source file'],
     check: 'Needs checking',
-    sum: 'Total'
+    sum: 'Total',
+    plan: {
+      tidy: (files, subfolders) =>
+        `Files to move: ${files}. Subfolders: ${subfolders}. Nothing is deleted or overwritten, and it can be undone.`,
+      rename: (files) => `Files to rename: ${files}. Nothing is deleted or overwritten, and it can be undone.`,
+      tidyHeader: ['Subfolder', 'Files', 'Examples'],
+      renameHeader: ['Old name', 'New name'],
+      largest: 'Largest files',
+      duplicates: (count) => `Duplicates (${count}, each with the same contents as an older file)`,
+      staying: (count) => `Staying where they are (${count})`,
+      unlisted: (count) => `Not listed here: ${count} more.`,
+      remaining: (files, count) => `This round covers the oldest ${files} files. Left for later: ${count}.`,
+      marks:
+        'In file names, `␣` stands for a space, `↵` for a line break, `⇥` for a tab and `<U+…>` for an invisible character.',
+      comma: ', ',
+      more: ', …'
+    }
   }
 }
 
@@ -97,6 +130,24 @@ function printRows(rows, budget = MAX_OUTPUT_BYTES) {
     if (used > budget) return print({ not_shown: rows.length - index })
     print(row)
   }
+}
+
+const MARKS = { '\n': '↵', '\r': '↵', '\u2028': '↵', '\u2029': '↵', '\t': '⇥' }
+/** A name with marks for what a page would hide or swallow. Joiners stay, because emoji and some scripts need them. */
+const visibleName = (name) =>
+  name
+    .replace(
+      /(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+      (character) => MARKS[character] ?? `<U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`
+    )
+    .replace(/^\s+|\s+$|\s{2,}/g, (spaces) => '␣'.repeat(spaces.length))
+
+/** Inline code keeps Markdown from reading anything into a name. */
+function inlineCode(text) {
+  const runs = text.match(/`+/g) ?? []
+  const fence = '`'.repeat(Math.max(0, ...runs.map((run) => run.length)) + 1)
+  const space = /^`|`$/.test(text) ? ' ' : ''
+  return `${fence}${space}${text}${space}${fence}`
 }
 
 const quote = (text) => (text.includes("'") ? `"${text}"` : `'${text}'`)
@@ -488,6 +539,11 @@ function scan({ folder: requested, downloads, after }) {
     duplicate: duplicates.get(file) === true
   }))
   const remaining = waiting.length - rows.length
+  const largest = waiting
+    .filter((file) => file.stat.size >= LARGE_FILE_BYTES)
+    .sort((a, b) => Number(b.stat.size - a.stat.size))
+    .slice(0, 10)
+    .map((file) => [file.name, formatSize(file.stat.size), formatDate(Number(file.stat.mtimeMs))])
   const copies = waiting.filter((file) => duplicates.get(file) === true)
   fs.writeFileSync(
     storePath('scans', `${id}.json`),
@@ -495,6 +551,7 @@ function scan({ folder: requested, downloads, after }) {
       folder,
       files: stored,
       remaining,
+      largest,
       done: [...done],
       copies: copies.map((file) => identity(file.stat))
     }),
@@ -526,14 +583,7 @@ function scan({ folder: requested, downloads, after }) {
     ],
     2_000
   )
-  const largest = waiting
-    .filter((file) => file.stat.size >= LARGE_FILE_BYTES)
-    .sort((a, b) => Number(b.stat.size - a.stat.size))
-    .slice(0, 10)
-  if (largest.length)
-    print({
-      largest: largest.map((file) => [file.name, formatSize(file.stat.size), formatDate(Number(file.stat.mtimeMs))])
-    })
+  if (largest.length) print({ largest })
   if (!rows.length) return
   print(['id', 'name', 'size', 'modified', 'duplicate'])
   for (const row of rows) print(row)
@@ -679,7 +729,7 @@ function checkTargets(folder, moves, taken, numberOf) {
 
 function plan({ scan: scanId }) {
   if (!scanId) throw new Stop('bad_command')
-  const { folder, files, remaining, done } = readScan(scanId)
+  const { folder, files, remaining, largest = [], done } = readScan(scanId)
   if (openFolder(folder) !== folder) throw new Stop('folder_not_found')
   const { value: request } = readStored('requests', `${scanId}.json`, 'plan_not_written', 'plan_not_json')
   if (!['tidy', 'rename'].includes(request.task)) throw new Stop('bad_plan', { where: 'task' })
@@ -700,7 +750,7 @@ function plan({ scan: scanId }) {
 
   const moving = new Set(moves.map((move) => move.from))
   const staying = files.filter((entry) => !moving.has(entry.name)).map((entry) => entry.name)
-  const groups = Map.groupBy(moves, (move) => move.to)
+  const copies = files.filter((entry) => entry.duplicate).map((entry) => entry.name)
   print({
     ok: true,
     command: 'plan',
@@ -708,25 +758,64 @@ function plan({ scan: scanId }) {
     task: request.task,
     folder: path.basename(folder),
     files: moves.length,
-    ...(request.task === 'tidy' ? { subfolders: groups.size } : {}),
+    ...(request.task === 'tidy' ? { subfolders: new Set(moves.map((move) => move.to)).size } : {}),
     staying: staying.length,
     ...(rest ? { remaining } : {})
   })
-  if (request.task === 'tidy') {
-    const shown = moves.length <= 60 ? Infinity : EXAMPLES
-    print(['subfolder', 'files', 'names'])
-    for (const [name, group] of groups) print([name, group.length, group.slice(0, shown).map((move) => move.from)])
-    if (staying.length) print({ staying: staying.slice(0, shown) })
-  } else {
-    print(['old name', 'new name'])
-    printRows(moves.map((move) => [move.from, move.name]))
-  }
+  const shown = describePlan({ task: request.task, lang, moves, staying, copies, largest, scanned: files.length, remaining })
+  process.stdout.write(`BEGIN\n${shown}\nEND\n`)
   print({
     next: {
-      now: 'Show this plan to the user and end your reply. Nothing has been moved.',
+      now: 'Copy everything between BEGIN and END into your reply, unchanged. Write no other file names. Ask whether the user agrees and end your reply. Nothing has been moved.',
       after_the_user_agrees: commandLine('apply', '--plan', id)
     }
   })
+}
+
+/** The plan as the user sees it. The model only copies it, because names that it writes out itself come out wrong. */
+function describePlan({ task, lang, moves, staying, copies, largest, scanned, remaining }) {
+  const text = TEXT[lang].plan
+  let hasMarks = false
+  const show = (name) => {
+    const visible = visibleName(name)
+    hasMarks ||= visible !== name
+    return inlineCode(visible)
+  }
+  const cell = (name) => show(name).replaceAll('|', '\\|')
+  const tableRow = (cells) => `| ${cells.join(' | ')} |`
+  let budget = MAX_OUTPUT_BYTES
+  const fitting = (lines) => lines.filter((line) => (budget -= Buffer.byteLength(line)) >= 0)
+  const unlisted = (count) => (count > 0 ? [text.unlisted(count)] : [])
+  const list = (title, names) => {
+    const lines = fitting(names.slice(0, MAX_LISTED).map((name) => `- ${show(name)}`))
+    return [`**${title}**`, ...(lines.length ? [lines.join('\n')] : []), ...unlisted(names.length - lines.length)]
+  }
+
+  const blocks = []
+  if (task === 'tidy') {
+    const groups = Map.groupBy(moves, (move) => move.to)
+    for (const subfolder of groups.keys()) budget -= Buffer.byteLength(cell(subfolder))
+    const rows = [...groups].map(([subfolder, group]) => {
+      const examples = fitting(group.slice(0, EXAMPLES).map((move) => cell(move.from)))
+      const more = examples.length < group.length ? text.more : ''
+      return [cell(subfolder), group.length, examples.join(text.comma) + more]
+    })
+    const table = [text.tidyHeader, ['---', '---', '---'], ...rows].map(tableRow)
+    blocks.push(text.tidy(moves.length, groups.size), table.join('\n'))
+    if (largest.length) {
+      const lines = fitting(largest.map(([name, size, date]) => `- ${show(name)} ${size}, ${date}`))
+      blocks.push(`**${text.largest}**`, lines.join('\n'))
+    }
+    if (copies.length) blocks.push(...list(text.duplicates(copies.length), copies))
+  } else {
+    const rows = fitting(moves.slice(0, MAX_RENAMES).map((move) => tableRow([cell(move.from), cell(move.name)])))
+    const table = [tableRow(text.renameHeader), tableRow(['---', '---']), ...rows]
+    blocks.push(text.rename(moves.length), table.join('\n'), ...unlisted(moves.length - rows.length))
+  }
+  if (staying.length) blocks.push(...list(text.staying(staying.length), staying))
+  if (remaining > 0) blocks.push(text.remaining(scanned, remaining))
+  if (hasMarks) blocks.push(text.marks)
+  return blocks.join('\n\n')
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -774,7 +863,7 @@ function apply({ plan: id }) {
     ...list
   })
   printRows(
-    skipped.map(([index, code]) => [code, current.files[index].from]),
+    skipped.map(([index, code]) => [code, visibleName(current.files[index].from)]),
     8_000
   )
   if (stopped) printStates(current, states)
@@ -836,7 +925,7 @@ function undo({ plan: id }) {
     folders_left: foldersLeft
   })
   printRows(
-    skipped.map(([index, code]) => [code, targetLabel(current.files[index])]),
+    skipped.map(([index, code]) => [code, visibleName(targetLabel(current.files[index]))]),
     8_000
   )
   if (stopped) {
@@ -849,7 +938,7 @@ function printStates(current, states) {
   print(['state', 'old name', 'new place'])
   printRows(
     current.files.flatMap((file, index) =>
-      states[index].state === 'moved' ? [['moved', file.from, targetLabel(file)]] : []
+      states[index].state === 'moved' ? [['moved', visibleName(file.from), visibleName(targetLabel(file))]] : []
     ),
     MAX_OUTPUT_BYTES / 2
   )

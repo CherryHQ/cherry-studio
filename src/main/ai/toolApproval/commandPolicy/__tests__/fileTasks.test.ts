@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -297,10 +298,41 @@ describe('the approval summary', () => {
     const tidy = storePlan(tidyPlan(['Texts', 'Notes']), [{ command: 'apply', file: 0, step: 'done' }])
     expect(await files(`apply --plan ${tidy}`)).toEqual([{ from: '1.txt', to: 'Notes/1.txt' }])
     expect(await files(`undo --plan ${tidy}`)).toEqual([{ from: 'Texts/0.txt', to: '0.txt' }])
+  })
 
-    const name = 'Trip\u202egnp.\n1.jpg'
-    const rename = storePlan({ task: 'rename', folder: downloads, files: [{ from: 'IMG_1.jpg', to: null, name }] })
-    expect(await files(`apply --plan ${rename}`)).toEqual([{ from: 'IMG_1.jpg', to: 'Tripgnp.1.jpg' }])
+  // Catches a card that shows a name differently from the plan in the reply, or hides a part of it in both.
+  it.skipIf(isWin)('shows names with hidden characters like the plan that the script writes', async () => {
+    const names = {
+      ' a  b .txt': '␣a␣␣b .txt',
+      'line\nbreak\ttab.txt': 'line↵break⇥tab.txt',
+      'Trip\u202egnp.txt': 'Trip<U+202E>gnp.txt',
+      '\u{1f468}\u200d\u{1f469}.txt': '\u{1f468}\u200d\u{1f469}.txt'
+    }
+    for (const name of Object.keys(names)) fs.writeFileSync(path.join(downloads, name), name)
+    const script = (...args: string[]) =>
+      spawnSync(process.execPath, [installed, ...args], {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          CHERRY_STUDIO_AGENT_DATA_DIR: context.agentDataPath,
+          CHERRY_STUDIO_DOWNLOADS_DIR: downloads
+        }
+      }).stdout
+    const scan = /"scan":"(\w+)"/.exec(script('scan', '--downloads'))![1]
+    fs.writeFileSync(
+      path.join(context.agentDataPath, 'file-tasks', 'requests', `${scan}.json`),
+      JSON.stringify({ task: 'tidy', lang: 'en', folders: [{ name: 'Texts', types: ['txt'] }] })
+    )
+    const plan = script('plan', '--scan', scan)
+    shown = /"plan":"(\w+)"/.exec(plan)![1]
+
+    const files = (await summaryOf(`apply --plan ${shown}`))?.files ?? []
+    expect(files.map(({ from }) => from).sort()).toEqual(Object.values(names).sort())
+    for (const { from, to } of files) {
+      expect(to).toBe(`Texts/${from}`)
+      expect(plan).toContain(`\`${from}\``)
+    }
   })
 
   it('is absent when the plan is missing or not a plan', async () => {
