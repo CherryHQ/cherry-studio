@@ -210,6 +210,20 @@ export function CoordinatorConversation({
   const empty = Boolean(
     data && !mergedEntries.length && !data.work.length && !approvals.pending?.length && !approvals.error
   )
+  const trulyEmpty = Boolean(
+    data &&
+    approvals.pending !== undefined &&
+    !mergedEntries.length &&
+    !data.work.length &&
+    !approvals.pending.length &&
+    !approvals.error
+  )
+  // Keep the virtual welcome bubbles inline in the stream after the first message of an empty session.
+  const [welcomedSessionId, setWelcomedSessionId] = useState<string | null>(null)
+  if (trulyEmpty && welcomedSessionId !== binding.mainSessionId) {
+    setWelcomedSessionId(binding.mainSessionId)
+  }
+  const showWelcome = empty || welcomedSessionId === binding.mainSessionId
   const referencedWorkspaceIds = useMemo(() => {
     const ids = new Set<string>()
     for (const work of allWork) {
@@ -220,7 +234,7 @@ export function CoordinatorConversation({
     }
     return [...ids]
   }, [allWork, mergedEntries])
-  const needsWorkspaces = referencedWorkspaceIds.length > 0 || empty
+  const needsWorkspaces = referencedWorkspaceIds.length > 0 || showWelcome
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces', { enabled: needsWorkspaces })
   useDataChange(needsWorkspaces ? '/agent-workspaces' : [], () => void refetchWorkspaces())
   const hasUnresolvedWorkspace = useMemo(() => {
@@ -228,16 +242,16 @@ export function CoordinatorConversation({
     const known = new Set(workspaces.map((workspace) => workspace.id))
     return referencedWorkspaceIds.some((id) => !known.has(id))
   }, [referencedWorkspaceIds, workspaces])
-  const needsScopes = empty || hasUnresolvedWorkspace
+  const needsScopes = showWelcome || hasUnresolvedWorkspace
   const { data: scopes, refetch: refetchScopes } = useQuery('/pa/scopes', { enabled: needsScopes })
   useDataChange(needsScopes ? '/pa/scopes' : [], () => void refetchScopes())
-  const { data: welcomeSettings, refetch: refetchWelcomeSettings } = useQuery('/pa/settings', { enabled: empty })
-  useDataChange(empty ? '/pa/settings' : [], () => void refetchWelcomeSettings())
+  const { data: welcomeSettings, refetch: refetchWelcomeSettings } = useQuery('/pa/settings', { enabled: showWelcome })
+  useDataChange(showWelcome ? '/pa/settings' : [], () => void refetchWelcomeSettings())
   const { data: welcomeChannels, refetch: refetchWelcomeChannels } = useQuery('/agent-channels', {
     query: { agentId },
-    enabled: empty
+    enabled: showWelcome
   })
-  useDataChange(empty ? '/agent-channels' : [], () => void refetchWelcomeChannels())
+  useDataChange(showWelcome ? '/agent-channels' : [], () => void refetchWelcomeChannels())
   const userWorkspaces = useMemo(
     () => (workspaces ?? []).filter((workspace) => workspace.type !== 'system'),
     [workspaces]
@@ -619,7 +633,7 @@ export function CoordinatorConversation({
     </>
   ) : undefined
 
-  const main = empty ? (
+  const welcome = showWelcome ? (
     <PersonalAssistantWelcomeBubble
       scopes={scopes}
       userWorkspaces={userWorkspaces}
@@ -636,10 +650,13 @@ export function CoordinatorConversation({
       knowledgeCount={welcomeSettings?.knowledgeBaseIds?.length ?? 0}
       channelCount={welcomeChannels?.length ?? 0}
       quietHoursEnabled={Boolean(welcomeSettings?.quietHours?.enabled)}
+      showStarters={!mergedEntries.length && !allWork.length}
       onOpenSettings={openSettings}
       onSelectPrompt={(text) => setPrefill({ id: ++prefillSeq.current, text })}
     />
-  ) : (
+  ) : undefined
+
+  const main = (
     <CoordinatorTimeline
       listRef={timelineRef}
       agent={agent}
@@ -654,6 +671,7 @@ export function CoordinatorConversation({
       onPreview={preview}
       onPreviewBrief={previewBrief}
       onLoadEarlier={hasMore ? () => void handleLoadEarlier() : undefined}
+      welcome={welcome}
     />
   )
   const composer = (

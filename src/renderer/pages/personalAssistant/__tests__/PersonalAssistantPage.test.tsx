@@ -1560,3 +1560,42 @@ it('resolves managed PA scope labels from /pa/scopes instead of showing raw work
   expect(within(sidebar).queryByRole('button', { name: /#2c7fe60b/ })).not.toBeInTheDocument()
   expect(within(sidebar).queryByRole('button', { name: /#99aabbcc/ })).not.toBeInTheDocument()
 })
+
+it('keeps the virtual welcome assistant bubbles inline in the conversation stream after the first message while folding starter pills', async () => {
+  const user = userEvent.setup()
+  const { reads } = await openPage({
+    entries: [],
+    work: []
+  })
+
+  const log = await screen.findByRole('log')
+  expect(within(log).getByRole('heading', { name: en['personal_assistant.welcome'] })).toBeVisible()
+  expect(
+    within(log).getByRole('button', { name: en['personal_assistant.suggestion.weekly_summary.label'] })
+  ).toBeVisible()
+
+  vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+    if (route === 'ai.personal_assistant.submit') {
+      reads['/pa/conversation'] = {
+        entries: [
+          { id: 'u-1', kind: 'input', text: 'Summarize this week', attachments: [], createdAt: 1000 },
+          { id: 'a-1', kind: 'answer', text: 'On it—pulling updates now.', attachments: [], createdAt: 1001 }
+        ],
+        work: []
+      }
+      return { mode: 'accepted' }
+    }
+    if (route === 'ai.personal_assistant.approvals.list') return []
+    return { mode: 'accepted' }
+  })
+
+  await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Summarize this week')
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+
+  expect(await within(log).findByText('Summarize this week')).toBeVisible()
+  expect(within(log).getByText('On it—pulling updates now.')).toBeVisible()
+  expect(within(log).getByRole('heading', { name: en['personal_assistant.welcome'] })).toBeVisible()
+  expect(
+    within(log).queryByRole('button', { name: en['personal_assistant.suggestion.weekly_summary.label'] })
+  ).not.toBeInTheDocument()
+})

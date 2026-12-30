@@ -1,7 +1,7 @@
 import dayjs from 'dayjs'
 import { isEqual } from 'es-toolkit'
 import { ArrowUpRight, BellOff, CornerDownLeft, FileSymlink, Moon } from 'lucide-react'
-import { Fragment, memo, type Ref, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, type ReactNode, type Ref, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -441,7 +441,8 @@ export default function CoordinatorTimeline({
   onContinue,
   onPreview,
   onPreviewBrief,
-  onLoadEarlier
+  onLoadEarlier,
+  welcome
 }: {
   listRef: Ref<MessageVirtualListHandle>
   agent: AgentEntity
@@ -454,6 +455,7 @@ export default function CoordinatorTimeline({
   onPreview: (workRef: string) => void
   onPreviewBrief?: (entry: AssistantEntry) => void
   onLoadEarlier?: () => void
+  welcome?: ReactNode
 } & Omit<MessageScope, 'acquireLease'>) {
   const { t } = useTranslation()
   const { renderConfig } = useMessageListRenderConfig()
@@ -546,18 +548,21 @@ export default function CoordinatorTimeline({
   const { exportToNotes, exportMessageAsMarkdown, exportToWord } = useMessageExportActions({ exportToObsidian })
 
   const workByRef = useMemo(() => new Map(conversation.work.map((item) => [item.workRef, item])), [conversation.work])
-  const listItems = useMemo(
-    () => (conversation.hasMore && onLoadEarlier ? [{ loadEarlier: true as const }, ...items] : items),
-    [conversation.hasMore, items, onLoadEarlier]
-  )
+  const listItems = useMemo(() => {
+    const prefix: Array<{ loadEarlier: true } | { welcome: true }> = []
+    if (conversation.hasMore && onLoadEarlier) prefix.push({ loadEarlier: true })
+    if (welcome && !conversation.hasMore) prefix.push({ welcome: true })
+    return prefix.length ? [...prefix, ...items] : items
+  }, [conversation.hasMore, items, onLoadEarlier, welcome])
 
   type Row = (typeof listItems)[number]
   const keepMountedKeys = useMemo(
     () => [
+      ...(welcome ? ['welcome'] : []),
       ...leasedMessageIds.map((id) => `message:${id}`),
       ...(approvals.pending ?? []).map(({ approvalId }) => requestKey(approvalId))
     ],
-    [approvals.pending, leasedMessageIds]
+    [approvals.pending, leasedMessageIds, welcome]
   )
   const row = (item: Row) => {
     if ('loadEarlier' in item) {
@@ -568,6 +573,9 @@ export default function CoordinatorTimeline({
           </Button>
         </div>
       )
+    }
+    if ('welcome' in item) {
+      return welcome
     }
     if ('message' in item) {
       const first = item.entries[0]
@@ -669,13 +677,15 @@ export default function CoordinatorTimeline({
           getItemKey={(item) =>
             'loadEarlier' in item
               ? 'load-earlier'
-              : 'message' in item
-                ? `message:${item.entries[0].id}`
-                : 'approvalId' in item
-                  ? requestKey(item.approvalId)
-                  : item.works.length > 1
-                    ? `work-group:${item.works[0].workRef}`
-                    : `work:${item.works[0].workRef}`
+              : 'welcome' in item
+                ? 'welcome'
+                : 'message' in item
+                  ? `message:${item.entries[0].id}`
+                  : 'approvalId' in item
+                    ? requestKey(item.approvalId)
+                    : item.works.length > 1
+                      ? `work-group:${item.works[0].workRef}`
+                      : `work:${item.works[0].workRef}`
           }
           keepMountedKeys={keepMountedKeys}
           topPadding={16}
@@ -689,11 +699,13 @@ export default function CoordinatorTimeline({
               className={
                 'loadEarlier' in item
                   ? 'py-2'
-                  : 'approvalId' in item
-                    ? 'py-2.5'
-                    : !('message' in item)
-                      ? 'py-1'
-                      : undefined
+                  : 'welcome' in item
+                    ? 'py-1'
+                    : 'approvalId' in item
+                      ? 'py-2.5'
+                      : !('message' in item)
+                        ? 'py-1'
+                        : undefined
               }>
               {row(item)}
             </NarrowLayout>
