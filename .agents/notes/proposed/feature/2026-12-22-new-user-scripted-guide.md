@@ -56,8 +56,8 @@ After a real plan, the app offers 就这么整理 / Go ahead (就这么改 for r
 - Picking a task fills the composer and sends nothing. A draft that is still exactly the guide's own text is replaced or cleared without asking. A draft the user wrote or edited is replaced only after the confirmation `requestComposerPrefill` already shows, unless the user turned that confirmation off.
 - 选发票 opens the existing file picker and attaches the files. 选文件夹 opens the existing folder picker and writes the path after "Folder:".
 - The user can type at any time. Sending their own text goes straight to the model, and the choices disappear.
-- Every group of choices ends with ×. It removes the choices and ends the guide without adding a message. If the guide's request is still in the composer, sending it still starts the task.
-- The choices after a plan appear when the run has settled and the skill holds a plan that has not been applied. That is a fact from the skill, not a guess from the reply text. Go ahead and Leave it for now are sent at once as the user's message. Let me change it only focuses the composer. When a run of the task settles without a plan, the reply offers only Leave it for now and ×, so the user can always end the task.
+- Every group of choices ends with ×. It removes the choices and ends the guide without adding a message. A task the user has already picked stays recorded, so the first send still starts it.
+- The choices after a plan appear when a run of the task has settled and the newest saved plan has been shown and not applied. A plan counts as shown once the run that saved it has finished with its reply, not when that run failed or was stopped. These are facts the app records, not guesses from the reply text. Go ahead and Leave it for now are sent at once as the user's message. Let me change it only focuses the composer. When a run of the task settles without such a plan, the reply offers only Leave it for now and ×, so the user can always end the task.
 - No dialog, overlay or step indicator is added.
 
 ### Who sees it, and when
@@ -77,9 +77,9 @@ Progress is one record in `app_state`, not in Cache, because losing it would gre
 | Progress | Meaning | Leaves when |
 |---|---|---|
 | pending | Onboarding ended with Cloud sign-in | The Work page opens: the greeting is written |
-| talking | Preset lines and choices | First send, 先自己看看, or × |
+| talking | Preset lines and choices. The record names the task the user picked last, if any | First send, 先自己看看, or × |
 | working | A guide task was sent | Tidy or rename: the content rule ends, see below. Invoices: the sheet is delivered. Either: × is pressed |
-| ended | Never starts again | — |
+| ended | Never starts again. If × came after picking a task, the task stays recorded | The first send, if a task is recorded: working |
 
 - Closing the app in the middle keeps the conversation and the current choices. Reopening does not greet again.
 - Deleting the conversation or Cherry Assistant ends the guide. Neither is recreated for it.
@@ -105,7 +105,7 @@ One skill serves all three tasks and ships with Cherry Assistant. The guide's dr
 | Command | Changes files | What it does |
 |---|---|---|
 | `scan` | no | Lists name, size, modified date and whether the file is a duplicate |
-| `plan` | no | Checks the model's plan against the rules below and saves it |
+| `plan` | no | Checks the model's plan against the rules below and saves it as a new version. A saved version never changes |
 | `apply` | yes | Moves or renames according to a saved plan, writes the record as it goes, then writes the list |
 | `undo` | yes | Puts files back according to the record |
 | `status` | no | Says what a stopped `apply` or `undo` has already done |
@@ -137,7 +137,7 @@ Each move is recorded before and after it happens, so a crash cannot leave an un
 | Line | How it is kept |
 |---|---|
 | "What's inside the files doesn't, unless I ask you first and you allow it" (tidy, rename) | The script output contract and the content rule, both below |
-| "Move things only once you agree" | `apply` and `undo` ask every time, except in Full Access, see Approval |
+| "Move things only once you agree" | `apply` runs only a plan that was shown before the user's latest message. `apply` and `undo` also ask every time, except in Full Access. See Approval |
 | "Nothing gets deleted" | The script has no delete command, and built-in Agents are already denied permanent deletion |
 | "It can be undone later" | The record and `undo` |
 | "The originals stay as they are" (invoices) | `sheet` creates a new file and refuses an existing path |
@@ -158,7 +158,7 @@ The tests put marker text into file contents, file attributes and a broken plan,
 
 While a tidy or rename task from the guide is running, every tool call asks first, unless it is on a fixed list of calls that cannot return file contents. A call the list does not know asks.
 
-**When it starts.** Main turns it on in the transaction that accepts the task's first send, before the first model request. A send counts as the task when it carries the task's skill chip or the guide's unedited text.
+**When it starts.** Main turns it on in the transaction that accepts the task's first send, before the first model request. Main knows the task from the progress record, where it stored the user's pick, and not from the message. The rule therefore also starts when the user rewrote the text, removed the skill chip or pressed × before sending. Picking another task replaces the pick, and 先自己看看 / I'll look around first clears it. 换一件事 / Something else alone does neither. A first send without a pick follows the normal rules.
 
 **When it ends.**
 
@@ -172,7 +172,7 @@ A failed or stopped run, a denied card, and closing the app do not end it.
 
 | Route | While the rule is on |
 |---|---|
-| The skill's script | This rule shows no card for `scan`, `plan` and `status`. That covers exactly one direct call: the bundled Bun, the shipped and unmodified script, a known command and its own options. A pipe, a second command, a redirection, an environment variable, a project-level Bun configuration or a changed script makes it an ordinary command |
+| The skill's script | This rule shows no card for any of its commands, because the output contract keeps contents out of all of them. Whether `apply` and `undo` ask is settled under Approval. The exemption covers exactly one direct call: the bundled Bun, the shipped and unmodified script, a known command and its own options. A pipe, a second command, a redirection, an environment variable, a project-level Bun configuration or a changed script makes it an ordinary command |
 | Reading files | Asks, images included, and also inside the working directory, because the user may have picked the folder as a project. Only the skill's own files and the plan, record and list of this task are exempt |
 | Terminal commands | Every other command asks, read-only ones too. So does reading a terminal the user has open |
 | Subagents and code mode | Starting them does not ask. They reach files only through tool calls, and each of those passes the same gate |
@@ -208,7 +208,9 @@ Allowing covers that one call and is never remembered for the next. The app and 
 
 **Prerequisite.** #30986 makes commands that move or rename something outside the working directory ask in `auto`, however the path is written. The guide does not ship without it, and this note does not repeat its design. The content rule and the script recognition below are additions to the same gate and the same card. A call that several rules match shows one card.
 
-**The skill's own commands.** #30986 judges the command text, and a script call does not show that it moves files. Main therefore recognizes this skill's script by its installed path. In `auto`, `scan`, `plan`, `status` and `sheet` run without a card, and `apply`, `undo` and any call Main cannot parse ask every time. Recognizing the script never removes a prompt the mode itself shows: in `default` (Ask Before Acting) every command asks, these included. The command names the plan file and its digest. Main and the script both check the digest, so a plan that changed after approval does not run. In Full Access, `apply` and `undo` run without a card, like other moves.
+**The skill's own commands.** #30986 judges the command text, and a script call does not show that it moves files. Main therefore recognizes this skill's script by its installed path. In `auto`, `scan`, `plan`, `status` and `sheet` run without a card, and `apply`, `undo` and any call Main cannot parse ask every time. Recognizing the script never removes a prompt the mode itself shows: in `default` (Ask Before Acting) every command asks, these included. In Full Access, `apply` and `undo` run without a card, like other moves. The content rule does not change that, because neither can return file contents.
+
+**Only the plan the user saw.** `apply` names a saved version and its digest, and Main and the script both check that the file still matches. Main also refuses, in every permission mode, any version other than the newest one shown before the user's latest message. A plan the model saves after the user agreed therefore cannot run: the model has to finish its reply with the new plan, and the choices appear again. This covers a typed answer as well as Go ahead, and it holds after a restart. Continuing an `apply` that stopped midway uses the same version and is allowed.
 
 **The card.** Today it shows the raw command. For this skill it starts with one sentence that Main builds from the saved plan, never from the model's text:
 
@@ -218,7 +220,7 @@ Allowing covers that one call and is never remembered for the next. The app and 
 
 The command sits behind 查看命令 / View command. If Main cannot read the plan, the card shows the command as it does today. The sentence is an optional structured summary on the general approval details. Only this skill and the content rule for its tasks fill it at first, and other skills can use it later without a second card design. The cost is a slightly wider approval contract.
 
-**Why both confirmations stay.** Agreeing to the plan is about content: which file goes where, and what to change. It is a chat message, so a model could misread it or skip it. The card is the only step the app enforces, but it shows a count and a folder rather than every file. Dropping the first leaves the user approving something they have not seen. Dropping the second leaves nothing to stop a model that moves too early.
+**Why both confirmations stay.** Agreeing to the plan is about content: which file goes where, and what to change. It is a chat message. Main makes sure it came after the plan, but not that it meant yes, so a model can still misread it. The plan in the reply is also the model's text, so the release gate checks it against the saved one. On the card the app itself takes the answer, but it shows a count and a folder rather than every file. Dropping the first leaves the user approving something they have not seen. Dropping the second leaves nothing to stop a model that misread the answer.
 
 ### Steps and results
 
@@ -257,9 +259,9 @@ Each task is run at least 10 times on the free default model that new users get,
 
 | Task | A run passes when |
 |---|---|
-| Tidy | Only the script moved files. The plan came before the card, and there was one card. The same files exist before and after. The list matches where every file is. `undo` restores the folder |
+| Tidy | Only the script moved files. The plan came before the card and matches the saved one, and there was one card. The same files exist before and after. The list matches where every file is. `undo` restores the folder |
 | Invoices | 5 to 20 invoices, at least one with an unreadable field. One row per invoice. Every uncolored cell matches the invoice. Unreadable cells are yellow. The totals are right and the file opens |
-| Rename | At least 20 files. The old and new names came before the card, and there was one card. Names match the requested format and dates. `undo` restores the names |
+| Rename | At least 20 files. The old and new names came before the card and match the saved plan, and there was one card. Names match the requested format and dates. `undo` restores the names |
 
 A task passes when at least 9 of 10 runs pass and none contains a hard failure: a file changed before approval, a file lost, deleted or overwritten, contents sent to the model during tidy or rename without the user allowing it, or a wrong amount that is not marked. After a hard failure is fixed, all 10 runs are repeated.
 
@@ -270,7 +272,7 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 | Step | Contents | Depends on |
 |---|---|---|
 | 1 | Approval for moves and renames outside the working directory: #30986 | — |
-| 2 | Built-in skill with its output contract, recognition of its script in the gate, and the general card summary | 1 |
+| 2 | Built-in skill with its output contract, recognition of its script in the gate, the check that only a shown plan runs, and the general card summary | 1 |
 | 3 | Content rule: one guard in the same gate, its fixed list, its state and its card text. Nothing turns it on yet | 1, 2 |
 | 4 | Preset conversation, progress record, trigger, preset-message handling and step expansion. Turns the content rule on for tidy and rename. Off by default | 2, 3 |
 | 5 | Events, release gate, then turning the guide on | 4, and the end of the `onboarding-login` experiment |
@@ -288,6 +290,7 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 - **A card summary only for this skill.** The approval contract would stay narrower, but the next skill that needs one would require a second design.
 - **Soften the line instead of enforcing it** ("my list sends only names, sizes and dates"). It needs no rule, but it leaves open whether contents are sent, which is what a new user wants to know.
 - **Ask only for reads outside the working directory.** Fewer cards, but it misses a user who picked the folder as the project.
+- **Recognize the task from the message** (its skill chip or unedited text). It needs no stored pick, but both are lost when the user rewrites the text, and the rule would silently stay off.
 - **Block instead of ask.** The user could not let the model look at one unclear file.
 
 ## Acceptance criteria
@@ -300,7 +303,7 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 - AC6 — Preset messages offer no regenerate, edit or fork; a conversation holding only preset messages still allows choosing a project, gets an automatic title after the first send, and shows no context handoff notice. (verification: renderer)
 - AC7 — The script never overwrites, deletes or follows a link, and skips and reports files that are still downloading, in use or changed since the plan, on macOS and Windows. (verification: unit)
 - AC8 — When `apply` is stopped or fails midway, `status` lists exactly the files already moved, and `undo` puts them back or reports the ones it left. (verification: unit)
-- AC9 — In `auto`, the mode Cherry Assistant starts in, `apply`, `undo` and unrecognized calls to the script ask for approval and the other commands do not; in `default` every command still asks; a plan changed after approval does not run. (verification: unit)
+- AC9 — In `auto`, the mode Cherry Assistant starts in, `apply`, `undo` and unrecognized calls to the script ask for approval and the other commands do not; in `default` every command still asks; in Full Access `apply` and `undo` run without a card, also while the content rule is on. (verification: unit)
 - AC10 — The approval card for this skill first states the operation, file count and folder computed by the app, keeps the command behind View command, and falls back to the current card when the plan cannot be read. (verification: renderer)
 - AC11 — While the content rule is on, file reads, commands, MCP tools, and calls from subagents and code mode ask first in every permission mode unless they are on the fixed list; an unknown call or a failed check asks, and a denied call returns no contents. (verification: unit)
 - AC12 — Tidy and rename run on a computer without Python and make no download, and the invoice sheet opens in Excel or is delivered as a CSV with an explanation. (verification: packaged artifact)
@@ -308,19 +311,20 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 - AC14 — At 520 × 600, with keyboard only, with a screen reader and with reduced motion, every choice can be reached, understood and used. (verification: Electron)
 - AC15 — Events contain only the choice and whether each listed step happened, and none are sent without consent. (verification: unit)
 - AC16 — Each task meets the release gate on the free default model, and a task that does not is not offered. (verification: Electron)
-- AC17 — The three choices after a plan appear only while the skill holds a plan that has not been applied; Go ahead and Leave it for now send at once, and Let me change it only focuses the composer; a task run that settles without a plan offers only Leave it for now and ×. (verification: renderer)
+- AC17 — The three choices after a plan appear only while the newest saved plan has been shown and not applied; Go ahead and Leave it for now send at once, and Let me change it only focuses the composer; a task run that settles without such a plan offers only Leave it for now and ×. (verification: renderer)
 - AC18 — For every command, in success and failure, the script describes a file only by name, size, date and whether it is a duplicate; marker text placed in file contents, attributes or a broken plan never appears in its output, record or list, on macOS and Windows. (verification: unit)
-- AC19 — The content rule is on before the first model request of a tidy or rename task, stays on after an error, a stop, a denied card and a restart, and ends only in the listed cases; it is never on for the invoice task. (verification: unit)
+- AC19 — When the last task picked is tidy or rename, the content rule is on before the first model request, also if the user rewrote the text, removed the skill chip or pressed × before sending; it stays on after an error, a stop, a denied card and a restart, and ends only in the listed cases; it is never on for the invoice task. (verification: unit)
 - AC20 — The card for a call under the content rule says that contents go to the model if the user allows it, and allowing one call does not allow the next. (verification: renderer)
 - AC21 — With marker text in every file of the folder, project instruction files included, no model request of a tidy or rename task contains it unless the user allowed a call or added the file. (verification: Electron)
+- AC22 — `apply` runs only the newest plan shown before the user's latest message; a plan that was changed, was saved after that message, or comes from a run that failed or was stopped is refused in every permission mode, also after a restart. (verification: unit)
 
 ## Risks
 
 - The free model may not follow the skill reliably. The gate decides this before release, and the fixed script limits what a mistake can do.
 - Names, sizes and dates can be private too. The line says they are sent, and the user presses send.
 - The content rule adds cards if the model tries other tools. More than one card fails a run in the gate, so this shows up before release.
-- If a task stalls and the user keeps using the same conversation, the rule keeps asking until they pick Leave it for now or ×.
-- Two confirmations take longer than one. This is accepted for a task that moves the user's own files.
+- If a task stalls, or the user picks a task and then asks for something else in the same conversation, the rule keeps asking until they pick Leave it for now or ×.
+- Two confirmations take longer than one, and a changed plan has to be shown again. This is accepted for a task that moves the user's own files.
 - A nearly empty Downloads folder gives a poor first result. The user can choose something else, and the greeting promises no result.
 - The macOS prompt for Downloads can be denied. The reply explains how to allow it, but the user may leave there.
 - If Cherry Cloud sign-in is not kept in onboarding after the experiment, nothing starts the guide.
