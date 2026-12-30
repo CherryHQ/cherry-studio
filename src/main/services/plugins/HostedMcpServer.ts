@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 
+import type { McpServerFactory } from '@modelcontextprotocol/server'
+
 import { application } from '@application'
-import type { PluginMcpServer } from '@cherrystudio/plugin-sdk/server'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 
@@ -16,7 +17,7 @@ export class HostedMcpServer {
 
   constructor(
     readonly pluginId: string,
-    private readonly factory: () => PluginMcpServer,
+    private readonly factory: McpServerFactory,
     lifetime: AbortSignal,
     private readonly begin: () => () => void
   ) {
@@ -78,10 +79,10 @@ export class HostedMcpServer {
     return this.id === id && !this.signal.aborted
   }
 
-  open() {
+  open(context: Parameters<McpServerFactory>[0]) {
     this.signal.throwIfAborted()
     if (!this.id) throw new Error('Unpublished MCP server')
-    return this.factory()
+    return this.factory(context)
   }
 
   async run<T>(signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
