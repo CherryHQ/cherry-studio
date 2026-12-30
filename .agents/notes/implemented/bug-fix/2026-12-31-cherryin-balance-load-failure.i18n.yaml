@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-31-cherryin-balance-load-failure.md
+2026-12-31-cherryin-balance-load-failure.md: 88a7f68588ea1567d8a77faaab5a3dfded1158de
+2026-12-31-cherryin-balance-load-failure.zh.md: 15a26a63cf285cf682f3679d2ea1709c3349559e
