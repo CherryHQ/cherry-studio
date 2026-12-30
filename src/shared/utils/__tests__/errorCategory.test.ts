@@ -615,6 +615,13 @@ describe('classifyErrorCategory server failures', () => {
   it.each([
     ['Upstream model provider is temporarily unavailable. Please try again in a moment.', 'server'],
     ['The requested model is unavailable.', 'model'],
+    ['The model "example-35b" is not loaded; currently serving "small".', 'model'],
+    ["Model 'small' is not loaded.", 'model'],
+    [JSON.stringify({ error: { message: 'The model "example-35b" is not loaded.' } }), 'model'],
+    ['404 ' + JSON.stringify({ message: 'Model "example-35b" is not loaded.' }), 'model'],
+    [JSON.stringify({ error: { message: 'Unexpected state' }, input: 'Model "small" is not loaded.' }), 'unknown'],
+    ['HTTP 503 ' + JSON.stringify({ error: { message: 'Model "small" is not loaded.' } }), 'server'],
+    ['The model selection panel is not loaded.', 'unknown'],
     ['model_not_found: upstream model provider is temporarily unavailable', 'model']
   ])('classifies a provider message without an HTTP status: %s', (text, category) => {
     expect(classifyErrorCategory({ text })).toBe(category)
@@ -622,6 +629,13 @@ describe('classifyErrorCategory server failures', () => {
 
   it.each([500, 502, 503, 504, 522, 524, 529])('maps HTTP %i to server', (status) => {
     expect(classifyErrorCategory({ status })).toBe('server')
+  })
+
+  it.each([
+    '服务器繁忙，请稍后重试。如果持续出现，请联系客服并提供请求 ID。The server is busy. Please try again later. If this keeps happening, contact support with the request ID.',
+    JSON.stringify({ code: 'server_busy', message: 'Please try again later.' })
+  ])('maps statusless busy-server wording to server: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('server')
   })
 
   it.each(['unauthorized', 'insufficient_balance', 'too many requests', 'model_not_found'])(
@@ -1368,5 +1382,92 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
         status: 400
       })
     ).toBe('content')
+  })
+})
+
+describe('classifyErrorCategory refusal finish reason', () => {
+  it.each(['refusal', 'REFUSAL'])('classifies finishReason %j as content', (finishReason) => {
+    expect(classifyErrorCategory({ finishReason })).toBe('content')
+  })
+})
+
+describe('classifyErrorCategory AI SDK tool-input parse failures (#25237, #25401)', () => {
+  it.each([
+    'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md", "content": "# Heading\\nUnclosed',
+    'Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "截断内容',
+    'Invalid input for tool write: JSON parsing failed.',
+    'Invalid input for tool write: Type validation failed: Value: {"path": 123}.\nError message: Expected string',
+    'JSON parsing failed: Text: {"partial": true'
+  ])('classifies tool-input parse wording as parse: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('parse')
+    expect(classifyErrorCategory({ text, status: 200 })).toBe('parse')
+  })
+
+  it('keeps the tool-input parse diagnosis when embedded payload prose mentions other error keywords', () => {
+    const text =
+      'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/guide.md", "content": "# Safety, Network Timeout, Unauthorized, Forbidden, Rate Limit, Quota, OCR, Embedding'
+
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it('classifies a retry-prefixed tool-input parse failure as parse', () => {
+    const text =
+      'Failed after 2 attempts. Last error: Invalid input for tool write: JSON parsing failed: Text: {"content": "network timeout"'
+
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it.each([
+    [400, 'bad_request'],
+    [401, 'auth'],
+    [429, 'rate_limit'],
+    [500, 'server']
+  ] as const)('keeps structured HTTP %i ahead of tool-input parse wording', (status, category) => {
+    expect(
+      classifyErrorCategory({
+        status,
+        text: 'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md"'
+      })
+    ).toBe(category)
+  })
+
+  it('keeps HTTP 400 request JSON parsing rejections as bad_request', () => {
+    expect(classifyErrorCategory({ status: 400, text: 'Request body JSON parsing failed' })).toBe('bad_request')
+    expect(classifyErrorCategory({ status: 400, text: 'JSON parsing failed: unexpected EOF' })).toBe('bad_request')
+  })
+
+  it('classifies large multiline whitespace-heavy errors in linear time', () => {
+    const text = `Claude Code failed:\n${' \n'.repeat(50_000)}unexpected exit`
+    const startedAt = performance.now()
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(performance.now() - startedAt).toBeLessThan(100)
+  })
+
+  it('keeps a content-filter finish reason ahead of tool-input parse wording', () => {
+    expect(
+      classifyErrorCategory({
+        finishReason: 'safety',
+        text: 'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md"'
+      })
+    ).toBe('content')
+  })
+
+  it('classifies JSON-serialized statusless tool-input diagnostics ahead of embedded transport prose', () => {
+    const serialized = JSON.stringify({
+      error: {
+        message: 'Invalid input for tool write: JSON parsing failed: Text: {"content": "connection reset"'
+      }
+    })
+    expect(classifyErrorCategory({ text: serialized })).toBe('parse')
+  })
+
+  it('keeps sanitized tool-less diagnostics as parse without status and bad_request on HTTP 400', () => {
+    for (const text of [
+      'Invalid input for tool: JSON parsing failed.',
+      'Invalid input for tool: Type validation failed.'
+    ]) {
+      expect(classifyErrorCategory({ text })).toBe('parse')
+      expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
+    }
   })
 })

@@ -58,7 +58,13 @@ export type LocalMcpCandidate = z.infer<typeof localMcpCandidateSchema>
 export const mcpRequestSchemas = {
   'mcp.app.open': defineRoute({
     input: McpAppMessageReferenceSchema.extend({ requestId: z.uuid() }),
-    output: z.object({ id: z.uuid(), src: z.string(), partition: z.string(), origins: z.array(z.string()) })
+    output: z.object({
+      id: z.uuid(),
+      src: z.string(),
+      partition: z.string(),
+      origins: z.array(z.string()),
+      prefersBorder: z.boolean()
+    })
   }),
   'mcp.app.close': defineRoute({ input: z.object({ id: z.uuid() }), output: z.void() }),
   'mcp.catalog.observe': defineRoute({ input: serverIdNonEmpty.extend({ requestId: z.uuid() }), output: z.void() }),
@@ -71,6 +77,10 @@ export const mcpRequestSchemas = {
   'mcp.server.restart': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.stop': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.authorize': defineRoute({ input: serverId, output: z.void() }),
+  'mcp.server.submit_oauth_callback': defineRoute({
+    input: z.object({ serverId: z.string().min(1), callbackUrl: z.string().min(1) }),
+    output: z.void()
+  }),
   'mcp.server.cancel_authorization': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.refresh_tools': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.list_skills': defineRoute({
@@ -121,6 +131,7 @@ export const mcpRequestSchemas = {
     output: z.string().nullable()
   }),
   'mcp.server.get_logs': defineRoute({ input: serverIdNonEmpty, output: z.custom<McpServerLogEntry[]>() }),
+  'mcp.server.import_local': defineRoute({ input: z.strictObject({ id: z.string().min(1) }), output: z.void() }),
   'mcp.server.discover_local': defineRoute({
     input: z.void(),
     output: z.array(localMcpCandidateSchema)
