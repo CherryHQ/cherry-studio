@@ -667,34 +667,38 @@ export function TabsProvider({
     projectedTabsRef.current = tabs
   }, [tabs])
 
-  const controllerDepsRef = useRef<TabsControllerDeps>({
-    includePinnedTabs,
-    isMinimal,
-    tabs,
-    activeTabId,
-    persistPinnedTabs,
-    readSidebarWidth,
-    setNormalTabs,
-    setActiveTabIdState,
-    normalTabsRef,
-    activeTabIdRef,
-    projectedTabsRef,
-    lruManagerRef
-  })
-  controllerDepsRef.current = {
-    includePinnedTabs,
-    isMinimal,
-    tabs,
-    activeTabId,
-    persistPinnedTabs,
-    readSidebarWidth,
-    setNormalTabs,
-    setActiveTabIdState,
-    normalTabsRef,
-    activeTabIdRef,
-    projectedTabsRef,
-    lruManagerRef
-  }
+  const [controllerDepsRef] = useState<{ current: TabsControllerDeps }>(() => ({
+    current: {
+      includePinnedTabs,
+      isMinimal,
+      tabs,
+      activeTabId,
+      persistPinnedTabs,
+      readSidebarWidth,
+      setNormalTabs,
+      setActiveTabIdState,
+      normalTabsRef,
+      activeTabIdRef,
+      projectedTabsRef,
+      lruManagerRef
+    }
+  }))
+  useLayoutEffect(() => {
+    controllerDepsRef.current = {
+      includePinnedTabs,
+      isMinimal,
+      tabs,
+      activeTabId,
+      persistPinnedTabs,
+      readSidebarWidth,
+      setNormalTabs,
+      setActiveTabIdState,
+      normalTabsRef,
+      activeTabIdRef,
+      projectedTabsRef,
+      lruManagerRef
+    }
+  }, [activeTabId, controllerDepsRef, includePinnedTabs, isMinimal, persistPinnedTabs, readSidebarWidth, tabs])
   const [controller] = useState(() => createTabsController(controllerDepsRef))
 
   // Repair later ingress before LRU preparation; startup dormancy is mount-only.
@@ -765,37 +769,40 @@ export function TabsProvider({
    */
   const activeTab = useMemo(() => tabs.find((t) => t.id === activeTabId), [tabs, activeTabId])
 
-  const value: TabsContextValue = {
-    // State
-    tabs,
-    activeTabId,
-    activeTab,
-    isLoading: false,
+  const value = useMemo<TabsContextValue>(
+    () => ({
+      // State
+      tabs,
+      activeTabId,
+      activeTab,
+      isLoading: false,
 
-    // Basic operations
-    addTab: controller.addTab,
-    closeTab: controller.closeTab,
-    closeTabs: controller.closeTabs,
-    setActiveTab: controller.setActiveTab,
-    updateTab: controller.updateTab,
+      // Basic operations
+      addTab: controller.addTab,
+      closeTab: controller.closeTab,
+      closeTabs: controller.closeTabs,
+      setActiveTab: controller.setActiveTab,
+      updateTab: controller.updateTab,
 
-    // High-level Tab operations
-    openTab: controller.openTab,
-    replaceActiveRoute: controller.replaceActiveRoute,
+      // High-level Tab operations
+      openTab: controller.openTab,
+      replaceActiveRoute: controller.replaceActiveRoute,
 
-    // Pin operations
-    pinTab: controller.pinTab,
-    unpinTab: controller.unpinTab,
+      // Pin operations
+      pinTab: controller.pinTab,
+      unpinTab: controller.unpinTab,
 
-    // Detach
-    detachTab: controller.detachTab,
+      // Detach
+      detachTab: controller.detachTab,
 
-    // Attach
-    attachTab: controller.attachTab,
+      // Attach
+      attachTab: controller.attachTab,
 
-    // Drag and drop
-    reorderTabs: controller.reorderTabs
-  }
+      // Drag and drop
+      reorderTabs: controller.reorderTabs
+    }),
+    [activeTab, activeTabId, controller, tabs]
+  )
 
   return (
     <CloseConversationTabsContext value={controller.closeConversationTabs}>

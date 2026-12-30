@@ -1,5 +1,5 @@
 import type { ChatRequestOptions } from 'ai'
-import { type Dispatch, type RefObject, type SetStateAction, useMemo, useRef, useState } from 'react'
+import { type Dispatch, type RefObject, type SetStateAction, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
@@ -511,22 +511,26 @@ export function useChatWriteActions(params: Params): Result {
     [assistant?.settings.enableWebSearch]
   )
 
-  const depsRef = useRef<ChatWriteActionDeps>({
-    ...params,
-    capabilityBody,
-    t,
-    pendingRetries,
-    startNewContextPromisesRef,
-    setStartingNewContextTopicIds
-  })
-  depsRef.current = {
-    ...params,
-    capabilityBody,
-    t,
-    pendingRetries,
-    startNewContextPromisesRef,
-    setStartingNewContextTopicIds
-  }
+  const [depsRef] = useState<{ current: ChatWriteActionDeps }>(() => ({
+    current: {
+      ...params,
+      capabilityBody,
+      t,
+      pendingRetries,
+      startNewContextPromisesRef,
+      setStartingNewContextTopicIds
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      ...params,
+      capabilityBody,
+      t,
+      pendingRetries,
+      startNewContextPromisesRef,
+      setStartingNewContextTopicIds
+    }
+  }, [capabilityBody, depsRef, params, t])
 
   const [controller] = useState(() => createChatWriteActionsController(depsRef))
   const canStartNewContext = Boolean(activeNodeId) && !startNewContextBlocked && !isStartingNewContext

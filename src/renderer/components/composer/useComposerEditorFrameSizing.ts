@@ -339,24 +339,26 @@ export function useComposerEditorFrameSizing({
   const hasManualHeight = manualHeight !== null
   const hasCustomHeight = isExpanded || hasManualHeight
 
-  const depsRef = useRef<ComposerEditorFrameSizingDeps>({
-    minHeight,
-    maxHeight,
-    autoMaxHeight,
-    isExpanded,
-    manualHeight,
-    requestedManualHeight,
-    onExpandedChange,
-    focusEditor,
-    setTimeoutTimer,
-    startResizing: () => undefined,
-    frameRef,
-    animationFrameRef,
-    pendingExpandedRef,
-    resizeDragRef,
-    setAnimatedHeight,
-    setManualHeight
-  })
+  const [depsRef] = useState<{ current: ComposerEditorFrameSizingDeps }>(() => ({
+    current: {
+      minHeight,
+      maxHeight,
+      autoMaxHeight,
+      isExpanded,
+      manualHeight,
+      requestedManualHeight,
+      onExpandedChange,
+      focusEditor,
+      setTimeoutTimer,
+      startResizing: () => undefined,
+      frameRef,
+      animationFrameRef,
+      pendingExpandedRef,
+      resizeDragRef,
+      setAnimatedHeight,
+      setManualHeight
+    }
+  }))
   const [controller] = useState(() => createComposerEditorFrameSizingController(depsRef))
 
   const { isResizing, startResizing } = useResizeDrag({
@@ -364,16 +366,38 @@ export function useComposerEditorFrameSizing({
     cursor: 'row-resize'
   })
 
-  depsRef.current.minHeight = minHeight
-  depsRef.current.maxHeight = maxHeight
-  depsRef.current.autoMaxHeight = autoMaxHeight
-  depsRef.current.isExpanded = isExpanded
-  depsRef.current.manualHeight = manualHeight
-  depsRef.current.requestedManualHeight = requestedManualHeight
-  depsRef.current.onExpandedChange = onExpandedChange
-  depsRef.current.focusEditor = focusEditor
-  depsRef.current.setTimeoutTimer = setTimeoutTimer
-  depsRef.current.startResizing = startResizing
+  useLayoutEffect(() => {
+    depsRef.current = {
+      minHeight,
+      maxHeight,
+      autoMaxHeight,
+      isExpanded,
+      manualHeight,
+      requestedManualHeight,
+      onExpandedChange,
+      focusEditor,
+      setTimeoutTimer,
+      startResizing,
+      frameRef,
+      animationFrameRef,
+      pendingExpandedRef,
+      resizeDragRef,
+      setAnimatedHeight,
+      setManualHeight
+    }
+  }, [
+    autoMaxHeight,
+    depsRef,
+    focusEditor,
+    isExpanded,
+    manualHeight,
+    maxHeight,
+    minHeight,
+    onExpandedChange,
+    requestedManualHeight,
+    setTimeoutTimer,
+    startResizing
+  ])
 
   useEffect(() => {
     const frame = frameRef.current

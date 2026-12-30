@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useCache } from '@data/hooks/useCache'
@@ -74,17 +74,23 @@ interface MessageSelectionDeps {
   manualDeselectedRef: RefObject<Set<string>>
 }
 
+function isDeletePlanAllowedForMessages(
+  ids: readonly string[],
+  messages: readonly MessageListItem[],
+  canDeleteMessage?: (message: MessageListItem) => boolean
+): boolean {
+  return (
+    !canDeleteMessage ||
+    ids.every((id) => {
+      const message = messages.find((item) => item.id === id)
+      return !!message && canDeleteMessage(message)
+    })
+  )
+}
+
 function createMessageSelectionController(depsRef: RefObject<MessageSelectionDeps>) {
-  const isDeletePlanAllowed = (ids: readonly string[]) => {
-    const { messages, canDeleteMessage } = depsRef.current
-    return (
-      !canDeleteMessage ||
-      ids.every((id) => {
-        const message = messages.find((item) => item.id === id)
-        return !!message && canDeleteMessage(message)
-      })
-    )
-  }
+  const isDeletePlanAllowed = (ids: readonly string[]) =>
+    isDeletePlanAllowedForMessages(ids, depsRef.current.messages, depsRef.current.canDeleteMessage)
 
   const toggleMultiSelectMode = (enabled: boolean) => {
     const { setIsMultiSelectMode, setSelectedMessageIds, selectAllPendingRef, stopLoadAll } = depsRef.current
@@ -120,7 +126,6 @@ function createMessageSelectionController(depsRef: RefObject<MessageSelectionDep
   }
 
   return {
-    isDeletePlanAllowed,
     performSelectAll,
     toggleMultiSelectMode,
     selectMessage: (messageId: string, selected: boolean) => {
@@ -332,46 +337,67 @@ export function useMessageSelectionController({
     [messages]
   )
 
-  const depsRef = useRef<MessageSelectionDeps>({
-    t,
-    hasOlder,
-    startLoadAll,
-    stopLoadAll,
+  const [depsRef] = useState<{ current: MessageSelectionDeps }>(() => ({
+    current: {
+      t,
+      hasOlder,
+      startLoadAll,
+      stopLoadAll,
+      exportMessages,
+      messages,
+      partsByMessageId,
+      deleteMessage,
+      canDeleteMessage,
+      saveTextFile,
+      copyRichContent,
+      selectedIds,
+      selectableIds,
+      setIsMultiSelectMode,
+      setSelectedMessageIds,
+      exportSelectionEpochRef,
+      selectAllPendingRef,
+      manualDeselectedRef
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      t,
+      hasOlder,
+      startLoadAll,
+      stopLoadAll,
+      exportMessages,
+      messages,
+      partsByMessageId,
+      deleteMessage,
+      canDeleteMessage,
+      saveTextFile,
+      copyRichContent,
+      selectedIds,
+      selectableIds,
+      setIsMultiSelectMode,
+      setSelectedMessageIds,
+      exportSelectionEpochRef,
+      selectAllPendingRef,
+      manualDeselectedRef
+    }
+  }, [
+    canDeleteMessage,
+    copyRichContent,
+    deleteMessage,
+    depsRef,
     exportMessages,
+    hasOlder,
     messages,
     partsByMessageId,
-    deleteMessage,
-    canDeleteMessage,
     saveTextFile,
-    copyRichContent,
-    selectedIds,
     selectableIds,
+    selectedIds,
     setIsMultiSelectMode,
     setSelectedMessageIds,
-    exportSelectionEpochRef,
-    selectAllPendingRef,
-    manualDeselectedRef
-  })
-  depsRef.current = {
-    t,
-    hasOlder,
     startLoadAll,
     stopLoadAll,
-    exportMessages,
-    messages,
-    partsByMessageId,
-    deleteMessage,
-    canDeleteMessage,
-    saveTextFile,
-    copyRichContent,
-    selectedIds,
-    selectableIds,
-    setIsMultiSelectMode,
-    setSelectedMessageIds,
-    exportSelectionEpochRef,
-    selectAllPendingRef,
-    manualDeselectedRef
-  }
+    t
+  ])
 
   const [controller] = useState(() => createMessageSelectionController(depsRef))
 
@@ -433,7 +459,7 @@ export function useMessageSelectionController({
     [isMultiSelectMode, isSelectAllLoading, selectAllDisabled, selectAllState, selectedIds]
   )
 
-  const canDeleteSelection = controller.isDeletePlanAllowed(selectedIds)
+  const canDeleteSelection = isDeletePlanAllowedForMessages(selectedIds, messages, canDeleteMessage)
   const hasSaveTextFile = Boolean(saveTextFile)
   const hasExportMessages = Boolean(exportMessages)
   const canDeleteMessages = Boolean(deleteMessage && canDeleteSelection)

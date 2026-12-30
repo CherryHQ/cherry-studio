@@ -10,7 +10,7 @@
  * messages. Row fields carry identity, role, status, and timestamps.
  */
 
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { dataApiService } from '@data/DataApiService'
 import { useSharedCacheSelector } from '@renderer/data/hooks/useCache'
@@ -327,40 +327,29 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   const path = `/agent-sessions/${sessionId}/messages` as const
   const membership = useHistoryPageProjection(pages, sessionMembership, keepMembership)
 
-  const actionDepsRef = useRef<AgentSessionPartsActionDeps>({
-    sessionId,
-    enabled,
-    path,
-    pages,
-    error,
-    membership,
-    locallyRemovedIds,
-    readCache,
-    mutate,
-    refreshPages,
-    writeSessionMessagesCache,
-    deleteMessageTrigger,
-    selectBranchTrigger,
-    refreshMembership: async () => undefined,
-    setLoadAllRequested,
-    inFlightDeletePromisesRef,
-    deleteQueuesRef,
-    loadAllBaselineErrorRef
-  })
+  const [actionDepsRef] = useState<{ current: AgentSessionPartsActionDeps }>(() => ({
+    current: {
+      sessionId,
+      enabled,
+      path,
+      pages,
+      error,
+      membership,
+      locallyRemovedIds,
+      readCache,
+      mutate,
+      refreshPages,
+      writeSessionMessagesCache,
+      deleteMessageTrigger,
+      selectBranchTrigger,
+      refreshMembership: async () => undefined,
+      setLoadAllRequested,
+      inFlightDeletePromisesRef,
+      deleteQueuesRef,
+      loadAllBaselineErrorRef
+    }
+  }))
   const [actions] = useState(() => createAgentSessionPartsActions(actionDepsRef))
-  actionDepsRef.current.sessionId = sessionId
-  actionDepsRef.current.enabled = enabled
-  actionDepsRef.current.path = path
-  actionDepsRef.current.pages = pages
-  actionDepsRef.current.error = error
-  actionDepsRef.current.membership = membership
-  actionDepsRef.current.locallyRemovedIds = locallyRemovedIds
-  actionDepsRef.current.readCache = readCache
-  actionDepsRef.current.mutate = mutate
-  actionDepsRef.current.refreshPages = refreshPages
-  actionDepsRef.current.writeSessionMessagesCache = writeSessionMessagesCache
-  actionDepsRef.current.deleteMessageTrigger = deleteMessageTrigger
-  actionDepsRef.current.selectBranchTrigger = selectBranchTrigger
 
   const { replyHistory, onChange, refreshMembership } = useHistoryRowUpdates(
     pages,
@@ -373,7 +362,45 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     membership.excluded,
     actions.prependPages
   )
-  actionDepsRef.current.refreshMembership = refreshMembership
+
+  useLayoutEffect(() => {
+    actionDepsRef.current = {
+      sessionId,
+      enabled,
+      path,
+      pages,
+      error,
+      membership,
+      locallyRemovedIds,
+      readCache,
+      mutate,
+      refreshPages,
+      writeSessionMessagesCache,
+      deleteMessageTrigger,
+      selectBranchTrigger,
+      refreshMembership,
+      setLoadAllRequested,
+      inFlightDeletePromisesRef,
+      deleteQueuesRef,
+      loadAllBaselineErrorRef
+    }
+  }, [
+    actionDepsRef,
+    deleteMessageTrigger,
+    enabled,
+    error,
+    locallyRemovedIds,
+    membership,
+    mutate,
+    pages,
+    path,
+    readCache,
+    refreshMembership,
+    refreshPages,
+    selectBranchTrigger,
+    sessionId,
+    writeSessionMessagesCache
+  ])
 
   useEffect(() => {
     actions.stopLoadAll()
