@@ -516,7 +516,10 @@ export async function resolveProviderAiSdkConfig(
     resolved = await withSelectedApiKey(buildOpenAICompatibleConfig)(ctx)
   }
 
-  const { config } = resolved
+  const config =
+    !resolved.config.conversationHeader && targetsCommandCodeProviderApi(ctx.baseConfig.baseURL)
+      ? withCommandCodeSessionHeader(resolved.config)
+      : resolved.config
   // Other adapters can silently finish empty streams after removing heartbeats.
   const isOpenAICompatibleChat =
     config.providerId === 'openai-compatible' &&
@@ -601,13 +604,24 @@ function buildOpenCodeGoConfig(ctx: BuilderContext): ProviderConfig {
   return hasExplicitSession ? config : { ...config, conversationHeader: 'x-opencode-session' }
 }
 
-function buildCommandCodeConfig(ctx: BuilderContext): ProviderConfig {
-  const config =
-    ctx.aiSdkProviderId === 'open-responses'
-      ? buildOpenResponsesConfig(ctx)
-      : ctx.aiSdkProviderId === 'openai-compatible'
-        ? buildOpenAICompatibleConfig(ctx)
-        : buildGenericProviderConfig(ctx)
+const COMMAND_CODE_PROVIDER_ORIGIN = 'https://api.commandcode.ai'
+const COMMAND_CODE_PROVIDER_PATH_RE = /^\/provider(?:\/|$)/
+
+/**
+ * @quirk commandcode-custom-provider-session-header: Attach CommandCode-Session-Id when a custom provider targets https://api.commandcode.ai/provider/*
+ * @why Command Code's Provider API rejects requests without CommandCode-Session-Id with HTTP 400 even when configured as a custom provider instead of the built-in preset
+ * @revisit If Command Code drops the mandatory session header or custom providers gain dynamic per-conversation header templates
+ */
+function targetsCommandCodeProviderApi(baseURL: string): boolean {
+  const parsed = URL.parse(baseURL)
+  return (
+    parsed !== null &&
+    parsed.origin === COMMAND_CODE_PROVIDER_ORIGIN &&
+    COMMAND_CODE_PROVIDER_PATH_RE.test(parsed.pathname)
+  )
+}
+
+function withCommandCodeSessionHeader(config: ProviderConfig): ProviderConfig {
   const headers = (config.providerSettings as { headers?: Record<string, string | undefined> }).headers
   const hasExplicitSession = Object.entries(headers ?? {}).some(
     ([name, value]) =>
@@ -616,6 +630,16 @@ function buildCommandCodeConfig(ctx: BuilderContext): ProviderConfig {
       value.trim().length > 0
   )
   return hasExplicitSession ? config : { ...config, conversationHeader: COMMAND_CODE_SESSION_HEADER }
+}
+
+function buildCommandCodeConfig(ctx: BuilderContext): ProviderConfig {
+  const config =
+    ctx.aiSdkProviderId === 'open-responses'
+      ? buildOpenResponsesConfig(ctx)
+      : ctx.aiSdkProviderId === 'openai-compatible'
+        ? buildOpenAICompatibleConfig(ctx)
+        : buildGenericProviderConfig(ctx)
+  return withCommandCodeSessionHeader(config)
 }
 
 /**

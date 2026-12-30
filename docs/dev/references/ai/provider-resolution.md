@@ -122,7 +122,11 @@ provider, the model, the endpoint and the credential. When a provider's
 protocol needs something per request, the builder *declares* it and the chat
 pipeline fulfils it — OpenCode Go/Zen requires `x-opencode-session`, so
 `buildOpenCodeGoConfig` sets `ProviderConfig.conversationHeader` and
-`buildAgentOptions` fills it from `request.conversation.id`. Only chat
+`buildAgentOptions` fills it from `request.conversation.id`. Command Code
+similarly requires `CommandCode-Session-Id`, which `buildCommandCodeConfig`
+declares for the built-in preset and `resolveProviderAiSdkConfig` also attaches
+for custom providers targeting `https://api.commandcode.ai/provider/*` unless
+the provider explicitly configures a non-empty value. Only chat
 requests (`AiChatRequest`) carry a conversation; embedding, rerank and image
 requests have no such field, so nothing below the caller has to derive or
 default one.
