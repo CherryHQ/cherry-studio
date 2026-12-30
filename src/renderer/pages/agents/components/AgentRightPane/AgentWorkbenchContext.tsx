@@ -678,24 +678,6 @@ export function AgentWorkbenchProvider({
     setLauncherFocusSeq((current) => ({ ...current, [group]: current[group] + 1 }))
   }, [])
 
-  // Clear recovered lost-session file browser & saved open state cleanly before restoration runs.
-  useLayoutEffect(() => {
-    if (!sessionId || pendingClearRecoveredFilesRef.current !== sessionId) return
-    pendingClearRecoveredFilesRef.current = null
-    terminal?.setTabs((current) => (current.fileBrowserOpen ? { ...current, fileBrowserOpen: false } : current))
-    persistDockState(createInitialWorkbenchDockState(null))
-  })
-
-  // Ensure restored 'files' tab from saved placement opens the file browser cleanly when workspace has no open file tabs.
-  useEffect(() => {
-    const placement = hydratedPlacementRef.current
-    if (!sessionId || !terminal || !placement) return
-    const savedKeys = [...(placement.rightKeys ?? []), ...(placement.bottomKeys ?? [])]
-    if (savedKeys.includes('files') && fileTabs.length === 0 && !terminal.tabs.fileBrowserOpen) {
-      terminal.setTabs((current) => (current.fileBrowserOpen ? current : { ...current, fileBrowserOpen: true }))
-    }
-  }, [fileTabs.length, sessionId, terminal])
-
   const persistMaximizedState = useCallback(
     (nextState: WorkbenchDockState) => {
       if (!sessionId || !isValidAgentWorkbenchSessionKeySegment(sessionId)) return
@@ -731,6 +713,24 @@ export function AgentWorkbenchProvider({
     },
     [persistMaximizedState, sessionId]
   )
+
+  // Clear recovered lost-session file browser & saved open state cleanly before restoration runs.
+  useLayoutEffect(() => {
+    if (!sessionId || pendingClearRecoveredFilesRef.current !== sessionId) return
+    pendingClearRecoveredFilesRef.current = null
+    terminal?.setTabs((current) => (current.fileBrowserOpen ? { ...current, fileBrowserOpen: false } : current))
+    persistDockState(createInitialWorkbenchDockState(null))
+  }, [persistDockState, sessionId, terminal])
+
+  // Ensure restored 'files' tab from saved placement opens the file browser cleanly when workspace has no open file tabs.
+  useEffect(() => {
+    const placement = hydratedPlacementRef.current
+    if (!sessionId || !terminal || !placement) return
+    const savedKeys = [...(placement.rightKeys ?? []), ...(placement.bottomKeys ?? [])]
+    if (savedKeys.includes('files') && fileTabs.length === 0 && !terminal.tabs.fileBrowserOpen) {
+      terminal.setTabs((current) => (current.fileBrowserOpen ? current : { ...current, fileBrowserOpen: true }))
+    }
+  }, [fileTabs.length, sessionId, terminal])
 
   const [mainRegionSize, setMainRegionSize] = useState<MainRegionSize | null>(null)
   const [customizeOpen, setCustomizeOpen] = useState(false)

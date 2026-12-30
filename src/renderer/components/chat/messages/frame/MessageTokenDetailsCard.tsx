@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react'
-import { useId, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useId, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -38,7 +38,7 @@ function fitPrimaryMetricValue(element: HTMLElement) {
 function PrimaryMetric({ label, value, testId }: { label: string; value: string; testId: string }) {
   const valueRef = useRef<HTMLElement>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const element = valueRef.current
     if (!element) return
 

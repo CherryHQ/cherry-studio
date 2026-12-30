@@ -1,5 +1,5 @@
 import type { CSSProperties, MouseEventHandler } from 'react'
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 
 import type { PromptVariableComposerInputToken } from './tokens'
 import { ComposerToken } from './tokenView'
@@ -53,7 +53,7 @@ export function PromptVariableToken({
   onCommitRef.current = onCommit
   onSelectAllRef.current = onSelectAll
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!isEditing) {
       activeEditTokenIdRef.current = null
       isDirtyRef.current = false

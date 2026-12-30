@@ -323,6 +323,7 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
       hasMeasuredRailHeightRef.current = true
       const entry = entries?.[0]
       const nextHeight =
+        // oxlint-disable-next-line renderer-perf/no-sync-layout-read-in-layout-effect -- Initial pre-paint rail height prevents ticks from flashing top-aligned.
         entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect?.height ?? wrapper.getBoundingClientRect().height
       setRailHeight(nextHeight)
     }
@@ -363,6 +364,7 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
       const el = railScrollRef.current
       const anchor = scrollAnchorRef.current
       if (el) {
+        // oxlint-disable-next-line renderer-perf/no-sync-layout-read-in-layout-effect -- Pre-paint anchor sync must re-pin before stale async scroll events clear the pin.
         const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
         const currentScrollTop = el.scrollTop
         const baseScrollTop = anchor.entered ? anchor.scrollTop : currentScrollTop
