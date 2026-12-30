@@ -7943,6 +7943,8 @@
   "settings.voice.playback.state.ready": "Sẵn sàng phát",
   "settings.voice.playback.title": "Điều khiển phát giọng nói",
   "settings.voice.recognition.language": "Ngôn ngữ nhận dạng",
+  "settings.voice.recognition.language_download_failed": "Không thể tải xuống tài nguyên giọng nói.",
+  "settings.voice.recognition.language_downloading": "Đang tải xuống tài nguyên giọng nói…",
   "settings.voice.recognition.model": "Mô hình nhận dạng",
   "settings.voice.recognition.off": "Tắt",
   "settings.voice.recognition.title": "Nhận dạng giọng nói",

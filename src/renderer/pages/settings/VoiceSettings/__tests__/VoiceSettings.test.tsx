@@ -19,6 +19,9 @@ import {
   QWEN3_TTS_BUNDLE_ID,
   KOKORO_TTS_MODEL_ID,
   KOKORO_TTS_BUNDLE_ID,
+  VOICE_LOCALE_PREPARATIONS_CACHE_KEY,
+  voiceLocalePreparationKey,
+  type VoiceLocalePreparationState,
   VoiceResourceOperation
 } from '@shared/ai/localVoice'
 import {
@@ -55,6 +58,7 @@ const voice = vi.hoisted(() => {
     getModelStatus: vi.fn(),
     listVoices: vi.fn(),
     install: vi.fn(),
+    prepare: vi.fn(),
     microphone: vi.fn(),
     openMicrophoneSettings: vi.fn(),
     openSystemVoiceSettings: vi.fn(),
@@ -85,6 +89,7 @@ vi.mock('@renderer/services/voice', async () => ({
     getModelStatus: voice.getModelStatus,
     listVoices: voice.listVoices,
     installTranscriptionAsset: voice.install,
+    prepareTranscriptionLanguage: voice.prepare,
     getMicrophoneStatus: voice.microphone,
     openSystemVoiceSettings: voice.openSystemVoiceSettings,
     openMicrophoneSettings: voice.openMicrophoneSettings
@@ -146,6 +151,15 @@ function publishAsrInstallation(snapshot: LocalModelStatusSnapshot) {
   })
 }
 
+function publishLocalePreparation(state?: VoiceLocalePreparationState) {
+  act(() => {
+    cacheService.setShared(
+      VOICE_LOCALE_PREPARATIONS_CACHE_KEY,
+      state ? { [voiceLocalePreparationKey(APPLE_ASR_MODEL_ID, 'en-US')]: state } : {}
+    )
+  })
+}
+
 function recognitionStatus() {
   const row = document.getElementById('setting-voice-recognition-model')!
   const anchor = document.getElementById('setting-voice-recognition-status')!
@@ -188,6 +202,7 @@ describe('VoiceSettings', () => {
     voice.openMicrophoneSettings.mockReset()
     voice.openSystemVoiceSettings.mockReset().mockResolvedValue(undefined)
     voice.install.mockReset()
+    voice.prepare.mockReset().mockResolvedValue('preparing')
     voice.listModels.mockResolvedValue({
       models,
       defaultAsrModelId: APPLE_ASR_MODEL_ID,
@@ -996,6 +1011,50 @@ describe('VoiceSettings', () => {
     await user.click(screen.getByRole('option', { name: 'English (United States)' }))
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.language')).toBe('en-US')
     expect(voice.install).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a background language download and refreshes the status when it finishes', async () => {
+    const user = userEvent.setup()
+    voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: [] })
+    voice.resolveTranscription.mockResolvedValue({
+      modelId: APPLE_ASR_MODEL_ID,
+      status: { status: 'not_installed', reason: 'asset_required' }
+    })
+    publishLocalePreparation({ status: 'installing' })
+    render(<VoiceSettings />)
+    const row = document.getElementById('setting-voice-recognition-language')!
+    expect(await within(row).findByRole('status')).toHaveTextContent('Downloading speech resources…')
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+    expect(screen.getByRole('option', { name: /Follow interface/ })).toHaveTextContent('Downloading…')
+    expect(screen.getByRole('option', { name: /Chinese/ })).toHaveTextContent('Download')
+    expect(screen.getByRole('option', { name: /Chinese/ })).not.toHaveTextContent('Downloading…')
+    await user.keyboard('{Escape}')
+
+    voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: ['en-US'] })
+    voice.resolveTranscription.mockResolvedValue({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'ready' } })
+    publishLocalePreparation()
+
+    await waitFor(() => expect(recognitionStatus()).toHaveTextContent('Ready'))
+    expect(within(row).queryByRole('status')).not.toBeInTheDocument()
+    expect(voice.install).not.toHaveBeenCalled()
+  })
+
+  it('reports a failed background language download and retries it on request', async () => {
+    const user = userEvent.setup()
+    publishLocalePreparation({ status: 'failed', reason: 'timeout' })
+    render(<VoiceSettings />)
+    const row = document.getElementById('setting-voice-recognition-language')!
+    expect(await within(row).findByRole('alert')).toHaveTextContent('Speech resources could not be downloaded.')
+
+    await user.click(within(row).getByRole('button', { name: 'Retry' }))
+    expect(voice.prepare).toHaveBeenCalledTimes(1)
+    publishLocalePreparation({ status: 'installing' })
+
+    expect(within(row).getByRole('status')).toHaveTextContent('Downloading speech resources…')
+    expect(within(row).queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    expect(within(row).queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('opens system-managed voice resources from the language menu and refreshes on return', async () => {

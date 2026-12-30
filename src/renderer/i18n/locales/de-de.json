@@ -7943,6 +7943,8 @@
   "settings.voice.playback.state.ready": "Wiedergabebereit",
   "settings.voice.playback.title": "Steuerung der Sprachwiedergabe",
   "settings.voice.recognition.language": "Erkennungssprache",
+  "settings.voice.recognition.language_download_failed": "Die Sprachressourcen konnten nicht heruntergeladen werden.",
+  "settings.voice.recognition.language_downloading": "Sprachressourcen werden heruntergeladen…",
   "settings.voice.recognition.model": "Erkennungsmodell",
   "settings.voice.recognition.off": "Aus",
   "settings.voice.recognition.title": "Spracherkennung",

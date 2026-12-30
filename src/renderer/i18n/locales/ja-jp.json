@@ -7943,6 +7943,8 @@
   "settings.voice.playback.state.ready": "再生準備完了",
   "settings.voice.playback.title": "音声再生コントロール",
   "settings.voice.recognition.language": "認識言語",
+  "settings.voice.recognition.language_download_failed": "音声リソースをダウンロードできませんでした。",
+  "settings.voice.recognition.language_downloading": "音声リソースをダウンロード中…",
   "settings.voice.recognition.model": "認識モデル",
   "settings.voice.recognition.off": "オフ",
   "settings.voice.recognition.title": "音声認識",

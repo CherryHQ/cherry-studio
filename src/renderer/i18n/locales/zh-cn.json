@@ -7943,6 +7943,8 @@
   "settings.voice.playback.state.ready": "可以播放",
   "settings.voice.playback.title": "语音播放控件",
   "settings.voice.recognition.language": "识别语言",
+  "settings.voice.recognition.language_download_failed": "语音资源下载失败。",
+  "settings.voice.recognition.language_downloading": "正在下载语音资源…",
   "settings.voice.recognition.model": "识别模型",
   "settings.voice.recognition.off": "关闭",
   "settings.voice.recognition.title": "语音识别",

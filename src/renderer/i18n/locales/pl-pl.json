@@ -8063,6 +8063,8 @@
   "settings.voice.playback.state.ready": "Gotowe do odtworzenia",
   "settings.voice.playback.title": "Sterowanie odtwarzaniem mowy",
   "settings.voice.recognition.language": "Język rozpoznawania",
+  "settings.voice.recognition.language_download_failed": "Nie udało się pobrać zasobów mowy.",
+  "settings.voice.recognition.language_downloading": "Pobieranie zasobów mowy…",
   "settings.voice.recognition.model": "Model rozpoznawania",
   "settings.voice.recognition.off": "Wyłączone",
   "settings.voice.recognition.title": "Rozpoznawanie mowy",

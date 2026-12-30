@@ -7949,6 +7949,8 @@
   "settings.voice.playback.state.ready": "Gata de redare",
   "settings.voice.playback.title": "Comenzi pentru redarea vocală",
   "settings.voice.recognition.language": "Limba de recunoaștere",
+  "settings.voice.recognition.language_download_failed": "Resursele vocale nu au putut fi descărcate.",
+  "settings.voice.recognition.language_downloading": "Se descarcă resursele vocale…",
   "settings.voice.recognition.model": "Model de recunoaștere",
   "settings.voice.recognition.off": "Dezactivat",
   "settings.voice.recognition.title": "Recunoaștere vocală",

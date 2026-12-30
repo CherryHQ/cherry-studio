@@ -8063,6 +8063,8 @@
   "settings.voice.playback.state.ready": "Готово к воспроизведению",
   "settings.voice.playback.title": "Управление голосовым воспроизведением",
   "settings.voice.recognition.language": "Язык распознавания",
+  "settings.voice.recognition.language_download_failed": "Не удалось загрузить голосовые ресурсы.",
+  "settings.voice.recognition.language_downloading": "Загрузка голосовых ресурсов…",
   "settings.voice.recognition.model": "Модель распознавания",
   "settings.voice.recognition.off": "Выключено",
   "settings.voice.recognition.title": "Распознавание речи",

@@ -7944,6 +7944,8 @@
   "settings.voice.playback.state.ready": "Prêt à lire",
   "settings.voice.playback.title": "Commandes de lecture vocale",
   "settings.voice.recognition.language": "Langue de reconnaissance",
+  "settings.voice.recognition.language_download_failed": "Les ressources vocales n'ont pas pu être téléchargées.",
+  "settings.voice.recognition.language_downloading": "Téléchargement des ressources vocales…",
   "settings.voice.recognition.model": "Modèle de reconnaissance",
   "settings.voice.recognition.off": "Désactivé",
   "settings.voice.recognition.title": "Reconnaissance vocale",

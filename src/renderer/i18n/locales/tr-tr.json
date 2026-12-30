@@ -7943,6 +7943,8 @@
   "settings.voice.playback.state.ready": "Oynatmaya hazır",
   "settings.voice.playback.title": "Sesli oynatma denetimleri",
   "settings.voice.recognition.language": "Tanıma dili",
+  "settings.voice.recognition.language_download_failed": "Ses kaynakları indirilemedi.",
+  "settings.voice.recognition.language_downloading": "Ses kaynakları indiriliyor…",
   "settings.voice.recognition.model": "Tanıma modeli",
   "settings.voice.recognition.off": "Kapalı",
   "settings.voice.recognition.title": "Konuşma tanıma",

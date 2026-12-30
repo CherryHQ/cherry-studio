@@ -7949,6 +7949,8 @@
   "settings.voice.playback.state.ready": "Připraveno k přehrání",
   "settings.voice.playback.title": "Ovládací prvky přehrávání hlasu",
   "settings.voice.recognition.language": "Jazyk rozpoznávání",
+  "settings.voice.recognition.language_download_failed": "Zdroje řeči se nepodařilo stáhnout.",
+  "settings.voice.recognition.language_downloading": "Stahování zdrojů řeči…",
   "settings.voice.recognition.model": "Model rozpoznávání",
   "settings.voice.recognition.off": "Vypnuto",
   "settings.voice.recognition.title": "Rozpoznávání řeči",

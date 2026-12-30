@@ -7943,6 +7943,8 @@
   "settings.voice.playback.state.ready": "Ready to play",
   "settings.voice.playback.title": "Voice playback controls",
   "settings.voice.recognition.language": "Recognition language",
+  "settings.voice.recognition.language_download_failed": "Speech resources could not be downloaded.",
+  "settings.voice.recognition.language_downloading": "Downloading speech resources…",
   "settings.voice.recognition.model": "Recognition model",
   "settings.voice.recognition.off": "Off",
   "settings.voice.recognition.title": "Speech recognition",

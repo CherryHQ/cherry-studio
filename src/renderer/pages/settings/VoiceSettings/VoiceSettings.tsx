@@ -15,7 +15,7 @@ import {
   SelectValue,
   Switch
 } from '@cherrystudio/ui'
-import { useSharedCacheSelector } from '@data/hooks/useCache'
+import { useSharedCacheSelector, useSharedCacheValue } from '@data/hooks/useCache'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
@@ -63,6 +63,8 @@ import {
   isTranscriptionModelId,
   isSpeechModelId,
   TranscriptionLanguageSource,
+  VOICE_LOCALE_PREPARATIONS_CACHE_KEY,
+  voiceLocalePreparationKey,
   VoiceResourceOperation,
   type LocalVoiceModelId,
   type LocalTranscriptionModelId
@@ -357,6 +359,13 @@ function VoiceSettings() {
   const incompatibleLanguage = automaticLanguage ? languageValue(recognitionLanguage) : undefined
   const defaultLanguage = getDefaultVoiceLanguage(i18n.resolvedLanguage ?? i18n.language)
   const effectiveRecognitionLanguage = languageValue(recognitionLanguage) ?? defaultLanguage
+  const localePreparations = useSharedCacheValue(VOICE_LOCALE_PREPARATIONS_CACHE_KEY)
+  const localePreparationOf = (locale: string) =>
+    effectiveRecognitionModel
+      ? localePreparations?.[voiceLocalePreparationKey(effectiveRecognitionModel, locale)]
+      : undefined
+  // The background install of the language in use; main owns it and this page only shows it.
+  const localePreparation = localePreparationOf(effectiveRecognitionLanguage)?.status
   const selectedVoice = voices.find((voice) => voice.id === speechVoice)
   const effectiveSpeechLanguage = languageValue(speechLanguage) ?? defaultLanguage
   useLayoutEffect(() => {
@@ -518,7 +527,8 @@ function VoiceSettings() {
     recognitionLanguage,
     effectiveRecognitionLanguage,
     queryRevision,
-    asrInstallationStatus
+    asrInstallationStatus,
+    localePreparation
   ])
 
   useEffect(() => {
@@ -591,7 +601,7 @@ function VoiceSettings() {
     return () => {
       current = false
     }
-  }, [effectiveRecognitionModel, recognitionDescriptor, queryRevision])
+  }, [effectiveRecognitionModel, recognitionDescriptor, queryRevision, localePreparation])
 
   useEffect(() => {
     if (installingRecognitionLocaleRef.current) return
@@ -750,6 +760,9 @@ function VoiceSettings() {
     )
   }
 
+  const localeDownloading = (value: string) =>
+    localePreparationOf(value === EMPTY_VALUE ? defaultLanguage : value)?.status === 'installing'
+
   const selectRecognitionLanguage = async (value: string) => {
     if (value === SYSTEM_SETTINGS_VALUE) {
       openSystemVoiceSettings()
@@ -863,7 +876,9 @@ function VoiceSettings() {
   }
 
   const recognitionStatusText = t(
-    installingLocale ? 'settings.voice.status.installing' : recognitionStatusKey(recognitionStatus)
+    installingLocale || localePreparation === 'installing'
+      ? 'settings.voice.status.installing'
+      : recognitionStatusKey(recognitionStatus)
   )
 
   const selectorClassName = cn(settingsControlClasses.model, 'ml-auto [&_[data-slot=select-value]]:truncate')
@@ -1034,7 +1049,28 @@ function VoiceSettings() {
         <SettingRow id="setting-voice-recognition-language" className="scroll-mt-6">
           <SettingRowTitle className={recognitionLanguageDisabled ? 'text-muted-foreground' : undefined}>
             {t('common.language')}
+            {localePreparation === 'installing' ? (
+              <span role="status" className="text-muted-foreground text-xs">
+                {t('settings.voice.recognition.language_downloading')}
+              </span>
+            ) : localePreparation === 'failed' ? (
+              <span role="alert" className="text-destructive text-xs">
+                {t('settings.voice.recognition.language_download_failed')}
+              </span>
+            ) : null}
           </SettingRowTitle>
+          {localePreparation === 'failed' ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto h-8"
+              onClick={() => {
+                setActionFailed(false)
+                void voiceService.prepareTranscriptionLanguage().catch(() => setActionFailed(true))
+              }}>
+              {t('common.retry')}
+            </Button>
+          ) : null}
           <Select
             value={
               automaticLanguage ? (incompatibleLanguage ?? 'auto') : (languageValue(recognitionLanguage) ?? EMPTY_VALUE)
@@ -1043,7 +1079,7 @@ function VoiceSettings() {
             onValueChange={(value) => void selectRecognitionLanguage(value)}>
             <SelectTrigger
               size="sm"
-              className={selectorClassName}
+              className={cn(selectorClassName, localePreparation === 'failed' && 'ml-0')}
               aria-label={t('settings.voice.recognition.language')}>
               <SelectValue placeholder={t('common.select')}>
                 {automaticLanguage
@@ -1076,7 +1112,11 @@ function VoiceSettings() {
                     {needsLocaleInstallation(option.value) ? (
                       <span className="inline-flex items-center gap-1 text-link group-hover/locale:underline group-data-[highlighted]/locale:underline">
                         <Download className="size-3" aria-hidden="true" />
-                        {t('settings.dependencies.localModels.download')}
+                        {t(
+                          localeDownloading(option.value)
+                            ? 'settings.dependencies.localModels.status.downloading'
+                            : 'settings.dependencies.localModels.download'
+                        )}
                       </span>
                     ) : null}
                   </SelectItem>

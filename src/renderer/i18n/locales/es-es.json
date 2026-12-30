@@ -7944,6 +7944,8 @@
   "settings.voice.playback.state.ready": "Listo para reproducir",
   "settings.voice.playback.title": "Controles de reproducción de voz",
   "settings.voice.recognition.language": "Idioma de reconocimiento",
+  "settings.voice.recognition.language_download_failed": "No se han podido descargar los recursos de voz.",
+  "settings.voice.recognition.language_downloading": "Descargando recursos de voz…",
   "settings.voice.recognition.model": "Modelo de reconocimiento",
   "settings.voice.recognition.off": "Desactivado",
   "settings.voice.recognition.title": "Reconocimiento de voz",

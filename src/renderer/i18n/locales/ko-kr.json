@@ -7943,6 +7943,8 @@
   "settings.voice.playback.state.ready": "재생 준비 완료",
   "settings.voice.playback.title": "음성 재생 제어",
   "settings.voice.recognition.language": "인식 언어",
+  "settings.voice.recognition.language_download_failed": "음성 리소스를 다운로드하지 못했습니다.",
+  "settings.voice.recognition.language_downloading": "음성 리소스 다운로드 중…",
   "settings.voice.recognition.model": "인식 모델",
   "settings.voice.recognition.off": "끄기",
   "settings.voice.recognition.title": "음성 인식",

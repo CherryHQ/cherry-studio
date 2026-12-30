@@ -7943,6 +7943,8 @@
   "settings.voice.playback.state.ready": "Έτοιμο για αναπαραγωγή",
   "settings.voice.playback.title": "Στοιχεία ελέγχου αναπαραγωγής φωνής",
   "settings.voice.recognition.language": "Γλώσσα αναγνώρισης",
+  "settings.voice.recognition.language_download_failed": "Δεν ήταν δυνατή η λήψη των πόρων φωνής.",
+  "settings.voice.recognition.language_downloading": "Λήψη πόρων φωνής…",
   "settings.voice.recognition.model": "Μοντέλο αναγνώρισης",
   "settings.voice.recognition.off": "Ανενεργό",
   "settings.voice.recognition.title": "Αναγνώριση ομιλίας",
