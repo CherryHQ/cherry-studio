@@ -10,7 +10,7 @@ import { canonicalizeCherryMcpToolName, isAgentMcpToolDisabled } from '@shared/a
 import type { AgentType } from '@shared/data/types/agent'
 
 import { getBuiltinToolIcon } from './builtinToolIcons'
-import { getAgentBuiltinTools, type LocalBuiltinToolsRuntimeScope } from './builtinTools'
+import { getAgentBuiltinTools } from './builtinTools'
 import { CapabilityRow } from './CapabilityList'
 
 const CATEGORY_LABEL_KEYS: Record<ClaudeToolCategory, string> = {
@@ -35,51 +35,6 @@ function toolIcon(id: string, category?: ClaudeToolCategory) {
   return <Icon size={14} strokeWidth={1.6} className="text-muted-foreground" />
 }
 
-/** Summary counts matching BuiltinToolsField's visible rows (including group switches) and global prefs. */
-export function useAgentBuiltinToolsSummary(
-  agentType: AgentType,
-  hasKnowledgeScope: boolean,
-  disabledTools: readonly string[],
-  localRuntime?: LocalBuiltinToolsRuntimeScope
-): { enabled: number; total: number } {
-  const [browserEnabled] = usePreference('app.browser.agent_control.enabled')
-  const [computerUseEnabled] = usePreference('app.computer_use.agent_control.enabled')
-  const [genUiEnabled] = usePreference('chat.gen_ui.enabled')
-  const hasLocalRuntime = localRuntime != null
-  const presetId = localRuntime?.presetId
-  const browserControl = localRuntime?.browserControl
-  return useMemo(() => {
-    const preferenceAvailable: Record<BuiltinPluginToolPreference, boolean> = {
-      'app.browser.agent_control.enabled': browserEnabled !== false,
-      'app.computer_use.agent_control.enabled': computerUseEnabled !== false,
-      'chat.gen_ui.enabled': genUiEnabled !== false
-    }
-    const disabled = new Set(disabledTools)
-    const tools = getAgentBuiltinTools(
-      agentType,
-      hasKnowledgeScope,
-      hasLocalRuntime ? { presetId, browserControl } : undefined
-    )
-    const enabled = tools.filter(
-      (tool) =>
-        (tool.preference ? preferenceAvailable[tool.preference] : true) &&
-        !disabled.has(tool.id) &&
-        !isAgentMcpToolDisabled(tool.id, disabled)
-    ).length
-    return { enabled, total: tools.length }
-  }, [
-    agentType,
-    hasKnowledgeScope,
-    disabledTools,
-    hasLocalRuntime,
-    presetId,
-    browserControl,
-    browserEnabled,
-    computerUseEnabled,
-    genUiEnabled
-  ])
-}
-
 /**
  * Built-in tools of an Agent, edited as the opt-out `disabledTools` set (empty = all on):
  * grouped plugin tools first, then runtime-native and built-in plugin tools by category.
@@ -89,15 +44,13 @@ export function BuiltinToolsField({
   agentType,
   disabledTools,
   onDisabledToolsChange,
-  hasKnowledgeScope,
-  localRuntime
+  hasKnowledgeScope
 }: {
   agentType: AgentType
   disabledTools: readonly string[]
   onDisabledToolsChange: (disabledTools: string[]) => void
   /** The kb_* tools are only injected once a knowledge base is bound, so they are hidden until then. */
   hasKnowledgeScope: boolean
-  localRuntime?: LocalBuiltinToolsRuntimeScope
 }) {
   const { t } = useTranslation()
   const [browserEnabled] = usePreference('app.browser.agent_control.enabled')
@@ -122,14 +75,7 @@ export function BuiltinToolsField({
   const isAvailable = (preference?: BuiltinPluginToolPreference) =>
     preference ? preferenceAvailable[preference] : true
 
-  const hasLocalRuntime = localRuntime != null
-  const presetId = localRuntime?.presetId
-  const browserControl = localRuntime?.browserControl
-  const tools = useMemo(
-    () =>
-      getAgentBuiltinTools(agentType, hasKnowledgeScope, hasLocalRuntime ? { presetId, browserControl } : undefined),
-    [agentType, hasKnowledgeScope, hasLocalRuntime, presetId, browserControl]
-  )
+  const tools = useMemo(() => getAgentBuiltinTools(agentType, hasKnowledgeScope), [agentType, hasKnowledgeScope])
   const groups = useMemo(() => tools.filter((tool) => tool.kind === 'group'), [tools])
   const sections = useMemo(() => {
     return CLAUDE_TOOL_CATEGORIES.map((category) => ({
@@ -155,7 +101,7 @@ export function BuiltinToolsField({
         return (
           <div key={group.id} className="flex min-w-0 flex-col gap-2">
             <div className="flex items-center justify-between">
-              <span className="font-medium text-muted-foreground text-xs">
+              <span className="text-xs font-medium text-muted-foreground">
                 {t(group.groupTitleKey ?? group.labelKey)}
               </span>
               {settingsPath ? (
@@ -163,7 +109,7 @@ export function BuiltinToolsField({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-6 min-h-0 px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
+                  className="h-6 min-h-0 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
                   onClick={() => openSettingsTab(settingsPath)}>
                   {t('settings.title')}
                 </Button>
@@ -186,7 +132,7 @@ export function BuiltinToolsField({
       })}
       {sections.map((section) => (
         <div key={section.category} className="flex min-w-0 flex-col gap-2">
-          <span className="font-medium text-muted-foreground text-xs">{section.label}</span>
+          <span className="text-xs font-medium text-muted-foreground">{section.label}</span>
           <div className="flex min-w-0 flex-col gap-1.5">
             {section.items.map(({ tool, ...item }) => {
               const available = isAvailable(tool.preference)

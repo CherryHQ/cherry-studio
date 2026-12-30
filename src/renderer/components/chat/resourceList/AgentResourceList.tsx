@@ -27,7 +27,6 @@ import {
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
-import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 
@@ -307,7 +306,7 @@ export function AgentResourceList({
           icon: <SidebarShortcutIcon size={14} pinned={sidebarPinned} />,
           order: 22
         }),
-        ...(isBaseLocalAgent(owner)
+        ...(owner?.localRuntime
           ? []
           : [
               buildResolvedIconTypeMenuAction(
