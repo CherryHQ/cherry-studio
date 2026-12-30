@@ -15,7 +15,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
-import { CherrySupportSeeder } from '@data/db/seeding/seeders/cherrySupportSeeder'
+import { loadBuiltinAgentSeedDefaults } from '@data/db/seeding/builtinAgentSeedDefaults'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -23,7 +23,7 @@ import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
-import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
+import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type {
   AgentPromptInstructionsDraft,
@@ -536,9 +536,26 @@ describe('previewAgentSystemPrompt', () => {
     expect(await render('doctor', ['mcp__doctor__*'])).toBeUndefined()
   })
 
+  function seedSupportSession() {
+    const defaults = loadBuiltinAgentSeedDefaults(BUILTIN_AGENT_ROLE.SUPPORT)
+    const sessionId = randomUUID()
+    dbh.db.transaction((tx) => {
+      const { agent } = agentService.createBuiltinAgentTx(
+        tx,
+        { ...defaults, builtinRole: BUILTIN_AGENT_ROLE.SUPPORT },
+        null
+      )
+      agentSessionService.createTx(tx, sessionId, {
+        agentId: agent.id,
+        name: '',
+        workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+      })
+    })
+    return { id: sessionId }
+  }
+
   it('loads bundled feedback skills without importing project instructions or external skills for Cherry Support', async () => {
-    new CherrySupportSeeder().run(dbh.db)
-    const session = agentSessionService.getLatestActive({ agentId: CHERRY_SUPPORT_AGENT_ID })!
+    const session = seedSupportSession()
     const project = path.join(root, 'support-project')
     const localSkill = path.join(project, '.agents', 'skills', 'workspace-skill')
     const piRoot = application.getPath('feature.agents.pi.root')
@@ -700,8 +717,7 @@ describe('previewAgentSystemPrompt', () => {
     expect(durableSystemPrompt).not.toContain('feat/secret')
     expect(durableSystemPrompt).not.toContain('Workspace Context from Plugins')
 
-    new CherrySupportSeeder().run(dbh.db)
-    const session = agentSessionService.getLatestActive({ agentId: CHERRY_SUPPORT_AGENT_ID })!
+    const session = seedSupportSession()
     const sealedPreview = await previewAgentSystemPrompt(
       draft({ agentId: CHERRY_SUPPORT_AGENT_ID, sessionId: session.id })
     )

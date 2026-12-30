@@ -18,7 +18,11 @@ A question that's easy to answer doesn't have to be long, but it should let othe
 | Discussing usage or approaches | GitHub Discussions / Questions |
 | You only need the steps for something | These docs and Cherry Assistant |
 
-Cherry Assistant can read information about your installed version and, with your consent, collect the diagnostics it needs. It shows you a redacted preview before submitting feedback or generating a diagnostic package — you don't need to learn how to read logs first.
+Cherry Assistant can read information about your installed version and, with your consent, collect the diagnostics it needs. It shows you a redacted preview before submitting feedback or generating a diagnostic package — you don't need to learn how to read logs first. New installations include only **Cherry Assistant** (upgraded profiles that still have an active **Cherry Support** continue using it for feedback). If Cherry Assistant was deleted, opening Feedback offers to add it back, or you can re-add it from **Marketplace → Agents**. See [Work / Agents](../advanced-basic/agent.md) for details.
+
+{% hint style="warning" %}
+If you bind Cherry Assistant to a [channel](../advanced-basic/automation/channels.md) and loosen its permissions (**Full Access**, **Auto Approve** for `diagnose`, or **Approve for Me** / inheriting either), anyone admitted by the channel can read diagnostics (never API keys) or have it run commands on this computer; an earlier Auto Approve choice applies in channels too. Configure an allowlist before loosening permissions.
+{% endhint %}
 
 ### What Your Question Should Include
 
