@@ -124,6 +124,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
     : workspaceUnavailable
       ? t('selection.agent.workspace_unavailable_hint')
       : undefined
+  const sendDisabled = sending || binary.blocked || Boolean(blockedReason)
 
   const controls = (
     <div className="flex min-w-0 items-center gap-1">
@@ -201,7 +202,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           onTokensChange={() => undefined}
           placeholder={t('selection.agent.compose_placeholder')}
           sendMessageShortcut={resolveSendShortcut(storedSendShortcut)}
-          sendDisabled={sending || binary.blocked || Boolean(blockedReason)}
+          sendDisabled={sendDisabled}
           sendBlockedReason={blockedReason}
           isLoading={false}
           onSendDraft={(draft) => onSend(withQuote(draft), { addAssistant: false })}
@@ -224,8 +225,14 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
         />
         {assistantMissing ? (
           <div role="alert" className="flex items-center gap-3 px-4 pb-3 text-warning text-xs">
-            <span className="min-w-0 flex-1">{error}</span>
-            <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={handleAddAssistant}>
+            <span className="min-w-0 flex-1">{blockedReason ?? error}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0"
+              disabled={sendDisabled}
+              onClick={handleAddAssistant}>
               {t('agent.builtin.cherry_assistant.add_back.confirm')}
             </Button>
           </div>

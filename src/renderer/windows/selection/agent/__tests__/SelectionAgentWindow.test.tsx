@@ -303,6 +303,48 @@ describe('SelectionAgentWindow', () => {
         firstMessage: { text: 'Explain ubiquity', tokens: [] }
       })
     })
+
+    describe('and the action is then bound to another Agent in the settings', () => {
+      const bindTo = (action: SelectionActionSession) =>
+        MockUsePreferenceUtils.setPreferenceValue('feature.selection.action_items', [
+          { ...action, agentId: 'agent-1' }
+        ] satisfies SelectionActionItem[])
+
+      beforeEach(() => MockDataApiUtils.setCustomResponse('/agent-sessions', 'POST', { id: 'rebound-session' }))
+
+      it('withdraws the offer in the compose bar and sends to that Agent', async () => {
+        mocks.action = UNBOUND_IN_WORKSPACE
+        const { rerender } = render(<SelectionAgentWindow />)
+        await act(async () => mocks.composeSend?.(QUOTE_DRAFT))
+        expect(screen.getByTestId('compose-bar')).toHaveAttribute('data-assistant-missing', 'true')
+
+        bindTo(UNBOUND_IN_WORKSPACE)
+        rerender(<SelectionAgentWindow />)
+        expect(screen.getByTestId('compose-bar')).toHaveAttribute('data-assistant-missing', 'false')
+        expect(screen.getByTestId('compose-bar')).toBeEmptyDOMElement()
+
+        await act(async () => mocks.composeSend?.(QUOTE_DRAFT))
+        expect(requestsTo('ai.agent.assistant.add_back')).toHaveLength(0)
+        expect(dataApiService.post).toHaveBeenCalledWith('/agent-sessions', {
+          body: { agentId: 'agent-1', name: '', workspace: BOUND_WORKSPACE }
+        })
+        expect(conversationProps().sessionId).toBe('rebound-session')
+      })
+
+      it('turns the offer of a custom action into a plain retry with that Agent', async () => {
+        mocks.action = UNBOUND_CUSTOM_ACTION
+        const view = await act(async () => render(<SelectionAgentWindow />))
+        expect(screen.getByRole('alert')).toHaveTextContent('agent.builtin.cherry_assistant.add_back.description')
+
+        bindTo(UNBOUND_CUSTOM_ACTION)
+        view.rerender(<SelectionAgentWindow />)
+        expect(screen.getByRole('alert')).not.toHaveTextContent('agent.builtin.cherry_assistant.add_back')
+
+        await act(async () => fireEvent.click(screen.getByRole('button', { name: /common.retry/ })))
+        expect(requestsTo('ai.agent.assistant.add_back')).toHaveLength(0)
+        expect(conversationProps().sessionId).toBe('rebound-session')
+      })
+    })
   })
 
   it('ignores a draft that is blank once trimmed', async () => {

@@ -144,6 +144,11 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
     [start, target]
   )
 
+  const lastFailure = stage.kind === 'compose' || stage.kind === 'failed' ? stage.failure : null
+  // The settings can bind another agent while the offer is shown, and that agent does not need Cherry Assistant.
+  const failure = lastFailure?.assistantMissing && target.agentId ? null : lastFailure
+  const assistantMissing = failure?.assistantMissing ?? false
+
   // The conversation applies its own rules, since only it knows the turn and the composer draft.
   useSelectionAgentWindowRules(
     stage.kind === 'conversation'
@@ -210,8 +215,8 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
           text={composeText}
           onTextChange={setComposeText}
           sending={stage.sending}
-          error={stage.failure?.message ?? null}
-          assistantMissing={stage.failure?.assistantMissing ?? false}
+          error={failure?.message ?? null}
+          assistantMissing={assistantMissing}
           onSend={(draft, options) => void handleComposeSend(draft, options)}
         />
       )}
@@ -260,18 +265,16 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
                   <CircleAlert className="size-3.5 shrink-0" />
                   {t('selection.agent.start_failed', { name: agentName })}
                 </div>
-                <div>{stage.failure.message}</div>
+                {failure && <div>{failure.message}</div>}
                 <div>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     className="border-error-border bg-background shadow-none"
-                    onClick={() => startCustomAction({ addAssistant: stage.failure.assistantMissing })}>
-                    {!stage.failure.assistantMissing && <RefreshCw className="size-3.5" />}
-                    {stage.failure.assistantMissing
-                      ? t('agent.builtin.cherry_assistant.add_back.confirm')
-                      : t('common.retry')}
+                    onClick={() => startCustomAction({ addAssistant: assistantMissing })}>
+                    {!assistantMissing && <RefreshCw className="size-3.5" />}
+                    {assistantMissing ? t('agent.builtin.cherry_assistant.add_back.confirm') : t('common.retry')}
                   </Button>
                 </div>
               </div>

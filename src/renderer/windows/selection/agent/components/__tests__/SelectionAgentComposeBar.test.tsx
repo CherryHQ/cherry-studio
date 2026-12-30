@@ -183,6 +183,21 @@ describe('SelectionAgentComposeBar', () => {
     expect(draft.tokens[0]).toMatchObject({ kind: 'quote', description: 'ubiquity' })
   })
 
+  it('does not add Cherry Assistant back for a send that the missing work directory would block', () => {
+    mocks.agents = []
+    const { onSend } = renderBar({
+      assistantMissing: true,
+      error: 'No Cherry Assistant',
+      target: { agentId: null, workspace: { type: 'user', workspaceId: 'gone' } }
+    })
+    const actions = { focus: vi.fn(), getDraft: () => ({ text: 'Why?', tokens: [] }) }
+    act(() => mocks.surface?.onActionsChange?.(actions as unknown as ComposerSurfaceActions))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('selection.agent.workspace_unavailable_hint')
+    fireEvent.click(screen.getByRole('button', { name: 'agent.builtin.cherry_assistant.add_back.confirm' }))
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
   it('blocks sending when the chosen work directory no longer exists', () => {
     renderBar({ target: { agentId: null, workspace: { type: 'user', workspaceId: 'gone' } } })
 
