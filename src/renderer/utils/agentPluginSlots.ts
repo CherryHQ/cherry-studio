@@ -213,6 +213,7 @@ export const agentWorkspaceSourceSlot = defineSlot<AgentWorkspaceSourceContribut
 export const agentWorkspaceSettingsSlot = defineSlot<AgentWorkspaceSettingsContribution>('agent.workspace.settings')
 
 export interface AgentDiffSourceContext {
+  readonly subscribeEvent?: (event: string, onChange: () => void) => () => void
   readonly scope: AgentSessionScope
   readonly signal?: AbortSignal
   readonly createRpcClient?: <TContract extends AnyContractRouter>() => ContractRouterClient<TContract>
@@ -259,7 +260,7 @@ export interface AgentDiffSourceContribution extends SlotContributionBase {
   ): Promise<DiffFileFullContents | null>
   /** Optional batched workspace ignore classifier returning the subset of paths excluded by ignore rules. */
   classifyIgnoredPaths?(ctx: AgentDiffSourceContext, paths: readonly string[]): Promise<ReadonlySet<string>>
-  subscribe?(scope: AgentSessionScope, onChange: () => void): () => void
+  subscribe?(ctx: AgentDiffSourceContext, onChange: () => void): () => void
   /** Optional inline parameter control rendered immediately beside the scope picker trigger. */
   readonly scopeAdornment?: ComponentType<AgentDiffHeaderActionProps>
   readonly headerActions?: ComponentType<AgentDiffHeaderActionProps>

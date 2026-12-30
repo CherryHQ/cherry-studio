@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatRefDisplayName, toQualifiedLocalRef } from '../groupGitRefs'
+import { formatRefDisplayName } from '../refs'
 
 describe('Git ref display names', () => {
-  it('qualifies local names that look like remote refs', () => {
-    expect(toQualifiedLocalRef('refs/remotes/origin/release')).toBe('refs/heads/refs/remotes/origin/release')
+  it('preserves namespace-like text within a branch name', () => {
+    expect(formatRefDisplayName('refs/heads/refs/remotes/origin/release')).toBe('refs/remotes/origin/release')
   })
 
   it('strips refs/heads and refs/remotes prefixes in formatRefDisplayName', () => {

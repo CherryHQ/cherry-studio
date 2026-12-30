@@ -347,12 +347,6 @@ export const rendererPerfBaseline = {
         refs: 24
       }
     },
-    'src/renderer/components/plugins/versionControl/GitRefPickerPopover.tsx': {
-      GitRefPickerRootInner: {
-        callbacks: 8,
-        refs: 4
-      }
-    },
     'src/renderer/components/quickAssistant/home/QuickAssistantView.tsx': {
       QuickAssistantView: {
         callbacks: 13,

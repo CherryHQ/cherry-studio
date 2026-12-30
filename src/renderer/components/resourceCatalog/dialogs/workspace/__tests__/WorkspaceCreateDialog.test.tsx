@@ -1,4 +1,9 @@
-import { versionControlPlugin, versionControlPublication } from '@test-helpers/renderer/versionControl'
+import {
+  previewClone,
+  cloneRejection,
+  versionControlPlugin,
+  versionControlPublication
+} from '@test-helpers/renderer/versionControl'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
@@ -24,10 +29,13 @@ it('preserves the Git URL and branch when switching project sources', async () =
   await i18n.changeLanguage('en-US')
   const user = userEvent.setup()
   const registry = new UiPluginRegistry()
-  vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+  vi.spyOn(ipcApi, 'request').mockImplementation(async (route, payload) => {
     if (route === 'plugin.list') return [versionControlPlugin]
     if (route === 'plugin.ui_manifest') return versionControlPublication
-    if (route === 'plugin.rpc.call') return { ok: true, data: { reposRoot: '/tmp/repos' } }
+    if (route === 'plugin.rpc.call') {
+      const { url, branch } = (payload as { input: { url: string; branch?: string } }).input
+      return { ok: true, data: previewClone('/tmp/repos', url, branch) }
+    }
     if (route === 'ai.agent.workspace.get_create_defaults') {
       return { defaultProjectsDir: '/tmp/projects', gitAvailable: true }
     }
@@ -70,7 +78,7 @@ it('preserves the Git URL and branch when switching project sources', async () =
     screen.getByRole<HTMLInputElement>('textbox', urlField).value,
     screen.getByRole<HTMLInputElement>('textbox', branchField).value
   ]).toEqual([url, branch])
-  expect(create).toBeEnabled()
+  await waitFor(() => expect(create).toBeEnabled())
 
   view.rerender(dialog(false))
   view.rerender(dialog(true))
@@ -100,15 +108,16 @@ it.each(['qa-release', 'qa-annotated', 'missing'])(
     const preflight = vi.fn((input: { branch: string }) =>
       input.branch === 'feat/demo'
         ? { ok: true, data: { status: 'clone', targetPath: '/tmp/repos/demo', defaultName: 'demo' } }
-        : { ok: false, error: error.toJSON() }
+        : { ok: true, data: cloneRejection(error, input.branch) }
     )
     const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (route, payload) => {
       if (route === 'plugin.list') return [versionControlPlugin]
       if (route === 'plugin.ui_manifest') return versionControlPublication
       if (route === 'plugin.rpc.call') {
-        const { path, input } = payload as { path: string[]; input: { branch: string } }
+        const { path, input } = payload as { path: string[]; input: { url: string; branch: string } }
         if (path.join('.') === 'repo.preflightClone') return preflight(input)
-        if (path.join('.') === 'repo.getReposRoot') return { ok: true, data: { reposRoot: '/tmp/repos' } }
+        if (path.join('.') === 'repo.preview')
+          return { ok: true, data: previewClone('/tmp/repos', input.url, input.branch) }
       }
       if (route === 'ai.agent.workspace.get_create_defaults')
         return { defaultProjectsDir: '/tmp/projects', gitAvailable: true }

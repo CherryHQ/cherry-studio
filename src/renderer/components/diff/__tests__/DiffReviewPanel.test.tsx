@@ -1251,9 +1251,15 @@ describe('DiffReviewPanel', () => {
       }
       return []
     })
+    let emit: ((scope: Record<string, string>) => void) | undefined
     const bridge: PluginUiHostBridge = {
       invokeRpc,
-      subscribeEvent: () => () => {},
+      subscribeEvent: (pluginId, event, handler) => {
+        if (pluginId === 'plugin.scoped' && event === 'saved') emit = (scope) => handler(null as never, scope)
+        return () => {
+          emit = undefined
+        }
+      },
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useQuery: () => ({
@@ -1311,6 +1317,7 @@ describe('DiffReviewPanel', () => {
           setup(ctx) {
             ctx.contribute(agentDiffSourcePoint, {
               id: 'plugin.scoped.source',
+              subscribe: (sourceCtx, refresh) => sourceCtx.subscribeEvent!('saved', refresh),
               order: 200,
               listScopes: (sourceCtx) => [
                 {
@@ -1359,6 +1366,15 @@ describe('DiffReviewPanel', () => {
         { filePath: 'src/target.ts' },
         expect.any(AbortSignal)
       )
+      expect(emit).toBeDefined()
+      invokeRpc.mockClear()
+      await act(async () => {
+        emit!({ workspacePath: '/repo', sessionId: 'different' })
+        emit!({ workspacePath: '/other', sessionId: 'session-1' })
+      })
+      expect(invokeRpc).not.toHaveBeenCalled()
+      await act(async () => emit!({ workspacePath: '/repo', sessionId: 'session-1' }))
+      await waitFor(() => expect(invokeRpc.mock.calls.some(([, path]) => path.join('.') === 'diff.files')).toBe(true))
     } finally {
       i18nBridge.dispose()
     }

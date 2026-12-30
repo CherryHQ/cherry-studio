@@ -26,6 +26,8 @@ exports a React entry. The GitHub Worker bundles React and imports `./gen-ui/wor
 
 Register a surface with `ctx.registerSurfaces` during Server setup. A [GitHub summary](../../plugins/github/src/worker/ReviewSummary.tsx) uses `ui.Button` from `./gen-ui/worker`. The [host](../../src/renderer/components/plugins/PluginSurface.tsx) renders its document with the workspace build of `@cherrystudio/ui/gen-ui`. [Git](../../plugins/vcs/src/server/surfaces.ts) requests [version control components](../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) that the desktop already implements.
 
+The provider publishes its event names with the slots. `changes.status` returns the current target and available actions. The native form sends the selected ID, original target and any user input to `changes.execute`. Check that the action still applies before writing. Return a partial result when a local change succeeded but synchronization failed. Both controls share status through the host's scoped query cache.
+
 ## Build an isolated page
 
 Declare `page` in [the Vite config](../../plugins/github/vite.config.ts). The CLI bundles the page and its styles into one HTML file. A [React entry](../../plugins/github/src/ui/main.tsx) mounts the app with `mountPage` from `@cherrystudio/plugin-sdk/page/react`. Use `definePage(setup)` for model loading, refresh, theme and cancellation. Pages without React can call `readPage` from `@cherrystudio/plugin-sdk/page`.

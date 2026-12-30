@@ -4,12 +4,13 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type ServerPluginContext, invokePluginRpc } from '@cherrystudio/plugin-sdk/server'
 
 import { type VcsProvider, vcsProviderToken } from '../../contract'
 import { REF_LIST_LIMIT } from '../../contract/refList'
+import { executeAction } from '../actions'
 import { createGit, GitCommandError } from '../git'
 import vcsServerPlugin from '../index'
 import {
@@ -228,15 +229,15 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
 
     const { call } = await setupPlugin()
     const listInput = { parentPath: repo, activeRef: 'refs/heads/feat/current', limit: 3 }
-    await call(['worktree', 'getCurrentBranch'], {
+    await call(['refs', 'getCurrentBranch'], {
       workspacePath: repo,
       readMode: 'prefer-cache',
       preloadLimit: listInput.limit
     })
     const expectedPage = { items: [{ name: 'feat/current' }, { name: 'main' }, { name: 'topic-newer' }] }
-    expect(await call(['worktree', 'listRefs'], listInput)).toMatchObject(expectedPage)
-    expect(await call(['worktree', 'getCachedRefs'], listInput)).toMatchObject(expectedPage)
-    expect(await call(['worktree', 'listRefs'], { ...listInput, offset: listInput.limit })).toMatchObject({
+    expect(await call(['refs', 'listRefs'], listInput)).toMatchObject(expectedPage)
+    expect(await call(['refs', 'getCachedRefs'], listInput)).toMatchObject(expectedPage)
+    expect(await call(['refs', 'listRefs'], { ...listInput, offset: listInput.limit })).toMatchObject({
       items: [{ name: 'topic-older' }, { name: 'feat/worktree-a' }, { name: 'origin-only' }]
     })
 
@@ -323,13 +324,24 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
   })
 
   async function setupPlugin() {
+    const emit = vi.fn()
+    const records = new Map<string, unknown>()
     let router!: Parameters<typeof invokePluginRpc>[0]
     let provider!: VcsProvider
     await vcsServerPlugin.setup!({
       system: { shellEnv: async () => cleanShellEnv, findExecutable: async () => gitPath },
       paths: { data: tmp, userAssets: tmp, repositories: tmp },
       registerSurfaces: () => {},
-      storage: { kv: { list: async () => [] } },
+      events: { emit },
+      storage: {
+        kv: { list: async () => [] },
+        entity: {
+          get: async (...keys: string[]) => ({ value: records.get(JSON.stringify(keys)) }),
+          set: async (entity: string, id: string, ns: string, key: string, value: unknown) =>
+            records.set(JSON.stringify([entity, id, ns, key]), value)
+        }
+      },
+      persistCache: new Map(),
       memoryCache: new Map<string, unknown>(),
       registerProvider: (token: typeof vcsProviderToken, value: VcsProvider) => {
         if (token === vcsProviderToken) provider = value
@@ -349,8 +361,235 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       if (!result.ok) throw new Error(result.error.message)
       return result.data
     }
-    return { call, provider }
+    return { call, provider, emit }
   }
+
+  it('refreshes the published workspace for another plugin that checks out and stages through its provider', async () => {
+    const { provider, emit, call } = await setupPlugin()
+    await provider.checkoutBranch(repo, { branch: 'main' })
+    expect(emit).toHaveBeenCalledExactlyOnceWith(
+      'vcs.changes.updated',
+      { workspacePath: repo },
+      { workspacePath: repo },
+      { source: 'mutation' }
+    )
+    emit.mockClear()
+    await writeFile(path.join(repo, 'a.txt'), 'from a sibling plugin')
+    await provider.stage(repo, ['a.txt'])
+    expect(await call(['changes', 'status'], { workspacePath: repo })).toMatchObject({
+      target: 'main',
+      actions: expect.arrayContaining([
+        expect.objectContaining({ id: 'commit' }),
+        expect.objectContaining({ id: 'commit-push', disabled: false })
+      ])
+    })
+    expect(emit).toHaveBeenCalledExactlyOnceWith(
+      'vcs.changes.updated',
+      { workspacePath: repo },
+      { workspacePath: repo },
+      { source: 'mutation' }
+    )
+  })
+
+  it('publishes a complete native control model for a clean, detached and blocked checkout', async () => {
+    const { call } = await setupPlugin()
+    const workspace = { workspacePath: repo }
+    expect(await call(['env', 'status'], {})).toMatchObject({
+      tone: 'success',
+      fields: expect.arrayContaining([expect.objectContaining({ labelKey: 'settings.status.worktrees_root_label' })])
+    })
+    expect(await call(['changes', 'status'], workspace)).toMatchObject({
+      target: 'feat/current',
+      actions: [{ labelKey: 'changes.quick.publish', kind: 'sync', direction: 'up' }]
+    })
+    expect(
+      await call(['branch', 'inspectSwitch'], {
+        ...workspace,
+        targetKind: 'local',
+        targetRef: 'refs/heads/feat/worktree-a'
+      })
+    ).toMatchObject({ action: 'blocked' })
+    await writeFile(path.join(repo, 'a.txt'), 'pending')
+    expect(
+      await call(['branch', 'inspectSwitch'], { ...workspace, targetKind: 'local', targetRef: 'refs/heads/main' })
+    ).toMatchObject({ action: 'confirm', dirtyCount: 1 })
+    sh(repo, 'checkout', '--detach')
+    expect(await call(['changes', 'status'], workspace)).toMatchObject({
+      target: null,
+      actions: [{ id: 'commit' }, { id: 'commit-push', disabled: true }]
+    })
+  })
+
+  it('preserves project choices and unrelated options while keeping forks independent', async () => {
+    const { call } = await setupPlugin()
+    const project = { workspaceId: 'example' }
+    await call(['project', 'setDefaultMode'], { ...project, mode: 'worktree' })
+    const options = {
+      baseRef: 'refs/heads/main',
+      fetchRemote: 'origin',
+      fetchRef: 'refs/heads/main',
+      preferRemote: true
+    }
+    await call(['refs', 'setBaseDefault'], { ...project, options })
+    expect(await call(['project', 'getDefaultMode'], project)).toMatchObject({
+      mode: 'worktree',
+      options: expect.arrayContaining([expect.objectContaining({ value: 'worktree' })])
+    })
+    const query = { ...project, parentPath: repo, options: { branch: 'mine' } }
+    expect(await call(['refs', 'getBaseDefaults'], query)).toMatchObject({
+      persist: true,
+      defaulted: true,
+      usingRemote: true,
+      label: 'origin/main',
+      retained: { branch: 'mine' },
+      options
+    })
+    const fork = await call(['refs', 'getBaseDefaults'], { ...query, intent: 'fork' })
+    expect(fork).toMatchObject({ persist: false, retained: { branch: 'mine' } })
+    expect(fork).not.toHaveProperty('options')
+    expect(
+      await call(['refs', 'getBaseDefaults'], {
+        ...query,
+        options: { ...query.options, baseRef: 'refs/heads/features/one' }
+      })
+    ).toMatchObject({ label: 'features/one', retained: { branch: 'mine' }, usingRemote: false })
+    await expect(call(['project', 'setDefaultMode'], { ...project, mode: 'unknown' })).rejects.toThrow()
+  })
+
+  it('round-trips a selected scope to its patch and preserves the base chosen for this session', async () => {
+    const { call } = await setupPlugin()
+    const workspacePath = repo
+    const input = { workspacePath, sessionId: 's1' }
+    const scopes = async (history = false) =>
+      (await call(['changes', 'scopes'], { ...input, history })) as {
+        id: string
+        kind: string
+        labelKey: string
+        badge?: string
+        comparisonRef?: { label: string }
+      }[]
+    await call(['changes', 'setTargetBranch'], { ...input, targetBranch: 'refs/heads/main' })
+    expect((await scopes())[0].comparisonRef).toEqual({ value: 'refs/heads/main', label: 'main' })
+    await writeFile(path.join(repo, 'a.txt'), 'staged line\n')
+    sh(repo, 'add', 'a.txt')
+    await writeFile(path.join(repo, 'new.txt'), 'new line\n')
+    const pending = (await scopes()).filter((item) => item.kind === 'workspace')
+    expect(pending.map((item) => [item.labelKey, item.badge])).toEqual([
+      ['changes.scope.working', '2'],
+      ['changes.scope.staged', '1'],
+      ['changes.scope.unstaged', '1']
+    ])
+    const scopeId = pending[1].id
+    expect(await call(['changes', 'summary'], { workspacePath, scopeId })).toMatchObject([
+      { path: 'a.txt', kind: 'modified' }
+    ])
+    expect(
+      await call(['changes', 'fileDiff'], { workspacePath, scopeId, filePath: 'a.txt', kind: 'modified' })
+    ).toMatchObject({ format: 'patch', patch: expect.stringContaining('+staged line') })
+    expect((await scopes(true)).some((item) => item.kind === 'snapshot')).toBe(true)
+    await call(['changes', 'setTargetBranch'], { ...input, targetBranch: 'refs/heads/feat/current' })
+    expect((await scopes()).some((item) => item.kind === 'comparison')).toBe(false)
+    expect(await call(['changes', 'summary'], { workspacePath, scopeId: 'vcs:target:%' })).toEqual([])
+    await expect(
+      call(['changes', 'fileDiff'], { workspacePath, scopeId: 'broken', filePath: 'a.txt', kind: 'modified' })
+    ).rejects.toThrow()
+  })
+
+  it('refuses stale, unknown and empty file selections without committing the staged index', async () => {
+    const { call } = await setupPlugin()
+    const workspacePath = repo
+    await writeFile(path.join(repo, 'a.txt'), 'not yet approved')
+    sh(repo, 'add', 'a.txt')
+    const before = sh(repo, 'rev-parse', 'HEAD')
+    const input = { workspacePath, target: 'feat/current', actionId: 'commit', message: 'save' }
+    await expect(call(['changes', 'execute'], { ...input, actionId: 'other' })).rejects.toThrow(/available/i)
+    await expect(call(['changes', 'execute'], { ...input, paths: [] })).rejects.toThrow()
+    sh(repo, 'checkout', 'main')
+    await expect(call(['changes', 'execute'], input)).rejects.toThrow(/changed/i)
+    expect(sh(repo, 'rev-parse', 'HEAD')).toBe(before)
+    expect(sh(repo, 'diff', '--cached', '--name-only')).toBe('a.txt')
+  })
+
+  it('rejects a detached commit and push before touching the index or creating a commit', async () => {
+    const { call } = await setupPlugin()
+    sh(repo, 'checkout', '--detach')
+    await writeFile(path.join(repo, 'a.txt'), 'detached edit')
+    sh(repo, 'add', 'a.txt')
+    const before = sh(repo, 'rev-parse', 'HEAD')
+    await expect(
+      call(['changes', 'execute'], {
+        workspacePath: repo,
+        message: 'do not commit',
+        actionId: 'commit-push',
+        target: null
+      })
+    ).rejects.toThrow(/detached/i)
+    expect(sh(repo, 'rev-parse', 'HEAD')).toBe(before)
+    expect(sh(repo, 'diff', '--cached', '--name-only')).toBe('a.txt')
+  })
+
+  it('publishes one workspace change after a selected commit establishes a remote branch', async () => {
+    const { call, emit } = await setupPlugin()
+    await writeFile(path.join(repo, 'a.txt'), 'publish')
+    await writeFile(path.join(repo, 'keep.txt'), 'untouched')
+    sh(repo, 'add', 'keep.txt')
+    const result = await call(['changes', 'execute'], {
+      workspacePath: repo,
+      paths: ['a.txt'],
+      message: 'publish',
+      actionId: 'commit-push',
+      target: 'feat/current'
+    })
+    const sha = sh(repo, 'rev-parse', 'HEAD')
+    expect(result).toMatchObject({
+      revision: sha,
+      kind: 'success',
+      labelKey: 'changes.commit_push.success',
+      values: { sha: sha.slice(0, 7) }
+    })
+    expect(sh(remote, 'rev-parse', 'refs/heads/feat/current')).toBe(sha)
+    expect(sh(repo, 'diff', '--cached', '--name-only')).toBe('keep.txt')
+    expect(emit).toHaveBeenCalledExactlyOnceWith(
+      'vcs.changes.updated',
+      { workspacePath: repo },
+      { workspacePath: repo },
+      { source: 'mutation' }
+    )
+  })
+
+  it('reports a completed commit but never pushes the new branch after a checkout', async () => {
+    const { provider, emit } = await setupPlugin()
+    await writeFile(path.join(repo, 'a.txt'), 'first')
+    sh(repo, 'add', 'a.txt')
+    const originalCommit = provider.commit.bind(provider)
+    vi.spyOn(provider, 'commit').mockImplementationOnce(async (...args) => {
+      const result = await originalCommit(...args)
+      sh(repo, 'checkout', 'main')
+      return result
+    })
+    const push = vi.spyOn(provider, 'push')
+    const result = await executeAction(
+      provider,
+      { workspacePath: repo, message: 'first', actionId: 'commit-push', target: 'feat/current' },
+      new AbortController().signal
+    )
+    expect(result).toMatchObject({
+      revision: sh(repo, 'rev-parse', 'feat/current'),
+      kind: 'partial',
+      labelKey: 'changes.push.branch_changed'
+    })
+    expect(push).not.toHaveBeenCalled()
+    expect(emit).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not publish another branch when the displayed branch is stale', async () => {
+    const { provider } = await setupPlugin()
+    const push = vi.spyOn(provider, 'push')
+    await expect(
+      executeAction(provider, { workspacePath: repo, actionId: 'push', target: 'main' }, new AbortController().signal)
+    ).rejects.toThrow(/changed/i)
+    expect(push).not.toHaveBeenCalled()
+  })
 
   it.each(['repo', 'wt-a'])('only skips a corrupt index for the current local branch in %s', async (directory) => {
     const { call } = await setupPlugin()
@@ -372,7 +611,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       await expect(inspectBranchSwitch(git, workspacePath, targetRef, 'local')).resolves.toEqual(expected)
       await expect(
         call(['branch', 'inspectSwitch'], { workspacePath, targetRef, targetKind: 'local' })
-      ).resolves.toEqual(expected)
+      ).resolves.toEqual({ action: 'current', targetBranchName: expected.targetBranchName })
       expect(sh(workspacePath, 'symbolic-ref', 'HEAD')).toBe(targetRef)
       expect(sh(workspacePath, 'rev-parse', 'HEAD')).toBe(head)
       expect(await readFile(indexPath)).toEqual(truncated)
@@ -399,7 +638,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
   it('serves a cached branch only for its checkout, and invalidates stale refs after checkout or live inspection', async () => {
     const { call, provider } = await setupPlugin()
     const branch = (workspacePath: string, readMode: 'prefer-cache' | 'refresh' = 'prefer-cache') =>
-      call(['worktree', 'getCurrentBranch'], { workspacePath, readMode })
+      call(['refs', 'getCurrentBranch'], { workspacePath, readMode })
 
     expect(await branch(repo)).toEqual({ branch: 'feat/current' })
     sh(repo, 'checkout', 'main')
@@ -417,13 +656,21 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     })
     const listInput = { parentPath: repo, limit: REF_LIST_LIMIT }
     const pickerInput = { workspacePath: repo, readMode: 'prefer-cache', preloadLimit: REF_LIST_LIMIT }
-    expect(await call(['worktree', 'getCurrentBranch'], pickerInput)).toEqual({ branch: 'main' })
-    expect(await call(['worktree', 'listRefs'], listInput)).toEqual(await listBranchPage(git, listInput))
-    expect(await call(['worktree', 'getCachedRefs'], listInput)).toMatchObject({ currentBranch: 'main' })
+    expect(await call(['refs', 'getCurrentBranch'], pickerInput)).toEqual({ branch: 'main' })
+    const page = await call(['refs', 'listRefs'], listInput)
+    expect(page).toMatchObject({
+      currentBranch: 'main',
+      items: expect.arrayContaining([
+        expect.objectContaining({
+          local: expect.objectContaining({ isCurrent: true, base: expect.objectContaining({ label: 'main' }) })
+        })
+      ])
+    })
+    expect(await call(['refs', 'getCachedRefs'], listInput)).toMatchObject({ currentBranch: 'main' })
     sh(repo, 'checkout', 'feat/current')
     const target = { workspacePath: repo, targetRef: 'refs/heads/feat/current', targetKind: 'local' }
-    expect(await call(['branch', 'inspectSwitch'], target)).toMatchObject({ isCurrent: true })
-    expect(await call(['worktree', 'getCachedRefs'], listInput)).toBeNull()
+    expect(await call(['branch', 'inspectSwitch'], target)).toMatchObject({ action: 'current' })
+    expect(await call(['refs', 'getCachedRefs'], listInput)).toBeNull()
   })
 
   it('inspects dirty working trees and linked worktrees before switching', async () => {

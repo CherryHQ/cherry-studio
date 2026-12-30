@@ -30,20 +30,29 @@ const location = {
 }
 const contribution = z.strictObject({ ...location, labelKey: label, defaultVisible: z.boolean().optional() })
 const control = z.strictObject({ id, order })
-const labeledControl = control.extend({ labelKey: label })
+const labeledControl = z.strictObject({ ...location, labelKey: label })
+const controlEvent = z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/)
 const versionControl = z
   .strictObject({
     version: z.literal(1),
+    changeEvent: controlEvent.optional(),
     branch: control.optional(),
     header: labeledControl.optional(),
     summary: labeledControl.optional(),
-    clone: labeledControl.extend({ descriptionKey: label.optional() }).optional(),
+    clone: labeledControl
+      .extend({ descriptionKey: label.optional(), progressEvent: controlEvent.optional() })
+      .optional(),
     projectSettings: control.optional(),
     options: control.extend({ provisionerId: id }).optional(),
-    diff: control.extend({ id: z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/) }).optional(),
+    diff: control
+      .extend({ id: z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/), events: z.array(controlEvent).max(8).optional() })
+      .optional(),
     statusTitleKey: label.optional()
   })
-  .refine(({ version: _version, ...controls }) => Object.values(controls).some(Boolean), 'No version controls')
+  .refine(
+    ({ version: _version, changeEvent: _event, ...controls }) => Object.values(controls).some(Boolean),
+    'No version controls'
+  )
 export const surfaceDeclaration = z
   .strictObject({
     i18n: pluginResources.optional(),

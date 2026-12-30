@@ -1,23 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import {
-  usePluginEvent,
-  usePluginRpcClient,
-  usePluginTranslation,
-  useWindow
-} from '@renderer/hooks/plugins/pluginScope'
+import type { VersionControlContract } from '@cherrystudio/plugin-sdk'
+import type { VcsRefItem } from '@cherrystudio/protocol/domain/version-control'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@renderer/hooks/plugins/pluginScope'
 import type { AgentDiffHeaderActionProps } from '@renderer/utils/agentPluginSlots'
 
-import {
-  VCS_TURN_SNAPSHOTS_UPDATED_EVENT,
-  type VcsTurnSnapshotsUpdatedPayload,
-  type GitRefItem,
-  type VcsRpcContract
-} from './contract'
-import { GitRefPicker } from './GitRefPickerPopover'
-import { formatRefDisplayName } from './groupGitRefs'
-import { notifyVcsChangesUpdated } from './vcsChangesEvents'
-import { parseVcsTargetScopeId } from './vcsDiffScopeIds'
+import { VcsRefPicker } from './VcsRefPickerPopover'
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -26,11 +14,11 @@ function errorMessage(error: unknown): string {
 export function VcsDiffHeaderActions({ scope, scopeDescriptor, refresh }: AgentDiffHeaderActionProps) {
   const { t } = usePluginTranslation()
   const windowApi = useWindow()
-  const rpc = usePluginRpcClient<VcsRpcContract>()
+  const rpc = usePluginRpcClient<VersionControlContract>()
   const workspacePath = scope.workspacePath
-  const targetFromScope = parseVcsTargetScopeId(scopeDescriptor.id)
-  const [confirmedTarget, setConfirmedTarget] = useState<string | null>(targetFromScope)
-  const confirmedTargetRef = useRef<string | null>(targetFromScope)
+  const targetFromScope = scopeDescriptor.comparisonRef
+  const [confirmedTarget, setConfirmedTarget] = useState(targetFromScope)
+  const confirmedTargetRef = useRef(targetFromScope)
   const saveSeqRef = useRef(0)
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
   const latestScopeRef = useRef({ workspacePath, sessionId: scope.sessionId })
@@ -53,25 +41,13 @@ export function VcsDiffHeaderActions({ scope, scopeDescriptor, refresh }: AgentD
     [windowApi]
   )
 
-  const handleTurnSnapshotsUpdated = useCallback(
-    (payload: VcsTurnSnapshotsUpdatedPayload, eventScope?: Readonly<Record<string, string>>) => {
-      const eventSessionId = eventScope?.sessionId ?? payload.sessionId
-      if (scope.sessionId && eventSessionId !== scope.sessionId) return
-      if (!scope.sessionId && workspacePath && payload.workspacePath !== workspacePath) return
-      if (workspacePath && payload.workspacePath && payload.workspacePath !== workspacePath) return
-      refresh()
-    },
-    [refresh, scope.sessionId, workspacePath]
-  )
-  usePluginEvent<VcsTurnSnapshotsUpdatedPayload>(VCS_TURN_SNAPSHOTS_UPDATED_EVENT, handleTurnSnapshotsUpdated)
-
   const handleSelectTargetRef = useCallback(
-    (item: GitRefItem) => {
+    (item: VcsRefItem) => {
       if (!workspacePath) return
       const nextRef = item.ref
       if (!scope.sessionId) {
-        confirmedTargetRef.current = nextRef
-        setConfirmedTarget(nextRef)
+        confirmedTargetRef.current = { value: nextRef, label: item.name }
+        setConfirmedTarget(confirmedTargetRef.current)
         refresh()
         return
       }
@@ -95,11 +71,9 @@ export function VcsDiffHeaderActions({ scope, scopeDescriptor, refresh }: AgentD
           ) {
             return
           }
-          confirmedTargetRef.current = res.branch
+          confirmedTargetRef.current = { value: res.branch, label: res.label }
           if (saveSeqRef.current === seq) {
-            setConfirmedTarget(res.branch)
-            notifyVcsChangesUpdated(targetWorkspace)
-            refresh()
+            setConfirmedTarget(confirmedTargetRef.current)
           }
         })
         .catch((err) => {
@@ -123,31 +97,31 @@ export function VcsDiffHeaderActions({ scope, scopeDescriptor, refresh }: AgentD
 
   if (!workspacePath || scopeDescriptor.kind !== 'comparison' || !targetFromScope) return null
 
-  const activeRef = confirmedTarget ?? targetFromScope
+  const { value: activeRef, label } = confirmedTarget ?? targetFromScope
   return (
     <div className="flex min-w-0 items-center text-xs text-muted-foreground">
-      <GitRefPicker.Root parentPath={workspacePath} activeRef={activeRef} onSelect={handleSelectTargetRef}>
-        <GitRefPicker.Trigger
-          text={formatRefDisplayName(activeRef)}
+      <VcsRefPicker.Root parentPath={workspacePath} activeRef={activeRef} onSelect={handleSelectTargetRef}>
+        <VcsRefPicker.Trigger
+          text={label}
           testId="vcs-diff-base-ref-picker"
           className="h-7 max-w-44 gap-1 rounded-md px-1.5 font-mono text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
         />
-        <GitRefPicker.Content>
-          <GitRefPicker.List>
+        <VcsRefPicker.Content>
+          <VcsRefPicker.List>
             {(row) => (
-              <GitRefPicker.BranchRow
+              <VcsRefPicker.BranchRow
                 row={row}
                 trailing={
-                  <GitRefPicker.RemoteMenu
+                  <VcsRefPicker.RemoteMenu
                     alternatives={row.local ? row.remotes : row.remotes.slice(1)}
                     activeRef={activeRef}
                   />
                 }
               />
             )}
-          </GitRefPicker.List>
-        </GitRefPicker.Content>
-      </GitRefPicker.Root>
+          </VcsRefPicker.List>
+        </VcsRefPicker.Content>
+      </VcsRefPicker.Root>
     </div>
   )
 }

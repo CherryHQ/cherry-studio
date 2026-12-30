@@ -4,10 +4,10 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { BranchRow, GitRefItem } from '../contract'
-import { GitRefPicker } from '../GitRefPickerPopover'
+import type { BranchRow, VcsRefItem } from '@cherrystudio/protocol/domain/version-control'
+
 import { VcsDiffHeaderActions } from '../VcsDiffHeaderActions'
-import { makeVcsTargetScopeId } from '../vcsDiffScopeIds'
+import { VcsRefPicker } from '../VcsRefPickerPopover'
 import { WorktreeBaseRefPicker } from '../WorktreeBaseRefPicker'
 
 const worktree = {
@@ -20,12 +20,12 @@ const worktree = {
 const changes = {
   setTargetBranch: vi.fn()
 }
-const rpc = { worktree, changes }
+const rpc = { refs: worktree, changes }
 vi.unmock('@cherrystudio/ui')
 
 vi.mock('@renderer/hooks/plugins/pluginScope', () => ({
   useWindow: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
-  usePluginEvent: vi.fn(),
+  usePluginEventSubscriber: () => vi.fn(),
   usePluginRpcClient: () => rpc,
   usePluginTranslation: () => ({ t: (key: string, vars?: { ref: string }) => vars?.ref ?? key })
 }))
@@ -37,35 +37,44 @@ function SimplePicker({
 }: {
   parentPath?: string
   activeRef?: string
-  onSelect?: (item: GitRefItem) => void
+  onSelect?: (item: VcsRefItem) => void
 }) {
   return (
-    <GitRefPicker.Root parentPath={parentPath} activeRef={activeRef} onSelect={onSelect}>
-      <GitRefPicker.Trigger text="Pick" testId="pick" />
-      <GitRefPicker.Content>
-        <GitRefPicker.List />
-      </GitRefPicker.Content>
-    </GitRefPicker.Root>
+    <VcsRefPicker.Root parentPath={parentPath} activeRef={activeRef} onSelect={onSelect}>
+      <VcsRefPicker.Trigger text="Pick" testId="pick" />
+      <VcsRefPicker.Content>
+        <VcsRefPicker.List />
+      </VcsRefPicker.Content>
+    </VcsRefPicker.Root>
   )
 }
 
-function row(name: string, upstream?: GitRefItem['upstream']): BranchRow {
+function row(name: string, upstream?: string): BranchRow {
+  const ref = 'ref:' + name
   return {
     name,
     remotes: [],
     local: {
-      ref: 'refs/heads/' + name,
       name,
+      ref,
       kind: 'local',
       isCurrent: name === 'main',
       isDefault: name === 'main',
       isWorktree: false,
-      upstream
+      remote: upstream ? { name: upstream, hint: upstream } : undefined,
+      base: { ref, label: name, preferRemote: false, usingRemote: false, options: { choice: name } },
+      preferredBase: {
+        ref,
+        label: upstream ?? name,
+        preferRemote: true,
+        usingRemote: !!upstream,
+        options: { choice: upstream ?? name, prefer: true }
+      }
     }
   }
 }
 
-describe('GitRefPickerPopover', () => {
+describe('VcsRefPickerPopover', () => {
   beforeEach(() => {
     // jsdom has no layout or ResizeObserver, so stub them for Radix ScrollArea and virtualizer.
     vi.stubGlobal(
@@ -79,10 +88,13 @@ describe('GitRefPickerPopover', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(288)
     worktree.getCurrentBranch.mockResolvedValue({ branch: 'main' })
     worktree.listRefs.mockReset()
-    worktree.getBaseDefaults.mockReset().mockResolvedValue({ startFromRemote: false, remote: null })
+    worktree.getBaseDefaults
+      .mockReset()
+      .mockResolvedValue({ preferRemote: false, usingRemote: false, retained: { branch: 'my-work' }, persist: true })
     worktree.setBaseDefault.mockReset().mockResolvedValue({ ok: true })
     changes.setTargetBranch.mockReset().mockImplementation(async ({ targetBranch }: { targetBranch: string }) => ({
-      branch: targetBranch
+      branch: targetBranch,
+      label: targetBranch
     }))
   })
   afterEach(async () => {
@@ -147,7 +159,7 @@ describe('GitRefPickerPopover', () => {
   it('keeps a remote comparison target distinct from its local namesake in VcsDiffHeaderActions', async () => {
     const user = userEvent.setup()
     const branch = row('release')
-    const remote: GitRefItem = {
+    const remote: VcsRefItem = {
       ...branch.local!,
       kind: 'remote',
       name: 'team/release',
@@ -162,7 +174,8 @@ describe('GitRefPickerPopover', () => {
       <VcsDiffHeaderActions
         scope={{ sessionId: 's1', workspaceId: 'ws-1', workspacePath: '/repo', isStreaming: false }}
         scopeDescriptor={{
-          id: makeVcsTargetScopeId(remote.ref),
+          id: 'opaque-comparison',
+          comparisonRef: { value: remote.ref, label: remote.name },
           kind: 'comparison',
           group: 'workspace',
           label: 'vs team/release'
@@ -220,19 +233,16 @@ describe('GitRefPickerPopover', () => {
         />
       )
     }
-    const remoteOnly: GitRefItem = {
-      ref: 'refs/remotes/origin/remote-only',
+    const remoteOnly: VcsRefItem = {
+      ...row('remote-only', 'origin/remote-only').local!,
       name: 'origin/remote-only',
       kind: 'remote',
-      upstream: { remote: 'origin', ref: 'refs/heads/remote-only' },
-      isCurrent: false,
-      isDefault: false,
-      isWorktree: false
+      remoteName: 'origin'
     }
     worktree.listRefs.mockResolvedValue({
       items: [
-        row('main', { remote: 'team', ref: 'refs/heads/release/v2' }),
-        row('topic', { remote: 'origin', ref: 'refs/heads/topic' }),
+        row('main', 'team/release/v2'),
+        row('topic', 'origin/topic'),
         row('other'),
         { name: 'remote-only', remotes: [remoteOnly] }
       ],
@@ -244,51 +254,24 @@ describe('GitRefPickerPopover', () => {
     const toggle = await screen.findByRole('switch', { name: 'team/release/v2' })
     expect(screen.getAllByRole('switch')).toHaveLength(1)
     await user.click(toggle)
-    const localMain = { branch: 'my-work', baseRef: 'refs/heads/main' }
-    expect(change).toHaveBeenLastCalledWith({
-      ...localMain,
-      preferRemote: true,
-      fetchRemote: 'team',
-      fetchRef: 'refs/heads/release/v2'
-    })
+    expect(change).toHaveBeenLastCalledWith({ branch: 'my-work', choice: 'team/release/v2', prefer: true })
     expect(worktree.setBaseDefault).toHaveBeenLastCalledWith({
       workspaceId: 'ws-1',
-      baseRef: 'refs/heads/main',
-      fetchRemote: 'team',
-      fetchRef: 'refs/heads/release/v2',
-      preferRemote: true
+      options: { choice: 'team/release/v2', prefer: true }
     })
 
     // Selecting another branch inherits preferRemote=true in one click and closes the popover.
     await user.click(screen.getByTitle('topic'))
-    expect(change).toHaveBeenLastCalledWith({
-      branch: 'my-work',
-      baseRef: 'refs/heads/topic',
-      preferRemote: true,
-      fetchRemote: 'origin',
-      fetchRef: 'refs/heads/topic'
-    })
+    expect(change).toHaveBeenLastCalledWith({ branch: 'my-work', choice: 'origin/topic', prefer: true })
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
 
-    // Reopen and pick a local-only branch: clears fetchRemote/fetchRef while preserving preferRemote=true.
     await user.click(screen.getByTestId('worktree-base-ref-trigger'))
     await user.click(await screen.findByTitle('other'))
-    expect(change).toHaveBeenLastCalledWith({
-      branch: 'my-work',
-      baseRef: 'refs/heads/other',
-      preferRemote: true
-    })
+    expect(change).toHaveBeenLastCalledWith({ branch: 'my-work', choice: 'other', prefer: true })
 
-    // Reopen and pick a remote-only branch: fetches the remote ref live because preferRemote stayed true.
     await user.click(screen.getByTestId('worktree-base-ref-trigger'))
     await user.click(await screen.findByTitle('origin/remote-only'))
-    expect(change).toHaveBeenLastCalledWith({
-      branch: 'my-work',
-      baseRef: 'refs/remotes/origin/remote-only',
-      preferRemote: true,
-      fetchRemote: 'origin',
-      fetchRef: 'refs/heads/remote-only'
-    })
+    expect(change).toHaveBeenLastCalledWith({ branch: 'my-work', choice: 'origin/remote-only', prefer: true })
 
     // Toggling the switch off disables remote fetch and updates the persisted preference.
     await user.click(screen.getByTestId('worktree-base-ref-trigger'))
@@ -296,70 +279,83 @@ describe('GitRefPickerPopover', () => {
     expect(remoteToggle.getAttribute('aria-checked')).toBe('true')
     expect(remoteToggle.closest('[data-slot="scroll-area-viewport"]')).toBeNull()
     await user.click(remoteToggle)
-    expect(change).toHaveBeenLastCalledWith({
-      branch: 'my-work',
-      baseRef: 'refs/remotes/origin/remote-only',
-      preferRemote: false
-    })
+    expect(change).toHaveBeenLastCalledWith({ branch: 'my-work', choice: 'remote-only' })
     expect(worktree.setBaseDefault).toHaveBeenLastCalledWith({
       workspaceId: 'ws-1',
-      baseRef: 'refs/remotes/origin/remote-only',
-      fetchRemote: undefined,
-      fetchRef: undefined,
-      preferRemote: false
+      options: { choice: 'remote-only' }
     })
   })
 
-  it('defaults new worktree options to the configured default/remote start without overriding explicit choices', async () => {
+  it('applies a package default once and ignores a late result after the parent supplies an explicit choice', async () => {
     const change = vi.fn()
-    worktree.getBaseDefaults.mockResolvedValue({
-      startFromRemote: true,
-      preferRemote: true,
-      baseRef: 'refs/heads/main',
-      remote: { remote: 'origin', ref: 'refs/heads/main' }
-    })
+    const defaults = {
+      ...row('main', 'origin/main').local!.preferredBase,
+      retained: { branch: 'my-work' },
+      defaulted: true,
+      persist: true
+    }
+    worktree.getBaseDefaults.mockResolvedValueOnce(defaults)
     const view = render(
       <WorktreeBaseRefPicker workspaceId="ws-1" parentPath="/repo" value={{ branch: 'my-work' }} onChange={change} />
     )
-    await waitFor(() =>
-      expect(change).toHaveBeenCalledWith({
-        branch: 'my-work',
-        baseRef: 'refs/heads/main',
-        fetchRemote: 'origin',
-        fetchRef: 'refs/heads/main',
-        preferRemote: true
-      })
-    )
-    expect(worktree.getBaseDefaults).toHaveBeenCalledWith(
-      { parentPath: '/repo', workspaceId: 'ws-1' },
-      expect.objectContaining({ signal: expect.any(AbortSignal) })
-    )
+    await waitFor(() => expect(change).toHaveBeenCalledWith({ branch: 'my-work', choice: 'origin/main', prefer: true }))
     expect(worktree.setBaseDefault).not.toHaveBeenCalled()
-    view.unmount()
-    change.mockClear()
-    worktree.getBaseDefaults.mockClear()
-    render(<WorktreeBaseRefPicker parentPath="/repo" value={{ baseRef: 'refs/heads/main' }} onChange={change} />)
-    await waitFor(() => expect(worktree.getBaseDefaults).not.toHaveBeenCalled())
+    let resolve!: (result: typeof defaults) => void
+    worktree.getBaseDefaults
+      .mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolve = r
+          })
+      )
+      .mockResolvedValueOnce({ ...row('chosen').local!.base, persist: true, retained: {} })
+    view.rerender(<WorktreeBaseRefPicker workspaceId="ws-1" parentPath="/repo" value={{}} onChange={change} />)
+    expect(screen.queryByRole('button', { name: 'origin/main' })).toBeNull()
+    expect(screen.getByTestId('worktree-base-ref-trigger').hasAttribute('disabled')).toBe(true)
+    view.rerender(
+      <WorktreeBaseRefPicker workspaceId="ws-1" parentPath="/repo" value={{ choice: 'chosen' }} onChange={change} />
+    )
+    await screen.findByRole('button', { name: 'chosen' })
+    resolve(defaults)
+    await waitFor(() => expect(screen.getByTestId('worktree-base-ref-trigger').textContent).toBe('chosen'))
+    expect(change).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets the user retry a failed base read without applying a choice on their behalf', async () => {
+    const change = vi.fn()
+    worktree.getBaseDefaults
+      .mockRejectedValueOnce(new Error('interrupted'))
+      .mockResolvedValueOnce({ ...row('release').local!.base, retained: {}, persist: true })
+    render(
+      <WorktreeBaseRefPicker workspaceId="ws-1" parentPath="/repo" value={{ choice: 'release' }} onChange={change} />
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'changes.refresh' }))
+    expect((await screen.findByRole('button', { name: 'release' })).hasAttribute('disabled')).toBe(false)
     expect(change).not.toHaveBeenCalled()
+    expect(worktree.setBaseDefault).not.toHaveBeenCalled()
   })
 
   it('exposes secondary remote-only alternatives outside comparison mode', async () => {
     const user = userEvent.setup()
     const select = vi.fn()
-    const primary: GitRefItem = {
+    const primary: VcsRefItem = {
       ref: 'refs/remotes/myorigin/topic',
       name: 'myorigin/topic',
       kind: 'remote',
-      upstream: { remote: 'myorigin', ref: 'refs/heads/topic' },
+      remoteName: 'myorigin',
+      base: row('topic').local!.base,
+      preferredBase: row('topic').local!.preferredBase,
       isCurrent: false,
       isDefault: false,
       isWorktree: false
     }
-    const secondary: GitRefItem = {
+    const secondary: VcsRefItem = {
       ref: 'refs/remotes/origin/topic',
       name: 'origin/topic',
       kind: 'remote',
-      upstream: { remote: 'origin', ref: 'refs/heads/topic' },
+      remoteName: 'origin',
+      base: row('topic').local!.base,
+      preferredBase: row('topic').local!.preferredBase,
       isCurrent: false,
       isDefault: false,
       isWorktree: false

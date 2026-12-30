@@ -1,4 +1,4 @@
-import { versionControlPublication } from '@test-helpers/renderer/versionControl'
+import { versionControlPublication, previewClone, cloneRejection } from '@test-helpers/renderer/versionControl'
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -6,12 +6,12 @@ import type { InputHTMLAttributes, LabelHTMLAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import type { VcsCloneProgress } from '@cherrystudio/protocol/domain/version-control'
 import type { AgentWorkspaceSourceDraft } from '@renderer/utils/agentPluginSlots'
 
-import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../contract'
-import { GitCloneWorkspaceSource } from '../GitCloneWorkspaceSource'
+import { VcsCloneWorkspaceSource } from '../VcsCloneWorkspaceSource'
 
-const mockGetReposRoot = vi.fn()
+const mockPreview = vi.fn()
 const mockPreflightClone = vi.fn()
 const mockClone = vi.fn()
 const mockUnsubscribe = vi.fn()
@@ -20,7 +20,7 @@ const eventListeners = new Map<string, Set<(payload: unknown) => void>>()
 
 const mockRpcClient = {
   repo: {
-    getReposRoot: (...args: unknown[]) => mockGetReposRoot(...args),
+    preview: (...args: unknown[]) => mockPreview(...args),
     preflightClone: (...args: unknown[]) => mockPreflightClone(...args),
     clone: (...args: unknown[]) => mockClone(...args)
   }
@@ -45,10 +45,12 @@ vi.mock('@cherrystudio/ui', () => ({
   Label: ({ children, ...props }: LabelHTMLAttributes<HTMLLabelElement>) => <label {...props}>{children}</label>
 }))
 
-describe('GitCloneWorkspaceSource', () => {
+describe('VcsCloneWorkspaceSource', () => {
   beforeEach(() => {
     eventListeners.clear()
-    mockGetReposRoot.mockResolvedValue({ reposRoot: '/Users/jd/.cherrystudio/repos' })
+    mockPreview.mockImplementation(async ({ url, branch }) =>
+      previewClone('/Users/jd/.cherrystudio/repos', url, branch)
+    )
     mockPreflightClone.mockResolvedValue({
       status: 'clone',
       targetPath: '/Users/jd/.cherrystudio/repos/CherryHQ/cherry-studio',
@@ -71,7 +73,8 @@ describe('GitCloneWorkspaceSource', () => {
   it('derives suggested name and target path for valid remotes and delegates clone with abort signal', async () => {
     const draftRef: { current: AgentWorkspaceSourceDraft | null } = { current: null }
     render(
-      <GitCloneWorkspaceSource
+      <VcsCloneWorkspaceSource
+        progressEvent="example.clone.progress"
         disabled={false}
         onDraftChange={(draft) => {
           draftRef.current = draft
@@ -82,10 +85,11 @@ describe('GitCloneWorkspaceSource', () => {
     await waitFor(() => expect(screen.getByText('/Users/jd/.cherrystudio/repos')).toBeTruthy())
     expect(draftRef.current?.canSubmit).toBe(false)
 
-    fireEvent.change(screen.getByLabelText('workspace.source.git_clone.url_label'), {
+    fireEvent.change(screen.getByLabelText('workspace.source.clone.url_label'), {
       target: { value: 'https://github.com/CherryHQ/cherry-studio.git' }
     })
 
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(true))
     expect(draftRef.current).toMatchObject({
       canSubmit: true,
       suggestedName: 'cherry-studio',
@@ -93,10 +97,11 @@ describe('GitCloneWorkspaceSource', () => {
     })
     expect(screen.getByText('/Users/jd/.cherrystudio/repos/CherryHQ/cherry-studio')).toBeTruthy()
 
-    fireEvent.change(screen.getByLabelText('workspace.source.git_clone.branch_label'), {
+    fireEvent.change(screen.getByLabelText('workspace.source.clone.branch_label'), {
       target: { value: 'feat/test-branch' }
     })
 
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(true))
     const controller = new AbortController()
     const prepared = await draftRef.current!.prepare(controller.signal)
     expect(mockClone).toHaveBeenCalledWith(
@@ -112,10 +117,41 @@ describe('GitCloneWorkspaceSource', () => {
     })
   })
 
+  it('disables a stale draft while a new preview is pending and ignores superseded replies', async () => {
+    const onDraftChange = vi.fn<(draft: AgentWorkspaceSourceDraft) => void>()
+    render(
+      <VcsCloneWorkspaceSource progressEvent="example.clone.progress" disabled={false} onDraftChange={onDraftChange} />
+    )
+    const field = screen.getByLabelText('workspace.source.clone.url_label')
+    const preview = (name: string) => ({
+      root: '/workspace',
+      repository: { name, url: name, key: name, path: '/workspace/' + name }
+    })
+    let finish!: (value: unknown) => void
+    mockPreview
+      .mockResolvedValueOnce(preview('first'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          })
+      )
+      .mockResolvedValueOnce(preview('last'))
+    fireEvent.change(field, { target: { value: 'first' } })
+    await waitFor(() => expect(onDraftChange.mock.lastCall?.[0].suggestedName).toBe('first'))
+    fireEvent.change(field, { target: { value: 'second' } })
+    expect(onDraftChange.mock.lastCall?.[0].canSubmit).toBe(false)
+    fireEvent.change(field, { target: { value: 'last' } })
+    await waitFor(() => expect(onDraftChange.mock.lastCall?.[0].suggestedName).toBe('last'))
+    await act(async () => finish(preview('second')))
+    expect(onDraftChange.mock.lastCall?.[0].suggestedName).toBe('last')
+  })
+
   it('scopes non-github SSH remotes by host directory and rejects unsafe URLs or branch names', async () => {
     const draftRef: { current: AgentWorkspaceSourceDraft | null } = { current: null }
     render(
-      <GitCloneWorkspaceSource
+      <VcsCloneWorkspaceSource
+        progressEvent="example.clone.progress"
         disabled={false}
         onDraftChange={(draft) => {
           draftRef.current = draft
@@ -123,12 +159,13 @@ describe('GitCloneWorkspaceSource', () => {
       />
     )
 
-    await waitFor(() => expect(mockGetReposRoot).toHaveBeenCalledOnce())
+    await waitFor(() => expect(mockPreview).toHaveBeenCalledOnce())
 
-    const urlInput = screen.getByLabelText('workspace.source.git_clone.url_label')
-    const branchInput = screen.getByLabelText('workspace.source.git_clone.branch_label')
+    const urlInput = screen.getByLabelText('workspace.source.clone.url_label')
+    const branchInput = screen.getByLabelText('workspace.source.clone.branch_label')
 
     fireEvent.change(urlInput, { target: { value: 'git@git.example.com:team/app.git' } })
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(true))
     expect(draftRef.current).toMatchObject({
       canSubmit: true,
       suggestedName: 'app',
@@ -136,17 +173,17 @@ describe('GitCloneWorkspaceSource', () => {
     })
 
     fireEvent.change(branchInput, { target: { value: '--upload-pack=bad' } })
-    expect(screen.getByText('workspace.source.git_clone.invalid_branch')).toBeTruthy()
+    expect(await screen.findByText('workspace.source.clone.invalid_branch')).toBeTruthy()
     expect(draftRef.current?.canSubmit).toBe(false)
 
     fireEvent.change(branchInput, { target: { value: '' } })
-    expect(draftRef.current?.canSubmit).toBe(true)
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(true))
 
     fireEvent.change(urlInput, { target: { value: 'file:///tmp/local-repo' } })
-    expect(screen.getByText('workspace.source.git_clone.invalid_url')).toBeTruthy()
+    expect(await screen.findByText('workspace.source.clone.invalid_url')).toBeTruthy()
     expect(draftRef.current?.canSubmit).toBe(false)
     await expect(draftRef.current!.prepare(new AbortController().signal)).rejects.toThrow(
-      'workspace.source.git_clone.invalid_url'
+      'workspace.source.clone.invalid_url'
     )
   })
 
@@ -155,7 +192,9 @@ describe('GitCloneWorkspaceSource', () => {
     mockTranslate.mockImplementation((key) => catalog[key] ?? key)
     const user = userEvent.setup()
     const onDraftChange = vi.fn<(draft: AgentWorkspaceSourceDraft) => void>()
-    render(<GitCloneWorkspaceSource disabled={false} onDraftChange={onDraftChange} />)
+    render(
+      <VcsCloneWorkspaceSource progressEvent="example.clone.progress" disabled={false} onDraftChange={onDraftChange} />
+    )
 
     await screen.findByText('/Users/jd/.cherrystudio/repos')
     const urlInput = screen.getByRole('textbox', { name: 'Repository URL' })
@@ -199,16 +238,17 @@ describe('GitCloneWorkspaceSource', () => {
 
     const draftRef: { current: AgentWorkspaceSourceDraft | null } = { current: null }
     render(
-      <GitCloneWorkspaceSource
+      <VcsCloneWorkspaceSource
+        progressEvent="example.clone.progress"
         disabled={false}
         onDraftChange={(draft) => {
           draftRef.current = draft
         }}
       />
     )
-    await waitFor(() => expect(mockGetReposRoot).toHaveBeenCalledOnce())
+    await waitFor(() => expect(mockPreview).toHaveBeenCalledOnce())
 
-    const urlInput = screen.getByLabelText('workspace.source.git_clone.url_label')
+    const urlInput = screen.getByLabelText('workspace.source.clone.url_label')
 
     // Typing alone must not fire an avatar probe before blur.
     fireEvent.change(urlInput, { target: { value: 'https://github.com/lobehub/lobehub' } })
@@ -217,7 +257,7 @@ describe('GitCloneWorkspaceSource', () => {
 
     // Blur starts the avatar probe; resolving onload exposes suggestedIcon on draft & prepare.
     fireEvent.blur(urlInput)
-    expect(probedImages).toHaveLength(1)
+    await waitFor(() => expect(probedImages).toHaveLength(1))
     expect(probedImages[0].src).toBe('https://github.com/lobehub.png?size=64')
     act(() => {
       probedImages[0].onload?.()
@@ -232,7 +272,7 @@ describe('GitCloneWorkspaceSource', () => {
     expect(draftRef.current?.suggestedIcon).toBeUndefined()
 
     fireEvent.blur(urlInput)
-    expect(probedImages).toHaveLength(2)
+    await waitFor(() => expect(probedImages).toHaveLength(2))
     act(() => {
       probedImages[1].onerror?.()
     })
@@ -241,13 +281,15 @@ describe('GitCloneWorkspaceSource', () => {
     // Non-GitHub remotes do not probe GitHub avatars on blur.
     fireEvent.change(urlInput, { target: { value: 'git@git.example.com:team/app.git' } })
     fireEvent.blur(urlInput)
+    await waitFor(() => expect(draftRef.current?.suggestedName).toBe('app'))
     expect(probedImages).toHaveLength(2)
   })
 
   async function preflightWithError(error: PluginError) {
     const draftRef: { current: AgentWorkspaceSourceDraft | null } = { current: null }
     render(
-      <GitCloneWorkspaceSource
+      <VcsCloneWorkspaceSource
+        progressEvent="example.clone.progress"
         disabled={false}
         initialState={{ url: 'https://git.example.com/team/app.git', branch: 'qa/release' }}
         onDraftChange={(draft) => {
@@ -256,13 +298,13 @@ describe('GitCloneWorkspaceSource', () => {
       />
     )
     await waitFor(() => expect(draftRef.current?.canSubmit).toBe(true))
-    mockPreflightClone.mockRejectedValueOnce(error)
+    mockPreflightClone.mockImplementationOnce(async () => cloneRejection(error, 'qa/release'))
     return draftRef.current!.preflight!(new AbortController().signal)
   }
 
   it.each(['tag_not_branch', 'branch_not_found'])('localizes %s during preflight', async (reason) => {
     const error = new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'fallback', { data: { reason } })
-    const key = `workspace.source.git_clone.error.${reason}`
+    const key = `workspace.source.clone.error.${reason}`
     await expect(preflightWithError(error)).resolves.toEqual({ status: 'rejected', message: key })
     expect(mockTranslate).toHaveBeenCalledWith(key, { branch: 'qa/release' })
   })
@@ -275,7 +317,8 @@ describe('GitCloneWorkspaceSource', () => {
   it('supports background execution, preflight ready/clone, initialState restoration, and scoped clone progress events', async () => {
     const draftRef: { current: AgentWorkspaceSourceDraft | null } = { current: null }
     render(
-      <GitCloneWorkspaceSource
+      <VcsCloneWorkspaceSource
+        progressEvent="example.clone.progress"
         disabled={false}
         initialState={{ url: 'https://github.com/CherryHQ/cherry-studio.git', branch: 'main' }}
         onDraftChange={(draft) => {
@@ -284,11 +327,12 @@ describe('GitCloneWorkspaceSource', () => {
       />
     )
 
-    await waitFor(() => expect(mockGetReposRoot).toHaveBeenCalledOnce())
-    expect(screen.getByLabelText<HTMLInputElement>('workspace.source.git_clone.url_label').value).toBe(
+    await waitFor(() => expect(mockPreview).toHaveBeenCalledOnce())
+    expect(screen.getByLabelText<HTMLInputElement>('workspace.source.clone.url_label').value).toBe(
       'https://github.com/CherryHQ/cherry-studio.git'
     )
-    expect(screen.getByLabelText<HTMLInputElement>('workspace.source.git_clone.branch_label').value).toBe('main')
+    expect(screen.getByLabelText<HTMLInputElement>('workspace.source.clone.branch_label').value).toBe('main')
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(true))
     expect(draftRef.current).toMatchObject({
       canSubmit: true,
       executionMode: 'background',
@@ -329,8 +373,8 @@ describe('GitCloneWorkspaceSource', () => {
     })
 
     await waitFor(() => expect(resolveClone).toBeDefined())
-    const emit = (payload: VcsCloneProgressPayload) => {
-      for (const listener of eventListeners.get(VCS_CLONE_PROGRESS_EVENT) ?? []) {
+    const emit = (payload: VcsCloneProgress) => {
+      for (const listener of eventListeners.get('example.clone.progress') ?? []) {
         listener(payload)
       }
     }
@@ -359,6 +403,6 @@ describe('GitCloneWorkspaceSource', () => {
       { url: 'https://github.com/CherryHQ/cherry-studio.git', branch: 'main', operationId: 'op-vcs-1' },
       { signal: controller.signal }
     )
-    expect(mockUnsubscribe).toHaveBeenCalledWith(VCS_CLONE_PROGRESS_EVENT)
+    expect(mockUnsubscribe).toHaveBeenCalledWith('example.clone.progress')
   })
 })

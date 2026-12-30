@@ -1,30 +1,27 @@
 import { useEffect, useState } from 'react'
 
+import type { VersionControlContract } from '@cherrystudio/plugin-sdk'
+import type { VcsProjectChoice } from '@cherrystudio/protocol/domain/version-control'
 import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
 import { usePluginRpcClient, usePluginTranslation } from '@renderer/hooks/plugins/pluginScope'
 import type { AgentWorkspaceSettingsProps } from '@renderer/utils/agentPluginSlots'
 
-import type { VcsRpcContract } from './contract'
-
-type ProjectMode = 'current' | 'worktree'
-
-/** Project settings option injected by the Git plugin for new-session workspace mode. */
-export function GitProjectSettings({ workspaceId, disabled, registerSave }: AgentWorkspaceSettingsProps) {
+export function VcsProjectSettings({ workspaceId, disabled, registerSave }: AgentWorkspaceSettingsProps) {
   const { t } = usePluginTranslation()
-  const rpc = usePluginRpcClient<VcsRpcContract>()
-  const [mode, setMode] = useState<ProjectMode>()
-  const [draft, setDraft] = useState<ProjectMode>()
+  const rpc = usePluginRpcClient<VersionControlContract>()
+  const [settings, setSettings] = useState<VcsProjectChoice>()
+  const [draft, setDraft] = useState<string>()
   const [error, setError] = useState<string>()
 
   useEffect(() => {
     const controller = new AbortController()
     setDraft(undefined)
-    setMode(undefined)
+    setSettings(undefined)
     setError(undefined)
     rpc.project
       .getDefaultMode({ workspaceId }, { signal: controller.signal })
       .then((result) => {
-        if (!controller.signal.aborted) setMode(result.mode)
+        if (!controller.signal.aborted) setSettings(result)
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
@@ -33,12 +30,12 @@ export function GitProjectSettings({ workspaceId, disabled, registerSave }: Agen
   }, [rpc, workspaceId])
 
   useEffect(() => {
-    if (!draft || draft === mode) return
+    if (!settings || !draft || draft === settings.mode) return
     return registerSave(async () => {
       setError(undefined)
       try {
         const result = await rpc.project.setDefaultMode({ workspaceId, mode: draft })
-        setMode(result.mode)
+        setSettings({ ...settings, mode: result.mode })
         setDraft(undefined)
         return true
       } catch (cause) {
@@ -46,17 +43,17 @@ export function GitProjectSettings({ workspaceId, disabled, registerSave }: Agen
         return false
       }
     })
-  }, [draft, mode, registerSave, rpc, workspaceId])
+  }, [draft, settings, registerSave, rpc, workspaceId])
 
-  const label = t('project.default_mode.label')
+  const label = settings ? t(settings.labelKey) : t('common.loading')
   return (
     <div className="space-y-1.5">
       <Label className="text-[13px] leading-5">{label}</Label>
       <Select
-        value={draft ?? mode ?? ''}
-        disabled={disabled || mode === undefined}
+        value={draft ?? settings?.mode ?? ''}
+        disabled={disabled || !settings}
         onValueChange={(value) => {
-          if (value !== 'current' && value !== 'worktree') return
+          if (!value || !settings?.options.some((option) => option.value === value)) return
           setError(undefined)
           setDraft(value)
         }}>
@@ -64,11 +61,14 @@ export function GitProjectSettings({ workspaceId, disabled, registerSave }: Agen
           <SelectValue placeholder={t('common.loading')} />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="current">{t('project.default_mode.current_checkout')}</SelectItem>
-          <SelectItem value="worktree">{t('worktree.label')}</SelectItem>
+          {settings?.options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {t(option.labelKey)}
+            </SelectItem>
+          ))}
         </SelectContent>
       </Select>
-      <p className="text-xs leading-4 text-muted-foreground">{t('project.default_mode.description')}</p>
+      <p className="text-xs leading-4 text-muted-foreground">{settings && t(settings.descriptionKey)}</p>
       {error ? (
         <p role="alert" className="text-xs text-destructive">
           {error}

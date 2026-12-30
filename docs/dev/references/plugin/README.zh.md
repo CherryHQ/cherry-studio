@@ -74,7 +74,7 @@ sources:
 | `dependencies` | 插件打包私有库或导入工作区契约。 | `zod`、`@cherrystudio/plugin-vcs` |
 | `devDependencies` | 编译、打包或测试插件时使用。 | TypeScript、Vitest，以及打入 GitHub 独立 Worker 的 `react` 和 `react-reconciler` |
 
-[Git 构建](../../../../plugins/vcs/vite.config.ts)打包 `zod`，只将宿主 SDK 声明为 peer。渲染进程通过[控件契约](../../../../plugins/vcs/src/contract/controls.ts)复用 RPC 类型、事件和表单校验。Git 命令和仓库操作由插件服务端执行。
+[Git 构建](../../../../plugins/vcs/vite.config.ts)打包 `zod`，只将宿主 SDK 声明为 peer。[控件契约](../../../../packages/plugin-sdk/src/shared/versionControl.ts)使用[共享类型](../../../../packages/protocol/src/domain/versionControl.ts)。Git 提供选项、校验输入并执行命令。渲染进程原样回传选中的 ID，并根据发布者的事件刷新受影响的视图。
 
 GitHub [Worker](../../../../plugins/github/src/worker/ReviewSummary.tsx) 使用 `@cherrystudio/plugin-sdk/gen-ui/worker`。[宿主](../../../../src/renderer/components/plugins/PluginSurface.tsx)用 `@cherrystudio/ui/gen-ui` 渲染文档。[WebView](../../../../plugins/github/src/ui/main.tsx) 将 React 和 `@cherrystudio/ui` 的公共组件、字体及 CSS 作为构建依赖打包。Git 使用宿主控件和 GenUI。
 

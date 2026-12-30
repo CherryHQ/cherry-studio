@@ -2,11 +2,10 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { VcsRefItem } from '@cherrystudio/protocol/domain/version-control'
 import type { AgentDiffHeaderActionProps } from '@renderer/utils/agentPluginSlots'
 
-import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT, type VcsTurnSnapshotsUpdatedPayload, type GitRefItem } from '../contract'
 import { VcsDiffHeaderActions } from '../VcsDiffHeaderActions'
-import { makeVcsTargetScopeId } from '../vcsDiffScopeIds'
 
 const mockSetTargetBranch = vi.fn()
 const mockNotify = vi.fn()
@@ -17,47 +16,25 @@ const mockRpc = {
   }
 }
 
-type EventListener = (payload: unknown, scope?: Readonly<Record<string, string>>) => void
-const eventListeners = new Map<string, Set<EventListener>>()
+vi.mock('@renderer/hooks/plugins/pluginScope', () => ({
+  useWindow: () => ({ notify: mockNotify }),
+  usePluginRpcClient: () => mockRpc,
+  usePluginTranslation: () => ({ t: (key: string) => key })
+}))
 
-function emitPluginEvent(event: string, payload: unknown, scope?: Readonly<Record<string, string>>) {
-  for (const listener of eventListeners.get(event) ?? []) {
-    listener(payload, scope)
-  }
-}
-
-vi.mock('@renderer/hooks/plugins/pluginScope', async () => {
-  const react = await import('react')
-  return {
-    useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
-    usePluginRpcClient: () => mockRpc,
-    usePluginTranslation: () => ({ t: (key: string) => key }),
-    usePluginEvent: (event: string, handler: EventListener) => {
-      react.useEffect(() => {
-        const set = eventListeners.get(event) ?? new Set()
-        set.add(handler)
-        eventListeners.set(event, set)
-        return () => {
-          set.delete(handler)
-        }
-      }, [event, handler])
-    }
-  }
-})
-
-let latestOnSelect: ((item: GitRefItem) => void) | null = null
+let latestOnSelect: ((item: VcsRefItem) => void) | null = null
 let latestActiveRef: string | undefined
 
-vi.mock('../GitRefPickerPopover', () => ({
-  useGitRefPicker: () => ({ actions: { selectItem: (item: GitRefItem) => latestOnSelect?.(item) } }),
-  GitRefPicker: {
+vi.mock('../VcsRefPickerPopover', () => ({
+  useVcsRefPicker: () => ({ actions: { selectItem: (item: VcsRefItem) => latestOnSelect?.(item) } }),
+  VcsRefPicker: {
     Root: ({
       activeRef,
       onSelect,
       children
     }: {
       activeRef?: string
-      onSelect: (item: GitRefItem) => void
+      onSelect: (item: VcsRefItem) => void
       children: React.ReactNode
     }) => {
       latestOnSelect = onSelect
@@ -75,31 +52,37 @@ vi.mock('../GitRefPickerPopover', () => ({
   }
 }))
 
-const REF_MAIN: GitRefItem = {
+const REF_MAIN: VcsRefItem = {
   ref: 'refs/heads/main',
   name: 'main',
   kind: 'local',
   isCurrent: false,
   isDefault: true,
-  isWorktree: false
+  isWorktree: false,
+  base: { usingRemote: false, preferRemote: false },
+  preferredBase: { usingRemote: false, preferRemote: true }
 }
 
-const REF_RELEASE_1: GitRefItem = {
+const REF_RELEASE_1: VcsRefItem = {
   ref: 'refs/remotes/origin/release-1',
   name: 'origin/release-1',
   kind: 'remote',
   isCurrent: false,
   isDefault: false,
-  isWorktree: false
+  isWorktree: false,
+  base: { usingRemote: false, preferRemote: false },
+  preferredBase: { usingRemote: false, preferRemote: true }
 }
 
-const REF_RELEASE_2: GitRefItem = {
+const REF_RELEASE_2: VcsRefItem = {
   ref: 'refs/remotes/origin/release-2',
   name: 'origin/release-2',
   kind: 'remote',
   isCurrent: false,
   isDefault: false,
-  isWorktree: false
+  isWorktree: false,
+  base: { usingRemote: false, preferRemote: false },
+  preferredBase: { usingRemote: false, preferRemote: true }
 }
 
 function makeProps(overrides?: {
@@ -116,7 +99,8 @@ function makeProps(overrides?: {
       ...overrides?.scope
     },
     scopeDescriptor: {
-      id: makeVcsTargetScopeId(REF_MAIN.ref),
+      id: 'comparison-42',
+      comparisonRef: { value: REF_MAIN.ref, label: REF_MAIN.name },
       kind: 'comparison',
       group: 'workspace',
       label: 'vs main',
@@ -130,7 +114,6 @@ function makeProps(overrides?: {
 
 describe('VcsDiffHeaderActions', () => {
   beforeEach(() => {
-    eventListeners.clear()
     latestOnSelect = null
     mockSetTargetBranch.mockReset()
     mockNotify.mockReset()
@@ -188,9 +171,9 @@ describe('VcsDiffHeaderActions', () => {
     expect(refresh).not.toHaveBeenCalled()
   })
 
-  it('serializes rapid target selections and refreshes after the latest save succeeds', async () => {
-    let resolveFirst!: (value: { branch: string }) => void
-    let resolveSecond!: (value: { branch: string }) => void
+  it('serializes rapid target selections and displays only the latest confirmed label', async () => {
+    let resolveFirst!: (value: { branch: string; label: string }) => void
+    let resolveSecond!: (value: { branch: string; label: string }) => void
     const callOrder: string[] = []
 
     mockSetTargetBranch
@@ -221,7 +204,7 @@ describe('VcsDiffHeaderActions', () => {
     expect(callOrder).toEqual(['call:refs/remotes/origin/release-1'])
 
     await act(async () => {
-      resolveFirst({ branch: REF_RELEASE_1.ref })
+      resolveFirst({ branch: REF_RELEASE_1.ref, label: REF_RELEASE_1.name })
     })
     await waitFor(() =>
       expect(callOrder).toEqual(['call:refs/remotes/origin/release-1', 'call:refs/remotes/origin/release-2'])
@@ -230,43 +213,12 @@ describe('VcsDiffHeaderActions', () => {
     expect(refresh).not.toHaveBeenCalled()
 
     await act(async () => {
-      resolveSecond({ branch: REF_RELEASE_2.ref })
+      resolveSecond({ branch: REF_RELEASE_2.ref, label: REF_RELEASE_2.name })
     })
     await waitFor(() =>
       expect(screen.getByTestId('vcs-diff-base-ref-picker').getAttribute('data-active-ref')).toBe(REF_RELEASE_2.ref)
     )
     expect(screen.getByTestId('vcs-diff-base-ref-picker').textContent).toBe('origin/release-2')
-    expect(refresh).toHaveBeenCalledTimes(1)
-  })
-
-  it('refreshes scope data on matching turn snapshot events only', async () => {
-    const refresh = vi.fn()
-    render(<VcsDiffHeaderActions {...makeProps({ refresh })} />)
-
-    await act(async () => {
-      emitPluginEvent(
-        VCS_TURN_SNAPSHOTS_UPDATED_EVENT,
-        {
-          sessionId: 'other-session',
-          workspacePath: '/ws',
-          assistantMessageId: 'm1'
-        } satisfies VcsTurnSnapshotsUpdatedPayload,
-        { sessionId: 'other-session' }
-      )
-    })
     expect(refresh).not.toHaveBeenCalled()
-
-    await act(async () => {
-      emitPluginEvent(
-        VCS_TURN_SNAPSHOTS_UPDATED_EVENT,
-        {
-          sessionId: 's1',
-          workspacePath: '/ws',
-          assistantMessageId: 'm2'
-        } satisfies VcsTurnSnapshotsUpdatedPayload,
-        { sessionId: 's1' }
-      )
-    })
-    expect(refresh).toHaveBeenCalledTimes(1)
   })
 })
