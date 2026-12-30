@@ -13,6 +13,7 @@ import { hostedApproval } from '@main/ai/mcp/hostedMount'
 import {
   type CommandCheck,
   commandContextChangedReason,
+  type FileTasksCall,
   type FileTasksContext
 } from '@main/ai/toolApproval/commandPolicy'
 import {
@@ -63,6 +64,8 @@ export interface PiApprovalContext {
   mountedServers?: ReadonlySet<string>
   /** Contained `bash` calls run in the connection's shell sandbox. */
   sandboxed?: boolean
+  /** Called before a granted call runs that names the script of the `cherry-file-tasks` skill. */
+  onFileTasksCall?(toolCallId: string, kind: FileTasksCall['kind']): void
   /** What to ask, in every permission mode, before a call that may give file contents to the model. */
   findContentQuestion?(call: ContentRuleCall): Promise<string | undefined>
 }
@@ -209,7 +212,8 @@ async function inspectCall(
     }))
   const contained =
     !readonlyEventTurn && name === 'bash' && runsInSandbox({ toolName: 'Bash', input, sandboxed: ctx.sandboxed })
-  const isFileTasksCall = commandPolicy?.isFileTasksCall === true
+  const fileTasksCall = commandPolicy?.fileTasksCall
+  const isFileTasksCall = fileTasksCall === 'report' || fileTasksCall === 'change'
   const contentQuestion = block
     ? undefined
     : await ctx.findContentQuestion?.({ tool: name, input, mcp, isFileTasksCall })
@@ -228,6 +232,7 @@ async function inspectCall(
   return {
     block,
     facts,
+    fileTasksCall,
     commandContext: commandPolicy?.context,
     details:
       contentQuestion !== undefined
@@ -418,7 +423,8 @@ export function createPiInteractionPorts(
           previous = { signature, decision }
           if (decision.kind === 'block') revoked = decision
         }
-        return { decision: previous.decision, mode, command: guard.commandContext, signature }
+        const { commandContext: command, fileTasksCall } = guard
+        return { decision: previous.decision, mode, command, fileTasksCall, signature }
       }
       revoked = changed()
       return undefined
@@ -528,6 +534,8 @@ export function createPiInteractionPorts(
         return expected
       })
     }
+    if (approved.fileTasksCall)
+      ctx.onFileTasksCall?.((await options.toolCallIdentity(call)).toolCallId, approved.fileTasksCall)
     return updated ? { kind: 'granted', args: updated } : { kind: 'granted' }
   }
   return {

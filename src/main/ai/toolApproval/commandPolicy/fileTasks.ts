@@ -9,24 +9,26 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
-import { getBinarySearchDirs, getBinaryShimsDir } from '@main/utils/binaryEnv'
 import type { CommandApprovalSummary } from '@shared/data/types/uiParts'
 
 // oxlint-disable-next-line import/default -- Vite exports the file text for ?raw.
 import bundledScript from '../../../../../resources/builtin-agents/cherry-assistant/.claude/skills/cherry-file-tasks/scripts/file-tasks.mjs?raw'
-import type { CommandAnalysis } from './commandParser'
+import { type CommandAnalysis, type CommandDialect, parseCommand } from './commandParser'
 import type { CommandSemantics } from './commandSemantics'
 
 /** What Main knows about the session whose shell may run the script of the `cherry-file-tasks` skill. */
 export interface FileTasksContext {
   scriptPath: string
   agentDataPath: string
-  /** The PATH that the session's shell resolves `bun` on. */
+  /** The PATH that the shell resolves `bun` on when a command names the script. */
   searchPath?: string
   /** An open terminal can have its own PATH, aliases and working directory, so no call in it is recognized. */
   openTerminal?: boolean
-  /** The ID of the newest plan that the user saw before their latest message. */
-  shownPlan(): string | undefined
+  /**
+   * The ID of the newest plan that the user saw before their latest message. `isPlanCall` tells whether a shell
+   * command is a call of the script that saves a plan, with nothing else that could have printed its output.
+   */
+  shownPlan(isPlanCall: (command: string, dialect: CommandDialect) => Promise<boolean>): Promise<string | undefined>
 }
 
 export interface FileTasksCall {
@@ -35,8 +37,6 @@ export interface FileTasksCall {
   command: CommandSemantics
   /** The call would apply a plan other than the newest one that the user saw, or one that was edited since. */
   unseenPlan?: true
-  /** False behind a mise shim, which first runs what a mise configuration in the working directory names. */
-  runsNothingElse?: boolean
   /** What a `change` does, taken from the stored plan. Absent when that plan cannot be read. */
   summary?: CommandApprovalSummary
 }
@@ -63,6 +63,9 @@ const recordSchema = z.object({
   step: z.enum(['start', 'done', 'skip'])
 })
 
+/** Whether a shell command names the script. Such a command has to run with the PATH in `FileTasksContext`. */
+export const namesFileTasksScript = (command: string) => MENTION.test(command)
+
 /** Recognizes a call of the script. Anything but one direct call of the unchanged script is `unknown`. */
 export async function inspectFileTasksCall(
   text: string,
@@ -75,17 +78,16 @@ export async function inspectFileTasksCall(
   const command = commands.find(({ node }) => MENTION.test(node.raw)) ?? commands[0]
   if (await appliesUnseenPlan(text, commands, analysis, context, cwd))
     return { kind: 'unknown', command, unseenPlan: true }
-  const words = directCallWords(commands, analysis)
-  if (!context || !cwd || !words || context.openTerminal) return { kind: 'unknown', command }
-  const [program, script, name, ...args] = words
-  const bun = findManagedBun(program, context.searchPath, cwd)
-  if (!script || !bun || !(await isBundledScript(script, context, cwd))) return { kind: 'unknown', command }
-  const runsNothingElse = !isSamePath(bun, getBinaryShimsDir())
-  if (REPORT_COMMANDS.has(name)) return { kind: 'report', command, runsNothingElse }
+  if (!context || !cwd || context.openTerminal || commands.length !== 1) return { kind: 'unknown', command }
+  const call = await readScriptCall(analysis, context, cwd)
+  // Bun runs the preload scripts that a bunfig.toml in the working directory names.
+  if (!call || existsSync(path.join(cwd, 'bunfig.toml'))) return { kind: 'unknown', command }
+  const [name, ...args] = call
+  if (REPORT_COMMANDS.has(name)) return { kind: 'report', command }
   if ((name !== 'apply' && name !== 'undo') || args.length !== 2 || args[0] !== '--plan')
     return { kind: 'unknown', command }
   const summary = await summarize(name, args[1], context.agentDataPath)
-  return { kind: 'change', command, runsNothingElse, ...(summary ? { summary } : {}) }
+  return { kind: 'change', command, ...(summary ? { summary } : {}) }
 }
 
 /** Holds for every way of writing the call, because a permission mode may run it without a card. */
@@ -99,7 +101,7 @@ async function appliesUnseenPlan(
   if (!/\bapply\b/.test(text) || !/--plan\b/.test(text)) return false
   const calls = [...commands.flatMap(applyCalls), ...applyCallsInCode(text, commands, analysis)]
   for (const { script, plan } of calls)
-    if (!(await isShownPlan(plan, context)) && (await usesThisSkill(script, plan, context, cwd))) return true
+    if (!(await isShownPlan(plan, context, cwd)) && (await usesThisSkill(script, plan, context, cwd))) return true
   return false
 }
 
@@ -136,10 +138,16 @@ function applyCallsInCode(text: string, commands: readonly CommandSemantics[], a
     .map(([, plan]) => ({ plan }))
 }
 
-async function isShownPlan(plan: string | undefined, context: FileTasksContext | undefined): Promise<boolean> {
-  if (!context || !plan) return false
+async function isShownPlan(
+  plan: string | undefined,
+  context: FileTasksContext | undefined,
+  cwd: string | undefined
+): Promise<boolean> {
+  if (!context || !plan || !cwd) return false
+  const isPlanCall = async (command: string, dialect: CommandDialect) =>
+    (await readScriptCall(await parseCommand(command, dialect), context, cwd))?.[0] === 'plan'
   try {
-    if (context.shownPlan() !== plan) return false
+    if ((await context.shownPlan(isPlanCall)) !== plan) return false
   } catch (error) {
     logger.warn('The plan that the user saw could not be looked up', error as Error)
     return false
@@ -166,11 +174,23 @@ async function usesThisSkill(
   return !!context && !!plan && (await readPlanFile(plan, context.agentDataPath)) !== undefined
 }
 
+/** What follows the script in one direct call of the unchanged script by the bundled Bun. */
+async function readScriptCall(
+  analysis: CommandAnalysis,
+  context: FileTasksContext,
+  cwd: string
+): Promise<string[] | undefined> {
+  const [program, script, ...call] = directCallWords(analysis) ?? []
+  const isScriptCall =
+    !!script && isBundledBun(program, context.searchPath, cwd) && (await isBundledScript(script, context, cwd))
+  return isScriptCall ? call : undefined
+}
+
 /** The words of an invocation that is exactly one command, with nothing around it and nothing left to expand. */
-function directCallWords(commands: readonly CommandSemantics[], analysis: CommandAnalysis): string[] | undefined {
-  const node = commands[0].node
+function directCallWords(analysis: CommandAnalysis): string[] | undefined {
+  const node = analysis.commands.at(0)
   const isDirect =
-    commands.length === 1 &&
+    node !== undefined &&
     analysis.commands.length === 1 &&
     analysis.sources.length === 1 &&
     !analysis.assignments.length &&
@@ -180,29 +200,30 @@ function directCallWords(commands: readonly CommandSemantics[], analysis: Comman
     !node.blocks?.length &&
     !node.substitutions.length &&
     !node.assignments?.length
+  if (!isDirect) return undefined
   const words = node.words.flatMap(({ value }) => (value === undefined ? [] : [value]))
-  return isDirect && words.length === node.words.length ? words : undefined
+  return words.length === node.words.length ? words : undefined
 }
 
 const foldPath = (file: string) => (isWin ? path.normalize(file).toLowerCase() : path.normalize(file))
 const isSamePath = (a: string, b: string) => foldPath(a) === foldPath(b)
 
-/** The directory of the Bun that the shell would start, when Cherry Studio manages it. */
-function findManagedBun(program: string, searchPath: string | undefined, cwd: string): string | undefined {
-  const managed = getBinarySearchDirs()
-  if (path.isAbsolute(program))
-    return managed.find((directory) => BUN_NAMES.some((name) => isSamePath(program, path.join(directory, name))))
-  if (!BUN_NAMES.includes(program)) return undefined
+/**
+ * Whether the shell would start the Bun that ships with Cherry Studio, not one found earlier on the PATH.
+ * A Bun installed in the dependency settings is a mise shim, which first runs what a mise.toml in the folder names.
+ */
+function isBundledBun(program: string, searchPath: string | undefined, cwd: string): boolean {
+  const bundled = application.getPath('cherry.bin')
+  if (path.isAbsolute(program)) return BUN_NAMES.some((name) => isSamePath(program, path.join(bundled, name)))
+  if (!BUN_NAMES.includes(program)) return false
   const found = (searchPath ?? '')
     .split(path.delimiter)
     .map((directory) => path.resolve(cwd, directory))
     .find((directory) => BUN_NAMES.some((name) => existsSync(path.join(directory, name))))
-  return found && managed.find((directory) => isSamePath(found, directory))
+  return found !== undefined && isSamePath(found, bundled)
 }
 
 async function isBundledScript(script: string, context: FileTasksContext, cwd: string): Promise<boolean> {
-  // Bun runs the preload scripts that a bunfig.toml in the working directory names.
-  if (existsSync(path.join(cwd, 'bunfig.toml'))) return false
   try {
     const file = await realpath(path.resolve(cwd, script))
     return file === (await realpath(context.scriptPath)) && (await readFile(file, 'utf8')) === bundledScript

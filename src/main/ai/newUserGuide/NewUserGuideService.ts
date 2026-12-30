@@ -34,7 +34,7 @@ import {
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { isFunctionCallingModel } from '@shared/utils/model'
 
-import { fileTasksStepsOf, forgetFileTasksCalls, isFileTasksCallNoted, readFileTasksOutcome } from './fileTasksOutcome'
+import { fileTasksStepsOf, readFileTasksOutcome } from './fileTasksOutcome'
 
 const logger = loggerService.withContext('NewUserGuideService')
 
@@ -222,9 +222,8 @@ export class NewUserGuideService extends BaseService {
       if (!isRunning(sessionId))
         dbService.withWriteTx((tx) => {
           const progress = readNewUserGuideProgress(tx)
-          if (!progress || isNewUserGuideOver(progress) || !isFinished(progress)) return
+          if (!progress || isNewUserGuideOver(progress) || readFileTasksOutcome(progress).kind !== 'finished') return
           writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended', isTaskSent: true })
-          forgetFileTasksCalls(sessionId)
         })
       if (replyId) this.reportRun(before, replyId)
       this.notifyChanged(sessionId)
@@ -240,7 +239,7 @@ export class NewUserGuideService extends BaseService {
     if (reported?.includes('greeting_shown')) this.report(sessionId, { step: 'first_send' })
     if (!isTaskSent) return
     // Undoing usually comes after the guide is over; anything else is no longer about its task.
-    for (const step of fileTasksStepsOf(agentSessionMessageService.getSessionMessage(sessionId, replyId)))
+    for (const step of fileTasksStepsOf(agentSessionMessageService.getSessionMessage(sessionId, replyId), before))
       if (step === 'undone' || !isNewUserGuideOver(before)) this.report(sessionId, { step })
   }
 
@@ -255,12 +254,6 @@ export class NewUserGuideService extends BaseService {
 
 const isRunning = (sessionId: string) =>
   application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'runtime' }).busy
-
-/** The promise about file contents ends only with a call that was seen to be the script. */
-function isFinished({ promisedNoContents, sessionId }: NewUserGuideProgress): boolean {
-  const outcome = readFileTasksOutcome(sessionId)
-  return outcome.kind === 'finished' && (!promisedNoContents || isFileTasksCallNoted(sessionId, outcome.command))
-}
 
 function canUseTools(agent: AgentEntity | undefined | null): boolean {
   // The preset lines promise what only the tool approval of this runtime keeps.
@@ -278,12 +271,12 @@ function choicesOf(progress: NewUserGuideProgress): NewUserGuideChoice[] {
     return [...picker[progress.task], 'something_else']
   }
   if (progress.phase !== 'working') return []
-  return readFileTasksOutcome(progress.sessionId).kind === 'waiting' ? ['go_ahead', 'change', 'leave'] : ['leave']
+  return readFileTasksOutcome(progress).kind === 'waiting' ? ['go_ahead', 'change', 'leave'] : ['leave']
 }
 
 function labelOf(choice: NewUserGuideChoice, progress: NewUserGuideProgress): string {
   if (choice !== 'go_ahead') return LABELS[choice]()
-  const outcome = readFileTasksOutcome(progress.sessionId)
+  const outcome = readFileTasksOutcome(progress)
   return outcome.kind === 'waiting' && outcome.task === 'rename'
     ? t('new_user_guide.choice.go_ahead_rename')
     : LABELS.go_ahead()
