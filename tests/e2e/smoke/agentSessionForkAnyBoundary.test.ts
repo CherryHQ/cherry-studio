@@ -25,6 +25,12 @@ test('Fork from a user message rebuilds a child ending at that input and links b
   const replyMarker = `FORK_BOUNDARY_REPLY_${suffix}`
   let agentId: string | undefined
   let previous: { naming: boolean; suggestions: boolean } | undefined
+  const consoleProblems: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error' || message.type() === 'warning')
+      consoleProblems.push(`${message.type()}: ${message.text()}`)
+  })
+  page.on('pageerror', (error) => consoleProblems.push(`pageerror: ${error.message}`))
 
   const view = uiLocator(page, 'agent.view').filter({ visible: true }).first()
   const messages = uiLocator(view, 'chat.message')
@@ -224,7 +230,30 @@ test('Fork from a user message rebuilds a child ending at that input and links b
     await expect(forkButton).toBeEnabled()
     await forkButton.click()
 
-    await expect(continueInSource, 'Fork must open the child session').toBeVisible({ timeout: 30_000 })
+    // Record what the app reports while the fork settles: a toast when the request is rejected,
+    // the child session in the data API when the request succeeded but the view did not switch.
+    const notifications = page.locator('[aria-label="notifications"]')
+    const observed: string[] = []
+    let createdChild: AgentSessionEntity | undefined
+    const forkDeadline = Date.now() + 30_000
+    while (Date.now() < forkDeadline) {
+      if (await continueInSource.isVisible()) break
+      const toast = (await notifications.innerText().catch(() => '')).replace(/\s+/g, ' ').trim()
+      if (toast && !observed.includes(`toast: ${toast}`)) observed.push(`toast: ${toast}`)
+      if (!createdChild) {
+        createdChild = (await listAgentSessions(agent.id)).find((item) => item.name === childName)
+        if (createdChild) observed.push(`child session exists: ${createdChild.id}`)
+      }
+      await page.waitForTimeout(250)
+    }
+    await testInfo.attach('fork-observation', {
+      body: JSON.stringify({ observed, console: consoleProblems.slice(-20) }, null, 2),
+      contentType: 'application/json'
+    })
+    await expect(
+      continueInSource,
+      `Fork must open the child session (${observed.join('; ') || 'no toast, no child session, no console output'})`
+    ).toBeVisible({ timeout: 5_000 })
     await expect(messages.filter({ hasText: prompt })).toHaveCount(1)
     await expect(
       messages.filter({ hasText: replyMarker }),

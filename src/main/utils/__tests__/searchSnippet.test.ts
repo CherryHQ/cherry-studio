@@ -39,6 +39,13 @@ describe('searchSnippet', () => {
     )
   })
 
+  it('keeps inline code searchable after an escaped backtick', () => {
+    const text = 'Use \\` to show a backtick, then `<MCV_EscapedBeforeWidget />`.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Use \\` to show a backtick, then <MCV_EscapedBeforeWidget />.')
+    expect(buildSearchSnippet(text, ['MCV_EscapedBeforeWidget'], 'substring')).toContain('<MCV_EscapedBeforeWidget />')
+  })
+
   it('keeps markup literal inside tilde fences and strips tags in prose', () => {
     const text = '~~~html\n<input name="address">\n~~~\n<span class="label">Name</span>'
     expect(
@@ -46,6 +53,13 @@ describe('searchSnippet', () => {
         .trim()
         .split(/\s*\n\s*/)
     ).toEqual(['<input name="address">', 'Name'])
+  })
+
+  it.each([
+    ['backtick', '```html\n<input name="address">\n````'],
+    ['tilde', '~~~html\n<input name="address">\n~~~~']
+  ])('keeps code literal when the %s closing fence is longer', (_, text) => {
+    expect(stripMarkdownFormatting(text).trim()).toBe('<input name="address">')
   })
 
   it('preserves literal markers and backticks in a multi-backtick span', () => {
