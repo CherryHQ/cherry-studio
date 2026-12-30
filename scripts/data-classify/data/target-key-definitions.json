@@ -415,11 +415,26 @@
       "targetKey": "ui.sidebar.favorites",
       "type": "PreferenceTypes.SidebarFavoriteItem[]",
       "defaultValue": [
-        { "id": "agents", "type": "app" },
-        { "id": "assistants", "type": "app" },
-        { "id": "translate", "type": "app" },
-        { "id": "paintings", "type": "app" },
-        { "id": "knowledge", "type": "app" }
+        {
+          "id": "agents",
+          "type": "app"
+        },
+        {
+          "id": "assistants",
+          "type": "app"
+        },
+        {
+          "id": "translate",
+          "type": "app"
+        },
+        {
+          "id": "paintings",
+          "type": "app"
+        },
+        {
+          "id": "knowledge",
+          "type": "app"
+        }
       ],
       "status": "classified",
       "description": "Legacy sidebar favorites, preserved as the source for shortcut migration"
@@ -430,27 +445,57 @@
       "defaultValue": [
         {
           "id": "sidebar-shortcut:core.app:agents",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "agents" } },
+          "target": {
+            "kind": "resource",
+            "locator": {
+              "providerId": "core.app",
+              "resourceId": "agents"
+            }
+          },
           "type": "shortcut"
         },
         {
           "id": "sidebar-shortcut:core.app:assistants",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "assistants" } },
+          "target": {
+            "kind": "resource",
+            "locator": {
+              "providerId": "core.app",
+              "resourceId": "assistants"
+            }
+          },
           "type": "shortcut"
         },
         {
           "id": "sidebar-shortcut:core.app:translate",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "translate" } },
+          "target": {
+            "kind": "resource",
+            "locator": {
+              "providerId": "core.app",
+              "resourceId": "translate"
+            }
+          },
           "type": "shortcut"
         },
         {
           "id": "sidebar-shortcut:core.app:paintings",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "paintings" } },
+          "target": {
+            "kind": "resource",
+            "locator": {
+              "providerId": "core.app",
+              "resourceId": "paintings"
+            }
+          },
           "type": "shortcut"
         },
         {
           "id": "sidebar-shortcut:core.app:marketplace",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "marketplace" } },
+          "target": {
+            "kind": "resource",
+            "locator": {
+              "providerId": "core.app",
+              "resourceId": "marketplace"
+            }
+          },
           "type": "shortcut"
         }
       ],
@@ -603,6 +648,20 @@
       "defaultValue": "left",
       "status": "classified",
       "description": "Agent session resource pane position (left/right), independent of the Home topic pane"
+    },
+    {
+      "targetKey": "feature.personal_assistant.model_id",
+      "type": "string",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Shared coordinator model (provider::modelId). Null before initial selection, empty when no model is selected."
+    },
+    {
+      "targetKey": "feature.personal_assistant.reasoning_effort",
+      "type": "PreferenceTypes.ReasoningEffortOption",
+      "defaultValue": "default",
+      "status": "classified",
+      "description": "Reasoning effort shared by the global and project coordinators."
     },
     {
       "targetKey": "feature.quick_assistant.model_id",
@@ -953,7 +1012,10 @@
       "targetKey": "shortcut.chat.input.focus",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {
-        "binding": ["CommandOrControl", "I"],
+        "binding": [
+          "CommandOrControl",
+          "I"
+        ],
         "enabled": true
       },
       "status": "classified",
@@ -990,7 +1052,11 @@
       "targetKey": "shortcut.chat.message.quote_selection",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {
-        "binding": ["CommandOrControl", "Shift", "Y"],
+        "binding": [
+          "CommandOrControl",
+          "Shift",
+          "Y"
+        ],
         "enabled": true
       },
       "status": "classified",
@@ -1812,7 +1878,13 @@
       "targetKey": "agent.workbench.config",
       "type": "PreferenceTypes.AgentWorkbenchConfig",
       "defaultValue": {
-        "order": ["files", "changes", "browser", "terminal", "trace"],
+        "order": [
+          "files",
+          "changes",
+          "browser",
+          "terminal",
+          "trace"
+        ],
         "pinnedIds": [],
         "hiddenIds": [],
         "dockPosition": "right"
@@ -1846,14 +1918,18 @@
     {
       "targetKey": "agent.session.hidden_filters",
       "type": "PreferenceTypes.AgentSessionFilter[]",
-      "defaultValue": ["scheduled"],
+      "defaultValue": [
+        "scheduled"
+      ],
       "status": "classified",
       "description": "Hidden session categories in the main list"
     },
     {
       "targetKey": "agent.session.panel_hidden_filters",
       "type": "PreferenceTypes.AgentSessionFilter[]",
-      "defaultValue": ["scheduled"],
+      "defaultValue": [
+        "scheduled"
+      ],
       "status": "classified",
       "description": "Hidden session categories in the single-agent list"
     },

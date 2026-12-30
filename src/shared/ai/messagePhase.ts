@@ -20,7 +20,8 @@ function readPhaseField(namespace: unknown): MessagePhase | undefined {
   return isMessagePhase(namespace.phase) ? namespace.phase : undefined
 }
 
-function readPiTextSignaturePhase(namespace: unknown): MessagePhase | undefined {
+/** Pi stores the same signature on native text blocks and projected provider metadata. */
+export function readPiTextSignaturePhase(namespace: unknown): MessagePhase | undefined {
   if (!isRecord(namespace) || typeof namespace.textSignature !== 'string') return undefined
   const signature = namespace.textSignature
   if (!signature.startsWith('{')) return undefined

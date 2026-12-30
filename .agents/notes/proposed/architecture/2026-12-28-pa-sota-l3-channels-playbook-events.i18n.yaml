@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-28-pa-sota-l3-channels-playbook-events.md
+2026-12-28-pa-sota-l3-channels-playbook-events.md: 4bc395ca0759e54e1ee7de16173e0618d0c62267
+2026-12-28-pa-sota-l3-channels-playbook-events.zh.md: 4fa5b55ca2490c739b2e63e21c9532dd5601e651

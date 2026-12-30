@@ -16,6 +16,11 @@ export function parseAgentSlashCommand(text: string) {
   return match && { name: match[1], args: match[2]?.trim() ?? '' }
 }
 
+// Coordinators must retain the current context and cannot own an independent goal loop.
+export function isCoordinatorCommandAllowed(name: string) {
+  return name !== 'clear' && name !== 'goal'
+}
+
 export function findAgentSlashCommand<T>(
   commands: readonly (T & { aliases?: readonly string[] })[] | undefined,
   name: string,

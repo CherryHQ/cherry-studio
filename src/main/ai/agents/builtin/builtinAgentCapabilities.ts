@@ -74,7 +74,7 @@ export interface AgentCapabilities {
     toolsInChannelSessions?: readonly AssistantToolName[]
     /** Runtimes that mount them. */
     runtimes: readonly AgentType[]
-    /** `false` leaves the workspace file tools unmounted for an Agent that never touches files. */
+    /** Omit for full file tools. */
     files?: false
     /** Mount the Doctor probe/write tools; only the doctor Agent is allowed to reach them. */
     doctor?: true
@@ -89,13 +89,15 @@ const DEFAULT_CAPABILITIES: AgentCapabilities = {
   createResources: true
 }
 
+const ASSISTANT_CAPABILITIES = {
+  environment: 'open',
+  allKnowledgeBases: true,
+  createResources: false,
+  hostTools: { runtimes: AGENT_TYPES }
+} satisfies AgentCapabilities
+
 const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
-  [BUILTIN_AGENT_ROLE.ASSISTANT]: {
-    environment: 'open',
-    allKnowledgeBases: true,
-    createResources: false,
-    hostTools: { runtimes: AGENT_TYPES }
-  },
+  [BUILTIN_AGENT_ROLE.ASSISTANT]: ASSISTANT_CAPABILITIES,
   [BUILTIN_AGENT_ROLE.SUPPORT]: {
     environment: 'sealed',
     allKnowledgeBases: false,
@@ -123,6 +125,10 @@ const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
       files: false,
       doctor: true
     }
+  },
+  [BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT]: {
+    ...ASSISTANT_CAPABILITIES,
+    hostTools: { ...ASSISTANT_CAPABILITIES.hostTools, runtimes: ['pi-durable'] }
   }
 }
 
@@ -157,6 +163,7 @@ export function resolveAgentMcpToolExposure(
   const host = resolveHostTools(agent, options)
   const hostTools = host && (host.tools ?? DEFAULT_ASSISTANT_TOOL_NAMES)
   const capabilities = resolveAgentCapabilities(agent)
+  const coordinator = agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
   const resourceCreateEnabled = capabilities.createResources
   const selfConfigEnabled = !isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)
   // People reading through a channel receive only text, so a drawn UI would never reach them.
@@ -172,6 +179,7 @@ export function resolveAgentMcpToolExposure(
     : []
   return {
     hostTools,
+    coordinator,
     hostAppTools,
     hostWorkspaceTools,
     hostFiles,
@@ -189,6 +197,8 @@ export function resolveAgentMcpToolExposure(
           return hostAppTools.some((tool) => tool === name)
         case CHERRY_MCP_SERVER.WORKSPACE:
           if (WORKSPACE_HOST_TOOL_SET.has(name)) return hostWorkspaceTools.some((tool) => tool === name)
+          // Coordinator roots replace ordinary session routing with scoped native tools.
+          if (coordinator) return name === 'memory' && access !== undefined
           if (name === CONFIG_UPDATE_TOOL_NAME) return selfConfigEnabled
           if (name === AGENT_CREATE_TOOL_NAME || name === ASSISTANT_CREATE_TOOL_NAME) return resourceCreateEnabled
           return access !== undefined
@@ -202,8 +212,9 @@ export function resolveAgentMcpToolExposure(
           return genUiEnabled && access !== undefined
         case CHERRY_MCP_SERVER.AUTOMATION:
           return openEnvironment && access !== undefined
-        case CHERRY_MCP_SERVER.KNOWLEDGE:
         case CHERRY_MCP_SERVER.SCHEDULES:
+          return !coordinator && access !== undefined
+        case CHERRY_MCP_SERVER.KNOWLEDGE:
         case CHERRY_MCP_SERVER.WEB_SEARCH:
         case CHERRY_MCP_SERVER.IMAGE_GENERATION:
           return access !== undefined

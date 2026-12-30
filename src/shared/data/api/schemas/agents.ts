@@ -87,9 +87,7 @@ export const AgentConfigurationSchema = z
     scheduler_interval: z.number().optional(),
     scheduler_one_time_delay: z.number().optional(),
     scheduler_last_run: z.string().optional(),
-    builtin_role: z
-      .enum([BUILTIN_AGENT_ROLE.ASSISTANT, BUILTIN_AGENT_ROLE.SUPPORT, BUILTIN_AGENT_ROLE.DOCTOR])
-      .optional(),
+    builtin_role: z.enum(BUILTIN_AGENT_ROLE).optional(),
     language: AgentLanguageSchema.nullable().optional(),
     claude_code_native_prompt_enabled: z.boolean().optional(),
     /** Whether non-forked Pi Durable subagents start clean (default) or inherit the parent prompt and desktop context. */
