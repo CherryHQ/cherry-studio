@@ -62,11 +62,29 @@ describe('searchSnippet', () => {
     expect(stripMarkdownFormatting(text).trim()).toBe('<input name="address">')
   })
 
-  it('keeps code identifiers searchable inside quoted fences', () => {
-    const text = '> ```jsx\n> <MCV_QuotedCheckout />\n> ```'
+  it.each(['> ', '> > ', '>>> '].flatMap((quote) => ['```', '~~~'].map((fence) => ({ quote, fence }))))(
+    'keeps code literals searchable inside $quote $fence fences',
+    ({ quote, fence }) => {
+      const text = `${quote}${fence}html\n${quote}<QaNestedQuoteMarker>\n${quote}${fence}\n<span>outside</span>`
 
-    expect(stripMarkdownFormatting(text)).toBe('> <MCV_QuotedCheckout />\n')
-    expect(buildSearchSnippet(text, ['MCV_QuotedCheckout'], 'substring')).toContain('<MCV_QuotedCheckout />')
+      expect(stripMarkdownFormatting(text)).toContain('<QaNestedQuoteMarker>')
+      expect(stripMarkdownFormatting(text)).not.toContain('<span>')
+      expect(buildSearchSnippet(text, ['QaNestedQuoteMarker'], 'substring')).toContain('<QaNestedQuoteMarker>')
+    }
+  )
+
+  it.each(['> > ', '>   > '])('uses quote depth when spacing changes inside a nested %s fence', (quote) => {
+    const text = `${quote}~~~html\n>> <QaNestedQuoteMarker>\n> >~~~\n> <span>outside</span>`
+
+    expect(buildSearchSnippet(text, ['QaNestedQuoteMarker'], 'substring')).toContain('<QaNestedQuoteMarker>')
+    expect(stripMarkdownFormatting(text)).not.toContain('<span>')
+  })
+
+  it('keeps a deeper quote marker literal until the fence closes at its opening depth', () => {
+    const text = '> > ~~~html\n> > > ~~~\n> > <QaNestedQuoteMarker>\n> > ~~~\n<span>outside</span>'
+
+    expect(buildSearchSnippet(text, ['QaNestedQuoteMarker'], 'substring')).toContain('<QaNestedQuoteMarker>')
+    expect(stripMarkdownFormatting(text)).not.toContain('<span>')
   })
 
   it.each(['```sh\necho <endtag>', '~~~html\r\n<endtag>\r\n', '> ```sh\n> echo <endtag>'])(
@@ -76,10 +94,16 @@ describe('searchSnippet', () => {
     }
   )
 
-  it('resumes stripping HTML when the blockquote containing an open fence ends', () => {
-    expect(stripMarkdownFormatting('> ~~~html\r\n> first\r\n> <literal>\r\n<span>outside</span>')).toBe(
-      '> first\r\n> <literal>\r\noutside'
-    )
+  it.each([
+    { quote: '> ', outsideQuote: '' },
+    { quote: '> > ', outsideQuote: '> ' },
+    { quote: '>>> ', outsideQuote: '>> ' }
+  ])('resumes stripping HTML when the $quote quote containing an open fence ends', ({ quote, outsideQuote }) => {
+    const text = `${quote}~~~html\r\n${quote}<literal>\r\n${outsideQuote}<span>outside</span>`
+
+    expect(stripMarkdownFormatting(text)).toContain('<literal>')
+    expect(stripMarkdownFormatting(text)).toContain('outside')
+    expect(stripMarkdownFormatting(text)).not.toContain('<span>')
   })
 
   it('preserves literal markers and backticks in a multi-backtick span', () => {
