@@ -1100,10 +1100,13 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
     scrollToActiveRow(activeIndex)
   }, [activeIndex])
 
+  const panelGeneration = getPanelGeneration()
+
   useLayoutEffect(() => {
-    if (!isPanelVisible) return
+    // Re-register per panel generation so panel_replaced updates the provider's generation-gated key dispatch.
+    if (!isPanelVisible || panelGeneration < 0) return
     return registerKeyDownHandler(handlePanelKeyDown)
-  }, [isPanelVisible, registerKeyDownHandler, handlePanelKeyDown])
+  }, [isPanelVisible, panelGeneration, registerKeyDownHandler, handlePanelKeyDown])
 
   useEffect(() => {
     if (!isPanelVisible) return
