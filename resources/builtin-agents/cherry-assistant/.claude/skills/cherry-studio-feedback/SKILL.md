@@ -5,7 +5,7 @@ description: Use when Cherry Studio 用户希望报告、提交或整理 BUG、U
 
 # Cherry Studio Feedback
 
-将当前 Support 对话整理成简洁、用户可编辑的问题描述，再把草稿交给用户审阅。Support 只准备草稿；诊断选择、知晓确认和最终提交都由用户完成。
+将当前对话整理成简洁、用户可编辑的问题描述，再把草稿交给用户审阅。你只准备草稿；诊断选择、知晓确认和最终提交都由用户完成。
 
 ## 准备草稿
 

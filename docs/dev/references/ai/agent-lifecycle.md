@@ -2,6 +2,8 @@
 description: Agent lifecycle command ownership, atomic archive and restore, schedule recovery, purge, and backup quiescing
 sources:
   - src/main/ai/agents/AgentLifecycleService.ts
+  - src/main/ai/agents/requireBuiltinAssistant.ts
+  - src/main/ai/agents/createFeedbackSession.ts
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/ai/runtime/claudeCode/ClaudeCodeWarmQueryManager.ts
   - src/main/data/services/AgentService.ts
@@ -96,6 +98,35 @@ IDs; no temporary restore snapshot or archive-operation journal is stored in DB.
 Pins removed at archive time are not recreated. Session archive retains the
 existing sticky-binding detachment policy.
 
+## Built-in Agents
+
+A built-in role has at most one active Agent. Only an explicit restore or adding
+Cherry Assistant back makes a deleted one active again.
+
+The feedback, Assistant, and Skill session commands choose an existing Agent and create
+the session in one write transaction. Feedback prefers an active Cherry Support and
+otherwise uses Cherry Assistant; the other two need Cherry Assistant. Without the Agent
+they need, they write nothing and fail with `AI_AGENT_ASSISTANT_MISSING`, so the caller can
+offer to add it back. Creating a Cherry Doctor session still creates its Agent on demand.
+
+`ai.agent.assistant.add_back` resolves in this order and returns the Agent ID with the
+outcome:
+
+1. `existing`: an active Cherry Assistant is returned unchanged.
+2. `restored`: the most recently archived one goes through the normal Agent restore, with
+   the Sessions archived with it. If that restore fails, the archive stays as it was and no
+   replacement is created.
+3. `created`: a new one is created from the packaged defaults. `createSession: true` adds an
+   empty Session for callers that do not start one themselves.
+
+Every restore of a built-in Agent checks for an active Agent with the same role, before
+unpacking any archived workspace and again in the write transaction. The refusal is
+`AI_AGENT_BUILTIN_ALREADY_ACTIVE`, and the archive is unchanged.
+
+Startup does not bring a deleted Cherry Assistant back either: its seeder treats its own
+journal entry as proof of delivery. See the
+[Database Seeding Guide](../data/database-seeding-guide.md#important-notes).
+
 ## Admission and concurrency
 
 Archive rejects unsettled generation, including terminal persistence and runtime
@@ -130,7 +161,7 @@ busy checks, and `AssistantService` commits owner and optional topic deletion
 atomically. Explicit topic cascade still deletes pinned children. Runtime
 coordination does not move into DataApi.
 
-- Agent commands serialize by Agent ID.
+- Agent commands serialize by Agent ID. Adding Cherry Assistant back also serializes by role.
 - Session lifecycle operations serialize by Session ID, acquiring multiple IDs
   in sorted order. Restore and purge share these locks.
 - Archive additionally uses the existing AiStreamManager dispatch lock to make
