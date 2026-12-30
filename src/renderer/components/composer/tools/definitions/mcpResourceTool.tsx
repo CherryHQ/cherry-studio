@@ -12,10 +12,7 @@ import type { QuickPanelCallBackOptions, QuickPanelListItem } from '@renderer/co
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { isSupportedToolUse } from '@renderer/utils/assistant'
-import {
-  AGENT_RUNTIME_CAPABILITIES,
-  resolveEffectiveLocalRuntimeCapabilities
-} from '@shared/ai/agentRuntimeCapabilities'
+import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { InputFor } from '@shared/ipc/types'
 
 import { mcpResourceToComposerToken } from '../../variants/shared/composerTokens'
@@ -235,11 +232,7 @@ const mcpResourceTool = defineTool({
   key: 'mcp_resources',
   label: (t) => t('chat.input.mcp_resources.title'),
   visibleInScopes: [TopicType.Chat, TopicType.Session],
-  condition: ({ session }) =>
-    !session?.agentType ||
-    (AGENT_RUNTIME_CAPABILITIES[session.agentType].mcp &&
-      (session.agentType !== 'local' ||
-        resolveEffectiveLocalRuntimeCapabilities(session.localPermission).supportsSessionMcp)),
+  condition: ({ session }) => !session?.agentType || AGENT_RUNTIME_CAPABILITIES[session.agentType].mcp,
 
   dependencies: {
     actions: ['onTextChange'] as const

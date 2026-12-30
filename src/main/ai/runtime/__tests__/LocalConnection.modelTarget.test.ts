@@ -6,18 +6,13 @@ import type { LocalLaunchTarget } from '../../agentSession/localContext'
 
 const mocks = vi.hoisted(() => ({
   getBinding: vi.fn(),
-  listSkills: vi.fn(),
   getLocalModel: vi.fn<(...args: unknown[]) => LocalAgentModelSelection | undefined>(() => undefined)
 }))
 
-vi.mock('@data/services/AgentService', () => ({
-  agentService: {
-    getAgent: (id: string) => ({ id, type: 'local', configuration: { local_profile: true } })
+vi.mock('@application', () => ({
+  application: {
+    getExisting: vi.fn(() => undefined)
   }
-}))
-
-vi.mock('@main/ai/skills/SkillService', () => ({
-  skillService: { listSync: mocks.listSkills }
 }))
 
 vi.mock('@data/services/AgentProviderService', () => ({
@@ -58,10 +53,9 @@ describe('LocalConnection live model target sync', () => {
       encryptedEnv: null
     })
     mocks.getLocalModel.mockReset().mockReturnValue(undefined)
-    mocks.listSkills.mockReset().mockReturnValue([{ id: 'dispatch', isEnabled: true }])
   })
 
-  it('retains a synced native model connection until a skill is detached', async () => {
+  it('retains the live connection on reconcile after syncing a native session model override', async () => {
     const target: LocalLaunchTarget = {
       kind: 'new',
       providerId: 'provider-acp',
@@ -80,8 +74,5 @@ describe('LocalConnection live model target sync', () => {
     // After syncLocalModelTarget updates the connection launch target, reconcile retains the connection.
     connection.syncLocalModelTarget({ kind: 'native', modelId: 'model-b' })
     expect(await connection.reconcile()).toBe('current')
-
-    mocks.listSkills.mockReturnValue([])
-    expect(await connection.reconcile()).toBe('rebuild')
   })
 })

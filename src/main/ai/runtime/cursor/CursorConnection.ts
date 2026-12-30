@@ -12,28 +12,15 @@ import { projectCursorToolCall } from '@cherrystudio/agent-runtime-cursor/tools'
 import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { getShellEnv } from '@main/utils/shellEnv'
-import type { LocalAgentRuntime } from '@shared/ai/localAgent'
 import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 
-import type { LocalLaunchTarget } from '../../agentSession/localContext'
 import { acquireLocalAgentBrowserLease } from '../../mcp/localAgentBrowserBridge'
-import {
-  acquireLocalAgentCapabilityLeases,
-  type LocalAgentCapabilityLeases
-} from '../../mcp/localAgentCapabilityBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
-import type { AttachedLocalSkillDescriptor } from '../../mcp/servers/localAgentSkillsServer'
-import {
-  extractSystemPromptText,
-  planFallbackSystemPrompt,
-  type PlannedFallbackSystemPrompt
-} from '../fallbackSystemPrompt'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
-import { expandCustomLocalSkillPrompt } from '../localAgentSkillMount'
 import { LocalConnection } from '../LocalConnection'
 import { localContent } from '../localContent'
 import { withRuntimeSkillPrompt } from '../skillCommands'
-import type { AgentRuntimeInput, AgentRuntimeUserInput, LocalRuntimeConnectInput } from '../types'
+import type { AgentRuntimeInput, AgentRuntimeUserInput } from '../types'
 import { cursorCredentialSelection } from './cursorDriver'
 
 export class CursorConnection extends LocalConnection {
@@ -41,36 +28,6 @@ export class CursorConnection extends LocalConnection {
   private defaultModel?: Awaited<ReturnType<typeof openCursorSession>>['defaultModel']
   private modelForEffort?: NonNullable<Awaited<ReturnType<typeof openCursorSession>>['effort']>['modelFor']
   private browser?: LocalAgentBrowserLease
-  private capabilityLeases?: LocalAgentCapabilityLeases
-  private pendingFallbackSystemPrompt?: PlannedFallbackSystemPrompt
-  private readonly extras: {
-    systemPrompt?: LocalRuntimeConnectInput['systemPrompt']
-    knowledgeBaseIds?: readonly string[]
-    attachedSkills?: readonly AttachedLocalSkillDescriptor[]
-    useSkillBridge?: boolean
-  }
-
-  constructor(
-    sessionId: string,
-    agentId: string,
-    config: LocalAgentRuntime,
-    target: LocalLaunchTarget,
-    headless = false,
-    extras: {
-      systemPrompt?: LocalRuntimeConnectInput['systemPrompt']
-      knowledgeBaseIds?: readonly string[]
-      attachedSkills?: readonly AttachedLocalSkillDescriptor[]
-      useSkillBridge?: boolean
-      profileSignature?: string
-      profileSignatureWithoutFact?: string
-    } = {}
-  ) {
-    super(sessionId, agentId, config, target, headless, {
-      profileSignature: extras.profileSignature,
-      profileSignatureWithoutFact: extras.profileSignatureWithoutFact
-    })
-    this.extras = extras
-  }
   private get mode() {
     const currentValue = this.localSessionInfo.mode?.currentValue
     return (
@@ -117,30 +74,6 @@ export class CursorConnection extends LocalConnection {
       permissionMode: () => this.mode.permissionMode
     })
     this.abort.signal.throwIfAborted()
-    this.capabilityLeases = await acquireLocalAgentCapabilityLeases({
-      sessionId: this.sessionId,
-      agentId: this.agentId,
-      headless: this.headless,
-      signal: this.abort.signal,
-      selectedKnowledgeBaseIds: this.extras.knowledgeBaseIds,
-      permissionMode: () => this.mode.permissionMode,
-      attachedSkills: this.extras.attachedSkills,
-      includeSkillBridge: Boolean(this.extras.useSkillBridge)
-    })
-    if (!resume || this.context) {
-      this.pendingFallbackSystemPrompt = planFallbackSystemPrompt({
-        promptText: extractSystemPromptText(this.extras.systemPrompt),
-        isResume: Boolean(resume),
-        previousHash: resume ? this.context?.runtimeMeta?.injectedPromptHash : undefined
-      })
-    }
-    const mcpServers = Object.fromEntries(
-      this.capabilityLeases.leases.map((lease) => [
-        lease.name,
-        { type: 'http' as const, url: lease.url, headers: lease.headers }
-      ])
-    )
-    this.abort.signal.throwIfAborted()
     const { agent, effort, lease, defaultModel } = await openCursorSession({
       cwd,
       env: this.config.env,
@@ -150,8 +83,7 @@ export class CursorConnection extends LocalConnection {
       agentId: resume,
       headless: this.headless,
       signal: this.abort.signal,
-      browser: this.browser && { type: 'http', url: this.browser.url, headers: this.browser.headers },
-      ...(Object.keys(mcpServers).length > 0 ? { mcpServers } : {})
+      browser: this.browser && { type: 'http', url: this.browser.url, headers: this.browser.headers }
     }).catch((error: unknown) => {
       if (resume && error instanceof Error && 'code' in error && error.code === 'agent_not_found')
         throw new LocalAgentSessionRestoreError(error.message, { cause: error })
@@ -196,22 +128,11 @@ export class CursorConnection extends LocalConnection {
     return this.localSessionInfo
   }
 
-  private async expandSkillMessage(rawMessage: AgentRuntimeUserInput['message']) {
-    const customExpanded = await expandCustomLocalSkillPrompt(
-      rawMessage,
-      this.extras.attachedSkills,
-      Boolean(this.extras.useSkillBridge)
-    )
-    return customExpanded !== rawMessage ? customExpanded : withRuntimeSkillPrompt(this.sessionId, rawMessage)
-  }
-
   async send(input: AgentRuntimeUserInput) {
-    const message = await this.expandSkillMessage(input.message)
+    const message = await withRuntimeSkillPrompt(this.sessionId, input.message)
     const parts = await localContent({ ...input, message }, true)
-    const baseText = parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
-    const fallbackPrompt = this.pendingFallbackSystemPrompt
     const prompt = {
-      text: fallbackPrompt ? `${fallbackPrompt.block}${baseText}` : baseText,
+      text: parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
       images: parts.flatMap((part) => (part.type === 'image' ? [{ data: part.data, mimeType: part.mimeType }] : []))
     }
     const agent = this.agent?.resource
@@ -287,7 +208,7 @@ export class CursorConnection extends LocalConnection {
         this.steerInput = {
           whenIdle: 'reject',
           submit: async ({ inputId, message }) => {
-            const prompt = await this.expandSkillMessage(message)
+            const prompt = await withRuntimeSkillPrompt(this.sessionId, message)
             const parts = (prompt.data.parts ?? []).filter(({ type }) => type !== 'data-knowledge-scope')
             if (signal.aborted || !parts.length || parts.some(({ type }) => type !== 'text'))
               return {
@@ -346,10 +267,6 @@ export class CursorConnection extends LocalConnection {
         })
       }
       if (completed.status === 'error') throw new Error(completed.error?.message || 'Cursor run failed')
-      if (fallbackPrompt && completed.status !== 'cancelled' && !signal.aborted) {
-        this.pendingFallbackSystemPrompt = undefined
-        this.commitFallbackSystemPromptHash(fallbackPrompt.nextHash)
-      }
       this.finish(undefined, completed.status === 'cancelled' || signal.aborted ? 'cancelled' : 'stop')
     } catch (error) {
       if (signal.aborted) this.finish(undefined, 'cancelled')
@@ -369,7 +286,7 @@ export class CursorConnection extends LocalConnection {
       }
     } finally {
       await this.agent?.release()
-      await Promise.all([this.browser?.dispose(), this.capabilityLeases?.dispose()])
+      await this.browser?.dispose()
     }
   }
 }
