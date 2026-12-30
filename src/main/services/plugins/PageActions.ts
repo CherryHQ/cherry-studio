@@ -3,23 +3,28 @@ import { randomUUID } from 'node:crypto'
 import * as z from 'zod'
 
 import type { SurfacePageAction } from '@cherrystudio/plugin-sdk/server'
-import type { EventPayload, OutputFor } from '@shared/ipc/types'
+import type { EventPayload, InputFor, OutputFor } from '@shared/ipc/types'
 import { pageActionPreviewLimit } from '@shared/utils/pluginSurfaces'
 
 import type { SurfacePublication } from './SurfacePublication'
 
 type Page = Awaited<ReturnType<SurfacePublication['openPage']>>
+type Reply = { status: 'cancelled' | 'error' } | { status: 'done'; data?: unknown }
 type Notice = EventPayload<'plugin.page.pending'>['action']
 
+type Decision = { token: string; finish: (reply: Reply) => void; settled: Promise<Reply> }
+
+// Allow full review bodies and inline comments. Quotes and read-only requests keep their smaller limits.
+const maxCommandBytes = 512 * 1024
 const intentSchema = z.strictObject({ modelId: z.uuid(), intent: z.json() })
 
-async function readIntent(request: Request) {
+async function readIntent(request: Request, limit = 32 * 1024) {
   if (request.headers.get('content-type') !== 'application/json' || !request.body)
     throw new Error('Missing page intent')
   const reader = request.body.getReader()
   const decoder = new TextDecoder('utf-8', { fatal: true })
   let body = ''
-  let left = 32768
+  let left = limit
   try {
     while (true) {
       const { done, value } = await reader.read()
@@ -37,60 +42,155 @@ async function readIntent(request: Request) {
 /** One model and at most one pending confirmation per attached guest. */
 export class PageActions {
   private model?: { id: string; data: unknown }
-  private pending?: { token: string; action: SurfacePageAction }
+  private pending?: Decision & { action: SurfacePageAction }
+  private active?: Decision & { result?: { data: unknown; workspace: boolean } }
   private revision = 0
+  private cacheVersion = 0
+  private sendVersion?: () => void
 
   constructor(
     private readonly page: Page,
-    private readonly notify: (notice: Notice) => void
+    private readonly notify: (notice: Notice) => void,
+    private readonly refreshOnOpen = false
   ) {}
 
-  async read(signal: AbortSignal, query?: string) {
+  readonly invalidate = () => {
+    this.cacheVersion++
+    this.sendVersion?.()
+  }
+
+  // The guest gets no event names, payloads, credentials or other pages' model identifiers.
+  changes(signal: AbortSignal) {
+    if (this.sendVersion || signal.aborted) return new Response(null, { status: 409 })
+    let detach: () => void
+    let sent = -1
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        const send = () => {
+          if (this.pending || this.active || sent === this.cacheVersion || !controller.desiredSize) return
+          sent = this.cacheVersion
+          controller.enqueue(new TextEncoder().encode('data: ' + sent + '\n\n'))
+        }
+        this.sendVersion = send
+        const close = () => {
+          detach()
+          controller.close()
+        }
+        detach = () => {
+          signal.removeEventListener('abort', close)
+          if (this.sendVersion === send) this.sendVersion = undefined
+        }
+        signal.addEventListener('abort', close, { once: true })
+        send()
+      },
+      pull: () => this.sendVersion?.(),
+      cancel: () => detach()
+    })
+    return new Response(stream, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' } })
+  }
+
+  cancel() {
+    const action = this.pending ?? this.active
+    if (!action) return
+    action.finish({ status: 'cancelled' })
+    this.pending = undefined
+    this.active = undefined
+    this.notify(null)
+  }
+
+  async read(signal: AbortSignal, query?: string, force = false) {
     const revision = ++this.revision
+    // A refresh can withdraw a preview, but an approved command may have already reached the remote.
+    if (this.active) await this.active.settled
+    signal.throwIfAborted()
+    if (this.revision !== revision) throw new Error('Superseded model')
     this.model = undefined
-    if (this.pending) {
-      this.pending = undefined
-      this.notify(null)
-    }
-    const data = await this.page.read(signal, query)
+    this.cancel()
+    const cacheVersion = this.cacheVersion
+    const data = await this.page.read(signal, query, force || (revision === 1 && this.refreshOnOpen))
     if (this.revision !== revision) throw new Error('Superseded model')
     const modelId = randomUUID()
     this.model = { id: modelId, data }
-    return { modelId, data, previewLimit: pageActionPreviewLimit }
+    return { modelId, data, cacheVersion, previewLimit: pageActionPreviewLimit }
+  }
+
+  async bindQuery(request: Request) {
+    const { modelId, intent } = await readIntent(request)
+    const model = this.model
+    if (!model || model.id !== modelId) throw new Error('Stale model')
+    return async (signal: AbortSignal) => {
+      const data = await this.page.query(model.data, intent, signal)
+      if (this.model !== model) throw new Error('Superseded model')
+      return data
+    }
   }
 
   async propose(request: Request, signal: AbortSignal) {
-    const { modelId, intent } = await readIntent(request)
+    const { modelId, intent } = await readIntent(request, maxCommandBytes)
     const model = this.model
-    if (!model || model.id !== modelId || this.pending) throw new Error('Stale model')
+    if (!model || model.id !== modelId || this.pending || this.active) throw new Error('Stale model')
     const action = await this.page.prepare(model.data, intent, signal)
     const { kind, preview } = action
     if (
       this.model !== model ||
       this.pending ||
+      this.active ||
       typeof preview !== 'string' ||
       !preview.trim() ||
-      preview.length > pageActionPreviewLimit ||
+      (kind === 'quote' ? preview.length > pageActionPreviewLimit : Buffer.byteLength(preview) > maxCommandBytes) ||
       (kind === 'quote' ? !this.page.request.scope : kind !== 'command' || typeof action.run !== 'function')
     )
       throw new Error('Invalid page proposal')
     const token = randomUUID()
-    this.pending = { token, action }
+    const { promise, resolve } = Promise.withResolvers<Reply>()
+    this.pending = { token, action, finish: resolve, settled: promise }
     this.notify({ token, kind, preview })
+    // Never replace the rendered model while the user is deciding or a command is running.
+    return { result: promise.finally(() => this.sendVersion?.()) }
+  }
+
+  complete({ token, status, workspaceId }: InputFor<'plugin.page.complete'>) {
+    const active = this.active
+    if (!active?.result || active.token !== token) throw new Error('Expired page response')
+    if (status === 'done' && active.result.workspace !== Boolean(workspaceId)) throw new Error('Invalid page response')
+    this.active = undefined
+    active.finish(
+      status === 'done' ? { status, data: workspaceId ? { id: workspaceId } : active.result.data } : { status }
+    )
   }
 
   async decide(token: string, accept: boolean, signal: AbortSignal): Promise<OutputFor<'plugin.page.decide'>> {
     if (!this.pending || this.pending.token !== token) throw new Error('Expired page action')
-    const { action } = this.pending
+    const { action, finish, settled } = this.pending
     this.pending = undefined
-    if (accept) {
+    if (!accept) {
+      finish({ status: 'cancelled' })
+      return { kind: 'done' }
+    }
+    this.active = { token, finish, settled }
+    try {
       const model = this.model
       await this.page.revalidate(signal)
       if (this.model !== model) throw new Error('Expired page model')
-      if (action.kind === 'quote')
+      if (action.kind === 'quote') {
+        this.active.result = { data: undefined, workspace: false }
         return { kind: 'quote', sessionId: this.page.request.scope!.sessionId, selectedText: action.preview }
-      await action.run(signal)
+      }
+      const reply = await action.run(signal)
+      signal.throwIfAborted()
+      const window = reply && (await this.page.revalidate(signal, reply.window))
+      if (this.model !== model || this.active?.token !== token) throw new Error('Expired page model')
+      if (window) {
+        this.active.result = { data: reply?.data, workspace: window.kind === 'workspace' }
+        return { kind: 'window', action: window }
+      }
+      finish({ status: 'done', data: reply?.data })
+      return { kind: 'done' }
+    } catch (error) {
+      finish({ status: 'error' })
+      throw error
+    } finally {
+      if (this.active?.token === token && !this.active.result) this.active = undefined
     }
-    return { kind: 'done' }
   }
 }

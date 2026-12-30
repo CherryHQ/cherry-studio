@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
 import { collectGenUiIssues } from '@cherrystudio/gen-ui-protocol'
-import type { SurfaceAction, SurfaceProvider, SurfaceScope, SurfacePageRequest } from '@cherrystudio/plugin-sdk/server'
+import type {
+  PageWindowAction,
+  SurfaceAction,
+  SurfaceProvider,
+  SurfaceScope,
+  SurfacePageRequest
+} from '@cherrystudio/plugin-sdk/server'
 import type { WindowId } from '@shared/ipc/types'
 import {
   type PublishedDeclaration,
@@ -39,7 +45,7 @@ export class SurfacePublication {
   private accountLifetime = new AbortController()
   private readonly selecting = new Map<string, AbortController>()
   private readonly selections = new Map<string, { token: string; windowId: WindowId; action: SurfaceAction }>()
-  private readonly openPages = new Set<AbortSignal>()
+  private readonly openPages = new Map<AbortSignal, () => void>()
   private approvedWorkers?: SurfaceWorkers
   private workerExpiry?: ReturnType<typeof setTimeout>
   private account?: string
@@ -49,7 +55,8 @@ export class SurfacePublication {
   constructor(
     private readonly provider: SurfaceProvider,
     private readonly pageHtml?: string,
-    private readonly onReset: (documentsOnly?: boolean) => void = () => {}
+    private readonly onReset: (documentsOnly?: boolean) => void = () => {},
+    private readonly allows?: (operation: string) => boolean
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
     if (Boolean(this.declaration.setup) !== Boolean(provider.readStatus)) throw new Error('Missing setup provider')
@@ -208,10 +215,14 @@ export class SurfacePublication {
   }
 
   // Guest data stays isolated, so the host cannot tell whether the page contains unsaved edits.
-  trackPage(signal: AbortSignal) {
+  trackPage(signal: AbortSignal, invalidate: () => void) {
     signal.throwIfAborted()
-    this.openPages.add(signal)
+    this.openPages.set(signal, invalidate)
     signal.addEventListener('abort', () => this.openPages.delete(signal), { once: true })
+  }
+
+  invalidate() {
+    for (const notify of this.openPages.values()) notify()
   }
 
   get hasPages() {
@@ -239,19 +250,42 @@ export class SurfacePublication {
       request = { route: source.route, locale: source.locale, target: {} }
     }
     const lifetime = AbortSignal.any([this.lifetime.signal, this.accountLifetime.signal])
-    const read = async (signal: AbortSignal, query?: string) => {
+    const read = async (signal: AbortSignal, query?: string, force = false) => {
       signal = AbortSignal.any([signal, lifetime])
       await this.identify(signal)
       signal.throwIfAborted()
-      const data = await this.provider.readPage?.(query ? { ...request, query } : request, signal)
+      const data = await this.provider.readPage?.(
+        { ...request, ...(query && { query }), ...(force && { force }) },
+        signal
+      )
       await this.identify(signal)
       signal.throwIfAborted()
       return data
     }
-    const revalidate = async (operation: AbortSignal) => {
+    const revalidate = async (operation: AbortSignal, action?: PageWindowAction) => {
       const signal = AbortSignal.any([operation, lifetime])
       await this.identify(signal, undefined, true)
       signal.throwIfAborted()
+      if (action && this.allows && action.kind !== 'link') {
+        const permission = {
+          workspace: 'workspace.register',
+          conversation: 'agent.conversation.embed',
+          'open-session': 'agent.sessions.get',
+          'delete-session': 'agent.sessions.archive'
+        }[action.kind]
+        if (!this.allows(permission)) throw new Error('Page operation not granted')
+        if (action.kind === 'conversation' && !this.allows('agent.context.provide'))
+          return { ...action, context: undefined }
+      }
+      return action
+    }
+    const query = async (model: unknown, input: unknown, operation: AbortSignal) => {
+      if (!this.provider.queryPage) throw new Error('Unsupported page query')
+      const signal = AbortSignal.any([operation, lifetime])
+      await revalidate(signal)
+      const data = await this.provider.queryPage(request, model, input, signal)
+      await revalidate(signal)
+      return data
     }
     const prepare = async (model: unknown, intent: unknown, signal: AbortSignal) => {
       if (!this.provider.preparePageAction) throw new Error('Read-only page')
@@ -261,7 +295,7 @@ export class SurfacePublication {
       signal.throwIfAborted()
       return action
     }
-    return { request, lifetime, html: this.pageHtml!, read, prepare, revalidate }
+    return { request, lifetime, html: this.pageHtml!, read, query, prepare, revalidate }
   }
 
   release(owner: Owner) {

@@ -174,6 +174,43 @@ describe('PluginRegistryService', () => {
     }
   })
 
+  it('notifies attached pages of semantic changes and cache clears, excluding progress and closed pages', async () => {
+    mockSurfaceWindows()
+    const id = 'cherry.changes'
+    const events = defineEvents(id, { 'item.updated': { schema: z.object({ id: z.string() }) } })
+    let ctx!: ServerPluginContext
+    const mod = defineServerPlugin({
+      id,
+      setup(context) {
+        ctx = context
+        ctx.registerSurfaces({
+          declaration: { launchpad: [{ id: 'items', route: 'list', titleKey: 'Items' }] },
+          identity: async () => 'alice',
+          read: async () => ({ actions: [] })
+        })
+      }
+    })
+    const life = new AbortController()
+    const stage = await service.preparePlugin(mod, 1, life.signal, 'test')
+    stage.publish(new Map())
+    const publication = service.getSurfaces(id, 1)!
+    const first = new AbortController()
+    const notify1 = vi.fn()
+    const notify2 = vi.fn()
+    publication.trackPage(first.signal, notify1)
+    publication.trackPage(life.signal, notify2)
+    ctx.events.emit('progress', { percent: 25 })
+    expect(notify1).not.toHaveBeenCalled()
+    events.emit(ctx.events, 'item.updated', { id: 'entry' })
+    expect(notify1).toHaveBeenCalledExactlyOnceWith()
+    expect(notify2).toHaveBeenCalledExactlyOnceWith()
+    first.abort()
+    service.clearPluginCache(id)
+    expect(notify1).toHaveBeenCalledOnce()
+    expect(notify2).toHaveBeenCalledTimes(2)
+    await stage.dispose()
+  })
+
   it('publishes a surface only after commit and retires its window and generation through IPC', async () => {
     const id = 'cherry.demo'
     const { reset, pooled } = mockSurfaceWindows()

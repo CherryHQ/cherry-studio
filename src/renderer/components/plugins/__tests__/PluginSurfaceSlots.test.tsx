@@ -102,7 +102,7 @@ it('publishes the entire group atomically and retracts retired contributions', a
   expect(host.getExtensions(agentRightPanelSlot)).toHaveLength(0)
   expect(host.getExtensions(appLaunchpadPageSlot)).toHaveLength(0)
   expect(host.getSettingsPage(active.id)).toBeUndefined()
-  expect(off).toHaveBeenCalledTimes(2)
+  expect(off).toHaveBeenCalledTimes(on.mock.calls.length)
 })
 
 it('publishes a clone-only version control source without granting a renderer API', async () => {
@@ -162,6 +162,11 @@ it('opens only from a valid selection, closes on unmount, and reopens after a cr
     'plugin.page.open',
     expect.objectContaining({ route: expect.objectContaining({ kind: 'selection', token: 'token' }) })
   )
+  const guest = view.container.querySelector('webview')
+  await act(async () => host.notifyStorageCleared(active.id, 'cache', 2))
+  expect(view.container.querySelector('webview')).toBe(guest)
+  expect(close).not.toHaveBeenCalled()
+  expect(request.mock.calls.filter(([method]) => method === 'plugin.surface.read')).toHaveLength(2)
   act(() => events.get('plugin.page.closed')!({ id: '1' }))
   expect(view.container.querySelector('webview')).toBeNull()
   expect(page).toBe(1)

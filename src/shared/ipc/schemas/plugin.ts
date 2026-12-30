@@ -272,7 +272,7 @@ export const pluginRequestSchemas = {
   }),
   'plugin.workspace.cancel': defineRoute({ input: workspaceOperation, output: z.void() }),
   'plugin.page.open': defineRoute({
-    input: publicationOwner.extend({ route: pageRoute, dark: z.boolean() }),
+    input: publicationOwner.extend({ route: pageRoute, dark: z.boolean(), force: z.boolean().optional() }),
     output: z.strictObject({ id: z.uuid(), src: z.string(), partition: z.string() })
   }),
   'plugin.page.decide': defineRoute({
@@ -283,8 +283,33 @@ export const pluginRequestSchemas = {
         sessionId: z.string().min(1),
         selectedText: z.string().min(1).max(pageActionPreviewLimit)
       }),
+      z.strictObject({
+        kind: z.literal('window'),
+        action: z.discriminatedUnion('kind', [
+          z.strictObject({ kind: z.literal('link'), url: z.url({ protocol: /^https$/ }).max(4096) }),
+          z.strictObject({ kind: z.literal('workspace') }),
+          z.strictObject({ kind: z.enum(['open-session', 'delete-session']), sessionId: z.string().min(1).max(512) }),
+          z.strictObject({
+            kind: z.literal('conversation'),
+            sessionId: z.string().min(1).max(512),
+            title: z.string().max(256),
+            context: z
+              .strictObject({ id: z.string().max(1024), content: z.string().max(pageActionPreviewLimit) })
+              .optional()
+          })
+        ])
+      }),
       z.strictObject({ kind: z.literal('done') })
     ])
+  }),
+  'plugin.page.complete': defineRoute({
+    input: z.strictObject({
+      id: z.uuid(),
+      token: z.uuid(),
+      status: z.enum(['done', 'cancelled', 'error']),
+      workspaceId: z.string().min(1).max(512).optional()
+    }),
+    output: z.void()
   }),
   'plugin.page.close': defineRoute({ input: z.strictObject({ id: z.uuid() }), output: z.void() }),
   'plugin.surface.release': defineRoute({

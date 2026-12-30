@@ -401,6 +401,7 @@ export class PluginRegistryService extends BaseService {
     try {
       this.purgePluginCacheDirectory(pluginId)
     } finally {
+      record.activeSession?.surfaces?.invalidate()
       this.broadcastStorageCleared({ pluginId, scope: 'cache', cacheEpoch })
     }
     return { bootId: this.bootId, cacheEpoch }
@@ -949,6 +950,7 @@ export class PluginRegistryService extends BaseService {
             options !== undefined || (typeof event !== 'string' && hasPluginEventSchema(event))
               ? createPluginEventMeta(options)
               : undefined
+          if (meta?.source) session.surfaces?.invalidate()
           application.get('IpcApiService').broadcast('plugin.event', {
             pluginId,
             event: eventName,
@@ -1007,12 +1009,17 @@ export class PluginRegistryService extends BaseService {
           )
         let surfaces: SurfacePublication
         try {
-          surfaces = new SurfacePublication(provider, record.pageHtml, (documentsOnly?: boolean) => {
-            if (!record.staged)
-              application
-                .get('IpcApiService')
-                .broadcast('plugin.surface.reset', { pluginId, generation, ...(documentsOnly && { documentsOnly }) })
-          })
+          surfaces = new SurfacePublication(
+            provider,
+            record.pageHtml,
+            (documentsOnly?: boolean) => {
+              if (!record.staged)
+                application
+                  .get('IpcApiService')
+                  .broadcast('plugin.surface.reset', { pluginId, generation, ...(documentsOnly && { documentsOnly }) })
+            },
+            record.access?.allows.bind(record.access)
+          )
         } catch (error) {
           session.registrationError = toLogError(error)
           throw error
