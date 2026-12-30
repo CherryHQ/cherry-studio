@@ -48,4 +48,3 @@ export function decodeRemoteDocument(body: Buffer, contentType?: string): { text
   return { text, inputKind: isText ? 'text' : 'html' }
 }
 
-
