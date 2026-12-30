@@ -7960,8 +7960,6 @@
   "settings.usage.scope.label": "Source",
   "settings.usage.scope.localAgent": "Local Agents",
   "settings.usage.scope.provider": "Model Providers",
-  "settings.usage.summary": "{{window}} / {{tokens}} tokens / {{requests}} requests",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} tokens / {{turns}} turns",
   "settings.usage.table.cost": "Cost",
   "settings.usage.table.date": "Date",
   "settings.usage.table.free": "Free",

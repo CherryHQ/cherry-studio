@@ -7960,8 +7960,6 @@
   "settings.usage.scope.label": "Kaynak",
   "settings.usage.scope.localAgent": "Yerel Ajanlar",
   "settings.usage.scope.provider": "Model Sağlayıcıları",
-  "settings.usage.summary": "{{window}} / {{tokens}} token / {{requests}} istek",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} belirteç / {{turns}} tur",
   "settings.usage.table.cost": "Maliyet",
   "settings.usage.table.date": "Tarih",
   "settings.usage.table.free": "Ücretsiz",

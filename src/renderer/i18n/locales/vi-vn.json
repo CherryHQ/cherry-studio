@@ -7960,8 +7960,6 @@
   "settings.usage.scope.label": "Nguồn",
   "settings.usage.scope.localAgent": "Tác nhân cục bộ",
   "settings.usage.scope.provider": "Nhà cung cấp mô hình",
-  "settings.usage.summary": "{{window}} / {{tokens}} token / {{requests}} yêu cầu",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} token / {{turns}} lượt",
   "settings.usage.table.cost": "Chi phí",
   "settings.usage.table.date": "Ngày",
   "settings.usage.table.free": "Miễn phí",

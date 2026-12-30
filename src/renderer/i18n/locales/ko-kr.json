@@ -7960,8 +7960,6 @@
   "settings.usage.scope.label": "소스",
   "settings.usage.scope.localAgent": "로컬 에이전트",
   "settings.usage.scope.provider": "모델 공급자",
-  "settings.usage.summary": "{{window}} / 토큰 {{tokens}}개 / 요청 {{requests}}회",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} 토큰 / 턴 {{turns}}회",
   "settings.usage.table.cost": "비용",
   "settings.usage.table.date": "날짜",
   "settings.usage.table.free": "무료",

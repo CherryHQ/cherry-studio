@@ -7966,8 +7966,6 @@
   "settings.usage.scope.label": "Zdroj",
   "settings.usage.scope.localAgent": "Lokální agenti",
   "settings.usage.scope.provider": "Poskytovatelé modelů",
-  "settings.usage.summary": "{{window}} / {{tokens}} tokenů / {{requests}} požadavků",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} tokenů / {{turns}} tahů",
   "settings.usage.table.cost": "Náklady",
   "settings.usage.table.date": "Datum",
   "settings.usage.table.free": "Zdarma",

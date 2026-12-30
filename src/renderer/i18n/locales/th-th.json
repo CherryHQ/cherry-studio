@@ -7960,8 +7960,6 @@
   "settings.usage.scope.label": "แหล่งที่มา",
   "settings.usage.scope.localAgent": "เอเจนต์ในเครื่อง",
   "settings.usage.scope.provider": "ผู้ให้บริการโมเดล",
-  "settings.usage.summary": "{{window}} / {{tokens}} โทเค็น / {{requests}} คำขอ",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} โทเค็น / {{turns}} เทิร์น",
   "settings.usage.table.cost": "ค่าใช้จ่าย",
   "settings.usage.table.date": "วันที่",
   "settings.usage.table.free": "ฟรี",

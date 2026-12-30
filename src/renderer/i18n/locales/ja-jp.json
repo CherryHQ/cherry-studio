@@ -7960,8 +7960,6 @@
   "settings.usage.scope.label": "ソース",
   "settings.usage.scope.localAgent": "ローカルエージェント",
   "settings.usage.scope.provider": "モデルサービス",
-  "settings.usage.summary": "{{window}} / {{tokens}} トークン / {{requests}} リクエスト",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} トークン / {{turns}} ターン",
   "settings.usage.table.cost": "コスト",
   "settings.usage.table.date": "日付",
   "settings.usage.table.free": "無料",

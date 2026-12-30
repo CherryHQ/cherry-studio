@@ -614,24 +614,23 @@ function UsageSettings() {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <UsageResponsiveShell key="requests">
-          <div className="flex flex-col gap-3">
-            <div>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                className="-ml-2 gap-1.5 text-muted-foreground hover:text-foreground"
+                size="icon-sm"
+                aria-label={t('common.back')}
+                className="text-muted-foreground hover:text-foreground"
                 onClick={handleBackToOverview}>
                 <ArrowLeft className="size-4" />
-                {t('common.back')}
               </Button>
+              <SettingsPageHeader className="mb-0 @2xl/settings:mb-0" inset={false} title={secondaryEntriesTitle} />
+              <p className="text-[13px] leading-5 text-muted-foreground">
+                {t(WINDOW_LABEL_KEYS[windowKey])} · {t(SCOPE_LABEL_KEYS[usageScope])}
+              </p>
             </div>
-            <SettingsPageHeader
-              className="mb-0 pl-0"
-              title={secondaryEntriesTitle}
-              description={`${t(WINDOW_LABEL_KEYS[windowKey])} · ${t(SCOPE_LABEL_KEYS[usageScope])}`}
-              action={headerActions}
-            />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">{headerActions}</div>
           </div>
           <UsageEntriesSection
             range={entryFilter?.range ?? windowRange}
@@ -650,17 +649,6 @@ function UsageSettings() {
   }
 
   const overviewEntryCount = overviewTotals.recordCount || totalActivity
-  const summaryDescription = isLocalAgentScope
-    ? t('settings.usage.summaryLocalAgent', {
-        window: t(WINDOW_LABEL_KEYS[windowKey]),
-        tokens: formatCompactNumber(totalTokens),
-        turns: formatCompactNumber(totalTurns)
-      })
-    : t('settings.usage.summary', {
-        window: t(WINDOW_LABEL_KEYS[windowKey]),
-        tokens: formatCompactNumber(totalTokens),
-        requests: formatCompactNumber(totalRequests)
-      })
   const activityCardLabel = isLocalAgentScope
     ? t('settings.usage.local.totalTurns')
     : t('settings.usage.cards.totalRequests')
@@ -675,9 +663,9 @@ function UsageSettings() {
       <UsageResponsiveShell key="overview">
         <div id="setting-usage-overview" className="scroll-mt-6">
           <SettingsPageHeader
-            className="mb-0 pl-0"
+            className="mb-0 @2xl/settings:mb-0"
+            inset={false}
             title={t('settings.usage.overview.title')}
-            description={hasOverviewError ? t(WINDOW_LABEL_KEYS[windowKey]) : summaryDescription}
             action={headerActions}
           />
         </div>

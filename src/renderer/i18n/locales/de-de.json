@@ -7960,8 +7960,6 @@
   "settings.usage.scope.label": "Quelle",
   "settings.usage.scope.localAgent": "Lokale Agenten",
   "settings.usage.scope.provider": "Modellanbieter",
-  "settings.usage.summary": "{{window}} / {{tokens}} Token / {{requests}} Anfragen",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} Tokens / {{turns}} Runden",
   "settings.usage.table.cost": "Kosten",
   "settings.usage.table.date": "Datum",
   "settings.usage.table.free": "Kostenlos",

@@ -8076,8 +8076,6 @@
   "settings.usage.scope.label": "Источник",
   "settings.usage.scope.localAgent": "Локальные агенты",
   "settings.usage.scope.provider": "Провайдеры моделей",
-  "settings.usage.summary": "{{window}} / {{tokens}} токенов / {{requests}} запросов",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} токенов / {{turns}} ходов",
   "settings.usage.table.cost": "Стоимость",
   "settings.usage.table.date": "Дата",
   "settings.usage.table.free": "Бесплатно",

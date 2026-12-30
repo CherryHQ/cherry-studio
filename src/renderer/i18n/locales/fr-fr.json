@@ -7961,8 +7961,6 @@
   "settings.usage.scope.label": "Source",
   "settings.usage.scope.localAgent": "Agents locaux",
   "settings.usage.scope.provider": "Fournisseurs de modèles",
-  "settings.usage.summary": "{{window}} / {{tokens}} jetons / {{requests}} requêtes",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} jetons / {{turns}} tours",
   "settings.usage.table.cost": "Coût",
   "settings.usage.table.date": "Date",
   "settings.usage.table.free": "Gratuit",

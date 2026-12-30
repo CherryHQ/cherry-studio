@@ -7966,8 +7966,6 @@
   "settings.usage.scope.label": "Sursă",
   "settings.usage.scope.localAgent": "Agenți locali",
   "settings.usage.scope.provider": "Furnizori de modele",
-  "settings.usage.summary": "{{window}} / {{tokens}} tokenuri / {{requests}} cereri",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} tokenuri / {{turns}} ture",
   "settings.usage.table.cost": "Cost",
   "settings.usage.table.date": "Data",
   "settings.usage.table.free": "Gratuit",

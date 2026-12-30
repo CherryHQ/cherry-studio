@@ -7960,8 +7960,6 @@
   "settings.usage.scope.label": "Πηγή",
   "settings.usage.scope.localAgent": "Τοπικοί πράκτορες",
   "settings.usage.scope.provider": "Πάροχοι μοντέλων",
-  "settings.usage.summary": "{{window}} / {{tokens}} token / {{requests}} αιτήματα",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} tokens / {{turns}} γύροι",
   "settings.usage.table.cost": "Κόστος",
   "settings.usage.table.date": "Ημερομηνία",
   "settings.usage.table.free": "Δωρεάν",

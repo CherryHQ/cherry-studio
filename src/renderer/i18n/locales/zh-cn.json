@@ -7960,8 +7960,6 @@
   "settings.usage.scope.label": "来源",
   "settings.usage.scope.localAgent": "本地智能体",
   "settings.usage.scope.provider": "模型服务",
-  "settings.usage.summary": "{{window}} / {{tokens}} Token / {{requests}} 个请求",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} tokens / {{turns}} 轮",
   "settings.usage.table.cost": "成本",
   "settings.usage.table.date": "日期",
   "settings.usage.table.free": "免费",

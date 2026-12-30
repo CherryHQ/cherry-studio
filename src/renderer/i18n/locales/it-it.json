@@ -7961,8 +7961,6 @@
   "settings.usage.scope.label": "Origine",
   "settings.usage.scope.localAgent": "Agenti locali",
   "settings.usage.scope.provider": "Provider di modelli",
-  "settings.usage.summary": "{{window}} / {{tokens}} token / {{requests}} richieste",
-  "settings.usage.summaryLocalAgent": "{{window}} / {{tokens}} token / {{turns}} turni",
   "settings.usage.table.cost": "Costo",
   "settings.usage.table.date": "Data",
   "settings.usage.table.free": "Gratuito",
