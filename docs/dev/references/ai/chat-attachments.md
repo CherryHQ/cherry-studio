@@ -202,7 +202,12 @@ to the shared chat runtime or to ordinary Agents.
 the feature, keeping processor/handler internals in that domain. Both
 `extractDocumentText` and the OCR path are path-free and cache their result by
 content version (30 min), so the eager every-turn pass over history doesn't
-re-extract or re-OCR the same file. `extractDocumentText` reads bytes through
+re-extract or re-OCR the same file. A [managed work request](./agent-session-runtime.md#selected-work-materials)
+that directly references a workspace file asks `read_file` to bypass the
+text cache. Replacing the file can preserve both its size and modification
+time. Stored uploads keep the normal cache behavior.
+
+`extractDocumentText` reads bytes through
 `FileManager.read` (PDF via `pdf-parse`, legacy binary Excel via SheetJS,
 other Office documents via `officeparser`/`word-extractor`, known text extensions via
 `decodeTextWithAutoEncoding`, and files with no extension or an unrecognized
