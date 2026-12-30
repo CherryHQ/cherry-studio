@@ -113,7 +113,7 @@ One connection serves Tools, Events, Skills, Tasks, Resources and Prompts. Main 
 
 ### Interactive plugin slots
 
-For local filtering, return the document with `viewProps.summary` or `viewProps.header`. The [GitHub build](../../../../plugins/github/vite.config.ts) bundles TSX, React, its matching `react-reconciler` and the [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot). Local `onClick` affects one mount. Cherry draws business buttons from the document and requires matching IDs, labels and `actionRef` values.
+For local filtering, return the document with `viewProps.summary` or `viewProps.header`. The [GitHub build](../../../../plugins/github/vite.config.ts) bundles TSX, React, matching `react-reconciler` and the [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot). Local `onClick` affects one mount. Business buttons must match the server ID, label and `actionRef`. Omit children to reuse the [server layout](../../../../packages/plugin-sdk/README.md#author-a-genui-document). Regrouping must preserve every fact and its order.
 
 `pnpm plugin:schemas <directory>` covers static and interactive packages. Declare `native.server`. For a Worker, request `ui.worker` in `hostAccess`, set `workers.protocol` to `1` and declare each contribution ID with its standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
 
