@@ -115,6 +115,19 @@ describe('agent-memory MCP server', () => {
     expect(result.content[0].text).toContain(event.text)
   })
 
+  it.each(['', '\n', '\r\n'])('keeps journal entries separate after a final record ending in %j', async (ending) => {
+    const journal = path.join(memoryPath, 'JOURNAL.jsonl')
+    const first = JSON.stringify({ ts: '2026-12-09T09:30:00Z', tags: ['release'], text: 'Atlas 已发布' })
+    await writeFile(journal, first + ending)
+
+    const added = await callTool(createServer(), { action: 'append', text: 'Atlas verified', tags: ['release'] })
+    expect(added.isError).toBeFalsy()
+    const result = await callTool(createServer(), { action: 'search', tag: 'release' })
+    expect(result.content[0].text).toContain('Atlas verified')
+    expect(result.content[0].text).toContain('Atlas 已发布')
+    expect((await readFile(journal, 'utf8')).startsWith(first + (ending || '\n') + '{')).toBe(true)
+  })
+
   it('appends and searches journal entries', async () => {
     const server = createServer()
     await callTool(server, { action: 'append', text: 'Deployed v1.0', tags: ['deploy'] })
