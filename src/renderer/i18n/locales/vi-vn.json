@@ -3304,8 +3304,6 @@
   "local_agents.auto_update": "Tự động cập nhật CLI",
   "local_agents.auto_update_hint": "Tự động cập nhật các CLI đã bật có hỗ trợ nâng cấp trong ứng dụng. Các cuộc trò chuyện đang diễn ra sẽ không bị gián đoạn.",
   "local_agents.badge": "Cục bộ",
-  "local_agents.beta_badge": "Beta",
-  "local_agents.beta_tooltip": "Agent hiện đang ở giai đoạn beta. Tính năng và khả năng tương thích CLI đang được cải thiện liên tục.",
   "local_agents.browser_control": "Điều khiển trình duyệt tích hợp",
   "local_agents.browser_control_custom_hint": "Các tệp thực thi ACP tùy chỉnh mặc định tắt điều khiển trình duyệt tích hợp cho đến khi bạn bật.",
   "local_agents.browser_control_disabled": "Tắt",

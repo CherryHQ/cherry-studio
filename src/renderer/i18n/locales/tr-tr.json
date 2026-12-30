@@ -3304,8 +3304,6 @@
   "local_agents.auto_update": "CLI’leri otomatik güncelle",
   "local_agents.auto_update_hint": "Uygulama içi yükseltmeyi destekleyen etkin CLI’leri otomatik olarak günceller. Etkin konuşmalar kesintiye uğramaz.",
   "local_agents.badge": "Yerel",
-  "local_agents.beta_badge": "Beta",
-  "local_agents.beta_tooltip": "Ajanlar şu anda beta aşamasındadır. Özellikler ve CLI uyumluluğu sürekli geliştirilmektedir.",
   "local_agents.browser_control": "Yerleşik tarayıcı kontrolü",
   "local_agents.browser_control_custom_hint": "Özel ACP yürütülebilir dosyaları siz izin verene kadar yerleşik tarayıcı kontrolünü devre dışı tutar.",
   "local_agents.browser_control_disabled": "Devre dışı",

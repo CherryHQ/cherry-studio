@@ -3304,8 +3304,6 @@
   "local_agents.auto_update": "CLIs automatisch aktualisieren",
   "local_agents.auto_update_hint": "Aktualisiert aktivierte CLIs mit In-App-Upgrade-Unterstützung automatisch. Laufende Unterhaltungen werden nicht unterbrochen.",
   "local_agents.badge": "Lokal",
-  "local_agents.beta_badge": "Beta",
-  "local_agents.beta_tooltip": "Agenten befinden sich derzeit in der Beta-Phase. Funktionen und CLI-Kompatibilität werden laufend verbessert.",
   "local_agents.browser_control": "Integrierte Browser-Steuerung",
   "local_agents.browser_control_custom_hint": "Benutzerdefinierte ACP-Programme lassen die Browser-Steuerung standardmäßig deaktiviert.",
   "local_agents.browser_control_disabled": "Deaktiviert",

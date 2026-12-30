@@ -3304,8 +3304,6 @@
   "local_agents.auto_update": "Αυτόματη ενημέρωση CLI",
   "local_agents.auto_update_hint": "Ενημερώνει αυτόματα τα ενεργοποιημένα CLI που υποστηρίζουν αναβαθμίσεις εντός της εφαρμογής. Οι ενεργές συνομιλίες δεν διακόπτονται.",
   "local_agents.badge": "Τοπικό",
-  "local_agents.beta_badge": "Beta",
-  "local_agents.beta_tooltip": "Οι Πράκτορες βρίσκονται αυτήν τη στιγμή σε φάση beta. Οι λειτουργίες και η συμβατότητα CLI βελτιώνονται συνεχώς.",
   "local_agents.browser_control": "Έλεγχος ενσωματωμένου προγράμματος περιήγησης",
   "local_agents.browser_control_custom_hint": "Τα προσαρμοσμένα εκτελέσιμα ACP διατηρούν απενεργοποιημένο τον έλεγχο προγράμματος περιήγησης από προεπιλογή.",
   "local_agents.browser_control_disabled": "Απενεργοποιημένο",

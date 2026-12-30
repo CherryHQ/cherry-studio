@@ -3308,8 +3308,6 @@
   "local_agents.auto_update": "Actualizează automat CLI-urile",
   "local_agents.auto_update_hint": "Actualizează automat CLI-urile activate care acceptă actualizări în aplicație. Conversațiile active nu sunt întrerupte.",
   "local_agents.badge": "Local",
-  "local_agents.beta_badge": "Beta",
-  "local_agents.beta_tooltip": "Agenți se află momentan în faza beta. Funcționalitățile și compatibilitatea CLI sunt îmbunătățite continuu.",
   "local_agents.browser_control": "Control browser încorporat",
   "local_agents.browser_control_custom_hint": "Executabilele ACP personalizate păstrează implicit controlul browserului dezactivat până la activare.",
   "local_agents.browser_control_disabled": "Dezactivat",

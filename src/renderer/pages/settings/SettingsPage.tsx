@@ -4,7 +4,7 @@ import type { CSSProperties, FC, MouseEvent } from 'react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, MenuDivider, MenuList, PageHeader, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { Button, MenuDivider, MenuList, PageHeader, ScrollArea } from '@cherrystudio/ui'
 import { BUILTIN_TOOLS_GROUP_KEY, getSettingsSectionTitleKey, settingsMenu } from '@renderer/components/settingsMenu'
 import { workspacePaneHeaderClassName, workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
@@ -208,21 +208,6 @@ const SettingsPage: FC = () => {
                           <SettingsSubmenuItem
                             icon={item.icon}
                             label={t(item.titleKey)}
-                            aria-label={item.badgeKey ? t(item.titleKey) : undefined}
-                            suffix={
-                              item.badgeKey ? (
-                                <Tooltip
-                                  content={item.badgeTooltipKey ? t(item.badgeTooltipKey) : undefined}
-                                  delay={item.route === '/settings/local-agents' ? 800 : undefined}
-                                  asChild>
-                                  <Badge
-                                    variant="secondary"
-                                    className="px-1.5 py-0 text-xs font-normal text-muted-foreground">
-                                    {t(item.badgeKey)}
-                                  </Badge>
-                                </Tooltip>
-                              ) : undefined
-                            }
                             active={isActive(item.route)}
                             onClick={() => go(item.route)}
                           />

@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUiModule from '@cherrystudio/ui'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
-import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -76,8 +75,6 @@ vi.mock('react-i18next', () => ({
       ({
         'agent.settings.toolsMcp.mcp.tab': 'MCP',
         'deviceConnections.title': zhCN['deviceConnections.title'],
-        'local_agents.beta_badge': 'Beta',
-        'local_agents.beta_tooltip': zhCN['local_agents.beta_tooltip'],
         'local_agents.title': zhCN['local_agents.title'],
         'selection.name': '划词助手',
         'settings.appearance.title': '外观',
@@ -400,39 +397,11 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: '工具' })).not.toHaveAttribute('data-active')
   })
 
-  it('uses the current English Agents menu name in the Beta tooltip', () => {
-    expect(enUS['local_agents.beta_tooltip']).toContain(enUS['local_agents.title'])
-    expect(enUS['local_agents.beta_tooltip']).not.toMatch(/agent services/i)
-  })
-
-  it('shows the current Agents name on Beta hover before and after reopening settings and navigates on click', () => {
-    vi.useFakeTimers()
-    try {
-      const hoverAgentsBadge = () => {
-        const item = screen.getByRole('button', { name: '智能体' })
-        const badge = within(item).getByText('Beta')
-        expect(badge).toBeInTheDocument()
-        fireEvent.pointerMove(badge)
-        act(() => {
-          vi.advanceTimersByTime(800)
-        })
-        const tooltip = screen.getByRole('tooltip')
-        expect(tooltip).toHaveTextContent(zhCN['local_agents.beta_tooltip'])
-        expect(tooltip).toHaveTextContent(zhCN['local_agents.title'])
-        expect(tooltip).not.toHaveTextContent('智能体服务')
-        return item
-      }
-
-      const { unmount } = render(<SettingsPage />)
-      fireEvent.click(hoverAgentsBadge())
-      expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/local-agents' })
-
-      unmount()
-      locationMock.pathname = '/settings/local-agents'
-      render(<SettingsPage />)
-      hoverAgentsBadge()
-    } finally {
-      vi.useRealTimers()
-    }
+  it('shows Agents without a Beta badge and opens its settings', () => {
+    render(<SettingsPage />)
+    const agents = screen.getByRole('button', { name: '智能体' })
+    expect(agents).toHaveTextContent(/^智能体$/)
+    fireEvent.click(agents)
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/local-agents' })
   })
 })
