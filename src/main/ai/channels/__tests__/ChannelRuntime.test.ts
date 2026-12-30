@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { ChannelAdapter, type ChannelAdapterConfig } from '../ChannelAdapter'
+import { ChannelAdapter, type ChannelAdapterConfig, ChannelAuthError, type ChannelRecovery } from '../ChannelAdapter'
 import { ChannelRuntime, type ChannelRuntimeDesired, type ChannelRuntimeHooks } from '../ChannelRuntime'
 
 vi.mock('@logger', () => ({
@@ -55,6 +55,10 @@ class ControlledAdapter extends ChannelAdapter {
       ])
     }
     this.markConnected()
+  }
+
+  loseConnection(recovery: ChannelRecovery = 'resume'): void {
+    this.markDisconnected('transport lost', recovery)
   }
 
   protected async performDisconnect(): Promise<void> {
@@ -168,7 +172,8 @@ describe('ChannelRuntime', () => {
 
   it('retries failed connections with exponential backoff and exposes disconnected status', async () => {
     vi.useFakeTimers()
-    const connectError = new Error('invalid token')
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const connectError = new Error('offline')
     let attempt = 0
     const hooks = createHooks(
       () => ({ kind: 'connected', channel: makeChannel(), agentId: 'agent-1' }),
@@ -196,20 +201,192 @@ describe('ChannelRuntime', () => {
       expect(hooks.onStatus).toHaveBeenLastCalledWith({
         channelId: 'ch-1',
         connected: false,
-        error: 'invalid token'
+        error: 'offline'
       })
 
-      await vi.advanceTimersByTimeAsync(999)
+      await vi.advanceTimersByTimeAsync(949)
       expect(attempt).toBe(1)
       await vi.advanceTimersByTimeAsync(1)
       await expect(runtime.flush()).rejects.toBe(connectError)
       expect(attempt).toBe(2)
 
-      await vi.advanceTimersByTimeAsync(1_999)
+      await vi.advanceTimersByTimeAsync(1_899)
       expect(attempt).toBe(2)
       await vi.advanceTimersByTimeAsync(1)
       await runtime.flush()
       expect(attempt).toBe(3)
+      expect(runtime.adapter?.connected).toBe(true)
+    } finally {
+      random.mockRestore()
+      await runtime.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a rejected credential error terminal even if connect throws before publishing status', async () => {
+    vi.useFakeTimers()
+    const channel = makeChannel()
+    const error = new ChannelAuthError('credentials rejected')
+    const adapter = new ControlledAdapter(
+      { channelId: channel.id, channelType: channel.type, channelConfig: channel.config, agentId: channel.agentId },
+      'old',
+      undefined,
+      error
+    )
+    const hooks = createHooks(
+      () => ({ kind: 'connected', channel, agentId: channel.agentId }),
+      async () => adapter
+    )
+    const runtime = new ChannelRuntime(channel.id, hooks)
+    try {
+      await expect(runtime.reconcile()).rejects.toBe(error)
+      await vi.advanceTimersByTimeAsync(600_000)
+      runtime.retryNow()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(adapter.connectCount).toBe(1)
+      expect(hooks.onStatus).toHaveBeenLastCalledWith({ channelId: channel.id, connected: false, error: error.message })
+    } finally {
+      await runtime.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('consumes a recovery signal only for the pending handshake, even after connect resolves', async () => {
+    vi.useFakeTimers()
+    const channel = makeChannel()
+    const adapter = new ControlledAdapter(
+      { channelId: channel.id, channelType: channel.type, channelConfig: channel.config, agentId: channel.agentId },
+      'old'
+    )
+    const hooks = createHooks(
+      () => ({ kind: 'connected', channel, agentId: channel.agentId }),
+      async () => adapter
+    )
+    const runtime = new ChannelRuntime(channel.id, hooks)
+    const reconnect = vi.spyOn(adapter, 'reconnect').mockResolvedValue(undefined)
+    try {
+      await runtime.reconcile()
+      adapter.loseConnection()
+      await vi.advanceTimersByTimeAsync(1_000)
+      runtime.retryNow()
+      runtime.retryNow()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(reconnect).toHaveBeenCalledOnce()
+      adapter.loseConnection()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(reconnect).toHaveBeenCalledTimes(2)
+
+      runtime.retryNow()
+      adapter.emit('statusChange', { channelId: channel.id, connected: true })
+      adapter.loseConnection()
+      await vi.advanceTimersByTimeAsync(3_599)
+      expect(reconnect).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(401)
+      expect(reconnect).toHaveBeenCalledTimes(3)
+
+      runtime.retryNow()
+      adapter.emit('statusChange', { channelId: channel.id, connected: false }, { recovery: 'manual' })
+      await vi.advanceTimersByTimeAsync(12 * 60_000)
+      expect(reconnect).toHaveBeenCalledTimes(3)
+    } finally {
+      await runtime.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['load', 'cleanup'])('remembers one signal during %s until the failed attempt has retired', async (phase) => {
+    vi.useFakeTimers()
+    const gate = deferred()
+    const channel = makeChannel()
+    const config = {
+      channelId: channel.id,
+      channelType: channel.type,
+      channelConfig: channel.config,
+      agentId: channel.agentId
+    }
+    const failed = new ControlledAdapter(
+      config,
+      'first',
+      undefined,
+      new Error('offline'),
+      undefined,
+      undefined,
+      phase === 'cleanup' ? gate.promise : undefined
+    )
+    const replacement = new ControlledAdapter(config, 'second')
+    const load = vi
+      .fn(async () => replacement)
+      .mockImplementationOnce(async () => {
+        if (phase === 'load') await gate.promise
+        return failed
+      })
+    const runtime = new ChannelRuntime(
+      channel.id,
+      createHooks(() => ({ kind: 'connected', channel, agentId: channel.agentId }), load)
+    )
+    try {
+      runtime.requestReconcile()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(load).toHaveBeenCalledOnce()
+      runtime.retryNow()
+      runtime.retryNow()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(replacement.connectCount).toBe(0)
+      gate.resolve()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(failed.disconnectCount).toBe(1)
+      expect(runtime.adapter).toBe(replacement)
+      expect(replacement.connected).toBe(true)
+      await vi.advanceTimersByTimeAsync(12 * 60_000)
+      expect(load).toHaveBeenCalledTimes(2)
+    } finally {
+      gate.resolve()
+      await runtime.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  function createRuntimeWithReplacement() {
+    const channel = makeChannel()
+    const config = {
+      channelId: channel.id,
+      channelType: channel.type,
+      channelConfig: channel.config,
+      agentId: channel.agentId
+    }
+    const first = new ControlledAdapter(config, 'first')
+    const next = new ControlledAdapter(config, 'next')
+    const read = vi.fn(() => ({ kind: 'connected' as const, channel, agentId: channel.agentId }))
+    const load = vi.fn(async () => next).mockResolvedValueOnce(first)
+    const hooks = createHooks(read, load)
+    return { runtime: new ChannelRuntime(channel.id, hooks), hooks, first, next, read, load }
+  }
+
+  it('keeps retrying a restart through teardown, loading and intent read failures without overlapping transports', async () => {
+    vi.useFakeTimers()
+    const { runtime, hooks, first, next, read, load } = createRuntimeWithReplacement()
+    load.mockRejectedValueOnce(new Error('load failed'))
+    try {
+      await runtime.reconcile()
+      first.disconnectError = new Error('still closing')
+      first.loseConnection('restart')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(first.disconnectCount).toBe(1)
+      expect(hooks.onError).toHaveBeenCalledOnce()
+      expect(load).toHaveBeenCalledOnce()
+      expect(runtime.adapter).toBeUndefined()
+      first.disconnectError = undefined
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(first.disconnectCount).toBe(2)
+      expect(hooks.onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ error: 'load failed' }))
+      read.mockImplementationOnce(() => {
+        throw new Error('store unavailable')
+      })
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(hooks.onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ error: 'store unavailable' }))
+      expect(next.connectCount).toBe(0)
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(next.connectCount).toBe(1)
       expect(runtime.adapter?.connected).toBe(true)
     } finally {
       await runtime.dispose()
@@ -217,7 +394,114 @@ describe('ChannelRuntime', () => {
     }
   })
 
-  it('cancels a scheduled connection retry when the channel is disabled', async () => {
+  it('coalesces losses, slows down at ten failures and resets only after 30 stable seconds', async () => {
+    vi.useFakeTimers()
+    const channel = makeChannel()
+    const adapter = new ControlledAdapter(
+      { channelId: channel.id, channelType: channel.type, channelConfig: channel.config, agentId: channel.agentId },
+      'old'
+    )
+    const hooks = createHooks(
+      () => ({ kind: 'connected', channel, agentId: channel.agentId }),
+      async () => adapter
+    )
+    const runtime = new ChannelRuntime(channel.id, hooks)
+    const reconnect = vi.spyOn(adapter, 'reconnect')
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      await runtime.reconcile()
+      adapter.loseConnection()
+      adapter.loseConnection()
+      expect(hooks.onStatus).toHaveBeenLastCalledWith({
+        channelId: channel.id,
+        connected: false,
+        error: 'transport lost'
+      })
+
+      for (const delay of [1, 2, 4, 8, 16, 32, 60, 60]) {
+        reconnect.mockRejectedValueOnce(new Error('offline'))
+        const attempts = reconnect.mock.calls.length
+        await vi.advanceTimersByTimeAsync(delay * 1_000 - 1)
+        expect(reconnect).toHaveBeenCalledTimes(attempts)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(reconnect).toHaveBeenCalledTimes(attempts + 1)
+        expect(hooks.onStatus).toHaveBeenLastCalledWith({ channelId: channel.id, connected: false, error: 'offline' })
+      }
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(adapter.connected).toBe(true)
+      await vi.advanceTimersByTimeAsync(29_999)
+      adapter.loseConnection()
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1)
+      expect(reconnect).toHaveBeenCalledTimes(9)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(adapter.connected).toBe(true)
+
+      random.mockReturnValue(0.5)
+      adapter.loseConnection()
+      await vi.advanceTimersByTimeAsync(11 * 60_000 - 1)
+      expect(reconnect).toHaveBeenCalledTimes(10)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(adapter.connected).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      adapter.loseConnection()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(adapter.connected).toBe(true)
+      expect(adapter.disconnectCount).toBe(0)
+    } finally {
+      random.mockRestore()
+      await runtime.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['resume', 'restart', 'manual'] as const)(
+    'honors %s while an immediate retry is queued',
+    async (recovery) => {
+      const { runtime, first, next } = createRuntimeWithReplacement()
+      try {
+        await runtime.reconcile()
+        first.loseConnection()
+        runtime.retryNow()
+        first.loseConnection(recovery)
+        await runtime.flush()
+
+        expect(first.connectCount).toBe(recovery === 'resume' ? 2 : 1)
+        expect(next.connectCount).toBe(recovery === 'restart' ? 1 : 0)
+        expect(runtime.adapter).toBe({ resume: first, restart: next, manual: undefined }[recovery])
+      } finally {
+        await runtime.dispose()
+      }
+    }
+  )
+
+  it.each(['restart', 'manual'] as const)(
+    'ignores late events from an adapter retired for %s recovery',
+    async (recovery) => {
+      vi.useFakeTimers()
+      const { runtime, hooks, first, next } = createRuntimeWithReplacement()
+      try {
+        await runtime.reconcile()
+        first.loseConnection()
+        first.loseConnection(recovery)
+        first.emit('message', { chatId: 'stale', userId: 'u', userName: 'U', text: 'ignored' })
+        first.emit('statusChange', { channelId: first.channelId, connected: true })
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(hooks.onMessage).not.toHaveBeenCalled()
+        if (recovery === 'manual') {
+          expect(runtime.adapter).toBeUndefined()
+          await runtime.reconcile()
+        }
+        expect(runtime.adapter).toBe(next)
+        expect(runtime.adapter?.connected).toBe(true)
+      } finally {
+        await runtime.dispose()
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it('cancels the pending retry and clears the last error when the channel is disabled', async () => {
     vi.useFakeTimers()
     let desired: ChannelRuntimeDesired = { kind: 'connected', channel: makeChannel(), agentId: 'agent-1' }
     let attempt = 0
@@ -243,11 +527,16 @@ describe('ChannelRuntime', () => {
     try {
       runtime.requestReconcile()
       await expect(runtime.flush()).rejects.toThrow('network unavailable')
+      await vi.advanceTimersByTimeAsync(2 * 60 * 60_000)
+      const attemptsBeforeDisable = attempt
       desired = { kind: 'disconnected' }
       await runtime.reconcile()
+      expect(hooks.onStatus).toHaveBeenLastCalledWith({ channelId: 'ch-1', connected: false })
+      vi.mocked(hooks.onStatus).mockClear()
 
-      await vi.advanceTimersByTimeAsync(60_000)
-      expect(attempt).toBe(1)
+      await vi.advanceTimersByTimeAsync(12 * 60_000)
+      expect(hooks.onStatus).not.toHaveBeenCalled()
+      expect(attempt).toBe(attemptsBeforeDisable)
       expect(runtime.adapter).toBeUndefined()
     } finally {
       await runtime.dispose()
