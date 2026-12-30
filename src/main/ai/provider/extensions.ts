@@ -18,6 +18,7 @@ import type { OllamaProviderSettings } from 'ollama-ai-provider-v2'
 import type { VoyageProviderSettings } from 'voyage-ai-provider'
 
 import { ProviderExtension, type ProviderExtensionConfig } from '@cherrystudio/ai-core/provider'
+import { wrapOpenAIUsageProvider } from '@cherrystudio/ai-sdk-provider'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
@@ -95,7 +96,8 @@ export const GoogleVertexMaaSExtension = ProviderExtension.create({
   name: 'google-vertex-maas',
   aliases: ['vertexai-maas'] as const,
   supportsImageGeneration: false,
-  create: async (settings) => (await import('@ai-sdk/google-vertex/maas/edge')).createVertexMaas(settings)
+  create: async (settings) =>
+    wrapOpenAIUsageProvider((await import('@ai-sdk/google-vertex/maas/edge')).createVertexMaas(settings))
 } as const satisfies ProviderExtensionConfig<
   GoogleVertexMaasProviderSettings,
   GoogleVertexMaasProvider,
@@ -108,8 +110,8 @@ export const GitHubCopilotExtension = ProviderExtension.create({
   supportsImageGeneration: false,
   // Cast because the upstream package doesn't fully implement `ProviderV3`.
   create: async (options?: GitHubCopilotProviderSettings) =>
-    (await import('@opeoginni/github-copilot-openai-compatible')).createGitHubCopilotOpenAICompatible(
-      options
+    wrapOpenAIUsageProvider(
+      (await import('@opeoginni/github-copilot-openai-compatible')).createGitHubCopilotOpenAICompatible(options)
     ) as unknown as ProviderV3
 } as const satisfies ProviderExtensionConfig<
   GitHubCopilotProviderSettings,
@@ -141,7 +143,7 @@ export const BedrockExtension = ProviderExtension.create({
 export const PerplexityExtension = ProviderExtension.create({
   name: 'perplexity',
   supportsImageGeneration: false,
-  create: async (settings) => (await import('@ai-sdk/perplexity')).createPerplexity(settings)
+  create: async (settings) => wrapOpenAIUsageProvider((await import('@ai-sdk/perplexity')).createPerplexity(settings))
 } as const satisfies ProviderExtensionConfig<PerplexityProviderSettings, ProviderV3, 'perplexity'>)
 
 /**
@@ -183,7 +185,7 @@ export const HuggingFaceExtension = ProviderExtension.create({
   name: 'huggingface',
   aliases: ['hf', 'hugging-face'] as const,
   supportsImageGeneration: true,
-  create: async (settings) => (await import('@ai-sdk/huggingface')).createHuggingFace(settings)
+  create: async (settings) => wrapOpenAIUsageProvider((await import('@ai-sdk/huggingface')).createHuggingFace(settings))
 } as const satisfies ProviderExtensionConfig<HuggingFaceProviderSettings, ProviderV3, 'huggingface'>)
 
 export const GatewayExtension = ProviderExtension.create({
@@ -196,7 +198,7 @@ export const GatewayExtension = ProviderExtension.create({
 export const CerebrasExtension = ProviderExtension.create({
   name: 'cerebras',
   supportsImageGeneration: false,
-  create: async (settings) => (await import('@ai-sdk/cerebras')).createCerebras(settings)
+  create: async (settings) => wrapOpenAIUsageProvider((await import('@ai-sdk/cerebras')).createCerebras(settings))
 } as const satisfies ProviderExtensionConfig<CerebrasProviderSettings, ProviderV3, 'cerebras'>)
 
 export const GroqExtension = ProviderExtension.create({
@@ -292,7 +294,7 @@ export const TogetherAIExtension = ProviderExtension.create({
   name: 'togetherai',
   aliases: [SystemProviderIds.together] as const,
   supportsImageGeneration: true,
-  create: async (settings) => (await import('@ai-sdk/togetherai')).createTogetherAI(settings)
+  create: async (settings) => wrapOpenAIUsageProvider((await import('@ai-sdk/togetherai')).createTogetherAI(settings))
 } as const satisfies ProviderExtensionConfig<TogetherAIProviderSettings, ProviderV3, 'togetherai'>)
 
 /**

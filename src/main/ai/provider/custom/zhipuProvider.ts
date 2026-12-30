@@ -7,6 +7,8 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3 } from
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
+import { convertOpenAICompatibleChatUsage } from '@cherrystudio/ai-sdk-provider'
+
 export const ZHIPU_PROVIDER_NAME = 'zhipu' as const
 
 export interface ZhipuProviderSettings {
@@ -44,7 +46,8 @@ export function createZhipuProvider(settings: ZhipuProviderSettings = {}): Zhipu
       url,
       headers,
       fetch: customFetch,
-      includeUsage: settings.includeUsage
+      includeUsage: settings.includeUsage,
+      convertUsage: convertOpenAICompatibleChatUsage
     })
 
   const createEmbeddingModel = (modelId: string) =>

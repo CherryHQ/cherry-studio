@@ -3,6 +3,8 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3 } from
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
+import { convertOpenAICompatibleChatUsage } from '@cherrystudio/ai-sdk-provider'
+
 import { createImageGenerationModel, type ImageGenerationTransport } from '../imageGenerationModel'
 import { createModelscopeTransport, DEFAULT_MODELSCOPE_BASE_URL } from './modelscopeTransport'
 
@@ -67,7 +69,8 @@ export function createModelscopeProvider(settings: ModelscopeProviderSettings = 
       provider: `${MODELSCOPE_PROVIDER_NAME}.chat`,
       url,
       headers: authHeaders,
-      fetch: customFetch
+      fetch: customFetch,
+      convertUsage: convertOpenAICompatibleChatUsage
     })
 
   const transport = buildModelscopeTransport(settings)

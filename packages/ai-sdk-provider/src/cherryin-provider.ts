@@ -27,6 +27,8 @@ import {
 import { createIdGenerator, type FetchFunction, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
 import { OpenAICompatibleRerankingModel } from './openai-compatible-reranking-model'
+import { convertOpenAICompatibleChatUsage } from './openai-compatible-usage'
+import { wrapOpenAIUsageModel } from './openai-usage'
 import { applyReasoningModelMaxTokensConversion } from './reasoningModelTransform'
 
 export const CHERRYIN_PROVIDER_NAME = 'cherryin' as const
@@ -166,7 +168,8 @@ class CherryInOpenAIChatLanguageModel extends OpenAICompatibleChatLanguageModel 
     super(modelId, {
       ...settings,
       fetch: createCustomFetch(settings.fetch),
-      transformRequestBody: applyReasoningModelMaxTokensConversion
+      transformRequestBody: applyReasoningModelMaxTokensConversion,
+      convertUsage: settings.convertUsage ?? convertOpenAICompatibleChatUsage
     })
   }
 }
@@ -464,15 +467,17 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
     if (isGeminiModel(modelId)) {
       return createGeminiModel(modelId)
     }
-    return new OpenAIResponsesLanguageModel(modelId, {
-      provider: `${CHERRYIN_PROVIDER_NAME}.openai`,
-      url,
-      headers: () => ({
-        ...getJsonHeaders(),
-        ...settings.headers
-      }),
-      fetch
-    })
+    return wrapOpenAIUsageModel(
+      new OpenAIResponsesLanguageModel(modelId, {
+        provider: `${CHERRYIN_PROVIDER_NAME}.openai`,
+        url,
+        headers: () => ({
+          ...getJsonHeaders(),
+          ...settings.headers
+        }),
+        fetch
+      })
+    )
   }
 
   const createChatModel = (modelId: string, settings: OpenAIProviderSettings = {}) => {
@@ -490,15 +495,17 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
         throw new Error('Use rerankingModel() for jina-rerank endpoint type')
       case 'openai-response':
       default:
-        return new OpenAIResponsesLanguageModel(modelId, {
-          provider: `${CHERRYIN_PROVIDER_NAME}.openai`,
-          url,
-          headers: () => ({
-            ...getJsonHeaders(),
-            ...settings.headers
-          }),
-          fetch
-        })
+        return wrapOpenAIUsageModel(
+          new OpenAIResponsesLanguageModel(modelId, {
+            provider: `${CHERRYIN_PROVIDER_NAME}.openai`,
+            url,
+            headers: () => ({
+              ...getJsonHeaders(),
+              ...settings.headers
+            }),
+            fetch
+          })
+        )
     }
   }
 
@@ -525,14 +532,16 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
     })
 
   const createResponsesModel = (modelId: string) =>
-    new OpenAIResponsesLanguageModel(modelId, {
-      provider: `${CHERRYIN_PROVIDER_NAME}.responses`,
-      url,
-      headers: () => ({
-        ...getJsonHeaders()
-      }),
-      fetch
-    })
+    wrapOpenAIUsageModel(
+      new OpenAIResponsesLanguageModel(modelId, {
+        provider: `${CHERRYIN_PROVIDER_NAME}.responses`,
+        url,
+        headers: () => ({
+          ...getJsonHeaders()
+        }),
+        fetch
+      })
+    )
 
   const createImageModel = (modelId: string, settings: OpenAIProviderSettings = {}) => {
     if (endpointType === 'gemini' || isGoogleImageModel(modelId)) {

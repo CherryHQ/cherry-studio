@@ -815,3 +815,57 @@ describe('CherryIN Gemini parallel tool call IDs', () => {
     }
   })
 })
+
+describe('CherryIN Responses cache usage normalization', () => {
+  it('leaves cacheRead and noCache undefined when input_tokens_details is omitted and preserves explicit zero', async () => {
+    const makeResponse = (usage: Record<string, unknown>) =>
+      Response.json({
+        id: 'resp_1',
+        object: 'response',
+        created_at: 1,
+        status: 'completed',
+        model: 'gpt-4o',
+        output: [
+          {
+            id: 'msg_1',
+            type: 'message',
+            role: 'assistant',
+            status: 'completed',
+            content: [{ type: 'output_text', text: 'ok', annotations: [] }]
+          }
+        ],
+        usage
+      })
+
+    const fetch: typeof globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(makeResponse({ input_tokens: 100, output_tokens: 10, total_tokens: 110 }))
+      .mockResolvedValueOnce(
+        makeResponse({
+          input_tokens: 100,
+          output_tokens: 10,
+          total_tokens: 110,
+          input_tokens_details: { cached_tokens: 0 }
+        })
+      )
+
+    const model = createCherryIn({ apiKey: 'test-key', fetch }).responses('gpt-4o')
+    const prompt: LanguageModelV3CallOptions['prompt'] = [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }]
+
+    const missing = await model.doGenerate({ prompt })
+    expect(missing.usage.inputTokens).toEqual({
+      total: 100,
+      noCache: undefined,
+      cacheRead: undefined,
+      cacheWrite: undefined
+    })
+
+    const zero = await model.doGenerate({ prompt })
+    expect(zero.usage.inputTokens).toEqual({
+      total: 100,
+      noCache: 100,
+      cacheRead: 0,
+      cacheWrite: undefined
+    })
+  })
+})

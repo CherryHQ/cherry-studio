@@ -25,7 +25,12 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3, Reran
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { createIdGenerator, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
-import { applyReasoningModelMaxTokensConversion, OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
+import {
+  applyReasoningModelMaxTokensConversion,
+  convertOpenAICompatibleChatUsage,
+  OpenAICompatibleRerankingModel,
+  wrapOpenAIUsageModel
+} from '@cherrystudio/ai-sdk-provider'
 
 export const NEWAPI_PROVIDER_NAME = 'newapi' as const
 const generateGeminiId = createIdGenerator({ prefix: NEWAPI_PROVIDER_NAME })
@@ -103,12 +108,14 @@ export function createNewApi(options: NewApiProviderSettings = {}): NewApiProvid
   }
 
   const createResponsesModel = (modelId: string) =>
-    new OpenAIResponsesLanguageModel(modelId, {
-      provider: `${NEWAPI_PROVIDER_NAME}.openai-response`,
-      url,
-      headers: authHeaders,
-      fetch: customFetch
-    })
+    wrapOpenAIUsageModel(
+      new OpenAIResponsesLanguageModel(modelId, {
+        provider: `${NEWAPI_PROVIDER_NAME}.openai-response`,
+        url,
+        headers: authHeaders,
+        fetch: customFetch
+      })
+    )
 
   const createCompatibleModel = (modelId: string) =>
     new OpenAICompatibleChatLanguageModel(modelId, {
@@ -116,7 +123,8 @@ export function createNewApi(options: NewApiProviderSettings = {}): NewApiProvid
       url,
       headers: authHeaders,
       fetch: customFetch,
-      transformRequestBody: applyReasoningModelMaxTokensConversion
+      transformRequestBody: applyReasoningModelMaxTokensConversion,
+      convertUsage: convertOpenAICompatibleChatUsage
     })
 
   const createChatModel = (modelId: string): LanguageModelV3 => {

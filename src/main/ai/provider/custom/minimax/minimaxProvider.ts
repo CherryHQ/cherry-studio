@@ -3,6 +3,8 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3 } from
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
+import { convertOpenAICompatibleChatUsage } from '@cherrystudio/ai-sdk-provider'
+
 import { MinimaxImageModel } from './minimaxImageModel'
 
 export const MINIMAX_PROVIDER_NAME = 'minimax' as const
@@ -42,7 +44,8 @@ export function createMinimaxProvider(settings: MinimaxProviderSettings = {}): M
       url,
       headers,
       fetch: customFetch,
-      includeUsage: settings.includeUsage
+      includeUsage: settings.includeUsage,
+      convertUsage: convertOpenAICompatibleChatUsage
     })
 
   const createEmbeddingModel = (modelId: string) =>

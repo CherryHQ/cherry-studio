@@ -76,7 +76,11 @@ const AzureExtension = ProviderExtension.create({
   aliases: ['azure-openai'] as const,
   supportsImageGeneration: true,
   create: async (settings): Promise<ProviderV3> => {
-    const provider = (await import('@ai-sdk/azure')).createAzure(settings)
+    const [{ createAzure }, { wrapOpenAIUsageProvider }] = await Promise.all([
+      import('@ai-sdk/azure'),
+      import('@cherrystudio/ai-sdk-provider')
+    ])
+    const provider = wrapOpenAIUsageProvider(createAzure(settings))
     // Default to chat mode (AI SDK defaults to responses API)
     const wrapper = customProvider({
       fallbackProvider: {
@@ -100,7 +104,13 @@ const AzureExtension = ProviderExtension.create({
       name: 'Azure OpenAI Responses',
       // AI SDK defaults to responses API, so createAzure(settings) without
       // the chat override (used in base `create`) gives us Responses API behavior.
-      transform: async (_provider, settings) => (await import('@ai-sdk/azure')).createAzure(settings),
+      transform: async (_provider, settings) => {
+        const [{ createAzure }, { wrapOpenAIUsageProvider }] = await Promise.all([
+          import('@ai-sdk/azure'),
+          import('@cherrystudio/ai-sdk-provider')
+        ])
+        return wrapOpenAIUsageProvider(createAzure(settings))
+      },
       toolFactories: {
         webSearch:
           (provider: AzureOpenAIProvider) =>
@@ -161,7 +171,13 @@ const CherryInExtension = ProviderExtension.create({
 const DeepSeekExtension = ProviderExtension.create({
   name: 'deepseek',
   supportsImageGeneration: false,
-  create: async (settings) => (await import('@ai-sdk/deepseek')).createDeepSeek(settings)
+  create: async (settings) => {
+    const [{ createDeepSeek }, { wrapOpenAIUsageProvider }] = await Promise.all([
+      import('@ai-sdk/deepseek'),
+      import('@cherrystudio/ai-sdk-provider')
+    ])
+    return wrapOpenAIUsageProvider(createDeepSeek(settings))
+  }
 } as const satisfies ProviderExtensionConfig<DeepSeekProviderSettings, ProviderV3, 'deepseek'>)
 
 const GoogleExtension = ProviderExtension.create({
@@ -190,15 +206,14 @@ const OpenAICompatibleExtension = ProviderExtension.create({
     if (!settings) {
       throw new Error('OpenAI Compatible provider requires settings')
     }
-    const [{ createOpenAICompatible }, { applyReasoningModelMaxTokensConversion }] = await Promise.all([
-      import('@ai-sdk/openai-compatible'),
-      import('@cherrystudio/ai-sdk-provider')
-    ])
-    const { transformRequestBody } = settings
+    const [{ createOpenAICompatible }, { applyReasoningModelMaxTokensConversion, convertOpenAICompatibleChatUsage }] =
+      await Promise.all([import('@ai-sdk/openai-compatible'), import('@cherrystudio/ai-sdk-provider')])
+    const { transformRequestBody, convertUsage } = settings
     return createOpenAICompatible({
       ...settings,
       transformRequestBody: (args) =>
-        applyReasoningModelMaxTokensConversion(transformRequestBody ? transformRequestBody(args) : args)
+        applyReasoningModelMaxTokensConversion(transformRequestBody ? transformRequestBody(args) : args),
+      convertUsage: convertUsage ?? convertOpenAICompatibleChatUsage
     })
   },
   createRerankingModel: (modelId, settings) => {
@@ -213,7 +228,13 @@ const OpenAIExtension = ProviderExtension.create({
   name: 'openai',
   aliases: ['openai-response'] as const,
   supportsImageGeneration: true,
-  create: async (settings) => (await import('@ai-sdk/openai')).createOpenAI(settings),
+  create: async (settings) => {
+    const [{ createOpenAI }, { wrapOpenAIUsageProvider }] = await Promise.all([
+      import('@ai-sdk/openai'),
+      import('@cherrystudio/ai-sdk-provider')
+    ])
+    return wrapOpenAIUsageProvider(createOpenAI(settings))
+  },
   toolFactories: {
     webSearch:
       (provider: OpenAIProvider) => (config: NonNullable<Parameters<OpenAIProvider['tools']['webSearch']>[0]>) => ({
@@ -240,7 +261,13 @@ const OpenAIExtension = ProviderExtension.create({
 const OpenRouterExtension = ProviderExtension.create({
   name: 'openrouter',
   supportsImageGeneration: true,
-  create: async (settings) => (await import('@openrouter/ai-sdk-provider')).createOpenRouter(settings),
+  create: async (settings) => {
+    const [{ createOpenRouter }, { wrapOpenAIUsageProvider }] = await Promise.all([
+      import('@openrouter/ai-sdk-provider'),
+      import('@cherrystudio/ai-sdk-provider')
+    ])
+    return wrapOpenAIUsageProvider(createOpenRouter(settings))
+  },
   createRerankingModel: (modelId, settings) =>
     createLazyOpenAICompatibleRerankingModel(modelId, {
       name: 'openrouter',
@@ -265,7 +292,13 @@ const XaiExtension = ProviderExtension.create({
   name: 'xai',
   aliases: ['grok'] as const,
   supportsImageGeneration: true,
-  create: async (settings) => (await import('@ai-sdk/xai')).createXai(settings),
+  create: async (settings) => {
+    const [{ createXai }, { wrapOpenAIUsageProvider }] = await Promise.all([
+      import('@ai-sdk/xai'),
+      import('@cherrystudio/ai-sdk-provider')
+    ])
+    return wrapOpenAIUsageProvider(createXai(settings))
+  },
   variants: [
     {
       suffix: 'responses',

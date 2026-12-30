@@ -3,6 +3,8 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3 } from
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
+import { convertOpenAICompatibleChatUsage } from '@cherrystudio/ai-sdk-provider'
+
 import { createImageGenerationModel, type ImageGenerationTransport } from '../imageGenerationModel'
 import { createPpioTransport, DEFAULT_PPIO_BASE_URL } from './ppioTransport'
 
@@ -71,7 +73,8 @@ export function createPpioProvider(settings: PpioProviderSettings = {}): PpioPro
       provider: `${PPIO_PROVIDER_NAME}.chat`,
       url,
       headers: authHeaders,
-      fetch: customFetch
+      fetch: customFetch,
+      convertUsage: convertOpenAICompatibleChatUsage
     })
 
   const transport = buildPpioTransport(settings)
