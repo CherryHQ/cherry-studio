@@ -54,6 +54,7 @@ import {
   type AgentWorkspaceReferenceItem
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JOB_ERROR_CODES, type JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
+import { isPaPlanMetadata } from '@shared/data/api/schemas/paSchedules'
 import type { CursorPaginationResponse, ListOptions } from '@shared/data/api/types'
 
 import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from './agentTaskDefaults'
@@ -161,7 +162,7 @@ function referencesWorkspace(value: unknown, workspaceId: string): value is Reco
 function findWorkspaceScheduleReferences(schedules: JobScheduleSnapshot[], workspaceId: string) {
   const references: Array<{ schedule: JobScheduleSnapshot; template: Record<string, unknown> }> = []
   for (const schedule of schedules) {
-    if (referencesWorkspace(schedule.jobInputTemplate, workspaceId)) {
+    if (!isPaPlanMetadata(schedule.metadata) && referencesWorkspace(schedule.jobInputTemplate, workspaceId)) {
       references.push({ schedule, template: schedule.jobInputTemplate })
     }
   }
@@ -243,6 +244,7 @@ export class AgentTaskService {
     if (
       !schedule ||
       schedule.type !== AGENT_TASK_TYPE ||
+      isPaPlanMetadata(schedule.metadata) ||
       !isMissedTask(schedule.metadata) ||
       !isPlainRecord(schedule.metadata.missed) ||
       schedule.metadata.missed.jobId !== jobId
@@ -255,6 +257,7 @@ export class AgentTaskService {
 
   /** Delete the schedule; its audit records and conversation links cascade. */
   deleteScheduleTx(tx: DbOrTx, taskId: string): boolean {
+    if (isPaPlanMetadata(jobScheduleService.getByIdTx(tx, taskId)?.metadata)) return false
     return jobScheduleService.deleteTx(tx, taskId)
   }
 
@@ -266,13 +269,20 @@ export class AgentTaskService {
   ): TaskOwnerStateChange {
     const schedules = jobScheduleService
       .listAllTx(tx, { type: AGENT_TASK_TYPE })
-      .filter((schedule) => isPlainRecord(schedule.jobInputTemplate) && schedule.jobInputTemplate.agentId === agentId)
+      .filter(
+        (schedule) =>
+          !isPaPlanMetadata(schedule.metadata) &&
+          isPlainRecord(schedule.jobInputTemplate) &&
+          schedule.jobInputTemplate.agentId === agentId
+      )
     for (const schedule of schedules) this.transitionOwnerTx(tx, schedule, state, now)
     return { scheduleIds: schedules.map((schedule) => schedule.id) }
   }
 
   reconcileOwnerStatesTx(tx: DbOrTx, now: number): TaskOwnerStateChange {
-    const schedules = jobScheduleService.listAllTx(tx, { type: AGENT_TASK_TYPE })
+    const schedules = jobScheduleService
+      .listAllTx(tx, { type: AGENT_TASK_TYPE })
+      .filter((schedule) => !isPaPlanMetadata(schedule.metadata))
     const missedJobs = schedules.flatMap((schedule) => {
       const missed = schedule.metadata.missed
       return isPlainRecord(missed) && typeof missed.jobId === 'string' ? [missed.jobId] : []
@@ -424,7 +434,7 @@ export class AgentTaskService {
 
   getTaskById(taskId: string): TaskWithRevision | null {
     const snapshot = jobScheduleService.getById(taskId)
-    if (!snapshot || snapshot.type !== AGENT_TASK_TYPE) return null
+    if (!snapshot || snapshot.type !== AGENT_TASK_TYPE || isPaPlanMetadata(snapshot.metadata)) return null
     const template = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
     if (!template || !this.getActiveAgentIds([template.agentId]).has(template.agentId)) return null
     return this.toScheduledTaskEntity(snapshot, agentSessionService.getByTaskScheduleId(snapshot.id)?.id ?? null)
@@ -540,6 +550,7 @@ export class AgentTaskService {
 
     const candidates = all.filter((s) => {
       if (scheduleSet && !scheduleSet.has(s.id)) return false
+      if (isPaPlanMetadata(s.metadata)) return false
       const template = normalizeAgentTaskTemplate(s.jobInputTemplate)
       if (!template) return false
       if (agentId !== undefined && template.agentId !== agentId) return false
@@ -678,6 +689,7 @@ export class AgentTaskService {
   }
 
   getTaskLogs(taskId: string, options: ListOptions = {}): { logs: TaskRunLogEntity[]; total: number } {
+    if (isPaPlanMetadata(jobScheduleService.getById(taskId)?.metadata)) return { logs: [], total: 0 }
     const { runs, total } = agentTaskRunService.listByTask(taskId, options)
     return { logs: runs.map((run) => this.toTaskRunLogEntity(run)), total }
   }

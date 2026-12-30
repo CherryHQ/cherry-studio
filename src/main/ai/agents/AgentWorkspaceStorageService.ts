@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, existsSync, lstatSync, openSync, realpathSync, unlinkSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
 import { readdir, readlink, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -203,6 +203,55 @@ export class AgentWorkspaceStorageService extends BaseService {
             `Workspace path '${trimmed}' is in use by an active workspace environment`,
             'Workspace'
           )
+        }
+      }
+    }
+  }
+
+  /** The caller records ownership in the same transaction as the new workspace. */
+  prepareManagedProjectDirectory(): { path: string; discardIfUnused: () => void } {
+    const root = application.getPath('feature.personal_assistant.project_workspaces')
+    const parent = path.dirname(root)
+    mkdirSync(parent, { recursive: true, mode: 0o700 })
+    if (!lstatSync(parent).isDirectory()) throw new Error('Project workspace storage parent must be a real directory')
+    mkdirSync(root, { recursive: true, mode: 0o700 })
+    const rootIdentity = lstatSync(root, { bigint: true })
+    if (!rootIdentity.isDirectory()) throw new Error('Project workspace storage root must be a real directory')
+    const realRoot = realpathSync.native(root)
+    const directory = path.join(root, randomUUID())
+    this.assertWorkspacePathRegistrable(directory)
+    mkdirSync(directory, { mode: 0o700 })
+    const identity = lstatSync(directory, { bigint: true })
+
+    return {
+      path: directory,
+      discardIfUnused: () => {
+        try {
+          const currentRoot = lstatSync(root, { bigint: true })
+          const current = lstatSync(directory, { bigint: true })
+          if (
+            !currentRoot.isDirectory() ||
+            currentRoot.dev !== rootIdentity.dev ||
+            currentRoot.ino !== rootIdentity.ino ||
+            realpathSync.native(root) !== realRoot ||
+            !current.isDirectory() ||
+            current.dev !== identity.dev ||
+            current.ino !== identity.ino
+          )
+            return
+
+          const target = resolvePathVariantsSafe(directory)
+          const claims = [
+            ...agentWorkspaceService.listStorageClaims().map((workspace) => workspace.path),
+            ...agentWorkspaceEnvironmentService.listActivePaths()
+          ]
+          const contains = (candidate: string) => containsResolvedPath(target, resolvePathVariantsSafe(candidate))
+          if (claims.some(contains) || this.inUse(contains)) return
+          rmdirSync(directory)
+        } catch (error) {
+          if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+            logger.warn('Could not discard unused project workspace directory', { directory, error })
+          }
         }
       }
     }

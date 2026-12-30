@@ -4,8 +4,10 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { resolveSessionModel } from '@data/services/coordinatorModel'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
+import { resolveSessionAgentSettings } from '@data/services/paSettings'
 import { providerService } from '@data/services/ProviderService'
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
@@ -83,16 +85,16 @@ export async function capturePiConnectionSnapshot(
     const agent = agentService.getAgent(agentId)
     // A cleared agent default still routes when the caller passes the session's
     // own override — only a session with no effective model is unroutable.
-    const modelId = requestedModelId ?? agent?.model
+    const modelId = requestedModelId ?? (agent && resolveSessionModel(sessionId, agent, session.model))
     if (!session?.agentId || session.agentId !== agentId || !agent || !modelId) {
       throw new PiInvalidConnectionSnapshotError(`Invalid Pi session snapshot: ${sessionId}`)
     }
 
-    return { session, agent, modelId }
+    return { session, modelId, ...resolveSessionAgentSettings(sessionId, agent) }
   }
   // Re-read the binding after asynchronous discovery. Only the final snapshot needs prompts and skills.
   if (warmCatalogs) await warmAgentMcpToolCatalogs(readSource().agent.mcps ?? [])
-  const { session, agent, modelId } = readSource()
+  const { session, agent, modelId, settings } = readSource()
   const parsed = parseUniqueModelId(modelId)
   const provider = providerService.getByProviderId(parsed.providerId)
   const catalogModel = modelService.getByKey(parsed.providerId, parsed.modelId)
@@ -101,7 +103,12 @@ export async function capturePiConnectionSnapshot(
       ? { ...catalogModel, contextWindow: resolveAgentContextWindow(catalogModel) }
       : catalogModel
   const linkedChannel = resolveLinkedNotifyChannel(sessionId, agent.id)
-  const { enabledSkills, workspaceSkillPaths } = await listPiSessionSkillSources(agent, session, linkedChannel !== null)
+  const { enabledSkills, workspaceSkillPaths } = await listPiSessionSkillSources(
+    agent,
+    session,
+    linkedChannel !== null,
+    settings
+  )
   const mcpServerSnapshots = new Map<string, ReturnType<typeof mcpServerService.findByIdOrName>>()
   const mcpServers = (agent.mcps ?? []).map((idOrName) => {
     const server = mcpServerService.findByIdOrName(idOrName)

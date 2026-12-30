@@ -74,6 +74,7 @@ import { isMcpCancellation } from './mcpAbort'
 import { getMcpAppResourceUri, isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
 import { mcpPackageService } from './McpPackageService'
 import { resolveMcpRequestOptions } from './mcpRequestOptions'
+import { getMcpServerKey } from './mcpServerKey'
 import { mcpTransportKind } from './mcpTransportKind'
 import { McpOAuthCoordinator } from './oauth/McpOAuthCoordinator'
 import { deleteOAuthStorage, oauthServerUrlHash } from './oauth/storage'
@@ -464,27 +465,7 @@ export class McpRuntimeService extends BaseService {
   }
 
   public getServerKey(server: McpServer): string {
-    const fingerprint = crypto
-      .createHash('sha256')
-      .update(
-        JSON.stringify({
-          type: server.type,
-          baseUrl: server.baseUrl,
-          command: server.command,
-          args: Array.isArray(server.args) ? server.args : [],
-          registryUrl: server.registryUrl,
-          dxtPath: server.dxtPath,
-          cwd: server.cwd || server.dxtPath,
-          env: server.env,
-          headers: server.headers
-        })
-      )
-      .digest('hex')
-
-    return JSON.stringify({
-      id: server.id,
-      fingerprint
-    })
+    return getMcpServerKey(server)
   }
 
   private isServerConfigCurrent(serverId: string, serverKey: string): boolean {

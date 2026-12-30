@@ -16,6 +16,11 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { type AgentSessionForkResources, writeForkResources } from './resources'
 
+const protectedCheckoutState = z.object({
+  preserveChangesOnRollback: z.literal(true),
+  rollbackHeadOid: z.string().min(1)
+})
+
 type EnvironmentJournal = NonNullable<AgentSessionForkResources['provisionedEnvironment']>
 
 export function forkDirectoryIdentity(path: string): string | undefined {
@@ -35,22 +40,30 @@ function assertUnclaimed(path: string) {
 }
 
 export async function provisionForkEnvironment(
-  source: ReturnType<AgentSessionForkService['read']>,
+  source: { workspace: { path: string }; environment: ReturnType<AgentSessionForkService['read']>['environment'] },
   target: Extract<AgentSessionForkTargetEnvironment, { kind: 'provision' }>,
   operation: ForkProvisioning,
   resources: AgentSessionForkResources,
   operationId: string,
-  reservations: DisposableStack
+  reservations: DisposableStack,
+  protectedCheckout = false
 ): Promise<ProvisionedForkEnvironment> {
   const { pluginId, provisionerId } = target
   async function prepareDirectory(path: string, state: unknown) {
     const directory = AbsoluteFilePathSchema.parse(normalizeEnvironmentPath(path))
-    await operation.validateState(state)
+    const validated = await operation.validateState(state)
+    if (protectedCheckout) protectedCheckoutState.parse(validated)
     operation.signal.throwIfAborted()
     if (resources.provisionedEnvironment) throw new AgentSessionForkError('workspace_changed')
     assertUnclaimed(directory)
     reservations.defer(application.get('AgentWorkspaceStorageService').reserveEnvironmentPath(directory))
-    const journal: EnvironmentJournal = { pluginId, provisionerId, path: directory, state: z.json().parse(state) }
+    const journal: EnvironmentJournal = {
+      pluginId,
+      provisionerId,
+      path: directory,
+      state: z.json().parse(state),
+      ...(protectedCheckout && { protectedCheckout: true })
+    }
     resources.provisionedEnvironment = journal
     try {
       await writeForkResources(resources)
@@ -85,6 +98,7 @@ export async function provisionForkEnvironment(
   const directory = AbsoluteFilePathSchema.parse(normalizeEnvironmentPath(result.path))
   const journal = resources.provisionedEnvironment
   const state = await operation.validateState(result.state)
+  if (protectedCheckout) protectedCheckoutState.extend({ rollbackAdminIdentity: z.string().min(1) }).parse(state)
   if (!journal?.identity || journal.path !== directory || forkDirectoryIdentity(directory) !== journal.identity)
     throw new AgentSessionForkError('workspace_changed')
   assertUnclaimed(directory)
@@ -106,6 +120,7 @@ export async function rollbackForkEnvironment(
   operation: ForkProvisioning
 ): Promise<void> {
   const state = await operation.validateState(environment.state)
+  if (environment.protectedCheckout) protectedCheckoutState.parse(state)
   assertUnclaimed(environment.path)
   const identity = forkDirectoryIdentity(environment.path)
   // A missing directory does not release other resources acquired after prepareDirectory.

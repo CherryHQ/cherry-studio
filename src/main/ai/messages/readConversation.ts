@@ -5,6 +5,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { messageService } from '@data/services/MessageService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { topicService } from '@data/services/TopicService'
+import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import { AgentSessionMessagesListQuerySchema } from '@shared/data/api/schemas/agentSessionMessages'
@@ -78,7 +79,14 @@ function tryCandidate(
 function identifyConversation(sessionId: string): ConversationCandidate {
   const candidates = [
     tryCandidate(() => topicService.getById(sessionId), 'topic', sessionId),
-    tryCandidate(() => agentSessionService.getById(sessionId), 'agent', sessionId),
+    tryCandidate(
+      () => {
+        assertSessionAccess(sessionId, ordinarySessionAccess)
+        return agentSessionService.getById(sessionId)
+      },
+      'agent',
+      sessionId
+    ),
     temporaryChatService.hasTopic(sessionId) ? { source: 'temporary' as const, sessionId } : null
   ].filter((candidate): candidate is ConversationCandidate => candidate !== null)
 
@@ -150,7 +158,7 @@ function readExactMessage(
       return message
     }
     case 'agent':
-      return agentSessionMessageService.getSessionMessage(candidate.sessionId, messageId)
+      return agentSessionMessageService.getSessionMessage(candidate.sessionId, messageId, { visibility: 'external' })
   }
 }
 
@@ -197,7 +205,8 @@ function readConversationPage(candidate: ConversationCandidate, input: ReadConve
   if (candidate.source === 'agent') {
     const result = agentSessionMessageService.listSessionMessages(candidate.sessionId, {
       cursor: input.cursor,
-      limit: input.limit
+      limit: input.limit,
+      visibility: 'external'
     })
     return {
       source: 'agent' as const,

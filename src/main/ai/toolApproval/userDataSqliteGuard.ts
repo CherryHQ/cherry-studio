@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { application } from '@application'
+import { normalizePiNativePathInput } from '@main/ai/utils/piNativePath'
 import type { AgentType } from '@shared/data/api/schemas/agents'
 
 import { type CommandDialect, type CommandWord, resolveInvocationCommands } from './commandPolicy'
@@ -10,7 +11,6 @@ import { type CommandDialect, type CommandWord, resolveInvocationCommands } from
 const SQLITE_FILE_PATTERN = /\.(?:db|sqlite)(?:-(?:journal|shm|wal))?$/i
 const DATABASE_SIDECARS = ['-wal', '-shm', '-journal'] as const
 const BUNDLED_INTERPRETER_PATTERN = /^(?:python(?:\d+(?:\.\d+)*)?|node|bun)(?:\.exe)?$/i
-const PI_UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g
 
 interface ToolBinding {
   readonly pathFields: Readonly<Record<string, string>>
@@ -68,12 +68,6 @@ interface FileIdentity {
 }
 
 type PathClassification = 'protected' | 'safe' | 'invalid'
-
-/** Match Pi's file-tool preprocessing before policy or containment checks. */
-export function normalizePiNativePathInput(value: string): string {
-  const normalized = value.replace(PI_UNICODE_SPACES, ' ')
-  return normalized.startsWith('@') ? normalized.slice(1) : normalized
-}
 
 export async function evaluateUserDataSqliteGuard(
   input: UserDataSqliteGuardInput

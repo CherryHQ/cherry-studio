@@ -11,6 +11,7 @@ import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { McpResource, McpTool } from '@shared/types/mcp'
 
 import type { McpInteractionContext, McpResourceObservation } from './connections/McpConnection'
+import { getMcpServerKey } from './mcpServerKey'
 import { mcpLegacyResult } from './toolResult'
 
 const logger = loggerService.withContext('McpBridge')
@@ -18,6 +19,8 @@ const logger = loggerService.withContext('McpBridge')
 export interface McpBridgeOptions {
   interactionContext?: McpInteractionContext
   audience?: 'model'
+  /** Require the mounted connection configuration for tool dispatch. */
+  pinServer?: boolean
   /**
    * Declare `tools.listChanged` and relay cache updates as `tools/list_changed`.
    *
@@ -84,13 +87,14 @@ function toSdkResourceContents(content: McpResource): ReadResourceResult['conten
 export function createMcpBridgeServer(
   mcpId: string,
   serverSnapshot?: McpServerEntity,
-  { listChanged = true, interactionContext, audience }: McpBridgeOptions = {}
+  { listChanged = true, interactionContext, audience, pinServer }: McpBridgeOptions = {}
 ): Server {
   const serverConfig = serverSnapshot ?? mcpServerService.findByIdOrName(mcpId)
   if (!serverConfig) {
     throw new Error(`MCP server not found: ${mcpId}`)
   }
 
+  const expectedServerKey = pinServer ? getMcpServerKey(serverConfig) : undefined
   const server = new Server(
     { name: serverConfig.name, version: '0.1.0' },
     // `listChanged` is load-bearing twice over: the SDK client only attaches its re-list
@@ -265,6 +269,10 @@ export function createMcpBridgeServer(
     try {
       logger.debug('MCP bridge: calling tool', { mcpId, tool: request.params.name })
       const taskService = interactionContext?.sessionId ? application.getExisting?.('McpTaskService') : undefined
+      // The linked transport can yield after approval. Both runtime entries bind their server synchronously.
+      if (expectedServerKey && getMcpServerKey(mcpServerService.getById(serverConfig.id)) !== expectedServerKey) {
+        throw new Error('The MCP server configuration changed before dispatch.')
+      }
       const result = taskService
         ? await taskService.callToolWithTaskSupport({
             serverId: serverConfig.id,

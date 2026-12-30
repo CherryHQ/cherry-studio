@@ -39,7 +39,7 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
       agentSessionService.getConversationById(params.sessionId)
       const parsed = SelectAgentSessionBranchSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
-      agentSessionMessageService.selectBranch(params.sessionId, parsed.data.messageId)
+      agentSessionMessageService.selectBranch(params.sessionId, parsed.data.messageId, 'desktop')
     }
   },
   '/agent-sessions/:sessionId/messages': {
@@ -48,7 +48,10 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
       const session = agentSessionService.getConversationById(params.sessionId)
       const parsed = AgentSessionMessagesListQuerySchema.safeParse(query ?? {})
       if (!parsed.success) throw toDataApiError(parsed.error)
-      const response = agentSessionMessageService.listSessionMessages(params.sessionId, parsed.data)
+      const response = agentSessionMessageService.listSessionMessages(params.sessionId, {
+        ...parsed.data,
+        visibility: parsed.data.view === 'export' ? 'external' : 'desktop'
+      })
       const actions = readHistoryActions(
         params.sessionId,
         response.items.map((item) => item.id),
@@ -68,7 +71,10 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
       const session = agentSessionService.getConversationById(sessionId)
       const parsed = AgentSessionMessageReadQuerySchema.safeParse(query ?? {})
       if (!parsed.success) throw toDataApiError(parsed.error)
-      const row = agentSessionMessageService.getSessionMessage(sessionId, messageId, parsed.data)
+      const row = agentSessionMessageService.getSessionMessage(sessionId, messageId, {
+        ...parsed.data,
+        visibility: 'desktop'
+      })
       if (!parsed.data.deferToolOutputs) return row
       return { ...row, historyActions: readHistoryActions(sessionId, [messageId], session).get(messageId) }
     },
@@ -77,12 +83,12 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
       agentSessionService.getConversationById(params.sessionId)
       const parsed = UpdateAgentSessionMessageSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
-      return agentSessionMessageService.updateSessionMessage(params.sessionId, params.messageId, parsed.data)
+      return agentSessionMessageService.updateSessionMessage(params.sessionId, params.messageId, parsed.data, 'desktop')
     },
 
     DELETE: async ({ params }) => {
       agentSessionService.getConversationById(params.sessionId)
-      agentSessionMessageService.deleteSessionMessage(params.sessionId, params.messageId)
+      agentSessionMessageService.deleteSessionMessage(params.sessionId, params.messageId, 'desktop')
       return undefined
     }
   }
