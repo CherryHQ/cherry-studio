@@ -6,11 +6,11 @@ English | [中文](2026-12-22-new-user-scripted-guide.zh.md)
 
 ## Problem
 
-A new user who signs in to Cherry Cloud during onboarding lands on the Work page in an empty conversation that says "What would you like to do today?". Nothing tells them that Cherry Assistant can work on the files on their computer, and nothing shows it.
+A new user who signs in to Cherry Cloud during onboarding lands on the Work page in an empty conversation that says "What should we work on today?". Nothing tells them that Cherry Assistant can work on the files on their computer, and nothing shows it.
 
 The previous version of this note proposed one fixed sentence and three buttons that filled the composer (summarize a file, organize meeting notes, improve some writing). All three end in text in the chat, which any web chatbot can produce, so they do not show what an Agent adds.
 
-Showing it safely needs more than copy. In the default permission mode, a command that moves files outside the working directory by absolute path runs without asking. A guide that invites the user to tidy their Downloads folder cannot ship on that behavior.
+Showing it safely needs more than copy. Cherry Assistant starts in the `auto` permission mode (Approve for Me). There, a command that moves files outside the working directory by absolute path runs without asking. A guide that invites the user to tidy their Downloads folder cannot ship on that behavior.
 
 ## Proposal
 
@@ -53,7 +53,7 @@ After a real plan, the app offers 就这么整理 / Go ahead (就这么改 for r
 ### How the choices behave
 
 - Choices are buttons below the latest message. Picking one before the first send adds it as the user's message, followed by the preset reply. The reply first shows 正在输入 / Typing. The existing "Thinking" indicator is reserved for real runs.
-- Picking a task fills the composer and sends nothing. A draft that is still exactly the guide's own text is replaced or cleared without asking. A draft the user wrote or edited is replaced only after the confirmation `requestComposerPrefill` already shows.
+- Picking a task fills the composer and sends nothing. A draft that is still exactly the guide's own text is replaced or cleared without asking. A draft the user wrote or edited is replaced only after the confirmation `requestComposerPrefill` already shows, unless the user turned that confirmation off.
 - 选发票 opens the existing file picker and attaches the files. 选文件夹 opens the existing folder picker and writes the path after "Folder:".
 - The user can type at any time. Sending their own text goes straight to the model, and the choices disappear.
 - Every group of choices ends with ×. It removes the choices and ends the guide without adding a message. If the guide's request is still in the composer, sending it still starts the task.
@@ -137,7 +137,7 @@ Each move is recorded before and after it happens, so a crash cannot leave an un
 | Line | How it is kept |
 |---|---|
 | "What's inside the files doesn't, unless I ask you first and you allow it" (tidy, rename) | The script output contract and the content rule, both below |
-| "Move things only once you agree" | `apply` and `undo` ask every time, see Approval |
+| "Move things only once you agree" | `apply` and `undo` ask every time, except in Full Access, see Approval |
 | "Nothing gets deleted" | The script has no delete command, and built-in Agents are already denied permanent deletion |
 | "It can be undone later" | The record and `undo` |
 | "The originals stay as they are" (invoices) | `sheet` creates a new file and refuses an existing path |
@@ -172,7 +172,7 @@ A failed or stopped run, a denied card, and closing the app do not end it.
 
 | Route | While the rule is on |
 |---|---|
-| The skill's script | `scan`, `plan` and `status` run without a card. This covers exactly one direct call: the bundled Bun, the shipped and unmodified script, a known command and its own options. A pipe, a second command, a redirection, an environment variable, a project-level Bun configuration or a changed script makes it an ordinary command |
+| The skill's script | This rule shows no card for `scan`, `plan` and `status`. That covers exactly one direct call: the bundled Bun, the shipped and unmodified script, a known command and its own options. A pipe, a second command, a redirection, an environment variable, a project-level Bun configuration or a changed script makes it an ordinary command |
 | Reading files | Asks, images included, and also inside the working directory, because the user may have picked the folder as a project. Only the skill's own files and the plan, record and list of this task are exempt |
 | Terminal commands | Every other command asks, read-only ones too. So does reading a terminal the user has open |
 | Subagents and code mode | Starting them does not ask. They reach files only through tool calls, and each of those passes the same gate |
@@ -206,9 +206,9 @@ Allowing covers that one call and is never remembered for the next. The app and 
 
 ### Approval
 
-**Prerequisite.** #30986 makes commands that move or rename something outside the working directory ask in the default mode, however the path is written. The guide does not ship without it, and this note does not repeat its design. The content rule and the script recognition below are additions to the same gate and the same card. A call that several rules match shows one card.
+**Prerequisite.** #30986 makes commands that move or rename something outside the working directory ask in `auto`, however the path is written. The guide does not ship without it, and this note does not repeat its design. The content rule and the script recognition below are additions to the same gate and the same card. A call that several rules match shows one card.
 
-**The skill's own commands.** #30986 judges the command text, and a script call does not show that it moves files. Main therefore recognizes this skill's script by its installed path. `scan`, `plan`, `status` and `sheet` run without a card. `apply`, `undo` and any call Main cannot parse ask every time. The command names the plan file and its digest. Main and the script both check the digest, so a plan that changed after approval does not run. In Full Access, `apply` and `undo` run without a card, like other moves.
+**The skill's own commands.** #30986 judges the command text, and a script call does not show that it moves files. Main therefore recognizes this skill's script by its installed path. In `auto`, `scan`, `plan`, `status` and `sheet` run without a card, and `apply`, `undo` and any call Main cannot parse ask every time. Recognizing the script never removes a prompt the mode itself shows: in `default` (Ask Before Acting) every command asks, these included. The command names the plan file and its digest. Main and the script both check the digest, so a plan that changed after approval does not run. In Full Access, `apply` and `undo` run without a card, like other moves.
 
 **The card.** Today it shows the raw command. For this skill it starts with one sentence that Main builds from the saved plan, never from the model's text:
 
@@ -294,13 +294,13 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 
 - AC1 — After onboarding ends through Cherry Cloud sign-in with a usable model that supports tool calls, the Work page shows the greeting and its four choices once, with no model request; it does not start after any other way of ending onboarding or after a later sign-in. (verification: Electron)
 - AC2 — Every choice before the first send adds the user's message and the matching preset line, shows Typing rather than Thinking, and makes no model request. (verification: renderer)
-- AC3 — Choosing a task fills the composer without sending; untouched guide text is replaced without asking, and text the user wrote or edited only after confirmation. (verification: renderer)
+- AC3 — Choosing a task fills the composer without sending; untouched guide text is replaced without asking, and text the user wrote or edited only after confirmation, unless the user turned that confirmation off. (verification: renderer)
 - AC4 — Sending any message, choosing to look around, or pressing × removes the preset choices for good; closing the app midway keeps the conversation and the current choices, and deleting the conversation does not bring the greeting back. (verification: Electron)
 - AC5 — The first real request contains the preset lines as earlier history, and a failed first send can be retried in the same conversation. (verification: unit)
 - AC6 — Preset messages offer no regenerate, edit or fork; a conversation holding only preset messages still allows choosing a project, gets an automatic title after the first send, and shows no context handoff notice. (verification: renderer)
 - AC7 — The script never overwrites, deletes or follows a link, and skips and reports files that are still downloading, in use or changed since the plan, on macOS and Windows. (verification: unit)
 - AC8 — When `apply` is stopped or fails midway, `status` lists exactly the files already moved, and `undo` puts them back or reports the ones it left. (verification: unit)
-- AC9 — `apply`, `undo` and unrecognized calls to the script ask for approval in the default mode, read-only commands do not, and a plan changed after approval does not run. (verification: unit)
+- AC9 — In `auto`, the mode Cherry Assistant starts in, `apply`, `undo` and unrecognized calls to the script ask for approval and the other commands do not; in `default` every command still asks; a plan changed after approval does not run. (verification: unit)
 - AC10 — The approval card for this skill first states the operation, file count and folder computed by the app, keeps the command behind View command, and falls back to the current card when the plan cannot be read. (verification: renderer)
 - AC11 — While the content rule is on, file reads, commands, MCP tools, and calls from subagents and code mode ask first in every permission mode unless they are on the fixed list; an unknown call or a failed check asks, and a denied call returns no contents. (verification: unit)
 - AC12 — Tidy and rename run on a computer without Python and make no download, and the invoice sheet opens in Excel or is delivered as a CSV with an explanation. (verification: packaged artifact)
