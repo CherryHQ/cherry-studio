@@ -1,5 +1,15 @@
 import { Check, ChevronDown, GitBranch } from 'lucide-react'
-import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  type ReactNode,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { type State, SWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 
@@ -109,7 +119,9 @@ function VcsRefPickerRootInner({
   const requestGenRef = useRef(0)
   const trimmedQuery = query.trim()
   const trimmedQueryRef = useRef(trimmedQuery)
-  trimmedQueryRef.current = trimmedQuery
+  useLayoutEffect(() => {
+    trimmedQueryRef.current = trimmedQuery
+  }, [trimmedQuery])
   const isDebouncing = trimmedQuery !== '' && trimmedQuery !== debouncedQuery
   const activeQuery = trimmedQuery === '' ? '' : debouncedQuery
 

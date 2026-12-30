@@ -17,18 +17,32 @@ const keyFor = (account: string, pr: AccountPullRequestDetail) =>
   account + '\0' + pr.owner + '/' + pr.repo + '#' + pr.number
 
 export function pageAgent(ctx: ServerPluginContext, adapter: GitHubAdapter) {
+  async function readSession(key: string, id: string) {
+    const session = await ctx.api.agent.sessions.get(id)
+    if (session !== null) return session
+    // Archived sessions are also hidden. Only permanent deletion purges the review stored with the session.
+    if (!(await ctx.storage.entity.get('session', id, 'review', 'last'))) {
+      await ctx.storage.kv.delete(key).catch(() => ctx.logger.warn('Failed to remove a deleted PR session link'))
+    }
+    return null
+  }
   async function sessions(account: string, pr: AccountPullRequestDetail) {
-    const links = await ctx.storage.kv.list(sessionPrefix(account, pr))
-    return [...links]
+    const prefix = sessionPrefix(account, pr)
+    const links = await ctx.storage.kv.list(prefix)
+    const ids = [...links]
       .sort((a, b) => b.record.updatedAt - a.record.updatedAt)
-      .flatMap(({ record }) => (typeof record.value === 'string' ? [record.value] : []))
+      .flatMap(({ key, record: { value } }) => (typeof value === 'string' && key === prefix + value ? [value] : []))
+    // The host confirms deletion after the plugin command returns. Keep failed reads for the drawer to retry.
+    const checks = await Promise.allSettled(ids.map((id) => readSession(prefix + id, id)))
+    return ids.filter((_, index) => {
+      const check = checks[index]
+      return check.status === 'rejected' || check.value !== null
+    })
   }
   async function linked(account: string, pr: AccountPullRequestDetail, id: string) {
     const key = sessionPrefix(account, pr) + id
     if ((await ctx.storage.kv.get(key))?.value !== id) throw new Error('Unlinked session')
-    const session = await ctx.api.agent.sessions.get(id)
-    if (!session) await ctx.storage.kv.delete(key)
-    return session
+    return readSession(key, id)
   }
   async function query(account: string, pr: AccountPullRequestDetail, { method, input }: Queries) {
     if (method === 'agent.list') return ctx.api.agent.list()
