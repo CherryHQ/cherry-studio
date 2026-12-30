@@ -2,7 +2,7 @@ import { AriaComponent } from 'echarts/components'
 import type { EChartsCoreOption, EChartsType, SetOptionOpts } from 'echarts/core'
 import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
 
@@ -68,7 +68,9 @@ export function Echarts({
   const onLegendAllDeselectedChangeRef = useRef(onLegendAllDeselectedChange)
   onLegendAllDeselectedChangeRef.current = onLegendAllDeselectedChange
   const onLegendSelectionChangeRef = useRef(onLegendSelectionChange)
-  onLegendSelectionChangeRef.current = onLegendSelectionChange
+  useLayoutEffect(() => {
+    onLegendSelectionChangeRef.current = onLegendSelectionChange
+  }, [onLegendSelectionChange])
   const timelineIndexRef = useRef(timelineIndex)
   timelineIndexRef.current = timelineIndex
 
