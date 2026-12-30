@@ -18,6 +18,7 @@ import {
   dismissOnboarding,
   selectConversationListOption,
   openConversationListOptions,
+  selectConversationMenuAction,
   selectSidebarApp
 } from '../helpers/navigation'
 import { collectVirtualizedText, revealVirtualized } from '../helpers/virtualList'
@@ -236,7 +237,7 @@ test(...caseDefinition('MP-05'), async ({ app, mainWindow }, testInfo) => {
     await rename.press('Enter')
     await expect(row('QA-renamed')).toBeVisible()
     await row(turns[2].topic.name).click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Pin Conversation', exact: true }).click()
+    await selectConversationMenuAction(page, 'Pin', 'Pin Conversation')
     const ownedRows = () => rows().filter({ hasText: /QA-(?:Existing|A|B|C).*MP-05|QA-renamed/ })
     await expect(ownedRows().first()).toContainText(turns[2].topic.name)
     const assertTurn = async (turn: (typeof turns)[number]) => {
@@ -536,7 +537,7 @@ test(...caseDefinition('MP-43'), async ({ app, mainWindow }, testInfo) => {
       createUniqueModelId(providerId, quickModel)
     )
     await row.click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Generate conversation name', exact: true }).click()
+    await selectConversationMenuAction(page, 'Rename', 'Generate conversation name')
     const namingRequest = await server.nextRequest()
     // The mock only supplies text; the real request must use the quick model and carry the conversation.
     expect(namingRequest.body.model).toBe(quickModel)
@@ -559,7 +560,7 @@ test(...caseDefinition('MP-43'), async ({ app, mainWindow }, testInfo) => {
       createUniqueModelId(providerId, invalidModel)
     )
     await row.click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Generate conversation name', exact: true }).click()
+    await selectConversationMenuAction(page, 'Rename', 'Generate conversation name')
     const failedRequest = await server.nextRequest()
     expect(failedRequest.body.model).toBe(invalidModel)
     failedRequest.fail('MP-43 invalid quick model: model does not exist')
@@ -672,20 +673,20 @@ test(...caseDefinition('MP-44'), async ({ app, mainWindow }, testInfo) => {
     await expect(rows()).toHaveText(chronologicalNames)
     const oldest = topics[0].name
     await row(oldest).click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Pin Conversation', exact: true }).click()
+    await selectConversationMenuAction(page, 'Pin', 'Pin Conversation')
     await expect(chat().getByTestId('topic-list-row').first()).toContainText(oldest)
-    const pinIndicator = row(oldest).getByRole('button', { name: 'Unpin Conversation', exact: true })
-    await expect(pinIndicator).toBeVisible()
-    await expect(pinIndicator).toHaveAttribute('aria-pressed', 'true')
+    const pinnedGroup = chat().locator('[data-ui~="chat.group-header"]').getByText('Pinned', { exact: true })
+    await expect(pinnedGroup).toBeVisible()
     await attachScreenshot('MP-44 pinned conversation at top')
 
     await row(oldest).click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Unpin Conversation', exact: true }).click()
+    await selectConversationMenuAction(page, 'Pin', 'Unpin Conversation')
     await expect(rows()).toHaveText(chronologicalNames)
-    await expect(row(oldest).getByRole('button', { name: 'Pin Conversation', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'false'
-    )
+    await expect(pinnedGroup).toHaveCount(0)
+    await row(oldest).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Pin', exact: true }).press('ArrowRight')
+    await expect(page.getByRole('menuitem', { name: 'Pin Conversation', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
     await attachScreenshot('MP-44 unpinned chronological position')
 
     await page.evaluate(() => window.api.preference.set('topic.tab.display_mode', 'assistant'))

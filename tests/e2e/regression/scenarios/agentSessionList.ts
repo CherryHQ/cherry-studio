@@ -46,6 +46,12 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
   const names = ['MP54 Orchid plans', 'MP54 Cedar notes', 'MP54 Maple review']
   const list = () => page.getByTestId('resource-list-session').filter({ visible: true }).last()
   const row = (name: string) => list().getByTestId('agent-session-row').filter({ hasText: name })
+  const pinAction = async (name: string, label: 'Pin task' | 'Unpin task') => {
+    await row(name).hover()
+    await row(name).getByRole('button', { name: 'More', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Pin', exact: true }).press('ArrowRight')
+    return page.getByRole('menuitem', { name: label, exact: true })
+  }
   const pins = async () => {
     const result = await page.evaluate(() =>
       window.api.dataApi.request({ id: 'mp54-pins', method: 'GET', path: '/pins', params: { entityType: 'session' } })
@@ -157,9 +163,9 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
     await search.fill('')
     await assertUnique()
 
-    await row(names[0]).hover()
-    await row(names[0]).getByRole('button', { name: 'Pin task', exact: true }).click()
-    await expect(row(names[0]).getByRole('button', { name: 'Unpin task', exact: true })).toBeVisible()
+    await (await pinAction(names[0], 'Pin task')).click()
+    await expect(await pinAction(names[0], 'Unpin task')).toBeVisible()
+    await page.keyboard.press('Escape')
     await expect(list().getByTestId('agent-session-row').first()).toContainText(names[0])
     const today = list().getByRole('button', { name: 'Today', exact: true })
     await expect(today).toHaveAttribute('aria-expanded', 'true')
@@ -170,8 +176,7 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
     await today.click()
     await expect(today).toHaveAttribute('aria-expanded', 'true')
     await assertUnique()
-    await row(names[1]).hover()
-    await row(names[1]).getByRole('button', { name: 'Pin task', exact: true }).click()
+    await (await pinAction(names[1], 'Pin task')).click()
     await expect.poll(async () => (await pins()).length).toBe(2)
 
     await row(names[0]).click({ button: 'right' })
@@ -242,19 +247,14 @@ export async function agentSessionList(app: RegressionApp, page: Page, testInfo:
       .toEqual({ by: 'orderKey' })
     await drag(row(secondName), row(names[2]), true)
     await assertUnique()
-    await expect
-      .soft(
-        row(secondName).getByRole('button', { name: 'Unpin task', exact: true }),
-        'Dragging into another group must preserve the pin'
-      )
-      .toBeVisible({ timeout: 2000 })
-    await row(secondName).hover()
-    await row(secondName).getByRole('button', { name: 'Unpin task', exact: true }).click()
+    const unpin = await pinAction(secondName, 'Unpin task')
+    await expect.soft(unpin, 'Dragging into another group must preserve the pin').toBeVisible({ timeout: 2000 })
+    await unpin.click()
     await expect.poll(async () => (await pins()).length).toBe(1)
-    await row(secondName).hover()
-    await row(secondName).getByRole('button', { name: 'Pin task', exact: true }).click()
+    await (await pinAction(secondName, 'Pin task')).click()
     await assertUnique()
-    await expect(row(secondName).getByRole('button', { name: 'Unpin task', exact: true })).toBeVisible()
+    await expect(await pinAction(secondName, 'Unpin task')).toBeVisible()
+    await page.keyboard.press('Escape')
     await expect.poll(async () => (await pins()).length).toBe(2)
     await screenshot('MP-54 restart and drag out back uniqueness')
   } finally {

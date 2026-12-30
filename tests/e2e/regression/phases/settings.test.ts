@@ -23,7 +23,7 @@ import { startMockUpdateServer } from '../../../helpers/http/mockUpdateServer'
 import { expect, test } from '../fixture'
 import { sendChatMarker } from '../helpers/chat'
 import { selectVisibleModel } from '../helpers/models'
-import { selectSidebarApp, dismissOnboarding, openHelpMenu } from '../helpers/navigation'
+import { selectSidebarApp, dismissOnboarding, openHelpMenu, selectConversationMenuAction } from '../helpers/navigation'
 import { closeSettings, openSettingsSection } from '../helpers/settings'
 import { revealVirtualized } from '../helpers/virtualList'
 import { ctrlWheelZoom } from '../scenarios/ctrlWheelZoom'
@@ -921,7 +921,7 @@ test(...caseDefinition('MP-108'), async ({ app, mainWindow: page }, testInfo) =>
       })()
     ])
     await originalRow.click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Generate conversation name', exact: true }).click()
+    await selectConversationMenuAction(page, 'Rename', 'Generate conversation name')
     const naming = await server.nextRequest()
     expect(naming.body.model).toBe(modelIds[1])
     naming.complete('MP108 quick naming')
@@ -931,9 +931,7 @@ test(...caseDefinition('MP-108'), async ({ app, mainWindow: page }, testInfo) =>
     await selectSidebarApp(page, 'Translation')
     const translation = page.locator('[data-ui~="translate.view"]:visible')
     // The translate selector truncates its visible label in a narrow pane; the accessible name keeps the model Id.
-    await expect(
-      translation.locator(`[data-selector-root="true"] > button[aria-label="${modelIds[2]}"]`)
-    ).toBeVisible()
+    await expect(translation.locator(`[data-selector-root="true"] > button[aria-label="${modelIds[2]}"]`)).toBeVisible()
     await page.locator('[data-ui~="translate.input"] textarea').fill('Default model assignment MP108')
     await translation.getByRole('button', { name: 'Translate', exact: true }).click()
     const translated = await server.nextRequest()
@@ -948,9 +946,7 @@ test(...caseDefinition('MP-108'), async ({ app, mainWindow: page }, testInfo) =>
 
     await selectSidebarApp(page, 'Paintings')
     await page.getByRole('button', { name: 'New Image', exact: true }).click()
-    await expect(
-      page.locator('[data-selector-root="true"] > button').filter({ hasText: modelIds[3] })
-    ).toBeVisible()
+    await expect(page.locator('[data-selector-root="true"] > button').filter({ hasText: modelIds[3] })).toBeVisible()
     await screenshot('MP-108 new drawing uses assigned model')
 
     await openSettingsSection(page, 'Default Model')
@@ -967,7 +963,7 @@ test(...caseDefinition('MP-108'), async ({ app, mainWindow: page }, testInfo) =>
     chat = await showTopics()
     const namedRow = chat.getByTestId('topic-list-row').filter({ hasText: 'MP108 quick naming' })
     await namedRow.click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Generate conversation name', exact: true }).click()
+    await selectConversationMenuAction(page, 'Rename', 'Generate conversation name')
     const fallbackNaming = await server.nextRequest()
     expect(fallbackNaming.body.model).toBe(modelIds[0])
     fallbackNaming.complete('MP108 default naming')
