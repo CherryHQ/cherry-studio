@@ -1,4 +1,15 @@
-import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { TFunction } from 'i18next'
+import {
+  type Dispatch,
+  type SetStateAction,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
@@ -76,6 +87,536 @@ const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
 }
 
 const logger = loggerService.withContext('HomeMessageListAdapter')
+
+function getDoctorSubject(message: MessageListItem): DoctorSubjectRef | undefined {
+  const model = getMessageListItemModel(message)
+  return model ? { kind: 'chat', providerId: model.provider, modelId: model.id } : undefined
+}
+
+function openPath(path: string) {
+  return ipcApi.request('system.shell.open_path', path)
+}
+
+const navigateToRoute: NonNullable<MessageListActions['navigateToRoute']> = ({ path, query }) => openRoute(path, query)
+
+function requireChatWriteForTopic(
+  chatWrite: ReturnType<typeof useChatWrite>,
+  actionName: string,
+  topicId: string,
+  t: TFunction
+) {
+  if (chatWrite) return chatWrite
+
+  logger.warn('Chat write action unavailable', {
+    actionName,
+    topicId
+  })
+  throw new Error(t('message.error.operation_unavailable'))
+}
+
+interface HomeMessageListActionsDeps {
+  canStartNewContext: boolean
+  chatWrite: ReturnType<typeof useChatWrite>
+  copyBranchToNewTopicTrigger: (payload: { params: { id: string }; body: { nodeId: string } }) => Promise<unknown>
+  imageActionConsumer?: 'capture'
+  leafCapabilitiesOpenExternalUrl?: MessageListActions['openExternalUrl']
+  messageItems: MessageListItem[]
+  normalInteractionsEnabled: boolean
+  onBindRuntime?: MessageListActions['bindRuntime']
+  onStartBranchDraft?: MessageListActions['startMessageBranch']
+  openChatLinksInRightPanel: boolean
+  panelActions: ReturnType<typeof useOptionalRightPanelActions>
+  partsByMessageId: MessagePartRows
+  refetchTranslationLanguages: () => Promise<unknown>
+  setTranslatingMessageIds: Dispatch<SetStateAction<ReadonlySet<string>>>
+  setTranslationLanguagesRequested: Dispatch<SetStateAction<boolean>>
+  t: TFunction
+  topicId: string
+}
+
+function createHomeMessageListActions(depsRef: { current: HomeMessageListActionsDeps }) {
+  let listRuntime: MessageListRuntime | null = null
+  const translationAbortControllers = new Map<string, AbortController>()
+
+  const setMessageTranslating = (messageId: string, isTranslating: boolean) => {
+    depsRef.current.setTranslatingMessageIds((current) => {
+      if (current.has(messageId) === isTranslating) return current
+
+      const next = new Set(current)
+      if (isTranslating) {
+        next.add(messageId)
+      } else {
+        next.delete(messageId)
+      }
+      return next
+    })
+  }
+
+  const requestTranslationLanguages = () => {
+    depsRef.current.setTranslationLanguagesRequested(true)
+  }
+
+  const retryTranslationLanguages = () => {
+    void depsRef.current.refetchTranslationLanguages()
+  }
+
+  const requireChatWrite = (actionName: string) => {
+    const { chatWrite, t, topicId } = depsRef.current
+    return requireChatWriteForTopic(chatWrite, actionName, topicId, t)
+  }
+
+  const deleteMessage: NonNullable<MessageListActions['deleteMessage']> = (messageId, traceOptions) =>
+    requireChatWrite('deleteMessage').deleteMessage(messageId, traceOptions)
+
+  const consumeTopicImageAction = (runtime: MessageListRuntime, type: TopicImageActionType, data?: Topic) => {
+    const { topicId } = depsRef.current
+    if (data && data.id !== topicId) return
+
+    const requests = consumePendingTopicImageActions(topicId, type)
+    if (requests.length === 0) {
+      void runMessageImageAction(runtime, type)
+      return
+    }
+
+    for (const request of requests) {
+      settleTopicImageActionRequest(request, runMessageImageAction(runtime, type))
+    }
+  }
+
+  const flushPendingTopicImageActions = (runtime: MessageListRuntime) => {
+    flushPendingMessageImageActions({
+      consumePendingActions: consumePendingTopicImageActions,
+      runtime,
+      settleActionRequest: settleTopicImageActionRequest,
+      targetId: depsRef.current.topicId
+    })
+  }
+
+  const bindRuntime = (
+    runtime: MessageListRuntime,
+    topicId: string,
+    imageActionConsumer: 'capture' | undefined,
+    onBindRuntime: MessageListActions['bindRuntime']
+  ) => {
+    listRuntime = runtime
+    const clearBoundRuntime = () => {
+      if (listRuntime === runtime) listRuntime = null
+    }
+    const unbindExternalRuntime = onBindRuntime?.(runtime)
+    if (imageActionConsumer === 'capture') {
+      const unbindCaptureRuntime = bindCaptureMessageImageRuntime({
+        cancelMessage: 'Topic image export was cancelled',
+        consumePendingActions: consumePendingTopicImageActions,
+        rejectPendingActions: rejectPendingTopicImageActions,
+        runtime,
+        settleActionRequest: settleTopicImageActionRequest,
+        targetId: topicId
+      })
+      return () => {
+        unbindCaptureRuntime()
+        clearBoundRuntime()
+        if (typeof unbindExternalRuntime === 'function') {
+          unbindExternalRuntime()
+        }
+      }
+    }
+
+    flushPendingTopicImageActions(runtime)
+
+    const unsubscribes = [
+      EventEmitter.on(EVENT_NAMES.COPY_TOPIC_IMAGE, (data?: TopicImageActionRequest['topic']) =>
+        consumeTopicImageAction(runtime, 'copy', data)
+      ),
+      EventEmitter.on(EVENT_NAMES.EXPORT_TOPIC_IMAGE, (data?: TopicImageActionRequest['topic']) =>
+        consumeTopicImageAction(runtime, 'export', data)
+      )
+    ]
+
+    return () => {
+      unsubscribes.forEach((unsub) => unsub())
+      clearBoundRuntime()
+      if (typeof unbindExternalRuntime === 'function') {
+        unbindExternalRuntime()
+      }
+    }
+  }
+
+  const bindMessageRuntime = (messageId: string, runtime: MessageRuntime, normalInteractionsEnabled: boolean) => {
+    if (!normalInteractionsEnabled) return () => {}
+
+    const unsubscribes = [
+      EventEmitter.on(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, runtime.locateMessage),
+      EventEmitter.on(EVENT_NAMES.EDIT_MESSAGE, (targetId: string) => {
+        if (targetId === messageId) {
+          runtime.startEditing()
+        }
+      })
+    ]
+
+    return () => unsubscribes.forEach((unsub) => unsub())
+  }
+
+  const bindMessageGroupRuntime = (
+    messageIds: string[],
+    runtime: MessageGroupRuntime,
+    normalInteractionsEnabled: boolean
+  ) => {
+    if (!normalInteractionsEnabled) return () => {}
+
+    const unsubscribes = messageIds.map((messageId) =>
+      EventEmitter.on(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, () => runtime.locateMessage(messageId))
+    )
+
+    return () => unsubscribes.forEach((unsub) => unsub())
+  }
+
+  const locateMessage = (messageId: string, highlight?: boolean) => {
+    const runtime = listRuntime
+    if (!runtime) {
+      void EventEmitter.emit(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, highlight)
+      return
+    }
+
+    runtime.locateMessage(messageId)
+    window.requestAnimationFrame(() => {
+      void EventEmitter.emit(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, highlight)
+    })
+  }
+
+  const startNewContext = () => {
+    const { canStartNewContext, t, topicId } = depsRef.current
+    if (!canStartNewContext) return
+
+    void requireChatWrite('startNewContext')
+      .startNewContext()
+      .then(() => {
+        void EventEmitter.emit(EVENT_NAMES.FOCUS_CHAT_COMPOSER, { topicId })
+      })
+      .catch((error) => {
+        logger.error('Failed to update context boundary:', error as Error)
+        toast.error(formatErrorMessageWithPrefix(error, t('message.error.unknown')))
+      })
+  }
+
+  const saveCodeBlock = async (data: { msgBlockId: string; originalContent: string; newContent: string }) => {
+    const { msgBlockId, originalContent, newContent } = data
+    const { t } = depsRef.current
+
+    try {
+      const resolved = resolvePartFromParts(depsRef.current.partsByMessageId, msgBlockId)
+      if (resolved && resolved.part.type === 'text') {
+        const textPart = resolved.part as { text?: string }
+        const { updateCodeBlock } = await import('@renderer/utils/markdown')
+        const updatedText = updateCodeBlock(textPart.text || '', originalContent, newContent)
+        if (updatedText === null) {
+          logger.warn(`Failed to save code block to message block ${msgBlockId}: no unique matching code block`)
+          toast.error(t('code_block.edit.save.failed.label'))
+          return
+        }
+        const allParts = [...(messagePartsAt(depsRef.current.partsByMessageId, resolved.messageId) || [])]
+        allParts[resolved.index] = {
+          ...resolved.part,
+          text: updatedText
+        }
+        await requireChatWrite('saveCodeBlock').editMessage(resolved.messageId, allParts)
+        toast.success(t('code_block.edit.save.success'))
+        return
+      }
+
+      logger.error(`Failed to save code block content to message block ${msgBlockId}: unable to resolve part`)
+      toast.error(t('code_block.edit.save.failed.label'))
+    } catch (error) {
+      logger.error(`Failed to save code block content to message block ${msgBlockId}:`, error as Error)
+      toast.error(formatErrorMessageWithPrefix(error, t('code_block.edit.save.failed.label')))
+    }
+  }
+
+  const abortTool = (toolId: string) => {
+    // Scope must match the registration in mcpTools.ts — provider call ids can
+    // collide across topics, and an unscoped abort must not hit another topic's call.
+    return ipcApi.request('mcp.tool.abort_call', { callId: toolId, scope: depsRef.current.topicId })
+  }
+
+  const removeMessageErrorPart: NonNullable<MessageListActions['removeMessageErrorPart']> = async ({
+    messageId,
+    partId
+  }) => {
+    try {
+      const persistedMessage = await dataApiService.get(`/messages/${messageId}`)
+      const persistedParts = persistedMessage.data.parts ?? []
+      const resolved = resolvePartFromParts({ [messageId]: persistedParts }, partId)
+      if (!resolved || resolved.messageId !== messageId || (resolved.part.type as string) !== 'data-error') return
+
+      await requireChatWrite('removeMessageErrorPart').editMessage(
+        messageId,
+        persistedParts.filter((_, index) => index !== resolved.index)
+      )
+    } catch (error) {
+      logger.error('Failed to remove error part:', error as Error)
+      throw error
+    }
+  }
+
+  const createTranslationUpdater = async (
+    messageId: string,
+    targetLanguage: TranslateLangCode,
+    controller: AbortController,
+    sourceLanguage?: TranslateLangCode
+  ): Promise<{
+    onResponse: (accumulatedText: string) => void
+    waitForPendingUpdates: () => Promise<void>
+    hasPersistedText: () => boolean
+  } | null> => {
+    if (!depsRef.current.topicId) return null
+    const write = requireChatWrite('translateMessage')
+    const isCurrentTranslation = () => translationAbortControllers.get(messageId) === controller
+
+    const currentParts = messagePartsAt(depsRef.current.partsByMessageId, messageId)
+    if (!currentParts) {
+      logger.error(`[createTranslationUpdater] cannot find parts for message: ${messageId}`)
+      return null
+    }
+
+    const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
+    const loadingPart = {
+      type: 'data-translation' as const,
+      data: {
+        content: '',
+        targetLanguage,
+        ...(sourceLanguage && { sourceLanguage })
+      }
+    }
+    await write.editMessage(messageId, [...baseParts, loadingPart])
+    if (!isCurrentTranslation()) return null
+
+    let pendingUpdate = Promise.resolve()
+    let persistedText = false
+
+    const onResponse = (accumulatedText: string) => {
+      if (!isCurrentTranslation()) return
+
+      const translationPart = {
+        type: 'data-translation' as const,
+        data: {
+          content: accumulatedText,
+          targetLanguage,
+          ...(sourceLanguage && { sourceLanguage })
+        }
+      }
+
+      pendingUpdate = pendingUpdate
+        .then(async () => {
+          if (!isCurrentTranslation()) return
+          await write.editMessage(messageId, [...baseParts, translationPart])
+          persistedText = accumulatedText.trim().length > 0
+        })
+        .catch((error) => {
+          logger.error('Failed to update message translation:', error as Error, { messageId })
+        })
+    }
+
+    return {
+      onResponse,
+      waitForPendingUpdates: () => pendingUpdate,
+      hasPersistedText: () => persistedText
+    }
+  }
+
+  const translateMessage: NonNullable<MessageListActions['translateMessage']> = async (
+    messageId,
+    language,
+    sourceText
+  ) => {
+    if (!sourceText.trim()) return
+    const { t } = depsRef.current
+
+    const controller = new AbortController()
+    let translationUpdater: Awaited<ReturnType<typeof createTranslationUpdater>> = null
+    try {
+      translationAbortControllers.get(messageId)?.abort()
+      translationAbortControllers.set(messageId, controller)
+      setMessageTranslating(messageId, true)
+
+      translationUpdater = await createTranslationUpdater(messageId, language.langCode, controller)
+      if (!translationUpdater) {
+        if (translationAbortControllers.get(messageId) === controller) {
+          toast.error(t('message.error.unknown'))
+        }
+        return
+      }
+
+      await translateText(sourceText, language, translationUpdater.onResponse, controller.signal)
+      await translationUpdater.waitForPendingUpdates()
+    } catch (error) {
+      await translationUpdater?.waitForPendingUpdates()
+
+      const wasAborted = isAbortError(error)
+      if (!wasAborted) {
+        logger.error('Message translation failed', error as Error)
+        const message =
+          error instanceof Error && error.message === 'translate.error.not_configured'
+            ? `${t('translate.error.failed')}: ${t('translate.error.not_configured')}`
+            : formatErrorMessageWithPrefix(error, t('translate.error.failed'))
+        toast.error(message)
+      }
+      // Keep already persisted text on Stop, even if the message query has not refreshed yet.
+      if (
+        translationAbortControllers.get(messageId) === controller &&
+        !(wasAborted && translationUpdater?.hasPersistedText())
+      ) {
+        const currentParts = messagePartsAt(depsRef.current.partsByMessageId, messageId)
+        if (currentParts) {
+          const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
+          if (translationUpdater || baseParts.length !== currentParts.length) {
+            try {
+              await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
+            } catch (cleanupError) {
+              logger.error('Failed to clean up translation loading part:', cleanupError as Error, { messageId })
+            }
+          }
+        }
+      }
+    } finally {
+      if (translationAbortControllers.get(messageId) === controller) {
+        translationAbortControllers.delete(messageId)
+        setMessageTranslating(messageId, false)
+      }
+    }
+  }
+
+  const abortMessageTranslation: NonNullable<MessageListActions['abortMessageTranslation']> = (messageId) => {
+    translationAbortControllers.get(messageId)?.abort()
+  }
+
+  const removeMessageTranslation: NonNullable<MessageListActions['removeMessageTranslation']> = async (messageId) => {
+    const currentParts = messagePartsAt(depsRef.current.partsByMessageId, messageId)
+    if (!currentParts) return
+    const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
+    if (baseParts.length === currentParts.length) return
+    await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
+  }
+
+  const editMessage: NonNullable<MessageListActions['editMessage']> = (messageId, parts) =>
+    requireChatWrite('editMessage').editMessage(messageId, parts)
+
+  const startMessageBranch: NonNullable<MessageListActions['startMessageBranch']> = (messageId) => {
+    const { onStartBranchDraft } = depsRef.current
+    if (onStartBranchDraft) {
+      return onStartBranchDraft(messageId)
+    }
+    return requireChatWrite('startMessageBranch').setActiveNode(messageId)
+  }
+
+  const copyBranchToNewTopic: NonNullable<MessageListActions['copyBranchToNewTopic']> = async (messageId) => {
+    const { copyBranchToNewTopicTrigger, topicId } = depsRef.current
+    await copyBranchToNewTopicTrigger({
+      params: { id: topicId },
+      body: { nodeId: messageId }
+    })
+  }
+
+  const setActiveBranch: NonNullable<MessageListActions['setActiveBranch']> = (messageId) =>
+    requireChatWrite('setActiveBranch').setActiveBranch(messageId)
+
+  const deleteMessageGroup: NonNullable<MessageListActions['deleteMessageGroup']> = (messageIds) =>
+    requireChatWrite('deleteMessageGroup').deleteMessageGroup(messageIds)
+
+  const deleteMessageGroupWithConfirm: NonNullable<MessageListActions['deleteMessageGroupWithConfirm']> = async (
+    messageIds
+  ) => {
+    const { t } = depsRef.current
+    const confirmed = await popup.confirm({
+      title: t('message.group.delete.title'),
+      content: t('message.group.delete.content'),
+      centered: true,
+      okButtonProps: {
+        danger: true
+      },
+      okText: t('common.delete')
+    })
+    if (!confirmed) return
+
+    try {
+      await deleteMessageGroup(messageIds)
+    } catch (error) {
+      logger.error('Failed to delete message group:', error as Error)
+      toast.error(formatErrorMessageWithPrefix(error, t('message.delete.failed')))
+    }
+  }
+
+  const regenerateMessage: NonNullable<MessageListActions['regenerateMessage']> = (messageId) =>
+    requireChatWrite('regenerateMessage').regenerate(messageId)
+
+  const regenerateMessageUsingModel = (messageId: string, modelId: UniqueModelId) =>
+    requireChatWrite('regenerateMessageUsingModel').regenerate(messageId, { modelId })
+
+  const openMcpApp: NonNullable<MessageListActions['openMcpApp']> = (messageId, toolCallId, requestId) =>
+    ipcApi.request('mcp.app.open', { topicId: depsRef.current.topicId, messageId, toolCallId, requestId })
+
+  const openExternalUrl: NonNullable<MessageListActions['openExternalUrl']> = (url, options) => {
+    const {
+      leafCapabilitiesOpenExternalUrl,
+      normalInteractionsEnabled,
+      openChatLinksInRightPanel,
+      panelActions,
+      topicId
+    } = depsRef.current
+    const safeUrl = resolveSafeExternalUrl(url)
+    let parsedUrl: URL | null = null
+    if (safeUrl?.protocol === 'http:' || safeUrl?.protocol === 'https:') {
+      try {
+        parsedUrl = new URL(safeUrl.url)
+      } catch {
+        parsedUrl = null
+      }
+    }
+    if (
+      openChatLinksInRightPanel &&
+      !options?.preserveDefaultRouting &&
+      normalInteractionsEnabled &&
+      topicId &&
+      panelActions?.isPresentationEnabled?.() &&
+      panelActions.canOpen('browser') &&
+      parsedUrl &&
+      !parsedUrl.username &&
+      !parsedUrl.password &&
+      !/^http:\/\/file\//i.test(url)
+    ) {
+      const pageId = topicBrowserRuntimeService.openPage(topicId, parsedUrl.href)
+      if (pageId && panelActions.tryOpen('browser', { userInitiated: true, dock: true })) {
+        return
+      }
+    }
+    return leafCapabilitiesOpenExternalUrl?.(url)
+  }
+
+  return {
+    requestTranslationLanguages,
+    retryTranslationLanguages,
+    deleteMessage,
+    bindRuntime,
+    bindMessageRuntime,
+    bindMessageGroupRuntime,
+    locateMessage,
+    startNewContext,
+    saveCodeBlock,
+    abortTool,
+    removeMessageErrorPart,
+    translateMessage,
+    abortMessageTranslation,
+    removeMessageTranslation,
+    editMessage,
+    startMessageBranch,
+    copyBranchToNewTopic,
+    setActiveBranch,
+    deleteMessageGroup,
+    deleteMessageGroupWithConfirm,
+    regenerateMessage,
+    regenerateMessageUsingModel,
+    openMcpApp,
+    openExternalUrl
+  }
+}
 
 interface HomeMessageListParams {
   topic: Topic
@@ -178,69 +719,35 @@ export function useHomeMessageListProviderValue({
     })
   }, [messages, resolvedAssistantId, topicId])
 
-  const messagesRef = useRef<MessageListItem[]>(messageItems)
-  const partsByMessageIdRef = useRef(partsByMessageId)
-  const listRuntimeRef = useRef<MessageListRuntime | null>(null)
-  const translationAbortControllersRef = useRef(new Map<string, AbortController>())
   const [translatingMessageIds, setTranslatingMessageIds] = useState<ReadonlySet<string>>(() => new Set())
 
-  const setMessageTranslating = useCallback((messageId: string, isTranslating: boolean) => {
-    setTranslatingMessageIds((current) => {
-      if (current.has(messageId) === isTranslating) return current
-
-      const next = new Set(current)
-      if (isTranslating) {
-        next.add(messageId)
-      } else {
-        next.delete(messageId)
-      }
-      return next
-    })
-  }, [])
+  const [depsRef] = useState<{ current: HomeMessageListActionsDeps }>(() => ({
+    current: {
+      canStartNewContext,
+      chatWrite,
+      copyBranchToNewTopicTrigger,
+      imageActionConsumer,
+      leafCapabilitiesOpenExternalUrl: undefined,
+      messageItems,
+      normalInteractionsEnabled,
+      onBindRuntime,
+      onStartBranchDraft,
+      openChatLinksInRightPanel,
+      panelActions,
+      partsByMessageId,
+      refetchTranslationLanguages,
+      setTranslatingMessageIds,
+      setTranslationLanguagesRequested,
+      t,
+      topicId
+    }
+  }))
+  const [adapterActions] = useState(() => createHomeMessageListActions(depsRef))
 
   const isMessageTranslating = useCallback(
     (messageId: string) => translatingMessageIds.has(messageId),
     [translatingMessageIds]
   )
-
-  const requestTranslationLanguages = useCallback(() => {
-    setTranslationLanguagesRequested(true)
-  }, [])
-
-  const retryTranslationLanguages = useCallback(() => {
-    void refetchTranslationLanguages()
-  }, [refetchTranslationLanguages])
-
-  useEffect(() => {
-    messagesRef.current = messageItems
-  }, [messageItems])
-
-  useEffect(() => {
-    partsByMessageIdRef.current = partsByMessageId
-  }, [partsByMessageId])
-
-  const requireChatWrite = useCallback(
-    (actionName: string) => {
-      if (chatWrite) return chatWrite
-
-      logger.warn('Chat write action unavailable', {
-        actionName,
-        topicId: topic.id
-      })
-      throw new Error(t('message.error.operation_unavailable'))
-    },
-    [chatWrite, t, topic.id]
-  )
-
-  const deleteMessage = useCallback<NonNullable<MessageListActions['deleteMessage']>>(
-    (messageId, traceOptions) => requireChatWrite('deleteMessage').deleteMessage(messageId, traceOptions),
-    [requireChatWrite]
-  )
-
-  const getDoctorSubject = useCallback((message: MessageListItem): DoctorSubjectRef | undefined => {
-    const model = getMessageListItemModel(message)
-    return model ? { kind: 'chat', providerId: model.provider, modelId: model.id } : undefined
-  }, [])
 
   const diagnosticReport = useMemo(
     () => (normalInteractionsEnabled ? { location: 'home' } : undefined),
@@ -266,13 +773,52 @@ export function useHomeMessageListProviderValue({
     messages: messageItems,
     partsByMessageId,
     streamingLayers,
-    deleteMessage: normalInteractionsEnabled ? deleteMessage : undefined,
+    deleteMessage: normalInteractionsEnabled ? adapterActions.deleteMessage : undefined,
     diagnosticReport,
     getDoctorSubject,
     selectAllPagination
   })
   // The conversation's current Assistant / Agent, not the snapshot each message header shows.
   const toggleAuthorProfile = useProfilePaneToggle()?.toggle
+
+  useLayoutEffect(() => {
+    depsRef.current = {
+      canStartNewContext,
+      chatWrite,
+      copyBranchToNewTopicTrigger,
+      imageActionConsumer,
+      leafCapabilitiesOpenExternalUrl: leafCapabilities.openExternalUrl,
+      messageItems,
+      normalInteractionsEnabled,
+      onBindRuntime,
+      onStartBranchDraft,
+      openChatLinksInRightPanel,
+      panelActions,
+      partsByMessageId,
+      refetchTranslationLanguages,
+      setTranslatingMessageIds,
+      setTranslationLanguagesRequested,
+      t,
+      topicId
+    }
+  }, [
+    canStartNewContext,
+    chatWrite,
+    copyBranchToNewTopicTrigger,
+    depsRef,
+    imageActionConsumer,
+    leafCapabilities.openExternalUrl,
+    messageItems,
+    normalInteractionsEnabled,
+    onBindRuntime,
+    onStartBranchDraft,
+    openChatLinksInRightPanel,
+    panelActions,
+    partsByMessageId,
+    refetchTranslationLanguages,
+    t,
+    topicId
+  ])
 
   useEffect(() => {
     if (!assistant) return
@@ -289,7 +835,7 @@ export function useHomeMessageListProviderValue({
     () => {
       const lastMessage = messageItems.findLast((message) => !message.isContextBoundary)
       if (lastMessage) {
-        const parts = messagePartsAt(partsByMessageIdRef.current, lastMessage.id) ?? []
+        const parts = messagePartsAt(depsRef.current.partsByMessageId, lastMessage.id) ?? []
         const richContent = leafCapabilities.copyRichContent ? createComposerRichClipboardContentFromParts(parts) : null
         const text = getComposerTextFromParts(parts)
         const copyTask = richContent
@@ -311,7 +857,7 @@ export function useHomeMessageListProviderValue({
   useCommandHandler(
     'chat.message.edit_last_user',
     () => {
-      const lastUserMessage = messagesRef.current.findLast((m) => m.role === 'user' && !m.isContextBoundary)
+      const lastUserMessage = depsRef.current.messageItems.findLast((m) => m.role === 'user' && !m.isContextBoundary)
       if (lastUserMessage) {
         void EventEmitter.emit(EVENT_NAMES.EDIT_MESSAGE, lastUserMessage.id)
       }
@@ -319,362 +865,26 @@ export function useHomeMessageListProviderValue({
     { enabled: normalInteractionsEnabled }
   )
 
-  const consumeTopicImageAction = useCallback(
-    (runtime: MessageListRuntime, type: TopicImageActionType, data?: Topic) => {
-      if (data && data.id !== topic.id) return
-
-      const requests = consumePendingTopicImageActions(topic.id, type)
-      if (requests.length === 0) {
-        void runMessageImageAction(runtime, type)
-        return
-      }
-
-      for (const request of requests) {
-        settleTopicImageActionRequest(request, runMessageImageAction(runtime, type))
-      }
-    },
-    [topic.id]
-  )
-
-  const flushPendingTopicImageActions = useCallback(
-    (runtime: MessageListRuntime) => {
-      flushPendingMessageImageActions({
-        consumePendingActions: consumePendingTopicImageActions,
-        runtime,
-        settleActionRequest: settleTopicImageActionRequest,
-        targetId: topic.id
-      })
-    },
-    [topic.id]
-  )
-
   useEffect(() => {
-    const topicId = topic.id
-    return () => rejectPendingTopicImageActions(topicId, new Error('Topic image export was cancelled'))
+    const currentTopicId = topic.id
+    return () => rejectPendingTopicImageActions(currentTopicId, new Error('Topic image export was cancelled'))
   }, [topic.id])
 
   const bindRuntime = useCallback(
-    (runtime: MessageListRuntime) => {
-      listRuntimeRef.current = runtime
-      const clearBoundRuntime = () => {
-        if (listRuntimeRef.current === runtime) listRuntimeRef.current = null
-      }
-      const unbindExternalRuntime = onBindRuntime?.(runtime)
-      if (imageActionConsumer === 'capture') {
-        const unbindCaptureRuntime = bindCaptureMessageImageRuntime({
-          cancelMessage: 'Topic image export was cancelled',
-          consumePendingActions: consumePendingTopicImageActions,
-          rejectPendingActions: rejectPendingTopicImageActions,
-          runtime,
-          settleActionRequest: settleTopicImageActionRequest,
-          targetId: topic.id
-        })
-        return () => {
-          unbindCaptureRuntime()
-          clearBoundRuntime()
-          if (typeof unbindExternalRuntime === 'function') {
-            unbindExternalRuntime()
-          }
-        }
-      }
-
-      flushPendingTopicImageActions(runtime)
-
-      const unsubscribes = [
-        EventEmitter.on(EVENT_NAMES.COPY_TOPIC_IMAGE, (data?: TopicImageActionRequest['topic']) =>
-          consumeTopicImageAction(runtime, 'copy', data)
-        ),
-        EventEmitter.on(EVENT_NAMES.EXPORT_TOPIC_IMAGE, (data?: TopicImageActionRequest['topic']) =>
-          consumeTopicImageAction(runtime, 'export', data)
-        )
-      ]
-
-      return () => {
-        unsubscribes.forEach((unsub) => unsub())
-        clearBoundRuntime()
-        if (typeof unbindExternalRuntime === 'function') {
-          unbindExternalRuntime()
-        }
-      }
-    },
-    [consumeTopicImageAction, flushPendingTopicImageActions, imageActionConsumer, onBindRuntime, topic.id]
+    (runtime: MessageListRuntime) => adapterActions.bindRuntime(runtime, topic.id, imageActionConsumer, onBindRuntime),
+    [adapterActions, imageActionConsumer, onBindRuntime, topic.id]
   )
 
   const bindMessageRuntime = useCallback(
-    (messageId: string, runtime: MessageRuntime) => {
-      if (!normalInteractionsEnabled) return () => {}
-
-      const unsubscribes = [
-        EventEmitter.on(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, runtime.locateMessage),
-        EventEmitter.on(EVENT_NAMES.EDIT_MESSAGE, (targetId: string) => {
-          if (targetId === messageId) {
-            runtime.startEditing()
-          }
-        })
-      ]
-
-      return () => unsubscribes.forEach((unsub) => unsub())
-    },
-    [normalInteractionsEnabled]
+    (messageId: string, runtime: MessageRuntime) =>
+      adapterActions.bindMessageRuntime(messageId, runtime, normalInteractionsEnabled),
+    [adapterActions, normalInteractionsEnabled]
   )
 
   const bindMessageGroupRuntime = useCallback(
-    (messageIds: string[], runtime: MessageGroupRuntime) => {
-      if (!normalInteractionsEnabled) return () => {}
-
-      const unsubscribes = messageIds.map((messageId) =>
-        EventEmitter.on(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, () => runtime.locateMessage(messageId))
-      )
-
-      return () => unsubscribes.forEach((unsub) => unsub())
-    },
-    [normalInteractionsEnabled]
-  )
-
-  const locateMessage = useCallback((messageId: string, highlight?: boolean) => {
-    const runtime = listRuntimeRef.current
-    if (!runtime) {
-      void EventEmitter.emit(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, highlight)
-      return
-    }
-
-    runtime.locateMessage(messageId)
-    window.requestAnimationFrame(() => {
-      void EventEmitter.emit(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, highlight)
-    })
-  }, [])
-
-  const startNewContext = useCallback(() => {
-    if (!canStartNewContext) return
-
-    void requireChatWrite('startNewContext')
-      .startNewContext()
-      .then(() => {
-        void EventEmitter.emit(EVENT_NAMES.FOCUS_CHAT_COMPOSER, { topicId: topic.id })
-      })
-      .catch((error) => {
-        logger.error('Failed to update context boundary:', error as Error)
-        toast.error(formatErrorMessageWithPrefix(error, t('message.error.unknown')))
-      })
-  }, [canStartNewContext, requireChatWrite, t, topic.id])
-
-  const saveCodeBlock = useCallback(
-    async (data: { msgBlockId: string; originalContent: string; newContent: string }) => {
-      const { msgBlockId, originalContent, newContent } = data
-
-      try {
-        const resolved = resolvePartFromParts(partsByMessageIdRef.current, msgBlockId)
-        if (resolved && resolved.part.type === 'text') {
-          const textPart = resolved.part as { text?: string }
-          const { updateCodeBlock } = await import('@renderer/utils/markdown')
-          const updatedText = updateCodeBlock(textPart.text || '', originalContent, newContent)
-          if (updatedText === null) {
-            logger.warn(`Failed to save code block to message block ${msgBlockId}: no unique matching code block`)
-            toast.error(t('code_block.edit.save.failed.label'))
-            return
-          }
-          const allParts = [...(messagePartsAt(partsByMessageIdRef.current, resolved.messageId) || [])]
-          allParts[resolved.index] = {
-            ...resolved.part,
-            text: updatedText
-          }
-          await requireChatWrite('saveCodeBlock').editMessage(resolved.messageId, allParts)
-          toast.success(t('code_block.edit.save.success'))
-          return
-        }
-
-        logger.error(`Failed to save code block content to message block ${msgBlockId}: unable to resolve part`)
-        toast.error(t('code_block.edit.save.failed.label'))
-      } catch (error) {
-        logger.error(`Failed to save code block content to message block ${msgBlockId}:`, error as Error)
-        toast.error(formatErrorMessageWithPrefix(error, t('code_block.edit.save.failed.label')))
-      }
-    },
-    [requireChatWrite, t]
-  )
-
-  const openPath = useCallback((path: string) => {
-    return ipcApi.request('system.shell.open_path', path)
-  }, [])
-
-  const abortTool = useCallback(
-    (toolId: string) => {
-      // Scope must match the registration in mcpTools.ts — provider call ids can
-      // collide across topics, and an unscoped abort must not hit another topic's call.
-      return ipcApi.request('mcp.tool.abort_call', { callId: toolId, scope: topicId })
-    },
-    [topicId]
-  )
-
-  const navigateToRoute = useCallback<NonNullable<MessageListActions['navigateToRoute']>>(
-    ({ path, query }) => openRoute(path, query),
-    []
-  )
-
-  const removeMessageErrorPart = useCallback<NonNullable<MessageListActions['removeMessageErrorPart']>>(
-    async ({ messageId, partId }) => {
-      try {
-        const persistedMessage = await dataApiService.get(`/messages/${messageId}`)
-        const persistedParts = persistedMessage.data.parts ?? []
-        const resolved = resolvePartFromParts({ [messageId]: persistedParts }, partId)
-        if (!resolved || resolved.messageId !== messageId || (resolved.part.type as string) !== 'data-error') return
-
-        await requireChatWrite('removeMessageErrorPart').editMessage(
-          messageId,
-          persistedParts.filter((_, index) => index !== resolved.index)
-        )
-      } catch (error) {
-        logger.error('Failed to remove error part:', error as Error)
-        throw error
-      }
-    },
-    [requireChatWrite]
-  )
-
-  const createTranslationUpdater = useCallback(
-    async (
-      messageId: string,
-      targetLanguage: TranslateLangCode,
-      controller: AbortController,
-      sourceLanguage?: TranslateLangCode
-    ): Promise<{
-      onResponse: (accumulatedText: string) => void
-      waitForPendingUpdates: () => Promise<void>
-      hasPersistedText: () => boolean
-    } | null> => {
-      if (!topic.id) return null
-      const write = requireChatWrite('translateMessage')
-      const isCurrentTranslation = () => translationAbortControllersRef.current.get(messageId) === controller
-
-      const currentParts = messagePartsAt(partsByMessageIdRef.current, messageId)
-      if (!currentParts) {
-        logger.error(`[createTranslationUpdater] cannot find parts for message: ${messageId}`)
-        return null
-      }
-
-      const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
-      const loadingPart = {
-        type: 'data-translation' as const,
-        data: {
-          content: '',
-          targetLanguage,
-          ...(sourceLanguage && { sourceLanguage })
-        }
-      }
-      await write.editMessage(messageId, [...baseParts, loadingPart])
-      if (!isCurrentTranslation()) return null
-
-      let pendingUpdate = Promise.resolve()
-      let persistedText = false
-
-      const onResponse = (accumulatedText: string) => {
-        if (!isCurrentTranslation()) return
-
-        const translationPart = {
-          type: 'data-translation' as const,
-          data: {
-            content: accumulatedText,
-            targetLanguage,
-            ...(sourceLanguage && { sourceLanguage })
-          }
-        }
-
-        pendingUpdate = pendingUpdate
-          .then(async () => {
-            if (!isCurrentTranslation()) return
-            await write.editMessage(messageId, [...baseParts, translationPart])
-            persistedText = accumulatedText.trim().length > 0
-          })
-          .catch((error) => {
-            logger.error('Failed to update message translation:', error as Error, { messageId })
-          })
-      }
-
-      return {
-        onResponse,
-        waitForPendingUpdates: () => pendingUpdate,
-        hasPersistedText: () => persistedText
-      }
-    },
-    [requireChatWrite, topic.id]
-  )
-
-  const translateMessage = useCallback<NonNullable<MessageListActions['translateMessage']>>(
-    async (messageId, language, sourceText) => {
-      if (!sourceText.trim()) return
-
-      const controller = new AbortController()
-      let translationUpdater: Awaited<ReturnType<typeof createTranslationUpdater>> = null
-      try {
-        translationAbortControllersRef.current.get(messageId)?.abort()
-        translationAbortControllersRef.current.set(messageId, controller)
-        setMessageTranslating(messageId, true)
-
-        translationUpdater = await createTranslationUpdater(messageId, language.langCode, controller)
-        if (!translationUpdater) {
-          if (translationAbortControllersRef.current.get(messageId) === controller) {
-            toast.error(t('message.error.unknown'))
-          }
-          return
-        }
-
-        await translateText(sourceText, language, translationUpdater.onResponse, controller.signal)
-        await translationUpdater.waitForPendingUpdates()
-      } catch (error) {
-        await translationUpdater?.waitForPendingUpdates()
-
-        const wasAborted = isAbortError(error)
-        if (!wasAborted) {
-          logger.error('Message translation failed', error as Error)
-          const message =
-            error instanceof Error && error.message === 'translate.error.not_configured'
-              ? `${t('translate.error.failed')}: ${t('translate.error.not_configured')}`
-              : formatErrorMessageWithPrefix(error, t('translate.error.failed'))
-          toast.error(message)
-        }
-        // Keep already persisted text on Stop, even if the message query has not refreshed yet.
-        if (
-          translationAbortControllersRef.current.get(messageId) === controller &&
-          !(wasAborted && translationUpdater?.hasPersistedText())
-        ) {
-          const currentParts = messagePartsAt(partsByMessageIdRef.current, messageId)
-          if (currentParts) {
-            const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
-            if (translationUpdater || baseParts.length !== currentParts.length) {
-              try {
-                await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
-              } catch (cleanupError) {
-                logger.error('Failed to clean up translation loading part:', cleanupError as Error, { messageId })
-              }
-            }
-          }
-        }
-      } finally {
-        if (translationAbortControllersRef.current.get(messageId) === controller) {
-          translationAbortControllersRef.current.delete(messageId)
-          setMessageTranslating(messageId, false)
-        }
-      }
-    },
-    [createTranslationUpdater, requireChatWrite, setMessageTranslating, t]
-  )
-
-  const abortMessageTranslation = useCallback<NonNullable<MessageListActions['abortMessageTranslation']>>(
-    (messageId) => {
-      translationAbortControllersRef.current.get(messageId)?.abort()
-    },
-    []
-  )
-
-  const removeMessageTranslation = useCallback<NonNullable<MessageListActions['removeMessageTranslation']>>(
-    async (messageId) => {
-      const currentParts = messagePartsAt(partsByMessageIdRef.current, messageId)
-      if (!currentParts) return
-      const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
-      if (baseParts.length === currentParts.length) return
-      await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
-    },
-    [requireChatWrite]
+    (messageIds: string[], runtime: MessageGroupRuntime) =>
+      adapterActions.bindMessageGroupRuntime(messageIds, runtime, normalInteractionsEnabled),
+    [adapterActions, normalInteractionsEnabled]
   )
 
   const getMessageSiblings = useCallback(
@@ -696,78 +906,12 @@ export function useHomeMessageListProviderValue({
     [siblingsContext]
   )
 
-  const editMessage = useCallback<NonNullable<MessageListActions['editMessage']>>(
-    (messageId, parts) => requireChatWrite('editMessage').editMessage(messageId, parts),
-    [requireChatWrite]
-  )
-
   const getMessageDeleteAvailability = useCallback<NonNullable<MessageListActions['getMessageDeleteAvailability']>>(
-    (messageId) => requireChatWrite('getMessageDeleteAvailability').getMessageDeleteAvailability(messageId),
-    [requireChatWrite]
-  )
-
-  const startMessageBranch = useCallback<NonNullable<MessageListActions['startMessageBranch']>>(
-    (messageId) => {
-      if (onStartBranchDraft) {
-        return onStartBranchDraft(messageId)
-      }
-      return requireChatWrite('startMessageBranch').setActiveNode(messageId)
-    },
-    [onStartBranchDraft, requireChatWrite]
-  )
-
-  const copyBranchToNewTopic = useCallback<NonNullable<MessageListActions['copyBranchToNewTopic']>>(
-    async (messageId) => {
-      await copyBranchToNewTopicTrigger({
-        params: { id: topicId },
-        body: { nodeId: messageId }
-      })
-    },
-    [copyBranchToNewTopicTrigger, topicId]
-  )
-
-  const setActiveBranch = useCallback<NonNullable<MessageListActions['setActiveBranch']>>(
-    (messageId) => requireChatWrite('setActiveBranch').setActiveBranch(messageId),
-    [requireChatWrite]
-  )
-
-  const deleteMessageGroup = useCallback<NonNullable<MessageListActions['deleteMessageGroup']>>(
-    (messageIds) => requireChatWrite('deleteMessageGroup').deleteMessageGroup(messageIds),
-    [requireChatWrite]
-  )
-
-  const deleteMessageGroupWithConfirm = useCallback<NonNullable<MessageListActions['deleteMessageGroupWithConfirm']>>(
-    async (messageIds) => {
-      const confirmed = await popup.confirm({
-        title: t('message.group.delete.title'),
-        content: t('message.group.delete.content'),
-        centered: true,
-        okButtonProps: {
-          danger: true
-        },
-        okText: t('common.delete')
-      })
-      if (!confirmed) return
-
-      try {
-        await deleteMessageGroup(messageIds)
-      } catch (error) {
-        logger.error('Failed to delete message group:', error as Error)
-        toast.error(formatErrorMessageWithPrefix(error, t('message.delete.failed')))
-      }
-    },
-    [deleteMessageGroup, t]
-  )
-
-  const regenerateMessage = useCallback<NonNullable<MessageListActions['regenerateMessage']>>(
-    (messageId) => requireChatWrite('regenerateMessage').regenerate(messageId),
-    [requireChatWrite]
-  )
-
-  const regenerateMessageUsingModel = useCallback(
-    (messageId: string, modelId: UniqueModelId) =>
-      requireChatWrite('regenerateMessageUsingModel').regenerate(messageId, { modelId }),
-    [requireChatWrite]
+    (messageId) =>
+      requireChatWriteForTopic(chatWrite, 'getMessageDeleteAvailability', topic.id, t).getMessageDeleteAvailability(
+        messageId
+      ),
+    [chatWrite, t, topic.id]
   )
 
   const renderRegenerateModelPicker = useCallback<NonNullable<MessageListActions['renderRegenerateModelPicker']>>(
@@ -792,7 +936,7 @@ export function useHomeMessageListProviderValue({
       const onSelectMentionModel = async (selected: SharedModel | undefined) => {
         if (!selected) return
         try {
-          await regenerateMessageUsingModel(message.id, selected.id)
+          await adapterActions.regenerateMessageUsingModel(message.id, selected.id)
         } catch (error) {
           logger.error('Failed to regenerate message using selected model:', error as Error)
           toast.error(formatErrorMessageWithPrefix(error, t('message.error.unknown')))
@@ -814,7 +958,7 @@ export function useHomeMessageListProviderValue({
         />
       )
     },
-    [regenerateMessageUsingModel, t]
+    [adapterActions, t]
   )
 
   const state = useMemo<MessageListState>(
@@ -874,127 +1018,70 @@ export function useHomeMessageListProviderValue({
     ]
   )
 
-  const openMcpApp = useCallback<NonNullable<MessageListActions['openMcpApp']>>(
-    (messageId, toolCallId, requestId) => ipcApi.request('mcp.app.open', { topicId, messageId, toolCallId, requestId }),
-    [topicId]
-  )
-
   const actions = useMemo<MessageListActions>(
     () => ({
       loadOlder,
       bindRuntime,
       bindMessageRuntime,
       bindMessageGroupRuntime,
-      locateMessage,
+      locateMessage: adapterActions.locateMessage,
       addGeneratedImageToComposer: normalInteractionsEnabled ? addGeneratedImageToComposer : undefined,
       sendMessage: normalInteractionsEnabled ? sendMessage : undefined,
-      ...(canStartNewContext && { startNewContext }),
-      saveCodeBlock,
+      ...(canStartNewContext && { startNewContext: adapterActions.startNewContext }),
+      saveCodeBlock: adapterActions.saveCodeBlock,
       ...exportActions,
       ...errorActions,
       ...pickMessageLeafActions(leafCapabilities),
-      openExternalUrl: (url, options) => {
-        const safeUrl = resolveSafeExternalUrl(url)
-        let parsedUrl: URL | null = null
-        if (safeUrl?.protocol === 'http:' || safeUrl?.protocol === 'https:') {
-          try {
-            parsedUrl = new URL(safeUrl.url)
-          } catch {
-            parsedUrl = null
-          }
-        }
-        if (
-          openChatLinksInRightPanel &&
-          !options?.preserveDefaultRouting &&
-          normalInteractionsEnabled &&
-          topicId &&
-          panelActions?.isPresentationEnabled?.() &&
-          panelActions.canOpen('browser') &&
-          parsedUrl &&
-          !parsedUrl.username &&
-          !parsedUrl.password &&
-          !/^http:\/\/file\//i.test(url)
-        ) {
-          const pageId = topicBrowserRuntimeService.openPage(topicId, parsedUrl.href)
-          if (pageId && panelActions.tryOpen('browser', { userInitiated: true, dock: true })) {
-            return
-          }
-        }
-        return leafCapabilities.openExternalUrl?.(url)
-      },
+      openExternalUrl: adapterActions.openExternalUrl,
       navigateToRoute,
       ...pickMessageHeaderActions({ ...headerCapabilities, toggleAuthorProfile }),
-      removeMessageErrorPart,
+      removeMessageErrorPart: adapterActions.removeMessageErrorPart,
       openPath,
       openCitationsPanel,
-      abortTool,
-      openMcpApp: normalInteractionsEnabled ? openMcpApp : undefined,
+      abortTool: adapterActions.abortTool,
+      openMcpApp: normalInteractionsEnabled ? adapterActions.openMcpApp : undefined,
       ...selectionController.actions,
       updateMessageUiState: messageUiStateCache.updateMessageUiState,
       updateRenderConfig,
-      editMessage,
+      editMessage: adapterActions.editMessage,
       startEditing,
       getMessageDeleteAvailability: normalInteractionsEnabled ? getMessageDeleteAvailability : undefined,
-      deleteMessage: normalInteractionsEnabled ? deleteMessage : undefined,
-      startMessageBranch,
-      copyBranchToNewTopic: normalInteractionsEnabled ? copyBranchToNewTopic : undefined,
-      setActiveBranch,
-      deleteMessageGroup,
-      deleteMessageGroupWithConfirm,
-      regenerateMessage,
-      regenerateMessageUsingModel,
-      requestTranslationLanguages: normalInteractionsEnabled ? requestTranslationLanguages : undefined,
-      retryTranslationLanguages: normalInteractionsEnabled ? retryTranslationLanguages : undefined,
-      translateMessage,
-      abortMessageTranslation,
-      removeMessageTranslation,
+      deleteMessage: normalInteractionsEnabled ? adapterActions.deleteMessage : undefined,
+      startMessageBranch: adapterActions.startMessageBranch,
+      copyBranchToNewTopic: normalInteractionsEnabled ? adapterActions.copyBranchToNewTopic : undefined,
+      setActiveBranch: adapterActions.setActiveBranch,
+      deleteMessageGroup: adapterActions.deleteMessageGroup,
+      deleteMessageGroupWithConfirm: adapterActions.deleteMessageGroupWithConfirm,
+      regenerateMessage: adapterActions.regenerateMessage,
+      regenerateMessageUsingModel: adapterActions.regenerateMessageUsingModel,
+      requestTranslationLanguages: normalInteractionsEnabled ? adapterActions.requestTranslationLanguages : undefined,
+      retryTranslationLanguages: normalInteractionsEnabled ? adapterActions.retryTranslationLanguages : undefined,
+      translateMessage: adapterActions.translateMessage,
+      abortMessageTranslation: adapterActions.abortMessageTranslation,
+      removeMessageTranslation: adapterActions.removeMessageTranslation,
       renderRegenerateModelPicker
     }),
     [
-      openMcpApp,
-      abortTool,
-      abortMessageTranslation,
+      adapterActions,
+      addGeneratedImageToComposer,
       bindMessageGroupRuntime,
       bindMessageRuntime,
       bindRuntime,
       canStartNewContext,
-      addGeneratedImageToComposer,
-      sendMessage,
-      copyBranchToNewTopic,
-      getMessageDeleteAvailability,
-      deleteMessage,
-      deleteMessageGroup,
-      deleteMessageGroupWithConfirm,
-      editMessage,
-      exportActions,
       errorActions,
+      exportActions,
+      getMessageDeleteAvailability,
       headerCapabilities,
-      toggleAuthorProfile,
       leafCapabilities,
-      openChatLinksInRightPanel,
-      panelActions,
-      topicId,
-      navigateToRoute,
       loadOlder,
-      locateMessage,
       messageUiStateCache.updateMessageUiState,
       normalInteractionsEnabled,
       openCitationsPanel,
-      openPath,
-      regenerateMessage,
-      regenerateMessageUsingModel,
-      requestTranslationLanguages,
-      retryTranslationLanguages,
       renderRegenerateModelPicker,
-      removeMessageErrorPart,
-      saveCodeBlock,
-      setActiveBranch,
-      startEditing,
-      startMessageBranch,
-      startNewContext,
       selectionController.actions,
-      translateMessage,
-      removeMessageTranslation,
+      sendMessage,
+      startEditing,
+      toggleAuthorProfile,
       updateRenderConfig
     ]
   )

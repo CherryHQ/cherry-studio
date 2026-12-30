@@ -1,6 +1,17 @@
+import type { TFunction } from 'i18next'
 import { Ellipsis, Eraser, ScanLine } from 'lucide-react'
 import mime from 'mime'
-import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button, NormalTooltip } from '@cherrystudio/ui'
@@ -162,6 +173,7 @@ const CHAT_MANAGED_TOKEN_KINDS_BEFORE_KNOWLEDGE_RESTORE = [
 const CHAT_NEW_CONVERSATION_TOOL_ID = 'composer:new-conversation'
 const CHAT_CLEAR_CONTEXT_TOOL_ID = 'composer:clear-context'
 const EMPTY_MODELS: Model[] = []
+const EMPTY_PROVIDERS: readonly Provider[] = []
 const isChatModel = (model: Model) => !isNonChatModel(model)
 const resolveCurrentModelRecord = (candidate: Model, currentModels: readonly Model[]) =>
   currentModels.find((current) => current.id === candidate.id) ?? candidate
@@ -486,6 +498,1002 @@ interface ChatComposerInnerProps extends Omit<ChatComposerProps, 'scopeKey'>, Ch
   deferQuickPanel?: boolean
 }
 
+type ChatReasoningOverride = {
+  assistantId: string
+  value: ReasoningEffortOption
+  version: number
+}
+
+type ChatServiceTierOverride = {
+  assistantId: string
+  value: ServiceTierSelection
+  version: number
+}
+
+interface ChatComposerActionsDeps {
+  acceptsFile?: (file: { ext: string; size: number }) => boolean
+  actionsRef: React.RefObject<ProviderActionHandlers>
+  activeDraftScopeKeyRef: React.RefObject<string>
+  allModels?: readonly Model[]
+  areModelsLoading: boolean
+  assistant?: ReturnType<typeof useAssistant>['assistant']
+  assistantId?: string
+  beginTemporarySubmission: ReturnType<typeof useTemporaryDraft>['beginTemporarySubmission']
+  canSteer: boolean
+  cancelEditing: ReturnType<typeof useMessageEditing>['cancelEditing']
+  changeMentionedModelMultiSelectMode?: (enabled: boolean) => void
+  chatTargetProp?: ComposerChatTarget
+  chatWrite: ReturnType<typeof useChatWrite>
+  clearContextDisabled: boolean
+  composerMountedRef: React.RefObject<boolean>
+  composerStateStore: ReturnType<typeof useChatComposerStateStore>
+  disabledProvider?: Provider
+  disabledProviderReason?: string
+  draftBinding?: ReturnType<typeof useComposerDraftBinding<ReturnType<typeof getChatDraftCacheKey>>>
+  draftCacheKey: ReturnType<typeof getChatDraftCacheKey>
+  draftCacheScopeKey: string
+  draftCacheScopeKeyRef: React.RefObject<string>
+  editSaveInFlightSessionIdRef: React.RefObject<number | null>
+  editingMessage: ReturnType<typeof useMessageEditing>['editingMessage']
+  editingMessageForCurrentTopic: ReturnType<typeof useMessageEditing>['editingMessage']
+  editingMessageForCurrentTopicRef: React.RefObject<ReturnType<typeof useMessageEditing>['editingMessage']>
+  editingMessageId?: string
+  editingOriginalFilePartsByTokenIdRef: React.RefObject<Map<string, ComposerFilePart>>
+  editingReasoning?: { index: number; text: string }
+  enqueueFollowup?: ReturnType<typeof useFollowupQueue>['enqueue']
+  fastMode: boolean
+  files: ComposerAttachment[]
+  filesRef: React.RefObject<ComposerAttachment[]>
+  getActiveFollowupEditLease?: ReturnType<typeof useFollowupQueue>['getActiveEditLease']
+  hasEffectiveSubmittedModels: boolean
+  hasMissingPersistedAssistant: boolean
+  hasNonChatModel: boolean
+  inFlightDirectSendScopeKeysRef: React.RefObject<Set<string>>
+  inputHistoryToolsRef: React.RefObject<InputHistoryToolSnapshot | null>
+  isAssistantLoading: boolean
+  isInputHistoryActive: boolean
+  isMentionedModelDraftHydrated: boolean
+  isMentionedModelSelectorLocked: boolean
+  isValidationBlockingSend: boolean
+  knowledgeBaseIdsRef?: React.RefObject<string[]>
+  loading: boolean
+  mentionedModelMultiSelectModeRef?: React.RefObject<boolean>
+  mentionedModelSelectorValueRef?: React.RefObject<Model[]>
+  mentionedModelsRef: React.RefObject<Model[]>
+  missingAssistantMessage?: string
+  missingSelectedModelMessage?: string
+  navigateHistory?: ReturnType<typeof useInputHistory>['navigateHistory']
+  onCreateEmptyTopic?: ChatComposerProps['onCreateEmptyTopic']
+  onDraftAssistantChange?: ChatComposerProps['onDraftAssistantChange']
+  onNewTopic?: ChatComposerProps['onNewTopic']
+  onSend: ChatComposerProps['onSend']
+  openAIChatAudio?: boolean
+  providers: readonly Provider[]
+  queuedEditId?: string
+  queuedEditRef: ReturnType<typeof useTemporaryDraft>['queuedEditRef']
+  queueModels: readonly Model[]
+  quotaBlocksSend: boolean
+  reasoningDraft: string
+  reasoningEffort: ReasoningEffortOption
+  reasoningMutationVersionRef: React.RefObject<number>
+  reasoningOverride: ChatReasoningOverride | null
+  reconcileTokens?: (tokens: readonly ComposerSerializedToken[]) => void
+  releaseEdit?: ReturnType<typeof useFollowupQueue>['releaseEdit']
+  resetHistoryIndex?: ReturnType<typeof useInputHistory>['resetHistoryIndex']
+  resetKnowledgeBaseDraftScope?: (ids: string[]) => void
+  resolveDraftModels?: (hasDraftInput: boolean) => Model[]
+  restoreKnowledgeBaseSelection?: (ids: string[]) => void
+  restoreMentionedModelSelector?: () => void
+  retainFollowupEdit?: ReturnType<typeof useFollowupQueue>['retainEdit']
+  runtimeModel?: Model
+  runtimeModelPending: boolean
+  saveHistory?: ReturnType<typeof useInputHistory>['saveHistory']
+  selectAssistantMessage: string
+  selectMentionedModels?: (models: Model[]) => void
+  selectedAssistantId: string | null
+  selectedKnowledgeBasesInScope: KnowledgeBase[]
+  selectedKnowledgeBasesRef: React.RefObject<KnowledgeBase[]>
+  selectedModelForMissingAssistantDefault?: Model
+  sendDisabled: boolean
+  serviceTier: ServiceTierSelection
+  serviceTierMutationVersionRef: React.RefObject<number>
+  setDirectSendingScopeKeys: Dispatch<SetStateAction<string[]>>
+  setFastMode: Dispatch<SetStateAction<boolean>>
+  setFiles: ReturnType<typeof useComposerToolDispatch>['setFiles']
+  setIsMentionedModelDraftHydrated: Dispatch<SetStateAction<boolean>>
+  setMentionedModels: ReturnType<typeof useComposerToolDispatch>['setMentionedModels']
+  setModel: ReturnType<typeof useAssistant>['setModel']
+  setQueuedEdit: ReturnType<typeof useTemporaryDraft>['setQueuedEdit']
+  setReasoningOverride: Dispatch<SetStateAction<ChatReasoningOverride | null>>
+  setSavingEditingSessionId: Dispatch<SetStateAction<number | null>>
+  setSelectedKnowledgeBases: ReturnType<typeof useComposerToolDispatch>['setSelectedKnowledgeBases']
+  setSendingScopeKeys: Dispatch<SetStateAction<string[]>>
+  setServiceTierOverride: Dispatch<SetStateAction<ChatServiceTierOverride | null>>
+  setStartingNewContextScopeKeys: Dispatch<SetStateAction<string[]>>
+  setTemporaryDraft: ReturnType<typeof useTemporaryDraft>['setTemporaryDraft']
+  settleRetainedFollowupEdit?: ReturnType<typeof useFollowupQueue>['settleRetainedEdit']
+  speedControlModel?: Model
+  staleEditingMessage: boolean
+  stopEditing: ReturnType<typeof useMessageEditing>['stopEditing']
+  submittedMentionedModels: Model[]
+  syncKnowledgeBaseIds?: (tokens: readonly ComposerSerializedToken[]) => void
+  t: TFunction
+  temporaryDraft: ReturnType<typeof useTemporaryDraft>['temporaryDraft']
+  topicId?: string
+  unavailableReasoningEfforts: ReturnType<typeof getUnavailableReasoningEfforts>
+  updateAssistantSettings: ReturnType<typeof useAssistant>['updateAssistantSettings']
+  updateTopic: ReturnType<typeof useTopicMutations>['updateTopic']
+  useMentionedModelSelector?: boolean
+  mentionedModelDraftRef: React.RefObject<{
+    mentionedModelIds: UniqueModelId[]
+    modelMultiSelectMode: boolean
+  }>
+}
+
+function createChatComposerActions(depsRef: { current: ChatComposerActionsDeps }) {
+  const releaseFollowupEdit = () => {
+    const { releaseEdit, setQueuedEdit } = depsRef.current
+    setQueuedEdit(null)
+    releaseEdit?.()
+  }
+
+  const applyHistoryDraft = (historyDraft: ComposerSerializedDraft, options: { source: 'history' | 'draft' }) => {
+    const {
+      actionsRef,
+      editingMessage,
+      filesRef,
+      inputHistoryToolsRef,
+      mentionedModelsRef,
+      queuedEditId,
+      selectedKnowledgeBasesRef,
+      setFiles,
+      setMentionedModels,
+      setSelectedKnowledgeBases,
+      setTemporaryDraft
+    } = depsRef.current
+    const temporaryTarget = Boolean(editingMessage || queuedEditId)
+    if (options.source === 'draft' && !temporaryTarget) return
+    actionsRef.current.replaceDraft(historyDraft)
+    setTemporaryDraft(historyDraft)
+
+    if (options.source === 'history') {
+      if (temporaryTarget)
+        inputHistoryToolsRef.current ??= {
+          files: filesRef.current,
+          mentionedModels: mentionedModelsRef.current,
+          selectedKnowledgeBases: selectedKnowledgeBasesRef.current
+        }
+      setFiles([])
+      setSelectedKnowledgeBases([])
+      return
+    }
+
+    const savedTools = inputHistoryToolsRef.current
+    inputHistoryToolsRef.current = null
+    if (!savedTools) return
+    setFiles(savedTools.files)
+    setMentionedModels(savedTools.mentionedModels)
+    setSelectedKnowledgeBases(savedTools.selectedKnowledgeBases)
+  }
+
+  const handleInputHistoryNavigate = (direction: InputHistoryDirection) => {
+    const { navigateHistory, temporaryDraft } = depsRef.current
+    return navigateHistory?.(direction, temporaryDraft) ?? false
+  }
+
+  const handleModelSelect = (nextModel: Model | undefined) => {
+    const {
+      assistant,
+      reasoningEffort,
+      reasoningMutationVersionRef,
+      reasoningOverride,
+      setModel,
+      setReasoningOverride
+    } = depsRef.current
+    if (!nextModel) return
+    if (!assistant) return
+
+    const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort)
+    const version = ++reasoningMutationVersionRef.current
+    setReasoningOverride({
+      assistantId: assistant.id,
+      value: nextReasoningEffort ?? 'default',
+      version
+    })
+    // No web-search reconciliation here: `setModel` already runs `reconcileWebSearchForModel`
+    // with the provider data owned by that operation. Repeating it here would duplicate the
+    // state transition against the composer's presentation-oriented provider list.
+    const extraSettings: {
+      reasoning_effort?: ReasoningEffortOption
+    } = {}
+    if (reasoningOverride?.assistantId === assistant.id) {
+      extraSettings.reasoning_effort = nextReasoningEffort
+    }
+    const update = setModel(nextModel, extraSettings)
+    return update
+      ?.then(() => {
+        setReasoningOverride((current) => (current?.version === version ? null : current))
+      })
+      .catch((error) => {
+        setReasoningOverride((current) => (current?.version === version ? null : current))
+        throw error
+      })
+  }
+
+  const projectDraft = (nextDraft: ChatComposerDraftCache, options?: { scopeChanged?: boolean }) => {
+    const {
+      actionsRef,
+      editingMessage,
+      mentionedModelDraftRef,
+      queuedEditId,
+      resetKnowledgeBaseDraftScope,
+      restoreKnowledgeBaseSelection,
+      restoreMentionedModelSelector,
+      setFiles,
+      setIsMentionedModelDraftHydrated,
+      setTemporaryDraft,
+      useMentionedModelSelector
+    } = depsRef.current
+    resetKnowledgeBaseDraftScope?.(nextDraft.knowledgeBaseIds)
+    restoreKnowledgeBaseSelection?.(nextDraft.knowledgeBaseIds)
+    const selection = mentionedModelDraftRef.current
+    const changed =
+      selection.modelMultiSelectMode !== nextDraft.modelMultiSelectMode ||
+      selection.mentionedModelIds.length !== nextDraft.mentionedModelIds.length ||
+      selection.mentionedModelIds.some((id, index) => nextDraft.mentionedModelIds[index] !== id)
+    mentionedModelDraftRef.current = {
+      mentionedModelIds: nextDraft.mentionedModelIds,
+      modelMultiSelectMode: nextDraft.modelMultiSelectMode
+    }
+    if (useMentionedModelSelector && (changed || options?.scopeChanged || queuedEditId || editingMessage)) {
+      if (nextDraft.mentionedModelIds.length || nextDraft.modelMultiSelectMode) setIsMentionedModelDraftHydrated(false)
+      else restoreMentionedModelSelector?.()
+    }
+    setFiles(nextDraft.files)
+    actionsRef.current.replaceDraft(
+      { text: nextDraft.text, tokens: nextDraft.tokens },
+      { emitUpdate: false, resetHistory: true }
+    )
+    setTemporaryDraft(null)
+  }
+
+  const exitInputHistoryPreview = () => {
+    const { inputHistoryToolsRef, resetHistoryIndex } = depsRef.current
+    resetHistoryIndex?.()
+    inputHistoryToolsRef.current = null
+  }
+
+  const storeModelSelection = (models: Model[], multi: boolean) => {
+    const {
+      actionsRef,
+      draftBinding,
+      draftCacheScopeKey,
+      editingMessage,
+      filesRef,
+      isInputHistoryActive,
+      mentionedModelDraftRef,
+      queuedEditId,
+      setTemporaryDraft
+    } = depsRef.current
+    if (editingMessage || queuedEditId || !draftBinding?.isCurrent()) return
+    const selection = { mentionedModelIds: models.map((model) => model.id), modelMultiSelectMode: multi }
+    mentionedModelDraftRef.current = selection
+    const current = readChatDraftCache(draftCacheScopeKey)
+    const selected = isInputHistoryActive
+      ? { ...current, ...actionsRef.current.getDraft(), files: filesRef.current, knowledgeBaseIds: [] }
+      : current
+    if (isInputHistoryActive) {
+      exitInputHistoryPreview()
+      setTemporaryDraft(null)
+    }
+    draftBinding.acknowledge(writeChatDraftCache(draftCacheScopeKey, { ...selected, ...selection }))
+  }
+
+  const handleMentionedModelsSelect = (nextModels: Model[]) => {
+    const { mentionedModelMultiSelectModeRef, selectMentionedModels } = depsRef.current
+    storeModelSelection(nextModels, mentionedModelMultiSelectModeRef?.current ?? false)
+    selectMentionedModels?.(nextModels)
+  }
+
+  // Go through the composer's own picker path so the visible model selection follows the switch.
+  const selectSubscriptionModel = (nextModel: Model | undefined) => {
+    const { changeMentionedModelMultiSelectMode, mentionedModelMultiSelectModeRef, useMentionedModelSelector } =
+      depsRef.current
+    if (!nextModel) return
+    if (!useMentionedModelSelector) return void handleModelSelect(nextModel)
+    // Multi-select only mentions models per turn; leave it so the switch reaches the assistant model.
+    if (mentionedModelMultiSelectModeRef?.current) changeMentionedModelMultiSelectMode?.(false)
+    handleMentionedModelsSelect([nextModel])
+  }
+
+  const handleMentionedModelMultiSelectModeChange = (enabled: boolean) => {
+    const { changeMentionedModelMultiSelectMode, isInputHistoryActive, mentionedModelSelectorValueRef } =
+      depsRef.current
+    const currentSelection = mentionedModelSelectorValueRef?.current ?? []
+    if (!isInputHistoryActive) storeModelSelection(enabled ? currentSelection : currentSelection.slice(0, 1), enabled)
+    changeMentionedModelMultiSelectMode?.(enabled)
+  }
+
+  const handleMentionedModelSelectorRestore = () => {
+    storeModelSelection([], false)
+    depsRef.current.restoreMentionedModelSelector?.()
+  }
+
+  const handleReasoningEffortChange = (option: ReasoningEffortOption) => {
+    const { reasoningMutationVersionRef, selectedAssistantId, setReasoningOverride, updateAssistantSettings } =
+      depsRef.current
+    if (!selectedAssistantId) return
+    const version = ++reasoningMutationVersionRef.current
+    setReasoningOverride({
+      assistantId: selectedAssistantId,
+      value: option,
+      version
+    })
+    void updateAssistantSettings({ reasoning_effort: option })
+      .then(() => {
+        setReasoningOverride((current) => (current?.version === version ? null : current))
+      })
+      .catch((error) => {
+        setReasoningOverride((current) => (current?.version === version ? null : current))
+        logger.warn('Failed to persist reasoning effort', { error })
+      })
+  }
+
+  const handleReasoningSummaryChange = (summary: ReasoningSummary) => {
+    void depsRef.current.updateAssistantSettings({ reasoning_summary: summary }).catch((error) => {
+      logger.warn('Failed to persist reasoning summary', { error })
+    })
+  }
+
+  const handleServiceTierChange = (tier: ServiceTierSelection) => {
+    const { selectedAssistantId, serviceTierMutationVersionRef, setServiceTierOverride, updateAssistantSettings } =
+      depsRef.current
+    if (!selectedAssistantId) return
+    const version = ++serviceTierMutationVersionRef.current
+    setServiceTierOverride({ assistantId: selectedAssistantId, value: tier, version })
+    void updateAssistantSettings({ service_tier: tier })
+      .then(() => {
+        setServiceTierOverride((current) => (current?.version === version ? null : current))
+      })
+      .catch((error) => {
+        setServiceTierOverride((current) => (current?.version === version ? null : current))
+        logger.warn('Failed to persist service tier', { error })
+      })
+  }
+
+  const publishDraft = (draft: ComposerSerializedDraft) => {
+    const {
+      activeDraftScopeKeyRef,
+      draftBinding,
+      draftCacheScopeKey,
+      editingMessage,
+      filesRef,
+      isMentionedModelDraftHydrated,
+      knowledgeBaseIdsRef,
+      mentionedModelDraftRef,
+      mentionedModelMultiSelectModeRef,
+      queuedEditId,
+      resolveDraftModels,
+      syncKnowledgeBaseIds,
+      useMentionedModelSelector
+    } = depsRef.current
+    if (
+      editingMessage ||
+      queuedEditId ||
+      !draftBinding?.isCurrent() ||
+      activeDraftScopeKeyRef.current !== draftCacheScopeKey
+    )
+      return
+    syncKnowledgeBaseIds?.(draft.tokens)
+    const nextFiles = filesForDraft(filesRef.current, draft.tokens)
+    if (useMentionedModelSelector && isMentionedModelDraftHydrated) {
+      const nextHasDraftInput = draft.text.trim().length > 0 || nextFiles.length > 0 || draft.tokens.length > 0
+      mentionedModelDraftRef.current = {
+        mentionedModelIds: (resolveDraftModels?.(nextHasDraftInput) ?? []).map((model) => model.id),
+        modelMultiSelectMode: mentionedModelMultiSelectModeRef?.current ?? false
+      }
+    }
+    draftBinding.acknowledge(
+      writeChatDraftCache(draftCacheScopeKey, {
+        text: draft.text,
+        tokens: draft.tokens,
+        files: nextFiles,
+        knowledgeBaseIds: knowledgeBaseIdsRef?.current ?? [],
+        ...mentionedModelDraftRef.current
+      })
+    )
+  }
+
+  const handleDocumentChange = (draft: ComposerSerializedDraft) => {
+    const {
+      draftBinding,
+      editingMessage,
+      inputHistoryToolsRef,
+      isInputHistoryActive,
+      queuedEditId,
+      resetHistoryIndex,
+      setTemporaryDraft
+    } = depsRef.current
+    if (isInputHistoryActive && !editingMessage && !queuedEditId && !draftBinding?.isCurrent()) {
+      setTemporaryDraft(draft)
+      return
+    }
+    resetHistoryIndex?.()
+    inputHistoryToolsRef.current = null
+    if (editingMessage || queuedEditId) setTemporaryDraft(draft)
+    else {
+      setTemporaryDraft(null)
+      publishDraft(draft)
+    }
+  }
+
+  const restoreSavedDraft = () => {
+    const { draftCacheScopeKey } = depsRef.current
+    releaseFollowupEdit()
+    exitInputHistoryPreview()
+    projectDraft(readChatDraftCache(draftCacheScopeKey))
+  }
+
+  const handleCancelEditing = () => {
+    restoreSavedDraft()
+    depsRef.current.cancelEditing()
+  }
+
+  const handleLocateEditingMessage = () => {
+    const { editingMessageId } = depsRef.current
+    if (!editingMessageId) return
+    void EventEmitter.emit(EVENT_NAMES.LOCATE_MESSAGE + ':' + editingMessageId, true)
+  }
+
+  const handleTokensChange = (nextDraftTokens: readonly ComposerSerializedToken[]) => {
+    const { editingMessage, queuedEditId, reconcileTokens, setTemporaryDraft } = depsRef.current
+    reconcileTokens?.(nextDraftTokens)
+    if (editingMessage || queuedEditId)
+      setTemporaryDraft((current) => current && { ...current, tokens: [...nextDraftTokens] })
+  }
+
+  const onPause = () => {
+    depsRef.current.chatWrite?.pause()
+  }
+
+  const handleAssistantChange = async (nextId: string | null) => {
+    const { onDraftAssistantChange, selectedAssistantId, topicId, updateTopic } = depsRef.current
+    if (!nextId || nextId === selectedAssistantId) return
+    if (onDraftAssistantChange) {
+      await onDraftAssistantChange(nextId)
+      return
+    }
+    if (topicId) {
+      await updateTopic(topicId, { assistantId: nextId })
+    }
+  }
+
+  const createEmptyTopic = (payload?: AddNewTopicPayload) => {
+    const { hasMissingPersistedAssistant, isAssistantLoading, onCreateEmptyTopic, selectedAssistantId } =
+      depsRef.current
+    if (isAssistantLoading || hasMissingPersistedAssistant) return
+    void onCreateEmptyTopic?.(payload ?? (selectedAssistantId ? { assistantId: selectedAssistantId } : undefined))
+  }
+
+  const addNewTopic = (payload?: AddNewTopicPayload) => {
+    const { onCreateEmptyTopic, onNewTopic } = depsRef.current
+    if (onCreateEmptyTopic) {
+      createEmptyTopic(payload)
+      return
+    }
+    void onNewTopic?.(payload)
+  }
+
+  const handleNewTopicShortcut = () => {
+    addNewTopic()
+  }
+
+  const handleStartNewContext = async () => {
+    const {
+      actionsRef,
+      activeDraftScopeKeyRef,
+      chatWrite,
+      clearContextDisabled,
+      draftCacheScopeKey,
+      setStartingNewContextScopeKeys,
+      t
+    } = depsRef.current
+    if (!chatWrite || clearContextDisabled) return
+
+    const targetScopeKey = draftCacheScopeKey
+    setStartingNewContextScopeKeys((prev) => (prev.includes(targetScopeKey) ? prev : [...prev, targetScopeKey]))
+    try {
+      await chatWrite.startNewContext()
+      if (activeDraftScopeKeyRef.current === targetScopeKey) {
+        actionsRef.current.focus('end')
+      }
+    } catch (error) {
+      logger.warn('Failed to update context boundary', { error })
+      toast.error(t('message.error.operation_unavailable'))
+    } finally {
+      setStartingNewContextScopeKeys((prev) => prev.filter((key) => key !== targetScopeKey))
+    }
+  }
+
+  const handleSurfaceActionsChange = (actions: ComposerSurfaceActions) => {
+    Object.assign(depsRef.current.actionsRef.current, actions)
+  }
+
+  const validateAttachments = (attachments?: readonly { ext: string; size: number }[]) => {
+    const { acceptsFile, openAIChatAudio, t } = depsRef.current
+    const rejected = attachments?.find((file) => acceptsFile && !acceptsFile(file))
+    if (!rejected) return true
+    const video = videoExts.includes(rejected.ext.toLowerCase())
+    toast.error(t(video || openAIChatAudio ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
+    return false
+  }
+
+  const buildQueuedPayload = (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
+    const {
+      assistantId,
+      chatTargetProp,
+      composerStateStore,
+      fastMode,
+      files,
+      reasoningEffort,
+      selectedKnowledgeBasesInScope,
+      serviceTier,
+      speedControlModel,
+      submittedMentionedModels,
+      unavailableReasoningEfforts
+    } = depsRef.current
+    const payload = buildComposerQueuedPayload(draft, {
+      files,
+      fileTokenId: chatComposerTokenId.file,
+      // Allow attachment-only sends (matches v1 Inputbar + the send-enabled condition above).
+      requireText: false,
+      extra: () => ({
+        mentionedModels: submittedMentionedModels.length
+          ? submittedMentionedModels.map((currentModel) => currentModel.id)
+          : undefined,
+        reasoningEffortSelection: assistantId ? reasoningEffort : 'default',
+        reasoningEffort:
+          assistantId && speedControlModel
+            ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
+            : assistantId
+              ? reasoningEffort
+              : 'default',
+        serviceTier:
+          assistantId && speedControlModel
+            ? resolveSupportedServiceTier(speedControlModel, serviceTier)
+            : assistantId
+              ? serviceTier
+              : 'standard',
+        ...(fastMode && speedControlModel?.supportsFastMode === true ? { fastMode: true } : {}),
+        chatTarget: chatTargetProp ?? composerStateStore?.getSnapshot().chatTarget
+      })
+    })
+    if (!payload) return null
+    if (!validateAttachments(payload.attachments)) return null
+
+    const tokenIds = getComposerTokenIds(draft.tokens)
+    const knowledgeBaseIds = selectedKnowledgeBasesInScope
+      .filter((base) => tokenIds.has(chatComposerTokenId.knowledge(base)))
+      .map((base) => base.id)
+    return {
+      ...payload,
+      userMessageParts: withKnowledgeScopePart(payload.userMessageParts, knowledgeBaseIds)
+    }
+  }
+
+  const canSubmitPayload = (
+    payload: ComposerQueuedMessagePayload,
+    deps: Pick<
+      ChatComposerActionsDeps,
+      'areModelsLoading' | 'providers' | 'queueModels' | 'runtimeModel'
+    > = depsRef.current
+  ) => {
+    const { areModelsLoading, providers, queueModels, runtimeModel } = deps
+    if (payload.mentionedModels?.length && areModelsLoading) return false
+    if (getBlockedDisabledProviderForPayload(payload, providers, queueModels, runtimeModel)) return false
+    const payloadModels = payload.mentionedModels?.length
+      ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
+      : runtimeModel
+        ? [resolveCurrentModelRecord(runtimeModel, queueModels)]
+        : EMPTY_MODELS
+    return !payloadModels.some(isNonChatModel)
+  }
+
+  const sendQueuedPayload = async (
+    payload: ComposerQueuedMessagePayload,
+    scopeKeyOverride?: string,
+    sendDeps: Pick<
+      ChatComposerActionsDeps,
+      | 'areModelsLoading'
+      | 'draftCacheScopeKeyRef'
+      | 'onSend'
+      | 'providers'
+      | 'queueModels'
+      | 'runtimeModel'
+      | 'saveHistory'
+      | 'setSendingScopeKeys'
+      | 't'
+    > = depsRef.current
+  ) => {
+    if (!canSubmitPayload(payload, sendDeps)) return false
+    const { draftCacheScopeKeyRef, onSend, saveHistory, setSendingScopeKeys, t } = sendDeps
+
+    const targetScopeKey = scopeKeyOverride ?? draftCacheScopeKeyRef.current
+    setSendingScopeKeys((prev) => (prev.includes(targetScopeKey) ? prev : [...prev, targetScopeKey]))
+
+    try {
+      const attachments = payload.attachments ?? []
+      const fileParts = await buildFilePartsForAttachments(attachments)
+      const sent = await onSend(payload.text, {
+        mentionedModels: payload.mentionedModels,
+        userMessageParts: [...payload.userMessageParts, ...fileParts],
+        reasoningEffort: payload.reasoningEffort,
+        serviceTier: payload.serviceTier,
+        ...(payload.fastMode ? { fastMode: true } : {}),
+        chatTarget: payload.chatTarget
+      })
+      if (sent === false) return false
+      saveHistory?.(getComposerHistoryText(payload.userMessageParts))
+      return true
+    } catch (error) {
+      logger.warn('send failed', { error })
+      toast.errorFromException(error ?? new Error(t('chat.input.send_failed')))
+      return false
+    } finally {
+      setSendingScopeKeys((prev) => prev.filter((key) => key !== targetScopeKey))
+    }
+  }
+
+  const isActiveQueueScope = (targetScopeKey: string) => {
+    const { activeDraftScopeKeyRef, composerMountedRef } = depsRef.current
+    return composerMountedRef.current && activeDraftScopeKeyRef.current === targetScopeKey
+  }
+
+  const settleFailedRetainedEdit = (
+    lease: FollowupEditLease | null,
+    settleFn = depsRef.current.settleRetainedFollowupEdit
+  ) => {
+    const { queuedEditRef } = depsRef.current
+    if (!lease) return
+    settleFn?.(lease, queuedEditRef.current?.itemId === lease.id ? 'restore' : 'release')
+  }
+
+  // After editItem hands over the queued item, atomic replacement preserves unmanaged tokens
+  // even when the restored text is unchanged.
+  const restoreFollowupDraft = (item: FollowupQueueItem) => {
+    const {
+      actionsRef,
+      allModels = EMPTY_MODELS,
+      changeMentionedModelMultiSelectMode,
+      editingMessageForCurrentTopic,
+      inputHistoryToolsRef,
+      reasoningEffort,
+      resetHistoryIndex,
+      restoreKnowledgeBaseSelection,
+      restoreMentionedModelSelector,
+      selectMentionedModels,
+      setFastMode,
+      setFiles,
+      setQueuedEdit,
+      setTemporaryDraft
+    } = depsRef.current
+    if (!editingMessageForCurrentTopic) setQueuedEdit({ itemId: item.id, status: 'editing' })
+    resetHistoryIndex?.()
+    inputHistoryToolsRef.current = null
+    actionsRef.current.replaceDraft(item.draft)
+    setTemporaryDraft(item.draft)
+    setFiles(item.payload.attachments ?? [])
+    restoreKnowledgeBaseSelection?.(getKnowledgeBaseIdsFromParts(item.payload.userMessageParts) ?? [])
+    const queuedModels = (item.payload.mentionedModels ?? [])
+      .map((modelId) => allModels.find((candidate) => candidate.id === modelId))
+      .filter((candidate): candidate is Model => candidate !== undefined)
+    if (queuedModels.length > 0) {
+      changeMentionedModelMultiSelectMode?.(queuedModels.length > 1)
+      selectMentionedModels?.(queuedModels)
+    } else {
+      restoreMentionedModelSelector?.()
+    }
+    const queuedReasoningSelection = item.payload.reasoningEffortSelection ?? item.payload.reasoningEffort ?? 'default'
+    if (queuedReasoningSelection !== reasoningEffort) handleReasoningEffortChange(queuedReasoningSelection)
+    handleServiceTierChange(item.payload.serviceTier ?? 'standard')
+    setFastMode(item.payload.fastMode === true)
+  }
+
+  const buildEditedMessageParts = async (draft: ComposerSerializedDraft, validateRetained: boolean) => {
+    const { editingOriginalFilePartsByTokenIdRef, files, selectedKnowledgeBasesInScope } = depsRef.current
+    const normalizedDraft = trimComposerDraftBoundaryBlankLines(draft)
+    const tokenIds = getComposerTokenIds(normalizedDraft.tokens)
+    const payloadFiles = files.filter((file) => tokenIds.has(chatComposerTokenId.file(file)))
+    if (hasUnsyncedComposerAttachments(files, payloadFiles)) return null
+
+    const originalFilePartsByTokenId = editingOriginalFilePartsByTokenIdRef.current
+
+    const newFiles = payloadFiles.filter((file) => !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)))
+    if (!validateAttachments(validateRetained ? payloadFiles : newFiles)) return null
+    const [textPart] = createComposerUserMessageParts(normalizedDraft)
+    const newFileParts = await buildFilePartsForAttachments(newFiles)
+    const rebuiltFileParts = new Map<string, CherryMessagePart>()
+
+    newFileParts.forEach((part, index) => {
+      const file = newFiles[index]
+      if (file) rebuiltFileParts.set(chatComposerTokenId.file(file), part)
+    })
+
+    const messageParts = [
+      textPart,
+      ...payloadFiles.flatMap((file) => {
+        const tokenId = chatComposerTokenId.file(file)
+        const originalFilePart = originalFilePartsByTokenId.get(tokenId)
+        const filePart = originalFilePart
+          ? withComposerFilePartMeta(originalFilePart, file)
+          : rebuiltFileParts.get(tokenId)
+        return filePart ? [filePart] : []
+      })
+    ]
+    const knowledgeBaseIds = selectedKnowledgeBasesInScope
+      .filter((base) => tokenIds.has(chatComposerTokenId.knowledge(base)))
+      .map((base) => base.id)
+    return { draft: normalizedDraft, parts: withKnowledgeScopePart(messageParts, knowledgeBaseIds) }
+  }
+
+  /** `resend` = fork the user message and regenerate; otherwise save the edit in place. */
+  const commitEditedMessage = async (draft: ComposerSerializedDraft, resend: boolean) => {
+    const {
+      assistantId,
+      chatWrite,
+      disabledProvider,
+      editSaveInFlightSessionIdRef,
+      editingMessageForCurrentTopic,
+      editingMessageForCurrentTopicRef,
+      editingReasoning,
+      fastMode,
+      hasNonChatModel,
+      isMentionedModelSelectorLocked,
+      reasoningDraft,
+      reasoningEffort,
+      serviceTier,
+      setSavingEditingSessionId,
+      speedControlModel,
+      stopEditing,
+      t,
+      unavailableReasoningEfforts
+    } = depsRef.current
+    if (!editingMessageForCurrentTopic) return
+    const editingSessionId = editingMessageForCurrentTopic.editingSessionId
+    if (editSaveInFlightSessionIdRef.current === editingSessionId) return
+
+    const isAssistantReply = editingMessageForCurrentTopic.message.role === 'assistant'
+    if (resend && !isAssistantReply && (hasNonChatModel || disabledProvider)) return
+    if (!chatWrite) {
+      toast.error(t('message.error.operation_unavailable'))
+      return
+    }
+
+    if (isAssistantReply && !canEditAssistantMessageParts(editingMessageForCurrentTopic.parts)) {
+      toast.error(t('message.error.operation_unavailable'))
+      return
+    }
+
+    editSaveInFlightSessionIdRef.current = editingSessionId
+    setSavingEditingSessionId(editingSessionId)
+    try {
+      const edited = await buildEditedMessageParts(draft, resend && !isAssistantReply)
+      if (!edited) return
+
+      // Compare and persist the raw text: trimming would rewrite Markdown
+      // indentation (code blocks, lists). Trimming only guards emptiness.
+      const reasoningValue = reasoningDraft
+      const reasoningChanged = !!editingReasoning && reasoningValue !== editingReasoning.text
+      if (isAssistantReply && reasoningChanged && !reasoningValue.trim()) {
+        toast.error(t('message.reasoning.empty'))
+        return
+      }
+      const baseParts =
+        reasoningChanged && editingReasoning
+          ? replaceReasoningPartText(editingMessageForCurrentTopic.parts, editingReasoning.index, reasoningValue)
+          : editingMessageForCurrentTopic.parts
+      const savedParts = isAssistantReply
+        ? replaceEditedMessageParts(baseParts, editingMessageForCurrentTopic.message.id, edited.draft, edited.parts)
+        : edited.parts
+      if (isAssistantReply || !resend) {
+        await chatWrite.editMessage(editingMessageForCurrentTopic.message.id, savedParts)
+      } else {
+        const editedTurnOptions = isMentionedModelSelectorLocked
+          ? undefined
+          : {
+              reasoningEffort:
+                assistantId && speedControlModel
+                  ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
+                  : assistantId
+                    ? reasoningEffort
+                    : 'default',
+              serviceTier:
+                assistantId && speedControlModel
+                  ? resolveSupportedServiceTier(speedControlModel, serviceTier)
+                  : assistantId
+                    ? serviceTier
+                    : 'standard',
+              fastMode: fastMode && speedControlModel?.supportsFastMode === true
+            }
+        await chatWrite.forkAndResend(editingMessageForCurrentTopic.message.id, savedParts, editedTurnOptions)
+      }
+      if (reasoningChanged) toast.success(t('message.reasoning.saved'))
+      if (editingMessageForCurrentTopicRef.current?.editingSessionId === editingSessionId) {
+        restoreSavedDraft()
+        stopEditing()
+      }
+    } catch (error) {
+      logger.warn('edited message save failed', { error, role: editingMessageForCurrentTopic.message.role })
+      const isDisabledProviderError =
+        aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED ||
+        (error instanceof DataApiError && error.message.includes(aiStreamAdmissionReasons.PROVIDER_DISABLED))
+      toast.error(t(isDisabledProviderError ? 'error.provider_disabled' : 'message.error.operation_unavailable'))
+    } finally {
+      if (editSaveInFlightSessionIdRef.current === editingSessionId) {
+        editSaveInFlightSessionIdRef.current = null
+        setSavingEditingSessionId((currentSessionId) =>
+          currentSessionId === editingSessionId ? null : currentSessionId
+        )
+      }
+    }
+  }
+
+  const handleSaveEditedMessage = (draft: ComposerSerializedDraft) => commitEditedMessage(draft, false)
+
+  const handleSendDraft = async (draft: ComposerSerializedDraft) => {
+    const originatingDeps = depsRef.current
+    const {
+      beginTemporarySubmission,
+      canSteer,
+      disabledProviderReason,
+      draftBinding,
+      draftCacheKey,
+      draftCacheScopeKey,
+      editingMessageForCurrentTopic,
+      enqueueFollowup,
+      getActiveFollowupEditLease,
+      hasEffectiveSubmittedModels,
+      hasNonChatModel,
+      inFlightDirectSendScopeKeysRef,
+      isInputHistoryActive,
+      isValidationBlockingSend,
+      loading,
+      missingAssistantMessage,
+      missingSelectedModelMessage,
+      queuedEditId,
+      quotaBlocksSend,
+      retainFollowupEdit,
+      runtimeModelPending,
+      selectAssistantMessage,
+      selectedModelForMissingAssistantDefault,
+      sendDisabled,
+      setDirectSendingScopeKeys,
+      setQueuedEdit,
+      settleRetainedFollowupEdit,
+      staleEditingMessage,
+      stopEditing,
+      t
+    } = originatingDeps
+    const sendScopeKey = draftCacheScopeKey
+    if (inFlightDirectSendScopeKeysRef.current.has(sendScopeKey)) return
+
+    if (staleEditingMessage) {
+      restoreSavedDraft()
+      stopEditing()
+      return
+    }
+
+    if (isValidationBlockingSend) return
+    if (hasNonChatModel && editingMessageForCurrentTopic?.message.role !== 'assistant') return
+    if (disabledProviderReason && editingMessageForCurrentTopic?.message.role !== 'assistant') {
+      toast.error(disabledProviderReason)
+      return
+    }
+
+    if (editingMessageForCurrentTopic) {
+      if (quotaBlocksSend && editingMessageForCurrentTopic.message.role !== 'assistant') return
+      await commitEditedMessage(draft, true)
+      return
+    }
+
+    if (missingAssistantMessage) {
+      toast.error(selectAssistantMessage)
+      return
+    }
+
+    if (!hasEffectiveSubmittedModels) {
+      toast.error(t('code.model_required'))
+      return
+    }
+
+    if (missingSelectedModelMessage) {
+      toast.error(missingSelectedModelMessage)
+      return
+    }
+
+    if (sendDisabled) return
+    if (runtimeModelPending) return
+    // While streaming, only block if we can't steer (e.g. paused for tool approval).
+    if (loading && !canSteer) return
+
+    const ordinary = !queuedEditId && !isInputHistoryActive
+    if (ordinary && !draftBinding?.isCurrent()) return
+    const payload = buildQueuedPayload(draft)
+    if (!payload) return
+
+    const settleTemporary = ordinary ? undefined : beginTemporarySubmission()
+    if (!ordinary && !settleTemporary) return
+    const retainedEdit = retainFollowupEdit?.() ?? null
+    const settle = ordinary && !retainedEdit ? composerDraftService.beginChatSubmission(draftCacheKey) : undefined
+    let sent = false
+    try {
+      if (canSteer) {
+        sent = Boolean(await enqueueFollowup?.(draft, payload, { retainedEdit }))
+      } else {
+        inFlightDirectSendScopeKeysRef.current.add(sendScopeKey)
+        setDirectSendingScopeKeys((prev) => (prev.includes(sendScopeKey) ? prev : [...prev, sendScopeKey]))
+        if (selectedModelForMissingAssistantDefault) {
+          await handleModelSelect(selectedModelForMissingAssistantDefault)
+          // Reject the delayed submission if the topic switched or unmounted while persisting the model.
+          if (!isActiveQueueScope(sendScopeKey)) return
+        }
+        sent = await sendQueuedPayload(payload, sendScopeKey, originatingDeps)
+        if (sent && retainedEdit) settleRetainedFollowupEdit?.(retainedEdit, 'consume')
+      }
+    } finally {
+      settle?.(sent)
+      if (!sent) {
+        settleTemporary?.(false)
+        settleFailedRetainedEdit(retainedEdit, settleRetainedFollowupEdit)
+      } else if (settleTemporary) {
+        composerDraftService.afterComposition(draftCacheKey, () => {
+          if (!isActiveQueueScope(sendScopeKey) || !settleTemporary(!getActiveFollowupEditLease?.())) return
+          setQueuedEdit(null)
+          exitInputHistoryPreview()
+          projectDraft(readChatDraftCache(sendScopeKey))
+        })
+      }
+      if (!canSteer) {
+        inFlightDirectSendScopeKeysRef.current.delete(sendScopeKey)
+        setDirectSendingScopeKeys((prev) => prev.filter((key) => key !== sendScopeKey))
+      }
+    }
+  }
+
+  return {
+    releaseFollowupEdit,
+    applyHistoryDraft,
+    handleInputHistoryNavigate,
+    handleModelSelect,
+    projectDraft,
+    exitInputHistoryPreview,
+    handleMentionedModelsSelect,
+    selectSubscriptionModel,
+    handleMentionedModelMultiSelectModeChange,
+    handleMentionedModelSelectorRestore,
+    handleReasoningEffortChange,
+    handleReasoningSummaryChange,
+    handleServiceTierChange,
+    handleDocumentChange,
+    restoreSavedDraft,
+    handleCancelEditing,
+    handleLocateEditingMessage,
+    handleTokensChange,
+    onPause,
+    handleAssistantChange,
+    addNewTopic,
+    handleNewTopicShortcut,
+    handleStartNewContext,
+    handleSurfaceActionsChange,
+    buildQueuedPayload,
+    canSubmitPayload,
+    isActiveQueueScope,
+    restoreFollowupDraft,
+    handleSaveEditedMessage,
+    handleSendDraft
+  }
+}
+
 const ChatComposerInner = ({
   scopeKey,
   topicId,
@@ -609,7 +1617,6 @@ const ChatComposerInner = ({
   const [directSendingScopeKeys, setDirectSendingScopeKeys] = useState<string[]>([])
   const inFlightDirectSendScopeKeysRef = useRef(new Set<string>())
   const draftCacheScopeKeyRef = useLatest(draftCacheScopeKey)
-  const releaseFollowupEditRef = useRef<() => void>(() => {})
   const [startingNewContextScopeKeys, setStartingNewContextScopeKeys] = useState<string[]>([])
   const isSending = sendingScopeKeys.includes(draftCacheScopeKey)
   const isDirectSending = directSendingScopeKeys.includes(draftCacheScopeKey)
@@ -661,55 +1668,127 @@ const ChatComposerInner = ({
   const mentionedModelsRef = useLatest(mentionedModels)
   const editingMessageForCurrentTopicRef = useLatest(editingMessageForCurrentTopic)
   const inputHistoryToolsRef = useRef<InputHistoryToolSnapshot | null>(null)
-  const applyHistoryDraft = useCallback(
-    (historyDraft: ComposerSerializedDraft, options: { source: 'history' | 'draft' }) => {
-      const temporaryTarget = Boolean(editingMessage || queuedEditId)
-      if (options.source === 'draft' && !temporaryTarget) return
-      actionsRef.current.replaceDraft(historyDraft)
-      setTemporaryDraft(historyDraft)
-
-      if (options.source === 'history') {
-        if (temporaryTarget)
-          inputHistoryToolsRef.current ??= {
-            files: filesRef.current,
-            mentionedModels: mentionedModelsRef.current,
-            selectedKnowledgeBases: selectedKnowledgeBasesRef.current
-          }
-        setFiles([])
-        setSelectedKnowledgeBases([])
-        return
-      }
-
-      const savedTools = inputHistoryToolsRef.current
-      inputHistoryToolsRef.current = null
-      if (!savedTools) return
-      setFiles(savedTools.files)
-      setMentionedModels(savedTools.mentionedModels)
-      setSelectedKnowledgeBases(savedTools.selectedKnowledgeBases)
-    },
-    [
-      setTemporaryDraft,
-      actionsRef,
-      editingMessage,
-      queuedEditId,
-      filesRef,
-      mentionedModelsRef,
-      selectedKnowledgeBasesRef,
-      setFiles,
-      setMentionedModels,
-      setSelectedKnowledgeBases
-    ]
-  )
-  const { isInputHistoryActive, navigateHistory, resetHistoryIndex, saveHistory } = useInputHistory({
-    applyDraft: applyHistoryDraft
-  })
-  const handleInputHistoryNavigate = useCallback(
-    (direction: InputHistoryDirection) => navigateHistory(direction, temporaryDraft),
-    [navigateHistory, temporaryDraft]
-  )
   const editSaveInFlightSessionIdRef = useRef<number | null>(null)
   const editingOriginalFilePartsByTokenIdRef = useRef(new Map<string, ComposerFilePart>())
   const restoredEditingSessionIdRef = useRef<number | null>(null)
+  const activeDraftScopeKeyRef = useRef(draftCacheScopeKey)
+  const composerMountedRef = useRef(true)
+  const selectAssistantMessage = t('button.select_assistant')
+  const displayAssistant = assistant
+  const hasMissingPersistedAssistant = !!assistantId && !isAssistantLoading && !assistant
+  const runtimeModel = assistant || !assistantId ? model : undefined
+  const runtimeModelPending = isAssistantLoading || isModelPending
+  const selectedAssistantId = assistant?.id ?? null
+  const canonicalReasoningEffort = assistant?.settings.reasoning_effort ?? 'default'
+  const [reasoningOverride, setReasoningOverride] = useState<ChatReasoningOverride | null>(null)
+  const reasoningMutationVersionRef = useRef(0)
+  const reasoningEffort =
+    reasoningOverride?.assistantId === selectedAssistantId ? reasoningOverride.value : canonicalReasoningEffort
+  const canonicalServiceTier = assistant?.settings.service_tier ?? 'standard'
+  const [serviceTierOverride, setServiceTierOverride] = useState<ChatServiceTierOverride | null>(null)
+  const serviceTierMutationVersionRef = useRef(0)
+  const serviceTier =
+    serviceTierOverride?.assistantId === selectedAssistantId ? serviceTierOverride.value : canonicalServiceTier
+  const [fastMode, setFastMode] = useState(false)
+  const editingMessageId = editingMessageForCurrentTopic?.message.id
+
+  const [chatDepsRef] = useState<{ current: ChatComposerActionsDeps }>(() => ({
+    current: {
+      actionsRef,
+      activeDraftScopeKeyRef,
+      areModelsLoading: false,
+      assistant,
+      assistantId,
+      beginTemporarySubmission,
+      canSteer: false,
+      cancelEditing,
+      chatTargetProp,
+      chatWrite,
+      clearContextDisabled: true,
+      composerMountedRef,
+      composerStateStore,
+      disabledProvider: undefined,
+      disabledProviderReason: undefined,
+      draftCacheKey,
+      draftCacheScopeKey,
+      draftCacheScopeKeyRef,
+      editSaveInFlightSessionIdRef,
+      editingMessage,
+      editingMessageForCurrentTopic,
+      editingMessageForCurrentTopicRef,
+      editingMessageId,
+      editingOriginalFilePartsByTokenIdRef,
+      editingReasoning,
+      fastMode,
+      files,
+      filesRef,
+      hasEffectiveSubmittedModels: false,
+      hasMissingPersistedAssistant,
+      hasNonChatModel: false,
+      inFlightDirectSendScopeKeysRef,
+      inputHistoryToolsRef,
+      isAssistantLoading,
+      isInputHistoryActive: false,
+      isMentionedModelDraftHydrated,
+      isMentionedModelSelectorLocked: false,
+      isValidationBlockingSend: false,
+      loading: false,
+      mentionedModelDraftRef,
+      mentionedModelsRef,
+      onCreateEmptyTopic,
+      onDraftAssistantChange,
+      onNewTopic,
+      onSend,
+      openAIChatAudio: false,
+      providers: EMPTY_PROVIDERS,
+      queuedEditId,
+      queuedEditRef,
+      queueModels: EMPTY_MODELS,
+      quotaBlocksSend: false,
+      reasoningDraft,
+      reasoningEffort,
+      reasoningMutationVersionRef,
+      reasoningOverride,
+      runtimeModel,
+      runtimeModelPending,
+      selectAssistantMessage,
+      selectedAssistantId,
+      selectedKnowledgeBasesInScope: [],
+      selectedKnowledgeBasesRef,
+      sendDisabled,
+      serviceTier,
+      serviceTierMutationVersionRef,
+      setDirectSendingScopeKeys,
+      setFastMode,
+      setFiles,
+      setIsMentionedModelDraftHydrated,
+      setMentionedModels,
+      setModel,
+      setQueuedEdit,
+      setReasoningOverride,
+      setSavingEditingSessionId,
+      setSelectedKnowledgeBases,
+      setSendingScopeKeys,
+      setServiceTierOverride,
+      setStartingNewContextScopeKeys,
+      setTemporaryDraft,
+      staleEditingMessage: Boolean(staleEditingMessage),
+      stopEditing,
+      submittedMentionedModels: EMPTY_MODELS,
+      t,
+      temporaryDraft,
+      topicId,
+      unavailableReasoningEfforts: [],
+      updateAssistantSettings,
+      updateTopic,
+      useMentionedModelSelector
+    }
+  }))
+  const [chatActions] = useState(() => createChatComposerActions(chatDepsRef))
+
+  const { isInputHistoryActive, navigateHistory, resetHistoryIndex, saveHistory } = useInputHistory({
+    applyDraft: chatActions.applyHistoryDraft
+  })
   const isSavingEdit = savingEditingSessionId === editingMessageForCurrentTopic?.editingSessionId
   const { screenshotEnabled, startScreenshot } = useScreenshotChat({
     scopeKey: streamScopeKey,
@@ -719,31 +1798,6 @@ const ChatComposerInner = ({
     setFiles,
     isBlocked: () => isSavingEdit || inFlightDirectSendScopeKeysRef.current.has(draftCacheScopeKeyRef.current)
   })
-  const selectAssistantMessage = t('button.select_assistant')
-  const displayAssistant = assistant
-  const hasMissingPersistedAssistant = !!assistantId && !isAssistantLoading && !assistant
-  const runtimeModel = assistant || !assistantId ? model : undefined
-  const runtimeModelPending = isAssistantLoading || isModelPending
-  const selectedAssistantId = assistant?.id ?? null
-  const canonicalReasoningEffort = assistant?.settings.reasoning_effort ?? 'default'
-  const [reasoningOverride, setReasoningOverride] = useState<{
-    assistantId: string
-    value: ReasoningEffortOption
-    version: number
-  } | null>(null)
-  const reasoningMutationVersionRef = useRef(0)
-  const reasoningEffort =
-    reasoningOverride?.assistantId === selectedAssistantId ? reasoningOverride.value : canonicalReasoningEffort
-  const canonicalServiceTier = assistant?.settings.service_tier ?? 'standard'
-  const [serviceTierOverride, setServiceTierOverride] = useState<{
-    assistantId: string
-    value: ServiceTierSelection
-    version: number
-  } | null>(null)
-  const serviceTierMutationVersionRef = useRef(0)
-  const serviceTier =
-    serviceTierOverride?.assistantId === selectedAssistantId ? serviceTierOverride.value : canonicalServiceTier
-  const [fastMode, setFastMode] = useState(false)
 
   // A local override only bridges the latest PATCH/revalidation window. Do
   // not retire it on an intermediate refresh from an older mutation.
@@ -761,40 +1815,6 @@ const ChatComposerInner = ({
       return current.assistantId === selectedAssistantId ? current : null
     })
   }, [selectedAssistantId])
-
-  const handleModelSelect = useCallback(
-    (nextModel: Model | undefined) => {
-      if (!nextModel) return
-      if (!assistant) return
-
-      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort)
-      const version = ++reasoningMutationVersionRef.current
-      setReasoningOverride({
-        assistantId: assistant.id,
-        value: nextReasoningEffort ?? 'default',
-        version
-      })
-      // No web-search reconciliation here: `setModel` already runs `reconcileWebSearchForModel`
-      // with the provider data owned by that operation. Repeating it here would duplicate the
-      // state transition against the composer's presentation-oriented provider list.
-      const extraSettings: {
-        reasoning_effort?: ReasoningEffortOption
-      } = {}
-      if (reasoningOverride?.assistantId === assistant.id) {
-        extraSettings.reasoning_effort = nextReasoningEffort
-      }
-      const update = setModel(nextModel, extraSettings)
-      return update
-        ?.then(() => {
-          setReasoningOverride((current) => (current?.version === version ? null : current))
-        })
-        .catch((error) => {
-          setReasoningOverride((current) => (current?.version === version ? null : current))
-          throw error
-        })
-    },
-    [assistant, reasoningEffort, reasoningOverride, setModel]
-  )
 
   const {
     draftModels: draftSelection,
@@ -818,7 +1838,7 @@ const ChatComposerInner = ({
     mentionedModels,
     setMentionedModels,
     preserveExplicitSelectionOnRuntimeChange: !assistant && !assistantId,
-    onModelSelect: handleModelSelect
+    onModelSelect: chatActions.handleModelSelect
   })
   const mentionedModelSelectorValueRef = useLatest(mentionedModelSelectorValue)
 
@@ -874,8 +1894,6 @@ const ChatComposerInner = ({
     initialKnowledgeBaseIds: ordinaryDraftActive ? ordinaryDraft.knowledgeBaseIds : []
   })
 
-  const activeDraftScopeKeyRef = useRef(draftCacheScopeKey)
-  const composerMountedRef = useRef(true)
   useEffect(() => {
     composerMountedRef.current = true
     return () => {
@@ -883,51 +1901,13 @@ const ChatComposerInner = ({
     }
   }, [])
 
-  const projectDraft = useCallback(
-    (nextDraft: ChatComposerDraftCache, options?: { scopeChanged?: boolean }) => {
-      resetKnowledgeBaseDraftScope(nextDraft.knowledgeBaseIds)
-      restoreKnowledgeBaseSelection(nextDraft.knowledgeBaseIds)
-      const selection = mentionedModelDraftRef.current
-      const changed =
-        selection.modelMultiSelectMode !== nextDraft.modelMultiSelectMode ||
-        selection.mentionedModelIds.length !== nextDraft.mentionedModelIds.length ||
-        selection.mentionedModelIds.some((id, index) => nextDraft.mentionedModelIds[index] !== id)
-      mentionedModelDraftRef.current = {
-        mentionedModelIds: nextDraft.mentionedModelIds,
-        modelMultiSelectMode: nextDraft.modelMultiSelectMode
-      }
-      if (useMentionedModelSelector && (changed || options?.scopeChanged || queuedEditId || editingMessage)) {
-        if (nextDraft.mentionedModelIds.length || nextDraft.modelMultiSelectMode)
-          setIsMentionedModelDraftHydrated(false)
-        else restoreMentionedModelSelector()
-      }
-      setFiles(nextDraft.files)
-      actionsRef.current.replaceDraft(
-        { text: nextDraft.text, tokens: nextDraft.tokens },
-        { emitUpdate: false, resetHistory: true }
-      )
-      setTemporaryDraft(null)
-    },
-    [
-      setTemporaryDraft,
-      actionsRef,
-      editingMessage,
-      queuedEditId,
-      resetKnowledgeBaseDraftScope,
-      restoreKnowledgeBaseSelection,
-      restoreMentionedModelSelector,
-      setFiles,
-      useMentionedModelSelector
-    ]
-  )
-
   const draftBinding = useComposerDraftBinding(
     draftCacheKey,
     revision,
     ordinaryDraftActive,
     temporaryDraft !== null,
     () => {
-      projectDraft(readChatDraftCache(draftCacheScopeKey))
+      chatActions.projectDraft(readChatDraftCache(draftCacheScopeKey))
     }
   )
 
@@ -967,78 +1947,6 @@ const ChatComposerInner = ({
     ordinaryDraftActive,
     useMentionedModelSelector
   ])
-
-  const exitInputHistoryPreview = useCallback(() => {
-    resetHistoryIndex()
-    inputHistoryToolsRef.current = null
-  }, [resetHistoryIndex])
-
-  const storeModelSelection = useCallback(
-    (models: Model[], multi: boolean) => {
-      if (editingMessage || queuedEditId || !draftBinding.isCurrent()) return
-      const selection = { mentionedModelIds: models.map((model) => model.id), modelMultiSelectMode: multi }
-      mentionedModelDraftRef.current = selection
-      const current = readChatDraftCache(draftCacheScopeKey)
-      const selected = isInputHistoryActive
-        ? { ...current, ...actionsRef.current.getDraft(), files: filesRef.current, knowledgeBaseIds: [] }
-        : current
-      if (isInputHistoryActive) {
-        exitInputHistoryPreview()
-        setTemporaryDraft(null)
-      }
-      draftBinding.acknowledge(writeChatDraftCache(draftCacheScopeKey, { ...selected, ...selection }))
-    },
-    [
-      setTemporaryDraft,
-      actionsRef,
-      draftBinding,
-      draftCacheScopeKey,
-      editingMessage,
-      exitInputHistoryPreview,
-      filesRef,
-      isInputHistoryActive,
-      queuedEditId
-    ]
-  )
-  const handleMentionedModelsSelect = useCallback(
-    (nextModels: Model[]) => {
-      storeModelSelection(nextModels, mentionedModelMultiSelectModeRef.current)
-      selectMentionedModels(nextModels)
-    },
-    [mentionedModelMultiSelectModeRef, selectMentionedModels, storeModelSelection]
-  )
-  // Go through the composer's own picker path so the visible model selection follows the switch.
-  const selectSubscriptionModel = useCallback(
-    (nextModel: Model | undefined) => {
-      if (!nextModel) return
-      if (!useMentionedModelSelector) return void handleModelSelect(nextModel)
-      // Multi-select only mentions models per turn; leave it so the switch reaches the assistant model.
-      if (mentionedModelMultiSelectModeRef.current) changeMentionedModelMultiSelectMode(false)
-      handleMentionedModelsSelect([nextModel])
-    },
-    [
-      changeMentionedModelMultiSelectMode,
-      handleMentionedModelsSelect,
-      handleModelSelect,
-      mentionedModelMultiSelectModeRef,
-      useMentionedModelSelector
-    ]
-  )
-  const handleMentionedModelMultiSelectModeChange = useCallback(
-    (enabled: boolean) => {
-      if (!isInputHistoryActive)
-        storeModelSelection(
-          enabled ? mentionedModelSelectorValueRef.current : mentionedModelSelectorValueRef.current.slice(0, 1),
-          enabled
-        )
-      changeMentionedModelMultiSelectMode(enabled)
-    },
-    [changeMentionedModelMultiSelectMode, isInputHistoryActive, mentionedModelSelectorValueRef, storeModelSelection]
-  )
-  const handleMentionedModelSelectorRestore = useCallback(() => {
-    storeModelSelection([], false)
-    restoreMentionedModelSelector()
-  }, [storeModelSelection, restoreMentionedModelSelector])
 
   const selectedModelForMissingAssistantDefault =
     assistant && !assistant.modelId ? mentionedModelSelectorValue[0] : undefined
@@ -1168,50 +2076,6 @@ const ChatComposerInner = ({
     if (speedControlModel?.supportsFastMode !== true) setFastMode(false)
   }, [speedControlModel?.supportsFastMode])
 
-  const handleReasoningEffortChange = useCallback(
-    (option: ReasoningEffortOption) => {
-      if (!selectedAssistantId) return
-      const version = ++reasoningMutationVersionRef.current
-      setReasoningOverride({
-        assistantId: selectedAssistantId,
-        value: option,
-        version
-      })
-      void updateAssistantSettings({ reasoning_effort: option })
-        .then(() => {
-          setReasoningOverride((current) => (current?.version === version ? null : current))
-        })
-        .catch((error) => {
-          setReasoningOverride((current) => (current?.version === version ? null : current))
-          logger.warn('Failed to persist reasoning effort', { error })
-        })
-    },
-    [selectedAssistantId, updateAssistantSettings]
-  )
-  const handleReasoningSummaryChange = useCallback(
-    (summary: ReasoningSummary) => {
-      void updateAssistantSettings({ reasoning_summary: summary }).catch((error) => {
-        logger.warn('Failed to persist reasoning summary', { error })
-      })
-    },
-    [updateAssistantSettings]
-  )
-  const handleServiceTierChange = useCallback(
-    (tier: ServiceTierSelection) => {
-      if (!selectedAssistantId) return
-      const version = ++serviceTierMutationVersionRef.current
-      setServiceTierOverride({ assistantId: selectedAssistantId, value: tier, version })
-      void updateAssistantSettings({ service_tier: tier })
-        .then(() => {
-          setServiceTierOverride((current) => (current?.version === version ? null : current))
-        })
-        .catch((error) => {
-          setServiceTierOverride((current) => (current?.version === version ? null : current))
-          logger.warn('Failed to persist service tier', { error })
-        })
-    },
-    [selectedAssistantId, updateAssistantSettings]
-  )
   const conversationControlsSnapshot = useMemo<ChatConversationControlsSnapshot>(
     () => ({
       scopeKey,
@@ -1221,16 +2085,13 @@ const ChatComposerInner = ({
       lockedMentionedModels,
       submittedMentionedModels,
       mentionedModelMultiSelectMode,
-      onModelSelect: handleModelSelect,
-      onMentionedModelsSelect: handleMentionedModelsSelect,
-      onMentionedModelMultiSelectModeChange: handleMentionedModelMultiSelectModeChange,
-      onMentionedModelSelectorRestore: handleMentionedModelSelectorRestore
+      onModelSelect: chatActions.handleModelSelect,
+      onMentionedModelsSelect: chatActions.handleMentionedModelsSelect,
+      onMentionedModelMultiSelectModeChange: chatActions.handleMentionedModelMultiSelectModeChange,
+      onMentionedModelSelectorRestore: chatActions.handleMentionedModelSelectorRestore
     }),
     [
-      handleMentionedModelMultiSelectModeChange,
-      handleMentionedModelSelectorRestore,
-      handleMentionedModelsSelect,
-      handleModelSelect,
+      chatActions,
       lockedMentionedModels,
       mentionedModelMultiSelectMode,
       mentionedModelSelectorValue,
@@ -1288,74 +2149,6 @@ const ChatComposerInner = ({
     fallbackModel: isEditingUserMessage ? (resolvedInheritedModel ?? inheritedModel ?? runtimeModel) : runtimeModel
   })
 
-  const publishDraft = useCallback(
-    (draft: ComposerSerializedDraft) => {
-      if (
-        editingMessage ||
-        queuedEditId ||
-        !draftBinding.isCurrent() ||
-        activeDraftScopeKeyRef.current !== draftCacheScopeKey
-      )
-        return
-      syncKnowledgeBaseIds(draft.tokens)
-      const nextFiles = filesForDraft(filesRef.current, draft.tokens)
-      if (useMentionedModelSelector && isMentionedModelDraftHydrated) {
-        const nextHasDraftInput = draft.text.trim().length > 0 || nextFiles.length > 0 || draft.tokens.length > 0
-        mentionedModelDraftRef.current = {
-          mentionedModelIds: resolveDraftModels(nextHasDraftInput).map((model) => model.id),
-          modelMultiSelectMode: mentionedModelMultiSelectModeRef.current
-        }
-      }
-      draftBinding.acknowledge(
-        writeChatDraftCache(draftCacheScopeKey, {
-          text: draft.text,
-          tokens: draft.tokens,
-          files: nextFiles,
-          knowledgeBaseIds: knowledgeBaseIdsRef.current,
-          ...mentionedModelDraftRef.current
-        })
-      )
-    },
-    [
-      draftBinding,
-      draftCacheScopeKey,
-      editingMessage,
-      filesRef,
-      isMentionedModelDraftHydrated,
-      knowledgeBaseIdsRef,
-      mentionedModelMultiSelectModeRef,
-      queuedEditId,
-      resolveDraftModels,
-      syncKnowledgeBaseIds,
-      useMentionedModelSelector
-    ]
-  )
-
-  const handleDocumentChange = useCallback(
-    (draft: ComposerSerializedDraft) => {
-      if (isInputHistoryActive && !editingMessage && !queuedEditId && !draftBinding.isCurrent()) {
-        setTemporaryDraft(draft)
-        return
-      }
-      resetHistoryIndex()
-      inputHistoryToolsRef.current = null
-      if (editingMessage || queuedEditId) setTemporaryDraft(draft)
-      else {
-        setTemporaryDraft(null)
-        publishDraft(draft)
-      }
-    },
-    [
-      draftBinding,
-      editingMessage,
-      isInputHistoryActive,
-      publishDraft,
-      queuedEditId,
-      resetHistoryIndex,
-      setTemporaryDraft
-    ]
-  )
-
   const hasTemporaryEdit = Boolean(
     (editingMessage || queuedEditId) &&
     hasChatDraftContent({
@@ -1371,83 +2164,6 @@ const ChatComposerInner = ({
     return hasTemporaryEdit ? composerDraftService.protectEdit(draftCacheKey) : undefined
   }, [draftCacheKey, hasTemporaryEdit])
 
-  const applyDraftScopeSwitch = useEffectEvent((nextScopeKey: string) => {
-    const prevScopeKey = activeDraftScopeKeyRef.current
-    if (prevScopeKey === nextScopeKey) return
-
-    activeDraftScopeKeyRef.current = nextScopeKey
-
-    releaseFollowupEditRef.current()
-    resetHistoryIndex()
-    inputHistoryToolsRef.current = null
-    editSaveInFlightSessionIdRef.current = null
-    editingOriginalFilePartsByTokenIdRef.current = new Map()
-    restoredEditingSessionIdRef.current = null
-    setSavingEditingSessionId(null)
-    setIsExpanded(false)
-    setFastMode(false)
-
-    projectDraft(readChatDraftCache(nextScopeKey), { scopeChanged: true })
-  })
-
-  useLayoutEffect(() => {
-    if (activeDraftScopeKeyRef.current === draftCacheScopeKey) return
-    applyDraftScopeSwitch(draftCacheScopeKey)
-  }, [draftCacheScopeKey])
-
-  const restoreSavedDraft = useCallback(() => {
-    releaseFollowupEditRef.current()
-    exitInputHistoryPreview()
-    projectDraft(readChatDraftCache(draftCacheScopeKey))
-  }, [draftCacheScopeKey, exitInputHistoryPreview, projectDraft])
-
-  const handleCancelEditing = useCallback(() => {
-    restoreSavedDraft()
-    cancelEditing()
-  }, [cancelEditing, restoreSavedDraft])
-  const editingMessageId = editingMessageForCurrentTopic?.message.id
-  const handleLocateEditingMessage = useCallback(() => {
-    if (!editingMessageId) return
-    void EventEmitter.emit(EVENT_NAMES.LOCATE_MESSAGE + ':' + editingMessageId, true)
-  }, [editingMessageId])
-
-  const restoreEditableMessageDraft = useEffectEvent((nextEditingMessage: NonNullable<typeof editingMessage>) => {
-    releaseFollowupEditRef.current()
-    const editableDraft = createEditableMessageDraft(nextEditingMessage.parts, nextEditingMessage.message.id)
-    const originalFilePartsByTokenId = new Map<string, ComposerFilePart>()
-    const originalFileParts = nextEditingMessage.parts.filter(
-      (part): part is ComposerFilePart => part.type === 'file' && !!part.url
-    )
-    originalFileParts.forEach((part, index) => {
-      const file = editableDraft.files[index]
-      if (file) originalFilePartsByTokenId.set(chatComposerTokenId.file(file), part)
-    })
-    editingOriginalFilePartsByTokenIdRef.current = originalFilePartsByTokenId
-    actionsRef.current.replaceDraft({ text: editableDraft.text, tokens: editableDraft.draftTokens })
-    setTemporaryDraft({ text: editableDraft.text, tokens: editableDraft.draftTokens })
-    setFiles(editableDraft.files)
-    setSelectedKnowledgeBases(getEditableKnowledgeBases(editableDraft.draftTokens, selectableKnowledgeBases))
-  })
-
-  useLayoutEffect(() => {
-    if (!editingMessageForCurrentTopic) {
-      restoredEditingSessionIdRef.current = null
-      editingOriginalFilePartsByTokenIdRef.current = new Map()
-      return
-    }
-    if (restoredEditingSessionIdRef.current === editingMessageForCurrentTopic.editingSessionId) return
-    restoredEditingSessionIdRef.current = editingMessageForCurrentTopic.editingSessionId
-
-    exitInputHistoryPreview()
-    restoreEditableMessageDraft(editingMessageForCurrentTopic)
-  }, [editingMessageForCurrentTopic, exitInputHistoryPreview])
-
-  useEffect(() => {
-    if (!staleEditingMessage) return
-    restoreSavedDraft()
-    stopEditing()
-  }, [restoreSavedDraft, staleEditingMessage, stopEditing])
-
   const placeholderText = t('chat.input.placeholder')
 
   const tokens = useMemo(
@@ -1461,14 +2177,6 @@ const ChatComposerInner = ({
   // Editor→state reconciliation owned by the tools: attachmentTool prunes+dedupes files,
   // knowledgeBaseTool prunes+re-adds knowledge bases (against the injected selectableKnowledgeBases).
   const reconcileTokens = useComposerTokenReconcile({ scope, assistant: displayAssistant, model: runtimeModel })
-  const handleTokensChange = useCallback(
-    (nextDraftTokens: readonly ComposerSerializedToken[]) => {
-      reconcileTokens(nextDraftTokens)
-      if (editingMessage || queuedEditId)
-        setTemporaryDraft((current) => current && { ...current, tokens: [...nextDraftTokens] })
-    },
-    [editingMessage, queuedEditId, reconcileTokens, setTemporaryDraft]
-  )
 
   const { getItems: getNoteReferenceItems, onExit: closeNoteReferences } = useNoteReferenceMentionItems({
     files,
@@ -1488,65 +2196,8 @@ const ChatComposerInner = ({
     additionalItems: additionalReferenceItems
   })
 
-  const onPause = useCallback(() => {
-    chatWrite?.pause()
-  }, [chatWrite])
-
-  const handleAssistantChange = useCallback(
-    async (nextId: string | null) => {
-      if (!nextId || nextId === selectedAssistantId) return
-      if (onDraftAssistantChange) {
-        await onDraftAssistantChange(nextId)
-        return
-      }
-      if (topicId) {
-        await updateTopic(topicId, { assistantId: nextId })
-      }
-    },
-    [onDraftAssistantChange, selectedAssistantId, topicId, updateTopic]
-  )
-
-  const createEmptyTopic = useCallback(
-    (payload?: AddNewTopicPayload) => {
-      if (isAssistantLoading || hasMissingPersistedAssistant) return
-      void onCreateEmptyTopic?.(payload ?? (selectedAssistantId ? { assistantId: selectedAssistantId } : undefined))
-    },
-    [hasMissingPersistedAssistant, isAssistantLoading, onCreateEmptyTopic, selectedAssistantId]
-  )
-
-  const addNewTopic = useCallback(
-    (payload?: AddNewTopicPayload) => {
-      if (onCreateEmptyTopic) {
-        createEmptyTopic(payload)
-        return
-      }
-      void onNewTopic?.(payload)
-    },
-    [createEmptyTopic, onCreateEmptyTopic, onNewTopic]
-  )
-
-  const handleNewTopicShortcut = useCallback(() => {
-    addNewTopic()
-  }, [addNewTopic])
   const hasNewTopicAction = Boolean(onCreateEmptyTopic || onNewTopic)
   const newTopicDisabled = Boolean(onCreateEmptyTopic) && (isAssistantLoading || hasMissingPersistedAssistant)
-  const handleStartNewContext = useCallback(async () => {
-    if (!chatWrite || clearContextDisabled) return
-
-    const targetScopeKey = draftCacheScopeKey
-    setStartingNewContextScopeKeys((prev) => (prev.includes(targetScopeKey) ? prev : [...prev, targetScopeKey]))
-    try {
-      await chatWrite.startNewContext()
-      if (activeDraftScopeKeyRef.current === targetScopeKey) {
-        actionsRef.current.focus('end')
-      }
-    } catch (error) {
-      logger.warn('Failed to update context boundary', { error })
-      toast.error(t('message.error.operation_unavailable'))
-    } finally {
-      setStartingNewContextScopeKeys((prev) => prev.filter((key) => key !== targetScopeKey))
-    }
-  }, [actionsRef, chatWrite, clearContextDisabled, draftCacheScopeKey, t])
 
   const rootPanelLeadingItems = useMemo<QuickPanelListItem[]>(() => {
     const items: QuickPanelListItem[] = []
@@ -1575,13 +2226,13 @@ const ChatComposerInner = ({
         filterText: label,
         searchAliases: getQuickPanelSearchAliases(t, 'chat.conversation.new', ['new chat']),
         action: () => {
-          addNewTopic()
+          chatActions.addNewTopic()
         }
       })
     }
 
     return items
-  }, [addNewTopic, hasNewTopicAction, newTopicDisabled, screenshotEnabled, startScreenshot, t])
+  }, [chatActions, hasNewTopicAction, newTopicDisabled, screenshotEnabled, startScreenshot, t])
   const mcpToolbarActive = isMcpToolbarActive({ scope: TopicType.Chat, assistant })
   const toolbarCustomTools = useMemo<ComposerToolbarCustomTool[]>(
     () => [
@@ -1606,7 +2257,7 @@ const ChatComposerInner = ({
               disabled: newTopicDisabled,
               customizePlacement: 'leading' as const,
               requiresPanel: false,
-              onSelect: () => addNewTopic()
+              onSelect: () => chatActions.addNewTopic()
             }
           ]
         : []),
@@ -1620,7 +2271,7 @@ const ChatComposerInner = ({
               customizePlacement: 'leading' as const,
               requiresPanel: false,
               availableWithoutModel: true,
-              onSelect: () => void handleStartNewContext()
+              onSelect: () => void chatActions.handleStartNewContext()
             }
           ]
         : []),
@@ -1633,10 +2284,9 @@ const ChatComposerInner = ({
       }
     ],
     [
-      addNewTopic,
+      chatActions,
       chatWrite,
       clearContextDisabled,
-      handleStartNewContext,
       hasNewTopicAction,
       mcpToolbarActive,
       newTopicDisabled,
@@ -1658,21 +2308,319 @@ const ChatComposerInner = ({
       disabled: clearContextDisabled,
       filterText: label,
       searchAliases: getQuickPanelSearchAliases(t, 'chat.input.new.context', ['clear context']),
-      action: () => void handleStartNewContext()
+      action: () => void chatActions.handleStartNewContext()
     })
     return items
-  }, [chatWrite, clearContextDisabled, handleStartNewContext, pinnedToolIds, t])
+  }, [chatActions, chatWrite, clearContextDisabled, pinnedToolIds, t])
   useEffect(
     () => toolsRegistry.registerLaunchers('composer-toolbar-settings', [], [customizeFooterAction]),
     [customizeFooterAction, toolsRegistry]
   )
 
-  const handleSurfaceActionsChange = useCallback(
-    (actions: ComposerSurfaceActions) => {
-      Object.assign(actionsRef.current, actions)
-    },
-    [actionsRef]
+  // Queue mode: while a turn streams, follow-ups go here instead of sending; the head auto-drains
+  // (normal send) when the topic goes idle, and the dock steers/edits/removes individual items.
+  const {
+    items: queuedFollowups,
+    enqueue: enqueueFollowup,
+    sendId: sendFollowup,
+    removeId: removeFollowup,
+    reorder: reorderFollowups,
+    editItem: editFollowup,
+    releaseEdit,
+    retainEdit: retainFollowupEdit,
+    getActiveEditLease: getActiveFollowupEditLease,
+    settleRetainedEdit: settleRetainedFollowupEdit,
+    paused: followupPaused,
+    setPaused: setFollowupPaused
+  } = useFollowupQueue({ scopeKey: streamScopeKey, isScopeActive: chatActions.isActiveQueueScope })
+
+  const queuedFollowupModelsDataEnabled = queuedFollowups.some(
+    (item) => (item.payload.mentionedModels?.length ?? 0) > 0
   )
+  const isQueuedFollowupSteerDisabled = useCallback(
+    (item: FollowupQueueItem) => (isPending || awaitingApproval) && item.payload.chatTarget?.mode === 'reserved-branch',
+    [awaitingApproval, isPending]
+  )
+  const { models: allModels } = useModels({ enabled: true }, { fetchEnabled: queuedFollowupModelsDataEnabled })
+
+  useLayoutEffect(() => {
+    chatDepsRef.current = {
+      acceptsFile,
+      actionsRef,
+      activeDraftScopeKeyRef,
+      allModels,
+      areModelsLoading,
+      assistant,
+      assistantId,
+      beginTemporarySubmission,
+      canSteer,
+      cancelEditing,
+      changeMentionedModelMultiSelectMode,
+      chatTargetProp,
+      chatWrite,
+      clearContextDisabled,
+      composerMountedRef,
+      composerStateStore,
+      disabledProvider,
+      disabledProviderReason,
+      draftBinding,
+      draftCacheKey,
+      draftCacheScopeKey,
+      draftCacheScopeKeyRef,
+      editSaveInFlightSessionIdRef,
+      editingMessage,
+      editingMessageForCurrentTopic,
+      editingMessageForCurrentTopicRef,
+      editingMessageId,
+      editingOriginalFilePartsByTokenIdRef,
+      editingReasoning,
+      enqueueFollowup,
+      fastMode,
+      files,
+      filesRef,
+      getActiveFollowupEditLease,
+      hasEffectiveSubmittedModels,
+      hasMissingPersistedAssistant,
+      hasNonChatModel,
+      inFlightDirectSendScopeKeysRef,
+      inputHistoryToolsRef,
+      isAssistantLoading,
+      isInputHistoryActive,
+      isMentionedModelDraftHydrated,
+      isMentionedModelSelectorLocked,
+      isValidationBlockingSend,
+      knowledgeBaseIdsRef,
+      loading,
+      mentionedModelDraftRef,
+      mentionedModelMultiSelectModeRef,
+      mentionedModelSelectorValueRef,
+      mentionedModelsRef,
+      missingAssistantMessage,
+      missingSelectedModelMessage,
+      navigateHistory,
+      onCreateEmptyTopic,
+      onDraftAssistantChange,
+      onNewTopic,
+      onSend,
+      openAIChatAudio,
+      providers,
+      queuedEditId,
+      queuedEditRef,
+      queueModels,
+      quotaBlocksSend,
+      reasoningDraft,
+      reasoningEffort,
+      reasoningMutationVersionRef,
+      reasoningOverride,
+      reconcileTokens,
+      releaseEdit,
+      resetHistoryIndex,
+      resetKnowledgeBaseDraftScope,
+      resolveDraftModels,
+      restoreKnowledgeBaseSelection,
+      restoreMentionedModelSelector,
+      retainFollowupEdit,
+      runtimeModel,
+      runtimeModelPending,
+      saveHistory,
+      selectAssistantMessage,
+      selectMentionedModels,
+      selectedAssistantId,
+      selectedKnowledgeBasesInScope,
+      selectedKnowledgeBasesRef,
+      selectedModelForMissingAssistantDefault,
+      sendDisabled,
+      serviceTier,
+      serviceTierMutationVersionRef,
+      setDirectSendingScopeKeys,
+      setFastMode,
+      setFiles,
+      setIsMentionedModelDraftHydrated,
+      setMentionedModels,
+      setModel,
+      setQueuedEdit,
+      setReasoningOverride,
+      setSavingEditingSessionId,
+      setSelectedKnowledgeBases,
+      setSendingScopeKeys,
+      setServiceTierOverride,
+      setStartingNewContextScopeKeys,
+      setTemporaryDraft,
+      settleRetainedFollowupEdit,
+      speedControlModel,
+      staleEditingMessage: Boolean(staleEditingMessage),
+      stopEditing,
+      submittedMentionedModels,
+      syncKnowledgeBaseIds,
+      t,
+      temporaryDraft,
+      topicId,
+      unavailableReasoningEfforts,
+      updateAssistantSettings,
+      updateTopic,
+      useMentionedModelSelector
+    }
+  }, [
+    acceptsFile,
+    actionsRef,
+    allModels,
+    areModelsLoading,
+    assistant,
+    assistantId,
+    beginTemporarySubmission,
+    canSteer,
+    cancelEditing,
+    changeMentionedModelMultiSelectMode,
+    chatDepsRef,
+    chatTargetProp,
+    chatWrite,
+    clearContextDisabled,
+    composerStateStore,
+    disabledProvider,
+    disabledProviderReason,
+    draftBinding,
+    draftCacheKey,
+    draftCacheScopeKey,
+    draftCacheScopeKeyRef,
+    editingMessage,
+    editingMessageForCurrentTopic,
+    editingMessageForCurrentTopicRef,
+    editingMessageId,
+    editingReasoning,
+    enqueueFollowup,
+    fastMode,
+    files,
+    filesRef,
+    getActiveFollowupEditLease,
+    hasEffectiveSubmittedModels,
+    hasMissingPersistedAssistant,
+    hasNonChatModel,
+    isAssistantLoading,
+    isInputHistoryActive,
+    isMentionedModelDraftHydrated,
+    isMentionedModelSelectorLocked,
+    isValidationBlockingSend,
+    knowledgeBaseIdsRef,
+    loading,
+    mentionedModelMultiSelectModeRef,
+    mentionedModelSelectorValueRef,
+    mentionedModelsRef,
+    missingAssistantMessage,
+    missingSelectedModelMessage,
+    navigateHistory,
+    onCreateEmptyTopic,
+    onDraftAssistantChange,
+    onNewTopic,
+    onSend,
+    openAIChatAudio,
+    providers,
+    queuedEditId,
+    queuedEditRef,
+    queueModels,
+    quotaBlocksSend,
+    reasoningDraft,
+    reasoningEffort,
+    reasoningOverride,
+    reconcileTokens,
+    releaseEdit,
+    resetHistoryIndex,
+    resetKnowledgeBaseDraftScope,
+    resolveDraftModels,
+    restoreKnowledgeBaseSelection,
+    restoreMentionedModelSelector,
+    retainFollowupEdit,
+    runtimeModel,
+    runtimeModelPending,
+    saveHistory,
+    selectAssistantMessage,
+    selectMentionedModels,
+    selectedAssistantId,
+    selectedKnowledgeBasesInScope,
+    selectedKnowledgeBasesRef,
+    selectedModelForMissingAssistantDefault,
+    sendDisabled,
+    serviceTier,
+    setFiles,
+    setMentionedModels,
+    setModel,
+    setQueuedEdit,
+    setSelectedKnowledgeBases,
+    setTemporaryDraft,
+    settleRetainedFollowupEdit,
+    speedControlModel,
+    staleEditingMessage,
+    stopEditing,
+    submittedMentionedModels,
+    syncKnowledgeBaseIds,
+    t,
+    temporaryDraft,
+    topicId,
+    unavailableReasoningEfforts,
+    updateAssistantSettings,
+    updateTopic,
+    useMentionedModelSelector
+  ])
+
+  const applyDraftScopeSwitch = useEffectEvent((nextScopeKey: string) => {
+    const prevScopeKey = activeDraftScopeKeyRef.current
+    if (prevScopeKey === nextScopeKey) return
+
+    activeDraftScopeKeyRef.current = nextScopeKey
+
+    chatActions.releaseFollowupEdit()
+    resetHistoryIndex()
+    inputHistoryToolsRef.current = null
+    editSaveInFlightSessionIdRef.current = null
+    editingOriginalFilePartsByTokenIdRef.current = new Map()
+    restoredEditingSessionIdRef.current = null
+    setSavingEditingSessionId(null)
+    setIsExpanded(false)
+    setFastMode(false)
+
+    chatActions.projectDraft(readChatDraftCache(nextScopeKey), { scopeChanged: true })
+  })
+
+  useLayoutEffect(() => {
+    if (activeDraftScopeKeyRef.current === draftCacheScopeKey) return
+    applyDraftScopeSwitch(draftCacheScopeKey)
+  }, [draftCacheScopeKey])
+
+  const restoreEditableMessageDraft = useEffectEvent((nextEditingMessage: NonNullable<typeof editingMessage>) => {
+    chatActions.releaseFollowupEdit()
+    const editableDraft = createEditableMessageDraft(nextEditingMessage.parts, nextEditingMessage.message.id)
+    const originalFilePartsByTokenId = new Map<string, ComposerFilePart>()
+    const originalFileParts = nextEditingMessage.parts.filter(
+      (part): part is ComposerFilePart => part.type === 'file' && !!part.url
+    )
+    originalFileParts.forEach((part, index) => {
+      const file = editableDraft.files[index]
+      if (file) originalFilePartsByTokenId.set(chatComposerTokenId.file(file), part)
+    })
+    editingOriginalFilePartsByTokenIdRef.current = originalFilePartsByTokenId
+    actionsRef.current.replaceDraft({ text: editableDraft.text, tokens: editableDraft.draftTokens })
+    setTemporaryDraft({ text: editableDraft.text, tokens: editableDraft.draftTokens })
+    setFiles(editableDraft.files)
+    setSelectedKnowledgeBases(getEditableKnowledgeBases(editableDraft.draftTokens, selectableKnowledgeBases))
+  })
+
+  useLayoutEffect(() => {
+    if (!editingMessageForCurrentTopic) {
+      restoredEditingSessionIdRef.current = null
+      editingOriginalFilePartsByTokenIdRef.current = new Map()
+      return
+    }
+    if (restoredEditingSessionIdRef.current === editingMessageForCurrentTopic.editingSessionId) return
+    restoredEditingSessionIdRef.current = editingMessageForCurrentTopic.editingSessionId
+
+    chatActions.exitInputHistoryPreview()
+    restoreEditableMessageDraft(editingMessageForCurrentTopic)
+  }, [chatActions, editingMessageForCurrentTopic])
+
+  useEffect(() => {
+    if (!staleEditingMessage) return
+    chatActions.restoreSavedDraft()
+    stopEditing()
+  }, [chatActions, staleEditingMessage, stopEditing])
 
   useEffect(() => {
     if (!layerActive) return
@@ -1771,8 +2719,8 @@ const ChatComposerInner = ({
   ])
 
   useEffect(() => {
-    Object.assign(actionsRef.current, { addNewTopic })
-  }, [actionsRef, addNewTopic])
+    Object.assign(actionsRef.current, { addNewTopic: chatActions.addNewTopic })
+  }, [actionsRef, chatActions])
 
   useComposerQuoteInsertion(actionsRef, topicId, !editingMessageForCurrentTopic)
   useComposerPrefill(actionsRef, {
@@ -1782,8 +2730,8 @@ const ChatComposerInner = ({
     enabled: !editingMessageForCurrentTopic,
     replaceDraft: (nextText) => {
       if (queuedEditId && composerDraftService.read(draftCacheKey) !== revision) return
-      releaseFollowupEditRef.current()
-      exitInputHistoryPreview()
+      chatActions.releaseFollowupEdit()
+      chatActions.exitInputHistoryPreview()
       const nextDraft = {
         ...readChatDraftCache(draftCacheScopeKey),
         text: nextText,
@@ -1792,500 +2740,22 @@ const ChatComposerInner = ({
         knowledgeBaseIds: []
       }
       draftBinding.acknowledge(writeChatDraftCache(draftCacheScopeKey, nextDraft))
-      projectDraft(nextDraft)
+      chatActions.projectDraft(nextDraft)
     }
   })
 
   const isActiveTab = useIsActiveTab()
-  useCommandHandler('topic.create', handleNewTopicShortcut, { enabled: isActiveTab })
-  useCommandHandler('chat.context.toggle_new', () => void handleStartNewContext(), {
+  useCommandHandler('topic.create', chatActions.handleNewTopicShortcut, { enabled: isActiveTab })
+  useCommandHandler('chat.context.toggle_new', () => void chatActions.handleStartNewContext(), {
     enabled: isActiveTab && Boolean(chatWrite) && !clearContextDisabled
   })
 
-  const validateAttachments = useCallback(
-    (attachments?: readonly { ext: string; size: number }[]) => {
-      const rejected = attachments?.find((file) => !acceptsFile(file))
-      if (!rejected) return true
-      const video = videoExts.includes(rejected.ext.toLowerCase())
-      toast.error(t(video || openAIChatAudio ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
-      return false
-    },
-    [acceptsFile, openAIChatAudio, t]
-  )
-
-  const buildQueuedPayload = useCallback(
-    (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
-      const payload = buildComposerQueuedPayload(draft, {
-        files,
-        fileTokenId: chatComposerTokenId.file,
-        // Allow attachment-only sends (matches v1 Inputbar + the send-enabled condition above).
-        requireText: false,
-        extra: () => ({
-          mentionedModels: submittedMentionedModels.length
-            ? submittedMentionedModels.map((currentModel) => currentModel.id)
-            : undefined,
-          reasoningEffortSelection: assistantId ? reasoningEffort : 'default',
-          reasoningEffort:
-            assistantId && speedControlModel
-              ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
-              : assistantId
-                ? reasoningEffort
-                : 'default',
-          serviceTier:
-            assistantId && speedControlModel
-              ? resolveSupportedServiceTier(speedControlModel, serviceTier)
-              : assistantId
-                ? serviceTier
-                : 'standard',
-          ...(fastMode && speedControlModel?.supportsFastMode === true ? { fastMode: true } : {}),
-          chatTarget: chatTargetProp ?? composerStateStore?.getSnapshot().chatTarget
-        })
-      })
-      if (!payload) return null
-      if (!validateAttachments(payload.attachments)) return null
-
-      const tokenIds = getComposerTokenIds(draft.tokens)
-      const knowledgeBaseIds = selectedKnowledgeBasesInScope
-        .filter((base) => tokenIds.has(chatComposerTokenId.knowledge(base)))
-        .map((base) => base.id)
-      return {
-        ...payload,
-        userMessageParts: withKnowledgeScopePart(payload.userMessageParts, knowledgeBaseIds)
-      }
-    },
-    [
-      validateAttachments,
-      assistantId,
-      chatTargetProp,
-      composerStateStore,
-      fastMode,
-      files,
-      reasoningEffort,
-      serviceTier,
-      selectedKnowledgeBasesInScope,
-      speedControlModel,
-      unavailableReasoningEfforts,
-      submittedMentionedModels
-    ]
-  )
-
-  const canSubmitPayload = useCallback(
-    (payload: ComposerQueuedMessagePayload) => {
-      if (payload.mentionedModels?.length && areModelsLoading) return false
-      if (getBlockedDisabledProviderForPayload(payload, providers, queueModels, runtimeModel)) return false
-      const payloadModels = payload.mentionedModels?.length
-        ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
-        : runtimeModel
-          ? [resolveCurrentModelRecord(runtimeModel, queueModels)]
-          : EMPTY_MODELS
-      return !payloadModels.some(isNonChatModel)
-    },
-    [areModelsLoading, providers, queueModels, runtimeModel]
-  )
-
-  const sendQueuedPayload = useCallback(
-    async (payload: ComposerQueuedMessagePayload, scopeKeyOverride?: string) => {
-      if (!canSubmitPayload(payload)) return false
-
-      const targetScopeKey = scopeKeyOverride ?? draftCacheScopeKeyRef.current
-      setSendingScopeKeys((prev) => (prev.includes(targetScopeKey) ? prev : [...prev, targetScopeKey]))
-
-      try {
-        const attachments = payload.attachments ?? []
-        const fileParts = await buildFilePartsForAttachments(attachments)
-        const sent = await onSend(payload.text, {
-          mentionedModels: payload.mentionedModels,
-          userMessageParts: [...payload.userMessageParts, ...fileParts],
-          reasoningEffort: payload.reasoningEffort,
-          serviceTier: payload.serviceTier,
-          ...(payload.fastMode ? { fastMode: true } : {}),
-          chatTarget: payload.chatTarget
-        })
-        if (sent === false) return false
-        saveHistory(getComposerHistoryText(payload.userMessageParts))
-        return true
-      } catch (error) {
-        logger.warn('send failed', { error })
-        toast.errorFromException(error ?? new Error(t('chat.input.send_failed')))
-        return false
-      } finally {
-        setSendingScopeKeys((prev) => prev.filter((key) => key !== targetScopeKey))
-      }
-    },
-    [canSubmitPayload, draftCacheScopeKeyRef, onSend, saveHistory, t]
-  )
-
-  const isActiveQueueScope = useCallback(
-    (targetScopeKey: string) => composerMountedRef.current && activeDraftScopeKeyRef.current === targetScopeKey,
-    []
-  )
-
-  // Queue mode: while a turn streams, follow-ups go here instead of sending; the head auto-drains
-  // (normal send) when the topic goes idle, and the dock steers/edits/removes individual items.
-  const {
-    items: queuedFollowups,
-    enqueue: enqueueFollowup,
-    sendId: sendFollowup,
-    removeId: removeFollowup,
-    reorder: reorderFollowups,
-    editItem: editFollowup,
-    releaseEdit,
-    retainEdit: retainFollowupEdit,
-    getActiveEditLease: getActiveFollowupEditLease,
-    settleRetainedEdit: settleRetainedFollowupEdit,
-    paused: followupPaused,
-    setPaused: setFollowupPaused
-  } = useFollowupQueue({ scopeKey: streamScopeKey, isScopeActive: isActiveQueueScope })
-  releaseFollowupEditRef.current = () => {
-    setQueuedEdit(null)
-    releaseEdit()
-  }
   useEffect(() => {
     if (!shouldReleaseQueuedEdit(queuedFollowups)) return
     setQueuedEdit(null)
-    exitInputHistoryPreview()
-    projectDraft(readChatDraftCache(draftCacheScopeKey))
-  }, [
-    draftCacheScopeKey,
-    exitInputHistoryPreview,
-    projectDraft,
-    shouldReleaseQueuedEdit,
-    queuedFollowups,
-    setQueuedEdit
-  ])
-
-  const settleFailedRetainedEdit = useCallback(
-    (lease: FollowupEditLease | null) => {
-      if (!lease) return
-      settleRetainedFollowupEdit(lease, queuedEditRef.current?.itemId === lease.id ? 'restore' : 'release')
-    },
-    [queuedEditRef, settleRetainedFollowupEdit]
-  )
-
-  const queuedFollowupModelsDataEnabled = queuedFollowups.some(
-    (item) => (item.payload.mentionedModels?.length ?? 0) > 0
-  )
-  const isQueuedFollowupSteerDisabled = useCallback(
-    (item: FollowupQueueItem) => (isPending || awaitingApproval) && item.payload.chatTarget?.mode === 'reserved-branch',
-    [awaitingApproval, isPending]
-  )
-  const { models: allModels } = useModels({ enabled: true }, { fetchEnabled: queuedFollowupModelsDataEnabled })
-
-  // After editItem hands over the queued item, atomic replacement preserves unmanaged tokens
-  // even when the restored text is unchanged.
-  const restoreFollowupDraft = useCallback(
-    (item: FollowupQueueItem) => {
-      if (!editingMessageForCurrentTopic) setQueuedEdit({ itemId: item.id, status: 'editing' })
-      resetHistoryIndex()
-      inputHistoryToolsRef.current = null
-      actionsRef.current.replaceDraft(item.draft)
-      setTemporaryDraft(item.draft)
-      setFiles(item.payload.attachments ?? [])
-      restoreKnowledgeBaseSelection(getKnowledgeBaseIdsFromParts(item.payload.userMessageParts) ?? [])
-      const queuedModels = (item.payload.mentionedModels ?? [])
-        .map((modelId) => allModels.find((candidate) => candidate.id === modelId))
-        .filter((candidate): candidate is Model => candidate !== undefined)
-      if (queuedModels.length > 0) {
-        changeMentionedModelMultiSelectMode(queuedModels.length > 1)
-        selectMentionedModels(queuedModels)
-      } else {
-        restoreMentionedModelSelector()
-      }
-      const queuedReasoningSelection =
-        item.payload.reasoningEffortSelection ?? item.payload.reasoningEffort ?? 'default'
-      if (queuedReasoningSelection !== reasoningEffort) handleReasoningEffortChange(queuedReasoningSelection)
-      handleServiceTierChange(item.payload.serviceTier ?? 'standard')
-      setFastMode(item.payload.fastMode === true)
-    },
-    [
-      setQueuedEdit,
-      setTemporaryDraft,
-      editingMessageForCurrentTopic,
-      actionsRef,
-      allModels,
-      changeMentionedModelMultiSelectMode,
-      handleReasoningEffortChange,
-      handleServiceTierChange,
-      reasoningEffort,
-      resetHistoryIndex,
-      restoreKnowledgeBaseSelection,
-      restoreMentionedModelSelector,
-      selectMentionedModels,
-      setFiles
-    ]
-  )
-
-  const buildEditedMessageParts = useCallback(
-    async (draft: ComposerSerializedDraft, validateRetained: boolean) => {
-      const normalizedDraft = trimComposerDraftBoundaryBlankLines(draft)
-      const tokenIds = getComposerTokenIds(normalizedDraft.tokens)
-      const payloadFiles = files.filter((file) => tokenIds.has(chatComposerTokenId.file(file)))
-      if (hasUnsyncedComposerAttachments(files, payloadFiles)) return null
-
-      const originalFilePartsByTokenId = editingOriginalFilePartsByTokenIdRef.current
-
-      const newFiles = payloadFiles.filter((file) => !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)))
-      if (!validateAttachments(validateRetained ? payloadFiles : newFiles)) return null
-      const [textPart] = createComposerUserMessageParts(normalizedDraft)
-      const newFileParts = await buildFilePartsForAttachments(newFiles)
-      const rebuiltFileParts = new Map<string, CherryMessagePart>()
-
-      newFileParts.forEach((part, index) => {
-        const file = newFiles[index]
-        if (file) rebuiltFileParts.set(chatComposerTokenId.file(file), part)
-      })
-
-      const messageParts = [
-        textPart,
-        ...payloadFiles.flatMap((file) => {
-          const tokenId = chatComposerTokenId.file(file)
-          const originalFilePart = originalFilePartsByTokenId.get(tokenId)
-          const filePart = originalFilePart
-            ? withComposerFilePartMeta(originalFilePart, file)
-            : rebuiltFileParts.get(tokenId)
-          return filePart ? [filePart] : []
-        })
-      ]
-      const knowledgeBaseIds = selectedKnowledgeBasesInScope
-        .filter((base) => tokenIds.has(chatComposerTokenId.knowledge(base)))
-        .map((base) => base.id)
-      return { draft: normalizedDraft, parts: withKnowledgeScopePart(messageParts, knowledgeBaseIds) }
-    },
-    [files, selectedKnowledgeBasesInScope, validateAttachments]
-  )
-
-  /** `resend` = fork the user message and regenerate; otherwise save the edit in place. */
-  const commitEditedMessage = useCallback(
-    async (draft: ComposerSerializedDraft, resend: boolean) => {
-      if (!editingMessageForCurrentTopic) return
-      const editingSessionId = editingMessageForCurrentTopic.editingSessionId
-      if (editSaveInFlightSessionIdRef.current === editingSessionId) return
-
-      const isAssistantReply = editingMessageForCurrentTopic.message.role === 'assistant'
-      if (resend && !isAssistantReply && (hasNonChatModel || disabledProvider)) return
-      if (!chatWrite) {
-        toast.error(t('message.error.operation_unavailable'))
-        return
-      }
-
-      if (isAssistantReply && !canEditAssistantMessageParts(editingMessageForCurrentTopic.parts)) {
-        toast.error(t('message.error.operation_unavailable'))
-        return
-      }
-
-      editSaveInFlightSessionIdRef.current = editingSessionId
-      setSavingEditingSessionId(editingSessionId)
-      try {
-        const edited = await buildEditedMessageParts(draft, resend && !isAssistantReply)
-        if (!edited) return
-
-        // Compare and persist the raw text: trimming would rewrite Markdown
-        // indentation (code blocks, lists). Trimming only guards emptiness.
-        const reasoningValue = reasoningDraft
-        const reasoningChanged = !!editingReasoning && reasoningValue !== editingReasoning.text
-        if (isAssistantReply && reasoningChanged && !reasoningValue.trim()) {
-          toast.error(t('message.reasoning.empty'))
-          return
-        }
-        const baseParts =
-          reasoningChanged && editingReasoning
-            ? replaceReasoningPartText(editingMessageForCurrentTopic.parts, editingReasoning.index, reasoningValue)
-            : editingMessageForCurrentTopic.parts
-        const savedParts = isAssistantReply
-          ? replaceEditedMessageParts(baseParts, editingMessageForCurrentTopic.message.id, edited.draft, edited.parts)
-          : edited.parts
-        if (isAssistantReply || !resend) {
-          await chatWrite.editMessage(editingMessageForCurrentTopic.message.id, savedParts)
-        } else {
-          const editedTurnOptions = isMentionedModelSelectorLocked
-            ? undefined
-            : {
-                reasoningEffort:
-                  assistantId && speedControlModel
-                    ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
-                    : assistantId
-                      ? reasoningEffort
-                      : 'default',
-                serviceTier:
-                  assistantId && speedControlModel
-                    ? resolveSupportedServiceTier(speedControlModel, serviceTier)
-                    : assistantId
-                      ? serviceTier
-                      : 'standard',
-                fastMode: fastMode && speedControlModel?.supportsFastMode === true
-              }
-          await chatWrite.forkAndResend(editingMessageForCurrentTopic.message.id, savedParts, editedTurnOptions)
-        }
-        if (reasoningChanged) toast.success(t('message.reasoning.saved'))
-        if (editingMessageForCurrentTopicRef.current?.editingSessionId === editingSessionId) {
-          restoreSavedDraft()
-          stopEditing()
-        }
-      } catch (error) {
-        logger.warn('edited message save failed', { error, role: editingMessageForCurrentTopic.message.role })
-        const isDisabledProviderError =
-          aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED ||
-          (error instanceof DataApiError && error.message.includes(aiStreamAdmissionReasons.PROVIDER_DISABLED))
-        toast.error(t(isDisabledProviderError ? 'error.provider_disabled' : 'message.error.operation_unavailable'))
-      } finally {
-        if (editSaveInFlightSessionIdRef.current === editingSessionId) {
-          editSaveInFlightSessionIdRef.current = null
-          setSavingEditingSessionId((currentSessionId) =>
-            currentSessionId === editingSessionId ? null : currentSessionId
-          )
-        }
-      }
-    },
-    [
-      assistantId,
-      buildEditedMessageParts,
-      chatWrite,
-      disabledProvider,
-      editingMessageForCurrentTopic,
-      editingMessageForCurrentTopicRef,
-      editingReasoning,
-      fastMode,
-      hasNonChatModel,
-      isMentionedModelSelectorLocked,
-      reasoningDraft,
-      reasoningEffort,
-      serviceTier,
-      restoreSavedDraft,
-      speedControlModel,
-      unavailableReasoningEfforts,
-      stopEditing,
-      t
-    ]
-  )
-
-  const handleSaveEditedMessage = useCallback(
-    (draft: ComposerSerializedDraft) => commitEditedMessage(draft, false),
-    [commitEditedMessage]
-  )
-
-  const handleSendDraft = useCallback(
-    async (draft: ComposerSerializedDraft) => {
-      const sendScopeKey = draftCacheScopeKey
-      if (inFlightDirectSendScopeKeysRef.current.has(sendScopeKey)) return
-
-      if (staleEditingMessage) {
-        restoreSavedDraft()
-        stopEditing()
-        return
-      }
-
-      if (isValidationBlockingSend) return
-      if (hasNonChatModel && editingMessageForCurrentTopic?.message.role !== 'assistant') return
-      if (disabledProviderReason && editingMessageForCurrentTopic?.message.role !== 'assistant') {
-        toast.error(disabledProviderReason)
-        return
-      }
-
-      if (editingMessageForCurrentTopic) {
-        if (quotaBlocksSend && editingMessageForCurrentTopic.message.role !== 'assistant') return
-        await commitEditedMessage(draft, true)
-        return
-      }
-
-      if (missingAssistantMessage) {
-        toast.error(selectAssistantMessage)
-        return
-      }
-
-      if (!hasEffectiveSubmittedModels) {
-        toast.error(t('code.model_required'))
-        return
-      }
-
-      if (missingSelectedModelMessage) {
-        toast.error(missingSelectedModelMessage)
-        return
-      }
-
-      if (sendDisabled) return
-      if (runtimeModelPending) return
-      // While streaming, only block if we can't steer (e.g. paused for tool approval).
-      if (loading && !canSteer) return
-
-      const ordinary = !queuedEditId && !isInputHistoryActive
-      if (ordinary && !draftBinding.isCurrent()) return
-      const payload = buildQueuedPayload(draft)
-      if (!payload) return
-
-      const settleTemporary = ordinary ? undefined : beginTemporarySubmission()
-      if (!ordinary && !settleTemporary) return
-      const retainedEdit = retainFollowupEdit()
-      const settle = ordinary && !retainedEdit ? composerDraftService.beginChatSubmission(draftCacheKey) : undefined
-      let sent = false
-      try {
-        if (canSteer) {
-          sent = Boolean(await enqueueFollowup(draft, payload, { retainedEdit }))
-        } else {
-          inFlightDirectSendScopeKeysRef.current.add(sendScopeKey)
-          setDirectSendingScopeKeys((prev) => (prev.includes(sendScopeKey) ? prev : [...prev, sendScopeKey]))
-          if (selectedModelForMissingAssistantDefault) await handleModelSelect(selectedModelForMissingAssistantDefault)
-          sent = await sendQueuedPayload(payload, sendScopeKey)
-          if (sent && retainedEdit) settleRetainedFollowupEdit(retainedEdit, 'consume')
-        }
-      } finally {
-        settle?.(sent)
-        if (!sent) {
-          settleTemporary?.(false)
-          settleFailedRetainedEdit(retainedEdit)
-        } else if (settleTemporary) {
-          composerDraftService.afterComposition(draftCacheKey, () => {
-            if (!isActiveQueueScope(sendScopeKey) || !settleTemporary(!getActiveFollowupEditLease())) return
-            setQueuedEdit(null)
-            exitInputHistoryPreview()
-            projectDraft(readChatDraftCache(sendScopeKey))
-          })
-        }
-        if (!canSteer) {
-          inFlightDirectSendScopeKeysRef.current.delete(sendScopeKey)
-          setDirectSendingScopeKeys((prev) => prev.filter((key) => key !== sendScopeKey))
-        }
-      }
-    },
-    [
-      beginTemporarySubmission,
-      buildQueuedPayload,
-      canSteer,
-      draftBinding,
-      queuedEditId,
-      draftCacheKey,
-      isInputHistoryActive,
-      projectDraft,
-      exitInputHistoryPreview,
-      setQueuedEdit,
-      commitEditedMessage,
-      disabledProviderReason,
-      draftCacheScopeKey,
-      editingMessageForCurrentTopic,
-      enqueueFollowup,
-      getActiveFollowupEditLease,
-      handleModelSelect,
-      hasNonChatModel,
-      isActiveQueueScope,
-      loading,
-      missingAssistantMessage,
-      missingSelectedModelMessage,
-      hasEffectiveSubmittedModels,
-      quotaBlocksSend,
-      runtimeModelPending,
-      selectedModelForMissingAssistantDefault,
-      sendDisabled,
-      selectAssistantMessage,
-      sendQueuedPayload,
-      settleFailedRetainedEdit,
-      settleRetainedFollowupEdit,
-      retainFollowupEdit,
-      staleEditingMessage,
-      stopEditing,
-      restoreSavedDraft,
-      t,
-      isValidationBlockingSend
-    ]
-  )
+    chatActions.exitInputHistoryPreview()
+    chatActions.projectDraft(readChatDraftCache(draftCacheScopeKey))
+  }, [chatActions, draftCacheScopeKey, queuedFollowups, setQueuedEdit, shouldReleaseQueuedEdit])
 
   const renderPersistentToolShortcuts = useCallback(
     ({
@@ -2331,18 +2801,16 @@ const ChatComposerInner = ({
             reasoningSummary: assistant?.settings.reasoning_summary,
             serviceTier,
             fastMode,
-            onReasoningEffortChange: handleReasoningEffortChange,
-            onReasoningSummaryChange: handleReasoningSummaryChange,
-            onServiceTierChange: handleServiceTierChange,
+            onReasoningEffortChange: chatActions.handleReasoningEffortChange,
+            onReasoningSummaryChange: chatActions.handleReasoningSummaryChange,
+            onServiceTierChange: chatActions.handleServiceTierChange,
             onFastModeChange: setFastMode
           }
         : undefined,
     [
       assistant?.settings.reasoning_summary,
+      chatActions,
       fastMode,
-      handleReasoningEffortChange,
-      handleReasoningSummaryChange,
-      handleServiceTierChange,
       reasoningEffort,
       serviceTier,
       speedControlModel,
@@ -2367,21 +2835,18 @@ const ChatComposerInner = ({
           align="end"
           compact
           speedControl={speedControlConfig}
-          onModelSelect={handleModelSelect}
-          onMentionedModelsSelect={handleMentionedModelsSelect}
-          onMentionedModelMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
-          onMentionedModelSelectorRestore={handleMentionedModelSelectorRestore}
+          onModelSelect={chatActions.handleModelSelect}
+          onMentionedModelsSelect={chatActions.handleMentionedModelsSelect}
+          onMentionedModelMultiSelectModeChange={chatActions.handleMentionedModelMultiSelectModeChange}
+          onMentionedModelSelectorRestore={chatActions.handleMentionedModelSelectorRestore}
         />
         <ChatComposerContextUsage usage={contextUsage} />
         <ComposerDictationButton inputAdapter={inputAdapter} />
       </>
     ),
     [
+      chatActions,
       contextUsage,
-      handleMentionedModelMultiSelectModeChange,
-      handleMentionedModelSelectorRestore,
-      handleMentionedModelsSelect,
-      handleModelSelect,
       lockedMentionedModels,
       mentionedModelMultiSelectMode,
       mentionedModelSelectorValue,
@@ -2415,11 +2880,11 @@ const ChatComposerInner = ({
     topBarPortalAvailable,
     topBarPortalIconOnly,
     renderPersistentToolShortcuts,
-    onAssistantChange: handleAssistantChange,
-    onModelSelect: handleModelSelect,
-    onMentionedModelsSelect: handleMentionedModelsSelect,
-    onMentionedModelMultiSelectModeChange: handleMentionedModelMultiSelectModeChange,
-    onMentionedModelSelectorRestore: handleMentionedModelSelectorRestore
+    onAssistantChange: chatActions.handleAssistantChange,
+    onModelSelect: chatActions.handleModelSelect,
+    onMentionedModelsSelect: chatActions.handleMentionedModelsSelect,
+    onMentionedModelMultiSelectModeChange: chatActions.handleMentionedModelMultiSelectModeChange,
+    onMentionedModelSelectorRestore: chatActions.handleMentionedModelSelectorRestore
   })
 
   const followupsDock =
@@ -2431,7 +2896,7 @@ const ChatComposerInner = ({
         onSteer={(id) => {
           if (areModelsLoading) return
           const item = queuedFollowups.find((entry) => entry.id === id)
-          if (item && !canSubmitPayload(item.payload)) {
+          if (item && !chatActions.canSubmitPayload(item.payload)) {
             const blockedProvider = getBlockedDisabledProviderForPayload(
               item.payload,
               providers,
@@ -2451,9 +2916,9 @@ const ChatComposerInner = ({
           void editFollowup(id, {
             editingMessage: Boolean(editingMessageForCurrentTopic),
             getDraft: () => actionsRef.current.getDraft(),
-            buildPayload: buildQueuedPayload,
+            buildPayload: chatActions.buildQueuedPayload,
             hasFiles: files.length > 0,
-            restore: restoreFollowupDraft
+            restore: chatActions.restoreFollowupDraft
           })
         }}
         onRemove={removeFollowup}
@@ -2533,8 +2998,8 @@ const ChatComposerInner = ({
           }
           voiceTarget={{ targetId: `composer:chat:${streamScopeKey}`, sourceEntityId: streamScopeKey }}
           text={text}
-          onTextChange={(value) => handleDocumentChange({ text: value, tokens: draftTokens })}
-          onDraftChange={handleDocumentChange}
+          onTextChange={(value) => chatActions.handleDocumentChange({ text: value, tokens: draftTokens })}
+          onDraftChange={chatActions.handleDocumentChange}
           onCompositionChange={draftBinding.onCompositionChange}
           tokens={tokens}
           draftTokens={draftTokens}
@@ -2542,7 +3007,7 @@ const ChatComposerInner = ({
           managedTokenKinds={
             isKnowledgeBaseDraftHydrated ? CHAT_MANAGED_TOKEN_KINDS : CHAT_MANAGED_TOKEN_KINDS_BEFORE_KNOWLEDGE_RESTORE
           }
-          onTokensChange={handleTokensChange}
+          onTokensChange={chatActions.handleTokensChange}
           suggestionSources={entityReferenceSources}
           resolveKnowledgeBaseMarker={resolveKnowledgeBaseMarker}
           placeholder={searching ? t('chat.input.translating') : placeholderText}
@@ -2564,15 +3029,15 @@ const ChatComposerInner = ({
           }
           // Submission can resolve before the stream status arrives; only an active turn is pausable.
           isLoading={isTurnActive}
-          onSendDraft={handleSendDraft}
+          onSendDraft={chatActions.handleSendDraft}
           editingState={
             editingMessageForCurrentTopic
               ? {
                   saveDisabled: isSaveDisabled,
                   messageId: editingMessageForCurrentTopic.message.id,
                   highlightKey: editingMessageForCurrentTopic.editingSessionId,
-                  onLocate: handleLocateEditingMessage,
-                  onCancel: handleCancelEditing,
+                  onLocate: chatActions.handleLocateEditingMessage,
+                  onCancel: chatActions.handleCancelEditing,
                   reasoning: editingReasoning
                     ? {
                         value: reasoningDraft,
@@ -2587,11 +3052,13 @@ const ChatComposerInner = ({
                     : undefined,
                   // Assistant edits already save in place on send; only user edits need a save-only path.
                   onSave:
-                    editingMessageForCurrentTopic.message.role === 'assistant' ? undefined : handleSaveEditedMessage
+                    editingMessageForCurrentTopic.message.role === 'assistant'
+                      ? undefined
+                      : chatActions.handleSaveEditedMessage
                 }
               : undefined
           }
-          onPause={onPause}
+          onPause={chatActions.onPause}
           queueContent={
             <>
               <ChatComposerNotices
@@ -2602,7 +3069,7 @@ const ChatComposerInner = ({
                 effectiveSubmittedModels={effectiveSubmittedModels}
                 effectiveSubmittedModel={effectiveSubmittedModel}
                 isMentionedModelSelectorLocked={isMentionedModelSelectorLocked}
-                onSelectSubscriptionModel={selectSubscriptionModel}
+                onSelectSubscriptionModel={chatActions.selectSubscriptionModel}
               />
               {followupsDock}
               {disabledProviderNotice}
@@ -2624,9 +3091,9 @@ const ChatComposerInner = ({
           railGutterPx={railGutterPx}
           sidePaddingPx={sidePaddingPx}
           onFocus={() => setSearching(false)}
-          onActionsChange={handleSurfaceActionsChange}
+          onActionsChange={chatActions.handleSurfaceActionsChange}
           isInputHistoryActive={isInputHistoryActive}
-          onInputHistoryNavigate={handleInputHistoryNavigate}
+          onInputHistoryNavigate={chatActions.handleInputHistoryNavigate}
           getToolLaunchers={() => getLaunchers()}
           toolLaunchersVersion={toolLaunchersVersion}
           rootPanelLeadingItems={rootPanelLeadingItems}

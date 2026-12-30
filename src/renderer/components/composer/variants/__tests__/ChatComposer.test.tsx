@@ -8315,6 +8315,67 @@ describe('ChatComposer', () => {
     })
   })
 
+  it('rejects a delayed send and preserves topic A draft when switching to a loaded topic B while setModel is pending', async () => {
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'chat.composer_draft.topic-2',
+          {
+            text: 'topic 2 draft',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            mentionedModelIds: [],
+            modelMultiSelectMode: false
+          }
+        ]
+      ]
+    })
+    mocks.assistant = {
+      ...mocks.assistant,
+      modelId: null
+    }
+    mocks.model = undefined
+    const deferredSetModel = createDeferred<void>()
+    mocks.setModel.mockReturnValue(deferredSetModel.promise)
+
+    const onSendA = vi.fn().mockResolvedValue(false)
+    const onSendB = vi.fn().mockResolvedValue(true)
+    const topicTwo = { ...topic, id: 'topic-2' }
+
+    const view = render(<ChatComposer topic={topic} onSend={onSendA} useMentionedModelSelector />)
+
+    fireEvent.click(screen.getByText('toggle model multi select'))
+    fireEvent.click(screen.getByText('select models 1 and 2'))
+    act(() => mocks.surfaceProps?.onTextChange('topic 1 pending model send'))
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('topic 1 pending model send'))
+
+    let sendPromise!: Promise<void>
+    act(() => {
+      sendPromise = mocks.surfaceProps!.onSendDraft({
+        text: 'topic 1 pending model send',
+        tokens: []
+      }) as Promise<void>
+    })
+    await waitFor(() => expect(mocks.setModel).toHaveBeenCalledWith(model, {}))
+
+    // Switch to loaded topic B with a distinct sender while setModel is still pending.
+    view.rerender(<ChatComposer topic={topicTwo} onSend={onSendB} useMentionedModelSelector />)
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+
+    await act(async () => {
+      deferredSetModel.resolve(undefined)
+      await sendPromise
+    })
+
+    expect(onSendB).not.toHaveBeenCalled()
+    expect(onSendA).not.toHaveBeenCalled()
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+    expect(cacheService.get('chat.composer_draft.topic-1')).toMatchObject({
+      text: 'topic 1 pending model send'
+    })
+  })
+
   it('keeps the switched-in topic draft when a delayed follow-up enqueue resolves', async () => {
     const drafts = new Map<string, unknown>([
       [

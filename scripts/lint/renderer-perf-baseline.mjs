@@ -643,12 +643,6 @@ export const rendererPerfBaseline = {
         refs: 12
       }
     },
-    'src/renderer/components/chat/messages/MessageList.tsx': {
-      MessageList: {
-        callbacks: 21,
-        refs: 7
-      }
-    },
     'src/renderer/components/chat/messages/hooks/useMessageExportActions.ts': {
       useMessageExportActions: {
         callbacks: 13,
@@ -673,58 +667,10 @@ export const rendererPerfBaseline = {
         refs: 7
       }
     },
-    'src/renderer/components/chat/resourceList/AgentResourceList.tsx': {
-      AgentResourceList: {
-        callbacks: 14,
-        refs: 5
-      }
-    },
-    'src/renderer/components/chat/resourceList/AssistantResourceList.tsx': {
-      AssistantResourceList: {
-        callbacks: 16,
-        refs: 8
-      }
-    },
-    'src/renderer/components/composer/ComposerSurfaceRuntime.tsx': {
-      ComposerSurfaceRuntime: {
-        callbacks: 26,
-        refs: 16
-      }
-    },
-    'src/renderer/components/composer/tokenView/ComposerToken.tsx': {
-      ComposerTokenHoverPopover: {
-        callbacks: 16,
-        refs: 17
-      }
-    },
     'src/renderer/components/composer/useComposerEditorFrameSizing.ts': {
       useComposerEditorFrameSizing: {
         callbacks: 12,
         refs: 11
-      }
-    },
-    'src/renderer/components/composer/variants/AgentComposer.tsx': {
-      AgentComposerInner: {
-        callbacks: 35,
-        refs: 19
-      }
-    },
-    'src/renderer/components/composer/variants/AskUserQuestionComposer.tsx': {
-      AskUserQuestionComposer: {
-        callbacks: 10,
-        refs: 10
-      }
-    },
-    'src/renderer/components/composer/variants/ChatComposer.tsx': {
-      ChatComposerInner: {
-        callbacks: 40,
-        refs: 33
-      }
-    },
-    'src/renderer/components/composer/variants/SelectedModelsTrigger.tsx': {
-      SelectedModelsTrigger: {
-        callbacks: 11,
-        refs: 9
       }
     },
     'src/renderer/components/diff/DiffReviewPanel.tsx': {
@@ -859,18 +805,6 @@ export const rendererPerfBaseline = {
         refs: 9
       }
     },
-    'src/renderer/pages/home/HomePage.tsx': {
-      HomePage: {
-        callbacks: 26,
-        refs: 20
-      }
-    },
-    'src/renderer/pages/home/Tabs/components/topics/Topics.tsx': {
-      Topics: {
-        callbacks: 43,
-        refs: 19
-      }
-    },
     'src/renderer/pages/home/hooks/useChatWriteActions.ts': {
       useChatWriteActions: {
         callbacks: 14,
@@ -881,12 +815,6 @@ export const rendererPerfBaseline = {
       useTopicMessagesCache: {
         callbacks: 12,
         refs: 9
-      }
-    },
-    'src/renderer/pages/home/messages/homeMessageListAdapter.tsx': {
-      useHomeMessageListProviderValue: {
-        callbacks: 35,
-        refs: 20
       }
     },
     'src/renderer/pages/knowledge/KnowledgePageProvider.tsx': {
