@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runInContext } from 'node:vm'
 
+import { JSDOM } from 'jsdom'
 import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { cherryPlugin, definePluginConfig } from '@cherrystudio/plugin-cli/vite'
@@ -10,8 +12,8 @@ import type { ServerPluginContext, ServerPluginModule } from '@cherrystudio/plug
 
 import { pluginServerFixture } from '../../../tests/helpers/pluginServer'
 
-function tempDir() {
-  const dir = mkdtempSync(join(tmpdir(), 'plugin-build-'))
+function tempDir(parent = tmpdir()) {
+  const dir = mkdtempSync(join(parent, 'plugin-build-'))
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
@@ -237,4 +239,47 @@ it('builds the declared Worker and a self-contained page at the paths the host a
   await expect(compile()).rejects.toThrow(/missing.woff2/)
   writeFileSync(join(root, 'page.ts'), 'import { readFile } from "node:fs"; window.read = readFile')
   await expect(compile()).rejects.toThrow(/node:fs/)
+})
+
+it('mounts a default React export and asks the host to recover an unhandled render failure', async () => {
+  const { build } = await import('vite')
+  const root = tempDir(process.cwd())
+  writeFileSync(join(root, 'package.json'), '{}')
+  writeFileSync(
+    join(root, 'plugin.json'),
+    JSON.stringify({
+      extensions: { 'com.cherryai.studio': { native: { server: './com.cherryai.studio/server/index.mjs' } } }
+    })
+  )
+  writeFileSync(join(root, 'server.ts'), 'export default {}')
+  writeFileSync(
+    join(root, 'App.tsx'),
+    `
+    import { useState } from 'react'
+    export default function App() {
+      const [broken, setBroken] = useState(false)
+      if (broken) throw new Error('Failed to render details')
+      return <button onClick={() => setBroken(true)}>Open details</button>
+    }`
+  )
+  await build({
+    ...definePluginConfig({ server: 'server.ts', page: { react: 'App.tsx' } }),
+    root,
+    configFile: false,
+    mode: 'server',
+    logLevel: 'silent'
+  })
+  const html = readFileSync(join(root, 'dist/com.cherryai.studio/apps/index.html'), 'utf8')
+  const dom = new JSDOM(html, { runScripts: 'outside-only' })
+  const close = vi.spyOn(dom.window, 'close').mockImplementation(() => {})
+  onTestFinished(() => {
+    close.mockRestore()
+    dom.window.close()
+  })
+  const { document } = dom.window
+  runInContext(document.querySelector('script')!.textContent, dom.getInternalVMContext())
+  await expect.poll(() => document.querySelector('button')?.textContent).toBe('Open details')
+  expect(close).not.toHaveBeenCalled()
+  document.querySelector('button')!.click()
+  await expect.poll(() => close.mock.calls.length).toBe(1)
 })

@@ -9,7 +9,7 @@ sources:
   - plugins/github/src/server/official.ts
   - plugins/github/src/server/reviewMcp.ts
   - plugins/github/src/server/surfaces.tsx
-  - plugins/github/src/ui/main.tsx
+  - plugins/github/src/ui/GitHubApp.tsx
   - plugins/github/src/server/pageContract.ts
   - plugins/github/src/server/pages.ts
   - plugins/vcs/src/server/worktreeBadge.tsx
@@ -27,6 +27,7 @@ sources:
   - plugins/github/src/worker/ReviewSummary.tsx
   - packages/plugin-sdk/package.json
   - src/renderer/components/plugins/PluginSurface.tsx
+  - src/renderer/components/plugins/PluginPage.tsx
   - src/renderer/utils/pluginUi.ts
   - src/renderer/utils/agentPluginSlots.ts
   - src/renderer/hooks/plugins/pluginScope.ts
@@ -64,7 +65,7 @@ When adding an import to [VCS](../../../../plugins/vcs/package.json) or [GitHub]
 - **Plugin SDK** — [Public entries](../../../../packages/plugin-sdk/package.json) cover Server registration, domain clients, GenUI, the Worker runtime and isolated pages. Desktop React providers stay inside the renderer.
 - **Version control** — [Git](../../../../plugins/vcs/src/server/surfaces.ts) publishes its [worktree badge](../../../../plugins/vcs/src/server/worktreeBadge.tsx) as GenUI and chooses controls, labels, order and settings. The [renderer](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) binds shared controls to the publishing plugin’s RPC client. Disabling the plugin withdraws its contributions.
 - **External package & skill manager (`src/main/features/plugins/PluginManagerService.ts`)**: Owns `plugin.json` discovery, preview/consent binding (sender, access digest, commit, TTL), package containment checks, official plugin activation, and MCP/skill projection (`src/main/features/plugins/projection/`).
-- **Host renderer** — The [slot adapter](../../../../src/renderer/components/plugins/surfaceModule.tsx) binds Server contributions to [Agent slots](../../../../src/renderer/utils/agentPluginSlots.ts) and a [plugin scope](../../../../src/renderer/hooks/plugins/pluginScope.ts). Git and GitHub export no React entry.
+- **Host renderer** — The [slot adapter](../../../../src/renderer/components/plugins/surfaceModule.tsx) binds Server contributions to [Agent slots](../../../../src/renderer/utils/agentPluginSlots.ts) and a [plugin scope](../../../../src/renderer/hooks/plugins/pluginScope.ts). The host imports no React components from Git or GitHub.
 
 ## Choose a dependency field
 
@@ -76,7 +77,7 @@ When adding an import to [VCS](../../../../plugins/vcs/package.json) or [GitHub]
 
 [Git](../../../../plugins/vcs/vite.config.ts) bundles `zod`. Its only peer is the SDK. The [contract](../../../../packages/plugin-sdk/src/shared/versionControl.ts) uses [shared types](../../../../packages/protocol/src/domain/versionControl.ts). Git supplies choices, validates input and runs commands. The renderer returns IDs unchanged and refreshes affected views on plugin events.
 
-GitHub’s [Worker](../../../../plugins/github/src/worker/ReviewSummary.tsx) uses `@cherrystudio/plugin-sdk/gen-ui/worker`. The [host](../../../../src/renderer/components/plugins/PluginSurface.tsx) renders with `@cherrystudio/ui/gen-ui`. The [WebView](../../../../plugins/github/src/ui/main.tsx) bundles React and public `@cherrystudio/ui` components, fonts and CSS. Git uses host controls and GenUI.
+GitHub’s [Worker](../../../../plugins/github/src/worker/ReviewSummary.tsx) uses `@cherrystudio/plugin-sdk/gen-ui/worker`. The [host](../../../../src/renderer/components/plugins/PluginSurface.tsx) renders with `@cherrystudio/ui/gen-ui`. The [WebView](../../../../plugins/github/src/ui/GitHubApp.tsx) bundles React and public `@cherrystudio/ui` components, fonts and CSS. Git uses host controls and GenUI.
 
 Declare build dependencies in `package.json` and entry points and permissions in `plugin.json`. The [SDK](../../../../packages/plugin-sdk/README.md) scopes events, storage and caches to each plugin.
 
@@ -92,7 +93,9 @@ Verified names, descriptions and icons survive disabling. Packages declare [defa
 
 Server TSX shares one snapshot across badge, header and summary. Cherry themes it and validates `actionRef`. Return counts in `summaryCount`, dynamic actions in `SurfaceSnapshot.header`. Fixed shortcuts require `panel` and `header.route`.
 
-[`definePluginConfig`](../../../../plugins/github/vite.config.ts) takes `server` and optional `workers` and `page`. The [CLI](../../../../packages/plugin-cli/src/vite.ts) validates Workers and inlines scripts, CSS and fonts into `com.cherryai.studio/apps/index.html`. The [page](../../../../plugins/github/src/ui/GitHubApp.tsx) selects its view by `route`.
+[`definePluginConfig`](../../../../plugins/github/vite.config.ts) takes `server` and optional `workers` and `page`. The [CLI](../../../../packages/plugin-cli/src/vite.ts) validates Workers and inlines scripts, CSS and fonts into `com.cherryai.studio/apps/index.html`.
+
+With `page: { react: 'src/ui/GitHubApp.tsx' }`, the CLI mounts the [default export](../../../../plugins/github/src/ui/GitHubApp.tsx) inside the SDK error boundary in the WebView. The component selects its view by `route`. If rendering fails, the [host](../../../../src/renderer/components/plugins/PluginPage.tsx) clears pending approvals and offers **Retry**. A standalone script such as `page: 'src/index.ts'` manages its own rendering.
 
 WebViews share a [typed contract](../../../../plugins/github/src/server/pageContract.ts). The [SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) binds calls to the current model. The [Server](../../../../plugins/github/src/server/pages.ts) verifies method, input, route and target before reading or requesting approval.
 

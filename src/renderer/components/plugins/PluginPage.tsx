@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { type RefCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { loggerService } from '@logger'
 import { AgentConversation } from '@renderer/hooks/plugins/agentScope'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -16,10 +17,16 @@ import type { EventPayload, InputFor, OutputFor } from '@shared/ipc/types'
 
 import { createCherryPluginWindowCommands } from './cherryPluginWindowCommands'
 
+const logger = loggerService.withContext('PluginPage')
+const closePage = (id: string) => void ipcApi.request('plugin.page.close', { id }).catch(() => {})
+
 type WindowAction = Extract<OutputFor<'plugin.page.decide'>, { kind: 'window' }>['action']
 type Conversation = Extract<WindowAction, { kind: 'conversation' }>
 type Completion = Omit<InputFor<'plugin.page.complete'>, 'id' | 'token'>
-type View = OutputFor<'plugin.page.open'>
+type View = OutputFor<'plugin.page.open'> & {
+  signal: AbortSignal
+  attach: RefCallback<HTMLWebViewElement>
+}
 type Props = Omit<InputFor<'plugin.page.open'>, 'dark' | 'force'> & { label: string }
 
 export function PluginPage(props: Props) {
@@ -31,7 +38,6 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
   const { theme } = useTheme()
   const [view, setView] = useState<View | null>()
   const [conversation, setConversation] = useState<Conversation>()
-  const lifetime = useRef<AbortController | null>(null)
   const tabId = useCurrentTabId()
   const [denied] = usePreference('plugin.official.denied_access')
   const latestToken = useRef<string | null>(null)
@@ -42,18 +48,28 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
   const [input] = useState(() => ({ pluginId, generation, route, dark: theme === ThemeMode.dark }))
   useLayoutEffect(() => {
     const controller = new AbortController()
-    lifetime.current = controller
     let id: string | undefined
-    const close = (id: string) => void ipcApi.request('plugin.page.close', { id }).catch(() => {})
-    const off = ipcApi.on('plugin.page.closed', (event) => {
-      if (event.id === id) {
-        controller.abort()
-        latestToken.current = null
-        setConversation(undefined)
-        setAction(null)
-        id = undefined
-        setView(null)
+    const retire = () => {
+      controller.abort()
+      latestToken.current = null
+      setConversation(undefined)
+      setAction(null)
+      id = undefined
+      setView(null)
+    }
+    const attach: View['attach'] = (element) => {
+      if (!element) return
+      const onClose = () => {
+        if (!id) return
+        logger.warn('Plugin page requested closure', { pluginId: input.pluginId })
+        closePage(id)
+        retire()
       }
+      element.addEventListener('close', onClose, { once: true })
+      return () => element.removeEventListener('close', onClose)
+    }
+    const off = ipcApi.on('plugin.page.closed', (event) => {
+      if (event.id === id) retire()
     })
     const offAction = ipcApi.on('plugin.page.pending', (event) => {
       if (event.id !== id) return
@@ -68,11 +84,11 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
     void ipcApi.request('plugin.page.open', attempt ? { ...input, force: true } : input).then(
       (result) => {
         if (controller.signal.aborted) {
-          close(result.id)
+          closePage(result.id)
           return
         }
         id = result.id
-        setView(result)
+        setView({ ...result, signal: controller.signal, attach })
       },
       () => {
         if (!controller.signal.aborted) setView(null)
@@ -83,7 +99,7 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
       latestToken.current = null
       offAction()
       off()
-      if (id) close(id)
+      if (id) closePage(id)
     }
   }, [input, attempt])
   if (view === undefined)
@@ -133,9 +149,8 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
     return { status: 'done' }
   }
   const decide = async (accept: boolean) => {
-    const signal = lifetime.current?.signal
-    if (!action || latestToken.current !== action.token || !signal || signal.aborted) return
-    const { id } = view
+    const { id, signal } = view
+    if (!action || latestToken.current !== action.token || signal.aborted) return
     setAction(null)
     try {
       const approve = accept && navigator.onLine
@@ -175,6 +190,7 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
     <div className="flex h-full min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1">
         <webview
+          ref={view.attach}
           key={view.id}
           aria-label={t(label, { ns: getPluginI18nNamespace(pluginId), defaultValue: label })}
           src={view.src}

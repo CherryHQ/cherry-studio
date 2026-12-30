@@ -1,5 +1,6 @@
 import {
   Activity,
+  Component,
   createContext,
   createElement,
   Fragment,
@@ -92,9 +93,26 @@ export function definePage<T, Bindings>(setup: (page: PluginPage<T>) => Bindings
   return { Page, usePage, usePageInvalidation }
 }
 
-/** Mount a page in the standalone document provided by the plugin builder. */
+class PluginErrorBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  componentDidCatch() {
+    // Let the host retire this page's approvals and offer a fresh guest on retry.
+    window.close()
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children
+  }
+}
+
+/** Used by the generated React entry inside the standalone document. */
 export function mountPage(app: ReactNode) {
   const root = document.getElementById('root')
   if (!root) throw new Error('Missing page root')
-  createRoot(root).render(app)
+  createRoot(root).render(createElement(PluginErrorBoundary, null, app))
 }

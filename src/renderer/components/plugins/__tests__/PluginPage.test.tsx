@@ -1,5 +1,5 @@
 import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useRef } from 'react'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
@@ -90,6 +90,25 @@ async function openPage() {
   return { view, page, save, first, second, propose, click, connected, events }
 }
 
+it('retires the failed guest and its pending approval before reopening on explicit retry', async () => {
+  const { view, propose, events, click } = await openPage()
+  const guest = view.getByLabelText('Review')
+  propose('command')
+  expect(view.getByText('Excerpt first')).toBeVisible()
+  fireEvent(guest, new Event('close'))
+  expect(request).toHaveBeenLastCalledWith('plugin.page.close', { id: '1' })
+  expect(view.queryByText('Excerpt first')).toBeNull()
+  expect(view.getByRole('alert')).toBeVisible()
+  expect(request).not.toHaveBeenCalledWith('plugin.page.decide', expect.anything())
+  expect(request).not.toHaveBeenCalledWith('plugin.page.open', expect.objectContaining({ force: true }))
+  await click('Retry')
+  const replacement = await view.findByLabelText('Review')
+  fireEvent(guest, new Event('close'))
+  act(() => events.get('plugin.page.closed')!({ id: '1' }))
+  expect(view.getByLabelText('Review')).toBe(replacement)
+  expect(request).toHaveBeenLastCalledWith('plugin.page.open', expect.objectContaining({ force: true }))
+})
+
 it('requests fresh data when retrying a closed guest, but shares the cache on first open', async () => {
   const { click, events, view } = await openPage()
   expect(request.mock.calls[0][1].force).toBeFalsy()
@@ -99,7 +118,7 @@ it('requests fresh data when retrying a closed guest, but shares the cache on fi
   expect(request).toHaveBeenLastCalledWith('plugin.page.open', expect.objectContaining({ force: true }))
 })
 
-it.each(['accept', 'cancel', 'switched', 'gone', 'replaced', 'offline', 'disconnected'])(
+it.each(['accept', 'cancel', 'switched', 'gone', 'failed', 'replaced', 'offline', 'disconnected'])(
   'delivers an approved quote only to its original live composer (%s)',
   async (reason) => {
     const { view, page, save, first, propose, click, connected } = await openPage()
@@ -114,6 +133,7 @@ it.each(['accept', 'cancel', 'switched', 'gone', 'replaced', 'offline', 'disconn
     expect(request).toHaveBeenCalledWith('plugin.page.decide', { id: '1', token: 'first', accept })
     if (reason === 'switched') view.rerender(page('s2'))
     if (reason === 'gone') view.unmount()
+    if (reason === 'failed') fireEvent(view.getByLabelText('Review'), new Event('close'))
     if (reason === 'replaced') {
       view.rerender(page('s', false))
       view.rerender(page())

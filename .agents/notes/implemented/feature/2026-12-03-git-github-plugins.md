@@ -40,7 +40,7 @@ plugins/
     src/server/        # cherry.github: GitHub adapter, review queries, settings, slots, RPC
     src/worker/        # Interactive GenUI summary
     src/assets/        # Plugin and launchpad icons
-    src/ui/main.tsx    # Isolated WebView entry
+    src/ui/GitHubApp.tsx  # Isolated WebView root
 src/renderer/components/plugins/
   versionControl/      # Host controls in the publishing plugin scope
 ```

@@ -9,7 +9,7 @@ sources:
   - plugins/github/src/server/official.ts
   - plugins/github/src/server/reviewMcp.ts
   - plugins/github/src/server/surfaces.tsx
-  - plugins/github/src/ui/main.tsx
+  - plugins/github/src/ui/GitHubApp.tsx
   - plugins/github/src/server/pageContract.ts
   - plugins/github/src/server/pages.ts
   - plugins/vcs/src/server/worktreeBadge.tsx
@@ -27,6 +27,7 @@ sources:
   - plugins/github/src/worker/ReviewSummary.tsx
   - packages/plugin-sdk/package.json
   - src/renderer/components/plugins/PluginSurface.tsx
+  - src/renderer/components/plugins/PluginPage.tsx
   - src/renderer/utils/pluginUi.ts
   - src/renderer/utils/agentPluginSlots.ts
   - src/renderer/hooks/plugins/pluginScope.ts
@@ -64,7 +65,7 @@ sources:
 - **插件 SDK** — [公共入口](../../../../packages/plugin-sdk/package.json)提供服务端注册、领域客户端、GenUI、Worker 运行时和隔离页面支持。桌面 React Provider 留在渲染进程内。
 - **版本控制** — [Git](../../../../plugins/vcs/src/server/surfaces.ts) 用 GenUI 发布[工作树徽标](../../../../plugins/vcs/src/server/worktreeBadge.tsx)，并选择控件、标签、顺序和设置。[渲染进程](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)将通用控件绑定到发布方的 RPC 客户端。禁用插件后，宿主撤下该插件的贡献。
 - **外部插件包与技能管理器（`src/main/features/plugins/PluginManagerService.ts`）**：负责 `plugin.json` 发现、预览与授权绑定（发起者、访问摘要、提交哈希与 TTL）、包路径越界校验、官方插件激活以及 MCP/技能投影（`src/main/features/plugins/projection/`）。
-- **宿主渲染进程**通过[插槽适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)将 Server 注册的扩展绑定到 [Agent 插槽](../../../../src/renderer/utils/agentPluginSlots.ts)和[插件作用域](../../../../src/renderer/hooks/plugins/pluginScope.ts)。Git 和 GitHub 都不导出 React 入口。
+- **宿主渲染进程**通过[插槽适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)将 Server 注册的扩展绑定到 [Agent 插槽](../../../../src/renderer/utils/agentPluginSlots.ts)和[插件作用域](../../../../src/renderer/hooks/plugins/pluginScope.ts)。宿主不从 Git 或 GitHub 导入 React 组件。
 
 ## 选择依赖字段
 
@@ -76,7 +77,7 @@ sources:
 
 [Git 构建](../../../../plugins/vcs/vite.config.ts)打包 `zod`，只将宿主 SDK 声明为 peer。[控件契约](../../../../packages/plugin-sdk/src/shared/versionControl.ts)使用[共享类型](../../../../packages/protocol/src/domain/versionControl.ts)。Git 提供选项、校验输入并执行命令。渲染进程原样回传选中的 ID，并根据发布者的事件刷新受影响的视图。
 
-GitHub [Worker](../../../../plugins/github/src/worker/ReviewSummary.tsx) 使用 `@cherrystudio/plugin-sdk/gen-ui/worker`。[宿主](../../../../src/renderer/components/plugins/PluginSurface.tsx)用 `@cherrystudio/ui/gen-ui` 渲染文档。[WebView](../../../../plugins/github/src/ui/main.tsx) 将 React 和 `@cherrystudio/ui` 的公共组件、字体及 CSS 作为构建依赖打包。Git 使用宿主控件和 GenUI。
+GitHub [Worker](../../../../plugins/github/src/worker/ReviewSummary.tsx) 使用 `@cherrystudio/plugin-sdk/gen-ui/worker`。[宿主](../../../../src/renderer/components/plugins/PluginSurface.tsx)用 `@cherrystudio/ui/gen-ui` 渲染文档。[WebView](../../../../plugins/github/src/ui/GitHubApp.tsx) 将 React 和 `@cherrystudio/ui` 的公共组件、字体及 CSS 作为构建依赖打包。Git 使用宿主控件和 GenUI。
 
 在 `package.json` 中声明构建依赖，在 `plugin.json` 中声明运行入口和权限。[插件 SDK](../../../../packages/plugin-sdk/README.md) 按插件隔离事件、存储和缓存。
 
@@ -92,7 +93,9 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 服务端 TSX 在同一份快照中编排徽标、概览的顶部操作和摘要。宿主应用主题并校验 `actionRef`。用 `summaryCount` 显示数量。固定快捷入口需要 `panel` 和 `header.route`。动态顶部操作通过 `SurfaceSnapshot.header` 返回。
 
-[`definePluginConfig`](../../../../plugins/github/vite.config.ts) 接收 `server` 和可选的 `workers`、`page`。[CLI](../../../../packages/plugin-cli/src/vite.ts) 校验 Worker 声明，将脚本、CSS 和字体内联到 `com.cherryai.studio/apps/index.html`。[页面](../../../../plugins/github/src/ui/GitHubApp.tsx)根据 `route` 选择视图。
+[`definePluginConfig`](../../../../plugins/github/vite.config.ts) 接收 `server` 和可选的 `workers`、`page`。[CLI](../../../../packages/plugin-cli/src/vite.ts) 校验 Worker 声明，将脚本、CSS 和字体内联到 `com.cherryai.studio/apps/index.html`。
+
+配置 `page: { react: 'src/ui/GitHubApp.tsx' }` 后，CLI 在 WebView 内把[默认导出的组件](../../../../plugins/github/src/ui/GitHubApp.tsx)挂载到 SDK 错误边界下。组件根据 `route` 选择视图。渲染失败时，[宿主](../../../../src/renderer/components/plugins/PluginPage.tsx)清除待处理的审批并显示**重试**。使用 `page: 'src/index.ts'` 等独立脚本时，脚本自行管理渲染。
 
 服务端和 WebView 共用[类型契约](../../../../plugins/github/src/server/pageContract.ts)。[SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) 将请求绑定到当前模型。[服务端](../../../../plugins/github/src/server/pages.ts)在读取数据或发起确认前校验方法、输入、路由和目标。
 

@@ -20,7 +20,7 @@ Use this SDK to register Server contributions, call host domains, and describe U
 The desktop advertises the host SDK version. The private workspace package has its own version.
 Official Git and GitHub packages target SDK `^1.0.0` on desktop builds with the official installer. Each declares
 `native.server`. Use GenUI for slots and packaged HTML for isolated detail pages. Neither package
-exports a React entry. The GitHub Worker bundles React and imports `./gen-ui/worker` for local interaction.
+exports a React entry for the desktop to import. The GitHub Worker bundles React and imports `./gen-ui/worker` for local interaction.
 
 ### Where controls come from
 
@@ -63,7 +63,9 @@ After an approved write, invalidate the affected queries with `ctx.query.invalid
 
 ## Build an isolated page
 
-Declare `page` in [the Vite config](../../plugins/github/vite.config.ts). The CLI bundles the page and its styles into one HTML file. A [React entry](../../plugins/github/src/ui/main.tsx) mounts the app with `mountPage` from `@cherrystudio/plugin-sdk/page/react`. Use `definePage(setup)` for model loading, refresh, theme and cancellation. Pages without React can call `readPage` from `@cherrystudio/plugin-sdk/page`.
+Set `page: { react: 'src/ui/GitHubApp.tsx' }` in [the Vite config](../../plugins/github/vite.config.ts) and export the [root component](../../plugins/github/src/ui/GitHubApp.tsx) as default. The CLI bundles one HTML document and mounts the component inside the SDK error boundary. If rendering fails, the host closes the guest and offers **Retry** without replaying commands.
+
+Use `definePage(setup)` from `@cherrystudio/plugin-sdk/page/react` for model loading, in-place retry, theme and cancellation. For a standalone script, set `page: 'src/index.ts'` and call `readPage` from `@cherrystudio/plugin-sdk/page`.
 
 1. Share a [model and RPC contract](../../plugins/github/src/server/pageContract.ts) between `SurfaceProvider<Model>` and the page. Import the contract as a type in the WebView.
 2. Bind `page.client<Contract>(isQuery)` in [page setup](../../plugins/github/src/ui/pageApi.ts). Queries run through `queryPage`. Commands go to `preparePageAction` for approval. A refresh invalidates requests from the previous model.
