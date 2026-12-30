@@ -46,7 +46,7 @@ async function createConversation(page: Page, agentId: string, name: string) {
   return AgentSessionEntitySchema.parse(response.data)
 }
 
-test('a conversation linked to a scheduled task leaves Work until its filter is on, and its run report opens in place', async ({
+test('an unbound scheduled conversation is filterable in Work and its run report opens in place', async ({
   mainWindow: page
 }, testInfo) => {
   test.setTimeout(240_000)
@@ -141,7 +141,7 @@ test('a conversation linked to a scheduled task leaves Work until its filter is 
     await expect(controlRow).toBeVisible()
     await expect(linkedRow).toBeVisible()
 
-    // Linking the conversation to a task takes it out of the default Work list.
+    // A bound conversation stays in Work and receives the scheduled report.
     const taskCreated = await page.evaluate(
       ({ agentId, name, prompt, sessionId }) =>
         window.api.ipcApi.request('ai.agent.task.create', {
@@ -159,36 +159,8 @@ test('a conversation linked to a scheduled task leaves Work until its filter is 
     const task = ScheduledTaskEntitySchema.parse((taskCreated as { data: unknown }).data)
     taskId = task.id
     expect(task.reuseSessionId).toBe(linked.id)
-    const listed = await page.evaluate(async (agentId) => {
-      const response = await window.api.dataApi.request({
-        id: 'scheduled-visibility-sessions',
-        method: 'GET',
-        path: '/agent-sessions',
-        params: { agentId, limit: 10 }
-      })
-      if (response.status !== 200) throw new Error(`Session list read failed: ${response.status}`)
-      return (response.data as { items: unknown[] }).items
-    }, agent.id)
-    const linkedSource = listed
-      .map((item) => AgentSessionEntitySchema.parse(item))
-      .find((item) => item.id === linked.id)?.linkedSource
-    expect(linkedSource).toBe('scheduled')
-    await expect(linkedRow).toBeHidden({ timeout: 15_000 })
-    await expect(controlRow).toBeVisible()
-
-    // The Filters submenu is the way back: turning "Scheduled Tasks" on lists the linked conversation again.
-    await openConversationListOptions(view)
-    await page.getByRole('menuitem', { name: /^Filters\b/ }).press('ArrowRight')
-    const scheduledFilter = page.getByRole('menuitemcheckbox', { name: 'Scheduled Tasks', exact: true })
-    await expect(scheduledFilter).toHaveAttribute('aria-checked', 'false')
-    await scheduledFilter.click()
     await expect(linkedRow).toBeVisible()
     await expect(controlRow).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(view.getByRole('button', { name: 'List options', exact: true })).toHaveAttribute(
-      'aria-expanded',
-      'false'
-    )
 
     // AC2: run the task once and open the run's report from the task page.
     await openLaunchpadApp(page, 'Scheduled Tasks')
@@ -252,6 +224,47 @@ test('a conversation linked to a scheduled task leaves Work until its filter is 
     await expect(conversation).toHaveCount(0)
     await expect(addTask).toBeVisible()
     await expect(tabs).toHaveCount(tabCount)
+
+    // Disconnect the task after delivery. The run relationship remains available to the filter.
+    const unbound = await page.evaluate(
+      ({ agentId, taskId }) =>
+        window.api.ipcApi.request('ai.agent.task.update', {
+          agentId,
+          taskId,
+          patch: { reuseSession: false }
+        }),
+      { agentId: agent.id, taskId: task.id }
+    )
+    expect(unbound).toMatchObject({ ok: true, data: { reuseSession: false, reuseSessionId: null } })
+    const stored = await page.evaluate(
+      (sessionId) =>
+        window.api.dataApi.request({
+          id: 'scheduled-visibility-session',
+          method: 'GET',
+          path: `/agent-sessions/${sessionId}`
+        }),
+      linked.id
+    )
+    expect(stored.status).toBe(200)
+    expect(AgentSessionEntitySchema.parse(stored.data).linkedSource).toBe('scheduled')
+
+    await selectSidebarApp(page, 'Work')
+    await expect(linkedRow).toBeHidden({ timeout: 15_000 })
+    await expect(controlRow).toBeVisible()
+
+    // The Filters submenu is the way back: turning "Scheduled Tasks" on lists the linked conversation again.
+    await openConversationListOptions(view)
+    await page.getByRole('menuitem', { name: /^Filters\b/ }).press('ArrowRight')
+    const scheduledFilter = page.getByRole('menuitemcheckbox', { name: 'Scheduled Tasks', exact: true })
+    await expect(scheduledFilter).toHaveAttribute('aria-checked', 'false')
+    await scheduledFilter.click()
+    await expect(linkedRow).toBeVisible()
+    await expect(controlRow).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(view.getByRole('button', { name: 'List options', exact: true })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
   } finally {
     try {
       try {

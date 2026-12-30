@@ -15,7 +15,7 @@ import { assertOwnedProcess, findListeningPid, MAIN_INSPECTOR_PORT } from '../..
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { sendChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import { selectConversationMenuAction, selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -59,6 +59,7 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
   const topicName = app.resourceName('Cache preservation')
   const assistantName = app.resourceName('Cache preservation assistant')
   let assistantId: string | undefined
+  let otherWindow: Page | undefined
 
   try {
     await page.evaluate(() =>
@@ -176,11 +177,11 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
     const originalMessages = await readMessages()
     expect(originalMessages.map(({ role }) => role)).toEqual(['user', 'assistant'])
     await topicRow.click({ button: 'right' })
-    const [otherWindow] = await Promise.all([
-      page.context().waitForEvent('page'),
-      page.getByRole('menuitem', { name: 'Open in New Window', exact: true }).click()
-    ])
-    await otherWindow.waitForURL('**/windows/subWindow/index.html')
+    await selectConversationMenuAction(page, 'Open in', 'Open in New Window')
+    // Electron can reuse a prewarmed window that already has a Playwright page.
+    const detachedWindow = await app.window('/windows/subWindow/index.html', { title: topicName })
+    otherWindow = detachedWindow
+    await expect(detachedWindow.getByText(history[0].answer, { exact: true })).toBeVisible()
     const originalPreferences = await page.evaluate(() => window.api.preference.getAll())
     await page.evaluate(async () => {
       const cache = await caches.open('mp118-cache')
@@ -265,7 +266,7 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
       await warning.getByRole('button', { name: 'Select Anyway', exact: true }).click()
       await expect(option('Leftover data from v1').getByRole('checkbox')).toBeChecked()
       // Keep a real legacy database connection open to exercise Chromium's blocked deletion path.
-      const connection = await otherWindow.evaluateHandle(
+      const connection = await detachedWindow.evaluateHandle(
         async () =>
           new Promise<IDBDatabase>((resolve, reject) => {
             const request = indexedDB.open('CherryStudio')
@@ -287,10 +288,10 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
       } finally {
         await connection.evaluate((db) => db.close())
         await connection.dispose()
-        await otherWindow
+        await detachedWindow
           .evaluate(() => window.api.ipcApi.request('window.close'))
           .catch((error) => {
-            if (!otherWindow.isClosed()) throw error
+            if (!detachedWindow.isClosed()) throw error
           })
       }
       await expect(dialog).toBeHidden()
@@ -304,9 +305,6 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
       await expect(messages.filter({ hasText: 'MP118 history retained.' })).toBeVisible()
       await attachScreenshot('MP-118 chat history preserved after cleanup')
     } finally {
-      if (!otherWindow.isClosed()) {
-        await otherWindow.evaluate(() => window.api.ipcApi.request('window.close')).catch(() => undefined)
-      }
       await rm(oldLog, { force: true })
       await page.evaluate(async () => {
         await caches.delete('mp118-cache')
@@ -315,6 +313,9 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
       })
     }
   } finally {
+    if (otherWindow && !otherWindow.isClosed()) {
+      await otherWindow.evaluate(() => window.api.ipcApi.request('window.close')).catch(() => undefined)
+    }
     await server.close()
     await page.evaluate(
       async ({ assistantId, providerId, preferences }) => {

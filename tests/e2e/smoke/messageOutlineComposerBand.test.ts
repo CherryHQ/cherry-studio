@@ -3,11 +3,6 @@ import type { Locator } from '@playwright/test'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { expect, test } from './fixtures/electron.fixture'
 
-// The transform-derived token on the component root; present in both the fixed
-// and unfixed builds, and the element whose box the fix bounds.
-const RAIL_ROOT = '[data-ui~="chat.message-outline"]'
-// The authored token on the interactive scroll box (fixed code only); use it
-// for the visible strip's geometry, hover scoping, and the heading click.
 const RAIL_STRIP = '[data-ui~="part:message-outline"]'
 
 interface Box {
@@ -76,8 +71,9 @@ test('message outline rail clears the composer band and keeps working above it',
     topicId
   )
 
-  const railRoot = page.locator(RAIL_ROOT).filter({ visible: true }).first()
   const railStrip = page.locator(RAIL_STRIP).filter({ visible: true }).first()
+  // The wrapper sets the overlay geometry while the scroll area receives pointer input.
+  const railRoot = railStrip.locator('..')
   const dockSurface = page.locator('[data-composer-dock-surface]').filter({ visible: true }).first()
   const inputbar = page.locator('[data-composer-inputbar]').filter({ visible: true }).first()
   const messageScroller = page.locator('[data-message-virtual-list-scroller]').filter({ visible: true }).first()
@@ -123,11 +119,11 @@ test('message outline rail clears the composer band and keeps working above it',
 
   const inputBox = await requireBox(inputbar)
   const point = { x: Math.round(inputBox.x + 10), y: Math.round(inputBox.y + 20) }
-  const hit = await page.evaluate((probe) => {
+  const hit = await railRoot.evaluate((root, probe) => {
     const element = document.elementFromPoint(probe.x, probe.y)
     return {
       hitsComposer: Boolean(element?.closest('[data-ui~="chat.composer"]')),
-      hitsOutline: Boolean(element?.closest('[data-ui~="chat.message-outline"], [data-ui~="part:message-outline"]'))
+      hitsOutline: root.contains(element)
     }
   }, point)
   expect(hit.hitsComposer).toBe(true)

@@ -10,6 +10,7 @@ import { AgentWorkspaceEntitySchema } from '../../../src/shared/data/api/schemas
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { selectSidebarApp } from '../regression/helpers/navigation'
 import { expect, test } from './fixtures/electron.fixture'
+import { installOfficialGit } from './utils/officialGit'
 import { uiLocator } from './utils/uiLocator'
 
 function git(cwd: string, ...args: string[]) {
@@ -70,10 +71,7 @@ test('Git project rejects a tag and reuses a real branch', async ({ mainWindow: 
     await window.api.preference.set('app.onboarding.provider_setup.status', 'skipped')
     await window.api.preference.set('app.language', 'en-US')
   }, LATEST_PRIVACY_POLICY_VERSION)
-  const plugin = await page.evaluate(() =>
-    window.api.ipcApi.request('plugin.set_enabled', { pluginId: 'builtin.vcs', enabled: true })
-  )
-  expect(plugin).toMatchObject({ ok: true })
+  await installOfficialGit(page)
   await page.reload()
   await expect(uiLocator(page, 'app.shell')).toBeVisible()
   await selectSidebarApp(page, 'Work')

@@ -227,6 +227,9 @@ async function openSecondTab(page: Page, testInfo: TestInfo) {
   await expect(async () => {
     await page.keyboard.press('Escape')
     await topicRow(page, BETA).click({ button: 'right', timeout: 5000 })
+    await page
+      .getByRole('menuitem', { name: en['common.open_in_menu'], exact: true })
+      .press('ArrowRight', { timeout: 5000 })
     await page.getByRole('menuitem', { name: en['common.open_in_new_tab'], exact: true }).click({ timeout: 5000 })
   }).toPass({ timeout: 15_000 })
   const route = 'topic.open-in-new-tab'

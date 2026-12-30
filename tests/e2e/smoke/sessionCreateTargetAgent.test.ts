@@ -276,6 +276,9 @@ test('replayed session_create names the target Agent and preserves same-Agent co
       const reopened = await openSession()
       const card = uiLocator(reopened, 'chat.message').filter({ hasText: marker })
       await expect(card).toBeVisible()
+      const process = card.getByTestId('completed-process-trigger')
+      await expect(process).toBeVisible()
+      if ((await process.getAttribute('aria-expanded')) !== 'true') await process.click()
       const crossAgent = receiver.agentId !== parentAgent.id
       const targetLabel = crossAgent ? `${targetAgentName} / ${sessionTitle}` : sessionTitle
       await expect(card.getByText(targetLabel, { exact: true }).first()).toBeVisible()

@@ -275,6 +275,8 @@ test('chat retains partial output and reports a length limit while stop succeeds
             if (error.name !== 'TimeoutError') throw error
           })
       }
+      const responseText = message.getByText(reply, { exact: true })
+      await expect.soft(responseText).toBeVisible()
       const observation = {
         marker,
         messageId,
@@ -282,7 +284,7 @@ test('chat retains partial output and reports a length limit while stop succeeds
         savedError: parts.find((part) => part.type === 'data-error')?.data ?? null,
         text,
         textRetained: text.includes(reply),
-        replyVisible: await message.getByText(reply).first().isVisible(),
+        replyVisible: await responseText.isVisible(),
         errorBlockCount: await block.count(),
         errorText: await block.allInnerTexts(),
         limitVisible: await block.getByText(enUS['error.output_token_limit_reached']).first().isVisible()
@@ -299,7 +301,6 @@ test('chat retains partial output and reports a length limit while stop succeeds
     expect.soft(truncated.status).toBe('error')
     expect.soft(truncated.savedError).toMatchObject({ i18nKey: 'output_token_limit_reached', finishReason: 'length' })
     expect.soft(truncated.textRetained).toBe(true)
-    expect.soft(truncated.replyVisible).toBe(true)
     expect.soft(truncated.limitVisible).toBe(true)
     expect.soft(control.status).toBe('success')
     expect.soft(control.errorBlockCount).toBe(0)

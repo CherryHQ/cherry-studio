@@ -3,20 +3,20 @@ import type { Locator } from '@playwright/test'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { expect, test } from './fixtures/electron.fixture'
 
+function effectiveOpacity(control: Locator) {
+  return control.evaluate((element) => {
+    let opacity = 1
+    for (let current: Element | null = element; current; current = current.parentElement) {
+      opacity *= Number(getComputedStyle(current).opacity)
+    }
+    return opacity
+  })
+}
+
 // Playwright visibility alone accepts opacity: 0, including transparent ancestors.
 async function expectPainted(control: Locator) {
   await expect(control).toBeVisible()
-  await expect
-    .poll(() =>
-      control.evaluate((element) => {
-        let opacity = 1
-        for (let current: Element | null = element; current; current = current.parentElement) {
-          opacity *= Number(getComputedStyle(current).opacity)
-        }
-        return opacity
-      })
-    )
-    .toBe(1)
+  await expect.poll(() => effectiveOpacity(control)).toBe(1)
 }
 
 test('message and conversation actions remain usable without hover', async ({ mainWindow }) => {
@@ -115,27 +115,40 @@ test('message and conversation actions remain usable without hover', async ({ ma
       await mainWindow.keyboard.press('Escape')
     }
 
-    const pin = row.getByRole('button', { name: 'Pin Conversation', exact: true })
-    await expectPainted(pin)
-    await expect(pin).toHaveCSS('pointer-events', 'auto')
+    const more = row.getByRole('button', { name: 'More', exact: true })
+    const pinMenu = mainWindow.getByRole('menuitem', { name: 'Pin', exact: true })
+    const pin = mainWindow.getByRole('menuitem', { name: 'Pin Conversation', exact: true })
+    const unpin = mainWindow.getByRole('menuitem', { name: 'Unpin Conversation', exact: true })
+    await expectPainted(more)
+    await expect(more).toHaveCSS('pointer-events', 'auto')
+    await tap(more)
+    await tap(pinMenu)
     await tap(pin)
-    const unpin = row.getByRole('button', { name: 'Unpin Conversation', exact: true })
+    await tap(more)
+    await tap(pinMenu)
     await tap(unpin)
-    await expect(pin).toBeVisible()
+    await tap(more)
+    await tap(pinMenu)
+    await expectPainted(pin)
+    await mainWindow.keyboard.press('Escape')
 
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false })
     expect(await mainWindow.evaluate(() => matchMedia('(hover: hover)').matches)).toBe(true)
     await mainWindow.mouse.move(1, 1)
     await mainWindow.getByRole('button', { name: 'Selected models', exact: true }).focus()
-    await expect(pin).toHaveCSS('opacity', '0')
+    await expect.poll(() => effectiveOpacity(more)).toBe(0)
     await row.hover()
-    await expectPainted(pin)
+    await expectPainted(more)
     await mainWindow.mouse.move(1, 1)
     await row.focus()
     await mainWindow.keyboard.press('Tab')
-    await expect(pin).toBeFocused()
-    await expectPainted(pin)
+    await expect(more).toBeFocused()
+    await expectPainted(more)
     await mainWindow.keyboard.press('Enter')
+    await pinMenu.press('ArrowRight')
+    await pin.press('Enter')
+    await more.press('Enter')
+    await pinMenu.press('ArrowRight')
     await expect(unpin).toBeVisible()
   } finally {
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false })

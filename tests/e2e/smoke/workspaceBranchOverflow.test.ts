@@ -6,6 +6,7 @@ import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constan
 import { agentWorkspaceTrigger } from '../regression/helpers/agents'
 import { selectSidebarApp } from '../regression/helpers/navigation'
 import { expect, test } from './fixtures/electron.fixture'
+import { installOfficialGit } from './utils/officialGit'
 import { uiLocator } from './utils/uiLocator'
 
 test('a narrow workspace bar keeps the long branch and New worktree controls usable', async ({ mainWindow: page }) => {
@@ -31,10 +32,7 @@ test('a narrow workspace bar keeps the long branch and New worktree controls usa
       'app.zoom_factor': 1.25
     })
   }, LATEST_PRIVACY_POLICY_VERSION)
-  const plugin = await page.evaluate(() =>
-    window.api.ipcApi.request('plugin.set_enabled', { pluginId: 'builtin.vcs', enabled: true })
-  )
-  expect(plugin).toMatchObject({ ok: true })
+  await installOfficialGit(page)
   const workspace = await page.evaluate((input) => window.api.ipcApi.request('ai.agent.workspace.register', input), {
     path: repo,
     name: project

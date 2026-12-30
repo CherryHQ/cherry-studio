@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import { selectConversationMenuAction } from '../regression/helpers/navigation'
 import { selectSidebarApp } from '../regression/navigation'
 import { expect, test } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
@@ -60,7 +61,7 @@ test('Chat tabs display their own topic names and update a background tab after 
   await expect(firstTab).toContainText(firstName)
 
   await secondRow.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Open in new tab', exact: true }).click()
+  await selectConversationMenuAction(page, 'Open in', 'Open in new tab')
   await expect(secondTab).toBeVisible()
   await expect(secondTab).toContainText(secondName)
   await expect(firstTab).toContainText(firstName)
@@ -71,7 +72,7 @@ test('Chat tabs display their own topic names and update a background tab after 
   await expect(secondTab).toContainText(secondName)
 
   await firstRow.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Edit conversation name', exact: true }).click()
+  await selectConversationMenuAction(page, 'Rename', 'Edit conversation name')
   const dialog = page.getByRole('dialog', { name: 'Edit conversation name', exact: true })
   await dialog.getByRole('textbox').fill(renamedName)
   await dialog.getByRole('textbox').press('Enter')

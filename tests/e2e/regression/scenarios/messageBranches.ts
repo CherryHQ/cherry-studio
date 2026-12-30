@@ -12,7 +12,7 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { sendChatMarker, submitChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import { selectConversationMenuAction, selectSidebarApp } from '../helpers/navigation'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function messageBranches(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -242,7 +242,7 @@ export async function messageBranches(app: RegressionApp, page: Page, testInfo: 
       createUniqueModelId(providerId, server.modelId)
     )
     await copiedRow.click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Generate conversation name', exact: true }).click()
+    await selectConversationMenuAction(page, 'Rename', 'Generate conversation name')
     const namingRequest = await server.nextRequest()
     expect(JSON.stringify(namingRequest.body.messages)).toContain(second.prompt)
     expect(JSON.stringify(namingRequest.body.messages)).toContain(second.answer)

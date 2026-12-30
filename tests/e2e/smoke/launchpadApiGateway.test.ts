@@ -263,10 +263,11 @@ test('Spanish gateway tile stays single-line and matches the gateway page title'
   await expect.poll(() => labels.count()).toBeGreaterThan(1)
   const wrappedLabels = await labels.evaluateAll((elements) =>
     elements
-      .filter(
-        (element) =>
-          element.getBoundingClientRect().height > Number.parseFloat(getComputedStyle(element).lineHeight) + 0.5
-      )
+      .filter((element) => {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        return new Set([...range.getClientRects()].map(({ top }) => top)).size > 1
+      })
       .map((element) => element.textContent)
   )
   expect(wrappedLabels).toEqual([])
