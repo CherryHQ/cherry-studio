@@ -17,12 +17,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
-import {
-  type AgentSessionActions,
-  type AgentSessionScope,
-  formatWorkspaceEnvironmentName
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import {
   Breadcrumb,
@@ -105,6 +100,7 @@ import { useAgentSessionTaskEvents } from '@renderer/hooks/agent/useAgentSession
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
 import { type TaskConversation, useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
 import { ToolChangesContext } from '@renderer/hooks/agent/useToolChanges'
+import { AgentSessionPluginProvider, type AgentSessionActions } from '@renderer/hooks/plugins/agentScope'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { type FileEditSession, useFileEditSession } from '@renderer/hooks/useFileEditSession'
@@ -119,6 +115,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import { type ComposerFileReference, SELECTION_EXCERPT_MAX_LENGTH } from '@renderer/types/selectionReference'
 import { type Topic, TopicType } from '@renderer/types/topic'
+import { formatWorkspaceEnvironmentName } from '@renderer/utils/agentPluginSlots'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { getFileMetadataByPath, readTextFile } from '@renderer/utils/file'
 import { expandHomeRelativePath } from '@renderer/utils/filePath'
