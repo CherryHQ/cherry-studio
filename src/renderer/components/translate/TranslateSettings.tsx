@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronDown, PenLine, Plus, X } from 'lucide-react'
+import { ArrowLeftRight, PenLine, Plus, X } from 'lucide-react'
 import type { FC, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -13,14 +13,10 @@ import {
   Input,
   InputGroup,
   InputGroupAddon,
-  InputGroupButton,
   InputGroupInput,
   PageSidePanel,
   PageSidePanelItem,
   PageSidePanelSection,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   SegmentedControl,
   Slider,
   Switch,
@@ -43,6 +39,7 @@ import { parsePersistedLangCode, PersistedLangCodeSchema } from '@shared/data/pr
 import { BUILTIN_TRANSLATE_LANGUAGES } from '@shared/data/presets/translateLanguages'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
+import EmojiPicker from './EmojiPicker'
 import IconButton from './IconButton'
 import LanguagePicker from './LanguagePicker'
 import { useTranslateReasoningEffort } from './useTranslateReasoningEffort'
@@ -53,7 +50,6 @@ type Props = {
 }
 
 const BUILTIN_LANG_CODES = new Set<string>(BUILTIN_TRANSLATE_LANGUAGES.map((lang) => lang.langCode))
-const EMOJI_OPTIONS = ['🌐', '🇺🇸', '🇬🇧', '🇨🇳', '🇯🇵', '🇰🇷', '🇫🇷', '🇩🇪', '🇪🇸', '🇵🇹', '🇮🇳', '🇧🇷']
 const logger = loggerService.withContext('TranslateSettings')
 
 const TranslateSettings: FC<Props> = ({ visible, onClose }) => {
@@ -780,45 +776,6 @@ const CustomLanguageRow: FC<{ language: TranslateLanguage }> = ({ language }) =>
         </Button>
       </div>
     </div>
-  )
-}
-
-const EmojiPicker: FC<{ value: string; onChange: (value: string) => void }> = ({ value, onChange }) => {
-  const [open, setOpen] = useState(false)
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <InputGroupButton
-          type="button"
-          variant="ghost"
-          size="xs"
-          aria-label={value}
-          className={cn('h-6 gap-1 rounded-md px-1.5 text-xs', open && 'bg-accent text-accent-foreground')}>
-          <span className="leading-none">{value}</span>
-          <ChevronDown className={cn('size-2.5 text-muted-foreground transition-transform', open && 'rotate-180')} />
-        </InputGroupButton>
-      </PopoverTrigger>
-      <PopoverContent align="start" sideOffset={4} className="w-36 p-1">
-        <div className="grid grid-cols-4 gap-1">
-          {EMOJI_OPTIONS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              onClick={() => {
-                onChange(emoji)
-                setOpen(false)
-              }}
-              className={cn(
-                'flex h-7 items-center justify-center rounded-md text-sm transition-colors hover:bg-accent',
-                emoji === value && 'bg-accent'
-              )}>
-              {emoji}
-            </button>
-          ))}
-        </div>
-      </PopoverContent>
-    </Popover>
   )
 }
 
