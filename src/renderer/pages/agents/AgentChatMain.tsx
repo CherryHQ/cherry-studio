@@ -1,4 +1,3 @@
-import { useNavigate } from '@tanstack/react-router'
 import { type ComponentProps, useCallback } from 'react'
 
 import type { MessageListState } from '@renderer/components/chat/messages/types'
@@ -10,6 +9,7 @@ import type {
 } from '@renderer/components/chat/messages/types'
 import type { ConversationComposerPlacement } from '@renderer/components/composer/ConversationComposerStage'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
+import { useNavigateToWork } from '@renderer/hooks/agent/useNavigateToWork'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { Citation } from '@renderer/types/message'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
@@ -88,11 +88,11 @@ export default function AgentChatMain({
   readOnly,
   onLocalRestoreChecked
 }: AgentChatMainProps) {
-  const navigate = useNavigate()
+  const navigateToWork = useNavigateToWork()
   const navigateToForkSource = useCallback<NavigateToForkSource>(
     ({ sourceSessionId, returnSessionId }) =>
-      navigate({ to: '/app/agents', search: { sessionId: sourceSessionId, forkReturnSessionId: returnSessionId } }),
-    [navigate]
+      navigateToWork({ sessionId: sourceSessionId, ...(returnSessionId && { forkReturnSessionId: returnSessionId }) }),
+    [navigateToWork]
   )
 
   if (placement !== 'docked' || !sessionMessagesEnabled) {
