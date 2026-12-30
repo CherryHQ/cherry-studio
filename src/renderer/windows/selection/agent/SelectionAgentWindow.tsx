@@ -38,7 +38,8 @@ const logger = loggerService.withContext('SelectionAgentWindow')
 const SHELL_MARGIN = 4
 
 interface StartFailure {
-  message: string
+  /** Null when Cherry Assistant is simply missing, which is a choice to offer rather than an error. */
+  message: string | null
   /** Adding Cherry Assistant back lets the same start succeed. */
   assistantMissing: boolean
 }
@@ -109,7 +110,7 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
         return null
       } catch (error) {
         if (isAgentAssistantMissingError(error)) {
-          return { message: t('agent.builtin.cherry_assistant.add_back.description'), assistantMissing: true }
+          return { message: null, assistantMissing: true }
         }
         logger.error('Failed to create the selection agent session', error as Error)
         const message = isSelectionWorkspaceUnavailableError(error)
@@ -192,6 +193,18 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
     if (isConversation) void ipcApi.request('selection.resize_agent_window', { mode: 'conversation' })
   }, [isConversation])
 
+  const retryButton = (
+    <Button
+      type="button"
+      variant={assistantMissing ? 'emphasis' : 'outline'}
+      size="sm"
+      className="shrink-0"
+      onClick={() => startCustomAction({ addAssistant: assistantMissing })}>
+      {!assistantMissing && <RefreshCw className="size-3.5" />}
+      {assistantMissing ? t('agent.builtin.cherry_assistant.add_back.send') : t('common.retry')}
+    </Button>
+  )
+
   const togglePin = () => {
     setIsPinned(!isPinned)
     void ipcApi.request('selection.pin_action_window', !isPinned)
@@ -257,6 +270,13 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
                 <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
                 {t('selection.agent.starting', { name: agentName })}
               </div>
+            ) : stage.failure.message === null ? (
+              <div role="status" className="flex items-center gap-3 text-muted-foreground">
+                <span className="min-w-0 flex-1">
+                  {assistantMissing && t('agent.builtin.cherry_assistant.add_back.title')}
+                </span>
+                {retryButton}
+              </div>
             ) : (
               <div
                 role="alert"
@@ -266,17 +286,7 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
                   {t('selection.agent.start_failed', { name: agentName })}
                 </div>
                 {failure && <div>{failure.message}</div>}
-                <div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="border-error-border bg-background shadow-none"
-                    onClick={() => startCustomAction({ addAssistant: assistantMissing })}>
-                    {!assistantMissing && <RefreshCw className="size-3.5" />}
-                    {assistantMissing ? t('agent.builtin.cherry_assistant.add_back.confirm') : t('common.retry')}
-                  </Button>
-                </div>
+                <div>{retryButton}</div>
               </div>
             )}
           </div>

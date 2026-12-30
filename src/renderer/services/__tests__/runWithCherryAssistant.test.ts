@@ -42,6 +42,8 @@ describe('runWithCherryAssistant', () => {
 
     await expect(runWithCherryAssistant(action)).resolves.toBeUndefined()
 
+    // Someone who removed the Assistant on purpose sees a question, not a warning.
+    expect(popup.confirm).toHaveBeenCalledWith(expect.objectContaining({ icon: null }))
     expect(action).toHaveBeenCalledOnce()
     expect(mocks.ipcRequest).not.toHaveBeenCalled()
   })
