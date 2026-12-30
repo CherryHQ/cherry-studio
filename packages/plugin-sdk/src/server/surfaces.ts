@@ -94,12 +94,24 @@ export interface SurfacePageRequest {
   readonly locale: string
   /** Optional guest search text for a launchpad model read, limited to 256 UTF-16 code units. */
   readonly query?: string
+  /** Set for an explicit user refresh. Normal reads share the plugin's cached data. */
+  readonly force?: boolean
 }
+
+export type PageWindowAction =
+  | { kind: 'link'; url: string }
+  | { kind: 'workspace' }
+  | { kind: 'open-session' | 'delete-session'; sessionId: string }
+  | { kind: 'conversation'; sessionId: string; title: string; context: { id: string; content: string } }
 
 /** Only the trusted server can prepare an operation. Its callback never leaves main. */
 export type SurfacePageAction =
   | { readonly kind: 'quote'; readonly preview: string }
-  | { readonly kind: 'command'; readonly preview: string; run(signal: AbortSignal): Promise<void> }
+  | {
+      readonly kind: 'command'
+      readonly preview: string
+      run(signal: AbortSignal): Promise<void | { data: unknown; window?: PageWindowAction }>
+    }
 
 export interface WorkspaceProgress {
   readonly statusLine?: string
@@ -130,7 +142,7 @@ export interface SurfaceWorkspaceSource {
   ): Promise<{ items: readonly SurfaceWorkspaceChoice[]; next?: string }>
 }
 
-export interface SurfaceProvider {
+export interface SurfaceProvider<PageModel = unknown> {
   readonly workspace?: SurfaceWorkspaceSource
   /** Read-only status. The host owns rechecking and never dispatches actions from content. */
   readStatus?(locale: string, signal: AbortSignal): Promise<{ ready: boolean; label: string; content?: GenUiInput }>
@@ -139,12 +151,14 @@ export interface SurfaceProvider {
   /** Validate untrusted intent against the issued model without performing the write. */
   preparePageAction?(
     request: SurfacePageRequest,
-    model: unknown,
+    model: PageModel,
     intent: unknown,
     signal: AbortSignal
   ): Promise<SurfacePageAction>
+  /** Independent reads within the current model. A read cannot replace a pending decision. */
+  queryPage?(request: SurfacePageRequest, model: PageModel, input: unknown, signal: AbortSignal): Promise<unknown>
   /** Read a page model without issuing a write. Reopening a page repeats this call. */
-  readPage?(request: SurfacePageRequest, signal: AbortSignal): Promise<unknown>
+  readPage?(request: SurfacePageRequest, signal: AbortSignal): Promise<PageModel>
   readonly declaration: SurfaceDeclaration
   /** Stable for one account lifetime, including a new login under the same name. */
   identity(signal: AbortSignal, refresh?: boolean): Promise<string>

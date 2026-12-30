@@ -1,0 +1,91 @@
+import { type ClientLink, createORPCClient } from '@orpc/client'
+import type { AnyContractRouter, ContractRouterClient } from '@orpc/contract'
+
+// Both host slots and isolated documents use the same contract client. Only the transport knows its caller.
+export function createRpcClient<C extends AnyContractRouter>(
+  invoke: (path: readonly string[], input: unknown, signal?: AbortSignal) => Promise<unknown>
+): ContractRouterClient<C> {
+  const link: ClientLink<Record<string, never>> = {
+    call: (path, input, options) => invoke(path, input, options.signal)
+  }
+  return createORPCClient<ContractRouterClient<C>>(link)
+}
+
+export interface PageModel<T> {
+  readonly route: string
+  readonly locale: string
+  readonly dark: boolean
+  readonly data: T
+  readonly previewLimit: number
+  readonly cacheVersion: number
+}
+
+export class PageError extends Error {
+  constructor(readonly reason: 'unavailable' | 'rejected' | 'cancelled' | 'failed') {
+    super(reason)
+    this.name = 'PageError'
+  }
+}
+
+/** A new model retires the previous model's requests, including callbacks captured by an older render. */
+export async function readPage<T>(signal?: AbortSignal, force = false) {
+  const response = await fetch('/model', {
+    cache: 'no-store',
+    signal,
+    headers: force ? { 'X-Plugin-Refresh': '1' } : undefined
+  })
+  if (!response.ok) throw new PageError('unavailable')
+  const { modelId, ...model }: PageModel<T> & { modelId: string } = await response.json()
+  async function send(endpoint: '/model' | '/intent', intent: unknown, signal?: AbortSignal) {
+    const result = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modelId, intent }),
+      signal
+    })
+    if (!result.ok) throw new PageError('rejected')
+    return result.json()
+  }
+  function query<R = unknown>(input: unknown, signal?: AbortSignal): Promise<R> {
+    return send('/model', input, signal)
+  }
+  async function propose<R = void>(intent: unknown, signal?: AbortSignal): Promise<R> {
+    const reply = await send('/intent', intent, signal)
+    if (reply.status !== 'done') throw new PageError(reply.status === 'cancelled' ? 'cancelled' : 'failed')
+    return reply.data
+  }
+  /** Only the plugin server may choose which procedures a page can reach and which require confirmation. */
+  function client<C extends AnyContractRouter>(isQuery: (method: string) => boolean): ContractRouterClient<C> {
+    return createRpcClient<C>((path, input, signal) => {
+      const method = path.join('.')
+      return (isQuery(method) ? query : propose)({ method, input }, signal)
+    })
+  }
+  const listeners = new Set<() => void>()
+  let current = model.cacheVersion
+  let changes: EventSource | undefined
+
+  /** Each document shares one invalidation stream. Reads still use the authorized page model. */
+  function onInvalidate(listener: () => void) {
+    listeners.add(listener)
+    if (!changes) {
+      changes = new EventSource('/changes')
+      changes.onmessage = ({ data }) => {
+        const next = Number(data)
+        if (!Number.isSafeInteger(next) || next <= current) return
+        current = next
+        for (const notify of listeners) notify()
+      }
+    }
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) {
+        changes?.close()
+        changes = undefined
+      }
+    }
+  }
+  return { ...model, query, propose, client, onInvalidate }
+}
+
+export type PluginPage<T> = Awaited<ReturnType<typeof readPage<T>>>

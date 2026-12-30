@@ -28,6 +28,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
 const manifest = JSON.parse(read('../../package.json')) as {
   dependencies?: Record<string, string>
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
   peerDependencies?: Record<string, string>
   optionalDependencies?: Record<string, string>
   exports?: Record<string, unknown>
@@ -110,7 +111,10 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       '@orpc/server',
       '@standard-schema/spec'
     ])
-    expect(Object.keys(manifest.peerDependencies ?? {})).toEqual(['react', 'react-reconciler'])
+    expect(Object.keys(manifest.peerDependencies ?? {}).sort()).toEqual(['react', 'react-dom', 'react-reconciler'])
+    for (const name of Object.keys(manifest.peerDependencies ?? {})) {
+      expect(manifest.peerDependenciesMeta?.[name]?.optional, name).toBe(true)
+    }
     expect(manifest.optionalDependencies).toBeUndefined()
   })
 
@@ -131,7 +135,9 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       './server',
       './server/agent',
       './ui',
-      './ui/agent'
+      './ui/agent',
+      './page/react',
+      './page'
     ])
     expect(Object.keys((manifest.exports?.['./host'] as Record<string, unknown>) ?? {})).toEqual(['cherry-host'])
   })

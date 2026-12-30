@@ -54,11 +54,19 @@
     "./ui/agent": {
       "types": "./src/ui/agent/index.ts",
       "default": "./src/ui/agent/index.ts"
+    },
+    "./page/react": {
+      "types": "./src/page/react.ts",
+      "default": "./src/page/react.ts"
+    },
+    "./page": {
+      "types": "./src/page/index.ts",
+      "default": "./src/page/index.ts"
     }
   },
   "scripts": {
     "test": "pnpm --workspace-root test:plugin-sdk",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.ui.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.worker.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.ui.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.worker.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.page.json"
   },
   "dependencies": {
     "@cherrystudio/gen-ui-protocol": "workspace:*",
@@ -72,18 +80,24 @@
     "@modelcontextprotocol/server": "2.6.0",
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
     "@types/react-reconciler": "0.34.1",
     "@typescript/native": "npm:typescript@7.1.2",
     "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-reconciler": "0.34.0",
     "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {
-    "react": "^19.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
     "react-reconciler": "0.34.0"
   },
   "peerDependenciesMeta": {
+    "react-dom": {
+      "optional": true
+    },
     "react-reconciler": {
       "optional": true
     },
