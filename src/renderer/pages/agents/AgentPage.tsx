@@ -1118,7 +1118,7 @@ const AgentPage = () => {
         aria-haspopup="dialog"
         aria-expanded={!!drawerAgent}
         disabled={!activeResourceAgentId || minimalNavigation.opening}
-        className="[&_svg]:size-4"
+        className="text-muted-foreground [&_svg]:size-4"
         onClick={() => activeResourceAgentId && minimalNavigation.openSessionList(activeResourceAgentId)}>
         <MessagesSquare />
       </Button>

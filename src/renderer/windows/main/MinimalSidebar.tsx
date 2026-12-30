@@ -50,7 +50,6 @@ export function MinimalSidebarToggle({
               : undefined
       }>
       <ConversationSidebarToggleButton
-        className="text-foreground"
         sidebarOpen={sidebarOpen}
         onSidebarToggle={onSidebarToggle}
         tooltipPlacement="bottom"
@@ -79,7 +78,7 @@ export function MinimalSidebarHeader({
       )}>
       <div className="size-[30px] shrink-0 [-webkit-app-region:no-drag]" />
       <div className="flex-1" />
-      <div className="flex shrink-0 items-center gap-0.5 [--muted-foreground:var(--foreground)] [-webkit-app-region:no-drag]">
+      <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
         {onAddAgent && (
           <Tooltip content={t('agent.add.title')} placement="bottom" delay={800}>
             <NavbarIcon tone="conversation" aria-label={t('agent.add.title')} onClick={() => void onAddAgent()}>
