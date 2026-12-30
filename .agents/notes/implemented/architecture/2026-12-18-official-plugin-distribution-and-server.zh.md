@@ -109,7 +109,7 @@ Calls
 
 ### 发布与信任
 
-合并版本 PR 后自动发布的[提案](../../proposed/process/2026-12-30-official-plugin-changesets.md)会调整发版触发方式、审批和 npm 回读时机。
+[Changesets 发布决策](../process/2026-12-30-official-plugin-changesets.md)规定了发版触发方式、审批和 npm 重试规则。
 
 打包工具负责 npm 包布局、文件限制和完整性校验。开发者可以离线打包和验证本地构建，无需发布服务或预先安装插件。发布端为这些字节对应的目录条目签名。下载、安装和激活服务直接使用原包。宿主负责决定是否允许安装和运行。
 
@@ -120,7 +120,7 @@ Calls
 | 顺序 | 发布契约 |
 | --- | --- |
 | Schema | CI 提交生成文件快照，按 [distribution.json](../../../../src/main/features/plugins/package/official/distribution.json) 中的版本打标签，匿名回读 raw 文件并验证引用和摘要。Schema 地址显式使用 `refs/tags/` 路径，避免后来创建的同名分支改变引用目标。不得覆盖已发布标签。单独上传 Actions 产物无法提供稳定 raw 地址。 |
-| 包 | 由 `cherry.github` 和版本推导出 `@cherrystudio/official-github@1.0.0`。原样发布已通过测试的 `.tgz`，其中直接包含 `package.json`、`plugin.json` 和声明的插件文件。SDK 与契约导出另行维护。受保护的作业按 [官方插件 npm 授权决策](../bug-fix/2026-12-30-official-plugin-npm-auth.md) 发布，并生成来源证明。收录前回读公开的压缩包并与本地产物比较，只有字节一致才可复用已发布版本。 |
+| 包 | 由 `cherry.github` 和版本推导出 `@cherrystudio/official-github@1.0.0`。原样发布已通过测试的 `.tgz`，其中直接包含 `package.json`、`plugin.json` 和声明的插件文件。SDK 与契约导出另行维护。受保护的作业按 [官方插件 npm 授权决策](../bug-fix/2026-12-30-official-plugin-npm-auth.md) 发布，并生成来源证明。npm 接受后即可对已测试的归档签名。版本已存在时，回读公开压缩包并与本地产物逐字节比对，一致才可复用。 |
 | 目录 | 最后在受保护的 `catalog` 分支签署并发布 `catalog.json`。按最新目录串行更新。绑定序号、有效期、渠道、源码 SHA、平台、兼容范围、能力摘要、npm SHA-512 完整性值、压缩包长度、最低安全版本与撤销项。由 ID 和精确版本推导下载地址。发布失败时旧目录可用至过期。 |
 
 宿主固定一把目录公钥。签名目录认证唯一的 npm 压缩包，并使用其完整性值标识撤销项。npm 发布和目录授权分开管理。先校验 npm 完整性，再限量读取压缩包，核对 npm 包名、版本与清单和目录是否一致。在内存中限量读取 `package/` 下的普通文件，拒绝链接、重复条目和非预期文件。客户端不安装依赖、不跟随 dist-tag、不执行包脚本。生产发布前须评审密钥轮换并演练紧急撤销。开发密钥仅在隔离配置中生效。

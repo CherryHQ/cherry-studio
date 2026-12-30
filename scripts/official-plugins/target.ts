@@ -1,6 +1,7 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { fromMarkdown } from 'mdast-util-from-markdown'
@@ -52,6 +53,35 @@ export function checkListing(directory: string, version: string) {
     return history(join(directory, changelog), version)
   })
   if (!isDeepStrictEqual(english, chinese)) throw new Error('Both changelogs must cover the same versions')
+}
+
+// Compare the merge with its first parent even when main has advanced before a retry.
+export function versionedPlugins() {
+  const changed = execFileSync('git', [
+    'diff',
+    '--name-only',
+    '--diff-filter=M',
+    '-z',
+    'HEAD^1',
+    'HEAD',
+    '--',
+    'plugins/*/plugin.json'
+  ])
+  const ids = new Set<string>()
+  for (const path of changed.toString().split('\0').filter(Boolean)) {
+    if (!officialDirectory.test(dirname(path))) continue
+    const previous = parseOfficialManifest(execFileSync('git', ['show', `HEAD^1:${path}`]))
+    const current = parseOfficialManifest(readRegularFile(path, maxArchiveBytes))
+    if (previous.pluginId !== current.pluginId || semver.lt(current.version, previous.version)) {
+      throw new Error(`Unexpected plugin identity or version change in ${path}`)
+    }
+    if (previous.version === current.version) continue
+    const pkg = JSON.parse(readRegularFile(join(dirname(path), 'package.json'), maxArchiveBytes).toString())
+    if (pkg.private !== true || pkg.version !== current.version)
+      throw new Error(`Workspace version mismatch in ${path}`)
+    ids.add(current.pluginId)
+  }
+  return [...ids]
 }
 
 // Only a checked-in manifest can select a directory. Dispatch input never becomes a path.
