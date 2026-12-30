@@ -1,5 +1,23 @@
 # @cherrystudio/gen-ui-protocol
 
+## 0.5.0
+
+### Minor Changes
+
+- [#30392](https://github.com/CherryHQ/cherry-studio/pull/30392) [`0740e27`](https://github.com/CherryHQ/cherry-studio/commit/0740e2795585145f317a44e9256a0f352cdf6a6e) Thanks [@DeJeune](https://github.com/DeJeune)! - Compose rich list items, buttons and table rows with child references. Preview long lists and expand them locally. Add local filtering, typed sorting, column sizing and host-bound buttons while retaining scalar collections and chat messages.
+
+### Patch Changes
+
+- [#30702](https://github.com/CherryHQ/cherry-studio/pull/30702) [`d96ab35`](https://github.com/CherryHQ/cherry-studio/commit/d96ab35796fd2073595811527904776d53281379) Thanks [@1lck](https://github.com/1lck)! - Preserve Unicode surrogate pairs when truncating fallback text.
+
+- [#30825](https://github.com/CherryHQ/cherry-studio/pull/30825) [`7aaf2c2`](https://github.com/CherryHQ/cherry-studio/commit/7aaf2c2e78ac0e8c57a57149187e3004ecbc697e) Thanks [@1lck](https://github.com/1lck)! - Escape image alternative text when Markdown output does not embed the image.
+
+## 0.4.0
+
+### Minor Changes
+
+- [#27692](https://github.com/CherryHQ/cherry-studio/pull/27692) [`99a738a`](https://github.com/CherryHQ/cherry-studio/commit/99a738aa5f4a1011d34ffab6cfd64eb9d58b9413) Thanks [@kovsu](https://github.com/kovsu)! - Reshape the package into four entries. `readGenUi` reads `render_ui` tool arguments as text or a stored input, complete or still arriving, into a document whose Image nodes carry their source, Image and Chart nodes their pending state, Grid nodes the children still to come and Metric nodes their tone; every other node keeps the props the model wrote. `resolveGenUiForm` gives each field's value and each Button's state; a Button now only waits for the required fields its message references, and never sends a blank message. `genUiToMarkdown` writes the UI as Markdown. `collectGenUiIssues` and `formatGenUiIssue` stay the check, and `repairGenUiInput` stays for tool adapters. Breaking: `buildGenUiView`, `findGenUiIssues`, `composeGenUiMessage`, `formatGenUiFieldValue`, `genUiPlaceholders`, `isGenUiField`, `genUiImageSource`, `genUiMetricTone`, `genUiElementSchema` and `GEN_UI_FIELD_TYPES`, and the types `GenUiView`, `GenUiElement` and `GenUiField`, are no longer exported; use `GenUiDocument`, `GenUiNode` and `GenUiFieldNode`.
+
 ## 0.3.0
 
 ### Minor Changes

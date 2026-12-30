@@ -39,6 +39,8 @@ import type { CacheEntry, CacheSyncMessage } from '@shared/data/cache/cacheTypes
 import { isTemplateKey, templateToRegex } from '@shared/data/cache/templateKey'
 import { IpcChannel } from '@shared/IpcChannel'
 
+import { MemoryCache } from './MemoryCache'
+
 const logger = loggerService.withContext('CacheService')
 
 /**
@@ -171,7 +173,8 @@ class CacheNotifier {
 @ServicePhase(Phase.BeforeReady)
 export class CacheService extends BaseService {
   // Main process internal cache
-  private cache = new Map<string, CacheEntry>()
+  private readonly cache = new MemoryCache('after')
+  private readonly scopes = new Set<MemoryCache>()
 
   // Shared cache (synchronized with renderer windows)
   private sharedCache = new Map<string, CacheEntry>()
@@ -224,6 +227,8 @@ export class CacheService extends BaseService {
 
     // Clear caches
     this.cache.clear()
+    for (const scope of this.scopes) scope.clear()
+    this.scopes.clear()
     this.sharedCache.clear()
     this.persistCache.clear()
 
@@ -245,15 +250,8 @@ export class CacheService extends BaseService {
 
     this.gcInterval = this.registerInterval(() => {
       const now = Date.now()
-      let removedCount = 0
-
-      // Clean internal cache
-      for (const [key, entry] of this.cache.entries()) {
-        if (entry.expireAt && now > entry.expireAt) {
-          this.cache.delete(key)
-          removedCount++
-        }
-      }
+      let removedCount = this.cache.sweep(now)
+      for (const scope of this.scopes) removedCount += scope.sweep(now)
 
       // Clean shared cache — route through the unified eviction outlet so
       // renderer mirrors receive a deletion tombstone (they have no GC).
@@ -270,15 +268,21 @@ export class CacheService extends BaseService {
     }, this.GC_INTERVAL_MS)
   }
 
-  /**
-   * Read the current (non-expired) value for an internal cache key.
-   * Does NOT mutate the cache — use `get`/`has` if lazy cleanup is desired.
-   */
-  private peekInternal(key: string): unknown {
-    const entry = this.cache.get(key)
-    if (!entry) return undefined
-    if (entry.expireAt && Date.now() > entry.expireAt) return undefined
-    return entry.value
+  /** Private entries expire at their deadline. A zero TTL removes the entry immediately. */
+  createMemoryScope(lifetime: AbortSignal, capacity: number) {
+    lifetime.throwIfAborted()
+    if (!Number.isSafeInteger(capacity) || capacity < 1) throw new RangeError('Invalid cache capacity')
+    const scope = new MemoryCache('at', capacity)
+    this.scopes.add(scope)
+    lifetime.addEventListener(
+      'abort',
+      () => {
+        scope.clear()
+        this.scopes.delete(scope)
+      },
+      { once: true }
+    )
+    return scope
   }
 
   /**
@@ -296,29 +300,13 @@ export class CacheService extends BaseService {
    * Get value from main process cache
    */
   get<T>(key: string): T | undefined {
-    const entry = this.cache.get(key)
-    if (!entry) return undefined
-
-    // Check TTL (lazy cleanup)
-    if (entry.expireAt && Date.now() > entry.expireAt) {
-      this.cache.delete(key)
-      return undefined
-    }
-
-    return entry.value as T
+    return this.cache.get<T>(key)
   }
 
-  /**
-   * Set value in main process cache
-   */
+  /** Existing main callers use zero as an unlimited TTL and retain values through the deadline. */
   set<T>(key: string, value: T, ttl?: number): void {
-    const oldValue = this.peekInternal(key)
-    const entry: CacheEntry<T> = {
-      value,
-      expireAt: ttl ? Date.now() + ttl : undefined
-    }
-
-    this.cache.set(key, entry)
+    const oldValue = this.cache.peek(key)
+    this.cache.set(key, value, ttl || undefined)
 
     // Fire subscribers only when the value actually changed.
     // TTL-only refresh (same value, new expireAt) intentionally does not fire.
@@ -331,23 +319,14 @@ export class CacheService extends BaseService {
    * Check if key exists in main process cache
    */
   has(key: string): boolean {
-    const entry = this.cache.get(key)
-    if (!entry) return false
-
-    // Check TTL
-    if (entry.expireAt && Date.now() > entry.expireAt) {
-      this.cache.delete(key)
-      return false
-    }
-
-    return true
+    return this.cache.has(key)
   }
 
   /**
    * Delete from main process cache
    */
   delete(key: string): boolean {
-    const oldValue = this.peekInternal(key)
+    const oldValue = this.cache.peek(key)
     const removed = this.cache.delete(key)
 
     // Only fire if an actual non-expired value was present before.
@@ -497,6 +476,26 @@ export class CacheService extends BaseService {
     this.sharedNotifier.notify(key, undefined, oldValue)
 
     return true
+  }
+
+  /** Removes every shared cache key matching `prefix` and broadcasts deletion tombstones. */
+  deleteSharedByPrefix(prefix: string): number {
+    let removed = 0
+    for (const key of [...this.sharedCache.keys()]) {
+      if (!key.startsWith(prefix)) continue
+      const oldValue = this.peekShared(key)
+      this.sharedCache.delete(key)
+      this.broadcastSync({
+        type: 'shared',
+        key,
+        value: undefined
+      })
+      if (oldValue !== undefined) {
+        this.sharedNotifier.notify(key, undefined, oldValue)
+      }
+      removed += 1
+    }
+    return removed
   }
 
   /**
@@ -794,6 +793,13 @@ export class CacheService extends BaseService {
     }
   }
 
+  private sharedWriteValidator?: (key: string, value: unknown) => boolean
+
+  /** Registers an optional Main-side guard that can reject stale renderer shared-cache sync writes. */
+  setSharedWriteValidator(validator?: (key: string, value: unknown) => boolean): void {
+    this.sharedWriteValidator = validator
+  }
+
   // ============ IPC Handlers for Cache Synchronization ============
 
   /**
@@ -821,6 +827,24 @@ export class CacheService extends BaseService {
 
       // Update Main's sharedCache when receiving shared type sync
       if (message.type === 'shared') {
+        if (this.sharedWriteValidator && !this.sharedWriteValidator(message.key, message.value)) {
+          // Reconcile the sending renderer's optimistic local copy back to Main's authoritative state.
+          let authoritativeEntry = this.sharedCache.get(message.key)
+          if (authoritativeEntry?.expireAt !== undefined && Date.now() > authoritativeEntry.expireAt) {
+            this.sharedCache.delete(message.key)
+            this.broadcastSync({ type: 'shared', key: message.key, value: undefined }, senderWindowId)
+            authoritativeEntry = undefined
+          }
+          if (!event.sender.isDestroyed()) {
+            event.sender.send(IpcChannel.Cache_Sync, {
+              type: 'shared',
+              key: message.key,
+              value: authoritativeEntry?.value,
+              ...(authoritativeEntry?.expireAt !== undefined ? { expireAt: authoritativeEntry.expireAt } : {})
+            })
+          }
+          return
+        }
         // Capture pre-change value (TTL-aware) so subscribers see a consistent oldValue.
         // This path bypasses setShared/deleteShared and must notify independently.
         const oldValue = this.peekShared(message.key)

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, type UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
-import { Button, FormField, FormItem, Textarea } from '@cherrystudio/ui'
+import { Button, FormField, FormItem, Switch, Textarea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
 import { AgentChannels } from '@renderer/components/channel/AgentChannels'
@@ -39,7 +39,7 @@ import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { AgentMemoryFileKey } from '@shared/ipc/schemas/agent'
 import type { InstalledSkill } from '@shared/types/skill'
-import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { canSelectMcpServer } from '@shared/utils/mcp'
 
 import { AgentAvatarPicker } from '../components/AgentAvatarPicker'
 import { getPromptBlockTitleKey, AgentPromptField } from '../components/AgentPromptField'
@@ -85,6 +85,7 @@ type AgentEditFormValues = {
   skillIds: string[]
   disabledTools: string[]
   permissionMode: string
+  bootstrapDisabled: boolean
   envVarsText: string
   languageMode: AgentLanguageMode
   languageCustom: string
@@ -125,6 +126,7 @@ function defaultValuesForAgent(resource: AgentDetail): AgentEditFormValues {
     skillIds: [...form.skillIds],
     disabledTools: [...form.disabledTools],
     permissionMode: form.permissionMode,
+    bootstrapDisabled: form.bootstrapDisabled,
     envVarsText: form.envVarsText,
     languageMode: form.languageMode,
     languageCustom: form.languageCustom,
@@ -157,6 +159,7 @@ function buildAgentFormState(baseline: AgentFormState, values: AgentEditFormValu
     skillIds: [...values.skillIds],
     disabledTools: [...values.disabledTools],
     permissionMode: values.permissionMode,
+    bootstrapDisabled: values.bootstrapDisabled,
     envVarsText: values.envVarsText,
     languageMode: values.languageMode,
     languageCustom: values.languageCustom,
@@ -192,6 +195,7 @@ function advanceAgentFormBaseline(
   if (configuration) {
     if (hasOwn(configuration, 'avatar')) next.avatar = submitted.avatar
     if (hasOwn(configuration, 'permission_mode')) next.permissionMode = submitted.permissionMode
+    if (hasOwn(configuration, 'bootstrap_disabled')) next.bootstrapDisabled = submitted.bootstrapDisabled
     if (hasOwn(configuration, 'env_vars')) next.envVarsText = submitted.envVarsText
     if (hasOwn(configuration, 'language')) {
       next.languageMode = submitted.languageMode
@@ -214,6 +218,7 @@ function syncAgentFormState(form: UseFormReturn<AgentEditFormValues>, next: Agen
   form.setValue('skillIds', next.skillIds, { shouldDirty: true })
   form.setValue('disabledTools', next.disabledTools, { shouldDirty: true })
   form.setValue('permissionMode', next.permissionMode, { shouldDirty: true })
+  form.setValue('bootstrapDisabled', next.bootstrapDisabled, { shouldDirty: true })
   form.setValue('languageMode', next.languageMode, { shouldDirty: true })
   form.setValue('languageCustom', next.languageCustom, { shouldDirty: true })
 }
@@ -746,9 +751,9 @@ function AgentSettingsCards({
   const { channels } = useChannels({ agentId: agent.id })
   const { total: taskTotal = 0, activeTotal: activeTaskTotal = 0 } = useAgentTasks(agent.id)
 
-  const tools = getAgentBuiltinTools(agent.type, knowledgeBaseIds.length > 0)
+  const tools = getAgentBuiltinTools(agent.type, knowledgeBaseIds.length > 0).filter((tool) => tool.kind !== 'group')
   const availableSkills = skills.filter((skill) => skill.isGlobalEnabled)
-  const servers = mcpServers.filter((server) => !isBrowserMcpServer(server))
+  const servers = mcpServers.filter((server) => canSelectMcpServer(server, 'agent'))
   const rows: { page: EditSubPage; label: string; summary: string; hint?: string }[] = [
     {
       page: 'tools',
@@ -792,6 +797,7 @@ function AgentSettingsCards({
       summary: countSummary(t, 'enabled', activeTaskTotal, taskTotal)
     }
   ]
+  const bootstrapLabel = t('library.config.agent.field.bootstrap_disabled.label')
   const promptLabel = t('library.config.prompt.label')
   const memoryLabel = t('agent.memory.button')
 
@@ -831,6 +837,15 @@ function AgentSettingsCards({
           </p>
         ) : null}
         <ReplyLanguageRow form={form} portalContainer={portalContainer} patchAgentForm={patchAgentForm} />
+        <SettingsRow label={bootstrapLabel} hint={t('library.config.agent.field.bootstrap_disabled.hint')}>
+          <FormField
+            control={form.control}
+            name="bootstrapDisabled"
+            render={({ field }) => (
+              <Switch size="sm" checked={field.value} onCheckedChange={field.onChange} aria-label={bootstrapLabel} />
+            )}
+          />
+        </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title={t('library.config.dialogs.edit.advanced_tab')}>
@@ -989,6 +1004,7 @@ function AgentMcpPage({
         </div>
       ) : null}
       <McpCapabilityList
+        kind="agent"
         selectedIds={mcps}
         onSelectedIdsChange={(ids) => form.setValue('mcps', ids, { shouldDirty: true })}
         emptyLabel={t('library.config.agent.section.tools.no_mcp_bound')}

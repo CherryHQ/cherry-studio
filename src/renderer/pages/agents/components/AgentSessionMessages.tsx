@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo } from 'react'
 
 import { BackgroundShellProvider } from '@renderer/components/chat/messages/blocks/BackgroundShellContext'
+import { ContextHandoffDivider } from '@renderer/components/chat/messages/frame/ContextHandoffDivider'
 import { MESSAGE_AVATAR_SIZE } from '@renderer/components/chat/messages/frame/MessageAvatar'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
@@ -12,11 +13,13 @@ import type {
   MessageStreamingLayers
 } from '@renderer/components/chat/messages/types'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
+import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
 import { useSession } from '@renderer/hooks/agent/useSession'
+import { useSessionTransitionPreview } from '@renderer/hooks/agent/useSessionTransitionPreview'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { ipcApi } from '@renderer/ipc'
@@ -28,10 +31,15 @@ import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/me
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import type { Model } from '@shared/data/types/model'
+import { type ContextHandoffAgent, getContextHandoffPart } from '@shared/data/types/uiParts'
 
-import { type NavigateToForkSource, useAgentMessageListProviderValue } from '../messages/agentMessageListAdapter'
+import {
+  type InFlightContextHandoff,
+  type NavigateToForkSource,
+  useAgentMessageListProviderValue
+} from '../messages/agentMessageListAdapter'
 import { AgentPendingAttachments } from '../messages/AgentPendingAttachments'
-import AgentSessionBackgroundTasks from '../messages/AgentSessionBackgroundTasks'
 import { WorkspaceProvisioningCard } from './WorkspaceProvisioningCard'
 
 type Props = {
@@ -65,7 +73,12 @@ type Props = {
   setActiveBranch?: MessageListActions['setActiveBranch']
   deleteMessage?: MessageListActions['deleteMessage']
   startEditing?: (messageId: string) => Promise<void>
+  retryMessage?: (messageId: string, failedAssistantMessageId?: string) => Promise<boolean>
+  activeModel?: Model
+  onModelSelect?: (model: Model | undefined) => void | Promise<void>
+  modelFilter?: ModelSelectorFilter
   editBusy?: boolean
+  isEditing?: boolean
   respondToolApproval?: MessageListActions['respondToolApproval']
   navigateToForkSource?: NavigateToForkSource
   onLocalRestoreChecked?: (unavailable: boolean) => void
@@ -101,7 +114,12 @@ const AgentSessionMessages = ({
   getMessageSiblings,
   setActiveBranch,
   startEditing,
+  retryMessage,
+  activeModel,
+  onModelSelect,
+  modelFilter,
   editBusy,
+  isEditing,
   respondToolApproval,
   navigateToForkSource,
   onLocalRestoreChecked
@@ -122,6 +140,7 @@ const AgentSessionMessages = ({
   const target = useMemo(() => ({ kind: 'topic' as const, topicId: streamTopicId }), [streamTopicId])
   const partReader = useMemo(() => messageProjectionService.partsFor(target), [target])
   const [messageNavigation] = usePreference('chat.message.navigation_mode')
+  const [scrollToBottomOnSend] = usePreference('chat.message.scroll_to_bottom_on_send')
 
   const sessionAssistantId = session?.agentId ?? agentId
   const sessionName = session?.name ?? sessionId
@@ -142,26 +161,6 @@ const AgentSessionMessages = ({
         : undefined,
     [activeAgent]
   )
-  const backgroundTaskAnchorMessageId = useMemo(() => {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const message = messages[index]
-      if (message?.role !== 'assistant') continue
-      const parts = messagePartsAt(partsByMessageId, message.id) ?? message.parts ?? []
-      if (parts.length > 0 || message.metadata?.status === 'pending') return message.id
-    }
-    return undefined
-  }, [messages, partsByMessageId])
-  const messageTail = useMemo(
-    () =>
-      backgroundTaskAnchorMessageId
-        ? {
-            messageId: backgroundTaskAnchorMessageId,
-            content: <AgentSessionBackgroundTasks sessionId={sessionId} />
-          }
-        : undefined,
-    [backgroundTaskAnchorMessageId, sessionId]
-  )
-
   const derivedTopic = useMemo<Topic>(
     () => ({
       id: sessionTopicId,
@@ -177,6 +176,102 @@ const AgentSessionMessages = ({
   )
   const diagnosticReport = useMemo(() => ({ location: 'agent' }), [])
 
+  const lastMessage = messages.at(-1)
+  const lastMessageId = lastMessage?.id
+  const lastMessageStatus = lastMessage?.metadata?.status
+  const lastMessageHasHandoff = Boolean(
+    lastMessage && getContextHandoffPart(messagePartsAt(partsByMessageId, lastMessage.id) ?? lastMessage.parts)
+  )
+  const previewRevisionKey = `${lastMessageId ?? ''}:${lastMessageStatus ?? ''}:${lastMessageHasHandoff ? 1 : 0}`
+  const { preview } = useSessionTransitionPreview({
+    sessionId,
+    agentId: sessionAssistantId,
+    branchHeadId: lastMessageId,
+    revisionKey: previewRevisionKey,
+    enabled: Boolean(sessionId && sessionAssistantId && !session?.deletedAt && (messages.length > 0 || hasOlder))
+  })
+  const previewToAgent = useMemo<ContextHandoffAgent | undefined>(
+    () =>
+      preview && preview.kind !== 'none'
+        ? (preview.toAgent ??
+          (activeAgent
+            ? {
+                id: activeAgent.id,
+                name: activeAgent.name,
+                type: activeAgent.type,
+                emoji: activeAgent.configuration?.avatar?.trim() || undefined,
+                avatarFileId: activeAgent.avatarFileId
+              }
+            : undefined))
+        : undefined,
+    [activeAgent, preview]
+  )
+  const pendingReply =
+    lastMessage?.role === 'assistant' && lastMessageStatus === 'pending'
+      ? lastMessage
+      : lastMessage?.role === 'user' && lastMessage.timeline?.replyId
+        ? messages.find(
+            (message) =>
+              message.id === lastMessage.timeline?.replyId &&
+              message.role === 'assistant' &&
+              message.metadata?.status === 'pending'
+          )
+        : undefined
+  const triggerUserMessage = (() => {
+    if (!pendingReply) return undefined
+    const parentId = pendingReply.metadata?.parentId
+    if (parentId) {
+      const parent = messages.find((message) => message.id === parentId)
+      return parent?.role === 'user' ? parent : undefined
+    }
+    const replyIndex = messages.lastIndexOf(pendingReply)
+    const previous = replyIndex > 0 ? messages[replyIndex - 1] : undefined
+    return previous?.role === 'user' ? previous : undefined
+  })()
+  // The preview follows settled history: while the triggered turn is pending,
+  // anchor a matching handoff onto its user row instead of leaving it in afterMessages.
+  const committedHandoff = triggerUserMessage
+    ? getContextHandoffPart(messagePartsAt(partsByMessageId, triggerUserMessage.id) ?? triggerUserMessage.parts)?.data
+    : undefined
+  const matchesCommittedHandoff = Boolean(
+    committedHandoff &&
+    preview &&
+    preview.kind !== 'none' &&
+    committedHandoff.toAgent.id === previewToAgent?.id &&
+    committedHandoff.fromAgent.id === preview.fromAgent?.id
+  )
+  const runningAgentId = pendingReply?.metadata?.messageSnapshot?.id
+  const isPreviewForPendingReply = Boolean(
+    triggerUserMessage &&
+    !committedHandoff &&
+    preview &&
+    preview.kind !== 'none' &&
+    runningAgentId &&
+    runningAgentId === previewToAgent?.id
+  )
+  const inFlightHandoff = useMemo<InFlightContextHandoff | undefined>(() => {
+    if (
+      !isPreviewForPendingReply ||
+      !triggerUserMessage ||
+      !preview ||
+      preview.kind === 'none' ||
+      !preview.fromAgent ||
+      !previewToAgent
+    )
+      return undefined
+    return {
+      messageId: triggerUserMessage.id,
+      handoff: {
+        mode: preview.kind,
+        fromAgent: preview.fromAgent,
+        toAgent: previewToAgent,
+        ...(preview.deltaMessageCount !== undefined ? { deltaMessageCount: preview.deltaMessageCount } : {})
+      }
+    }
+  }, [isPreviewForPendingReply, preview, previewToAgent, triggerUserMessage])
+  const transitionPreview = matchesCommittedHandoff || isPreviewForPendingReply ? null : preview
+  const pendingHandoffToAgent = transitionPreview && transitionPreview.kind !== 'none' ? previewToAgent : undefined
+
   const messageIds = useStableStringArray(messages.map((message) => message.id))
   const { activity } = useAgentWorkspaceProvisioning(sessionId)
   const pendingActivity = messages.length === 0 ? activity : undefined
@@ -187,9 +282,18 @@ const AgentSessionMessages = ({
           <WorkspaceProvisioningCard key={pendingActivity.status} sessionId={sessionId} activity={pendingActivity} />
         )}
         <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />
+        {transitionPreview && transitionPreview.kind !== 'none' && pendingHandoffToAgent ? (
+          <ContextHandoffDivider
+            state="pending"
+            mode={transitionPreview.kind}
+            fromAgent={transitionPreview.fromAgent}
+            toAgent={pendingHandoffToAgent}
+            deltaMessageCount={transitionPreview.deltaMessageCount}
+          />
+        ) : null}
       </>
     ),
-    [messageIds, pendingActivity, sessionId]
+    [messageIds, pendingActivity, pendingHandoffToAgent, sessionId, transitionPreview]
   )
   const firstMessageId = !hasOlder && messages[0]?.role === 'user' ? messages[0].id : undefined
   const firstTurnActivity = useMemo(
@@ -197,7 +301,7 @@ const AgentSessionMessages = ({
       activity?.status === 'completed' && firstMessageId
         ? {
             messageId: firstMessageId,
-            content: <WorkspaceProvisioningCard sessionId={sessionId} activity={activity} />
+            content: <WorkspaceProvisioningCard sessionId={sessionId} activity={activity} showPreview={false} />
           }
         : undefined,
     [activity, firstMessageId, sessionId]
@@ -237,14 +341,19 @@ const AgentSessionMessages = ({
     setActiveBranch,
     deleteMessage,
     startEditing,
+    retryMessage,
+    activeModel,
+    onModelSelect,
+    modelFilter,
     editBusy,
+    isEditing,
     respondToolApproval,
     navigateToForkSource,
-    scrollToBottomOnSend: true,
+    scrollToBottomOnSend,
     presentation: minimalHome ? 'simplified' : 'standard',
     messageNavigation,
     workspacePath: workspacePath ?? (session ? (session.environment?.path ?? session.workspace?.path) : undefined),
-    messageTail,
+    inFlightHandoff,
     afterMessages
   })
 

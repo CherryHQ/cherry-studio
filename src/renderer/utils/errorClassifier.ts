@@ -1,10 +1,15 @@
 import type { SerializedError } from '@renderer/types/error'
-import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
+import {
+  isSerializedAiSdkInvalidToolInputError,
+  isSerializedAiSdkRetryError,
+  isSerializedAiSdkToolCallRepairError
+} from '@renderer/types/error'
 import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 import {
   classifyProviderErrorCodes,
   getSafeProviderErrorMessage,
-  isAutoToolChoiceUnsupported
+  isAutoToolChoiceUnsupported,
+  isCompactionContentFilterError
 } from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -12,6 +17,7 @@ import {
   classifyErrorCategory,
   type ErrorCategory,
   extractProviderRequestStatus,
+  getToolArgumentParseDiagnostic,
   isErrorCategory
 } from '@shared/utils/errorCategory'
 
@@ -310,13 +316,26 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   }
   const classify = (category: ErrorCategory): ErrorClassification => ({
     category,
-    i18nKey: `error.diagnosis.${category}`,
+    i18nKey:
+      category === 'parse' &&
+      error &&
+      getErrorHttpStatus(error) === undefined &&
+      getToolArgumentParseDiagnostic(error.message ?? '')
+        ? 'error.diagnosis.tool_arguments'
+        : `error.diagnosis.${category}`,
     navTarget: navTargetFor(category, providerId)
   })
 
   if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
 
   const providerError = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : error
+  if (isCompactionContentFilterError(error) || (providerError && isCompactionContentFilterError(providerError))) {
+    return {
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    }
+  }
   if (
     providerError?.providerErrorCode === 'reasoning_off_unsupported' &&
     readStructuredStatus(providerError) === 422 &&
@@ -334,10 +353,29 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     isProviderBadRequest(providerError)
   ) {
     const detail = getSafeProviderErrorMessage(providerError)
+    if (
+      /\bat most \d+ image(?:s|\(s\))? may be provided in one prompt\b/i.test(detail) &&
+      [error.providerErrorCategory, providerError.providerErrorCategory].every(
+        (category) => !isErrorCategory(category) || ['unknown', 'bad_request', 'payload'].includes(category)
+      ) &&
+      ['unknown', 'bad_request', 'payload'].includes(classifyErrorCategory({ text: detail, status: 400 }))
+    ) {
+      return { category: 'payload', i18nKey: 'error.diagnosis.image_count_limit', navTarget: null }
+    }
     if (isAutoToolChoiceUnsupported(detail)) {
       return {
         category: 'bad_request',
         i18nKey: 'error.diagnosis.auto_tool_choice_unsupported',
+        navTarget: navTargetFor('bad_request', providerId)
+      }
+    }
+    if (
+      /\bunsupported tool schema keyword\b/i.test(detail) ||
+      /\btools\[\d+\]\.function\.parameters\S* contains unsupported field propertyNames\b/i.test(detail)
+    ) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.invalid_tool_schema',
         navTarget: navTargetFor('bad_request', providerId)
       }
     }
@@ -379,6 +417,19 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       category: 'model',
       i18nKey: 'error.diagnosis.codex_model_unsupported',
       navTarget: '/settings/local-agents?id=codex'
+    }
+  }
+
+  if (
+    getErrorHttpStatus(error) === undefined &&
+    /^(?:(?:IpcError|Error):\s*)*DeepSeek Harness route [^\r\n]+ is not owned by CodeMate(?:\r?\n|$)/.test(
+      error.message?.trim() ?? ''
+    )
+  ) {
+    return {
+      category: 'dsh',
+      i18nKey: 'error.diagnosis.dsh_route_conflict',
+      navTarget: '/settings/local-agents?id=deepseek-harness'
     }
   }
 
@@ -430,8 +481,22 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   }
 
   const errorBag = error as Record<string, unknown>
-  if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
-    return classify(resolveProviderCategory(errorBag.providerErrorCategory))
+  // Text-only stream errors can carry the provider status in the leading error-code marker.
+  const streamStatus =
+    error.streamStage === 'response-stream'
+      ? /^\s*Error code:\s*(429|503)(?=\s|:|$)/i.exec(error.message ?? '')?.[1]
+      : undefined
+  const numStatus = getErrorHttpStatus(error) ?? (streamStatus ? Number(streamStatus) : undefined)
+  const providerCategory = errorBag.providerErrorCategory
+  if (
+    (numStatus === undefined || numStatus === 400) &&
+    (!isErrorCategory(providerCategory) || ['unknown', 'bad_request', 'payload'].includes(providerCategory)) &&
+    /\bimage(?:['’]s)? aspect ratio exceeds \d+\s*:\s*\d+\b/i.test(getSafeProviderErrorMessage(error))
+  ) {
+    return { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
+  }
+  if (isErrorCategory(providerCategory) && providerCategory !== 'unknown') {
+    return classify(resolveProviderCategory(providerCategory))
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
   // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").
@@ -443,7 +508,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
     return model
   }
-  const numStatus = getErrorHttpStatus(error)
+  if (isSerializedAiSdkInvalidToolInputError(error)) return classify('parse')
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''

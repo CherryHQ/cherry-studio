@@ -2,8 +2,11 @@ import { defineConfig } from 'oxlint'
 
 import { overrides as agentDiffOverrides } from './scripts/lint/agent-diff.mjs'
 import { overrides as barrelOverrides } from './scripts/lint/barrel.mjs'
+import { overrides as chatRowLayoutOverrides } from './scripts/lint/chat-row-layout.mjs'
+import { overrides as composerBoundaryOverrides } from './scripts/lint/composer-boundaries.mjs'
 import { overrides as copyOverrides, ruleSettings as copyRules } from './scripts/lint/copy.mjs'
 import { overrides as dataSchemaKeyOverrides } from './scripts/lint/data-schema-key.mjs'
+import { overrides as derivedStateOverrides } from './scripts/lint/derived-state.mjs'
 import { overrides as filepathBrandOverrides } from './scripts/lint/filepath-brand.mjs'
 import { overrides as highlightBoundaryOverrides } from './scripts/lint/highlight-boundary.mjs'
 import { overrides as i18nOverrides } from './scripts/lint/i18n.mjs'
@@ -11,14 +14,19 @@ import { overrides as importBoundaryOverrides } from './scripts/lint/import-boun
 import { overrides as importLayoutOverrides, ruleSettings as importLayoutRules } from './scripts/lint/import-layout.mjs'
 import { overrides as incrementalProjectionOverrides } from './scripts/lint/incremental-projection.mjs'
 import { overrides as lifecycleOverrides } from './scripts/lint/lifecycle.mjs'
+import { overrides as mcpContractBoundaryOverrides } from './scripts/lint/mcp-contract-boundary.mjs'
+import { overrides as mcpWarmBoundaryOverrides } from './scripts/lint/mcp-warm-boundary.mjs'
 import { overrides as namingOverrides } from './scripts/lint/naming.mjs'
 import {
   overrides as nativePlatformOverrides,
   ruleSettings as nativePlatformRules
 } from './scripts/lint/native-platform.mjs'
 import { overrides as pluginContractOverrides } from './scripts/lint/plugin-contract.mjs'
+import { overrides as rendererPerfOverrides } from './scripts/lint/renderer-perf.mjs'
 import { overrides as restrictedSyntaxOverrides } from './scripts/lint/restricted-syntax.mjs'
 import { overrides as scrollAreaOverrides } from './scripts/lint/scroll-area.mjs'
+import { overrides as sessionReadinessBoundaryOverrides } from './scripts/lint/session-readiness-boundary.mjs'
+import { overrides as toolMediaBoundaryOverrides } from './scripts/lint/tool-media-boundary.mjs'
 import { overrides as transactionBoundaryOverrides } from './scripts/lint/transaction-boundary.mjs'
 import { overrides as uiCompositionOverrides } from './scripts/lint/ui-composition.mjs'
 
@@ -34,8 +42,11 @@ export default defineConfig({
     '@shadcn/lint',
     './scripts/lint/agent-diff.mjs',
     './scripts/lint/barrel.mjs',
+    './scripts/lint/chat-row-layout.mjs',
+    './scripts/lint/composer-boundaries.mjs',
     './scripts/lint/copy.mjs',
     './scripts/lint/data-schema-key.mjs',
+    './scripts/lint/derived-state.mjs',
     './scripts/lint/filepath-brand.mjs',
     './scripts/lint/highlight-boundary.mjs',
     './scripts/lint/i18n.mjs',
@@ -43,11 +54,16 @@ export default defineConfig({
     './scripts/lint/import-layout.mjs',
     './scripts/lint/incremental-projection.mjs',
     './scripts/lint/lifecycle.mjs',
+    './scripts/lint/mcp-contract-boundary.mjs',
+    './scripts/lint/mcp-warm-boundary.mjs',
     './scripts/lint/naming.mjs',
     './scripts/lint/native-platform.mjs',
     './scripts/lint/plugin-contract.mjs',
+    './scripts/lint/renderer-perf.mjs',
     './scripts/lint/restricted-syntax.mjs',
     './scripts/lint/scroll-area.mjs',
+    './scripts/lint/session-readiness-boundary.mjs',
+    './scripts/lint/tool-media-boundary.mjs',
     './scripts/lint/transaction-boundary.mjs',
     './scripts/lint/ui-composition.mjs',
     {
@@ -89,8 +105,11 @@ export default defineConfig({
     ...restrictedSyntaxOverrides,
     ...agentDiffOverrides,
     ...barrelOverrides,
+    ...chatRowLayoutOverrides,
+    ...composerBoundaryOverrides,
     ...copyOverrides,
     ...dataSchemaKeyOverrides,
+    ...derivedStateOverrides,
     ...filepathBrandOverrides,
     ...highlightBoundaryOverrides,
     ...i18nOverrides,
@@ -99,9 +118,14 @@ export default defineConfig({
     ...importLayoutOverrides,
     ...incrementalProjectionOverrides,
     ...lifecycleOverrides,
+    ...mcpContractBoundaryOverrides,
+    ...mcpWarmBoundaryOverrides,
     ...namingOverrides,
     ...nativePlatformOverrides,
+    ...rendererPerfOverrides,
     ...scrollAreaOverrides,
+    ...sessionReadinessBoundaryOverrides,
+    ...toolMediaBoundaryOverrides,
     ...transactionBoundaryOverrides,
     ...uiCompositionOverrides,
     {

@@ -20,6 +20,8 @@ export type DispatchDecision = {
   updatedInput?: Record<string, unknown>
 }
 
+export type ApprovalPresentation = 'stream' | 'message' | 'application'
+
 type PendingApproval = {
   contextId?: string
   approvalId: string
@@ -27,16 +29,31 @@ type PendingApproval = {
   toolCallId: string
   toolName: string
   originalInput: Record<string, unknown>
-  presentation: 'stream' | 'message' | 'application'
+  presentation: ApprovalPresentation
+  requestedAt: number
+  providerMetadata?: unknown
   resolve: (decision: DispatchDecision) => void
   reevaluate?: () => Promise<DispatchDecision | undefined>
   signal?: AbortSignal
   abortListener?: () => void
 }
 
+export type PendingApprovalItem = {
+  approvalId: string
+  sessionId: string
+  contextId?: string
+  toolCallId: string
+  toolName: string
+  input: Record<string, unknown>
+  presentation: ApprovalPresentation
+  requestedAt: number
+  providerMetadata?: unknown
+}
+
 type ApprovalRegistration = Pick<PendingApproval, 'sessionId' | 'contextId' | 'toolCallId' | 'presentation'>
-type PendingApprovalRegistration = Omit<PendingApproval, 'abortListener' | 'presentation'> & {
-  presentation?: PendingApproval['presentation']
+type PendingApprovalRegistration = Omit<PendingApproval, 'abortListener' | 'presentation' | 'requestedAt'> & {
+  presentation?: ApprovalPresentation
+  requestedAt?: number
 }
 
 /** An approval killed without a user decision — see `ToolApprovalRegistry.onAborted`. */
@@ -62,6 +79,7 @@ class ToolApprovalRegistry {
   private readonly pending = new Map<string, PendingApproval>()
   private readonly _onAborted = new Emitter<AbortedApproval>()
   private readonly _onAutoResolved = new Emitter<ResolvedApproval>()
+  private readonly _onSessionChanged = new Emitter<string>()
 
   /**
    * Fired once for each pending approval cancelled by its signal or registry cleanup.
@@ -74,6 +92,9 @@ class ToolApprovalRegistry {
    * permission-mode change) so listeners can clear live/persisted approval cards.
    */
   public readonly onAutoResolved: Event<ResolvedApproval> = this._onAutoResolved.event
+
+  /** Fired whenever a session gains or loses a pending approval. */
+  public readonly onSessionChanged: Event<string> = this._onSessionChanged.event
 
   /**
    * Register a pending approval. Returns `true` when the request is now pending a
@@ -95,7 +116,11 @@ class ToolApprovalRegistry {
       return false
     }
 
-    const stored: PendingApproval = { ...entry, presentation: entry.presentation ?? 'stream' }
+    const stored: PendingApproval = {
+      ...entry,
+      presentation: entry.presentation ?? 'stream',
+      requestedAt: entry.requestedAt ?? Date.now()
+    }
     if (signal) {
       const abortListener = () => this.cancel([approvalId], 'aborted')
       stored.abortListener = abortListener
@@ -103,6 +128,7 @@ class ToolApprovalRegistry {
     }
 
     this.pending.set(approvalId, stored)
+    this._onSessionChanged.fire(entry.sessionId)
     return true
   }
 
@@ -136,12 +162,33 @@ class ToolApprovalRegistry {
       }))
   }
 
+  listPending(filter?: { excludePresentations?: readonly ApprovalPresentation[] }): PendingApprovalItem[] {
+    const excluded = filter?.excludePresentations?.length ? new Set(filter.excludePresentations) : undefined
+    const items: PendingApprovalItem[] = []
+    for (const entry of this.pending.values()) {
+      if (excluded?.has(entry.presentation)) continue
+      items.push({
+        approvalId: entry.approvalId,
+        sessionId: entry.sessionId,
+        ...(entry.contextId !== undefined && { contextId: entry.contextId }),
+        toolCallId: entry.toolCallId,
+        toolName: entry.toolName,
+        input: entry.originalInput,
+        presentation: entry.presentation,
+        requestedAt: entry.requestedAt,
+        ...(entry.providerMetadata !== undefined && { providerMetadata: entry.providerMetadata })
+      })
+    }
+    return items
+  }
+
   /** Returns `undefined` for unknown ids (already dispatched / session expired). */
   dispatch(approvalId: string, decision: DispatchDecision): ApprovalRegistration | undefined {
     const entry = this.pending.get(approvalId)
     if (!entry) return undefined
     this.pending.delete(approvalId)
     this.detachAbort(entry)
+    this._onSessionChanged.fire(entry.sessionId)
     entry.resolve(decision)
     return {
       sessionId: entry.sessionId,
@@ -177,6 +224,10 @@ class ToolApprovalRegistry {
 
   hasSession(sessionId: string): boolean {
     return [...this.pending.values()].some((entry) => entry.sessionId === sessionId)
+  }
+
+  listSessionIds(): ReadonlySet<string> {
+    return new Set([...this.pending.values()].map((entry) => entry.sessionId))
   }
 
   /**

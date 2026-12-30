@@ -1572,7 +1572,7 @@ describe('AgentPage', () => {
         }
       })
     )
-    expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-picker')
+    await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-picker'))
     expect(screen.getByTestId('active-session')).toHaveTextContent('session-picker')
     expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('false')
   })
@@ -2550,6 +2550,40 @@ describe('AgentPage', () => {
       id: 'session-1',
       agentId: 'agent-a',
       name: 'Session 1',
+      workspaceId: agentPageMocks.workspace.id,
+      workspace: agentPageMocks.workspace
+    }
+    activeSessionMocks.sessionSource = 'query'
+
+    render(<AgentPage />)
+
+    expect(vi.mocked(useTabSelfVisuals)).toHaveBeenLastCalledWith(expect.objectContaining(expected))
+  })
+
+  it.each([
+    [
+      'preset local agent',
+      {
+        id: 'agent-local',
+        type: 'local',
+        model: null,
+        name: 'Google Antigravity',
+        localRuntime: { enabled: true, presetId: 'antigravity-acp' }
+      },
+      { emoji: undefined, icon: 'cli:antigravity-cli' }
+    ],
+    [
+      'custom local agent without preset',
+      { id: 'agent-custom-local', type: 'local', model: null, name: 'Custom ACP', localRuntime: { enabled: true } },
+      { emoji: undefined, icon: 'cli:' }
+    ]
+  ])('labels the Work tab with the local agent avatar for a %s', (_label, agent, expected) => {
+    agentPageMocks.routeSearch = { sessionId: 'session-local' }
+    agentPageMocks.agents = [agent as never]
+    activeSessionMocks.session = {
+      id: 'session-local',
+      agentId: agent.id,
+      name: 'Local Session',
       workspaceId: agentPageMocks.workspace.id,
       workspace: agentPageMocks.workspace
     }

@@ -1,4 +1,4 @@
-import type { McpTaskStatus } from '@shared/types/mcpTasks'
+import type { McpTaskStatus } from '@cherrystudio/protocol/domain/mcp'
 
 export interface DetachedMcpTaskRef {
   taskId: string

@@ -63,6 +63,20 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  it('routes Chinese quota JSON without a precomputed category to provider quota recovery (#23588)', () => {
+    const error = makeApiCallAttempt({
+      message: 'Forbidden',
+      statusCode: 403,
+      responseBody: JSON.stringify({ error: { type: 'new_api_error', message: '用户额度不足, 剩余额度: ＄0.000000' } })
+    })
+
+    expect(classifyError(error, 'cherryin')).toEqual({
+      category: 'quota',
+      i18nKey: 'error.diagnosis.quota',
+      navTarget: '/settings/provider?id=cherryin'
+    })
+  })
+
   describe.each(['cherryai-subscription', 'cherryai'])('managed provider %s', (providerId) => {
     it.each([400, 401, 403, 404, 429])('omits provider settings for HTTP %i', (statusCode) => {
       expect(classifyError(makeApiCallAttempt({ statusCode }), providerId).navTarget).toBeNull()
@@ -172,6 +186,37 @@ describe('classifyError', () => {
     ])('keeps other failures out of API-mode recovery', (error) => {
       expect(classifyError(error, 'custom').i18nKey).not.toBe('error.diagnosis.chat_completions_disabled')
     })
+  })
+
+  // Gateways may give a schema path or omit both the tool name and keyword.
+  it('offers recovery only for explicit tool schema keyword rejections from a provider', () => {
+    const key = 'error.diagnosis.invalid_tool_schema'
+    const detail = 'Unsupported tool schema keyword'
+    const payload = JSON.stringify({ error: { message: detail, type: 'gateway_error', code: 'bad_request' } })
+    const wrapped = serializeError(new Error('400: ' + payload))
+    const path =
+      'tools[9].function.parameters.properties.elements.items.oneOf[11].properties.props.properties.rows.items contains unsupported field propertyNames'
+    for (const error of [
+      wrapped,
+      makeCopiedRetry('Bad Request', [wrapped]),
+      makeApiCallAttempt({ statusCode: 400, message: 'Bad Request', responseBody: payload }),
+      makeError({ statusCode: 400, message: path })
+    ]) {
+      expect(classifyError(error, 'custom')).toMatchObject({ category: 'bad_request', i18nKey: key })
+    }
+    for (const error of [
+      makeError({ statusCode: 401, message: detail }),
+      makeError({ statusCode: 400, message: detail, errorSource: 'local' }),
+      makeError({ statusCode: 400, message: 'response_format contains unsupported field propertyNames' }),
+      makeError({ statusCode: 400, message: 'Unsupported tool choice' }),
+      makeError({
+        statusCode: 400,
+        message: 'Bad Request',
+        responseBody: JSON.stringify({ request: { message: detail } })
+      })
+    ]) {
+      expect(classifyError(error).i18nKey).not.toBe(key)
+    }
   })
 
   describe('image-only file_data rejection (#27613)', () => {
@@ -342,14 +387,16 @@ describe('classifyError', () => {
 
   it.each([
     ['write', '{"path":"draft.md","content":"unfinished markdown'],
-    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset'],
+    ['codemode', '{"code":"console.log(123'],
+    ['mcp:write', '{"path":"draft.md","content":"connection reset']
   ])('reports malformed %s arguments as a parse failure', (toolName, input) => {
     const message = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
     const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
 
     expect(classifyError(error)).toEqual({
       category: 'parse',
-      i18nKey: 'error.diagnosis.parse',
+      i18nKey: 'error.diagnosis.tool_arguments',
       navTarget: null
     })
   })
@@ -368,7 +415,7 @@ describe('classifyError', () => {
 
     expect(classifyError(error)).toEqual({
       category: 'parse',
-      i18nKey: 'error.diagnosis.parse',
+      i18nKey: 'error.diagnosis.tool_arguments',
       navTarget: null
     })
   })
@@ -627,6 +674,80 @@ describe('classifyError', () => {
       i18nKey: 'error.diagnosis.bad_request',
       navTarget: '/settings/provider?id=custom'
     })
+  })
+
+  describe('per-prompt image count limits (#22185)', () => {
+    const detail = 'At most 10 image(s) may be provided in one prompt. (parameter=image)'
+    const expected = { category: 'payload', i18nKey: 'error.diagnosis.image_count_limit', navTarget: null }
+
+    it.each([
+      makeError({ message: '400: At most 8 images may be provided in one prompt, parameter=image' }),
+      makeError({ message: `400: ${JSON.stringify({ error: { message: detail, code: 'bad_request' } })}` }),
+      serializeError(
+        new APICallError({
+          statusCode: 400,
+          message: 'Bad Request',
+          responseBody: JSON.stringify({ error: { message: detail } }),
+          url: 'https://provider.test/v1/chat/completions',
+          requestBodyValues: {}
+        })
+      ),
+      makeApiCallAttempt({ statusCode: 400, message: 'Bad Request', data: { error: { message: detail } } })
+    ])('offers image-count recovery for the reported provider rejection', (error) => {
+      expect(classifyError(error, 'nvidia')).toEqual(expected)
+    })
+
+    it('keeps recovery when the final retry still exceeds the image limit', () => {
+      const terminal = makeApiCallAttempt({ statusCode: 400, message: detail, providerErrorCategory: 'bad_request' })
+      expect(classifyError(makeCopiedRetry(detail, [terminal]), 'nvidia')).toEqual(expected)
+    })
+
+    it.each(['At most 8 files may be provided in one prompt', 'invalid image count', 'Image size exceeds 10 MB'])(
+      'does not infer this specific limit from %s',
+      (message) => {
+        expect(classifyError(makeError({ statusCode: 400, message })).i18nKey).not.toBe(expected.i18nKey)
+      }
+    )
+
+    it.each([
+      { statusCode: 403, message: detail },
+      { statusCode: 400, message: detail, providerErrorCategory: 'permission' },
+      { statusCode: 400, message: `Forbidden. ${detail}` }
+    ] as const)('keeps permission recovery ahead of quoted image limits', (overrides) => {
+      expect(classifyError(makeError(overrides), 'nvidia').category).toBe('permission')
+    })
+  })
+
+  it('explains an image aspect-ratio rejection and preserves its reported position', () => {
+    const detail =
+      "invalid params, messages[83]'s content[3] image's aspect ratio exceeds 200:1, please check your input (2013)"
+    const expected = { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
+    const error = serializeError(
+      new APICallError({
+        message: 'Invalid parameters',
+        statusCode: 400,
+        url: 'https://provider.test/v1/chat/completions',
+        requestBodyValues: {},
+        responseBody: JSON.stringify({ error: { message: detail } })
+      })
+    )
+
+    expect(classifyError(error, 'minimax')).toEqual(expected)
+    expect(error.message).toContain("messages[83]'s content[3]")
+    expect(classifyError(makeError({ message: `API Error: 400 (${detail})` }))).toEqual(expected)
+    expect(classifyError(makeError({ message: detail, statusCode: 429 })).category).toBe('rate_limit')
+  })
+
+  it('routes DeepSeek Harness route ownership errors to local configuration from a marked response stream', () => {
+    const message = 'DeepSeek Harness route cherry-studio-codemate-gateway is not owned by CodeMate'
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+
+    expect(classifyError(error, 'deepseek')).toEqual({
+      category: 'dsh',
+      i18nKey: 'error.diagnosis.dsh_route_conflict',
+      navTarget: '/settings/local-agents?id=deepseek-harness'
+    })
+    expect(classifyError({ ...error, statusCode: 503 }, 'deepseek').category).toBe('server')
   })
 
   it('leaves app-owned guidance in control of a marked unknown error', () => {
@@ -1432,6 +1553,48 @@ required service tier.`
     expect(result.category).toBe('content')
   })
 
+  it.each([
+    'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+    'Summarization failed: Provider finish_reason: content_filter'
+  ])('classifies compaction content filter rejection specifically: %s', (message) => {
+    expect(classifyError(makeError({ message, providerId: 'openai' }), 'openai')).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    })
+  })
+
+  it('classifies tagged compaction_content_filtered errors specifically', () => {
+    expect(
+      classifyError(
+        makeError({
+          message: 'Compaction failed: Summarization failed: Provider finish_reason: content_filter',
+          i18nKey: 'compaction_content_filtered'
+        })
+      )
+    ).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.compaction_content_filtered',
+      navTarget: null
+    })
+  })
+
+  it('keeps ordinary content_filter rejections on the generic content diagnosis', () => {
+    expect(classifyError(makeError({ message: 'Provider finish_reason: content_filter' }))).toEqual({
+      category: 'content',
+      i18nKey: 'error.diagnosis.content',
+      navTarget: null
+    })
+  })
+
+  it.each([
+    'Compaction failed: Summarization failed: context_length_exceeded',
+    'Compaction failed: Summarization failed: 400 Bad Request',
+    'Compaction failed: Summarization failed: 429 rate_limit_exceeded'
+  ])('does not misclassify non-content compaction errors as content filtered: %s', (message) => {
+    expect(classifyError(makeError({ message })).i18nKey).not.toBe('error.diagnosis.compaction_content_filtered')
+  })
+
   // Server
   it('classifies 500 as server', () => {
     const result = classifyError(makeError({ statusCode: 500 }))
@@ -1701,6 +1864,68 @@ describe('classifyError local-llm provider errors', () => {
     ).toEqual({
       category: 'unknown',
       i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
+  })
+})
+
+describe('classifyError AI SDK tool-input parse failures (#25237, #25401)', () => {
+  it.each([
+    [
+      'serialized AI_InvalidToolInputError in response stream',
+      makeError({
+        name: 'AI_InvalidToolInputError',
+        message:
+          'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md", "content": "# Safety & Network Timeout',
+        cause: null,
+        toolName: 'write',
+        toolInput: '{"path": "/workspace/doc.md", "content": "# Safety & Network Timeout',
+        streamStage: 'response-stream'
+      }),
+      'error.diagnosis.tool_arguments'
+    ],
+    [
+      'serialized AI_InvalidToolInputError with custom cause wording in response stream',
+      makeError({
+        name: 'AI_InvalidToolInputError',
+        message: 'Invalid input for tool write: missing required path',
+        cause: null,
+        toolName: 'write',
+        toolInput: '{}',
+        streamStage: 'response-stream'
+      }),
+      'error.diagnosis.parse'
+    ],
+    [
+      'StreamError carrying tool-input parse diagnostic in response stream',
+      makeError({
+        name: 'StreamError',
+        message: 'Invalid input for tool AskUserQuestion: JSON parsing failed.',
+        streamStage: 'response-stream'
+      }),
+      'error.diagnosis.parse'
+    ],
+    [
+      'AI_ToolCallRepairError wrapping AI_InvalidToolInputError in response stream',
+      makeError({
+        name: 'AI_ToolCallRepairError',
+        message: 'Error repairing tool call: repair failed',
+        cause: null,
+        streamStage: 'response-stream',
+        originalError: makeError({
+          name: 'AI_InvalidToolInputError',
+          message: 'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md"',
+          cause: null,
+          toolName: 'write',
+          toolInput: '{"path": "/workspace/doc.md"'
+        })
+      }),
+      'error.diagnosis.tool_arguments'
+    ]
+  ])('classifies %s as parse instead of stream interruption', (_label, error, i18nKey) => {
+    expect(classifyError(error, 'silicon')).toEqual({
+      category: 'parse',
+      i18nKey,
       navTarget: null
     })
   })

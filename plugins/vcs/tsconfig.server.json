@@ -1,10 +1,11 @@
 {
   "compilerOptions": {
+    "jsx": "react-jsx",
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ES2022"],
-    "types": ["node"],
+    "types": ["node", "vite/client"],
     "strict": true,
     "noImplicitReturns": true,
     "noUnusedLocals": true,
@@ -19,6 +20,6 @@
       "@cherrystudio/plugin-sdk/server/agent": ["../../packages/plugin-sdk/src/server/agent/index.ts"]
     }
   },
-  "include": ["src/contract/**/*.ts", "src/server/**/*.ts"],
+  "include": ["src/contract/**/*.ts", "src/server/**/*.ts", "src/server/**/*.tsx"],
   "exclude": ["src/server/**/__tests__/**"]
 }

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { VcsProvider, VcsRemoteInfo, VcsTargetBranch } from '@cherrystudio/plugin-vcs/contract'
 
+import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import { CliCommandError, type CliRunOptions, type CliRunResult, type GhCliRunner } from '../cli'
 import { createGhCliGitHubAdapter } from '../githubAdapter'
 
@@ -46,7 +47,7 @@ function createFakeVcs(opts?: {
   const branch = opts?.branch ?? 'feat/test'
 
   return {
-    id: 'builtin.vcs',
+    id: 'cherry.git',
     detectRepository: vi.fn(async () => ({
       root: '/repo',
       commonDir: '/repo/.git',
@@ -129,7 +130,7 @@ describe('GitHub adapter C1/C2/C3 contracts', () => {
       return { stdout: '', stderr: '' }
     })
 
-    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs })
+    const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
     const status = await adapter.getWorkspaceStatus('/repo', { sessionId: 'sess-1', force: true })
     expect(status.targetBranch).toBe('release')
 
@@ -214,7 +215,7 @@ describe('GitHub adapter C1/C2/C3 contracts', () => {
       return { stdout: '', stderr: '' }
     })
 
-    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs })
+    const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
 
     // Auto-discovery under target `release` must NOT falsely match PR #101 targeting `main`.
     const releaseStatus = await adapter.getWorkspaceStatus('/repo', { sessionId: 'sess-release', force: true })
@@ -291,7 +292,7 @@ describe('GitHub adapter C1/C2/C3 contracts', () => {
       return { stdout: '', stderr: '' }
     })
 
-    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs })
+    const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
     const status = await adapter.getWorkspaceStatus('/repo', { force: true })
     expect(status.host).toBe('github.com')
     expect(status.owner).toBe('CherryHQ')
@@ -299,12 +300,20 @@ describe('GitHub adapter C1/C2/C3 contracts', () => {
     expect(status.pr?.number).toBe(42)
     expect(status.pr?.title).toBe('Real Upstream PR #42')
 
+    const reads = () => calls.filter(({ args }) => args[0] === 'pr' && args[1] === 'view').length
+    const initial = reads()
+    adapter.invalidatePullRequest({ host: 'github.com', owner: 'alice-fork', repo: 'cherry-studio', number: 42 })
+    await adapter.getWorkspaceStatus('/repo')
+    expect(reads()).toBe(initial)
+
     // Subsequent write with expectedRepo pointing to upstream targets upstream rather than failing on origin.
     await adapter.addComment('/repo', 42, 'Looks good', undefined, {
       host: 'github.com',
       owner: 'CherryHQ',
       repo: 'cherry-studio'
     })
+    await adapter.getWorkspaceStatus('/repo')
+    expect(reads()).toBe(initial * 2)
     const commentCall = calls.find((c) => c.args[0] === 'pr' && c.args[1] === 'comment')
     expect(commentCall).toBeDefined()
     expect(getArgValue(commentCall!.args, '-R')).toBe('github.com/CherryHQ/cherry-studio')
@@ -338,11 +347,53 @@ describe('GitHub adapter C1/C2/C3 contracts', () => {
         fetchSource: { remote: 'upstream', ref: 'refs/pull/42/head' },
         remotes
       })
-      const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs })
+      const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
       return adapter.getWorkspaceStatus('/repo', { force: true })
     }
     expect(await lookup([origin, upstream])).toMatchObject({ owner: 'org', pr: { number: 42 } })
     expect((await lookup([origin])).pr).toBeNull()
+    expect(calls.filter((c) => c.args[0] === 'pr').map((c) => getArgValue(c.args, '-R'))).toEqual([
+      'github.com/org/project'
+    ])
+  })
+
+  it('keeps a named fetch-source remote when normalization merges it with another remote identity', async () => {
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n', stderr: '' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account dev\n', stderr: '' }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          stdout: JSON.stringify({
+            number: 42,
+            title: 'Review',
+            state: 'OPEN',
+            url: 'https://github.com/org/project/pull/42',
+            headRefName: 'feature',
+            baseRefName: 'main'
+          }),
+          stderr: ''
+        }
+      }
+      return { stdout: '', stderr: '' }
+    })
+    const vcs = createFakeVcs({
+      branch: 'pr/42-review',
+      isLinkedWorktree: true,
+      fetchSource: { remote: 'upstream', ref: 'refs/pull/42/head' },
+      remotes: [
+        { name: 'origin', url: 'https://github.com/org/project.git/' },
+        { name: 'upstream', url: 'git@github.com:org/project.git' }
+      ]
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
+
+    expect(await adapter.getWorkspaceStatus('/repo', { force: true })).toMatchObject({
+      isGitHubRepo: true,
+      host: 'github.com',
+      owner: 'org',
+      repo: 'project',
+      pr: { number: 42, title: 'Review' }
+    })
     expect(calls.filter((c) => c.args[0] === 'pr').map((c) => getArgValue(c.args, '-R'))).toEqual([
       'github.com/org/project'
     ])
@@ -389,7 +440,7 @@ describe('GitHub adapter C1/C2/C3 contracts', () => {
       return { stdout: '', stderr: '' }
     })
 
-    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs })
+    const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
     const status = await adapter.getWorkspaceStatus('/repo', { force: true })
     expect(status.pr).toBeNull()
   })
@@ -435,7 +486,7 @@ describe('GitHub adapter C1/C2/C3 contracts', () => {
       return { stdout: 'ghe log output', stderr: '' }
     })
 
-    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => vcs })
+    const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
     const gheHost = 'ghe.example.com'
 
     const detail = await adapter.getRepoPullRequestDetail('corp', 'app', 7, undefined, true, gheHost)

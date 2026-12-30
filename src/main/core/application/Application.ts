@@ -61,8 +61,8 @@ export class Application {
 
   /**
    * Cache of PathKeys whose directory has already been auto-ensured.
-   * Each Cherry-owned key is `mkdirSync`'d at most once per process —
-   * subsequent `getPath()` calls hit this Set and return immediately.
+   * Temporary directories can disappear during the process lifetime,
+   * so their cache entries are valid only while the directory exists.
    *
    * NOT cleared on shutdown (paths remain valid for cleanup code that
    * runs after `stopAll()`). Cleared by `__setPathMapForTesting()` to
@@ -236,10 +236,10 @@ export class Application {
       const observer = watchStartupUpgrade?.()
       try {
         await Promise.all([this.lifecycleManager.startPhase(Phase.BeforeReady), app.whenReady()])
+        await this.lifecycleManager.startPhase(Phase.WhenReady)
       } finally {
         observer?.dispose()
       }
-      await this.lifecycleManager.startPhase(Phase.WhenReady)
 
       this.isBootstrapped = true
 
@@ -423,6 +423,11 @@ export class Application {
   public relaunch(options?: Electron.RelaunchOptions): void {
     if (isDev || !app.isPackaged) {
       logger.warn('Relaunch is not supported in dev mode. Please restart manually.')
+      /**
+       * @quirk electron-pre-ready-dialog-guard: Guard dev relaunch dialog.showMessageBoxSync with app.isReady(); log and exit cleanly before readiness
+       * @why Electron throws when dialog.showMessageBoxSync is called before app 'ready' during preboot profile-wipe relaunches
+       * @revisit Permanent Electron main-process dialog lifecycle constraint
+       */
       if (app.isReady()) {
         dialog.showMessageBoxSync({
           type: 'info',
@@ -829,9 +834,9 @@ export class Application {
     //     so the file's parent dir exists. The file itself is NOT
     //     created — it remains the caller's responsibility.
     // Opt-out lives in `pathRegistry.shouldAutoEnsure` (data-driven, see
-    // the NO_ENSURE list there). The result is cached in `ensuredKeys`
-    // so each key's directory is created at most once per process.
-    if (!this.ensuredKeys.has(key) && shouldAutoEnsure(key)) {
+    // the NO_ENSURE list there).
+    const ensured = this.ensuredKeys.has(key) && (!key.endsWith('.temp') || fs.existsSync(base))
+    if (!ensured && shouldAutoEnsure(key)) {
       const dirToEnsure = key.endsWith('file') ? path.dirname(base) : base
       try {
         fs.mkdirSync(dirToEnsure, { recursive: true })
@@ -844,8 +849,7 @@ export class Application {
             `Returning path anyway. Error: ${(err as Error).message}`
         )
       }
-      // Cache regardless of success — retrying on every call would be
-      // a perf trap. Failed-once is treated the same as succeeded-once.
+      // Keep the one-attempt policy for non-temporary paths, including failed attempts.
       this.ensuredKeys.add(key)
     }
 

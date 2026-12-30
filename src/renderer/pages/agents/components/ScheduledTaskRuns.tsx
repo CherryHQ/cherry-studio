@@ -1,15 +1,15 @@
-import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
 import {
   Bot,
   CircleCheck,
   CircleDashed,
+  CircleDot,
   CircleMinus,
   CircleStop,
   CircleX,
-  type LucideIcon,
-  LoaderCircle
+  type LucideIcon
 } from 'lucide-react'
+import { RovingFocus as RovingFocusGroup } from 'radix-ui/internal'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -31,11 +31,16 @@ import {
   useScheduledTaskFormat
 } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
+import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import { classifyError, getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
 import { cn } from '@renderer/utils/style'
 import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
-import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import {
+  AGENT_TASK_RUN_COALESCED_REASON,
+  AGENT_TASK_RUN_TIMEOUT_REASON,
+  parseAgentTaskTimeoutMinutes
+} from '@shared/data/api/schemas/agentTaskRuns'
 
 type RunTone = 'info' | 'warning' | 'success' | 'error' | 'muted'
 
@@ -57,15 +62,14 @@ function formatDuration(ms: number, t: TFunction): string {
 function presentRun(
   run: AgentTaskRunListItem,
   t: TFunction
-): { icon: LucideIcon; tone: RunTone; label: string; elapsed?: string; spin?: boolean } {
+): { icon: LucideIcon; tone: RunTone; label: string; elapsed?: string } {
   if (run.status === 'running') {
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
     return {
-      icon: LoaderCircle,
+      icon: CircleDot,
       tone: 'info',
       label: t('agent.tasks.runSummary.running'),
-      elapsed: t('scheduledTasks.run.elapsed', { minutes }),
-      spin: true
+      elapsed: t('scheduledTasks.run.elapsed', { minutes })
     }
   }
   if (run.status === 'completed') {
@@ -88,20 +92,36 @@ function presentRun(
   return { icon: CircleStop, tone: 'muted', label: t(TASK_RUN_STATUS_KEYS[run.status]) }
 }
 
-function presentRunDetail(run: AgentTaskRunListItem, t: TFunction): string | null {
+function formatTaskTimeoutDetail(run: Pick<AgentTaskRunListItem, 'reasonCode' | 'error'>, t: TFunction): string | null {
+  if (run.reasonCode !== AGENT_TASK_RUN_TIMEOUT_REASON) return null
+  const minutes = parseAgentTaskTimeoutMinutes(run.error)
+  return minutes !== undefined
+    ? t('scheduledTasks.run.timeoutReason', { minutes })
+    : t('scheduledTasks.run.timeoutReasonGeneric')
+}
+
+/** The provider a failed run must sign in to again, when its error names one. */
+function runSignInProviderId(run: AgentTaskRunListItem): string | undefined {
+  if (run.result != null || !run.error) return undefined
+  return getProviderAuthenticationFailure({ name: null, message: run.error, stack: null })?.providerId
+}
+
+function presentRunDetail(run: AgentTaskRunListItem, t: TFunction, providerName: string): string | null {
   if (run.status === 'coalesced' || run.reasonCode === AGENT_TASK_RUN_COALESCED_REASON) {
     return t('scheduledTasks.run.coalescedReason')
   }
+  const timeoutDetail = formatTaskTimeoutDetail(run, t)
+  if (timeoutDetail) return timeoutDetail
   if (run.result != null || !run.error) return run.result ?? null
   // Raw provider bodies stay in the process dialog; the row names the cause in the UI language.
   const error = { name: null, message: run.error, stack: null }
   const classification = classifyError(error)
   if (classification.category === 'unknown') return run.error
-  const providerId = getProviderAuthenticationFailure(error)?.providerId
-  return t(
-    classification.i18nKey,
-    providerId ? { provider: t(getProviderLabelKey(providerId, providerId)) } : undefined
-  )
+  const providerId = runSignInProviderId(run)
+  if (!providerId) return t(classification.i18nKey)
+  // A custom provider id is not a translation key; fall back to it only when settings have no name.
+  const labelKey = getProviderLabelKey(providerId, '')
+  return t(classification.i18nKey, { provider: providerName || (labelKey ? t(labelKey) : providerId) })
 }
 
 /** Where a run's "View in conversation" leads: its report, or the bound conversation it is working from. */
@@ -148,12 +168,13 @@ function TaskRunRow({
   useMinuteTick(running)
   const status = presentRun(run, t)
   const Icon = status.icon
-  const detail = presentRunDetail(run, t)
+  const providerName = useProviderDisplayName(runSignInProviderId(run))
+  const detail = presentRunDetail(run, t, providerName)
   const [truncated, setTruncated] = useState(false)
   const detailRef = useCallback(
     (node: HTMLSpanElement | null) => {
       if (!node || !detail) return
-      // Errors often clip on width alone (one long path or identifier on a single line).
+      // A detail can clip on width alone (#28835: scrollWidth far beyond clientWidth at equal heights).
       const measure = () =>
         setTruncated(node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1)
       measure()
@@ -190,13 +211,7 @@ function TaskRunRow({
       </span>
       <span aria-hidden title={status.label} className="flex w-4 shrink-0 flex-col items-center self-stretch">
         <span className={cn('-mt-3.5 mb-1 h-3 w-px', joinsPrevious && 'bg-border')} />
-        <Icon
-          className={cn(
-            'lucide-custom size-4 shrink-0',
-            TONE_CLASS[status.tone],
-            status.spin && 'motion-safe:animate-spin'
-          )}
-        />
+        <Icon className={cn('lucide-custom size-4 shrink-0', TONE_CLASS[status.tone])} />
         <span className={cn('mt-1 -mb-3.5 min-h-0 w-px flex-1', joinsNext && 'bg-border')} />
       </span>
       <span
@@ -271,7 +286,7 @@ function TaskRunRow({
       variant="ghost"
       className={cn(
         rowClass,
-        'h-auto w-full cursor-pointer justify-start whitespace-normal text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:text-foreground'
+        'h-auto w-full cursor-pointer justify-start text-left font-normal whitespace-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:text-foreground'
       )}
       onClick={open.run}>
       {content}
@@ -293,7 +308,7 @@ function TaskRunRow({
           content={tooltip}
           isDisabled={!tooltip}
           placement="bottom-start"
-          className="max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap wrap-anywhere">
+          className="max-h-60 max-w-md overflow-y-auto wrap-anywhere whitespace-pre-wrap">
           <RovingFocusGroup.Item asChild focusable>
             {row}
           </RovingFocusGroup.Item>
@@ -413,9 +428,9 @@ export function TaskRunIndicator({
   unread: boolean
 }) {
   const { t } = useTranslation()
-  const indicator: { icon?: LucideIcon; className: string; label: string; spin?: boolean } | null =
+  const indicator: { icon?: LucideIcon; className: string; label: string } | null =
     running || task.runSummary?.status === 'running' || task.runSummary?.status === 'queued'
-      ? { icon: LoaderCircle, className: TONE_CLASS.info, label: t('agent.tasks.runSummary.running'), spin: true }
+      ? { icon: CircleDot, className: TONE_CLASS.info, label: t('agent.tasks.runSummary.running') }
       : unread
         ? { className: 'size-1.5 rounded-full bg-primary', label: t('scheduledTasks.run.unread') }
         : task.runSummary?.status === 'failed'
@@ -426,10 +441,7 @@ export function TaskRunIndicator({
   return (
     <span className="flex size-4 shrink-0 items-center justify-center" role="img" aria-label={indicator.label}>
       {Icon ? (
-        <Icon
-          aria-hidden
-          className={cn('size-3.5', indicator.className, indicator.spin && 'motion-safe:animate-spin')}
-        />
+        <Icon aria-hidden className={cn('size-3.5', indicator.className)} />
       ) : (
         <span aria-hidden className={indicator.className} />
       )}
@@ -514,7 +526,7 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
                     {run.taskName}
                   </span>
                 </Tooltip>{' '}
-                <span className="font-normal text-sm text-foreground-tertiary tabular-nums">
+                <span className="text-sm font-normal text-foreground-tertiary tabular-nums">
                   {format.runWhen(run.startedAt)}
                   {!running && run.durationMs != null && ` · ${formatDuration(run.durationMs, t)}`}
                 </span>

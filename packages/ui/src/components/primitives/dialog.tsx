@@ -1,7 +1,6 @@
-import { composeEventHandlers } from '@radix-ui/primitive'
-import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { useControllableState } from '@radix-ui/react-use-controllable-state'
 import { XIcon } from 'lucide-react'
+import * as DialogPrimitive from 'radix-ui/dialog'
+import { composeEventHandlers, useControllableState } from 'radix-ui/internal'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -97,6 +96,11 @@ type DialogContentProps = React.ComponentProps<typeof DialogPrimitive.Content> &
  */
 export { DIALOG_CLOSE_DURATION_MS }
 
+/**
+ * @quirk chromium-dialog-scale-raster: Omit zoom-in-99/zoom-out-99 scale animations from DialogContent while keeping fade-scale variant name
+ * @why Animating CSS scale changes Chromium compositor raster scale every frame, dropping ~60 frames (~240ms raster) on dialogs with color emoji lists
+ * @revisit Re-evaluate only if Chromium stops re-rasterizing color-emoji layers on fractional scale transitions
+ */
 function DialogContent({
   className,
   children,
@@ -133,7 +137,7 @@ function DialogContent({
   )
 
   // Callers raise the dialog's z-index through className or style; tooltips opened later must follow it.
-  React.useLayoutEffect(() => {
+  React.useEffect(() => {
     if (contentElement) setContentZIndex(getComputedStyle(contentElement).zIndex)
   }, [contentElement, className, style])
 

@@ -28,6 +28,7 @@ vi.mock('dingtalk-stream', async () => {
 vi.mock('@main/utils/remoteFetch', () => ({ fetchRemoteBytes: vi.fn() }))
 
 import { DingTalkAdapter } from '../dingtalk/DingTalkAdapter'
+import { connectWithRuntime } from './connectWithRuntime'
 
 const instances: DingTalkAdapter[] = []
 const requests: { url: string; body: any; init: RequestInit }[] = []
@@ -59,8 +60,8 @@ function frame(id: string, extra = {}) {
     })
   }
 }
-async function adapter(config = {}) {
-  const instance = new DingTalkAdapter({
+function createAdapter(config = {}) {
+  return new DingTalkAdapter({
     channelId: 'channel',
     channelType: 'dingtalk',
     agentId: 'agent',
@@ -73,6 +74,10 @@ async function adapter(config = {}) {
       ...config
     }
   })
+}
+
+async function adapter(config = {}) {
+  const instance = createAdapter(config)
   instances.push(instance)
   await instance.connect()
   return { instance, client: sdk.clients.at(-1) }
@@ -107,6 +112,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const instance of instances.splice(0)) await instance.disconnect()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 describe('DingTalk channel contract', () => {
@@ -319,6 +325,25 @@ describe('DingTalk channel contract', () => {
     expect(vi.mocked(fetchRemoteBytes).mock.calls[0][1]?.headers).toBeUndefined()
   })
 
+  it('keeps inbound order without spending download slots on waiting messages', async () => {
+    const { instance, client } = await adapter()
+    const order: string[] = []
+    instance.on('message', ({ messageId }) => order.push(messageId!))
+    instance.on('command', ({ command }) => order.push(command))
+    const download = Promise.withResolvers<Awaited<ReturnType<typeof fetchRemoteBytes>>>()
+    vi.mocked(fetchRemoteBytes).mockReturnValueOnce(download.promise)
+
+    client.callback(frame('file', { msgtype: 'file', content: { downloadCode: 'code', fileName: 'report.txt' } }))
+    client.callback(frame('reset', { text: { content: '/new' } }))
+    client.callback(frame('question'))
+    client.callback(frame('detail'))
+    client.callback(frame('other', { senderStaffId: 'bob' }))
+    await tick()
+    download.resolve({ body: Buffer.from('report'), headers: {} })
+    await tick()
+    expect(order).toEqual(['other', 'file', 'new', 'question', 'detail'])
+  })
+
   it('preserves inbound file bytes and names and routes commands without invoking the Agent', async () => {
     const { instance, client } = await adapter()
     const messages: any[] = []
@@ -331,6 +356,51 @@ describe('DingTalk channel contract', () => {
     await tick()
     expect(messages[0].files[0]).toMatchObject({ filename: 'report.txt', size: 8, data: file.data })
     expect(commands).toMatchObject([{ command: 'whoami', chatId: 'dm:alice', userId: 'alice' }])
+  })
+
+  it('restarts only after the SDK recovery window expires and the client retires', async () => {
+    vi.useFakeTimers()
+    const first = createAdapter()
+    const runtime = await connectWithRuntime(first, createAdapter)
+    const client = sdk.clients[0]
+    client.emit('connectionState', false)
+    client.emit('connectionFailed')
+    await vi.advanceTimersByTimeAsync(60_000)
+    client.emit('connectionState', true)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(first.connected).toBe(true)
+    expect(sdk.clients).toHaveLength(1)
+
+    client.emit('connectionState', false)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(first.isStreamListenerAlive()).toBe(false)
+    expect(client.disconnect).toHaveBeenCalledOnce()
+    expect(sdk.clients).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(sdk.clients).toHaveLength(2)
+    expect(runtime.adapter?.connected).toBe(true)
+    expect(runtime.adapter).not.toBe(first)
+  })
+
+  it('retains an online signal across connectionFailed and the failed client retiring', async () => {
+    vi.useFakeTimers()
+    const runtime = await connectWithRuntime(createAdapter(), createAdapter)
+    sdk.connect = false
+    sdk.clients[0].emit('connectionState', false)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    await vi.advanceTimersToNextTimerAsync()
+    const connecting = sdk.clients[1]
+    runtime.retryNow()
+    connecting.emit('connectionFailed')
+    expect(sdk.clients).toHaveLength(2)
+
+    sdk.connect = true
+    await vi.advanceTimersByTimeAsync(30_001)
+    expect(connecting.disconnect).toHaveBeenCalledOnce()
+    expect(sdk.clients).toHaveLength(3)
+    expect(runtime.adapter?.connected).toBe(true)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(sdk.clients).toHaveLength(3)
   })
 
   it('retains delivery while Stream reconnects, and aborts all delivery after disable', async () => {

@@ -21,6 +21,7 @@ sources:
   - src/main/ai/toolApproval/nativeInspection.ts
   - src/main/ai/toolApproval/pathContainment.ts
   - src/main/ai/toolApproval/mcpAccess.ts
+  - src/main/ai/mcp/hostedMount.ts
   - src/main/ai/toolApproval/mcpApproval.ts
   - src/main/ai/toolApproval/claudeGate.ts
   - src/main/ai/toolApproval/chatGate.ts
@@ -38,6 +39,7 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/policySchema.ts
   - src/main/ai/toolApproval/commandPolicy/command-policy.json
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
+  - src/main/ai/toolApproval/commandPolicy/outsideWorkspaceMove.ts
   - src/main/ai/toolApproval/piToolGate.ts
   - src/main/ai/runtime/piDurable/durableMcp.ts
   - packages/agent-runtime-pi-durable/src/behavior/harness.ts
@@ -135,7 +137,8 @@ remain available and omit any draft denial reason.
 
 For knowledge base imports, the approval card shows each write destination in
 input order. A batch item inherits the request folder unless the item specifies
-its own folder. If no folder is specified, the destination is the knowledge base root.
+its own folder. If no folder is specified, the card shows the target knowledge
+base name with a root label or a generic root label if it cannot resolve the name.
 
 ## End-to-end flow
 
@@ -224,8 +227,9 @@ commands included) and whether any part stayed unresolved; it makes no policy de
 `isReadOnlyCommand` from the same barrel to allow only provably read-only `Bash` and
 `PowerShell` invocations in `plan` mode. The parser, semantic adapters, JSON document and the
 built-in role's destructive-operation detector are private to the directory; lint rejects
-deep imports. Decisions are cached per command, dialect and role, because one call is
-checked by a hook, a permission callback and again after approval.
+deep imports. Decisions are cached per command, dialect, role and directories, because one call
+is checked by a hook, a permission callback and again after approval. A decision about a move
+depends on the file system and is never cached.
 
 The bundled [`command-policy.json`](../../../../src/main/ai/toolApproval/commandPolicy/command-policy.json)
 is validated atomically. Unknown versions, fields, roles, detectors, invalid selectors,
@@ -262,9 +266,20 @@ responder, child approvals remain answerable after the parent finishes. Without 
 asks block rather than running or waiting indefinitely. Codemode itself remains automatic;
 its nested tools pass the same gate.
 
+The `outside-workspace-move` rule asks before a command moves, renames or trashes anything outside
+the Agent's workspace. It judges where a path leads, not how it is written: `~`, variables,
+relative segments, preceding directory changes, globs and symlinks are resolved against the file
+system, for the source and the destination. Whatever cannot be resolved without running the
+command counts as outside. The rule covers `mv`, `git mv`, `rename`, the trash commands,
+`rsync --remove-source-files`, `robocopy /mov`, `Move-Item` and `Rename-Item`, in every Agent that
+uses this policy. Moves that stay inside the workspace and commands that only read are unaffected.
+Relative paths start from the directory the runtime reports for the shell, which can differ from
+the workspace root. The [decision note](../../../../.agents/notes/implemented/bug-fix/2026-12-29-outside-workspace-move-approval.md)
+records the trade-offs.
+
 This is a usability guard, not operating-system isolation or proof of safety. Unmatched
 programs, script files, aliases, Git hooks and ambient configuration can still have arbitrary
-side effects. Shell filesystem access is not contained by this policy. SQLite protection,
+side effects, including moving files. Shell filesystem access is not contained by this policy. SQLite protection,
 disabled tools, install and role-specific guards can independently tighten the outcome.
 
 ## Shell sandbox
@@ -402,13 +417,18 @@ check at the last host-controlled handoff still matters for SDK callbacks,
 changed settings and resumed calls. TypeScript and lint alone cannot establish
 that an external client dispatched the exact arguments or executed only once.
 
-### Claude Code, Chat and local browser calls
+### Claude Code, Chat and local MCP calls
 
 | Entry | Who decides and waits | Final check |
 |---|---|---|
 | Claude Code | `claudeGate.ts` connects the SDK hook and permission callback to the same source resolution and decision. Concurrent callbacks with the same ID, caller, input and ask rule share one pending reply. | `mcpApproval.ts` checks the live source, mode, input and cancellation after consent. Each mounted MCP server checks and consumes the matching per-call grant through `request.params._meta['claudecode/toolUseId']` (server, tool, arguments and live policy recheck) before any `tools/call` handler runs. |
 | AI SDK Chat | `chatGate.ts` projects the tool settings into SDK registration and binds built-in tool execution directly. Main binds the final assistant message's answered calls to the continuation context, skipping spent approval IDs. | A manual call must match the approved SDK request and response, including the approval ID, call ID, tool and input. Execution consumes the answer once and records the approval ID in an in-process spent set (bounded to the 10,000 most recent IDs) so re-binding an unfinalized message cannot re-execute it within the same process; across restarts, normal terminal persistence transitions the tool part from approval-responded to output-available or output-error (a mid-execution crash before terminal persistence is outside this single-use bound). Unlike agent-session approvals (which latch mid-wait revocations through `watchMcpRevocation`), Chat approvals resume through stateless persisted continuations and check live server/tool availability at continuation execution time—disabling and re-enabling a source before the user answers does not permanently revoke the pending card. Script calls cannot manufacture a response. |
 | Local browser lease | ACP, Local Claude, Codex and Cursor supply the live mode to the same leased HTTP endpoint. Its `js` and `reset` calls use the shared decision and the same pending-reply checks as Claude. | The browser controller checks the lease, live turn, Agent, browser switch and read-only constraints. Ending the turn aborts a pending request. |
+| ACP redaction lease | Cherry uses the App component's live tool permissions and the session mode. Each settings patch needs a separate decision in Cherry. | The controller checks the session owner, active turn and enabled tool again after approval. Ending the turn or closing the lease cancels the wait. |
+
+A local MCP approval message records the user's decision. On approval it
+shows a settled decision even if the client reports execution in a separate
+message. The decision alone does not establish that the operation succeeded.
 
 `ToolApprovalRegistry` correlates pending answers and cancellation. The session
 runtime presents stream requests and persists separate message requests. Chat
@@ -445,10 +465,14 @@ confirmation. Active headless turns can call `agent_list`, `session_deliveries`,
 (outside `readonlyEventTurn`) `delegation_cancel`, while cross-session discovery,
 reads, renames, and new delegations stay marked `interactiveOnlyTools`.
 
+Native `read` also allows exact attachment files from the current user turn while
+that turn is active; the allowance expires with the turn and does not widen writes or
+unrelated outside reads.
+
 Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
 `autoApproveHeadlessTools` for their active headless turn. Pi can run native file
 edits within their allowed roots without a card (outside reads still require Auto or
-interactive approval). MCP tools use the same
+interactive approval, other than current-turn attachments). MCP tools use the same
 consent decision on authorized turns regardless of source. Tools with `autoApprove: false`
 require manual approval (`prompt`). Unattended turns block these calls both
 directly and through `codemode`, except in Full Access (`bypassPermissions`).
@@ -495,6 +519,10 @@ server settings.
 
 ### MCP approval contract
 
+[Official plugin tools](../plugin/README.md#mount-a-plugins-mcp-tools) require a mount on the calling Agent. Main rechecks the registration, mount, session, tool name, arguments and switches after approval and before dispatch. Only a request for roots needs a worktree. Skill reads and event watches retain the selected server’s identity across their own approval prompts. Removing and reselecting a server invalidates outstanding approvals. A plugin's own read-only annotation cannot grant automatic approval.
+
+Pi and [Claude Code subagents](https://code.claude.com/docs/en/sub-agents#available-tools) inherit their Agent's mounts and tool restrictions by default, just as they do for other MCP servers. Each call needs its own approval decision. In Claude Code, `PreToolUse` covers automatic approvals and `canUseTool` handles requests that need confirmation. The bridge consumes a matching, single-use grant before dispatch.
+
 The host resolves the mounted tool by its original identity in
 `toolApproval/mcpAccess.ts`. Main passes the resulting facts to `authorizeTool` in
 `toolApproval/toolDecision.ts`. The decision has no tool name or source input.
@@ -504,6 +532,12 @@ Once the session permits the call, an enabled tool follows this table.
 |---|---|---|
 | Automatic | Allow | Allow |
 | Manual | Ask, or deny without a responder | Allow |
+
+The App component marks `redaction_update` as requiring a fresh decision
+(`alwaysAsk`) in all modes, including Full Access. The automatic setting cannot
+override it. Plan permits only the two read operations, `redaction_status` and
+`redaction_overview`, subject to normal tool access. All three require an
+interactive turn and omit audit samples, raw values and rule text from results.
 
 Explicit SDK ask rules remain binding. A disabled tool, a missing grant or an
 interactive-only operation on a headless turn cannot be authorized by changing
@@ -670,7 +704,7 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 | Manual MCP tool | Uses the shared [MCP approval contract](#mcp-approval-contract). |
 | Full Access | Skips ordinary prompts. PreToolUse still enforces disabled tools and interaction requirements when the SDK skips the callback. |
 | Accept Edits | Native edits escalated by the SDK require a response. MCP tools retain their saved choice. |
-| No interactive responder | Manual calls that require a response are denied even for background agents. |
+| No interactive responder | An approval is denied when no responder is available (`userResponse === 'unavailable'`), when an ordinary main-agent request arrives after its turn ended, or when no approval emitter is bound. Only ordinary headless-turn requests auto-allow through the attendance shortcut. Subagent calls that reach the callback follow the root session's permission mode. When a subagent call needs approval and an interactive responder is available, the prompt appears as an independent message. |
 | `disabledTools` | Applies to discovery and warm calls, including aliases and wildcards. |
 | Explicit `updatedInput` | A changed MCP argument invalidates the grant. Other tool types have their own validation. |
 | OAuth authentication challenge | The URL transport can resend a request rejected before acceptance after credentials are reloaded or authorization completes, within the same approval (`src/main/ai/mcp/connections/ExternalMcpConnection.ts:260`). |

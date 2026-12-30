@@ -4,7 +4,6 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import type { UpdateInfo } from 'builder-util-runtime'
 import type * as ReactI18nextModule from 'react-i18next'
-import type * as StreamdownModule from 'streamdown'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
@@ -80,11 +79,6 @@ vi.mock('react-i18next', async (importOriginal) => ({
           : key
     }
   })
-}))
-
-vi.mock('streamdown', async (importOriginal) => ({
-  ...(await importOriginal<typeof StreamdownModule>()),
-  Streamdown: ({ children }: { children: React.ReactNode }) => <div>{children}</div>
 }))
 
 // Forwards alt so empty-alt decorative logos stay hidden even without the wrapper.
@@ -294,13 +288,13 @@ describe('AboutSettings repository entry', () => {
     [
       'zh-CN',
       'https://cherryai.com.cn',
-      'https://enterprise.cherry-ai.com',
+      'https://enterprise.cherryai.com.cn/',
       'https://cherryai.com.cn/docs/zh-cn/contact-us/editions-comparison/'
     ],
     [
       'zh-TW',
       'https://cherryai.com.cn',
-      'https://enterprise.cherry-ai.com',
+      'https://enterprise.cherryai.com.cn/',
       'https://cherryai.com.cn/docs/zh-cn/contact-us/editions-comparison/'
     ],
     [

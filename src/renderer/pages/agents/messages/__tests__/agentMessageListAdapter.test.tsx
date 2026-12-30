@@ -17,6 +17,7 @@ import type { Topic } from '@renderer/types/topic'
 import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import { createContextHandoffPart } from '@shared/data/types/uiParts'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -198,6 +199,23 @@ vi.mock('@renderer/services/ExportService', () => ({
   messagesToMarkdown: vi.fn(async () => 'markdown')
 }))
 
+vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', () => ({
+  CherryCloudModelSelector: ({
+    trigger,
+    onSelect
+  }: {
+    trigger?: React.ReactNode
+    onSelect?: (model: { id: string; name: string; providerId: string }) => void
+  }) => (
+    <div data-testid="mock-model-selector">
+      {trigger}
+      <button type="button" onClick={() => onSelect?.({ id: 'p2::m2', name: 'Recovery Model', providerId: 'p2' })}>
+        Pick recovery model
+      </button>
+    </div>
+  )
+}))
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key
@@ -289,6 +307,36 @@ describe('useAgentMessageListProviderValue', () => {
       sourceSessionId: 'fork-timeline',
       messageId: 'run'
     })
+  })
+
+  it('deletes the stored Agent reply when its toolbar belongs to a later timeline segment', async () => {
+    const run: CherryUIMessage = {
+      id: 'run',
+      role: 'assistant',
+      metadata: { status: 'success' },
+      partIds: ['before', 'after'],
+      partPositions: [1, 3],
+      parts: [
+        { type: 'text', text: 'Before' },
+        { type: 'text', text: 'After' }
+      ]
+    }
+    const steer: CherryUIMessage = { id: 'steer', role: 'user', timeline: { pos: 2 }, parts: [] }
+    const deleteMessage = vi.fn()
+    const { result } = renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic: { id: 'agent-session:delete-timeline', name: 'Timeline' } as Topic,
+        messages: [run, steer],
+        partsByMessageId: { run: run.parts, steer: steer.parts },
+        isLoading: false,
+        messageNavigation: 'none',
+        deleteMessage
+      })
+    )
+    const finalSegment = result.current.state.messages.find((message) => message.isRunBoundary)!
+    expect(finalSegment.id).not.toBe(run.id)
+    await result.current.actions.deleteMessage?.(finalSegment.id)
+    expect(deleteMessage).toHaveBeenCalledExactlyOnceWith(run.id)
   })
 
   it('routes an approval on a later display segment to its original Run', async () => {
@@ -469,7 +517,11 @@ describe('useAgentMessageListProviderValue', () => {
             messages: []
           } as unknown as Topic,
           messages: [],
-          historyActions: { 'selected-message': { fork: null, edit: 'invalid_target' } },
+          historyActions: {
+            'selected-message': { fork: null, edit: 'invalid_target' },
+            'pending-message': { fork: 'not_turn_boundary', edit: 'invalid_target' },
+            'refused-message': { fork: 'not_turn_boundary', edit: 'invalid_target' }
+          },
           partsByMessageId: {},
           isLoading: false,
           messageNavigation: 'anchor'
@@ -497,12 +549,24 @@ describe('useAgentMessageListProviderValue', () => {
         visible: true,
         enabled: true
       })
-      expect(capability.availability({ ...selectedMessage, status: 'pending' })).toEqual({
+      expect(capability.availability({ ...selectedMessage, status: 'pending' })).toMatchObject({
+        visible: true,
+        enabled: true
+      })
+      expect(capability.availability({ ...selectedMessage, id: 'pending-message', status: 'pending' })).toEqual({
         visible: true,
         enabled: false,
         reason: 'agent_session_fork.not_turn_boundary'
       })
-      expect(capability.availability({ ...selectedMessage, role: 'user' })).toBe(false)
+      expect(capability.availability({ ...selectedMessage, id: 'refused-message', status: 'success' })).toEqual({
+        visible: true,
+        enabled: false,
+        reason: 'agent_session_fork.not_turn_boundary'
+      })
+      expect(capability.availability({ ...selectedMessage, role: 'user' })).toMatchObject({
+        visible: true,
+        enabled: true
+      })
       expect(ipcApiRequest).not.toHaveBeenCalled()
       const action = value!.actions.forkSession!.run('selected-message')
       if (scenario === 'unexpected') {
@@ -808,6 +872,10 @@ describe('useAgentMessageListProviderValue', () => {
     })
 
     expect(value?.actions.resolvePath?.('dist/report.md')).toBe('/tmp/workspace/dist/report.md')
+    expect(value?.actions.resolvePath?.('./report:42')).toBe('/tmp/workspace/report:42')
+    expect(value?.actions.resolvePath?.('./report(final)[v2].ts')).toBe('/tmp/workspace/report(final)[v2].ts')
+    expect(value?.actions.resolvePath?.('./file#L42')).toBe('/tmp/workspace/file#L42')
+    expect(() => value?.actions.resolvePath?.('./notes\0.md')).toThrow()
 
     void value?.actions.openPath?.('dist/report.md')
     expect(ipcApiRequest).toHaveBeenCalledWith('ai.agent.session.open_path', {
@@ -820,6 +888,13 @@ describe('useAgentMessageListProviderValue', () => {
     expect(ipcApiRequest).toHaveBeenLastCalledWith('file.get_metadata', {
       kind: 'path',
       path: '/tmp/workspace/dist/report.md'
+    })
+
+    ipcApiRequest.mockResolvedValueOnce({ kind: 'file' })
+    await expect(value?.actions.isDirectory?.('./report:42')).resolves.toBe(false)
+    expect(ipcApiRequest).toHaveBeenLastCalledWith('file.get_metadata', {
+      kind: 'path',
+      path: '/tmp/workspace/report:42'
     })
 
     ipcApiRequest.mockResolvedValueOnce({ kind: 'directory' })
@@ -1022,6 +1097,108 @@ describe('useAgentMessageListProviderValue', () => {
     }
   })
 
+  it('hides legacy approved parked approval cards while preserving denied, answered-question, pending, dynamic, and completed rows', () => {
+    const topic = {
+      id: 'agent-session:legacy-approval',
+      assistantId: 'agent-1',
+      name: 'Agent session',
+      lastActivityAt: '2026-01-01T00:00:00.000Z',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      messages: []
+    } as Topic
+    const legacyPart = {
+      type: 'tool-Bash',
+      toolCallId: 'call-legacy',
+      state: 'approval-responded',
+      input: { command: 'echo legacy' },
+      approval: { id: 'approval-legacy', approved: true }
+    }
+    const messages = [
+      {
+        id: 'legacy-card',
+        role: 'assistant',
+        parts: [legacyPart],
+        metadata: { createdAt: '2026-01-01T00:00:00.000Z', status: 'success' }
+      },
+      {
+        id: 'pending-card',
+        role: 'assistant',
+        parts: [{ ...legacyPart, state: 'approval-requested', approval: { id: 'approval-pending' } }],
+        metadata: { createdAt: '2026-01-01T00:00:01.000Z', status: 'success' }
+      },
+      {
+        id: 'denied-card',
+        role: 'assistant',
+        parts: [
+          {
+            ...legacyPart,
+            toolCallId: 'call-denied',
+            approval: { id: 'approval-denied', approved: false, reason: 'not allowed' }
+          }
+        ],
+        metadata: { createdAt: '2026-01-01T00:00:01.500Z', status: 'success' }
+      },
+      {
+        id: 'answered-question-card',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-AskUserQuestion',
+            toolCallId: 'call-question',
+            state: 'approval-responded',
+            input: {
+              questions: [
+                { question: 'Continue?', header: 'Confirm', options: [{ label: 'Yes' }], multiSelect: false }
+              ],
+              answers: { Confirm: 'Yes' }
+            },
+            approval: { id: 'approval-question', approved: true }
+          }
+        ],
+        metadata: { createdAt: '2026-01-01T00:00:01.750Z', status: 'success' }
+      },
+      {
+        id: 'dynamic-tool-card',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'Bash',
+            toolCallId: 'call-dynamic',
+            state: 'approval-responded',
+            input: { command: 'echo dynamic' },
+            approval: { id: 'approval-dynamic', approved: true }
+          }
+        ],
+        metadata: { createdAt: '2026-01-01T00:00:02.000Z', status: 'success' }
+      },
+      {
+        id: 'completed-card',
+        role: 'assistant',
+        parts: [{ ...legacyPart, toolCallId: 'call-done', state: 'output-available', output: { content: 'ok' } }],
+        metadata: { createdAt: '2026-01-01T00:00:03.000Z', status: 'success' }
+      }
+    ] as CherryUIMessage[]
+    const partsByMessageId = Object.fromEntries(messages.map((message) => [message.id, message.parts ?? []]))
+    const { result } = renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic,
+        messages,
+        partsByMessageId,
+        isLoading: false,
+        messageNavigation: 'none'
+      })
+    )
+    expect(result.current.state.messages.map((message) => message.id)).toEqual([
+      'pending-card',
+      'denied-card',
+      'answered-question-card',
+      'dynamic-tool-card',
+      'completed-card'
+    ])
+  })
+
   it('renders terminal fallbacks in both current and sealed history layers', () => {
     const topic = {
       id: 'agent-session:session-1',
@@ -1186,7 +1363,7 @@ describe('useAgentMessageListProviderValue', () => {
     ])
   })
 
-  describe('Agent delete presentation policy', () => {
+  describe('Agent delete policy', () => {
     const topic = {
       id: 'agent-session:policy',
       assistantId: 'agent-1',
@@ -1214,16 +1391,18 @@ describe('useAgentMessageListProviderValue', () => {
       )
     }
 
-    it('allows deletion presentation for the returned user item', () => {
+    it('leaves user-message confirmation to the regular preference', () => {
       const { result } = renderPolicyAdapter()
       const user = result.current.state.messages.find((message) => message.role === 'user')!
-      expect(result.current.actions.canDeleteMessage?.(user)).toBe(true)
+      expect(result.current.actions.getDeleteMessageConfirmationDescription?.(user)).toBeUndefined()
     })
 
-    it('denies deletion presentation for the returned assistant item', () => {
+    it('requires a context warning for individual assistant-reply deletion', () => {
       const { result } = renderPolicyAdapter()
       const assistant = result.current.state.messages.find((message) => message.role === 'assistant')!
-      expect(result.current.actions.canDeleteMessage?.(assistant)).toBe(false)
+      expect(result.current.actions.getDeleteMessageConfirmationDescription?.(assistant)).toBe(
+        'agent.session.message.delete_context_warning'
+      )
       expect(result.current.actions.deleteMessage).toBeDefined()
     })
 
@@ -1517,6 +1696,248 @@ describe('useAgentMessageListProviderValue', () => {
       } finally {
         release()
       }
+    })
+  })
+
+  describe('renderCompactionRecoveryActions', () => {
+    const topic = { id: 'agent-session:session-compact', name: 'Session', messages: [] } as unknown as Topic
+    const userMessage: CherryUIMessage = {
+      id: 'user-long',
+      role: 'user',
+      parts: [{ type: 'text', text: 'Very long prompt' }]
+    }
+    const assistantMessage: CherryUIMessage = {
+      id: 'assistant-failed',
+      role: 'assistant',
+      parts: [],
+      metadata: { status: 'error', parentId: 'user-long' }
+    }
+    const assistantItem = {
+      id: 'assistant-failed:slice',
+      sourceMessageId: 'assistant-failed',
+      parentId: null,
+      role: 'assistant',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'error'
+    } as MessageListItem
+
+    it('wires retry, edit & trim, and switch model and stops click propagation', async () => {
+      const startEditing = vi.fn(async () => {})
+      const retryMessage = vi.fn(async () => true)
+      const onModelSelect = vi.fn(async () => {})
+      const parentClick = vi.fn()
+
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages: [userMessage, assistantMessage],
+          historyActions: { 'user-long': { edit: null, fork: 'not_turn_boundary' } },
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'none',
+          startEditing,
+          retryMessage,
+          onModelSelect
+        })
+      )
+
+      render(<div onClick={parentClick}>{result.current.actions.renderCompactionRecoveryActions?.(assistantItem)}</div>)
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'agent.compaction_recovery.retry' }).click()
+      })
+      expect(retryMessage).toHaveBeenCalledExactlyOnceWith('user-long', 'assistant-failed')
+      expect(parentClick).not.toHaveBeenCalled()
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'agent.compaction_recovery.edit_trim' }).click()
+      })
+      expect(startEditing).toHaveBeenCalledExactlyOnceWith('user-long')
+      expect(parentClick).not.toHaveBeenCalled()
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'Pick recovery model' }).click()
+      })
+      expect(onModelSelect).toHaveBeenCalledExactlyOnceWith({ id: 'p2::m2', name: 'Recovery Model', providerId: 'p2' })
+      expect(parentClick).not.toHaveBeenCalled()
+    })
+
+    it('keeps retry and edit buttons visible and disabled without clear hint when editBusy is true', () => {
+      const startEditing = vi.fn(async () => {})
+      const retryMessage = vi.fn(async () => true)
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages: [userMessage, assistantMessage],
+          historyActions: { 'user-long': { edit: null, fork: 'not_turn_boundary' } },
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'none',
+          editBusy: true,
+          startEditing,
+          retryMessage,
+          onModelSelect: vi.fn(async () => {})
+        })
+      )
+
+      render(<>{result.current.actions.renderCompactionRecoveryActions?.(assistantItem)}</>)
+
+      const retryButton = screen.getByRole('button', { name: 'agent.compaction_recovery.retry' })
+      const editButton = screen.getByRole('button', { name: 'agent.compaction_recovery.edit_trim' })
+      const switchModelButton = screen.getByRole('button', { name: 'agent.compaction_recovery.switch_model' })
+
+      expect(retryButton).toBeDisabled()
+      expect(editButton).toBeDisabled()
+      expect(switchModelButton).toBeDisabled()
+      expect(screen.queryByText('agent.compaction_recovery.clear_hint')).not.toBeInTheDocument()
+
+      retryButton.click()
+      editButton.click()
+      expect(retryMessage).not.toHaveBeenCalled()
+      expect(startEditing).not.toHaveBeenCalled()
+    })
+
+    it('disables all recovery actions while actively editing even when editBusy is false', () => {
+      const startEditing = vi.fn(async () => {})
+      const retryMessage = vi.fn(async () => true)
+      const onModelSelect = vi.fn(async () => {})
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages: [userMessage, assistantMessage],
+          historyActions: { 'user-long': { edit: null, fork: 'not_turn_boundary' } },
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'none',
+          editBusy: false,
+          isEditing: true,
+          startEditing,
+          retryMessage,
+          onModelSelect
+        })
+      )
+
+      render(<>{result.current.actions.renderCompactionRecoveryActions?.(assistantItem)}</>)
+
+      const retryButton = screen.getByRole('button', { name: 'agent.compaction_recovery.retry' })
+      const editButton = screen.getByRole('button', { name: 'agent.compaction_recovery.edit_trim' })
+      const switchModelButton = screen.getByRole('button', { name: 'agent.compaction_recovery.switch_model' })
+
+      expect(retryButton).toBeDisabled()
+      expect(editButton).toBeDisabled()
+      expect(switchModelButton).toBeDisabled()
+      expect(screen.queryByText('agent.compaction_recovery.clear_hint')).not.toBeInTheDocument()
+
+      retryButton.click()
+      editButton.click()
+      screen.getByRole('button', { name: 'Pick recovery model' }).click()
+      expect(retryMessage).not.toHaveBeenCalled()
+      expect(startEditing).not.toHaveBeenCalled()
+      expect(onModelSelect).not.toHaveBeenCalled()
+    })
+
+    it('hides retry and edit buttons and shows clear hint when edit is unavailable', () => {
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages: [userMessage, assistantMessage],
+          historyActions: {
+            'user-long': { edit: 'checkpoint_unsupported', fork: 'unsupported_checkpoint' }
+          },
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'none',
+          editBusy: false,
+          startEditing: vi.fn(async () => {}),
+          retryMessage: vi.fn(async () => true),
+          onModelSelect: vi.fn(async () => {})
+        })
+      )
+
+      render(<>{result.current.actions.renderCompactionRecoveryActions?.(assistantItem)}</>)
+
+      expect(screen.queryByRole('button', { name: 'agent.compaction_recovery.retry' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'agent.compaction_recovery.edit_trim' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'agent.compaction_recovery.switch_model' })).toBeEnabled()
+      expect(screen.getByText('agent.compaction_recovery.clear_hint')).toBeInTheDocument()
+    })
+  })
+
+  describe('in-flight context handoff anchoring', () => {
+    const topic = {
+      id: 'agent-session:handoff-anchor',
+      assistantId: 'agent-b',
+      name: 'Handoff',
+      messages: []
+    } as unknown as Topic
+    const inFlight = {
+      mode: 'full' as const,
+      fromAgent: { id: 'agent-a', name: 'Agent A' },
+      toAgent: { id: 'agent-b', name: 'Agent B' }
+    }
+    const persisted = {
+      mode: 'delta' as const,
+      fromAgent: { id: 'agent-a', name: 'Agent A' },
+      toAgent: { id: 'agent-b', name: 'Agent B' },
+      deltaMessageCount: 2
+    }
+
+    it('projects inFlightHandoff onto the target user message, clears it on rerender, and preserves persisted data-handoff', () => {
+      const messages: CherryUIMessage[] = [
+        { id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'earlier' }] },
+        { id: 'user-2', role: 'user', parts: [{ type: 'text', text: 'check this plan' }] }
+      ]
+      const partsByMessageId = {
+        'user-1': messages[0].parts,
+        'user-2': messages[1].parts
+      }
+
+      type HookProps = {
+        nextMessages: CherryUIMessage[]
+        nextParts: Record<string, CherryUIMessage['parts']>
+        inFlightHandoff?: { messageId: string; handoff: typeof inFlight }
+      }
+      const initialProps: HookProps = {
+        nextMessages: messages,
+        nextParts: partsByMessageId,
+        inFlightHandoff: { messageId: 'user-2', handoff: inFlight }
+      }
+      const { result, rerender } = renderHook(
+        ({ nextMessages, nextParts, inFlightHandoff }: HookProps) =>
+          useAgentMessageListProviderValue({
+            topic,
+            messages: nextMessages,
+            partsByMessageId: nextParts,
+            isLoading: false,
+            messageNavigation: 'none',
+            inFlightHandoff
+          }),
+        { initialProps }
+      )
+
+      expect(result.current.state.messages[0].contextHandoff).toBeUndefined()
+      expect(result.current.state.messages[1].contextHandoff).toEqual(inFlight)
+
+      // Clearing inFlightHandoff on the same message rows must invalidate the cached item.
+      rerender({ nextMessages: messages, nextParts: partsByMessageId, inFlightHandoff: undefined })
+      expect(result.current.state.messages[1].contextHandoff).toBeUndefined()
+
+      // A persisted data-handoff part always takes precedence over any in-flight fallback.
+      const committedMessages: CherryUIMessage[] = [
+        messages[0],
+        {
+          id: 'user-2',
+          role: 'user',
+          parts: [{ type: 'text', text: 'check this plan' }, createContextHandoffPart(persisted)]
+        }
+      ]
+      rerender({
+        nextMessages: committedMessages,
+        nextParts: { 'user-1': committedMessages[0].parts, 'user-2': committedMessages[1].parts },
+        inFlightHandoff: { messageId: 'user-2', handoff: inFlight }
+      })
+      expect(result.current.state.messages[1].contextHandoff).toEqual(persisted)
     })
   })
 })

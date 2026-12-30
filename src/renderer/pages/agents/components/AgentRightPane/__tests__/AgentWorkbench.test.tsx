@@ -8,9 +8,6 @@ import { type PropsWithChildren, type ReactNode, StrictMode, useEffect, useSyncE
 import { SWRConfig } from 'swr'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import {
@@ -22,13 +19,17 @@ import type { RightPaneSizingPolicy } from '@renderer/components/chat/shell/Righ
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
 import { useCommandContextKey } from '@renderer/hooks/command'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@renderer/hooks/plugins/pluginScope'
 import { TabIdContext, TabRouteActiveContext, TabsContext, type TabsContextValue } from '@renderer/hooks/tab'
 import enUs from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
 import type * as RendererIpc from '@renderer/ipc'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@renderer/utils/agentPluginSlots'
 import { isMac } from '@renderer/utils/platform'
-import { agentWorkbenchTabGroupsKey } from '@shared/data/cache/agentWorkbenchTabGroups'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
+import { agentWorkbenchMaximizedKey, agentWorkbenchTabGroupsKey } from '@shared/data/cache/agentWorkbenchTabGroups'
 import type {
   AgentWorkbenchConfig,
   AgentWorkbenchHintsConfig,
@@ -405,6 +406,9 @@ function PanelStateProbe() {
       <output data-testid="probe-panel-id">{panel.activePanelId ?? ''}</output>
       <output data-testid="probe-maximized">{String(panel.presentationMaximized)}</output>
       <output data-testid="probe-maximized-group">{workbench?.dockState.maximizedGroup ?? 'none'}</output>
+      <output data-testid="probe-conversation-selected">
+        {String(Boolean(workbench?.dockState.conversationSelected))}
+      </output>
       <output data-testid="probe-right-keys">{workbench?.dockState.orderByGroup.right.join(',') ?? ''}</output>
       <output data-testid="probe-bottom-keys">{workbench?.dockState.orderByGroup.bottom.join(',') ?? ''}</output>
       <output data-testid="probe-right-active">{workbench?.dockState.activeKeyByGroup.right ?? ''}</output>
@@ -422,6 +426,7 @@ const testPluginHostBridge: PluginUiHostBridge = {
   invokeRpc: async () => null,
   subscribeEvent: () => () => {},
   usePersistCache: (_pluginId, _key, initialValue) => [initialValue, () => {}] as const,
+  useSharedCache: (_pluginId, _key, initialValue) => [initialValue, () => {}] as const,
   useContextKey: () => {},
   useTranslation: () => ({ t: (key) => key })
 }
@@ -646,6 +651,24 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       await new Promise(requestAnimationFrame)
       expect(files).not.toHaveFocus()
     })
+
+    it('closes the middle-clicked tab without activating it', async () => {
+      const { user, pane } = await openFilesAndNewTab()
+      const files = pane.getByRole('tab', { name: 'Files', selected: false })
+      const newTab = pane.getByRole('tab', { name: 'New tab', selected: true })
+
+      await user.pointer({ target: files, keys: '[MouseMiddle]' })
+
+      expect(files).not.toBeInTheDocument()
+      expect(newTab).toHaveAttribute('aria-selected', 'true')
+
+      await user.pointer({ target: newTab, keys: '[MouseMiddle]' })
+
+      expect(newTab).not.toBeInTheDocument()
+      expect(
+        screen.getByTestId(group === 'right' ? 'agent-workbench-toggle' : 'agent-workbench-bottom-toggle')
+      ).toHaveAttribute('aria-pressed', 'false')
+    })
   })
 
   it('AC2: zero-tab launcher uses unified header without Back; + opens closable New tab; original tab/close return; terminal menu creates new terminal; More omits stale cleanup', async () => {
@@ -827,6 +850,26 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     fireEvent.click(screen.getByTestId('agent-resources-plus'))
     expect(screen.getByTestId('probe-right-active')).toHaveTextContent('new-tab:right')
     expect(overlay).toHaveFocus()
+  })
+
+  it('focuses the bottom launcher while the right terminal dock hint stays open', async ({ onTestFinished }) => {
+    onTestFinished(() => browserRuntime.close('session-wb'))
+    const user = userEvent.setup()
+    render(<TestWorkbenchHarness />)
+    await user.click(screen.getByTestId('agent-workbench-bottom-toggle'))
+    await user.click(within(screen.getByTestId('bottom-pane')).getByTestId('workbench-tool-tile-browser'))
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
+    const hint = await screen.findByTestId('workbench-terminal-dock-hint')
+
+    screen.getByTestId('agent-bottom-resources-plus').focus()
+    await user.keyboard('{Enter}')
+    const launcher = within(screen.getByTestId('bottom-pane')).getByTestId('agent-workbench-launcher')
+    expect(hint).toBeVisible()
+    expect(launcher).toHaveFocus()
+    await user.keyboard('b')
+    expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent(/^browser:/)
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent(/^terminal:/)
   })
 
   it('hands focus to New tab when leaving the terminal dock hint', async () => {
@@ -1286,20 +1329,24 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     }
   )
 
-  it('retains the same sandboxed frame while its workbench tab is hidden', async () => {
+  it('retains the same sandboxed frame while its workbench tab is hidden', async ({ onTestFinished }) => {
     const user = userEvent.setup()
-    customPluginDisposables.push(
-      uiPluginRegistry.registerManifest({
-        id: 'fixture.web',
-        engines: { cherry: 1 },
-        execution: 'sandboxed-ui',
-        contributes: {
-          panels: [
-            { id: 'preview', title: 'Preview', view: { mode: 'webview', entry: '<p>Preview</p>', whenHidden: 'keep' } }
-          ]
-        }
-      })
-    )
+    const id = 'fixture.web'
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValueOnce({
+      id,
+      engines: { cherry: 1 },
+      execution: 'sandboxed-ui',
+      contributes: {
+        panels: [
+          { id: 'preview', title: 'Preview', view: { mode: 'webview', entry: '<p>Preview</p>', whenHidden: 'keep' } }
+        ]
+      }
+    })
+    onTestFinished(async () => {
+      request.mockRestore()
+      await uiPluginRegistry.sync({ id, installState: 'installed-disabled' })
+    })
+    await uiPluginRegistry.sync({ id, installState: 'installed-enabled' })
     render(<TestWorkbenchHarness />)
     await user.click(screen.getByTestId('agent-workbench-toggle'))
     await user.click(screen.getByTestId('workbench-tool-tile-plugin.fixture.web.preview'))
@@ -2424,5 +2471,151 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     })
     expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
     expect(screen.getByTestId('right-session-list')).toBeVisible()
+  })
+
+  it('remembers per-session maximized group and conversation selection in memory cache across session switches', async () => {
+    const user = userEvent.setup()
+    function Actions() {
+      const workbench = useOptionalAgentWorkbench()
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="test-open-changes-right"
+            onClick={() => workbench?.openTool('changes', { group: 'right' })}
+          />
+          <button
+            type="button"
+            data-testid="test-open-changes-bottom"
+            onClick={() => workbench?.openTool('changes', { group: 'bottom' })}
+          />
+          <button
+            type="button"
+            data-testid="test-maximize-bottom"
+            onClick={() => workbench?.toggleGroupMaximized('bottom')}
+          />
+        </>
+      )
+    }
+
+    const { rerender } = render(<TestWorkbenchHarness sessionId="session-mem-a" extraChildren={<Actions />} />)
+
+    // Session A: open changes in right group, maximize it, and pin Conversation tab
+    await user.click(screen.getByTestId('test-open-changes-right'))
+    await user.click(screen.getByRole('button', { name: enUs['common.maximize'] }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('right')
+
+    await user.click(screen.getByRole('button', { name: enUs['agent.session.group.conversation'] }))
+    expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('true')
+    expect(cacheService.get(agentWorkbenchMaximizedKey('session-mem-a'))).toEqual({
+      maximizedGroup: 'right',
+      conversationSelected: true
+    })
+
+    // Switch to Session B: starts unmaximized, then maximize its bottom group
+    rerender(<TestWorkbenchHarness sessionId="session-mem-b" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('none')
+    expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('false')
+
+    await user.click(screen.getByTestId('test-open-changes-bottom'))
+    await user.click(screen.getByTestId('test-maximize-bottom'))
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('bottom')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+    expect(cacheService.get(agentWorkbenchMaximizedKey('session-mem-b'))).toEqual({
+      maximizedGroup: 'bottom',
+      conversationSelected: false
+    })
+
+    // Switch back to Session A: restores right maximization and selected Conversation tab
+    rerender(<TestWorkbenchHarness sessionId="session-mem-a" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('right')
+    expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('true')
+
+    // Switch back to Session B: restores bottom maximization without disturbing right panel
+    rerender(<TestWorkbenchHarness sessionId="session-mem-b" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('bottom')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+    expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('false')
+
+    // Switch back to Session A and minimize: remembers minimized state on subsequent switches
+    rerender(<TestWorkbenchHarness sessionId="session-mem-a" extraChildren={<Actions />} />)
+    await user.click(screen.getByRole('button', { name: enUs['common.minimize'] }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('none')
+    expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('false')
+    expect(cacheService.get(agentWorkbenchMaximizedKey('session-mem-a'))).toBeNull()
+
+    rerender(<TestWorkbenchHarness sessionId="session-mem-b" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('bottom')
+
+    rerender(<TestWorkbenchHarness sessionId="session-mem-a" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('none')
+  })
+
+  it('keeps right-pane maximization intact when switching directly between two maximized right sessions', async () => {
+    const user = userEvent.setup()
+    function Actions() {
+      const workbench = useOptionalAgentWorkbench()
+      return (
+        <button
+          type="button"
+          data-testid="test-open-changes-right"
+          onClick={() => workbench?.openTool('changes', { group: 'right' })}
+        />
+      )
+    }
+
+    const { rerender } = render(<TestWorkbenchHarness sessionId="session-both-a" extraChildren={<Actions />} />)
+    await user.click(screen.getByTestId('test-open-changes-right'))
+    await user.click(screen.getByRole('button', { name: enUs['common.maximize'] }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+
+    rerender(<TestWorkbenchHarness sessionId="session-both-b" extraChildren={<Actions />} />)
+    await user.click(screen.getByTestId('test-open-changes-right'))
+    await user.click(screen.getByRole('button', { name: enUs['common.maximize'] }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+
+    // Switch directly between two right-maximized sessions with distinct session-scoped instanceKeys
+    rerender(<TestWorkbenchHarness sessionId="session-both-a" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('right')
+
+    rerender(<TestWorkbenchHarness sessionId="session-both-b" extraChildren={<Actions />} />)
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('right')
+  })
+
+  it('restores cached maximized state once a deferred restored tab becomes available', async () => {
+    cacheService.setShared(agentWorkbenchTabGroupsKey('session-async-max'), {
+      rightKeys: ['files'],
+      bottomKeys: [],
+      rightActiveKey: 'files',
+      bottomActiveKey: null,
+      rightOpen: true,
+      bottomOpen: false
+    })
+    cacheService.set(agentWorkbenchMaximizedKey('session-async-max'), {
+      maximizedGroup: 'right',
+      conversationSelected: true
+    })
+
+    const { rerender } = render(<TestWorkbenchHarness sessionId="session-async-max" workspacePath={null} />)
+    expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('none')
+
+    rerender(<TestWorkbenchHarness sessionId="session-async-max" workspacePath="/tmp/workbench-ws" />)
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('files')
+      expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+      expect(screen.getByTestId('probe-maximized-group')).toHaveTextContent('right')
+      expect(screen.getByTestId('probe-conversation-selected')).toHaveTextContent('true')
+    })
   })
 })

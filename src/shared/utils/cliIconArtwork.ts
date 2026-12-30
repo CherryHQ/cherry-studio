@@ -27,6 +27,7 @@ export const CLI_ICON_ARTWORK = {
   [CodeCli.MINIMAX_CODE]: { asset: 'providers/minimax', viewBox: '24 24 72 72', insetTile: 'monochrome' },
   cline: { asset: 'general/cline-cli' },
   kilo: { asset: 'general/kilo-cli' },
+  mimocode: { asset: 'general/mimocode-cli' },
   goose: { asset: 'general/goose-cli' },
   'codebuddy-code': { asset: 'general/codebuddy-code-cli', tile: true },
   'command-code': { asset: 'general/command-code-cli', tile: true },
@@ -51,7 +52,8 @@ export const CLI_ICON_ARTWORK = {
   'qoder-global': { asset: 'general/qoder-cli' },
   kiro: { asset: 'general/kiro-cli', tile: true },
   trae: { asset: 'general/trae-cli' },
-  atomcode: { asset: 'general/atomcode-cli' }
+  atomcode: { asset: 'general/atomcode-cli' },
+  maki: { asset: 'general/maki-cli' }
 } as const satisfies Record<string, CliIconArtwork>
 
 export type CliIconAsset = (typeof CLI_ICON_ARTWORK)[keyof typeof CLI_ICON_ARTWORK]['asset']

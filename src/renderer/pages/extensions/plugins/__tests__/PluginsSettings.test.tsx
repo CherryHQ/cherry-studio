@@ -6,14 +6,16 @@ import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
 import { ipcApi } from '@renderer/ipc'
-import type * as BuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
+import {
+  readPluginUiPersistCacheValue,
+  setPluginUiPersistCacheValue
+} from '@renderer/services/plugins/pluginUiPersistCache'
 import {
   attachPluginI18nBridge,
   clearPluginUiPersistCache,
@@ -21,7 +23,9 @@ import {
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import type { McpComponentAccess, ComponentChange } from '@shared/data/types/mcpServer'
+import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
 import { ExtensionsLayout } from '../../ExtensionsLayout'
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
@@ -56,8 +60,8 @@ vi.mock('@renderer/components/VirtualList', () => ({
 }))
 
 vi.mock('@tanstack/react-router', () => ({
-  Outlet: () => <PluginSettingsDetail pluginId="builtin.github" />,
-  useLocation: () => ({ pathname: '/app/marketplace/plugins/builtin.github' }),
+  Outlet: () => <PluginSettingsDetail pluginId="cherry.github" />,
+  useLocation: () => ({ pathname: '/app/marketplace/plugins/cherry.github' }),
   useSearch: () => ({}),
   useNavigate: () => navigateMock
 }))
@@ -131,10 +135,6 @@ vi.mock('@renderer/ipc', () => ({
   }
 }))
 
-vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
-  getBuiltinUiPlugins: vi.fn(() => [])
-}))
-
 function renderWithSWR(ui: ReactElement, cache: Map<string, unknown> = new Map()) {
   return render(<SWRConfig value={{ provider: () => cache as any, dedupingInterval: 0 }}>{ui}</SWRConfig>)
 }
@@ -154,40 +154,139 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await i18n.changeLanguage('en-US')
   })
 
-  it('dispatches the CLI docs link through the extensions host while GitHub is disabled', async () => {
-    const { getBuiltinUiPlugins } = await vi.importActual<typeof BuiltinUiPlugins>(
-      '@renderer/services/plugins/registerBuiltinUiPlugins'
-    )
+  it('shows a busy update in settings and retries the approved version without downloading it again', async () => {
     const user = userEvent.setup()
-    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
-      if (route === 'plugin.list' || route === 'plugin.catalog') {
-        return [
-          {
-            id: 'builtin.github',
-            version: '1.0.0',
-            builtin: true,
-            installState: 'installed-disabled',
-            runtimeState: 'dormant',
-            generation: 1,
-            source: 'builtin',
-            display: { displayName: 'GitHub' },
-            skills: [],
-            mcpServers: []
-          }
-        ]
+    const base = { version: '1.0.0', digest: 'f'.repeat(128) }
+    let updated = false
+    const pluginId = 'cherry.github'
+    const item = () => ({
+      id: pluginId,
+      version: updated ? '1.1.0' : base.version,
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: updated ? 2 : 1,
+      source: 'remote',
+      display: { displayName: 'GitHub' },
+      skills: [],
+      mcpServers: [],
+      official: {
+        digest: updated ? 'a'.repeat(128) : base.digest,
+        hostAccess: ['agent.context.provide'],
+        denied: ['agent.context.provide'],
+        pending: updated ? undefined : { version: '1.1.0', timing: 'busy' }
       }
+    })
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [item()]
+      if (route === 'plugin.get') return item()
+      if (route === 'plugin.official.retry_update') {
+        updated = true
+        return item()
+      }
+      if (route === 'plugin.settings.get') return { generation: 1, values: {} }
+      return undefined
+    }) as typeof ipcApi.request)
+    const list = renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
+    expect(await screen.findByText(/Update pending.*1\.1\.0/)).toBeVisible()
+    expect(screen.getByText('v1.0.0')).toBeVisible()
+    list.unmount()
+    renderWithSWR(<PluginSettingsDetail pluginId={pluginId} registry={new UiPluginRegistry()} />)
+    expect(await screen.findByText(/Update pending.*1\.1\.0/)).toBeVisible()
+    expect(screen.getByText(/Close plugin pages/)).toBeVisible()
+    const access = screen.getByRole('switch', { name: 'Provide context to the agent' })
+    expect(access).not.toBeChecked()
+    await user.click(access)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.official.set_access', {
+      pluginId,
+      ...base,
+      key: 'agent.context.provide',
+      allowed: true
+    })
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.official.retry_update', { pluginId, version: '1.1.0', base })
+    await waitFor(() => expect(screen.queryByText(/Update pending/)).toBeNull())
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.official.preview_update', expect.anything())
+  })
+
+  it('keeps a pending update from another window when an older read of the same version finishes late', async () => {
+    const pluginId = 'cherry.github'
+    const current = {
+      id: pluginId,
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      display: { displayName: 'GitHub' },
+      skills: [],
+      mcpServers: [],
+      official: { digest: 'f'.repeat(128), hostAccess: [], denied: [] }
+    }
+    const stale = Promise.withResolvers<typeof current>()
+    let reads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.settings.get') return { generation: 1, values: {} }
+      if (route === 'plugin.get') {
+        reads++
+        if (reads === 1) return current
+        if (reads === 2) return stale.promise
+        return { ...current, official: { ...current.official, pending: { version: '1.1.0', timing: 'restart' } } }
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+    renderWithSWR(<PluginSettingsDetail pluginId={pluginId} registry={new UiPluginRegistry()} />)
+    expect(await screen.findByRole('button', { name: 'Check for updates' })).toBeVisible()
+    const changed = () =>
+      emitIpcEvent('plugin.state_changed', {
+        id: pluginId,
+        version: current.version,
+        installState: current.installState,
+        runtimeState: current.runtimeState
+      })
+    await act(async () => {
+      changed()
+      changed()
+    })
+    expect(await screen.findByText(/Update pending.*1\.1\.0/)).toBeVisible()
+    await act(async () => stale.resolve(current))
+    expect(screen.getByText(/Restart Cherry Studio/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull()
+  })
+
+  it('shows a disabled official plugin without loading its UI or resuming a bundled setup card', async () => {
+    const user = userEvent.setup()
+    const item = {
+      id: 'cherry.github',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-disabled',
+      runtimeState: 'dormant',
+      generation: 0,
+      source: 'remote',
+      display: { displayName: 'GitHub' },
+      skills: [],
+      mcpServers: []
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list' || route === 'plugin.catalog') return [item]
+      if (route === 'plugin.get') return item
+      if (route === 'plugin.set_enabled')
+        return { ...item, installState: 'installed-enabled', runtimeState: 'active', generation: 1 }
       if (route === 'plugin.settings.get') return { generation: 1, values: {} }
       return undefined
     }) as typeof ipcApi.request)
 
     renderWithSWR(
-      <CherryPluginUiHostProvider getBuiltins={getBuiltinUiPlugins}>
+      <CherryPluginUiHostProvider>
         <ExtensionsLayout />
       </CherryPluginUiHostProvider>
     )
-    expect(await screen.findByRole('button', { name: 'Recheck' })).toBeDisabled()
-    await user.click(await screen.findByLabelText('gh CLI Docs'))
-    expect(ipcApi.request).toHaveBeenCalledWith('system.shell.open_external_website', 'https://cli.github.com/')
+    const toggle = await screen.findByRole('switch', { name: 'GitHub' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.queryByLabelText('gh CLI Docs')).toBeNull()
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.ui_manifest', expect.anything())
+    await user.click(toggle)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.set_enabled', { pluginId: 'cherry.github', enabled: true })
   })
 
   it('purges only target plugin bucket from nested plugin.ui_persist_cache without colliding with adjacent IDs', () => {
@@ -417,6 +516,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       'fixture.other': { draft: 'keep' }
     })
 
+    const pendingClear = Promise.withResolvers<{ readonly bootId: string; readonly cacheEpoch: number }>()
     vi.mocked(ipcApi.request).mockImplementation(async (route: any) => {
       if (route === 'plugin.list' || route === 'plugin.catalog') {
         return [
@@ -434,12 +534,19 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
           }
         ]
       }
+      if (route === 'plugin.clear_cache') {
+        return pendingClear.promise
+      }
       return undefined
     })
 
     try {
       const user = userEvent.setup()
-      const { unmount } = render(<PluginSettingsDetail pluginId="fixture.meta" registry={registry} />)
+      const { unmount } = render(
+        <CherryPluginUiHostProvider registry={registry} getBuiltins={() => []}>
+          <PluginSettingsDetail pluginId="fixture.meta" registry={registry} />
+        </CherryPluginUiHostProvider>
+      )
 
       expect(await screen.findByText('Clear cache only plugin')).toBeInTheDocument()
       expect(screen.queryByText('Plugin not found.')).not.toBeInTheDocument()
@@ -450,9 +557,35 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       await user.click(clearItem)
 
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.clear_cache', { pluginId: 'fixture.meta' })
+      expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(0)
+
+      // 1. Deliver token-bearing broadcast FIRST while Settings request is still pending -> MUST apply clear.
+      act(() => {
+        for (const listener of listeners.get('plugin.storage_cleared') ?? []) {
+          listener({
+            pluginId: 'fixture.meta',
+            scope: 'cache',
+            bootId: 'boot-settings-e2e',
+            cacheEpoch: 1
+          })
+        }
+      })
+      expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(1)
       expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
         'fixture.other': { draft: 'keep' }
       })
+
+      // 2. Write a fresh value between broadcast delivery and Settings IPC resolution.
+      setPluginUiPersistCacheValue('fixture.meta', 'postClearKey', 'keep-fresh')
+      expect(readPluginUiPersistCacheValue('fixture.meta', 'postClearKey')).toBe('keep-fresh')
+
+      // 3. Resolve Settings IPC with the SAME (bootId, cacheEpoch) -> MUST deduplicate (barrier stays 1, fresh write survives).
+      await act(async () => {
+        pendingClear.resolve({ bootId: 'boot-settings-e2e', cacheEpoch: 1 })
+        await Promise.resolve()
+      })
+      expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(1)
+      expect(readPluginUiPersistCacheValue('fixture.meta', 'postClearKey')).toBe('keep-fresh')
 
       unmount()
 
@@ -561,6 +694,54 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(toggle()).toBeChecked()
     expect(toggle()).toBeEnabled()
     error.mockRestore()
+  })
+
+  it('withholds auto-approval only for tools marked as requiring approval by the host', async () => {
+    const id = 'builtin.app'
+    const item = {
+      id,
+      version: '1.0.0',
+      builtin: true,
+      source: 'builtin',
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      display: { displayName: 'App' },
+      skills: [],
+      mcpServers: [
+        {
+          key: 'mcp',
+          name: 'app',
+          type: 'inMemory',
+          sourceFile: id,
+          tools: ['redaction_status', 'redaction_update', 'another_sensitive_tool']
+        }
+      ]
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.get') return item
+      if (route === 'plugin.catalog') return [item]
+      if (route === 'plugin.access.get')
+        return {
+          disabledSkills: [],
+          servers: {
+            app: {
+              enabled: true,
+              toolSettings: {
+                redaction_update: { autoApprove: true, alwaysAsk: true },
+                another_sensitive_tool: { alwaysAsk: true }
+              }
+            }
+          }
+        }
+      return undefined
+    }) as typeof ipcApi.request)
+    render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
+    expect(await screen.findByRole('switch', { name: /enable.*redaction_update/i })).toBeEnabled()
+    expect(screen.queryByRole('switch', { name: /auto approve.*redaction_update/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: /auto approve.*another_sensitive_tool/i })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Approval required')).toHaveLength(2)
+    expect(screen.getByRole('switch', { name: /auto approve.*redaction_status/i })).toBeEnabled()
   })
 
   it('retains individual tool choices through server toggles and allows opting into auto-approval', async () => {
@@ -887,7 +1068,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(screen.getByRole('textbox')).toHaveValue('keep me')
       act(() => {
         emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.other', scope: 'data', generation: 2 })
-        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'cache' })
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'cache', cacheEpoch: 1 })
         emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 })
       })
       expect(screen.getByRole('textbox')).toHaveValue('keep me')
@@ -1725,6 +1906,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     }
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
       if (route === 'plugin.catalog') return [item]
+      if (route === 'plugin.get') return { ...item, installState: 'installed-disabled' }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -1752,6 +1934,166 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       .mocked(ipcApi.request)
       .mock.calls.filter(([route]) => route === 'plugin.catalog').length
     expect(catalogCallsAfter).toBe(1)
+  })
+
+  it.each([
+    ['1.3.0', 'item'],
+    ['1.4.0', 'item'],
+    ['1.4.0', 'missing'],
+    ['1.4.0', 'error']
+  ] as const)(
+    'refreshes searchable metadata and component counts after a local update to %s with a %s read',
+    async (version, readResult) => {
+      const user = userEvent.setup()
+      const item = {
+        id: 'local-weather',
+        version: '1.3.0',
+        builtin: false,
+        installState: 'installed-enabled' as const,
+        runtimeState: 'dormant' as const,
+        generation: 0,
+        source: 'local' as const,
+        display: { displayName: 'Weather 0010' },
+        skills: [],
+        mcpServers: []
+      }
+      const updated = {
+        ...item,
+        version,
+        display: { displayName: 'Thermometer 0010' },
+        mcpServers: [{ key: 'weather', name: 'Weather', type: 'stdio' as const, sourceFile: '.mcp.json' }]
+      }
+      let latestItem: PluginCatalogItem = item
+      vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+        if (route === 'plugin.catalog') return [latestItem]
+        if (route === 'plugin.get') {
+          if (readResult === 'error') throw new Error('Plugin read failed')
+          return readResult === 'missing' ? null : latestItem
+        }
+        return undefined
+      }) as typeof ipcApi.request)
+
+      renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
+      expect(await screen.findByRole('button', { name: 'Weather 0010' })).toBeVisible()
+      await user.click(screen.getByRole('button', { name: /search/i }))
+      await user.type(await screen.findByRole('searchbox'), 'Thermometer')
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Weather 0010' })).not.toBeInTheDocument())
+
+      latestItem = updated
+      act(() => {
+        emitIpcEvent('plugin.state_changed', {
+          id: item.id,
+          version,
+          builtin: false,
+          installState: 'installed-enabled',
+          runtimeState: 'dormant',
+          generation: 0
+        } satisfies PluginDescriptorSummary)
+      })
+
+      expect(await screen.findByRole('button', { name: 'Thermometer 0010' })).toBeVisible()
+      const mcpBadge = i18n.t('settings.plugins.mcpCountBadge', { count: 1 })
+      expect(screen.getByText(mcpBadge)).toBeVisible()
+      latestItem = { ...updated, mcpServers: [] }
+      act(() => {
+        emitIpcEvent('plugin.state_changed', latestItem)
+      })
+      await waitFor(() => expect(screen.queryByText(mcpBadge)).not.toBeInTheDocument())
+    }
+  )
+
+  it.each(['catalog-first', 'update-first'])(
+    'preserves other plugins when an update races initial loading in %s order',
+    async (order) => {
+      const item = {
+        id: 'loading-weather',
+        version: '1.3.0',
+        builtin: false,
+        installState: 'installed-enabled' as const,
+        runtimeState: 'dormant' as const,
+        generation: 0,
+        source: 'local' as const,
+        display: { displayName: 'Weather 0010' },
+        skills: [],
+        mcpServers: []
+      }
+      const other = { ...item, id: 'other-plugin', display: { displayName: 'Other Plugin' } }
+      const updated = { ...item, version: '1.4.0', display: { displayName: 'Thermometer 0010' } }
+      let resolveCatalog!: (value: PluginCatalogItem[]) => void
+      let resolveUpdate!: (value: PluginCatalogItem[]) => void
+      const pendingCatalog = new Promise<PluginCatalogItem[]>((resolve) => {
+        resolveCatalog = resolve
+      })
+      const pendingUpdate = new Promise<PluginCatalogItem[]>((resolve) => {
+        resolveUpdate = resolve
+      })
+      let initialRequested = false
+      vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+        if (route === 'plugin.catalog') {
+          if (initialRequested) return pendingUpdate
+          initialRequested = true
+          return pendingCatalog
+        }
+        if (route === 'plugin.get') return pendingUpdate.then((items) => items[0])
+        return undefined
+      }) as typeof ipcApi.request)
+      renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
+      act(() => {
+        emitIpcEvent('plugin.state_changed', updated)
+      })
+
+      const finishCatalog = async () => {
+        resolveCatalog([item, other])
+        await pendingCatalog
+      }
+      const finishUpdate = async () => {
+        resolveUpdate([updated, other])
+        await pendingUpdate
+      }
+      await act(order === 'catalog-first' ? finishCatalog : finishUpdate)
+      await act(order === 'catalog-first' ? finishUpdate : finishCatalog)
+
+      expect(screen.getByRole('button', { name: updated.display.displayName })).toBeVisible()
+      expect(screen.getByRole('button', { name: other.display.displayName })).toBeVisible()
+      expect(screen.queryByRole('button', { name: item.display.displayName })).not.toBeInTheDocument()
+    }
+  )
+
+  it('keeps an uninstalled plugin removed when a preceding catalog read finishes', async () => {
+    const item = {
+      id: 'removed-weather',
+      version: '1.4.0',
+      builtin: false,
+      installState: 'installed-enabled' as const,
+      runtimeState: 'dormant' as const,
+      generation: 0,
+      source: 'local' as const,
+      display: { displayName: 'Thermometer 0010' },
+      skills: [],
+      mcpServers: []
+    }
+    let resolveItem!: (value: typeof item) => void
+    const pendingItem = new Promise<typeof item>((resolve) => {
+      resolveItem = resolve
+    })
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [item]
+      if (route === 'plugin.get') return pendingItem
+      return undefined
+    }) as typeof ipcApi.request)
+    renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
+    expect(await screen.findByRole('button', { name: item.display.displayName })).toBeVisible()
+
+    act(() => {
+      emitIpcEvent('plugin.state_changed', item)
+      emitIpcEvent('plugin.state_changed', { ...item, installState: 'uninstalled' })
+    })
+    expect(screen.queryByRole('button', { name: item.display.displayName })).not.toBeInTheDocument()
+    await act(async () => {
+      resolveItem(item)
+      await pendingItem
+    })
+    expect(screen.queryByRole('button', { name: item.display.displayName })).not.toBeInTheDocument()
   })
 
   it('loads PluginSettingsDetail via plugin.get instead of plugin.catalog', async () => {

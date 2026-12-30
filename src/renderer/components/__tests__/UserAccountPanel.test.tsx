@@ -4,7 +4,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type PropsWithChildren, type ReactElement, useState } from 'react'
 import { SWRConfig } from 'swr'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
@@ -30,7 +30,10 @@ function receiptFor(status = session, value?: CherryCloudAccountPlans): CherryCl
     reason: 'initial',
     account: { freshness: 'unknown', error: null },
     models: { freshness: 'unknown', error: null },
-    plans: value ? { freshness: 'fresh', value, observedRevision: nextRevision } : { freshness: 'unknown', error: null }
+    plans: value
+      ? { freshness: 'fresh', value, observedRevision: nextRevision }
+      : { freshness: 'unknown', error: null },
+    autoPolicyFollowsPlans: false
   }
 }
 function publishReceipt(receipt: CherryCloudAccountReceipt) {
@@ -135,6 +138,9 @@ beforeEach(async () => {
 })
 
 afterEach(() => vi.unstubAllEnvs())
+// Radix HoverCard drops a pending timer when hover and focus both schedule one, so unmounting cannot clear it.
+// Outlast the longest delay (150ms); otherwise it fires after jsdom is gone and fails the run.
+afterAll(() => new Promise((resolve) => setTimeout(resolve, 200)))
 
 describe('UserAccountPanel', () => {
   it('keeps the account entry label while loading and after signing out', async () => {

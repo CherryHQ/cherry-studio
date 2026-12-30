@@ -16,7 +16,8 @@ export const COMMAND_DETECTORS = [
   'git-refspec-rewrite',
   'download-to-shell',
   'inline-interpreter',
-  'git-executable-configuration'
+  'git-executable-configuration',
+  'outside-workspace-move'
 ] as const
 const selector = z.discriminatedUnion('kind', [
   z.strictObject({

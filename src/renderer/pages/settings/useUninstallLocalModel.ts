@@ -14,7 +14,7 @@ export function useUninstallLocalModel(id: LocalModelBundleId, name: string) {
     const confirmed = await popup.confirm({
       title: t('settings.dependencies.localModels.uninstallConfirm', { name }),
       content: options?.speechRecognition ? t('settings.voice.resources.remove_description') : undefined,
-      okText: t('settings.dependencies.uninstall'),
+      okText: t('settings.dependencies.localModels.uninstall'),
       okButtonProps: { danger: true },
       cancelText: t('common.cancel')
     })

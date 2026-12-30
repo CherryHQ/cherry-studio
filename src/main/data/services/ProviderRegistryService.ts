@@ -371,7 +371,8 @@ const MODEL_NAME_ACRONYMS: Record<string, string> = {
 
 /** Title-case a single id token: acronyms upper-case, a leading lowercase letter capitalized, existing casing preserved. */
 function titleCaseIdToken(token: string): string {
-  const acronym = MODEL_NAME_ACRONYMS[token.toLowerCase()]
+  const key = token.toLowerCase()
+  const acronym = Object.hasOwn(MODEL_NAME_ACRONYMS, key) ? MODEL_NAME_ACRONYMS[key] : undefined
   if (acronym) return acronym
   if (/^[a-z]/.test(token)) return token.charAt(0).toUpperCase() + token.slice(1)
   return token
@@ -832,10 +833,12 @@ class ProviderRegistryService {
     // Activate the complete snapshot together.
     override.loadModels()
     override.loadProviderModels()
+    if (paths.localRuntimes) override.loadLocalRuntimes()
     if (paths.localModels) override.loadLocalModels()
     if (
       this.registryFallbacks.has(paths.models) ||
       this.registryFallbacks.has(paths.providerModels) ||
+      (paths.localRuntimes && this.registryFallbacks.has(paths.localRuntimes)) ||
       (paths.localModels && this.registryFallbacks.has(paths.localModels)) ||
       (this.retryOverrideAt !== 0 && resolveRegistryPaths().models !== paths.models)
     ) {
@@ -872,6 +875,8 @@ class ProviderRegistryService {
   getCatalogVersion(file: RegistryFileName): string | null {
     try {
       switch (file) {
+        case 'local-runtimes.json':
+          return this.getModelLoader().loadLocalRuntimes()?.version ?? null
         case 'local-models.json':
           return this.getLocalModels()?.version ?? null
         case 'models.json':
@@ -884,6 +889,10 @@ class ProviderRegistryService {
     } catch {
       return null
     }
+  }
+
+  getLocalRuntimes() {
+    return this.getModelLoader().loadLocalRuntimes()
   }
 
   getLocalModels() {
@@ -1149,19 +1158,27 @@ class ProviderRegistryService {
       if (contract) break
     }
 
+    const catalogReasoning = loader.findModel(model.apiModelId ?? '')?.reasoning
     const presetReasoning = loader.findModel(matchedOverride?.modelId ?? model.presetModelId ?? '')?.reasoning
     const support = mergeReasoningSupport(presetReasoning ?? model.reasoning, contract?.support)
     if (support && model.userDefaultReasoningEffort !== undefined) {
       support.defaultEffort = model.userDefaultReasoningEffort
+    } else if (support && support.defaultEffort === undefined && catalogReasoning) {
+      // Backfill catalog defaultEffort on runtime support only; never mutate userDefaultReasoningEffort.
+      const catalogDefaultEffort =
+        catalogReasoning.defaultEffort ??
+        (catalogReasoning.controls ? deriveLegacyReasoningFields(catalogReasoning.controls).defaultEffort : undefined)
+      if (catalogDefaultEffort !== undefined) {
+        support.defaultEffort = catalogDefaultEffort
+      }
     }
 
     // The dialect is a CATALOG fact that is deliberately not persisted on the
     // row (`projectRuntimeReasoning` drops it), so a catalog-backed CUSTOM row —
     // resolvable `apiModelId`, no `presetModelId` — must re-resolve it here.
     // Without this the row silently takes the newer wire and Claude <=4.5 /
-    // Gemini 2.x emit a dialect their API rejects. Support resolution above is
-    // untouched: controls still come from the row, only the dialect is looked up.
-    const wireDialect = support?.wireDialect ?? loader.findModel(model.apiModelId ?? '')?.reasoning?.wireDialect
+    // Gemini 2.x emit a dialect their API rejects.
+    const wireDialect = support?.wireDialect ?? catalogReasoning?.wireDialect
 
     const resolved = resolveReasoningProfileFromRegistry({
       endpointType: effectiveEndpoint,

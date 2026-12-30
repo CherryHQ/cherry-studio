@@ -7,7 +7,6 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as UIModule from '@cherrystudio/ui'
 import archiveIcon from '@renderer/assets/images/apps/launchpad-archive.svg'
 import phoneRemoteIcon from '@renderer/assets/images/apps/launchpad-phone-remote.svg'
@@ -15,6 +14,7 @@ import { SidebarAvailableContext } from '@renderer/hooks/useSidebarAvailable'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
 import esLocale from '@renderer/i18n/locales/es-es.json'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { appLaunchpadPageSlot, defineUiPlugin } from '@renderer/utils/pluginUi'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 import {
   createSidebarShortcutId,
@@ -256,14 +256,15 @@ describe('LaunchpadPage', () => {
     mocks.pinnedMiniApps = Array.from({ length: 35 }, (_, i) =>
       createMiniApp(`tool${i}`, { orderKey: String(i).padStart(2, '0') })
     )
-    render(<LaunchpadPage />)
+    const onOpen = vi.fn()
+    render(<LaunchpadContent compact onOpen={onOpen} onDismiss={vi.fn()} />)
     expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Tool34' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Previous' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /^3 \/ / }))
     await userEvent.click(screen.getByRole('button', { name: 'Tool34' }))
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/mini-app/tool34' })
+    expect(onOpen).toHaveBeenCalledWith('/app/mini-app/tool34')
     await userEvent.type(screen.getByRole('searchbox'), 'translate')
     expect(screen.getByRole('button', { name: 'Translate' })).toBeVisible()
     expect(screen.queryByRole('navigation', { name: 'Launchpad' })).not.toBeInTheDocument()
@@ -275,7 +276,7 @@ describe('LaunchpadPage', () => {
     )
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
     try {
-      render(<LaunchpadPage />)
+      render(<LaunchpadContent compact onOpen={vi.fn()} onDismiss={vi.fn()} />)
       const apps = screen.getByRole('region', { name: 'Apps' })
       fireEvent.wheel(apps, { deltaX: 3, deltaY: 120 })
       fireEvent.wheel(apps, { deltaX: 120, ctrlKey: true })
@@ -338,7 +339,7 @@ describe('LaunchpadPage', () => {
       return instance
     })
     try {
-      render(<LaunchpadPage />)
+      render(<LaunchpadContent compact onOpen={vi.fn()} onDismiss={vi.fn()} />)
       await user.type(screen.getByRole('searchbox'), 'capacity')
       act(() => resize(599))
       expect(screen.getByRole('button', { name: '2 / 2' })).toBeVisible()
@@ -920,12 +921,20 @@ describe('LaunchpadPage', () => {
     )
 
     try {
+      mocks.pinnedMiniApps = [createMiniApp('calculator')]
       const { rerender } = render(<LaunchpadPage />)
 
       const sectionHeading = screen.getByRole('button', { name: 'settings.plugins.title' })
-      expect(sectionHeading).toBeInTheDocument()
+      const apps = screen.getByRole('region', { name: 'Apps' })
+      const plugins = screen.getByRole('region', { name: 'settings.plugins.title' })
+      const miniApps = screen.getByRole('region', { name: 'Mini Apps' })
+      expect(plugins).toContainElement(sectionHeading)
+      expect(apps.compareDocumentPosition(plugins) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(plugins.compareDocumentPosition(miniApps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(miniApps).toContainElement(screen.getByRole('button', { name: 'Calculator' }))
 
       const boardButton = screen.getByRole('button', { name: 'page.board' })
+      expect(plugins).toContainElement(boardButton)
       const boardImg = boardButton.querySelector('img')
       expect(boardImg).toHaveAttribute('src', expect.stringMatching(/^data:image\/svg\+xml;charset=utf-8,/))
       expect(screen.getByTestId('plugin-component-tile-icon')).toBeInTheDocument()

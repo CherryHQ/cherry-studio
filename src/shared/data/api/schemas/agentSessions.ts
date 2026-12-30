@@ -4,6 +4,7 @@
 
 import * as z from 'zod'
 
+import { PersistedAgentSessionContextUsageSchema } from '@shared/ai/agentSessionContextUsage'
 import { AgentSessionImportMetadataSchema } from '@shared/data/types/conversationImport'
 import { GroupIdSchema } from '@shared/data/types/group'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
@@ -41,13 +42,15 @@ export const AgentSessionEntitySchema = z.strictObject({
   name: SessionNameEntitySchema,
   isNameManuallyEdited: z.boolean(),
   description: z.string().optional(),
-  /** List-only classification. A task link takes precedence over a channel association. */
+  /** List-only classification. `scheduled` means linked to tasks but bound by none, and takes precedence over a channel association. */
   linkedSource: z.enum(['scheduled', 'channel']).optional(),
   importMetadata: AgentSessionImportMetadataSchema.nullable().optional(),
   workspaceId: z.string(),
   workspace: AgentWorkspaceEntitySchema,
   environmentId: z.string().nullable().optional(),
   environment: AgentWorkspaceEnvironmentEntitySchema.nullable().optional(),
+  /** Last confirmed harness context-usage snapshot (included on `GET /agent-sessions/:sessionId`). */
+  contextUsage: PersistedAgentSessionContextUsageSchema.nullable().optional(),
   /** Container-level OTel trace id — one trace tree per session. */
   traceId: TraceIdSchema.optional(),
   orderKey: z.string(),

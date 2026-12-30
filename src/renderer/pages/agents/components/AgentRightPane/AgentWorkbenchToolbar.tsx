@@ -1,5 +1,5 @@
 import { MoreHorizontal, PanelBottom, PanelRight, PinOff, SlidersHorizontal } from 'lucide-react'
-import { memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -98,7 +98,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [availablePinWidth, setAvailablePinWidth] = useState<number | null>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const toolbarEl = toolbarRef.current
     if (!toolbarEl) return
     const topbarEl = toolbarEl.closest('[data-conversation-shell-topbar]')

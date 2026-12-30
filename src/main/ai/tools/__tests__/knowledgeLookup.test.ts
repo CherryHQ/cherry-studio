@@ -6,11 +6,20 @@ vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() }) }
 }))
 
-const { knowledgeSearchMock, addItemsMock, createBaseMock, getOrganizationTreeMock } = vi.hoisted(() => ({
+const {
+  knowledgeSearchMock,
+  addItemsMock,
+  createBaseMock,
+  getOrganizationTreeMock,
+  listBasesForDiscoveryMock,
+  listRootItemsMock
+} = vi.hoisted(() => ({
   knowledgeSearchMock: vi.fn<() => Promise<unknown[]>>(),
   addItemsMock: vi.fn<() => Promise<unknown>>(),
   createBaseMock: vi.fn<() => Promise<unknown>>(),
-  getOrganizationTreeMock: vi.fn()
+  getOrganizationTreeMock: vi.fn(),
+  listBasesForDiscoveryMock: vi.fn(),
+  listRootItemsMock: vi.fn()
 }))
 vi.mock('@application', () => ({
   application: {
@@ -20,7 +29,9 @@ vi.mock('@application', () => ({
           search: knowledgeSearchMock,
           addItems: addItemsMock,
           createBase: createBaseMock,
-          getOrganizationTree: getOrganizationTreeMock
+          getOrganizationTree: getOrganizationTreeMock,
+          listBasesForDiscovery: listBasesForDiscoveryMock,
+          listRootItems: listRootItemsMock
         }
       }
       throw new Error(`Unexpected application.get(${name})`)
@@ -301,5 +312,44 @@ describe('kb_list folder identity', () => {
     const result = await listOrOutlineKnowledge({ baseId: 'base-1', limit: 100 }, [])
     expect(kbTreeOutputSchema.safeParse(result).success).toBe(true)
     expect(result).toMatchObject({ nodes: [{ itemId: '019a4000-0000-7000-8000-000000000001' }] })
+  })
+})
+
+describe('note source truncation', () => {
+  it('keeps a surrogate pair intact when deriving a note title from content', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+    const content = `${'a'.repeat(79)}😀${'b'.repeat(10)}`
+
+    const result = await manageKnowledge({ action: 'add', baseId: 'base-1', type: 'note', content }, [])
+
+    expect(result).toEqual({ action: 'add', added: ['a'.repeat(79)] })
+    expect(addItemsMock).toHaveBeenCalledWith('base-1', [
+      expect.objectContaining({ type: 'note', data: expect.objectContaining({ source: 'a'.repeat(79) }) })
+    ])
+  })
+
+  it('keeps a surrogate pair intact when deriving a note sample source', async () => {
+    listBasesForDiscoveryMock.mockReturnValueOnce({
+      items: [{ id: 'base-1', name: 'KB', groupId: null, status: 'completed' }],
+      total: 1
+    })
+    const content = `${'a'.repeat(78)}😀${'b'.repeat(10)}`
+    listRootItemsMock.mockReturnValueOnce([{ type: 'note', status: 'completed', data: { source: content, content } }])
+
+    const result = await listOrOutlineKnowledge({ limit: 10 }, [])
+
+    expect(result).toEqual({
+      items: [
+        {
+          id: 'base-1',
+          name: 'KB',
+          groupId: null,
+          status: 'completed',
+          itemCount: 1,
+          sampleSources: [`${'a'.repeat(78)}…`]
+        }
+      ],
+      total: 1
+    })
   })
 })

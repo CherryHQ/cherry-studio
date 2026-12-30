@@ -60,7 +60,10 @@ it('restores a model retry for new observers and clears it when the same run res
   const { projection, update } = setup(
     view([], {
       run: active.run,
-      generation: { attempt: 1, retry: { at: 20_000, error: 'Network suspended', model: 'fixture', nextAttempt: 2 } }
+      generation: {
+        attempt: 1,
+        retry: { from: 10_000, at: 20_000, error: 'Network suspended', model: 'fixture', nextAttempt: 2 }
+      }
     })
   )
   const activity: unknown[] = []
@@ -70,7 +73,10 @@ it('restores a model retry for new observers and clears it when the same run res
   update(view([], { run: active.run, generation: { attempt: 2 } }))
   await observation.drain()
   expect(activity).toEqual([
-    { state: 'active', modelRetry: { modelId: 'fixture', attempt: 2, reason: 'Network suspended' } },
+    {
+      state: 'active',
+      modelRetry: { modelId: 'fixture', attempt: 2, reason: 'Network suspended', retryFrom: 10_000, retryAt: 20_000 }
+    },
     { state: 'active' }
   ])
 })
@@ -437,6 +443,18 @@ it('copies only messages that live progress or a later result changes, and rebui
   expect(projection.feed.snapshot.messages.map((message) => message.parts)).toEqual([
     [{ type: 'text', text: 'compacted', state: 'done' }]
   ])
+})
+
+it('publishes a snapshot instead of message.remove when a compaction trims the view window', async () => {
+  const { projection, events } = setup(view([entry(1, 'trimmed before head'), entry(2, 'trimmed'), entry(3, 'tail')]))
+  events.length = 0
+
+  // A compaction head replaces the old prefix with a summary: the window no longer extends the previous one.
+  projection.update(view([entry(3, 'tail'), entry(4, 'after-compaction')]))
+
+  await expect.poll(() => events.some((event) => event.type === 'snapshot')).toBe(true)
+  expect(events.filter((event) => event.type === 'message.remove')).toEqual([])
+  expect(projection.feed.snapshot.messages.map((message) => message.id)).toEqual(['entry:3:0', 'entry:4:0'])
 })
 
 describe('Durable preview identity', () => {

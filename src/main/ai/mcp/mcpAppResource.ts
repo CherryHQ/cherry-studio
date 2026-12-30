@@ -2,7 +2,7 @@ import { isIP } from 'node:net'
 
 import { McpUiResourceMetaSchema, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/app-bridge'
 
-import type { McpResource } from '@shared/types/mcp'
+import type { McpResource } from '@cherrystudio/protocol/domain/mcp'
 
 export const MCP_APP_SCHEME = 'cherry-mcp-app'
 export const MCP_APP_PARTITION_PREFIX = 'mcp-app:'
@@ -56,6 +56,7 @@ export function prepareMcpAppResource(contents: McpResource[], uri: string) {
   return {
     html: item.text,
     origins: [...new Set([...assets, ...connect])],
+    prefersBorder: meta.prefersBorder,
     csp: [
       "default-src 'none'",
       `script-src 'unsafe-inline' ${assetSources}`.trim(),

@@ -15,6 +15,7 @@ import { copilotService } from '@main/services/CopilotService'
 import { mergeHeaders } from '@main/utils/http'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { resolveAihubmixChatFamily, resolveDmxapiChatFamily } from '@shared/data/presets/gatewayChatRouting'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
@@ -34,16 +35,19 @@ import {
   isAzureOpenAIProvider,
   isGeminiProvider,
   isOllamaProvider,
+  isSystemProvider,
   isVertexProvider,
   matchesPreset,
   resolveEndpointDialect
 } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
+import { declaredUpstreamBodyLimit, upstreamBodyLimit } from '../messages/outboundMediaBudget'
 import type { ProviderConfig } from '../types'
 import { type AppProviderId, appProviderIds, type AppProviderSettingsMap } from '../types'
 import { customFetch } from '../utils/customFetch'
 import { withGzipRequestBody } from '../utils/gzipRequestBody'
+import { createPromptProgressFetch, type PromptProgressSink } from '../utils/promptProgressFetch'
 import {
   getBaseUrl,
   getExtraHeaders,
@@ -52,6 +56,7 @@ import {
   routeToEndpoint
 } from '../utils/provider'
 import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
+import { withRequestBodyLimitGuard } from '../utils/requestBodyLimitGuard'
 import { withResponsesSseNormalizer } from '../utils/responsesSseNormalizer'
 import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
@@ -73,7 +78,7 @@ import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
 import { normalizeDashScopeResponsesCallIds } from './custom/dashscope/dashscopeResponsesCallIds'
 import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
 import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
-import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
+import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint, resolveWireModelId } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
 import { createLmStudioAnthropicFetch, transformLmStudioRequestBody } from './lmstudio'
 import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
@@ -106,6 +111,7 @@ interface ProviderToAiSdkConfigOptions {
   utilityTask?: boolean
   routeOnly?: boolean
   resolvedEndpoint?: ResolvedEndpoint
+  promptProgressSink?: PromptProgressSink
 }
 
 export interface ResolvedProviderAiSdkConfig {
@@ -153,6 +159,23 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
   }
 
   return formatApiHost(baseURL, appendApiVersion)
+}
+
+/**
+ * Formats a configured host while preserving the trailing `#` marker through to
+ * `routeToEndpoint`, so full endpoint URLs like `.../v1/chat/completions#` split
+ * into `{ baseURL: '.../v1', endpoint: 'chat/completions' }` instead of getting
+ * their endpoint segment concatenated a second time by the SDK.
+ */
+function resolveRoutedBaseUrl(
+  baseUrl: string,
+  provider: Provider,
+  endpointType?: EndpointType
+): { baseURL: string; endpoint: string } {
+  const trimmedBaseUrl = (baseUrl || '').trim()
+  const hasTrailingSharp = isWithTrailingSharp(trimmedBaseUrl)
+  const formattedBaseUrl = formatBaseURL(trimmedBaseUrl, provider, endpointType)
+  return routeToEndpoint(hasTrailingSharp && formattedBaseUrl ? `${formattedBaseUrl}#` : formattedBaseUrl, endpointType)
 }
 
 /** Presets whose IMAGE models route to the extension provider's own transport (see the builder). */
@@ -249,8 +272,7 @@ export async function resolveProviderAiSdkConfig(
 
   const aiSdkProviderId = appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
 
-  const formattedBaseUrl = formatBaseURL(baseUrl, provider, endpointType)
-  const { baseURL, endpoint } = routeToEndpoint(formattedBaseUrl)
+  const { baseURL, endpoint } = resolveRoutedBaseUrl(baseUrl, provider, endpointType)
   const imageExtensionPreset = IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset))
 
   const ctx: BuilderContext = {
@@ -305,7 +327,7 @@ export async function resolveProviderAiSdkConfig(
       build: withoutCredential((ctx) => ({
         providerId: LOCAL_LLM_PROVIDER_ID,
         endpoint: ctx.endpoint,
-        providerSettings: {}
+        providerSettings: ctx.utilityTask ? { utilityTask: true } : {}
       }))
     },
     { match: (p) => isOllamaProvider(p), build: withSelectedApiKey(buildOllamaConfig) },
@@ -356,7 +378,8 @@ export async function resolveProviderAiSdkConfig(
             baseUrl: ctx.resolvedBaseUrl,
             apiKey: ctx.baseConfig.apiKey,
             extraHeaders: getExtraHeaders(ctx.actualProvider),
-            fallbackContextWindow: ctx.model.contextWindow
+            fallbackContextWindow: ctx.model.contextWindow,
+            fetch: withRequestBodyLimitGuard(customFetch, upstreamBodyLimit(provider))
           })
         }
         return config
@@ -490,22 +513,53 @@ export async function resolveProviderAiSdkConfig(
   }
 
   const { config } = resolved
-  // Preserve provider-specific wrappers and the one-shot reasoning fallback (#24593).
-  const baseFetch = withReasoningParamFallback(config.providerSettings.fetch ?? customFetch)
   // Other adapters can silently finish empty streams after removing heartbeats.
   const isOpenAICompatibleChat =
     config.providerId === 'openai-compatible' &&
     (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
+  const providerFetch = config.providerSettings.fetch ?? customFetch
+  // Keep prompt-progress inside reasoning fallback so dual rejections share one stripped retry.
+  const progressFetch =
+    isOpenAICompatibleChat && options?.promptProgressSink
+      ? createPromptProgressFetch(providerFetch, options.promptProgressSink, {
+          autoInject: !isSystemProvider(provider) || provider.authOptional === true
+        })
+      : providerFetch
+  // Preserve provider-specific wrappers and the one-shot reasoning fallback (#24593).
+  const baseFetch = withReasoningParamFallback(progressFetch)
   const isResponsesEndpoint = endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
-  config.providerSettings.fetch = isOpenAICompatibleChat
+  const streamFetch = isOpenAICompatibleChat
     ? withSseKeepaliveFilter(baseFetch)
     : isResponsesEndpoint
       ? withResponsesSseNormalizer(baseFetch)
       : baseFetch
+  const bodyLimit = usesAnthropicMessages(config.providerId, model, endpointType)
+    ? upstreamBodyLimit(provider)
+    : declaredUpstreamBodyLimit(provider)
+  config.providerSettings.fetch =
+    bodyLimit !== undefined ? withRequestBodyLimitGuard(streamFetch, bodyLimit) : streamFetch
 
   return {
     config,
     credentialReceipt: resolved.credentialReceipt
+  }
+}
+
+function usesAnthropicMessages(providerId: AppProviderId, model: Model, endpointType?: EndpointType): boolean {
+  switch (providerId) {
+    case 'anthropic':
+    case 'azure-anthropic':
+    case 'google-vertex-anthropic':
+      return true
+    case 'aihubmix':
+      return resolveAihubmixChatFamily(resolveWireModelId(model, endpointType)) === 'anthropic'
+    case 'dmxapi':
+      return resolveDmxapiChatFamily(resolveWireModelId(model, endpointType)) === 'anthropic'
+    case 'cherryin':
+    case 'newapi':
+      return endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    default:
+      return false
   }
 }
 
@@ -774,7 +828,7 @@ function buildComfyuiConfig(ctx: BuilderContext): ProviderConfig<'comfyui'> {
 }
 
 function buildBedrockConfig(ctx: BuilderContext): ResolvedProviderConfigBuild {
-  const authConfig = providerService.getAuthConfig(ctx.actualProvider.id)
+  const authConfig = providerService.getAuthConfigForRuntime(ctx.actualProvider.id)
   const base = { providerId: 'bedrock' as const, endpoint: ctx.endpoint }
 
   // SDK treats `""` as a valid baseURL → every request hits `""/model/...`. Guard region too.
@@ -808,7 +862,7 @@ function buildBedrockConfig(ctx: BuilderContext): ResolvedProviderConfigBuild {
 function buildVertexConfig(
   ctx: BuilderContext
 ): ProviderConfig<'google-vertex'> | ProviderConfig<'google-vertex-maas'> {
-  const authConfig = providerService.getAuthConfig(ctx.actualProvider.id)
+  const authConfig = providerService.getAuthConfigForRuntime(ctx.actualProvider.id)
 
   if (authConfig?.type !== 'iam-gcp') {
     throw new Error('VertexAI requires iam-gcp auth configuration.')
@@ -901,8 +955,14 @@ function isOfficialCherryinRequest(input: RequestInfo | URL): boolean {
 
 function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
   const provider = ctx.actualProvider
-  const anthropicBaseURL = formatApiHost(provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl)
-  const geminiBaseURL = formatApiHost(getBaseUrl(provider, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT), true, 'v1beta')
+  const rawAnthropicBaseUrl = provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl
+  const anthropicBaseURL = rawAnthropicBaseUrl
+    ? resolveRoutedBaseUrl(rawAnthropicBaseUrl, provider, ENDPOINT_TYPE.ANTHROPIC_MESSAGES).baseURL
+    : formatApiHost(rawAnthropicBaseUrl)
+  const rawGeminiBaseUrl = getBaseUrl(provider, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+  const geminiBaseURL = rawGeminiBaseUrl
+    ? resolveRoutedBaseUrl(rawGeminiBaseUrl, provider, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT).baseURL
+    : formatApiHost(rawGeminiBaseUrl, true, 'v1beta')
 
   const cherryinEndpointType = mapCherryinEndpointType(ctx.endpointType)
 
@@ -998,6 +1058,11 @@ function buildAzureConfig(
   }
 }
 
+/**
+ * @quirk groq-compatible-strip-reasoning-content: Strip reasoning_content from assistant history when origin is https://api.groq.com
+ * @why Patched @ai-sdk/openai-compatible emits reasoning_content on every assistant message, which Groq rejects with HTTP 400 on custom compatible providers
+ * @revisit When @ai-sdk/openai-compatible stops emitting empty reasoning_content or Groq accepts the field
+ */
 function stripGroqReasoningHistory(body: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(body.messages)) return body
 
@@ -1075,8 +1140,9 @@ function buildOpenResponsesConfig(ctx: BuilderContext): ProviderConfig<'open-res
 function buildEndpointBaseURLs(provider: Provider): Partial<Record<EndpointType, string>> {
   const entries = Object.entries(provider.endpointConfigs ?? {}).flatMap(([endpointType, config]) => {
     if (!config?.baseUrl) return []
-    const formatted = formatBaseURL(config.baseUrl, provider, endpointType as EndpointType)
-    return [[endpointType, routeToEndpoint(formatted).baseURL] as const]
+    return [
+      [endpointType, resolveRoutedBaseUrl(config.baseUrl, provider, endpointType as EndpointType).baseURL] as const
+    ]
   })
   return Object.fromEntries(entries)
 }
@@ -1145,7 +1211,7 @@ function buildNewApiConfig(ctx: BuilderContext): ProviderConfig<'newapi'> {
     rawBaseURL = ctx.baseConfig.baseURL
   }
 
-  const baseURL = isWithTrailingSharp(ctx.resolvedBaseUrl)
+  const baseURL = isWithTrailingSharp(ctx.resolvedBaseUrl.trim())
     ? ctx.baseConfig.baseURL
     : formatNewApiBaseURL(rawBaseURL, endpointType)
 

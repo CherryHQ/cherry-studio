@@ -17,6 +17,7 @@ const mcpEntries = {
     USER_DATA_SQLITE_GUARD_REASON: ['ai/runtime/claudeCode/guardRules']
   },
   commandPolicy: {
+    classifyShellCommandPrograms: ['ipc/handlers/toolResult'],
     CommandCheck: ['ai/runtime/claudeCode/guardRules'],
     checkCommand: ['ai/runtime/claudeCode/guardRules'],
     CommandDialect: ['ai/runtime/claudeCode/guardRules', 'ai/agents/builtin/assistantCommandSafety'],
@@ -24,7 +25,11 @@ const mcpEntries = {
     isReadOnlyCommand: ['ai/runtime/claudeCode/guardRules'],
     resolveInvocationCommands: ['ai/agents/builtin/assistantCommandSafety']
   },
-  mcpApproval: { approveLocalAutomation: ['ai/mcp/servers/automationRepl'], bindSkillRead: ['ai/mcp/servers/skills'] },
+  mcpApproval: {
+    approveLocalAutomation: ['ai/mcp/servers/automationRepl'],
+    approveLocalRedaction: ['ai/mcp/servers/redactionServer'],
+    bindSkillRead: ['ai/mcp/servers/skills']
+  },
   piToolGate: {
     createPiInteractionPorts: ['ai/runtime/piDurable/piBehaviorHost'],
     PiInteractionOptions: ['ai/runtime/piDurable/piBehaviorHost'],

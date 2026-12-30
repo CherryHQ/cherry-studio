@@ -7,6 +7,8 @@
 
 import * as z from 'zod'
 
+import type * as Protocol from '@cherrystudio/protocol/domain/mcp'
+
 // ============================================================================
 // Shared Sub-Schemas
 // ============================================================================
@@ -20,8 +22,12 @@ export const McpConfigSampleSchema = z.object({
 export type McpConfigSample = z.infer<typeof McpConfigSampleSchema>
 
 /** MCP Server communication protocol */
-export const McpServerTypeSchema = z.enum(['stdio', 'sse', 'streamableHttp', 'inMemory'])
-export type McpServerType = z.infer<typeof McpServerTypeSchema>
+export const McpServerTypeSchema = z.enum([
+  'stdio',
+  'sse',
+  'streamableHttp',
+  'inMemory'
+]) satisfies z.ZodType<Protocol.McpServerType>
 
 /** MCP Server install source */
 export const McpServerInstallSourceSchema = z.enum([
@@ -31,11 +37,28 @@ export const McpServerInstallSourceSchema = z.enum([
   'protocol',
   'plugin',
   'unknown'
-])
-export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
+]) satisfies z.ZodType<Protocol.McpServerInstallSource>
 
 export const McpSkillPermissionSchema = z.enum(['auto', 'prompt', 'disabled'])
 export type McpSkillPermission = z.infer<typeof McpSkillPermissionSchema>
+
+const HttpsUrlSchema = z.url().refine((value) => {
+  try {
+    return new URL(value).protocol === 'https:'
+  } catch {
+    return false
+  }
+}, 'Must be an HTTPS URL')
+
+/** Per-server OAuth configuration (all fields optional). */
+export const McpOAuthConfigSchema = z.strictObject({
+  clientId: z.string().trim().min(1).optional(),
+  clientSecret: z.string().min(1).optional(),
+  callbackPort: z.number().int().min(1).max(65535).optional(),
+  scopes: z.string().trim().min(1).optional(),
+  authServerMetadataUrl: HttpsUrlSchema.optional()
+})
+export type McpOAuthConfig = z.infer<typeof McpOAuthConfigSchema>
 
 // ============================================================================
 // McpServer Entity
@@ -78,7 +101,11 @@ export const McpComponentAccessSchema = z.object({
     z.string(),
     z.object({
       enabled: z.boolean(),
-      toolSettings: McpToolSettingsSchema
+      // A mandatory approval is a built-in policy, never a stored or editable setting.
+      toolSettings: z.record(
+        McpToolSettingsSchema.keyType,
+        McpToolSettingsSchema.valueType.extend({ alwaysAsk: z.boolean().optional() })
+      )
     })
   )
 })
@@ -113,6 +140,8 @@ export const McpServerSchema = z.strictObject({
   env: z.record(z.string(), z.string()).optional(),
   /** Custom request headers */
   headers: z.record(z.string(), z.string()).optional(),
+  /** Per-server OAuth settings */
+  oauth: McpOAuthConfigSchema.optional(),
   /** Provider name */
   provider: z.string().optional(),
   /** Provider URL */
@@ -148,6 +177,8 @@ export const McpServerSchema = z.strictObject({
   installSource: McpServerInstallSourceSchema.optional(),
   /** Owning plugin ID when projected from an installed plugin package */
   sourcePluginId: z.string().optional(),
+  /** Whether the owning plugin is enabled; omitted for standalone servers. */
+  sourcePluginEnabled: z.boolean().optional(),
   /** Whether the server is trusted */
   isTrusted: z.boolean().optional(),
   /** Timestamp when trusted */
@@ -158,6 +189,6 @@ export const McpServerSchema = z.strictObject({
   createdAt: z.iso.datetime().optional(),
   /** Last update timestamp (ISO string) */
   updatedAt: z.iso.datetime().optional()
-})
+}) satisfies z.ZodType<Protocol.McpServer>
 
-export type McpServer = z.infer<typeof McpServerSchema>
+export type McpServer = Protocol.McpServer & Omit<z.infer<typeof McpServerSchema>, keyof Protocol.McpServer>

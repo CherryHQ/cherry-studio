@@ -313,7 +313,7 @@ function TimeFilterDropdown({
 
 export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const { t, i18n } = useTranslation()
-  const { activeTab, openTab, setActiveTab, tabs, updateTab } = useTabs()
+  const { activeTab, openTab, replaceActiveRoute, setActiveTab, tabs, updateTab } = useTabs()
   const chatNav = useConversationNavigation('assistants')
   const agentNav = useConversationNavigation('agents')
   const invalidateCache = useInvalidateCache()
@@ -512,7 +512,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     async (topicId: string) => {
       const apiTopic = await dataApiService.get(`/topics/${topicId}`)
       const topic = mapApiTopicToRendererTopic(apiTopic)
-      const targetTabId = chatNav.openConversationTab(topic.id)
+      const targetTabId = chatNav.navigateToConversation(topic.id)
       if (!targetTabId) {
         logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC, topicId })
         onClose()
@@ -544,7 +544,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       if (minimal && activeTab?.type === 'route' && getMinimalFeatureKey(activeTab.url) === '/app/agents') {
         return activeTab.id
       }
-      return agentNav.openConversationTab(sessionId, undefined, { forceNew: !minimal })
+      return agentNav.navigateToConversation(sessionId, undefined, { forceNew: !minimal })
     },
     [activeTab, agentNav, minimal]
   )
@@ -596,7 +596,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         await dataApiService.put(`/topics/${topicId}/active-node`, { body: { nodeId: activeNodeId } })
       }
       await invalidateCache([`/topics/${topicId}/messages`, `/topics/${topicId}/tree`])
-      const targetTabId = chatNav.openConversationTab(topic.id)
+      const targetTabId = chatNav.navigateToConversation(topic.id)
       if (!targetTabId) {
         logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE, messageId, topicId })
         onClose()
@@ -657,8 +657,12 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
 
   const openKnowledgeBase = useCallback(
     (knowledgeBaseId: string) => {
+      const url = `/app/knowledge?baseId=${encodeURIComponent(knowledgeBaseId)}`
+      if (replaceActiveRoute(url)) {
+        onClose()
+        return
+      }
       if (minimal) {
-        const url = `/app/knowledge?baseId=${encodeURIComponent(knowledgeBaseId)}`
         const existing = findMinimalFeatureTab(tabs, url)
         if (existing) {
           updateTab(existing.id, { url })
@@ -676,7 +680,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       })
       onClose()
     },
-    [minimal, onClose, openTab, setActiveTab, tabs, updateTab]
+    [minimal, onClose, openTab, replaceActiveRoute, setActiveTab, tabs, updateTab]
   )
 
   const jumpToMessage = useCallback(
@@ -788,10 +792,12 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
 
         if (item.kind === 'recent') {
           switch (item.recent.kind) {
-            case 'route':
-              openTab(item.recent.url, { title: item.recent.title, icon: item.recent.icon })
+            case 'route': {
+              const options = { title: item.recent.title, icon: item.recent.icon }
+              if (!replaceActiveRoute(item.recent.url, options)) openTab(item.recent.url, options)
               onClose()
               return
+            }
             case 'topic':
               await openTopic(item.recent.topicId)
               return
@@ -817,7 +823,8 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               const sessionId = await resolveAgentEntrySessionIdForAgent(agentId)
               if (sessionId) openSession(sessionId)
               else {
-                openTab(`/app/agents?agentId=${encodeURIComponent(agentId)}`)
+                const url = `/app/agents?agentId=${encodeURIComponent(agentId)}`
+                if (!replaceActiveRoute(url)) openTab(url)
                 onClose()
               }
               return
@@ -859,6 +866,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       openMessagePanelItem,
       openSession,
       openTab,
+      replaceActiveRoute,
       openTopic,
       t
     ]

@@ -1,9 +1,11 @@
 import type { Client } from '@modelcontextprotocol/client'
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as WebSearchModule from '@main/services/webSearch'
+import type { WebSearchConfigErrorCode } from '@main/services/webSearch'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 
 const { getImageGenerationSupport, getModelByKey, loggerWarn } = vi.hoisted(() => ({
@@ -12,21 +14,39 @@ const { getImageGenerationSupport, getModelByKey, loggerWarn } = vi.hoisted(() =
   loggerWarn: vi.fn()
 }))
 
-const searchKeywords = vi.fn()
-const fetchUrls = vi.fn()
-const kbSearch = vi.fn()
-const kbReadConcept = vi.fn()
-const kbGrepConcept = vi.fn()
-const kbGetOrganizationTree = vi.fn()
-const kbAddItems = vi.fn()
-const kbDeleteConcepts = vi.fn()
-const kbRefreshConcepts = vi.fn()
-const kbCreateBase = vi.fn()
-const listBasesForDiscovery = vi.fn()
-const listRootItems = vi.fn()
-const getPreference = vi.fn()
-const generateImage = vi.fn()
-const fileRead = vi.fn()
+const {
+  searchKeywords,
+  fetchUrls,
+  kbSearch,
+  kbReadConcept,
+  kbGrepConcept,
+  kbGetOrganizationTree,
+  kbAddItems,
+  kbDeleteConcepts,
+  kbRefreshConcepts,
+  kbCreateBase,
+  listBasesForDiscovery,
+  listRootItems,
+  getPreference,
+  generateImage,
+  fileRead
+} = vi.hoisted(() => ({
+  searchKeywords: vi.fn(),
+  fetchUrls: vi.fn(),
+  kbSearch: vi.fn(),
+  kbReadConcept: vi.fn(),
+  kbGrepConcept: vi.fn(),
+  kbGetOrganizationTree: vi.fn(),
+  kbAddItems: vi.fn(),
+  kbDeleteConcepts: vi.fn(),
+  kbRefreshConcepts: vi.fn(),
+  kbCreateBase: vi.fn(),
+  listBasesForDiscovery: vi.fn(),
+  listRootItems: vi.fn(),
+  getPreference: vi.fn(),
+  generateImage: vi.fn(),
+  fileRead: vi.fn()
+}))
 vi.mock('@data/services/ModelService', () => ({
   modelService: { getByKey: getModelByKey }
 }))
@@ -49,37 +69,33 @@ vi.mock('@main/services/webSearch', async (importOriginal) => {
   }
 })
 
-vi.mock('@application', () => ({
-  application: {
-    get: (name: string) => {
-      if (name === 'KnowledgeService') {
-        return {
-          search: kbSearch,
-          readConcept: kbReadConcept,
-          grepConcept: kbGrepConcept,
-          getOrganizationTree: kbGetOrganizationTree,
-          addItems: kbAddItems,
-          deleteConcepts: kbDeleteConcepts,
-          refreshConcepts: kbRefreshConcepts,
-          createBase: kbCreateBase,
-          listBasesForDiscovery,
-          listRootItems
-        }
-      }
-      if (name === 'PreferenceService') return { get: getPreference }
-      if (name === 'AiService') return { generateImage }
-      if (name === 'FileManager') return { read: fileRead }
-      throw new Error(`unexpected service: ${name}`)
-    }
-  }
-}))
+vi.mock('@application', async () => {
+  const { mockApplicationFactory, MockApplicationUtils } = await import('@test-mocks/main/application')
+  MockApplicationUtils.setService('KnowledgeService', {
+    search: kbSearch,
+    readConcept: kbReadConcept,
+    grepConcept: kbGrepConcept,
+    getOrganizationTree: kbGetOrganizationTree,
+    addItems: kbAddItems,
+    deleteConcepts: kbDeleteConcepts,
+    refreshConcepts: kbRefreshConcepts,
+    createBase: kbCreateBase,
+    listBasesForDiscovery,
+    listRootItems
+  })
+  MockApplicationUtils.setService('AiService', { generateImage })
+  return mockApplicationFactory({ PreferenceService: { get: getPreference }, FileManager: { read: fileRead } })
+})
 
+const { WEB_LOOKUP_ERROR_NOTE } = await import('@main/ai/tools/webLookup')
+const { WebSearchConfigError } = await import('@main/services/webSearch')
 await import('../appServer')
 const { createExtensionsServer } = await import('../extensionsServer')
 const { createFilesServer } = await import('../filesServer')
 const { createGenUiServer } = await import('../genUiServer')
 const { createImageGenerationServer } = await import('../imageGenerationServer')
 const { createKnowledgeServer } = await import('../knowledgeServer')
+const { GENERATED_IMAGES_META_KEY, extractGeneratedImagesMeta } = await import('../registerImageGenerationTools')
 const { createSchedulesServer } = await import('../schedulesServer')
 const { createWebSearchServer } = await import('../webSearchServer')
 const { createWorkspaceServer } = await import('../workspaceServer')
@@ -127,7 +143,11 @@ async function connectDomainClient(
 }
 
 type KnowledgeAccess = { allKnowledgeBases: boolean; baseIds: readonly string[] }
-type Result = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> }
+type Result = {
+  isError?: boolean
+  _meta?: Record<string, unknown>
+  content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>
+}
 
 const KB_SCOPE = ['b1', 'b2']
 const agentContext = {
@@ -195,6 +215,14 @@ describe('cherry-tools render_ui', () => {
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
+  })
+
+  it('rejects plugin-only actions in an Agent conversation', async () => {
+    const client = await connect(true)
+    const elements = [{ id: 'open', type: 'Button', props: { label: 'Open', actionRef: 'open' } }]
+    const result = (await client.callTool({ name: 'render_ui', arguments: { elements } })) as Result
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toMatch(/call render_ui again:[\s\S]*open[\s\S]*message/)
   })
 
   // Catches the session flag being ignored, which would hand render_ui to channel-linked sessions.
@@ -339,6 +367,73 @@ describe('cherry-tools builtin tools', () => {
 
     await expect(pending).rejects.toThrow()
     await vi.waitFor(() => expect(received?.aborted).toBe(true))
+  })
+
+  it('keeps transient web_search failures unflagged so the model can retry', async () => {
+    searchKeywords.mockRejectedValue(new Error('upstream 503'))
+
+    const result = await callCherryTool('web_search', { query: 'hello' })
+
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toBe(WEB_LOOKUP_ERROR_NOTE)
+  })
+
+  it('marks web_search as failed for terminal provider configuration errors', async () => {
+    for (const [code, message, expectedSnippet] of [
+      [
+        'provider_not_configured',
+        'Default web search provider is not configured for capability searchKeywords',
+        'No usable web search provider'
+      ],
+      [
+        'capability_unsupported',
+        'Web search provider tavily does not support capability searchKeywords',
+        'No usable web search provider'
+      ],
+      ['provider_unknown', 'Unknown web search provider: stale-id', 'No usable web search provider'],
+      ['api_key_missing', 'API key is required for provider tavily', 'missing API key or a missing/invalid API host'],
+      [
+        'api_host_missing',
+        'API host is required for provider searxng',
+        'missing API key or a missing/invalid API host'
+      ],
+      ['api_host_invalid', 'Invalid API host for provider searxng', 'missing API key or a missing/invalid API host']
+    ] satisfies Array<[WebSearchConfigErrorCode, string, string]>) {
+      searchKeywords.mockReset()
+      searchKeywords.mockRejectedValue(new WebSearchConfigError(code, message))
+
+      const result = await callCherryTool('web_search', { query: 'hello' })
+
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toContain(expectedSnippet)
+      expect(textOf(result)).toContain('do not retry')
+    }
+  })
+
+  it('marks web_fetch as failed when no provider is configured for fetching', async () => {
+    fetchUrls.mockRejectedValue(
+      new WebSearchConfigError(
+        'provider_not_configured',
+        'Default web search provider is not configured for capability fetchUrls'
+      )
+    )
+
+    const result = await callCherryTool('web_fetch', { urls: ['https://a.com'] })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('No usable web search provider')
+    expect(textOf(result)).toContain('do not retry')
+  })
+
+  it('marks web_search as failed when the network environment blocks web access', async () => {
+    searchKeywords.mockRejectedValue(
+      new Error('Unsafe remote url: DNS resolved to local or private address 198.18.0.1')
+    )
+
+    const result = await callCherryTool('web_search', { query: 'hello' })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('Web access failed because of the current network environment')
   })
 
   it('runs kb_search over the model-provided baseIds that fall within the bound scope', async () => {
@@ -702,6 +797,68 @@ describe('cherry-tools builtin tools', () => {
     // …followed by the base64 image content block the agent renderer shows inline.
     expect(fileRead).toHaveBeenCalledWith('f1', { encoding: 'base64' })
     expect(result.content[1]).toEqual({ type: 'image', data: 'BASE64DATA', mimeType: 'image/png' })
+    expect(result._meta).toEqual({
+      [GENERATED_IMAGES_META_KEY]: [expect.objectContaining({ id: 'f1', name: 'image-1.png' })]
+    })
+    expect(extractGeneratedImagesMeta(result._meta)).toEqual([
+      expect.objectContaining({ id: 'f1', name: 'image-1.png' })
+    ])
+  })
+
+  it('omits generated image _meta when generation fails or produces no files', async () => {
+    getPreference.mockReturnValue(null)
+    const failed = await callCherryTool('generate_image', { prompt: 'a cat' })
+    expect(textOf(failed)).toContain('No painting model is configured')
+    expect(failed._meta?.[GENERATED_IMAGES_META_KEY]).toBeUndefined()
+    expect(extractGeneratedImagesMeta(failed._meta)).toBeUndefined()
+
+    getPreference.mockReturnValue('openai::dall-e-3')
+    generateImage.mockResolvedValue({ files: [] })
+    const empty = await callCherryTool('generate_image', { prompt: 'a cat' })
+    expect(empty.isError).toBeFalsy()
+    expect(empty._meta?.[GENERATED_IMAGES_META_KEY]).toBeUndefined()
+    expect(extractGeneratedImagesMeta(empty._meta)).toBeUndefined()
+  })
+
+  it('rejects incomplete animation parameters over MCP with an actionable note before generation', async () => {
+    getPreference.mockReturnValue('openai::gpt-image-2.6-sunburst')
+    getImageGenerationSupport.mockReturnValue({
+      modes: {
+        generate: {
+          supports: {
+            outputFormat: { type: 'enum', options: ['png', 'gif'] },
+            frameCount: { type: 'range', min: 2, max: 16 },
+            frameDurationMs: { type: 'range', min: 20, max: 2000 }
+          }
+        }
+      }
+    } satisfies ImageGenerationSupport)
+    const result = await callCherryTool('generate_image', { prompt: 'a panda', frameCount: 8, frameDurationMs: 200 })
+    expect(textOf(result)).toContain('outputFormat="gif"')
+    expect(textOf(result)).toContain('do not retry unchanged')
+    expect(generateImage).not.toHaveBeenCalled()
+  })
+
+  it('returns actual GIF timing and unchanged inline bytes over MCP', async () => {
+    const raw = Buffer.concat([Buffer.alloc(4 * 4 * 3, 40), Buffer.alloc(4 * 4 * 3, 200)])
+    const bytes = await sharp(raw, { raw: { width: 4, height: 8, channels: 3, pageHeight: 4 } })
+      .gif({ delay: [100, 200] })
+      .toBuffer()
+    getPreference.mockReturnValue('openai::gpt-image-2.6-sunburst')
+    getImageGenerationSupport.mockReturnValue({
+      modes: {
+        generate: {
+          supports: {
+            outputFormat: { type: 'enum', options: ['png', 'gif'] }
+          }
+        }
+      }
+    } satisfies ImageGenerationSupport)
+    generateImage.mockResolvedValue({ files: [{ id: 'f1', name: 'animation.gif' }] })
+    fileRead.mockResolvedValue({ content: bytes.toString('base64'), mime: 'image/gif' })
+    const result = await callCherryTool('generate_image', { prompt: 'a panda', outputFormat: 'gif' })
+    expect(textOf(result)).toContain('gif, 2 frame(s), frame durations (ms): 100, 200')
+    expect(result.content[1]).toEqual({ type: 'image', data: bytes.toString('base64'), mimeType: 'image/gif' })
   })
 
   it('advertises provider-accurate generate_image params from the configured model', async () => {

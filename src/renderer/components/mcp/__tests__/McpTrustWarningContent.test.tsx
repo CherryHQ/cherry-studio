@@ -52,6 +52,14 @@ describe('MCP trust preview', () => {
     expect(screen.queryByText('settings.mcp.workingDirectory')).not.toBeInTheDocument()
   })
 
+  it('shows the destination without URL credentials', () => {
+    const baseUrl = 'https://user:password@example.com:8443/mcp?token=hidden&view=list'
+    render(<ProtocolInstallWarningContent message="Review" server={{ ...server, baseUrl }} />)
+    const preview = screen.getByText(/example.com:8443/)
+    expect(preview.textContent).toMatch(/^https:.*example.com:8443\/mcp\?token=.*&view=list$/)
+    expect(preview.textContent).not.toMatch(/password|hidden/)
+  })
+
   it('omits a local directory when a remote URL takes precedence', () => {
     const baseUrl = 'https://example.com/mcp'
     render(<McpServerConfigPreview server={{ ...server, baseUrl }} />)

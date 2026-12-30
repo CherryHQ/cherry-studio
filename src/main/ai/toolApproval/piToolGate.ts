@@ -9,6 +9,7 @@ import type { JsonValue } from '@cherrystudio/agent-runtime'
 import type { CallRef, DurableThreadHost } from '@cherrystudio/agent-runtime-pi-durable'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
+import { hostedApproval } from '@main/ai/mcp/hostedMount'
 import { commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import {
   isAllowedInReadonlyEventTurn,
@@ -21,7 +22,9 @@ import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
+import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
+import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import { PI_TRANSPORT } from '../runtime/piDurable/PiMessageMetadata'
@@ -44,7 +47,7 @@ export interface PiApprovalContext {
   workspacePath: string
   agentDataPath: string
   additionalReadOnlyRoots: readonly string[]
-  getInteractionState(): ToolGuardInteractionState
+  getInteractionState(): ToolGuardInteractionState & { readonly attachmentPaths?: readonly string[] }
   getPermissionMode(): AgentPermissionMode | undefined
   isDisabled(toolName: string): boolean
   builtinRole?: string
@@ -72,7 +75,7 @@ async function inspectCall(
   input: Input,
   fromSubagent: boolean,
   mode: AgentPermissionMode,
-  interaction: ToolGuardInteractionState,
+  interaction: ReturnType<PiApprovalContext['getInteractionState']>,
   planning: boolean
 ) {
   const permissionClass = PI_BUILTIN_TOOLS.find((tool) => tool.name === name)?.permissionClass
@@ -188,6 +191,7 @@ async function inspectCall(
       basePath: ctx.workspacePath,
       requiredRoots: [ctx.workspacePath, ctx.agentDataPath],
       optionalRoots: effectiveCategory === 'read' ? ctx.additionalReadOnlyRoots : [],
+      allowedFiles: effectiveCategory === 'read' ? (interaction.attachmentPaths ?? []) : [],
       allowMissingTarget: mode === 'auto' || effectiveCategory === 'edit',
       allowMissingRoots: false
     }))
@@ -220,6 +224,16 @@ async function inspectCall(
 }
 
 const changed = (reason = 'The tool approval context changed. Retry the call.') => ({ kind: 'block' as const, reason })
+
+// Agent configuration approvals bind the previewed plan by injecting an internal execution token through updatedInput.
+function isAgentConfigExecutionUpdate(tool: string, input: Input, updated: Input) {
+  const name = parseFunctionCallToolName(tool)
+  if (!name || !getAgentConfigToolKind(name.serverPart, name.toolPart)) return false
+  if (typeof updated.cherryApprovalExecution !== 'string' || !updated.cherryApprovalExecution) return false
+  const rest = { ...updated }
+  delete rest.cherryApprovalExecution
+  return isDeepStrictEqual(rest, input)
+}
 
 // Durable commits intent between beforeTool and execute. The SDK verdict alone cannot authorize a transport call.
 type DispatchCheck = (target: Target, args: unknown) => Promise<Input>
@@ -281,6 +295,15 @@ export function createPiInteractionPorts(
     if (presentation === 'unavailable') return undefined
     // Durable stores can reuse thread and task numbers, even after an edit in the same session.
     const id = `behavior:${randomUUID()}`
+    const providerMetadata = {
+      cherry: {
+        transport: PI_TRANSPORT,
+        toolName: name,
+        canonicalTool: z.json().parse(projectPiCanonicalToolCall(name, args)),
+        ...(parentToolCallId ? { parentToolCallId } : {}),
+        ...(details === undefined ? {} : { commandPolicy: z.json().parse(details) })
+      }
+    }
     const decision = await new Promise<DispatchDecision>((resolve) => {
       const pending = toolApprovalRegistry.register({
         approvalId: id,
@@ -290,6 +313,7 @@ export function createPiInteractionPorts(
         toolName: name,
         originalInput: args,
         presentation,
+        providerMetadata,
         ...(modeReevaluation ? { reevaluate: modeReevaluation.reevaluate } : {}),
         signal,
         resolve
@@ -303,15 +327,7 @@ export function createPiInteractionPorts(
             toolName: name,
             input: args,
             presentation,
-            providerMetadata: {
-              cherry: {
-                transport: PI_TRANSPORT,
-                toolName: name,
-                canonicalTool: z.json().parse(projectPiCanonicalToolCall(name, args)),
-                ...(parentToolCallId ? { parentToolCallId } : {}),
-                ...(details === undefined ? {} : { commandPolicy: z.json().parse(details) })
-              }
-            }
+            providerMetadata
           }
         })
     })
@@ -324,9 +340,11 @@ export function createPiInteractionPorts(
     const target = ctx.mcp?.get(call.tool)
     const external = target && ctx.servers?.get(target.serverName)?.id === target.serverId
     const fromSubagent = call.thread !== root()
+    const mount = hostedApproval(external ? target : undefined, ctx.sessionId, call.tool, input)
     const modeNow = () => ctx.getPermissionMode() ?? 'default'
     function access(mode: AgentPermissionMode, interaction: ToolGuardInteractionState) {
       if (!target) return undefined
+      if (mount && !mount.valid()) return unavailableMcpTool
       if (external)
         return liveExternalToolAccess(
           target.serverId,
@@ -346,6 +364,10 @@ export function createPiInteractionPorts(
         call.signal.throwIfAborted()
         const mode = modeNow()
         const interaction = { ...ctx.getInteractionState() }
+        if (interaction.localToolRefusal) {
+          revoked = changed('The user declined a tool call. Respond in text and wait for the next user message.')
+          return { decision: revoked, mode, signature: 'declined' }
+        }
         const active = await readPlan()
         const guard = await inspectCall(ctx, call.tool, args, fromSubagent, mode, interaction, active)
         call.signal.throwIfAborted()
@@ -414,6 +436,7 @@ export function createPiInteractionPorts(
               call.tool,
               target?.serverId,
               target?.name,
+              ...(mount ? [mount.key] : []),
               mode,
               initial.command,
               input
@@ -438,7 +461,13 @@ export function createPiInteractionPorts(
         if (answer.kind === 'denied' || answer.kind === 'unavailable') return answer
         if (answer.kind === 'granted' && answer.binding !== binding) return changed()
         if (answer.kind === 'granted' && answer.args !== undefined) updated = recordSchema.parse(answer.args)
-        if (target && updated && !isDeepStrictEqual(updated, input)) return changed()
+        if (
+          target &&
+          updated &&
+          !isDeepStrictEqual(updated, input) &&
+          !isAgentConfigExecutionUpdate(call.tool, input, updated)
+        )
+          return changed()
         const current = await evaluate(updated ?? input)
         if (!current) return changed()
         if (current.decision.kind === 'block') return current.decision
@@ -456,17 +485,18 @@ export function createPiInteractionPorts(
     if (target) {
       const calls = pending.get(call.signal) ?? new Map<string, DispatchCheck>()
       pending.set(call.signal, calls)
+      const expected = updated ?? input
       calls.set(callKey(call.thread, call.key), async (actual: Target, args: unknown) => {
         if (target !== actual) throw new Error(changed().reason)
-        const current = await evaluate(input)
+        const current = await evaluate(expected)
         if (
           !current ||
           current.decision.kind === 'block' ||
           current.signature !== approved.signature ||
-          !isDeepStrictEqual(input, args)
+          !isDeepStrictEqual(expected, args)
         )
           throw new Error(changed().reason)
-        return input
+        return expected
       })
     }
     return updated ? { kind: 'granted', args: updated } : { kind: 'granted' }

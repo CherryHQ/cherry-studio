@@ -2,10 +2,13 @@
 description: buildAgentParams and the RequestFeature model composing plugins, tools, hooks, and provider quirks per request
 sources:
   - src/main/ai/utils/modelParameters.ts
+  - src/main/ai/contextBuild/resolveCompressionModel.ts
+  - src/main/ai/tools/adapters/aiSdk/repair.ts
   - src/main/ai/replay
   - src/main/ai/runtime/aiSdk/params/buildAgentParams.ts
   - src/main/ai/runtime/aiSdk/params/feature.ts
   - src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts
+  - src/main/ai/runtime/aiSdk/params/features/privacyRedaction.ts
   - src/main/ai/runtime/aiSdk/params/features/conversationStateReplay.ts
   - src/main/ai/runtime/aiSdk/params/features/geminiHistorySignatureReplay.ts
   - src/main/ai/runtime/aiSdk/params/features/anthropicThinkingBinding.ts
@@ -134,29 +137,17 @@ interface RequestFeature {
 (default `true`), then collects its model adapters and hook parts. The
 result feeds `plugins` and `hookParts` in `BuiltAgentParams`.
 
-Order matters because AI SDK plugin order is significant. The list lives
-in `src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts`:
+The [internal feature list](../../../../src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts)
+defines the order of model adapters. Reasoning extraction runs before simulated streaming.
+After `contextBuildFeature` prepares the prompt, `privacyRedactionFeature` masks readable
+content before cache markers and text flattening. See [Privacy Redaction](./privacy-redaction.md)
+for exemptions, failure handling and response restoration.
 
-```ts
-export const INTERNAL_FEATURES = [
-  devtoolsFeature,
-  gatewayUsageNormalizeFeature,
-  deepseekDsmlParserFeature,
-  reasoningExtractionFeature,     // must run before simulateStreamingFeature
-  simulateStreamingFeature,
-  anthropicCacheFeature,
-  anthropicHeadersFeature,
-  openrouterReasoningFeature,
-  noThinkFeature,
-  qwenThinkingFeature,
-  skipGeminiThoughtSignatureFeature,
-  providerWebSearchFeature,
-  providerUrlContextFeature,
-  qwenAnthropicWebToolsFeature,
-  terminalToolFailureFeature,
-  steerYieldFeature
-]
-```
+Compression and tool argument repair create separate executors. Both use
+`maybeCreatePrivacyRedactionPlugin` to check the destination provider and
+model. The compression resolver uses the executor's plugin chain for a
+protected request. Repair sends the original arguments as the user message
+through that chain and omits validation text that could repeat a secret.
 
 Callers can append per-request `extraFeatures`; those run after the
 internal set. (AiService's analytics is *not* one of these — it is injected
@@ -259,10 +250,20 @@ Declared temperature/topP ranges clamp finite numeric values after all overrides
 including the `top_p` body alias. Unsupported penalty fields are removed in both
 camelCase and snake_case; Gemini 3/4 omit penalties even without registry metadata.
 The filter does not mutate its inputs or traverse arbitrary nested custom data.
-Assistant enable flags, reasoning-aware limits, and mutual-exclusion rules stay
-in `getTemperature` / `getTopP`; this final step enforces sampling omission
-regardless of which input supplied the value. Undeclared support retains the
-existing default behavior.
+Assistant enable flags, Claude reasoning-aware `temperature` omission and `topP`
+clamping, and mutual-exclusion rules stay in `getTemperature` / `getTopP` (so
+pre-pipeline callers such as Translate keep enabled sampling until custom
+overrides merge). Blank `reasoningEffort` / `reasoning_effort` aliases in the
+active `providerOptions` namespace are stripped before serialization so they
+cannot overwrite a valid sibling effort. Effective reasoning resolution inspects only fields the selected adapter
+namespace actually serializes (including native OpenAI Responses wire-ID,
+`forceReasoning`, and supported-effort eligibility) before falling back to
+`bodyParams` and `bodyParams.extra_body`. This final step enforces
+sampling omission—including omitting `temperature` and `topP` for OpenAI
+reasoning models (bare, namespaced, or route-suffixed) that never accept
+sampling, have active post-override reasoning, or omit reasoning with an active
+catalog `defaultEffort`—regardless of which input supplied the value. Undeclared
+support retains the existing default behavior.
 
 Chat Completions sends one output-token field. An explicitly supplied
 `max_completion_tokens` takes precedence over `max_tokens`, including when a
@@ -309,6 +310,12 @@ custom body values, and SDK-produced fields override both.
 
 Native Gemini GenerateContent requests omit the flat model custom parameter
 `store`. Other custom body fields use the usual passthrough rules.
+
+When the model and endpoint declare a nonempty list of selectable reasoning
+efforts that excludes `none`, the builder drops a custom `reasoning_effort` of
+`none`. For Messages, the same rule applies to `output_config.effort`. The
+builder preserves sibling fields and drops `output_config` if it becomes empty.
+An unknown effort list leaves these custom parameters unchanged.
 
 On Responses requests, a flat model custom parameter named
 `reasoning_effort` uses the SDK reasoning option. The SDK serializes it as

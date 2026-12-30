@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { useProviderModelPullReconcile } from '../useProviderModelPullReconcile'
 
@@ -128,6 +128,50 @@ describe('useProviderModelPullReconcile', () => {
     expect(result.current.staleModelCount).toBe(1)
     expect(result.current.staleModelIds).toEqual(['openai::local-model'])
     expect(fetchResolvedProviderModelsMock).toHaveBeenCalledWith('openai')
+  })
+
+  it('sends an Ollama vision discovery without writing back a stale capability list', async () => {
+    const saved = {
+      ...catalogModel,
+      id: 'ollama::local:latest',
+      providerId: 'ollama',
+      apiModelId: 'local:latest',
+      capabilities: []
+    }
+    useProviderMock.mockReturnValue({ provider: { id: 'ollama' } })
+    useModelsMock.mockReturnValue({ models: [saved] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({
+      models: [
+        { ...saved, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] },
+        { ...saved, id: 'ollama::text:latest' },
+        { ...saved, id: 'ollama::preset', presetModelId: 'preset', capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+      ]
+    })
+    const { result } = renderHook(() => useProviderModelPullReconcile('ollama'))
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(reconcileTriggerMock).toHaveBeenCalledWith({
+      params: { providerId: 'ollama' },
+      body: { toAdd: [], toRemove: [], ollamaVisionIds: [saved.id] }
+    })
+    expect(createModelsMock).not.toHaveBeenCalled()
+  })
+
+  it('does not send an outdated Ollama discovery after a later sync finishes', async () => {
+    const older = deferred<{ models: unknown[] }>()
+    useProviderMock.mockReturnValue({ provider: { id: 'ollama' } })
+    fetchResolvedProviderModelsMock.mockReturnValueOnce(older.promise).mockResolvedValueOnce({ models: [] })
+    const { result } = renderHook(() => useProviderModelPullReconcile('ollama'))
+    await act(async () => {
+      const pending = result.current.reloadModels()
+      await result.current.reloadModels()
+      older.resolve({
+        models: [{ ...catalogModel, id: 'ollama::old', capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }]
+      })
+      await pending
+    })
+    expect(reconcileTriggerMock).not.toHaveBeenCalled()
   })
 
   it('uses current discovered metadata when a saved model has the same id', async () => {
@@ -462,15 +506,17 @@ describe('useProviderModelPullReconcile', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('shows an operation failure toast when removing models fails for a non-default error', async () => {
+  it('propagates a non-default remove failure so the caller can retry or toast it', async () => {
+    // The in-dialog bulk confirmation needs a rejection to keep the dialog open with a retry, so
+    // the hook rethrows instead of swallowing the failure into a toast.
     deleteModelsMock.mockRejectedValueOnce(new Error('delete failed'))
     const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
 
     await act(async () => {
-      await result.current.removeModels(['openai::local-model'])
+      await expect(result.current.removeModels(['openai::local-model'])).rejects.toThrow('delete failed')
     })
 
-    expect(toast.error).toHaveBeenCalledWith('settings.models.manage.operation_failed')
+    expect(toast.error).not.toHaveBeenCalledWith('settings.models.manage.operation_failed')
   })
 
   it('offers only missing Decisions rows for explicit cleanup after a complete OpenRouter pull', async () => {

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, test, vi } from 'vitest'
 import type { MessageExportView } from '@renderer/types/messageExport'
 import type { Message, MessageBlock } from '@renderer/types/newMessage'
 import { AssistantMessageStatus, MessageBlockStatus, MessageBlockType } from '@renderer/types/newMessage'
+import type * as MarkdownUtils from '@renderer/utils/markdown'
 import type * as MessageFind from '@renderer/utils/message/find'
 
 // --- Mocks Setup ---
@@ -321,6 +322,18 @@ describe('export', () => {
 
       expect(result).toBe('Prices rose. [1][2]')
       expect(result).not.toContain('cite:')
+    })
+
+    it('keeps every number of adjacent linked citations once the markdown is stripped', async () => {
+      const actual = await vi.importActual<typeof MarkdownUtils>('@renderer/utils/markdown')
+      ;(markdownToPlainText as any).mockImplementation(actual.markdownToPlainText)
+      const message = createExportView([
+        { type: 'source-url', sourceId: 'a', url: 'https://s.com/1' },
+        { type: 'source-url', sourceId: 'b', url: 'https://s.com/2' },
+        { type: 'text', text: '**Rose**.[[1]](https://s.com/1)[[2]](https://s.com/2)' }
+      ])
+
+      expect(await messageToPlainText(message)).toBe('Rose.[1][2]')
     })
 
     it('should copy the stored pasted text instead of the file token label', async () => {

@@ -12,9 +12,18 @@ import {
   paintingModelOutput,
   resolveConfiguredPaintingModel
 } from '@main/ai/tools/painting'
-import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
+import { GENERATE_IMAGE_TOOL_NAME, type GenerateImageOutput, generateImageOutputSchema } from '@shared/ai/builtinTools'
+import { isPlainRecord } from '@shared/utils/type'
 
 const logger = loggerService.withContext('McpServer:ImageGeneration')
+
+export const GENERATED_IMAGES_META_KEY = 'cherry.generatedImages'
+
+export function extractGeneratedImagesMeta(meta: unknown): GenerateImageOutput | undefined {
+  if (!isPlainRecord(meta)) return undefined
+  const parsed = generateImageOutputSchema.safeParse(meta[GENERATED_IMAGES_META_KEY])
+  return parsed.success && parsed.data.length > 0 ? parsed.data : undefined
+}
 
 /**
  * Read the just-persisted generated images back as base64 image content blocks. Unlike the AI-SDK
@@ -55,8 +64,12 @@ export function registerImageTool(server: McpServer, tasks: TasksServerExtension
         const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal)
         const text = paintingModelOutput(result).value
         // On failure `result` is the model-facing note — text only, no image to attach.
-        const images = isPaintingError(result) ? [] : await readGeneratedImages(result, signal)
-        return { content: [{ type: 'text' as const, text }, ...images] }
+        const generatedImages = isPaintingError(result) ? [] : result
+        const images = generatedImages.length > 0 ? await readGeneratedImages(generatedImages, signal) : []
+        return {
+          content: [{ type: 'text' as const, text }, ...images],
+          ...(generatedImages.length > 0 ? { _meta: { [GENERATED_IMAGES_META_KEY]: generatedImages } } : {})
+        }
       }
       return tasks.runAsTaskIfSupported(
         ctx,

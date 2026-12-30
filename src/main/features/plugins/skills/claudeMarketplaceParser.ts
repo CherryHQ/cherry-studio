@@ -119,7 +119,7 @@ function resolveMarketplaceEntryTarget(
   if (typeof entrySource === 'string') {
     const trimmed = entrySource.trim()
     if (!trimmed) return null
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    if (/^https?:\/\//i.test(trimmed)) {
       return resolveExternalUrlTarget(trimmed)
     }
     if (!baseRepo || !isValidGitRef(baseRepo.ref)) return null

@@ -2,16 +2,17 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { ConversationId, TaskId } from '@earendil-works/pi-durable'
 import { mcpApprovalCases } from '@test-helpers/mcpApprovalCases'
 import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
+import { runtimeId, type JsonValue, type ThreadId } from '@cherrystudio/agent-runtime'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import * as access from '@main/ai/toolApproval/mcpAccess'
-import { createPiInteractionPorts, type PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
+import { consumePiDispatch, createPiInteractionPorts, type PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
 import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, PLAN_BLOCK } from '@main/ai/toolApproval/toolDecision'
 import type { McpAccess } from '@main/ai/toolApproval/toolDecision'
@@ -371,6 +372,46 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     })
   })
 
+  // Catches a move that runs unasked because its path is spelled absolutely or through a link.
+  it.each([true, false])(
+    'asks before the Assistant moves files outside the workspace (approved=%s)',
+    async (approved) => {
+      const { handler, emitted } = buildGate({ builtinRole: 'assistant', getPermissionMode: () => 'auto' })
+      for (const command of [
+        `mv "${join(outside, 'secret.txt')}" .`,
+        'mv escape/secret.txt .',
+        'cd .. && mv outside x'
+      ]) {
+        const pending = handler(toolEvent('bash', { command }), extCtx)
+        await flush()
+        const { request } = emitted.at(-1)!
+        expect(request).toMatchObject({
+          input: { command },
+          providerMetadata: { cherry: { commandPolicy: { rules: [{ ruleId: 'outside-workspace-move' }] } } }
+        })
+        toolApprovalRegistry.dispatch(request.approvalId, { approved })
+        if (approved) await expect(pending).resolves.toBeUndefined()
+        else await expect(pending).resolves.toMatchObject({ block: true })
+      }
+      expect(emitted).toHaveLength(3)
+      await expect(
+        handler(toolEvent('bash', { command: 'mv inside.txt renamed.txt' }), extCtx)
+      ).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(3)
+    }
+  )
+
+  it('blocks a move outside the workspace when no one can answer', async () => {
+    const { handler, emitted } = buildGate({
+      builtinRole: 'assistant',
+      getPermissionMode: () => 'auto',
+      getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' })
+    })
+    const command = `mv "${join(outside, 'secret.txt')}" .`
+    await expect(handler(toolEvent('bash', { command }), extCtx)).resolves.toMatchObject({ block: true })
+    expect(emitted).toHaveLength(0)
+  })
+
   it('asks before PowerShell deletion in auto mode', async () => {
     const { handler, emitted } = buildGate({ getPermissionMode: () => 'auto' })
     const command = 'Remove-Item -Recurse -Force ./build'
@@ -429,6 +470,26 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       sessionId: 's1'
     })
     await expect(pending).resolves.toBeUndefined()
+  })
+
+  it('prevents a local model from continuing a refused write through an automatic shell call', async () => {
+    let denied = true
+    const { handler, emitted } = buildGate({
+      getPermissionMode: () => 'auto',
+      getInteractionState: () => ({
+        currentTurn: 'interactive',
+        userResponse: 'stream',
+        localToolRefusal: denied ? 'stop' : undefined
+      })
+    })
+    const command = toolEvent('bash', { command: 'echo 13 > output.txt' })
+    await expect(handler(command, extCtx)).resolves.toMatchObject({
+      block: true,
+      reason: expect.stringContaining('declined')
+    })
+    expect(emitted).toHaveLength(0)
+    denied = false
+    await expect(handler(toolEvent('read', { path: '.' }), extCtx)).resolves.toBeUndefined()
   })
 
   it('blocks with the reason when the approval is denied', async () => {
@@ -799,6 +860,85 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       expect(emitted).toHaveLength(1)
     })
 
+    it.each([false, true])(
+      'reads only current-turn attachment files in default unattended turns (autoApproveHeadlessTools: %s)',
+      async (autoApproveHeadlessTools) => {
+        const attachment = join(outside, 'attachment.jpg')
+        writeFileSync(attachment, 'jpeg')
+        const interaction = {
+          currentTurn: 'headless' as const,
+          userResponse: 'unavailable' as const,
+          autoApproveHeadlessTools,
+          attachmentPaths: [attachment]
+        }
+        const { handler, emitted } = buildGate({
+          getPermissionMode: () => 'default',
+          getInteractionState: () => interaction
+        })
+        await expect(handler(toolEvent('read', { path: attachment }), extCtx)).resolves.toBeUndefined()
+        await expect(handler(toolEvent('read', { path: join(outside, 'secret.txt') }), extCtx)).resolves.toMatchObject({
+          block: true
+        })
+        await expect(
+          handler(toolEvent('write', { path: attachment, content: 'changed' }), extCtx)
+        ).resolves.toMatchObject({
+          block: true
+        })
+        interaction.attachmentPaths = []
+        await expect(handler(toolEvent('read', { path: attachment }), extCtx)).resolves.toMatchObject({ block: true })
+        expect(emitted).toHaveLength(0)
+      }
+    )
+
+    it('does not treat an attachment path replaced by a directory symlink as a read root', async () => {
+      const attachment = join(workspace, 'swapped-attachment.jpg')
+      writeFileSync(attachment, 'jpeg')
+      rmSync(attachment)
+      symlinkSync(outside, attachment, process.platform === 'win32' ? 'junction' : 'dir')
+      const { handler, emitted } = buildGate({
+        getPermissionMode: () => 'default',
+        getInteractionState: () => ({
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          attachmentPaths: [attachment]
+        })
+      })
+
+      await expect(handler(toolEvent('read', { path: attachment }), extCtx)).resolves.toMatchObject({ block: true })
+      await expect(handler(toolEvent('read', { path: join(attachment, 'secret.txt') }), extCtx)).resolves.toMatchObject(
+        { block: true }
+      )
+      await expect(handler(toolEvent('read', { path: join(outside, 'secret.txt') }), extCtx)).resolves.toMatchObject({
+        block: true
+      })
+      expect(emitted).toHaveLength(0)
+    })
+
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses a POSIX file symlink.
+    it.skipIf(process.platform === 'win32')(
+      'does not treat an attachment path replaced by a file symlink as a read grant',
+      async () => {
+        const attachment = join(workspace, 'swapped-file-attachment.jpg')
+        writeFileSync(attachment, 'jpeg')
+        rmSync(attachment)
+        symlinkSync(join(outside, 'secret.txt'), attachment, 'file')
+        const { handler, emitted } = buildGate({
+          getPermissionMode: () => 'default',
+          getInteractionState: () => ({
+            currentTurn: 'headless',
+            userResponse: 'unavailable',
+            attachmentPaths: [attachment]
+          })
+        })
+
+        await expect(handler(toolEvent('read', { path: attachment }), extCtx)).resolves.toMatchObject({ block: true })
+        await expect(handler(toolEvent('read', { path: join(outside, 'secret.txt') }), extCtx)).resolves.toMatchObject({
+          block: true
+        })
+        expect(emitted).toHaveLength(0)
+      }
+    )
+
     it('keeps configured skill roots read-only without asking to read them', async () => {
       const { handler, emitted } = buildAutoGate({ additionalReadOnlyRoots: [skillRoot] })
       await expect(handler(toolEvent('read', { path: join(skillRoot, 'SKILL.md') }), extCtx)).resolves.toBeUndefined()
@@ -1028,6 +1168,63 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       await expect(pending).resolves.toMatchObject({ block: true })
     })
 
+    it('passes an approved agent-config execution token through MCP dispatch', async () => {
+      const toolName = 'mcp__workspace__config_update'
+      const target = { name: 'config_update', serverId: 'workspace', serverName: 'workspace' }
+      const emitted: Extract<AgentRuntimeEvent, { type: 'tool-approval-request' }>[] = []
+      vi.spyOn(access, 'sessionToolAccess').mockImplementation((server, name) =>
+        server === 'workspace' && name === 'config_update' ? { enabled: true, approval: 'prompt' } : undefined
+      )
+      const thread: ThreadId = runtimeId('1')
+      const interactions = createPiInteractionPorts({
+        root: () => thread,
+        approval: {
+          mcp: new Map([[toolName, target]]),
+          mountedServers: new Set(['workspace']),
+          sessionId: 's1',
+          workspacePath: workspace,
+          agentDataPath: agentData,
+          additionalReadOnlyRoots: [],
+          getPermissionMode: () => 'default',
+          getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          isDisabled: () => false
+        },
+        toolCallIdentity: async () => ({ toolCallId: 'tc-config' }),
+        emit: (event) => {
+          if (event.type === 'tool-approval-request') emitted.push(event)
+        }
+      })
+      const { fake, gate } = createPiTestGate(interactions)
+      const root = await fake.createThread()
+      const signal = new AbortController().signal
+      const pending = fake.withCall(root, (ports) =>
+        gate.before(
+          {
+            thread,
+            key: callKeyOf('7'),
+            tool: toolName,
+            args: { description: 'New description' },
+            nested: false,
+            signal
+          },
+          { goalRound: false, callWindow: [] },
+          { memory: ports.memory, readPlan: async () => false }
+        )
+      )
+      await flush()
+      const approvedInput = {
+        description: 'New description',
+        cherryApprovalExecution: '11111111-1111-4111-8111-111111111111'
+      }
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true, updatedInput: approvedInput })
+      const verdict = await pending
+      expect(verdict).toEqual({ args: approvedInput })
+      if (verdict.block !== undefined) return
+      await expect(
+        consumePiDispatch(target, { conversationId: 1 as ConversationId, taskId: 7 as TaskId }, approvedInput, signal)
+      ).resolves.toEqual(approvedInput)
+    })
+
     it('revokes a pending MCP grant when the Agent disables the tool', async () => {
       let disabled = false
       const { handler, emitted } = buildGate({ accessFor, isDisabled: () => disabled })
@@ -1059,6 +1256,30 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         }
       }
     )
+
+    it('asks for each global redaction change in Full Access and blocks unattended updates', async () => {
+      const tool = 'mcp__app__redaction_update'
+      let unattended = false
+      const { handler, emitted } = buildGate({
+        getInteractionState: () =>
+          unattended
+            ? { currentTurn: 'headless', userResponse: 'unavailable' }
+            : { currentTurn: 'interactive', userResponse: 'stream' },
+        getPermissionMode: () => 'bypassPermissions',
+        accessFor: () => sessionToolAccess('app', 'redaction_update')
+      })
+      for (const approved of [false, true]) {
+        const pending = handler(toolEvent(tool, { enabled: false }), extCtx)
+        await flush()
+        const request = emitted.at(-1)!.request
+        expect(request.input).toEqual({ enabled: false })
+        toolApprovalRegistry.dispatch(request.approvalId, { approved })
+        expect(Boolean((await pending)?.block)).toBe(!approved)
+      }
+      unattended = true
+      await expect(handler(toolEvent(tool, { enabled: false }), extCtx)).resolves.toMatchObject({ block: true })
+      expect(emitted).toHaveLength(2)
+    })
 
     it('denies tools without a live turn even if a stale grant is supplied', async () => {
       const { handler } = buildGate({

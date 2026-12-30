@@ -11,10 +11,16 @@ import {
 } from '@main/utils/downloadAsBase64'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
-import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
+import {
+  ChannelAdapter,
+  type ChannelAdapterConfig,
+  ChannelAuthError,
+  channelFailureRecovery,
+  type SendMessageOptions
+} from '../../ChannelAdapter'
 import { isSlashCommand, SLASH_COMMANDS } from '../../constants'
 import { FlushController } from '../../FlushController'
-import { splitMarkdownMessage } from '../../utils'
+import { formatChannelError, splitMarkdownMessage } from '../../utils'
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10'
 const DISCORD_MAX_LENGTH = 2000
@@ -29,6 +35,15 @@ const OP_RECONNECT = 7
 const OP_INVALID_SESSION = 9
 const OP_HELLO = 10
 const OP_HEARTBEAT_ACK = 11
+
+// Discord Gateway Close Event Codes that must not be reconnected:
+// 4004 auth failed, 4010 invalid shard, 4011 sharding required,
+// 4012 invalid API version, 4013 invalid intent(s), 4014 disallowed intent(s)
+const NON_RECONNECTABLE_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014])
+
+// Discord Gateway Close Event Codes that invalidate the current session:
+// 1000/1001 normal closure, 4007 invalid seq, 4009 session timed out
+const NON_RESUMABLE_CLOSE_CODES = new Set([1000, 1001, 4007, 4009])
 
 // Message Flags
 const DISCORD_FLAG_EPHEMERAL = 64
@@ -219,16 +234,11 @@ class DiscordAdapter extends ChannelAdapter {
   private invalidSessionTimer: ReturnType<typeof setTimeout> | null = null
   private heartbeatAcked = true
   private resumeGatewayUrl: string | null = null
-  private reconnectAttempts = 0
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  private reconnectAbort: AbortController | null = null
-  // Bumped on disconnect and each startGateway attempt so unsettled fetches cannot hijack a newer session.
+  // Bumped on disconnect and each connection attempt so unsettled fetches cannot hijack a newer session.
   private connectAttemptId = 0
   private isConnecting = false
   private shouldStop = false
 
-  private readonly reconnectDelays = [1000, 2000, 5000, 10000, 30000, 60000]
-  private readonly maxReconnectAttempts = 50
   /** Per-chat streaming controller. One stream at a time per chat. */
   private readonly streamingControllers = new Map<string, DiscordStreamingController>()
 
@@ -247,9 +257,7 @@ class DiscordAdapter extends ChannelAdapter {
   protected override async performConnect(signal: AbortSignal): Promise<void> {
     if (!this.botToken) throw new Error('Discord bot token is required')
     this.shouldStop = false
-    this.reconnectAttempts = 0
-    this.abortReconnect()
-    await this.startGateway(signal)
+    await this.performReconnect(signal)
     this.log.info('Discord bot started')
   }
 
@@ -257,18 +265,13 @@ class DiscordAdapter extends ChannelAdapter {
     this.shouldStop = true
     this.connectAttemptId++
     this.isConnecting = false
-    this.abortReconnect()
     for (const controller of this.streamingControllers.values()) {
       controller.dispose()
     }
     this.streamingControllers.clear()
-    this.cleanup()
+    this.closeActiveSocket()
+    this.clearSessionState()
     this.log.info('Discord bot stopped')
-  }
-
-  override abortConnect(): void {
-    super.abortConnect()
-    this.abortReconnect()
   }
 
   // ─── Gateway Connection ───────────────────────────────────────
@@ -283,22 +286,32 @@ class DiscordAdapter extends ChannelAdapter {
     })
     if (!response.ok) {
       const errorText = await response.text().catch(() => '')
-      throw new Error(`Failed to get gateway URL: HTTP ${response.status} - ${errorText}`)
+      const message = `Failed to get gateway URL: HTTP ${response.status} - ${errorText}`
+      if (response.status === 401) throw new ChannelAuthError(message)
+      throw new Error(message)
     }
     const data = (await response.json()) as { url: string }
     return data.url
   }
 
-  private async startGateway(signal?: AbortSignal): Promise<void> {
-    if (this.isConnecting || this.shouldStop || signal?.aborted) return
+  protected override async performReconnect(signal: AbortSignal): Promise<void> {
+    if (this.isConnecting || this.shouldStop || signal.aborted) return
     this.isConnecting = true
     const attemptId = ++this.connectAttemptId
+    const handshake = this.watchHandshake(signal, () => {
+      if (this.connectAttemptId !== attemptId) return
+      this.closeActiveSocket()
+      this.resumeGatewayUrl = null
+      this.markDisconnected(t('common.channel_handshake_timeout'), 'resume')
+    })
 
+    let usedResumeUrl = false
     try {
-      this.cleanup()
+      this.closeActiveSocket()
 
-      const gatewayUrl = this.resumeGatewayUrl ?? (await this.getGatewayUrl(signal))
-      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      usedResumeUrl = this.resumeGatewayUrl !== null
+      const gatewayUrl = this.resumeGatewayUrl ?? (await this.getGatewayUrl(handshake))
+      if (handshake.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
       const wsUrl = `${gatewayUrl}?v=10&encoding=json`
       this.log.info('Connecting to Discord gateway', { url: wsUrl })
 
@@ -321,15 +334,24 @@ class DiscordAdapter extends ChannelAdapter {
 
       ws.on('close', (code, reason) => {
         if (this.ws !== ws) return
+        const wasConnected = this.connected
         this.ws = null
         this.clearHeartbeat()
         this.clearInvalidSessionTimer()
-        this.markDisconnected(`WebSocket closed: ${code}`)
+        const reasonText = `WebSocket closed: ${code}`
         this.log.warn(`WebSocket closed (code=${code}, reason=${reason.toString()})`)
-        // 4004 = Authentication failed — do not reconnect
-        if (code !== 4004) {
-          this.scheduleReconnect()
+        if (NON_RECONNECTABLE_CLOSE_CODES.has(code)) {
+          this.clearSessionState()
+          this.markDisconnected(reasonText, 'manual')
+          return
         }
+        if (NON_RESUMABLE_CLOSE_CODES.has(code)) {
+          this.clearSessionState()
+        } else if (usedResumeUrl && !wasConnected) {
+          // Resume edge closed before RESUMED; fall back to /gateway/bot on the next attempt.
+          this.resumeGatewayUrl = null
+        }
+        this.markDisconnected(reasonText, 'resume')
       })
 
       ws.on('error', (err) => {
@@ -339,17 +361,16 @@ class DiscordAdapter extends ChannelAdapter {
         })
       })
     } catch (error) {
-      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
-      this.log.error('Failed to start Discord gateway', {
-        error: error instanceof Error ? error.message : String(error)
-      })
-      this.scheduleReconnect()
+      if (handshake.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      if (usedResumeUrl) {
+        this.resumeGatewayUrl = null
+      }
+      const details = formatChannelError(error)
+      this.log.error('Failed to start Discord gateway', { ...details })
+      this.markDisconnected(details.error, channelFailureRecovery(error, 'resume'))
     } finally {
       if (this.connectAttemptId === attemptId) {
         this.isConnecting = false
-        if (this.reconnectAbort?.signal === signal) {
-          this.reconnectAbort = null
-        }
       }
     }
   }
@@ -385,16 +406,13 @@ class DiscordAdapter extends ChannelAdapter {
       case OP_RECONNECT:
         this.log.info('Discord gateway requested reconnect')
         this.closeActiveSocket(4000, 'Reconnect requested')
-        this.markDisconnected('Gateway requested reconnect')
-        this.scheduleReconnect()
+        this.markDisconnected('Gateway requested reconnect', 'resume')
         break
       case OP_INVALID_SESSION: {
         const resumable = payload.d === true
         this.clearInvalidSessionTimer()
         if (!resumable || !this.sessionId) {
-          this.sessionId = null
-          this.lastSeq = null
-          this.resumeGatewayUrl = null
+          this.clearSessionState()
         }
         const shouldResume = resumable && Boolean(this.sessionId)
         // Wait 1-5s as per Discord docs before resuming or re-identifying on the same socket.
@@ -433,9 +451,10 @@ class DiscordAdapter extends ChannelAdapter {
         }
         if (!this.heartbeatAcked) {
           this.log.warn('Discord heartbeat not acked, reconnecting')
+          // Local close skips the close listener, so discard a stalled resume edge here too.
+          if (!this.connected) this.resumeGatewayUrl = null
           this.closeActiveSocket(4000, 'Heartbeat timeout')
-          this.markDisconnected('Heartbeat timeout')
-          this.scheduleReconnect()
+          this.markDisconnected('Heartbeat timeout', 'resume')
           return
         }
         this.heartbeatAcked = false
@@ -514,7 +533,6 @@ class DiscordAdapter extends ChannelAdapter {
         this.sessionId = ready.session_id
         this.resumeGatewayUrl = ready.resume_gateway_url
         this.applicationId = ready.application.id
-        this.reconnectAttempts = 0
         this.markConnected()
         this.log.info(`Discord bot ready (user: ${ready.user.username})`)
         this.registerSlashCommands().catch((err) => {
@@ -525,7 +543,6 @@ class DiscordAdapter extends ChannelAdapter {
         break
       }
       case 'RESUMED':
-        this.reconnectAttempts = 0
         this.markConnected()
         this.log.info('Discord session resumed')
         break
@@ -549,11 +566,14 @@ class DiscordAdapter extends ChannelAdapter {
     const { text, imageUrls, fileAttachments } = this.parseMessageContent(msg)
     if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
 
+    using delivery = this.reserveInbound(chatId)
     if (isSlashCommand(text)) {
       if (text.startsWith('/whoami')) {
         await this.sendWhoami(chatId)
         return
       }
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       const cmd = text.split(/\s+/)[0].slice(1) as 'new' | 'compact' | 'help'
       this.emit('command', {
         chatId,
@@ -578,6 +598,8 @@ class DiscordAdapter extends ChannelAdapter {
         if (downloaded.length > 0) files = downloaded
       }
 
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emit('message', {
         chatId,
         userId: msg.author.id,
@@ -692,7 +714,10 @@ class DiscordAdapter extends ChannelAdapter {
     }
 
     // For /new, /compact, /help — ACK with deferred response, then emit command
+    using delivery = this.reserveInbound(chatId)
     await this.ackInteraction(interaction)
+    if (delivery.previous) await delivery.previous
+    if (this.shouldStop) return
 
     this.emit('command', {
       chatId,
@@ -829,6 +854,12 @@ class DiscordAdapter extends ChannelAdapter {
     }
   }
 
+  private clearSessionState(): void {
+    this.sessionId = null
+    this.lastSeq = null
+    this.resumeGatewayUrl = null
+  }
+
   private clearInvalidSessionTimer(): void {
     if (this.invalidSessionTimer) {
       clearTimeout(this.invalidSessionTimer)
@@ -848,47 +879,6 @@ class DiscordAdapter extends ChannelAdapter {
         ws.close()
       }
     }
-  }
-
-  private abortReconnect(): void {
-    this.reconnectAbort?.abort()
-    this.reconnectAbort = null
-  }
-
-  private cleanup(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer)
-      this.reconnectTimer = null
-    }
-    this.closeActiveSocket()
-  }
-
-  private scheduleReconnect(): void {
-    if (this.shouldStop || this.reconnectTimer) return
-
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      this.markDisconnected('Max reconnect attempts reached')
-      this.log.error('Max reconnect attempts reached, giving up')
-      return
-    }
-
-    const delay = this.reconnectDelays[Math.min(this.reconnectAttempts, this.reconnectDelays.length - 1)]
-    this.reconnectAttempts++
-
-    this.log.info(`Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})`)
-
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null
-      if (!this.shouldStop && !this.isConnecting) {
-        const controller = new AbortController()
-        this.reconnectAbort = controller
-        this.startGateway(controller.signal).catch((err) => {
-          this.log.error('Reconnect failed', {
-            error: err instanceof Error ? err.message : String(err)
-          })
-        })
-      }
-    }, delay)
   }
 }
 

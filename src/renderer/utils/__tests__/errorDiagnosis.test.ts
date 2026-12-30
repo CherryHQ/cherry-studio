@@ -117,6 +117,20 @@ required service tier.`,
       }
     })
 
+    it('does not tell AI diagnosis that a Groq token rate limit exhausted the balance', async () => {
+      const message =
+        '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+      respondWith(JSON.stringify({ summary: 'Token rate limit', category: 'rate_limit', explanation: '', steps: [] }))
+
+      await diagnoseError(makeError({ message }), 'en', { providerId: 'groq' })
+
+      const input = requestInput()
+      const context = input.system?.split('## Context\n')[1]?.split('\n')[0]
+      expect(context).toContain('rate limit')
+      expect(context).not.toContain('quota or account balance is exhausted')
+      expect(JSON.parse(input.prompt as string).message).toBe(message)
+    })
+
     it('returns parsed diagnosis result from AI', async () => {
       const mockResult = {
         summary: 'Auth error',
@@ -202,6 +216,38 @@ required service tier.`,
 
       const result = await diagnoseError(makeError(), 'en')
       expect(result.category).toBe('unknown')
+    })
+
+    it('treats an invalid inline image as a request error, not a rate limit', async () => {
+      respondWith(JSON.stringify({ summary: 'x', category: 'bad_request', explanation: 'x', steps: [] }))
+
+      await diagnoseError(
+        makeError({
+          message:
+            'Too many requests, please wait a moment (image/jpeg inlineData is not valid base64: string argument should contain only ASCII characters)'
+        }),
+        'en'
+      )
+
+      const context = requestInput().system?.split('## Context\n')[1]?.split('\n')[0] ?? ''
+      expect(context).toContain('inline image')
+      expect(context.toLowerCase()).not.toContain('rate limit')
+      expect(context.toLowerCase()).not.toContain('too many requests')
+    })
+
+    it('keeps rate-limit context for a real HTTP 429 with the same wording', async () => {
+      respondWith(JSON.stringify({ summary: 'x', category: 'rate_limit', explanation: 'x', steps: [] }))
+
+      await diagnoseError(
+        makeError({
+          statusCode: 429,
+          message: 'Too many requests, please wait a moment (image/jpeg inlineData is not valid base64)'
+        }),
+        'en'
+      )
+
+      const context = requestInput().system?.split('## Context\n')[1]?.split('\n')[0] ?? ''
+      expect(context.toLowerCase()).toContain('rate limit')
     })
 
     it('forwards responseBody and uses its quota signal in the prompt', async () => {

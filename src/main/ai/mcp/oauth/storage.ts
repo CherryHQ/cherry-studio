@@ -1,5 +1,4 @@
 import fs from 'fs/promises'
-import crypto from 'node:crypto'
 import path from 'path'
 
 import type {
@@ -12,8 +11,16 @@ import { safeStorage } from 'electron'
 
 import { loggerService } from '@logger'
 
-import type { IOAuthStorage, OAuthSecretData, OAuthStorageData } from './types'
-import { LegacyOAuthStorageSchema, OAuthSecretDataSchema, OAuthStorageSchema } from './types'
+import {
+  type IOAuthStorage,
+  LegacyOAuthStorageSchema,
+  type OAuthSecretData,
+  OAuthSecretDataSchema,
+  type OAuthStorageData,
+  OAuthStorageSchema
+} from './types'
+
+export { oauthServerUrlHash, oauthStorageKey } from '@main/utils/mcpOAuthStorageKey'
 
 const logger = loggerService.withContext('Mcp:OAuthStorage')
 const LEGACY_ISSUER = 'legacy'
@@ -47,11 +54,6 @@ function emptySecretData(): OAuthSecretData {
     clientInfoByIssuer: {},
     tokensByIssuer: {}
   }
-}
-
-/** Storage key for a server URL; servers sharing a URL share credentials. */
-export function oauthServerUrlHash(serverUrl: string): string {
-  return crypto.createHash('md5').update(serverUrl).digest('hex')
 }
 
 const storagePath = (configDir: string, serverUrlHash: string) => path.join(configDir, `${serverUrlHash}_oauth.json`)
@@ -235,6 +237,24 @@ export class JsonFileStorage implements IOAuthStorage {
   async getClientInformation(ctx?: OAuthClientInformationContext): Promise<StoredOAuthClientInformation | undefined> {
     const secrets = await this.readSecrets()
     return this.readForIssuer(secrets.clientInfoByIssuer, ctx)
+  }
+
+  async getBoundClientIssuer(clientId: string): Promise<string | undefined> {
+    const secrets = await this.readSecrets()
+    const preferredIssuer = secrets.lastIssuer
+    if (
+      preferredIssuer &&
+      preferredIssuer !== LEGACY_ISSUER &&
+      secrets.clientInfoByIssuer[preferredIssuer]?.client_id === clientId
+    ) {
+      return secrets.clientInfoByIssuer[preferredIssuer]?.issuer ?? preferredIssuer
+    }
+    for (const [issuerKey, info] of Object.entries(secrets.clientInfoByIssuer)) {
+      if (issuerKey !== LEGACY_ISSUER && info.client_id === clientId) {
+        return info.issuer ?? issuerKey
+      }
+    }
+    return undefined
   }
 
   async saveClientInformation(

@@ -43,6 +43,7 @@ const GEMINI_MODEL: Model = {
 }
 
 type TestScope = {
+  registry?: ToolRegistry
   aiSdkProviderId?: string
   endpointType?: EndpointType
   runtimeProviderId?: string
@@ -51,6 +52,7 @@ type TestScope = {
 
 async function getMiddleware(scope: TestScope = {}): Promise<LanguageModelMiddleware> {
   const [plugin] = toolSchemaCompatibilityFeature.contributeModelAdapters!({
+    registry: new ToolRegistry(),
     ...scope,
     model: scope.model ?? { ...GEMINI_MODEL, id: 'custom::gpt-4o', apiModelId: 'gpt-4o', name: 'GPT-4o' },
     sdkConfig: { providerId: scope.runtimeProviderId ?? scope.aiSdkProviderId ?? 'openai-compatible' }
@@ -2053,6 +2055,63 @@ describe('toolSchemaCompatibilityFeature', () => {
     expect(JSON.stringify(declaration.parameters)).not.toMatch(/"(propertyNames|additionalProperties)"/)
   })
 
+  it('strips unsupported schema keywords from AiOnly Gemini MCP tool declarations', async () => {
+    let capturedBody: unknown
+    let capturedUrl = ''
+    const captureFetch: typeof globalThis.fetch = async (input, init) => {
+      capturedUrl = String(input)
+      capturedBody = JSON.parse(String(init?.body))
+      return new Response(JSON.stringify({ error: { message: 'captured' } }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' }
+      })
+    }
+
+    const model = wrapLanguageModel({
+      model: createNewApi({
+        apiKey: 'test-key',
+        baseURL: 'https://api.aiionly.com/v1beta',
+        endpointType: 'gemini',
+        fetch: captureFetch
+      })('gemini-3.8-flash'),
+      middleware: await getMiddleware({
+        aiSdkProviderId: 'newapi',
+        runtimeProviderId: 'newapi',
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      })
+    })
+
+    await expect(
+      generateText({
+        model,
+        prompt: 'hello',
+        tools: {
+          search: {
+            description: 'search',
+            inputSchema: createMcpInputSchema({
+              type: 'object',
+              properties: {
+                value: {
+                  type: 'object',
+                  propertyNames: { pattern: '^[a-z]+$' },
+                  additionalProperties: { type: 'string' }
+                }
+              }
+            })
+          }
+        }
+      })
+    ).rejects.toBeDefined()
+
+    expect(new URL(capturedUrl).pathname).toBe('/v1beta/models/gemini-3.8-flash:generateContent')
+    const parameters = (
+      capturedBody as {
+        tools: Array<{ functionDeclarations: Array<{ parameters: Record<string, unknown> }> }>
+      }
+    ).tools[0].functionDeclarations[0].parameters
+    expect(JSON.stringify(parameters)).not.toMatch(/"(propertyNames|additionalProperties)"/)
+  })
+
   // Gemini's Schema proto requires a concrete `type`: a draft-07 type array
   // (third-party MCP servers advertise nullable scalars as
   // `type: ["number", "null"]`) reaches convertJSONSchemaToOpenAPISchema, which
@@ -2174,7 +2233,7 @@ describe('toolSchemaCompatibilityFeature', () => {
     const string = { type: 'string' } as const
     const number = { type: 'number' } as const
 
-    async function captureGoogleTools() {
+    async function captureGoogleTools(registry = new ToolRegistry()) {
       type Declaration = { name: string; parameters?: JSONSchema7; parametersJsonSchema?: JSONSchema7 }
       const requests: {
         tools: { functionDeclarations?: Declaration[] }[]
@@ -2191,10 +2250,38 @@ describe('toolSchemaCompatibilityFeature', () => {
       }
       const model = wrapLanguageModel({
         model: createGoogleGenerativeAI({ apiKey: 'test-key', fetch })('gemini-4-hydrogen'),
-        middleware: await getMiddleware(googleScope)
+        middleware: await getMiddleware({ ...googleScope, registry })
       })
       return { model, requests }
     }
+
+    it('identifies skipped MCP tools by their registered names and keeps wire IDs in the event key', async () => {
+      const registry = new ToolRegistry()
+      const alias = 'mcp__catalog__missingLookup_a03cb14334f1d76392ed'
+      const broken = { type: 'object', properties: { value: { $ref: '#/$defs/missing' } } } as const
+      const lookup = tool({
+        inputSchema: jsonSchema(broken),
+        metadata: { cherry: { tool: { type: 'mcp', serverName: 'Catalog', name: 'missing_lookup' } } }
+      })
+      registry.register({ name: alias, namespace: 'mcp:catalog', description: 'Lookup', defer: 'auto', tool: lookup })
+      const { model, requests } = await captureGoogleTools(registry)
+      mockNotificationService.publish.mockClear()
+      await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          [alias]: lookup,
+          plain_lookup: tool({ inputSchema: jsonSchema(broken) }),
+          working_lookup: tool({ inputSchema: jsonSchema({ type: 'object', properties: { value: string } }) })
+        }
+      })
+
+      expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working_lookup'])
+      const warning = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(warning?.message).toContain('Catalog / missing_lookup, plain_lookup')
+      expect(warning?.message).not.toContain(alias)
+      expect(warning?.eventKey).toBe(`gemini-schema:schema-test:${alias},plain_lookup`)
+    })
 
     it.each(['#/$defs/missing', 'https://example.test/schema.json', '#/properties/absent/value'])(
       'continues without a tool whose reference %s cannot be converted and names it in a notification',

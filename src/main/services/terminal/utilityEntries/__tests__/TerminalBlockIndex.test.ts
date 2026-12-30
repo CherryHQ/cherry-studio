@@ -150,6 +150,21 @@ describe('right margin output', () => {
     expect(index.summaries()[0].reliable).toBe(false)
   })
 
+  it('advances the list revision for moved or settled blocks but not for running output', () => {
+    const { core, index } = start()
+    const listed = index.revision
+    const { contentRevision } = index.summaries()[0]
+    core.write('one\r\ntwo\r\n')
+    expect(index.summaries()[0]).toMatchObject({ end: { x: 0, y: 3 }, contentRevision: contentRevision + 1 })
+    expect(index.revision).toBe(listed)
+    core.resize(4, 24, 8, 16)
+    expect(index.summaries()[0].output).toEqual({ x: 0, y: 2 })
+    expect(index.revision).toBeGreaterThan(listed)
+    const moved = index.revision
+    index.boundary(prompt)
+    expect(index.revision).toBeGreaterThan(moved)
+  })
+
   it('does not count pending wrap inherited from the command as output', () => {
     const { index, blockId } = start(24, full)
     index.boundary(prompt)
@@ -247,6 +262,112 @@ describe('TerminalBlockIndex.read()', () => {
     expect(header.partial).toEqual(['size'])
     expect(blockRead.text.endsWith('END_QUOTES')).toBe(true)
 
+    index.dispose()
+  })
+})
+
+describe('completed large output verification', () => {
+  const line = '€'.repeat(235)
+
+  function complete(lines = 121) {
+    const core = createCore(240, 128)
+    const index = new TerminalBlockIndex(core, 'large')
+    index.boundary({ kind: 'prompt', revision: 1, cwd: '/tmp', exitCode: 0 })
+    core.write('$ python3\r\n')
+    index.boundary({ kind: 'program', revision: 2, command: 'python3' })
+    core.write(`${`${line}\r\n`.repeat(lines)}TAILMARK\r\n`)
+    index.written()
+    index.boundary({ kind: 'prompt', revision: 3, cwd: '/tmp', exitCode: 0 })
+    return { core, index, id: 'large:1' }
+  }
+
+  it.each([80, 121])('copies and attaches the newest suffix of %i visible rows', (lines) => {
+    const { index, id } = complete(lines)
+    const expected = `${`${line}\n`.repeat(58)}TAILMARK`
+    for (const part of ['output', 'block'] as const) {
+      const result = index.read(id, part)
+      expect(result.kind).toBe('content')
+      if (result.kind !== 'content') throw new Error('Expected bounded content')
+      expect(result.block.reliable).toBe(true)
+      expect(result.partial).toEqual(['size'])
+      expect(result.text.endsWith(expected)).toBe(true)
+      if (part === 'output') expect(result.text).toBe(expected)
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(60 * 1024)
+    }
+    index.dispose()
+  })
+
+  it.each([3, 120])('rejects overwritten output at screen row %i', (row) => {
+    const { core, index, id } = complete()
+    expect(index.read(id, 'output').kind).toBe('content')
+    core.write(`\x1b[${row};1HREPLACED`)
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
+    expect(index.summaries()[0]?.reliable).toBe(false)
+    index.dispose()
+  })
+
+  it.each([20, 60, 100])('verifies the retained suffix after pruning before detecting a row %i overwrite', (row) => {
+    const { core, index, id } = complete()
+    core.write('\r\n'.repeat(20) + '\x1b[3J')
+    expect(index.read(id, 'output')).toMatchObject({ kind: 'content', partial: ['history', 'size'] })
+    core.write(`\x1b[${row};1HREPLACED`)
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
+    index.dispose()
+  })
+
+  it.each([2, 3])('rejects an overwrite scrolled %i rows into history in the same write', (rows) => {
+    const { core, index, id } = complete(1)
+    expect(index.read(id, 'output').kind).toBe('content')
+    core.write(`\x1b[2;1HREPLACED\x1b[128;1H${'\r\n'.repeat(rows + 1)}`)
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
+    index.dispose()
+  })
+
+  it('keeps unmodified output readable after scrolling and width reflow', () => {
+    const { core, index, id } = complete()
+    core.write('\r\n'.repeat(128))
+    expect(index.read(id, 'output')).toMatchObject({ kind: 'content', partial: ['size'] })
+    core.resize(120, 128, 8, 16)
+    expect(index.read(id, 'output')).toMatchObject({ kind: 'content', partial: ['size'] })
+    core.resize(240, 128, 8, 16)
+    expect(index.read(id, 'output')).toMatchObject({ kind: 'content', partial: ['size'] })
+    index.dispose()
+  })
+
+  it('rechecks verified history when a taller viewport makes it writable', () => {
+    const { core, index, id } = complete(1)
+    core.resize(240, 64, 8, 16)
+    core.write('\r\n'.repeat(64))
+    expect(index.read(id, 'output').kind).toBe('content')
+    core.resize(240, 128, 8, 16)
+    const output = index.summaries()[0].output!
+    const row = output.y - core.viewportPointToScreen(0, 0)!.y + 1
+    expect(row).toBeGreaterThan(0)
+    expect(row).toBeLessThanOrEqual(128)
+    core.write(`\x1b[${row};1HREPLACED`)
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
+    index.dispose()
+  })
+
+  it('preserves a small soft-wrapped output suffix after partial history pruning', () => {
+    const core = createCore(240, 128)
+    const index = new TerminalBlockIndex(core, 'soft-wrap')
+    index.boundary({ kind: 'prompt', revision: 1, cwd: '/tmp', exitCode: 0 })
+    core.write('$ long\r\n')
+    index.boundary({ kind: 'program', revision: 2, command: 'long' })
+    core.write('€'.repeat(240 * 80) + '\r\nTAIL\r\n')
+    index.boundary({ kind: 'prompt', revision: 3, cwd: '/tmp', exitCode: 0 })
+    core.write('\r\n'.repeat(70) + '\x1b[3J')
+    expect(index.read('soft-wrap:1', 'output')).toMatchObject({ kind: 'content', text: expect.stringMatching(/TAIL$/) })
+    index.dispose()
+  })
+
+  it('rejects a cleared screen and an evicted block', () => {
+    const { core, index, id } = complete()
+    core.write('\x1b[2J')
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
+    core.write('\r\n'.repeat(128) + '\x1b[3J')
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
     index.dispose()
   })
 })

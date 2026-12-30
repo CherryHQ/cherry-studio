@@ -9,6 +9,7 @@ import en from '@renderer/i18n/locales/en-us.json'
 import zh from '@renderer/i18n/locales/zh-cn.json'
 import type { AgentTaskRunListItem } from '@shared/data/api/schemas/agents'
 import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import type { Provider } from '@shared/data/types/provider'
 
 import { RunProcessDialog, TaskRunList } from '../ScheduledTaskRuns'
 
@@ -137,6 +138,34 @@ it('shows failed provider runs as a localized cause and keeps the raw body in th
   expect(screen.getByRole('listitem')).toHaveTextContent(unavailable)
 })
 
+// BUG-20799: a custom provider id is not a translation key, so the row must use the configured name.
+it('names a custom provider in a sign-in failure without a translation lookup of its id', async () => {
+  const providerId = '0b6f6f0e-6c3d-4f0a-9d53-2f4f0d7c9a11'
+  const missingKeys: string[] = []
+  const instance = createInstance()
+  await instance.init({
+    lng: 'en',
+    resources: { en: { translation: en } },
+    keySeparator: false,
+    saveMissing: true,
+    missingKeyHandler: (_languages, _namespace, key) => missingKeys.push(key)
+  })
+  MockUseDataApiUtils.mockQueryData('/providers/:providerId', {
+    id: providerId,
+    name: 'Acme Gateway'
+  } as unknown as Provider)
+  const failed = run('expired', {
+    status: 'failed',
+    result: null,
+    error: `Authentication required for provider "${providerId}".`
+  })
+
+  render(runList([failed], false, instance))
+
+  expect(screen.getByText('Sign in to Acme Gateway again in Model Providers, then retry.')).toBeVisible()
+  expect(missingKeys).toEqual([])
+})
+
 it.each([true, false])('groups delayed runs by local start day as history grows (showTask=%s)', (showTask) => {
   const at = (id: string, day: number, hour: number) =>
     run(id, { startedAt: new Date(2026, 11, day, hour).toISOString() })
@@ -219,110 +248,131 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
 // clipped error on its row is the only place the full failure reason can be read. The failure
 // text must stay unrecognized by the error classifier: recognized causes are shown as a short
 // localized diagnosis instead, while unrecognized ones keep their verbatim text on the row.
-it('reveals a clipped long error on a failed run whose process was cleaned up', async () => {
-  const user = userEvent.setup()
-  const error =
-    'MCV audit example begins — the local work item stalled while waiting for its dependency to register. '.repeat(4) +
-    'Final cause: dependency database is locked.'
-  const item = run('failed-cleaned', { status: 'failed', result: null, error, sessionId: null })
-  const onViewConversation = vi.fn()
-  const onViewProcess = vi.fn()
-  using height = vi.spyOn(Element.prototype, 'clientHeight', 'get')
-  using scroll = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
-  height.mockReturnValue(40)
-  scroll.mockImplementation(function (this: Element) {
-    return this.textContent === error ? 360 : 20
-  })
-  render(
-    <I18nextProvider i18n={i18n}>
-      <TaskRunList
-        runs={[
-          run('failed-short', {
-            status: 'failed',
-            result: null,
-            error: 'Dependency is locked.',
-            startedAt: '2026-01-02T00:01:00Z'
-          }),
-          item
-        ]}
-        showTask={false}
-        tasks={new Map()}
-        agentLabels={new Map()}
-        hasMore
-        loading={false}
-        onRetry={vi.fn()}
-        onLoadMore={vi.fn()}
-        onViewConversation={onViewConversation}
-        onViewProcess={onViewProcess}
-      />
-    </I18nextProvider>
-  )
+it.each([false, true])(
+  'reveals a clipped long error on a failed run whose process was cleaned up (showTask=%s)',
+  async (showTask) => {
+    const user = userEvent.setup()
+    const error =
+      'MCV audit example begins — the local work item stalled while waiting for its dependency to register. '.repeat(
+        4
+      ) + 'Final cause: dependency database is locked.'
+    const item = run('failed-cleaned', { status: 'failed', result: null, error, sessionId: null })
+    const onViewConversation = vi.fn()
+    const onViewProcess = vi.fn()
+    using height = vi.spyOn(Element.prototype, 'clientHeight', 'get')
+    using scroll = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+    height.mockReturnValue(40)
+    scroll.mockImplementation(function (this: Element) {
+      return this.textContent === error ? 360 : 20
+    })
+    render(
+      <I18nextProvider i18n={i18n}>
+        <TaskRunList
+          runs={[
+            run('failed-short', {
+              status: 'failed',
+              result: null,
+              error: 'Dependency is locked.',
+              startedAt: '2026-01-02T00:01:00Z'
+            }),
+            item
+          ]}
+          showTask={showTask}
+          tasks={new Map()}
+          agentLabels={new Map()}
+          hasMore
+          loading={false}
+          onRetry={vi.fn()}
+          onLoadMore={vi.fn()}
+          onViewConversation={onViewConversation}
+          onViewProcess={onViewProcess}
+        />
+      </I18nextProvider>
+    )
 
-  await user.hover(screen.getByText('Dependency is locked.'))
-  // Tooltip opening is timer-driven, so give a wrongly enabled tooltip time to mount first.
-  await new Promise((resolve) => setTimeout(resolve, 100))
-  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    await user.hover(screen.getByText('Dependency is locked.'))
+    // Tooltip opening is timer-driven, so give a wrongly enabled tooltip time to mount first.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
 
-  await user.tab()
-  expect((await screen.findByRole('tooltip')).textContent).toBe(error)
-  await user.tab()
-  expect(screen.getByRole('button', { name: en['scheduledTasks.recent.more'] })).toHaveFocus()
-  await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+    await user.tab()
+    expect((await screen.findByRole('tooltip')).textContent).toBe(error)
+    await user.tab()
+    expect(screen.getByRole('button', { name: en['scheduledTasks.recent.more'] })).toHaveFocus()
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
 
-  const detail = screen.getByText(error)
-  await user.hover(detail)
-  expect((await screen.findByRole('tooltip')).textContent).toBe(error)
-  await user.click(detail)
-  expect(onViewConversation).not.toHaveBeenCalled()
-  expect(onViewProcess).not.toHaveBeenCalled()
-  expect(item.error).toBe(error)
-})
+    const detail = screen.getByText(error)
+    await user.hover(detail)
+    expect((await screen.findByRole('tooltip')).textContent).toBe(error)
+    await user.click(detail)
+    expect(onViewConversation).not.toHaveBeenCalled()
+    expect(onViewProcess).not.toHaveBeenCalled()
+    expect(item.error).toBe(error)
+  }
+)
 
-it('reveals a horizontally clipped single-line identifier on hover and focus', async () => {
-  const user = userEvent.setup()
-  const identifier = 'archive-' + 'a'.repeat(300) + '-west-7391'
-  const item = run('silent-id', { result: identifier })
-  using height = vi.spyOn(Element.prototype, 'clientHeight', 'get')
-  using scroll = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
-  using width = vi.spyOn(Element.prototype, 'clientWidth', 'get')
-  using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
-  height.mockReturnValue(20)
-  scroll.mockReturnValue(20)
-  width.mockReturnValue(674)
-  scrollWidth.mockImplementation(function (this: Element) {
-    return this.textContent === identifier ? 1323 : 674
-  })
-  render(
-    <I18nextProvider i18n={i18n}>
-      <TaskRunList
-        runs={[item]}
-        showTask={false}
-        tasks={new Map()}
-        agentLabels={new Map()}
-        hasMore
-        loading={false}
-        onRetry={vi.fn()}
-        onLoadMore={vi.fn()}
-        onViewConversation={vi.fn()}
-        onViewProcess={vi.fn()}
-      />
-    </I18nextProvider>
-  )
+// #28835 measured a silent run with a long identifier at scrollWidth 1323 > clientWidth 674 with
+// equal heights (20/20), which the height-only check missed. Both detail spans now carry
+// wrap-anywhere, so in a real browser that token wraps instead and clips by height once it needs
+// more than two lines (the 'wrapped' case); jsdom has no layout, so the getters replay the
+// measured metrics — the 'width' case pins the width axis of the measure, the 'wrapped' case
+// pins the path the current spans actually take.
+it.each([
+  { showTask: false, clippedBy: 'width' },
+  { showTask: false, clippedBy: 'wrapped' },
+  { showTask: true, clippedBy: 'width' },
+  { showTask: true, clippedBy: 'wrapped' }
+])(
+  'reveals a long identifier clipped by $clippedBy on hover and focus (showTask=$showTask)',
+  async ({ showTask, clippedBy }) => {
+    const user = userEvent.setup()
+    const identifier = 'archive-' + 'a'.repeat(300) + '-west-7391'
+    const item = run('silent-id', { result: identifier })
+    using height = vi.spyOn(Element.prototype, 'clientHeight', 'get')
+    using scroll = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+    using width = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    height.mockReturnValue(clippedBy === 'width' ? 20 : 40)
+    scroll.mockImplementation(function (this: Element) {
+      return clippedBy === 'wrapped' && this.textContent === identifier ? 80 : 20
+    })
+    width.mockReturnValue(674)
+    scrollWidth.mockImplementation(function (this: Element) {
+      return clippedBy === 'width' && this.textContent === identifier ? 1323 : 674
+    })
+    render(
+      <I18nextProvider i18n={i18n}>
+        <TaskRunList
+          runs={[item]}
+          showTask={showTask}
+          tasks={new Map()}
+          agentLabels={new Map()}
+          hasMore
+          loading={false}
+          onRetry={vi.fn()}
+          onLoadMore={vi.fn()}
+          onViewConversation={vi.fn()}
+          onViewProcess={vi.fn()}
+        />
+      </I18nextProvider>
+    )
 
-  const detail = screen.getByText(identifier)
-  await user.tab()
-  const tooltip = await screen.findByRole('tooltip')
-  expect(tooltip.textContent).toBe(identifier)
-  expect(tooltip.closest('[data-slot="tooltip-content"]')).toHaveClass('wrap-anywhere', 'overflow-y-auto')
+    const detail = screen.getByText(identifier)
+    expect(detail).toHaveClass('wrap-anywhere')
+    await user.tab()
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip.textContent).toBe(identifier)
+    expect(tooltip.closest('[data-slot="tooltip-content"]')).toHaveClass('wrap-anywhere', 'overflow-y-auto')
 
-  await user.tab()
-  expect(screen.getByRole('button', { name: en['scheduledTasks.recent.more'] })).toHaveFocus()
-  await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+    await user.tab()
+    expect(screen.getByRole('button', { name: en['scheduledTasks.recent.more'] })).toHaveFocus()
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
 
-  await user.hover(detail)
-  expect((await screen.findByRole('tooltip')).textContent).toBe(identifier)
-  expect(item.result).toBe(identifier)
-})
+    await user.hover(detail)
+    expect((await screen.findByRole('tooltip')).textContent).toBe(identifier)
+    expect(item.result).toBe(identifier)
+  }
+)
 
 // Tabbing through up to 500 rows to reach Load more was the failure this guards against.
 it('takes one tab stop and moves between the runs that open something with arrow keys', async () => {
@@ -496,3 +546,64 @@ it('keeps a fitting run process task name out of the tab order and skips the too
   await user.hover(name)
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
 })
+
+it.each([
+  { lng: 'en-US', catalog: en, showTask: false },
+  { lng: 'en-US', catalog: en, showTask: true },
+  { lng: 'zh-CN', catalog: zh, showTask: false },
+  { lng: 'zh-CN', catalog: zh, showTask: true }
+])(
+  'shows execution-limit timeout instead of a network error in run history ($lng, showTask=$showTask) (#29901)',
+  async ({ lng, catalog, showTask }) => {
+    const instance = createInstance()
+    await instance.init({ lng, resources: { [lng]: { translation: catalog } }, keySeparator: false })
+    const timedOut = run('timed-out', {
+      status: 'failed',
+      reasonCode: 'timeout',
+      sessionId: 'timed-out-session',
+      result: null,
+      error: 'Task timed out after 1 minute(s)'
+    })
+    const fractionalTimedOut = run('fractional-timed-out', {
+      status: 'failed',
+      reasonCode: 'timeout',
+      sessionId: 'fractional-session',
+      result: null,
+      error: 'Task timed out after 1.5 minute(s)'
+    })
+    const genericTimedOut = run('generic-timed-out', {
+      status: 'failed',
+      reasonCode: 'timeout',
+      sessionId: 'generic-session',
+      result: null,
+      error: 'Timed out'
+    })
+    const upstreamTimeout = run('upstream-timeout', {
+      status: 'failed',
+      reasonCode: null,
+      sessionId: 'upstream-session',
+      result: null,
+      error: 'Task timed out after 1 minute(s)'
+    })
+    const view = render(runList([timedOut, fractionalTimedOut, genericTimedOut, upstreamTimeout], showTask, instance))
+
+    const rows = screen.getAllByRole('button')
+    expect(rows).toHaveLength(4)
+    expect(rows[0]).not.toHaveTextContent(catalog['error.diagnosis.network'])
+    expect(rows[0]).toHaveTextContent(instance.t('scheduledTasks.run.timeoutReason', { minutes: 1 }))
+    expect(rows[1]).not.toHaveTextContent(catalog['error.diagnosis.network'])
+    expect(rows[1]).toHaveTextContent(instance.t('scheduledTasks.run.timeoutReason', { minutes: 1.5 }))
+    expect(rows[2]).not.toHaveTextContent(catalog['error.diagnosis.network'])
+    expect(rows[2]).toHaveTextContent(catalog['scheduledTasks.run.timeoutReasonGeneric'])
+    // Provider errors without reasonCode === 'timeout' keep standard diagnosis even if wording matches.
+    expect(rows[3]).toHaveTextContent(catalog['error.diagnosis.network'])
+
+    MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', { data: { steps: [], clearsAt: null } })
+    view.rerender(
+      <I18nextProvider i18n={instance}>
+        <RunProcessDialog run={timedOut} onClose={vi.fn()} />
+      </I18nextProvider>
+    )
+    expect(screen.getByRole('listitem')).toHaveTextContent('Task timed out after 1 minute(s)')
+  }
+)

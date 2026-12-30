@@ -12,6 +12,7 @@ import { application } from '@application'
 import { ToolApprovalPromptSchema, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import type { LocalAgentLeaseInput } from '@main/ai/mcp/LocalAgentMcpBridgeService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
@@ -22,11 +23,14 @@ import { readCherryCallMeta } from '@shared/data/types/uiParts'
 import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import { MB } from '@shared/utils/constants'
 
+import { clearAcpCapabilitiesCache } from '../acp/AcpCapabilityCache'
 import { AcpConnection } from '../acp/AcpConnection'
 import {
+  closeWarmPools as closeAcpWarmPools,
   connect as connectAcp,
   listModels as listAcpModels,
   logoutLocalAcp,
+  prewarm as prewarmAcp,
   resolveAcpTerminalAuth,
   resolveTerminalAuth
 } from '../acp/acpDriver'
@@ -322,6 +326,7 @@ describe('local protocol processes', () => {
     const bridge = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) =>
       name === 'LocalAgentMcpBridgeService'
         ? {
+            issueRedactionLease: async () => undefined,
             issueBrowserLease: async ({ sessionId }: { sessionId: string }) => ({
               url: 'http://127.0.0.1:45555/' + sessionId,
               token: sessionId,
@@ -489,6 +494,184 @@ describe('local protocol processes', () => {
     const args = JSON.parse(await readFile(path.join(cwd, 'wire.jsonl.argv.json'), 'utf8'))
     expect(args).toContain('--dangerously-skip-permissions')
     expect((await readWire()).filter(({ method }) => method === 'initialize')).toHaveLength(2)
+  })
+
+  it('skips the second ACP initialize when cached capabilities already confirm launch-only bypass', async () => {
+    const cacheStore = new Map<string, unknown>()
+    MockApplicationUtils.setService('CacheService', {
+      get: (key: string) => cacheStore.get(key),
+      set: (key: string, value: unknown) => cacheStore.set(key, value)
+    })
+    onTestFinished(() => {
+      clearAcpCapabilitiesCache()
+    })
+    const { config, target } = localLaunch({
+      ...fixtureConfig('acp', 'antigravity-native-permissions'),
+      presetId: 'antigravity-acp',
+      args: ['acp']
+    })
+    await writeFile(
+      path.join(cwd, 'acp'),
+      `process.argv.splice(2, 0, 'acp', 'antigravity-native-permissions'); import(${JSON.stringify(pathToFileURL(fixture).href)})`
+    )
+    const first = await connectAcp(
+      {
+        sessionId: 'session-1',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: target,
+        localPermissionMode: 'bypassPermissions'
+      },
+      config,
+      cwd
+    )
+    await first.close()
+    await truncate(path.join(cwd, 'wire.jsonl'), 0)
+
+    const second = await connectAcp(
+      {
+        sessionId: 'session-2',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: target,
+        localPermissionMode: 'bypassPermissions'
+      },
+      config,
+      cwd
+    )
+    connections.push(second)
+    expect(second.localSessionInfo.launchPermission?.currentValue).toBe(ACP_LAUNCH_BYPASS_VALUE)
+    expect((await readWire()).filter(({ method }) => method === 'initialize')).toHaveLength(1)
+  })
+
+  it('claims a prewarmed ACP process without a second spawn/initialize and reports connection stages', async () => {
+    onTestFinished(async () => {
+      await closeAcpWarmPools()
+    })
+    const { config, target } = localLaunch(fixtureConfig('acp', 'normal'))
+    await prewarmAcp(
+      {
+        sessionId: 'prewarm-session',
+        agentId: 'agent-warm',
+        localTarget: target
+      },
+      config,
+      cwd
+    )
+    const afterPrewarm = await readWire()
+    expect(afterPrewarm.filter(({ method }) => method === 'initialize')).toHaveLength(1)
+    expect(afterPrewarm.filter(({ method }) => method === 'session/new')).toHaveLength(0)
+
+    const stages: string[] = []
+    const connection = await connectAcp(
+      {
+        sessionId: 'warm-session',
+        agentId: 'agent-warm',
+        modelId: 'runtime:agent-warm',
+        localTarget: target,
+        onConnectionStage: (stage) => stages.push(stage.phase)
+      },
+      config,
+      cwd
+    )
+    connections.push(connection)
+    const afterConnect = await readWire()
+    expect(afterConnect.filter(({ method }) => method === 'initialize')).toHaveLength(1)
+    expect(afterConnect.filter(({ method }) => method === 'session/new')).toHaveLength(1)
+    expect(stages).toContain('launching')
+    expect(stages).toContain('creating')
+    expect(stages).not.toContain('handshaking')
+  })
+
+  it('routes Grok native ask_user_question and exit_plan_mode requests after claiming a prewarmed process', async () => {
+    onTestFinished(async () => {
+      await closeAcpWarmPools()
+    })
+    const questionLaunch = localLaunch({ ...fixtureConfig('acp', 'grok-question'), presetId: 'grok-build' })
+    await prewarmAcp(
+      {
+        sessionId: 'grok-prewarm-q',
+        agentId: 'agent-grok-warm-q',
+        localTarget: questionLaunch.target
+      },
+      questionLaunch.config,
+      cwd
+    )
+    const warmQuestion = await connectAcp(
+      {
+        sessionId: 'grok-live-q',
+        agentId: 'agent-grok-warm-q',
+        modelId: 'runtime:agent-grok-warm-q',
+        localTarget: questionLaunch.target
+      },
+      questionLaunch.config,
+      cwd
+    )
+    connections.push(warmQuestion)
+    expect((await readWire()).filter(({ method }) => method === 'initialize')).toHaveLength(1)
+
+    const qEvents: AgentRuntimeEvent[] = []
+    const qDrain = (async () => {
+      for await (const event of warmQuestion.events) qEvents.push(event)
+    })()
+    const sendingQ = warmQuestion.send(input)
+    const { request: qRequest } = await waitForApproval(qEvents)
+    expect(qRequest).toMatchObject({
+      toolName: 'AskUserQuestion',
+      toolCallId: 'grok-interaction',
+      input: { responseMode: 'native-request' }
+    })
+    toolApprovalRegistry.dispatch(qRequest.approvalId, {
+      approved: true,
+      updatedInput: {
+        selections: [{ selected: ['A, B', 'C'] }, { selected: [], notes: 'Because' }, { selected: ['Show'] }],
+        answers: { 'Which?': 'A, B, C', 'Why?': 'Because', 'Preview?': 'Show' }
+      }
+    })
+    await sendingQ
+    await warmQuestion.close()
+    await qDrain
+    expect((await readWire()).find((message) => message.id === 'callback-1')?.result).toEqual({
+      outcome: 'accepted',
+      answers: { 'Which?': ['A, B', 'C'], 'Why?': ['Other'], 'Preview?': ['Show'] },
+      annotations: { 'Why?': { notes: 'Because' }, 'Preview?': { preview: 'Diagram' } }
+    })
+
+    const planLaunch = localLaunch({ ...fixtureConfig('acp', 'grok-plan'), presetId: 'grok-build' })
+    await prewarmAcp(
+      {
+        sessionId: 'grok-prewarm-p',
+        agentId: 'agent-grok-warm-p',
+        localTarget: planLaunch.target
+      },
+      planLaunch.config,
+      cwd
+    )
+    const warmPlan = await connectAcp(
+      {
+        sessionId: 'grok-live-p',
+        agentId: 'agent-grok-warm-p',
+        modelId: 'runtime:agent-grok-warm-p',
+        localTarget: planLaunch.target
+      },
+      planLaunch.config,
+      cwd
+    )
+    connections.push(warmPlan)
+    const pEvents: AgentRuntimeEvent[] = []
+    const pDrain = (async () => {
+      for await (const event of warmPlan.events) pEvents.push(event)
+    })()
+    const sendingP = warmPlan.send(input)
+    const { request: pRequest } = await waitForApproval(pEvents)
+    expect(pRequest).toMatchObject({ toolName: 'ExitPlanMode', input: { plan: '# Release plan' } })
+    toolApprovalRegistry.dispatch(pRequest.approvalId, { approved: true })
+    await sendingP
+    await warmPlan.close()
+    await pDrain
+    expect((await readWire()).filter((message) => message.id === 'callback-1').at(-1)?.result).toEqual({
+      outcome: 'approved'
+    })
   })
 
   it('releases the OpenClaw Gateway after closing its ACP bridge', async () => {
@@ -1353,7 +1536,6 @@ describe('local protocol processes', () => {
       const snapshots = events.flatMap((event) => (event.type === 'session-cost' ? [event.snapshot] : []))
       expect(snapshots.map((snapshot) => snapshot.cost)).toEqual([
         { amount: 0.4, currency: 'EUR' },
-        { amount: 0.4, currency: 'EUR' },
         { amount: 0.25, currency: 'EUR' },
         { amount: 0, currency: 'CNY' }
       ])
@@ -2099,6 +2281,53 @@ describe('local protocol processes', () => {
     }
   )
 
+  it('merges paired _other elicitation companions into the owning question and accepts custom-only replies', async () => {
+    const { connection, events, text } = create('acp', 'elicitation-paired-other')
+    await connection.start(cwd)
+    const sending = connection.send(input)
+    const approval = await waitForApproval(events)
+    expect(approval.request.toolName).toBe('AskUserQuestion')
+    expect(approval.request.input).toMatchObject({
+      questions: [
+        {
+          id: 'q0',
+          question: 'Link style?',
+          options: [
+            { id: 'Relative', label: 'Relative' },
+            { id: 'Absolute', label: 'Absolute' }
+          ],
+          multiSelect: false
+        },
+        {
+          id: 'q1',
+          question: 'Confirm?',
+          options: [
+            { id: 'Yes', label: 'Yes' },
+            { id: 'No', label: 'No' }
+          ],
+          multiSelect: false,
+          allowCustomAnswer: false
+        }
+      ]
+    })
+    expect(
+      (approval.request.input as { questions: Array<{ allowCustomAnswer?: boolean }> }).questions[0]
+    ).not.toHaveProperty('allowCustomAnswer')
+    toolApprovalRegistry.dispatch(approval.request.approvalId, {
+      approved: true,
+      updatedInput: {
+        elicitationAction: 'accept',
+        elicitationContent: { q0_other: 'Root-relative', q1: 'Yes' },
+        answers: { q0: 'Root-relative', q1: 'Yes' }
+      }
+    })
+    await sending
+    expect(JSON.parse(text().replace('turn 1: ', ''))).toEqual({
+      action: 'accept',
+      content: { q0_other: 'Root-relative', q1: 'Yes' }
+    })
+  })
+
   it.each(['elicitation-foreign', 'elicitation-url'])(
     'does not present unsupported or foreign requests (%s)',
     async (scenario) => {
@@ -2643,6 +2872,20 @@ describe('local protocol processes', () => {
     expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('default')
   })
 
+  it('keeps Maki native Plan available when its config options only list models', async () => {
+    const fixture = create('acp', 'maki-native-permissions', undefined, 'maki')
+    const connection = fixture.connection as AcpConnection
+    await connection.start(cwd)
+    expect(connection.localSessionInfo.hostPermission?.options.map(({ value }) => value)).toContain('plan')
+    await connection.setMode('legacy-mode', 'plan')
+    expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('plan')
+    await connection.setMode('legacy-mode', 'build')
+    expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('default')
+    expect(
+      (await readWire()).filter(({ method }) => method === 'session/set_mode').map(({ params }) => params.modeId)
+    ).toEqual(['plan', 'build'])
+  })
+
   it.each([
     ['antigravity-acp', 'antigravity-native-permissions', 'accept-edits', 'acceptEdits'],
     ['kimi', 'kimi-native-permissions', 'auto', 'auto'],
@@ -2768,22 +3011,28 @@ describe('local protocol processes', () => {
     )
   })
 
-  it('rejects oversized fs/read_text_file reads instead of loading or truncating the file', async () => {
+  it('rejects oversized and lossy fs/read_text_file reads while preserving valid UTF-8', async () => {
     const big = path.join(cwd, 'big.txt')
     await writeFile(big, 'line1\nline2\n')
     await truncate(big, 5 * MB + 1)
     const hugeFile = path.join(cwd, 'huge.txt')
     await writeFile(hugeFile, '')
     await truncate(hugeFile, 50 * MB + 1)
+    await writeFile(path.join(cwd, 'gbk.txt'), Buffer.from('c4e3bac3', 'hex'))
+    await writeFile(path.join(cwd, 'utf8.txt'), '\uFEFF你好\uFFFD')
     const { connection, text } = create('acp', 'fs-read-limits')
     await connection.start(cwd)
     await connection.send(input)
 
-    const [whole, paged, huge] = JSON.parse(text())
+    const [whole, paged, huge, gbk, gbkPage, utf8] = JSON.parse(text())
     expect(whole).toMatchObject({ code: -32602 })
     expect(JSON.stringify(whole)).toContain('pass line and limit')
     expect(paged).toEqual({ content: 'line2' })
     expect(huge).toMatchObject({ code: -32602 })
+    expect(gbk).toMatchObject({ code: -32602 })
+    expect(JSON.stringify(gbk)).toContain('UTF-8')
+    expect(gbkPage).toEqual(gbk)
+    expect(utf8).toEqual({ content: '\uFEFF你好\uFFFD' })
   })
 
   it('preserves speed and model_config categories without misclassifying them as mode or reasoning', async () => {
@@ -3608,7 +3857,7 @@ describe('local protocol processes', () => {
     const readings = events.flatMap((event) =>
       event.type === 'context-usage' && event.result.status === 'confirmed' ? [event.result.value.model] : []
     )
-    expect(readings).toEqual(['', ''])
+    expect(readings).toEqual([''])
     expect(text()).toBe('turn 1: helloturn 2: hello')
   })
 
@@ -4068,6 +4317,80 @@ describe('local protocol processes', () => {
     }
   })
 
+  it('rebuilds idle ACP sessions when a previously absent redaction endpoint becomes available', async () => {
+    let available = false
+    MockApplicationUtils.setService('LocalAgentMcpBridgeService', {
+      issueRedactionLease: async () => undefined,
+      canIssueRedactionLease: () => available
+    })
+    const { connection } = create('acp', 'normal')
+    const binding = vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
+      ...connection.localRuntime,
+      encryptedEnv: null
+    })
+    try {
+      await connection.start(cwd)
+      expect((await readWire()).find((frame) => frame.method === 'session/new')?.params.mcpServers).toEqual([])
+      expect(await connection.reconcile({ headless: false })).toBe('current')
+      available = true
+      expect(await connection.reconcile({ headless: false })).toBe('rebuild')
+    } finally {
+      binding.mockRestore()
+    }
+  })
+
+  it.each(['acp-http-mcp', 'normal'])(
+    'supplies an independent redaction endpoint for interactive custom ACP (%s)',
+    async (scenario) => {
+      const dispose = vi.fn(async () => {})
+      const issueRedactionLease = vi.fn(async (_input: LocalAgentLeaseInput) => ({
+        url: 'http://127.0.0.1:45555/redaction',
+        token: 'session-token',
+        dispose
+      }))
+      const bridge = vi
+        .spyOn(application, 'getExisting')
+        .mockImplementation(((name: string) =>
+          name === 'LocalAgentMcpBridgeService'
+            ? { issueRedactionLease }
+            : undefined) as typeof application.getExisting)
+      try {
+        const run = create('acp', scenario)
+        await run.connection.start(cwd)
+        const [{ signal }] = issueRedactionLease.mock.calls[0]
+        expect(signal.aborted).toBe(false)
+        const closing = run.closeAndDrain()
+        expect(signal.aborted).toBe(true)
+        await closing
+        const servers = (await readWire()).find((frame) => frame.method === 'session/new')?.params.mcpServers
+        expect(servers).toHaveLength(1)
+        expect(servers[0]).toMatchObject(
+          scenario === 'acp-http-mcp'
+            ? {
+                name: 'cherry_redaction',
+                type: 'http',
+                url: 'http://127.0.0.1:45555/redaction',
+                headers: [{ name: 'Authorization', value: 'Bearer session-token' }]
+              }
+            : {
+                name: 'cherry_redaction',
+                command: process.execPath,
+                env: expect.arrayContaining([{ name: 'CHERRY_MCP_TOKEN', value: 'session-token' }])
+              }
+        )
+        expect(dispose).toHaveBeenCalledTimes(1)
+        for (const preset of [undefined, 'openclaw']) {
+          const skipped = create('acp', 'normal', undefined, preset, undefined, !preset)
+          await skipped.connection.start(cwd)
+          await skipped.closeAndDrain()
+        }
+        expect(issueRedactionLease).toHaveBeenCalledTimes(1)
+      } finally {
+        bridge.mockRestore()
+      }
+    }
+  )
+
   it('injects HTTP or stdio shim MCP for ACP presets, skips custom ACP by default, auto-allows injected automation prompts, and disposes lease', async () => {
     const disposals: Array<ReturnType<typeof vi.fn>> = []
     const issueBrowserLease = vi.fn(async () => {
@@ -4081,7 +4404,8 @@ describe('local protocol processes', () => {
       }
     })
     const existingSpy = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) => {
-      if (name === 'LocalAgentMcpBridgeService') return { issueBrowserLease }
+      if (name === 'LocalAgentMcpBridgeService')
+        return { issueBrowserLease, issueRedactionLease: async () => undefined }
       if (name === 'PreferenceService') {
         return { get: (key: string) => key === 'app.browser.agent_control.enabled' }
       }
@@ -4174,6 +4498,13 @@ describe('local protocol processes', () => {
     for (const title of ['mcp:poolside__agent__automation:js', 'poolside__agent__automation__js']) {
       expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'poolside')).toBe(true)
       expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'codebuddy-code')).toBe(false)
+    }
+    for (const title of ['automation.js: {"code":"1"}', 'automation.reset: {}']) {
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'maki')).toBe(true)
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, undefined)).toBe(false)
+    }
+    for (const title of ['automation.js: bash: touch a.txt', 'plugin reason (automation.js: {"code":"1"})']) {
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'maki')).toBe(false)
     }
     const deferred = {
       title: 'DeferExecuteTool',
@@ -6219,6 +6550,102 @@ describe('local protocol processes', () => {
     }
   })
 
+  it('stops a detached host ACP terminal task and reports a stopped notification', async () => {
+    const scriptPath = path.join(cwd, 'detached-host-terminal-stop.mjs')
+    await writeFile(
+      scriptPath,
+      [
+        "import { createInterface } from 'node:readline'",
+        'let nextId = 1',
+        'const pending = new Map()',
+        'const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n")',
+        'const reply = (id, result) => send({ id, result })',
+        'const request = (method, params) => new Promise((resolve) => { const id = "r-" + nextId++; pending.set(id, resolve); send({ id, method, params }) })',
+        'const update = (sessionId, u) => send({ method: "session/update", params: { sessionId, update: u } })',
+        'const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })',
+        "rl.on('line', async (line) => {",
+        '  if (!line.trim()) return',
+        '  const msg = JSON.parse(line)',
+        '  if (msg.id && pending.has(msg.id)) { const res = pending.get(msg.id); pending.delete(msg.id); return res(msg.result) }',
+        "  if (msg.method === 'initialize') return reply(msg.id, { protocolVersion: 1, agentCapabilities: {} })",
+        "  if (msg.method === 'session/new') return reply(msg.id, { sessionId: 's-term-stop', modes: { currentModeId: 'bypassPermissions', availableModes: [{ id: 'bypassPermissions', name: 'Bypass' }] } })",
+        "  if (msg.method === 'session/prompt') {",
+        "    const created = await request('terminal/create', { sessionId: 's-term-stop', command: process.execPath, args: ['-e', 'setTimeout(() => process.exit(0), 5000)'] })",
+        "    update('s-term-stop', { sessionUpdate: 'tool_call', toolCallId: 'tool-bash-stop', kind: 'execute', title: 'Bash', status: 'in_progress' })",
+        "    update('s-term-stop', { sessionUpdate: 'tool_call_update', toolCallId: 'tool-bash-stop', status: 'completed', content: [{ type: 'terminal', terminalId: created.terminalId }] })",
+        '    setTimeout(() => {',
+        "      reply(msg.id, { stopReason: 'end_turn' })",
+        '    }, 40)',
+        '  }',
+        '})'
+      ].join('\n')
+    )
+    const launch = localLaunch({
+      presetId: 'codebuddy-code',
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [scriptPath],
+      env: {}
+    })
+    const connection = new AcpConnection('session', 'agent', launch.config, launch.target, false)
+    connections.push(connection)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start(cwd)
+      await connection.send(input)
+
+      let taskId = ''
+      await vi.waitFor(() => {
+        const bg = events.find(
+          (e): e is Extract<AgentRuntimeEvent, { type: 'background-tasks' }> =>
+            e.type === 'background-tasks' && e.tasks.length === 1
+        )
+        expect(bg?.tasks[0]).toMatchObject({ type: 'local_bash', toolCallId: 'tool-bash-stop' })
+        taskId = bg?.tasks[0]?.id ?? ''
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'background-task-event',
+            data: expect.objectContaining({
+              event: 'started',
+              taskId,
+              toolUseId: 'tool-bash-stop',
+              taskType: 'local_bash',
+              canStop: true
+            })
+          })
+        )
+      })
+
+      expect(await connection.stopTask(taskId)).toBe(true)
+      await vi.waitFor(() => {
+        expect(events.filter((e) => e.type === 'background-tasks').at(-1)).toEqual({
+          type: 'background-tasks',
+          tasks: []
+        })
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'background-task-event',
+            data: expect.objectContaining({
+              event: 'notification',
+              taskId,
+              toolUseId: 'tool-bash-stop',
+              taskType: 'local_bash',
+              status: 'stopped',
+              canStop: false
+            })
+          })
+        )
+      })
+    } finally {
+      await connection.close()
+      await drained
+    }
+  })
+
   it('preserves authoritative mid-turn harness background task identity and outputFile across turn settle', async () => {
     const scriptPath = path.join(cwd, 'mid-turn-harness-bg.mjs')
     await writeFile(
@@ -6476,6 +6903,12 @@ describe('local protocol processes', () => {
     await session.start(cwd)
     expect(prepareAgent).toHaveBeenLastCalledWith(undefined, { kind: 'native', modelId: 'legacy-model' })
     await session.close()
+  })
+
+  it('rejects an unavailable explicit OpenCode model instead of resuming with the previous provider', async () => {
+    const { connection } = create('acp', 'normal', 'deepseek/retired-model', 'opencode', undefined, false, true)
+    await expect(connection.start(cwd, 'native-session')).rejects.toThrow('This model is no longer available')
+    expect((await readWire()).some((message) => message.method === 'session/set_config_option')).toBe(false)
   })
 
   it('restores an explicit session ACP override on resume when activeModel differs while keeping follow-Agent defaults', async () => {

@@ -22,12 +22,10 @@ import {
   Tag,
   Terminal,
   UserPlus,
-  Users,
-  X
+  Users
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import {
   Button,
   DropdownMenu,
@@ -53,6 +51,8 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
+import { getGitHubIdentityKey, sessionOverviewPrKey } from '../review'
+import type { ListView } from '../server/listView'
 import type {
   AccountIssueDetail,
   AccountIssueItem,
@@ -60,24 +60,13 @@ import type {
   AccountIssueScope,
   AccountIssueSort,
   AccountIssueStateFilter,
-  GhAuthStatus,
-  GitHubRpcContract
+  GhAuthStatus
 } from '../server/rpcContract'
-import {
-  authStatusCache,
-  invalidateIssueCaches,
-  issueDetailCache,
-  issueDetailCacheKey,
-  issueListCache,
-  issueListCacheKey,
-  subscribeGitHubCacheCleared,
-  syncGitHubIdentity,
-  useIntentPrefetch
-} from './githubDataCache'
 import { IssueDetailGhost } from './GitHubDetailGhosts'
 import {
   FilterCountBadge,
   formatRelativeTime,
+  GitHubDetailTab,
   GitHubLabelBadge,
   IssueStateIcon,
   MERGED_BADGE_CLASS,
@@ -85,6 +74,9 @@ import {
   SmallAvatar
 } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
+import { useGitHubClient, usePageInvalidation, usePluginTranslation, useWindow } from './pageApi'
+import { reviewKey, issueQueryKey, useIntentPrefetch, useLoadGitHubListOnEntry } from './reviewView'
+import { useListView } from './useListView'
 
 interface IssueTabRef {
   readonly key: string
@@ -95,7 +87,7 @@ interface IssueTabRef {
 }
 
 function issueTabKey(identityKey: string, owner: string, repo: string, number: number): string {
-  return issueDetailCacheKey(identityKey, owner, repo, number)
+  return reviewKey(identityKey, owner, repo, number)
 }
 
 const SCOPE_LABEL_KEYS: Record<AccountIssueScope, string> = {
@@ -118,7 +110,19 @@ const STATE_FILTER_LABEL_KEYS: Record<AccountIssueStateFilter, string> = {
   ALL: 'inbox.state_filter.ALL'
 }
 
-const VIEW_LABEL_KEYS: Record<'grouped' | 'flat', string> = {
+type View = Extract<ListView, { route: 'issues' }>
+type IssueViewMode = View['mode']
+type IssueQueryPreferences = View['preferences']
+
+const DEFAULT_ISSUE_QUERY_PREFERENCES: IssueQueryPreferences = {
+  scope: 'involves',
+  selectedRepo: null,
+  selectedLabel: null,
+  stateFilter: 'OPEN',
+  sort: 'updated'
+}
+
+const VIEW_LABEL_KEYS: Record<IssueViewMode, string> = {
   grouped: 'inbox.view.grouped',
   flat: 'inbox.view.flat'
 }
@@ -142,7 +146,7 @@ export function GitHubIssuesPage() {
     },
     [windowApi]
   )
-  const client = usePluginRpcClient<GitHubRpcContract>()
+  const client = useGitHubClient()
 
   const [auth, setAuth] = useState<GhAuthStatus | null>(null)
   const [issueList, setIssueList] = useState<AccountIssueList | null>(null)
@@ -155,14 +159,26 @@ export function GitHubIssuesPage() {
   const listLoadSeqRef = useRef(0)
 
   // Filters
-  const [searchInput, setSearchInput] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
-  const [scope, setScope] = useState<AccountIssueScope>('involves')
-  const [selectedRepo, setSelectedRepo] = useState<string | null>(null)
-  const [selectedLabel, setSelectedLabel] = useState<string | null>(null)
-  const [stateFilter, setStateFilter] = useState<AccountIssueStateFilter>('OPEN')
-  const [sort, setSort] = useState<AccountIssueSort>('updated')
-  const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped')
+  const {
+    preferencesByAccount,
+    setPreferencesByAccount,
+    viewMode,
+    setViewMode,
+    searchInput,
+    setSearchInput,
+    debouncedQuery
+  } = useListView<View>('issues', DEFAULT_ISSUE_QUERY_PREFERENCES)
+  const accountKey = getGitHubIdentityKey(auth)
+  const { scope, selectedRepo, selectedLabel, stateFilter, sort } =
+    (accountKey && preferencesByAccount[accountKey]) || DEFAULT_ISSUE_QUERY_PREFERENCES
+
+  const setPreferences = (update: (previous: IssueQueryPreferences) => IssueQueryPreferences) => {
+    if (!accountKey) return
+    setPreferencesByAccount((prev) => ({
+      ...prev,
+      [accountKey]: update(prev[accountKey] ?? DEFAULT_ISSUE_QUERY_PREFERENCES)
+    }))
+  }
 
   // Multi-tab detail state
   const [openTabs, setOpenTabs] = useState<readonly IssueTabRef[]>([])
@@ -186,227 +202,134 @@ export function GitHubIssuesPage() {
   }, [])
 
   useEffect(() => {
-    return subscribeGitHubCacheCleared(() => {
-      listLoadSeqRef.current += 1
-      activeIdentityRef.current = null
-      setAuth(null)
-      setListError(null)
-      setLoadingList(false)
-      setLoadingDetailKey(null)
-      resetPerAccountState()
-    })
-  }, [resetPerAccountState])
-
-  useEffect(() => {
     setNewLabelName('')
     setLabelPopoverOpen(false)
   }, [activeKey])
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(searchInput.trim()), 260)
-    return () => window.clearTimeout(timer)
-  }, [searchInput])
-
-  const loadIssues = useCallback(
-    async (force = false) => {
-      const seq = ++listLoadSeqRef.current
-      const authCached = force ? null : authStatusCache.get('default')
-      if (authCached && !authCached.isStale) {
-        const cachedAuth = authCached.value
-        const cachedIdentity = syncGitHubIdentity(cachedAuth)
-        if (activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
-          resetPerAccountState()
-        }
-        activeIdentityRef.current = cachedIdentity
-        setAuth(cachedAuth)
-
-        if (!cachedAuth.installed || !cachedAuth.authenticated || !cachedIdentity) {
-          setIssueList(null)
-          setListError(null)
-          setLoadingList(false)
-          return
-        }
-
-        const warmKey = issueListCacheKey({
-          identityKey: cachedIdentity,
-          query: debouncedQuery,
-          scope,
-          repo: selectedRepo,
-          label: selectedLabel,
-          state: stateFilter,
-          sort,
-          limit: 40
-        })
-        const warmList = issueListCache.get(warmKey)
-        if (warmList) {
-          setIssueList(warmList.value)
-          setOpenTabs((prev) => {
-            if (prev.length > 0 || warmList.value.items.length === 0) return prev
-            const first = warmList.value.items[0]
-            const firstKey = issueTabKey(cachedIdentity, first.owner, first.repo, first.number)
-            setActiveKey(firstKey)
-            return [
-              {
-                key: firstKey,
-                identityKey: cachedIdentity,
-                owner: first.owner,
-                repo: first.repo,
-                number: first.number
-              }
-            ]
-          })
-          if (!warmList.isStale) {
-            setListError(null)
-            setLoadingList(false)
-            return
-          }
-        }
+  const loadErrorMessage = t('toast.action_failed')
+  const loadIssues = useCallback(async () => {
+    const seq = ++listLoadSeqRef.current
+    const getQuery = (identityKey: string) => {
+      const { scope, selectedRepo, selectedLabel, stateFilter, sort } =
+        preferencesByAccount[identityKey] ?? DEFAULT_ISSUE_QUERY_PREFERENCES
+      return {
+        identityKey,
+        query: debouncedQuery,
+        scope,
+        repo: selectedRepo,
+        label: selectedLabel,
+        state: stateFilter,
+        sort,
+        limit: 40
+      }
+    }
+    const fetchIssues = (params: ReturnType<typeof getQuery>) => {
+      const { identityKey: _identityKey, repo, label, query, ...options } = params
+      return client.issues.list({
+        ...options,
+        query: query || undefined,
+        repo: repo ?? undefined,
+        label: label ?? undefined
+      })
+    }
+    const displayedIdentity = activeIdentityRef.current
+    setListError(null)
+    try {
+      // A reopened page must also detect account switches made in the CLI.
+      const authRes = await client.auth.status({})
+      if (listLoadSeqRef.current !== seq) return
+      let identityKey = getGitHubIdentityKey(authRes)
+      if (displayedIdentity !== null && displayedIdentity !== identityKey) {
+        resetPerAccountState()
+      }
+      activeIdentityRef.current = identityKey
+      setAuth(authRes)
+      if (!authRes.installed || !authRes.authenticated || !identityKey) {
+        setIssueList(null)
+        return
       }
 
+      const params = getQuery(identityKey)
       setLoadingList(true)
-      setListError(null)
-      try {
-        const authRes = await authStatusCache.fetch('default', () => client.auth.status({ force }), { force })
-        if (listLoadSeqRef.current !== seq) return
-        let identityKey = syncGitHubIdentity(authRes)
-        if (activeIdentityRef.current !== null && activeIdentityRef.current !== identityKey) {
+      let next = await fetchIssues(params)
+      if (listLoadSeqRef.current !== seq) return
+
+      if (
+        next.viewerLogin &&
+        (!authRes.username || next.viewerLogin.toLowerCase() !== authRes.username.toLowerCase())
+      ) {
+        const nextAuth = { ...authRes, username: next.viewerLogin }
+        const nextIdentity = getGitHubIdentityKey(nextAuth)
+        if (nextIdentity && nextIdentity !== identityKey) {
           resetPerAccountState()
-        }
-        activeIdentityRef.current = identityKey
-        setAuth(authRes)
-        if (!authRes.installed || !authRes.authenticated || !identityKey) {
-          setIssueList(null)
-          return
-        }
-
-        let cacheKey = issueListCacheKey({
-          identityKey,
-          query: debouncedQuery,
-          scope,
-          repo: selectedRepo,
-          label: selectedLabel,
-          state: stateFilter,
-          sort,
-          limit: 40
-        })
-        const staleSnapshot = force ? null : issueListCache.get(cacheKey)
-        if (staleSnapshot && !(authCached && !authCached.isStale)) {
-          setIssueList(staleSnapshot.value)
-        }
-
-        const next = await issueListCache.fetch(
-          cacheKey,
-          () =>
-            client.issues.list({
-              query: debouncedQuery || undefined,
-              scope,
-              repo: selectedRepo ?? undefined,
-              label: selectedLabel ?? undefined,
-              state: stateFilter,
-              sort,
-              limit: 40,
-              force
-            }),
-          { force }
-        )
-        if (listLoadSeqRef.current !== seq) return
-
-        if (
-          next.viewerLogin &&
-          (!authRes.username || next.viewerLogin.toLowerCase() !== authRes.username.toLowerCase())
-        ) {
-          const nextIdentity = syncGitHubIdentity({ ...authRes, username: next.viewerLogin })
-          if (nextIdentity && nextIdentity !== identityKey) {
-            issueListCache.delete(cacheKey)
-            resetPerAccountState()
-            identityKey = nextIdentity
-            activeIdentityRef.current = nextIdentity
-            cacheKey = issueListCacheKey({
-              identityKey: nextIdentity,
-              query: debouncedQuery,
-              scope,
-              repo: selectedRepo,
-              label: selectedLabel,
-              state: stateFilter,
-              sort,
-              limit: 40
-            })
-            issueListCache.set(cacheKey, next)
+          identityKey = nextIdentity
+          activeIdentityRef.current = nextIdentity
+          setAuth(nextAuth)
+          const nextParams = getQuery(nextIdentity)
+          const nextQueryKey = issueQueryKey(nextParams)
+          if (nextQueryKey !== issueQueryKey({ ...params, identityKey: nextIdentity })) {
+            next = await fetchIssues(nextParams)
+            if (listLoadSeqRef.current !== seq) return
+            if (next.viewerLogin && next.viewerLogin.toLowerCase() !== nextAuth.username.toLowerCase()) {
+              throw new Error(loadErrorMessage)
+            }
           }
         }
-
-        setIssueList(next)
-        if (identityKey) {
-          const resolvedIdentity = identityKey
-          setOpenTabs((prev) => {
-            if (prev.length > 0 || next.items.length === 0) return prev
-            const first = next.items[0]
-            const firstKey = issueTabKey(resolvedIdentity, first.owner, first.repo, first.number)
-            setActiveKey(firstKey)
-            return [
-              {
-                key: firstKey,
-                identityKey: resolvedIdentity,
-                owner: first.owner,
-                repo: first.repo,
-                number: first.number
-              }
-            ]
-          })
-        }
-      } catch (err) {
-        if (listLoadSeqRef.current !== seq) return
-        setListError(err instanceof Error ? err.message : String(err))
-      } finally {
-        if (listLoadSeqRef.current === seq) {
-          setLoadingList(false)
-        }
       }
-    },
-    [client, debouncedQuery, resetPerAccountState, scope, selectedLabel, selectedRepo, sort, stateFilter]
-  )
 
-  useEffect(() => {
-    void loadIssues()
-  }, [loadIssues])
+      setIssueList(next)
+      if (identityKey) {
+        const resolvedIdentity = identityKey
+        setOpenTabs((prev) => {
+          if (prev.length > 0 || next.items.length === 0) return prev
+          const first = next.items[0]
+          const firstKey = issueTabKey(resolvedIdentity, first.owner, first.repo, first.number)
+          setActiveKey(firstKey)
+          return [
+            {
+              key: firstKey,
+              identityKey: resolvedIdentity,
+              owner: first.owner,
+              repo: first.repo,
+              number: first.number
+            }
+          ]
+        })
+      }
+    } catch (err) {
+      if (listLoadSeqRef.current !== seq) return
+      setListError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (listLoadSeqRef.current === seq) {
+        setLoadingList(false)
+      }
+    }
+  }, [client, debouncedQuery, loadErrorMessage, preferencesByAccount, resetPerAccountState])
 
+  useLoadGitHubListOnEntry(listLoadSeqRef, loadIssues)
+
+  const detailLoadSeqByKeyRef = useRef(new Map<string, number>())
   const loadDetail = useCallback(
-    async (tab: IssueTabRef, force = false) => {
-      const cached = force ? null : issueDetailCache.get(tab.key)
-      if (cached) {
-        if (activeIdentityRef.current !== tab.identityKey) return
-        setDetailsByKey((prev) => (prev[tab.key] ? prev : { ...prev, [tab.key]: cached.value }))
-        if (!cached.isStale) return
-      }
+    async (tab: IssueTabRef) => {
+      const seq = (detailLoadSeqByKeyRef.current.get(tab.key) ?? 0) + 1
+      detailLoadSeqByKeyRef.current.set(tab.key, seq)
+      const current = () =>
+        activeIdentityRef.current === tab.identityKey && detailLoadSeqByKeyRef.current.get(tab.key) === seq
       setLoadingDetailKey(tab.key)
       try {
-        const detail = await issueDetailCache.fetch(
-          tab.key,
-          async () => {
-            const fetched = await client.issues.detail({
-              owner: tab.owner,
-              repo: tab.repo,
-              number: tab.number,
-              force
-            })
-            if (!fetched) throw new Error(t('issues.detail_unavailable'))
-            return fetched
-          },
-          { force }
-        )
-        if (activeIdentityRef.current !== tab.identityKey) return
+        const detail = await client.issues.detail({ owner: tab.owner, repo: tab.repo, number: tab.number })
+        if (!detail) throw new Error(t('issues.detail_unavailable'))
+        if (!current()) return
         setDetailsByKey((prev) => ({ ...prev, [tab.key]: detail }))
       } catch (err) {
-        if (activeIdentityRef.current !== tab.identityKey) return
-        if (!cached) {
-          notify({
-            level: 'error',
-            title: t('toast.action_failed'),
-            description: err instanceof Error ? err.message : String(err)
-          })
-        }
+        if (!current()) return
+        notify({
+          level: 'error',
+          title: t('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
       } finally {
-        setLoadingDetailKey((cur) => (cur === tab.key ? null : cur))
+        if (current()) setLoadingDetailKey((cur) => (cur === tab.key ? null : cur))
       }
     },
     [client, notify, t]
@@ -414,25 +337,19 @@ export function GitHubIssuesPage() {
 
   const prefetchIssue = useIntentPrefetch<AccountIssueItem>((item) => {
     const identityKey = activeIdentityRef.current
-    if (!identityKey) return
-    const key = issueDetailCacheKey(identityKey, item.owner, item.repo, item.number)
-    const existing = issueDetailCache.get(key)
-    if (existing && !existing.isStale) return
-    void issueDetailCache
-      .fetch(key, async () => {
-        const fetched = await client.issues.detail({ owner: item.owner, repo: item.repo, number: item.number })
-        if (!fetched) throw new Error('Issue not found')
-        return fetched
-      })
-      .then((detail) => {
-        if (activeIdentityRef.current !== identityKey) return
-        setDetailsByKey((prev) => (prev[key] ? prev : { ...prev, [key]: detail }))
-      })
-      .catch(() => {})
+    if (!identityKey || accountKey !== identityKey) return
+    void client.list.prefetch({ owner: item.owner, repo: item.repo, number: item.number }).catch(() => {})
   }, 150)
 
   const activeTabIndex = useMemo(() => openTabs.findIndex((tab) => tab.key === activeKey), [activeKey, openTabs])
   const activeTab = activeTabIndex >= 0 ? openTabs[activeTabIndex] : null
+  const onRefreshClick = usePageInvalidation(
+    () => {
+      void loadIssues()
+      if (activeTab) void loadDetail(activeTab)
+    },
+    activeTab ? sessionOverviewPrKey(activeTab) : undefined
+  )
   const activeDetail = activeKey ? (detailsByKey[activeKey] ?? null) : null
   const activeCommentDraft = activeKey ? (commentDraftsByKey[activeKey] ?? '') : ''
   const activeSeedItem = useMemo(
@@ -448,11 +365,15 @@ export function GitHubIssuesPage() {
   useEffect(() => {
     if (!activeTab) return
     void loadDetail(activeTab)
-  }, [activeTab, loadDetail])
+    return () => {
+      const { owner, repo, number } = activeTab
+      void client.list.release({ part: 'detail', owner, repo, number }).catch(() => {})
+    }
+  }, [activeTab, client, loadDetail])
 
   const selectIssue = (item: AccountIssueItem) => {
     const identityKey = activeIdentityRef.current
-    if (!identityKey) return
+    if (!identityKey || accountKey !== identityKey) return
     const key = issueTabKey(identityKey, item.owner, item.repo, item.number)
     setOpenTabs((prev) =>
       prev.some((tab) => tab.key === key)
@@ -486,8 +407,8 @@ export function GitHubIssuesPage() {
 
   const activeFilterCount = useMemo(() => {
     let count = 0
-    if (stateFilter !== 'OPEN') count += 1
-    if (scope !== 'involves') count += 1
+    if (stateFilter !== DEFAULT_ISSUE_QUERY_PREFERENCES.stateFilter) count += 1
+    if (scope !== DEFAULT_ISSUE_QUERY_PREFERENCES.scope) count += 1
     if (selectedRepo) count += 1
     if (selectedLabel) count += 1
     return count
@@ -513,6 +434,8 @@ export function GitHubIssuesPage() {
     }
   }
 
+  const refreshIssue = (tab: IssueTabRef) => Promise.all([loadDetail(tab), loadIssues()])
+
   const handleSetState = async (state: 'OPEN' | 'CLOSED', reason?: 'completed' | 'not_planned') => {
     const targetTab = activeTab
     if (!targetTab) return
@@ -531,8 +454,7 @@ export function GitHubIssuesPage() {
         level: 'success',
         title: state === 'CLOSED' ? t('issues.toast.closed') : t('issues.toast.reopened')
       })
-      invalidateIssueCaches(targetTab.key)
-      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
+      await refreshIssue(targetTab)
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
         notify({
@@ -562,14 +484,13 @@ export function GitHubIssuesPage() {
       })
       if (activeIdentityRef.current !== targetIdentity) return
       setCommentDraftsByKey((prev) => {
-        if (!(targetTab.key in prev)) return prev
+        if (prev[targetTab.key] !== commentDraftsByKey[targetTab.key]) return prev
         const next = { ...prev }
         delete next[targetTab.key]
         return next
       })
       notify({ level: 'success', title: t('toast.comment_posted') })
-      invalidateIssueCaches(targetTab.key)
-      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
+      await refreshIssue(targetTab)
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
         notify({
@@ -600,8 +521,7 @@ export function GitHubIssuesPage() {
         assigned: !isAssigned
       })
       if (activeIdentityRef.current !== targetIdentity) return
-      invalidateIssueCaches(targetTab.key)
-      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
+      await refreshIssue(targetTab)
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
         notify({
@@ -632,8 +552,7 @@ export function GitHubIssuesPage() {
       if (activeIdentityRef.current !== targetIdentity) return
       setNewLabelName('')
       setLabelPopoverOpen(false)
-      invalidateIssueCaches(targetTab.key)
-      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
+      await refreshIssue(targetTab)
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
         notify({
@@ -661,8 +580,7 @@ export function GitHubIssuesPage() {
         added: false
       })
       if (activeIdentityRef.current !== targetIdentity) return
-      invalidateIssueCaches(targetTab.key)
-      await Promise.all([loadDetail(targetTab, true), loadIssues(true)])
+      await refreshIssue(targetTab)
     } catch (err) {
       if (activeIdentityRef.current === targetIdentity) {
         notify({
@@ -703,7 +621,7 @@ export function GitHubIssuesPage() {
               <ExternalLink className="size-3.5" />
               <span>{t('setup.open_docs')}</span>
             </Button>
-            <Button type="button" size="sm" disabled={loadingList} onClick={() => void loadIssues(true)}>
+            <Button type="button" size="sm" disabled={loadingList} onClick={onRefreshClick}>
               <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
               <span>{t('common.recheck')}</span>
             </Button>
@@ -724,6 +642,7 @@ export function GitHubIssuesPage() {
       <button
         key={key}
         type="button"
+        disabled={!accountKey}
         onClick={() => selectIssue(item)}
         onMouseEnter={() => prefetchIssue.schedule(item)}
         onFocus={() => prefetchIssue.schedule(item)}
@@ -765,7 +684,10 @@ export function GitHubIssuesPage() {
                 size="xs"
                 onClick={(e) => {
                   e.stopPropagation()
-                  setSelectedLabel((cur) => (cur === label.name ? null : label.name))
+                  setPreferences((prev) => ({
+                    ...prev,
+                    selectedLabel: prev.selectedLabel === label.name ? null : label.name
+                  }))
                 }}
               />
             ))}
@@ -791,7 +713,7 @@ export function GitHubIssuesPage() {
               className="text-muted-foreground"
               disabled={loadingList}
               aria-label={t('common.refresh')}
-              onClick={() => void loadIssues(true)}>
+              onClick={onRefreshClick}>
               <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
             </Button>
           </Tooltip>
@@ -823,21 +745,23 @@ export function GitHubIssuesPage() {
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+            <Button type="button" variant="outline" size="sm" disabled={!accountKey} className="h-7 gap-1 px-2 text-xs">
               <ArrowDownUp className="size-3" />
               <span>{t(SORT_LABEL_KEYS[sort])}</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
-            <DropdownMenuItem onSelect={() => setSort('updated')}>{t('inbox.sort.updated')}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setSort('created')}>{t('inbox.sort.created')}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setSort('comments')}>{t('inbox.sort.comments')}</DropdownMenuItem>
+            {(Object.keys(SORT_LABEL_KEYS) as AccountIssueSort[]).map((next) => (
+              <DropdownMenuItem key={next} onSelect={() => setPreferences((prev) => ({ ...prev, sort: next }))}>
+                {t(SORT_LABEL_KEYS[next])}
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+            <Button type="button" variant="outline" size="sm" disabled={!accountKey} className="h-7 gap-1 px-2 text-xs">
               <Filter className="size-3" />
               <span>{t('issues.filter_button')}</span>
               {activeFilterCount > 0 && <FilterCountBadge count={activeFilterCount} />}
@@ -855,7 +779,9 @@ export function GitHubIssuesPage() {
               <DropdownMenuSubContent className="w-44">
                 <DropdownMenuRadioGroup
                   value={stateFilter}
-                  onValueChange={(next) => setStateFilter(next as AccountIssueStateFilter)}>
+                  onValueChange={(next) =>
+                    setPreferences((prev) => ({ ...prev, stateFilter: next as AccountIssueStateFilter }))
+                  }>
                   <DropdownMenuRadioItem value="OPEN" className="gap-2 text-xs">
                     <IssueStateIcon state="OPEN" stateReason={null} />
                     <span>{t('inbox.state_filter.OPEN')}</span>
@@ -881,7 +807,9 @@ export function GitHubIssuesPage() {
                 </span>
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="w-48">
-                <DropdownMenuRadioGroup value={scope} onValueChange={(next) => setScope(next as AccountIssueScope)}>
+                <DropdownMenuRadioGroup
+                  value={scope}
+                  onValueChange={(next) => setPreferences((prev) => ({ ...prev, scope: next as AccountIssueScope }))}>
                   {(['involves', 'assigned', 'authored', 'mentioned', 'repo'] as const).map((sc) => (
                     <DropdownMenuRadioItem key={sc} value={sc} className="text-xs">
                       {t(SCOPE_LABEL_KEYS[sc])}
@@ -903,8 +831,11 @@ export function GitHubIssuesPage() {
                 <DropdownMenuRadioGroup
                   value={selectedRepo ?? ''}
                   onValueChange={(next) => {
-                    setSelectedRepo(next || null)
-                    if (next && scope !== 'repo') setScope('repo')
+                    setPreferences((prev) => ({
+                      ...prev,
+                      selectedRepo: next || null,
+                      scope: next ? 'repo' : prev.scope
+                    }))
                   }}>
                   <DropdownMenuRadioItem value="" className="text-xs">
                     {t('issues.all_repos')}
@@ -929,7 +860,7 @@ export function GitHubIssuesPage() {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuRadioGroup value={viewMode} onValueChange={(next) => setViewMode(next as 'grouped' | 'flat')}>
+            <DropdownMenuRadioGroup value={viewMode} onValueChange={(next) => setViewMode(next as IssueViewMode)}>
               <DropdownMenuRadioItem value="grouped" className="text-xs">
                 {t('issues.view.grouped_label')}
               </DropdownMenuRadioItem>
@@ -948,7 +879,7 @@ export function GitHubIssuesPage() {
             name={selectedLabel}
             color={selectedLabelColor}
             size="sm"
-            onRemove={() => setSelectedLabel(null)}
+            onRemove={() => setPreferences((prev) => ({ ...prev, selectedLabel: null }))}
             removeAriaLabel={t('common.cancel')}
           />
         </div>
@@ -968,7 +899,7 @@ export function GitHubIssuesPage() {
                 size="sm"
                 className="h-6 shrink-0 px-2 text-xs"
                 disabled={loadingList}
-                onClick={() => void loadIssues(true)}>
+                onClick={onRefreshClick}>
                 {t('common.refresh')}
               </Button>
             </div>
@@ -983,12 +914,7 @@ export function GitHubIssuesPage() {
             <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
               <AlertTriangle className="size-8 text-warning" />
               <p className="max-w-sm break-words text-xs leading-relaxed text-muted-foreground">{listError}</p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={loadingList}
-                onClick={() => void loadIssues(true)}>
+              <Button type="button" variant="outline" size="sm" disabled={loadingList} onClick={onRefreshClick}>
                 <RefreshCw className={loadingList ? 'size-3.5 animate-spin' : 'size-3.5'} />
                 <span>{t('common.refresh')}</span>
               </Button>
@@ -1032,36 +958,23 @@ export function GitHubIssuesPage() {
             </Button>
           )}
           {openTabs.map((tab) => {
-            const isCurrent = tab.key === activeKey
             const tabDetail = detailsByKey[tab.key]
             return (
-              <div
+              <GitHubDetailTab
                 key={tab.key}
-                className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                  isCurrent
-                    ? 'border-border bg-background font-medium text-foreground shadow-2xs'
-                    : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
-                }`}>
-                <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
+                number={tab.number}
+                isActive={tab.key === activeKey}
+                closeLabel={t('inbox.close_tab')}
+                onSelect={() => setActiveKey(tab.key)}
+                onClose={() => closeIssueTab(tab.key)}
+                icon={
                   <IssueStateIcon
                     state={tabDetail?.state ?? 'OPEN'}
                     stateReason={tabDetail?.stateReason ?? null}
                     className="size-3 shrink-0"
                   />
-                  <span className="font-mono">#{tab.number}</span>
-                </button>
-                <Tooltip content={t('inbox.close_tab')} asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t('inbox.close_tab')}
-                    onClick={() => closeIssueTab(tab.key)}
-                    className="size-4 rounded-sm text-muted-foreground hover:text-foreground">
-                    <X className="size-3" />
-                  </Button>
-                </Tooltip>
-              </div>
+                }
+              />
             )
           })}
         </div>
@@ -1189,7 +1102,7 @@ export function GitHubIssuesPage() {
                     size="icon"
                     className="size-7"
                     aria-label={t('common.refresh')}
-                    onClick={() => void loadDetail(activeTab, true)}>
+                    onClick={onRefreshClick}>
                     <RefreshCw className={loadingDetailKey === activeTab.key ? 'size-3.5 animate-spin' : 'size-3.5'} />
                   </Button>
                 </div>

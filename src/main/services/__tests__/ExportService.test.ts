@@ -380,6 +380,23 @@ describe('ExportService.exportToWord', () => {
       expect(runs.map((run) => run.includes('<w:strike/>'))).toEqual([false, true, false])
     })
 
+    // Catches `<br>` in a table cell or paragraph being exported as the literal tag.
+    it('exports br tags as line breaks but keeps them in code', async () => {
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: tmpFile })
+
+      const service = await freshService()
+      await service.exportToWord(
+        '| Plan | Features |\n| --- | --- |\n| Pro | **Chat**<br>Files<BR />`a<br>b` |\n\none<br/>\ntwo \\<br>',
+        'doc.docx'
+      )
+
+      const documentXml = await readZipEntry(tmpFile)
+      const text = [...documentXml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:br\s*\/>/g)]
+        .map((match) => match[1] ?? '\n')
+        .join('')
+      expect(text).toBe('PlanFeaturesProChat\nFiles\na&lt;br&gt;bone\ntwo &lt;br&gt;')
+    })
+
     // Catches the heading handler exporting the raw inline source: `# Title ![alt](x.png) ~~old~~`
     // came out as literal markdown, with no alt text and no strikethrough.
     it('renders inline markdown in headings', async () => {

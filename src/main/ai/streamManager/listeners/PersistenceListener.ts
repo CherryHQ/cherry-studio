@@ -3,9 +3,11 @@
  * errors into `finalMessage.parts`, carries message-owned runtime stats, and
  * delegates the write to a `PersistenceBackend`.
  */
+
 import type { ExecutionFailure } from '@cherrystudio/remote-protocol/failure'
 import { createTerminalSentinelError } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
+import { notifyReplyCompleted } from '@main/ai/messages/replyEvents'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { logFailure } from '@main/core/logger/logFailure'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
@@ -38,6 +40,7 @@ export interface PersistenceListenerOptions {
   topicId: string
   /** Multi-model: one listener per execution, filter by modelId. Undefined = single-model "any". */
   modelId?: ExecutionId
+  userInitiated?: boolean
   backend: PersistenceBackend
   /** The content owner may normalize grouped sources before their checkpoint is saved. */
   prepareMessage?: (message: CherryUIMessage, status: 'success' | 'paused' | 'error') => CherryUIMessage | undefined
@@ -236,7 +239,13 @@ export class PersistenceListener implements StreamListener {
       throw new TerminalPersistenceError('Terminal persistence failed after attempting to surface the error')
     }
 
-    if (status === 'success' && finalMessageForPersistence && this.opts.backend.afterPersist) {
+    if (status !== 'success' || !finalMessageForPersistence) return
+
+    notifyReplyCompleted(
+      this.opts.userInitiated ?? this.opts.backend.kind !== 'agents-db',
+      finalMessageForPersistence.parts
+    )
+    if (this.opts.backend.afterPersist) {
       void this.opts.backend.afterPersist(finalMessageForPersistence).catch((err) => {
         logger.warn('afterPersist hook failed', {
           backend: this.opts.backend.kind,

@@ -30,6 +30,7 @@ export const mockPreferenceDefaults: Record<string, any> = {
 
   // Feature flags
   'feature.code_cli.agent_order': [],
+  'feature.code_cli.auto_update': getDefaultValue('feature.code_cli.auto_update'),
   'feature.web_search': true,
   'feature.reasoning': false,
   'feature.tool_calling': true,
@@ -61,6 +62,15 @@ export const mockPreferenceDefaults: Record<string, any> = {
   'feature.agent.file_pane.show_whitespace': false,
   'feature.agent.file_pane.scroll_past_end': false,
   'feature.agent.file_pane.tab_size': 2,
+  // Agent diff pane settings (generated schema defaults)
+  'feature.agent.diff_pane.diff_style': getDefaultValue('feature.agent.diff_pane.diff_style'),
+  'feature.agent.diff_pane.word_wrap': getDefaultValue('feature.agent.diff_pane.word_wrap'),
+  'feature.agent.diff_pane.tree_position': getDefaultValue('feature.agent.diff_pane.tree_position'),
+  'feature.agent.diff_pane.hide_tests': getDefaultValue('feature.agent.diff_pane.hide_tests'),
+  'feature.agent.diff_pane.hide_ignored': getDefaultValue('feature.agent.diff_pane.hide_ignored'),
+  'feature.agent.diff_pane.hide_generated': getDefaultValue('feature.agent.diff_pane.hide_generated'),
+  'feature.agent.diff_pane.hide_reviewed': getDefaultValue('feature.agent.diff_pane.hide_reviewed'),
+  'feature.agent.diff_pane.auto_collapse_reviewed': getDefaultValue('feature.agent.diff_pane.auto_collapse_reviewed'),
   'chat.topics.sort': getDefaultValue('chat.topics.sort'),
   'agent.session.sort': getDefaultValue('agent.session.sort'),
   'agent.details.sections': getDefaultValue('agent.details.sections'),

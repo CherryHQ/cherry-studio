@@ -496,6 +496,43 @@ describe('MessageService', () => {
     }
   })
 
+  it('records the model a Cherry Cloud Auto turn answered on, keeping the Auto name from the turn start', async () => {
+    const rootId = await seedTopicWithRoot('topic-auto')
+    const autoSnapshot = {
+      id: 'assistant-1',
+      name: 'Helper',
+      model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+    }
+    const answered = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+    const failed = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+
+    messageService.finalizeAssistantMessage(answered.id, {
+      data: mainText('done'),
+      status: 'success',
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    // Every attempt failed, so no model answered.
+    messageService.finalizeAssistantMessage(failed.id, { data: mainText('failed'), status: 'error' })
+
+    expect(messageService.getById(answered.id).messageSnapshot).toEqual({
+      ...autoSnapshot,
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    expect(messageService.getById(failed.id).messageSnapshot).toEqual(autoSnapshot)
+  })
+
   /**
    * Build a small message tree with a multi-model siblings group.
    *
@@ -1294,6 +1331,69 @@ describe('MessageService', () => {
   })
 
   describe('search', () => {
+    it('finds code in a fenced example by component name', async () => {
+      const message = messageService.create('topic-code', {
+        parentId: await seedTopicWithRoot('topic-code'),
+        role: 'user',
+        data: partsText('```tsx\n<CheckoutForm />\n```'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'CheckoutForm' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<CheckoutForm />') }
+      ])
+    })
+
+    it('finds code in a quoted fenced example by component name', async () => {
+      const message = messageService.create('topic-quoted-code', {
+        parentId: await seedTopicWithRoot('topic-quoted-code'),
+        role: 'user',
+        data: partsText('> ```jsx\n> <MCV_QuotedCheckout />\n> ```'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'MCV_QuotedCheckout' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<MCV_QuotedCheckout />') }
+      ])
+    })
+
+    it('finds code in a fenced example with a longer closing fence', async () => {
+      const message = messageService.create('topic-long-fence-code', {
+        parentId: await seedTopicWithRoot('topic-long-fence-code'),
+        role: 'user',
+        data: partsText('```jsx\n<MCV_LongFenceCheckout />\n````'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'MCV_LongFenceCheckout' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<MCV_LongFenceCheckout />') }
+      ])
+    })
+
+    it.each([
+      {
+        label: 'bare JSX tag via search_regexp path',
+        topicId: 'topic-raw-bare-underscore',
+        text: 'Render <MCV_RawCheckout /> here.',
+        q: 'MCV_RawCheckout'
+      },
+      {
+        label: 'bare JSX tag via FTS MATCH path',
+        topicId: 'topic-raw-bare-tag',
+        text: 'Render <RawCheckoutTag /> here.',
+        q: 'RawCheckoutTag'
+      }
+    ])('retains raw-only matches for $label', async ({ topicId, text, q }) => {
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id }])
+    })
+
     it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
       const topicId = 'topic-unicode'
       const text = 'Москва — столица России.'

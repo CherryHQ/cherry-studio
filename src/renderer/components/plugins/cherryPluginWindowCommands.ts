@@ -1,7 +1,6 @@
 import i18n from 'i18next'
 import { createElement } from 'react'
 
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
@@ -14,6 +13,7 @@ import { deleteAgentSessionAndRefresh } from '@renderer/services/deleteAgentSess
 import type { RendererWindowCommandOverrides } from '@renderer/services/plugins/rendererPluginApi'
 import { type UiPluginRegistry, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { popup } from '@renderer/services/popup'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 
 async function deleteAgentSessionPermanently(sessionId: string): Promise<void> {
   if (isAgentSessionBusy(sessionId)) {
@@ -91,7 +91,7 @@ function confirmPluginTurnSubmission(
       workspace &&
         createElement(
           'div',
-          { className: 'break-all' },
+          { className: 'whitespace-pre-wrap break-all' },
           `${i18n.t('agent.session.display.workdir')} · ${workspace.label}`,
           workspace.path && createElement('div', { className: 'text-xs text-muted-foreground' }, workspace.path)
         ),

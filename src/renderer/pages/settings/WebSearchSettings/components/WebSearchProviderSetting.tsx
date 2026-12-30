@@ -25,7 +25,9 @@ import {
   SettingRowTitle,
   SettingSubtitle
 } from '@renderer/components/SettingsPrimitives'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import type { WebSearchBasicAuthPatch } from '@renderer/hooks/useWebSearch'
+import { ipcApi } from '@renderer/ipc'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
@@ -34,6 +36,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import { formatApiKeys, joinApiKeyString, splitApiKeyString, withoutTrailingSlash } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
+import { preferenceAddress, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import {
   getWebSearchProviderApiKeyWebsite,
   getWebSearchProviderDescriptionKey,
@@ -112,7 +115,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const [apiKeyListOpen, setApiKeyListOpen] = useState(false)
   const apiKeysDraft = useMemo(() => normalizeApiKeysInput(apiKeysInput), [apiKeysInput])
   const apiKeysDraftSignature = useMemo(() => apiKeysToSignature(apiKeysDraft), [apiKeysDraft])
-  const apiKeysDirty = apiKeysDraftSignature !== apiKeysBaseline
+  const apiKeysDirty = !!apiKeysDraftSignature && apiKeysDraftSignature !== apiKeysBaseline
 
   const savedApiHost = entry.providerCapability.apiHost ?? ''
   const [apiHostInput, setApiHostInput] = useState(savedApiHost)
@@ -120,7 +123,14 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const normalizedApiHostInput = useMemo(() => normalizeApiHostInput(apiHostInput), [apiHostInput])
   const apiHostDirty = normalizedApiHostInput !== apiHostBaseline
 
+  const savedSerpApiEngine = provider.id === 'serpapi' ? (provider.engines[0] ?? '') : ''
+  const [serpApiEngineDraft, setSerpApiEngineDraft] = useState<string>()
+  const serpApiEngineInput = serpApiEngineDraft ?? savedSerpApiEngine
+  const normalizedSerpApiEngineInput = serpApiEngineInput.trim()
+  const serpApiEngineDirty = provider.id === 'serpapi' && normalizedSerpApiEngineInput !== savedSerpApiEngine
+
   const savedBasicAuthUsername = provider.basicAuthUsername || ''
+  const [passwordVersion, setPasswordVersion] = useState(0)
   const savedBasicAuthPassword = provider.basicAuthPassword || ''
   const [basicAuthUsernameInput, setBasicAuthUsernameInput] = useState(savedBasicAuthUsername)
   const [basicAuthPasswordInput, setBasicAuthPasswordInput] = useState(savedBasicAuthPassword)
@@ -129,7 +139,8 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const normalizedBasicAuthUsernameInput = basicAuthUsernameInput.trim()
   const normalizedBasicAuthPasswordInput = normalizedBasicAuthUsernameInput ? basicAuthPasswordInput.trim() : ''
   const basicAuthUsernameDirty = normalizedBasicAuthUsernameInput !== basicAuthUsernameBaseline
-  const basicAuthPasswordDirty = normalizedBasicAuthPasswordInput !== basicAuthPasswordBaseline
+  const basicAuthPasswordDirty =
+    Boolean(normalizedBasicAuthPasswordInput) && normalizedBasicAuthPasswordInput !== basicAuthPasswordBaseline
 
   useEffect(() => {
     if (!apiKeysDirty) {
@@ -144,6 +155,12 @@ export const WebSearchProviderSetting: FC<Props> = ({
     }
     setApiHostBaseline(savedApiHost)
   }, [apiHostDirty, savedApiHost])
+
+  useEffect(() => {
+    if (serpApiEngineDraft === savedSerpApiEngine) {
+      setSerpApiEngineDraft(undefined)
+    }
+  }, [savedSerpApiEngine, serpApiEngineDraft])
 
   useEffect(() => {
     if (!basicAuthUsernameDirty) {
@@ -173,7 +190,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
     enabled: syncsLlmProviderApiKey
   })
   const llmProviderApiKeys = useMemo(
-    () => llmProviderApiKeyEntries?.keys.map(({ key }) => key) ?? [],
+    () => llmProviderApiKeyEntries?.keys.filter((item) => item.hasKey && item.isEnabled) ?? [],
     [llmProviderApiKeyEntries]
   )
   const showApiKeySettings =
@@ -213,12 +230,13 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
     await onSetBasicAuth(provider.id, {
       username: normalizedBasicAuthUsernameInput,
-      password: normalizedBasicAuthPasswordInput
+      password: normalizedBasicAuthPasswordInput || null
     })
     setBasicAuthUsernameInput(normalizedBasicAuthUsernameInput)
-    setBasicAuthPasswordInput(normalizedBasicAuthPasswordInput)
+    setPasswordVersion((v) => v + 1)
+    setBasicAuthPasswordInput('')
     setBasicAuthUsernameBaseline(normalizedBasicAuthUsernameInput)
-    setBasicAuthPasswordBaseline(normalizedBasicAuthPasswordInput)
+    setBasicAuthPasswordBaseline('')
   }, [
     basicAuthPasswordDirty,
     basicAuthUsernameDirty,
@@ -247,7 +265,11 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
     if (basicAuthUsernameDirty || basicAuthPasswordDirty) {
       patch.basicAuthUsername = normalizedBasicAuthUsernameInput
-      patch.basicAuthPassword = normalizedBasicAuthPasswordInput
+      patch.basicAuthPassword = normalizedBasicAuthPasswordInput || null
+    }
+
+    if (serpApiEngineDirty) {
+      patch.engines = normalizedSerpApiEngineInput ? [normalizedSerpApiEngineInput] : []
     }
 
     if (isEmpty(patch)) {
@@ -264,11 +286,17 @@ export const WebSearchProviderSetting: FC<Props> = ({
       setApiHostInput(normalizedApiHostInput)
       setApiHostBaseline(normalizedApiHostInput)
     }
+    if (serpApiEngineDirty) {
+      setSerpApiEngineDraft((current) =>
+        current?.trim() === normalizedSerpApiEngineInput ? normalizedSerpApiEngineInput : current
+      )
+    }
     if (basicAuthUsernameDirty || basicAuthPasswordDirty) {
       setBasicAuthUsernameInput(normalizedBasicAuthUsernameInput)
-      setBasicAuthPasswordInput(normalizedBasicAuthPasswordInput)
+      setPasswordVersion((v) => v + 1)
+      setBasicAuthPasswordInput('')
       setBasicAuthUsernameBaseline(normalizedBasicAuthUsernameInput)
-      setBasicAuthPasswordBaseline(normalizedBasicAuthPasswordInput)
+      setBasicAuthPasswordBaseline('')
     }
   }, [
     apiHostDirty,
@@ -281,9 +309,11 @@ export const WebSearchProviderSetting: FC<Props> = ({
     normalizedApiHostInput,
     normalizedBasicAuthPasswordInput,
     normalizedBasicAuthUsernameInput,
+    normalizedSerpApiEngineInput,
     onUpdateProvider,
     provider.id,
     providerOverrides,
+    serpApiEngineDirty,
     showApiHostSetting
   ])
 
@@ -299,15 +329,15 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
   const syncApiKeysFromLlmProvider = async () => {
     const saved = await persist(
-      () => onSetApiKeys(provider.id, llmProviderApiKeys),
+      () => ipcApi.request('web_search.sync_deepseek_keys'),
       'Failed to sync web search API keys from model provider'
     )
     if (!saved.ok) {
       return
     }
 
-    setApiKeysInput(apiKeysToInput(llmProviderApiKeys))
-    setApiKeysBaseline(apiKeysToSignature(llmProviderApiKeys))
+    setApiKeysInput('')
+    setApiKeysBaseline('')
     toast.success(t('settings.tool.websearch.sync_provider_api_keys_success'))
   }
 
@@ -324,7 +354,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
   const setBasicAuthUsernameDraft = (value: string) => {
     setBasicAuthUsernameInput(value)
-    if (!value.trim()) {
+    if (value.trim() !== basicAuthUsernameBaseline) {
       setBasicAuthPasswordInput('')
     }
   }
@@ -412,8 +442,10 @@ export const WebSearchProviderSetting: FC<Props> = ({
               <Input
                 type="password"
                 aria-label={t('settings.provider.api_key.label')}
-                value={apiKeysInput}
-                placeholder={t('settings.provider.api_key.label')}
+                value={isCredentialPlaceholder(apiKeysInput) ? '' : apiKeysInput}
+                placeholder={
+                  isCredentialPlaceholder(savedApiKeysInput) ? savedApiKeysInput : t('settings.provider.api_key.label')
+                }
                 onChange={(e) => setApiKeysInput(e.target.value)}
                 onBlur={() => void persist(commitApiKeysDraft, 'Failed to save web search API keys')}
                 spellCheck={false}
@@ -470,6 +502,26 @@ export const WebSearchProviderSetting: FC<Props> = ({
         </>
       )}
 
+      {provider.id === 'serpapi' && (
+        <>
+          <SettingRow>
+            <Label htmlFor="websearch-serpapi-engine" className="font-normal">
+              {t('settings.tool.websearch.engine')}
+            </Label>
+            <Input
+              id="websearch-serpapi-engine"
+              className={fieldClassName}
+              value={serpApiEngineInput}
+              placeholder="google"
+              spellCheck={false}
+              onChange={(e) => setSerpApiEngineDraft(e.target.value)}
+              onBlur={() => void persist(commitDirtyDrafts, 'Failed to save SerpApi search engine')}
+            />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </>
+      )}
+
       {supportsBasicAuth && (
         <>
           <SettingSubtitle className="flex min-h-8 flex-wrap items-center gap-1.5">
@@ -502,11 +554,36 @@ export const WebSearchProviderSetting: FC<Props> = ({
               type="password"
               className={fieldClassName}
               disabled={!normalizedBasicAuthUsernameInput}
-              value={basicAuthPasswordInput}
-              placeholder={t('settings.provider.basic_auth.password.tip')}
+              value={isCredentialPlaceholder(basicAuthPasswordInput) ? '' : basicAuthPasswordInput}
+              placeholder={
+                isCredentialPlaceholder(savedBasicAuthPassword)
+                  ? savedBasicAuthPassword
+                  : t('settings.provider.basic_auth.password.tip')
+              }
               onChange={(e) => setBasicAuthPasswordInput(e.target.value)}
               onBlur={() => void persist(commitBasicAuthDraft, 'Failed to save web search basic auth password')}
             />
+            <Button
+              className="h-8"
+              variant="outline"
+              disabled={!savedBasicAuthPassword && !basicAuthPasswordInput}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() =>
+                void persist(async () => {
+                  await onSetBasicAuth(provider.id, { username: normalizedBasicAuthUsernameInput, password: null })
+                  setPasswordVersion((v) => v + 1)
+                  setBasicAuthPasswordInput('')
+                  setBasicAuthPasswordBaseline('')
+                }, 'Failed to clear basic auth password')
+              }>
+              {t('settings.vault.clear')}
+            </Button>
+            {savedBasicAuthPassword && (
+              <VaultSecretActions
+                key={passwordVersion}
+                address={preferenceAddress('chat.web_search.provider_overrides', provider.id, 'basicAuthPassword')}
+              />
+            )}
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
         </>

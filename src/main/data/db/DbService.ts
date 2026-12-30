@@ -43,6 +43,7 @@ const logger = loggerService.withContext('DbService')
 @Priority(10)
 @ErrorHandling('fail-fast')
 export class DbService extends BaseService {
+  readonly createdProfile: boolean
   private sqlite: Database.Database
   private db: DbType
   private pragmasConfigured = false
@@ -50,6 +51,7 @@ export class DbService extends BaseService {
   constructor() {
     super()
     try {
+      this.createdProfile = !fs.existsSync(application.getPath('app.database.file'))
       this.ensureDatabaseIntegrity()
       // better-sqlite3 opens a bare filesystem path (not a file: URL) and keeps a single
       // persistent connection for the process lifetime, so the per-connection PRAGMAs set
@@ -147,9 +149,14 @@ export class DbService extends BaseService {
    * Lifecycle: Initialize database with WAL mode, run migrations and seeds
    */
   protected async onInit(): Promise<void> {
-    this.configurePragmas()
-    await this.migrateDb()
-    new SeedRunner(this.db).runAll(seeders)
+    try {
+      this.configurePragmas()
+      await this.migrateDb()
+      new SeedRunner(this.db).runAll(seeders)
+    } catch (error) {
+      this.sqlite.close()
+      throw error
+    }
     try {
       this.sqlite.pragma('optimize = 0x10002')
     } catch (error) {
