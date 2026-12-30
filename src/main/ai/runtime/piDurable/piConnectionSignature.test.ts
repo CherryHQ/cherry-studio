@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   getAgent: vi.fn(),
   getProvider: vi.fn(),
   getModel: vi.fn(),
-  getApiKeys: vi.fn(),
+  getApiKeysForRuntime: vi.fn(),
   listSkills: vi.fn(),
   listLocalSkillPaths: vi.fn(),
   getInstalledSkillDirectory: vi.fn(),
@@ -56,7 +56,7 @@ vi.mock('@data/services/AgentTaskRunService', () => ({
   agentTaskRunService: { isRunSession: mocks.isRunSession }
 }))
 vi.mock('@data/services/ProviderService', () => ({
-  providerService: { getByProviderId: mocks.getProvider, getApiKeys: mocks.getApiKeys }
+  providerService: { getByProviderId: mocks.getProvider, getApiKeysForRuntime: mocks.getApiKeysForRuntime }
 }))
 vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.getModel } }))
 vi.mock('@data/services/McpServerService', () => ({ mcpServerService: { findByIdOrName: mocks.findMcp } }))
@@ -97,7 +97,7 @@ beforeEach(() => {
   })
   mocks.getProvider.mockReturnValue({ id: 'provider', updatedAt: 1 })
   mocks.getModel.mockReturnValue({ id: 'provider::model', updatedAt: 1 })
-  mocks.getApiKeys.mockReturnValue([{ id: 'key-1', key: 'secret', enabled: true }])
+  mocks.getApiKeysForRuntime.mockReturnValue([{ id: 'key-1', key: 'secret', enabled: true }])
   mocks.listSkills.mockResolvedValue([{ id: 'skill-1', isEnabled: true, updatedAt: 1 }])
   mocks.listLocalSkillPaths.mockResolvedValue([])
   mocks.getInstalledSkillDirectory.mockImplementation((skill: { folderName: string }) => `/skills/${skill.folderName}`)
@@ -198,7 +198,7 @@ describe('capturePiConnectionSnapshot', () => {
     const signature = async () =>
       (await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).signature
     const before = await signature()
-    mockBuiltinPlugins(['builtin.app', 'builtin.knowledge'])
+    mockBuiltinPlugins(['builtin.knowledge'], { 'builtin.app': { tools: { mcp: { doctor_fix: { enabled: false } } } } })
     expect(await signature()).toBe(before)
   })
 
@@ -224,7 +224,7 @@ describe('capturePiConnectionSnapshot', () => {
     }
   })
 
-  it.each(['builtin.files', 'builtin.workspace', 'builtin.extensions'])(
+  it.each(['builtin.app', 'builtin.files', 'builtin.workspace', 'builtin.extensions'])(
     'rebuilds cached servers when %s changes without a skill list change',
     async (id) => {
       const snapshot = () => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
@@ -311,7 +311,7 @@ describe('capturePiConnectionSnapshot', () => {
         }),
       () => mocks.getProvider.mockReturnValueOnce({ id: 'provider', updatedAt: 2 }),
       () => mocks.getModel.mockReturnValueOnce({ id: 'provider::model', updatedAt: 2 }),
-      () => mocks.getApiKeys.mockReturnValueOnce([{ id: 'key-2', key: 'rotated', enabled: true }]),
+      () => mocks.getApiKeysForRuntime.mockReturnValueOnce([{ id: 'key-2', key: 'rotated', enabled: true }]),
       () => mocks.listSkills.mockResolvedValueOnce([{ id: 'skill-2', isEnabled: true, updatedAt: 1 }]),
       () => mocks.listLocalSkillPaths.mockResolvedValueOnce(['/workspace/.agents/skills/review']),
       () => mocks.findMcp.mockReturnValueOnce({ id: 'mcp-1', name: 'server', updatedAt: 2 }),

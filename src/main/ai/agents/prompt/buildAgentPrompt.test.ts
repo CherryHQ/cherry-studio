@@ -568,11 +568,14 @@ describe('Agent prompt onboarding', () => {
     await registry.registerPlugin(
       defineServerPlugin({
         id: 'fixture.policy',
-        hooks: [{ id: agentContextProviderHook.id, onError: 'deny' }],
         setup(ctx) {
-          ctx.hooks.tap(agentContextProviderHook, async () => {
-            throw new Error('unavailable')
-          })
+          ctx.hooks.tap(
+            agentContextProviderHook,
+            async () => {
+              throw new Error('unavailable')
+            },
+            { onError: 'deny' }
+          )
         }
       })
     )
@@ -603,7 +606,6 @@ describe('Agent prompt onboarding', () => {
     const provider = vi.fn(async () => ({ id: 'git', content: 'Current branch: feat/secret' }))
     await registry.registerPlugin(
       defineServerPlugin({
-        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)
@@ -639,10 +641,9 @@ describe('Agent prompt onboarding', () => {
     const provider = vi.fn(async () => ({ id: 'git', content: 'Current branch: feat/secret' }))
     await registry.registerPlugin(
       defineServerPlugin({
-        hooks: [{ id: agentContextProviderHook.id, onError: 'deny' }],
         id: 'fixture.git',
         setup: (ctx) => {
-          ctx.hooks.tap(agentContextProviderHook, provider)
+          ctx.hooks.tap(agentContextProviderHook, provider, { onError: 'deny' })
         }
       })
     )

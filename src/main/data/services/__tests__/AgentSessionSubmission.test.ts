@@ -98,12 +98,26 @@ describe('message-owned native input bindings', () => {
   )
 
   it('keeps a saved follow-up off the branch until placement and publishes it only once', () => {
+    const beforeUpdatedAt = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, sessionId))
+      .get()!.updatedAt
+    const staleTimestamp = beforeUpdatedAt - 60_000
+    dbh.db.update(agentSessionTable).set({ updatedAt: staleTimestamp }).where(eq(agentSessionTable.id, sessionId)).run()
+
     const id = uuid()
     messages.saveMessage({
       sessionId,
       stageFollowup: true,
       message: { id, role: 'user', data: { parts: [{ type: 'text', text: 'waiting question' }] } }
     })
+    const afterStageUpdatedAt = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, sessionId))
+      .get()!.updatedAt
+    expect(afterStageUpdatedAt).toBe(staleTimestamp)
     expect(messages.getSessionMessage(sessionId, id).data.parts).toEqual([{ type: 'text', text: 'waiting question' }])
     expect(messages.captureHead(sessionId)).toBe(messageId)
     expect(messages.branchTip(sessionId, messageId)).toBe(messageId)
@@ -117,6 +131,37 @@ describe('message-owned native input bindings', () => {
     expect(messages.captureHead(sessionId)).toBe(reply?.id)
     expect(messages.saveInputTimelinePosition(sessionId, id, contextId, 0, {})).toBeUndefined()
     expect(messages.listSessionMessages(sessionId).items.map((item) => item.id)).toEqual([reply?.id, id, messageId])
+  })
+
+  it('preserves session.updatedAt when staging a follow-up and advances it when promoted', () => {
+    const pinnedUpdatedAt = Date.now() - 120_000
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: pinnedUpdatedAt, lastActivityAt: pinnedUpdatedAt })
+      .where(eq(agentSessionTable.id, sessionId))
+      .run()
+
+    const id = uuid()
+    messages.saveMessage({
+      sessionId,
+      stageFollowup: true,
+      message: { id, role: 'user', data: { parts: [{ type: 'text', text: 'staged only' }] } }
+    })
+
+    const afterStage = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, sessionId))
+      .get()!
+    expect(afterStage.updatedAt).toBe(pinnedUpdatedAt)
+
+    messages.publishStagedFollowup(sessionId, id)
+    const afterPromote = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, sessionId))
+      .get()!
+    expect(afterPromote.updatedAt).toBeGreaterThan(pinnedUpdatedAt)
   })
 
   it('publishes an unplaced withdrawal as an unsent message without assigning a placement', () => {

@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { ConversationNotificationRuntime } from '@renderer/components/ConversationNotificationRuntime'
+import { DataApiSwrProvider } from '@renderer/components/DataApiSwrProvider'
 import { DictationShortcutHost } from '@renderer/components/DictationShortcutHost'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
@@ -45,30 +46,32 @@ function SubWindowApp(): React.ReactElement {
     // The boundary must stay the ANCESTOR of every provider so a provider throwing
     // during render falls back instead of white-screening.
     <ErrorBoundary fallbackComponent={WindowFatalFallback}>
-      <ThemeProvider>
-        <CodeStyleProvider>
-          <FileEditSessionProvider>
-            <CommandContextKeyProvider>
-              <CherryPluginUiHostProvider>
-                <CommandProvider>
-                  <TabsProvider initialDefaultTab={null} includePinnedTabs={false}>
-                    <SubWindowAppShell />
-                    <SubWindowRuntime />
-                    <ConversationNotificationRuntime />
-                    <McpInteractionHost />
-                    <PopupHost />
-                    <ToastHost />
-                    <WorkspaceCreationTaskDock />
-                    <WindowFileEditRecovery />
-                    <DictationShortcutHost />
-                    <VoicePlaybackHost />
-                  </TabsProvider>
-                </CommandProvider>
-              </CherryPluginUiHostProvider>
-            </CommandContextKeyProvider>
-          </FileEditSessionProvider>
-        </CodeStyleProvider>
-      </ThemeProvider>
+      <DataApiSwrProvider>
+        <ThemeProvider>
+          <CodeStyleProvider>
+            <FileEditSessionProvider>
+              <CommandContextKeyProvider>
+                <CherryPluginUiHostProvider>
+                  <CommandProvider>
+                    <TabsProvider initialDefaultTab={null} includePinnedTabs={false}>
+                      <SubWindowAppShell />
+                      <SubWindowRuntime />
+                      <ConversationNotificationRuntime />
+                      <McpInteractionHost />
+                      <PopupHost />
+                      <ToastHost />
+                      <WorkspaceCreationTaskDock />
+                      <WindowFileEditRecovery />
+                      <DictationShortcutHost />
+                      <VoicePlaybackHost />
+                    </TabsProvider>
+                  </CommandProvider>
+                </CherryPluginUiHostProvider>
+              </CommandContextKeyProvider>
+            </FileEditSessionProvider>
+          </CodeStyleProvider>
+        </ThemeProvider>
+      </DataApiSwrProvider>
     </ErrorBoundary>
   )
 }

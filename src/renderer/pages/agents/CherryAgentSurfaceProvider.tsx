@@ -1,6 +1,6 @@
 import { lazy, type ReactNode } from 'react'
 
-import { AgentSurfaceProvider } from '@cherrystudio/plugin-sdk/host'
+import { AgentSurfaceProvider } from '@renderer/hooks/plugins/agentScope'
 
 const AgentConversation = lazy(() => import('./AgentConversation'))
 const ChatSlot = lazy(() => import('./AgentChatSlot'))

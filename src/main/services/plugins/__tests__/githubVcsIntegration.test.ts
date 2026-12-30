@@ -5,12 +5,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { pluginServerFixture } from '@test-helpers/pluginServer'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import {
   type CallContext,
-  createPluginCache,
   invokePluginRpc,
   isDefinedServerPlugin,
   type ServerPluginModule,
@@ -23,6 +23,7 @@ import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 
 import { pluginPaths } from '../pluginPaths'
 import { createServerPluginApi } from '../serverPluginApi'
+import { SurfacePublication } from '../SurfacePublication'
 
 interface RecordedGhCall {
   readonly args: readonly string[]
@@ -215,19 +216,16 @@ describe('Official GitHub + official Git real-Git integration', () => {
     )
     const providers = new Map<string, unknown[]>()
     const routers = new Map<string, AnyRouter>()
+    let surfaces!: SurfacePublication
     const noopDispose = { dispose: () => {}, [Symbol.dispose]: () => {} }
 
     const makeCtx = (pluginId: string): ServerPluginContext => {
-      const memoryCache = { get: () => undefined, set: () => {}, delete: () => {}, clear: () => {} }
-      const persistCache = { get: () => undefined, set: () => {}, delete: () => {}, clear: () => {} }
       return {
         pluginId,
         api: createServerPluginApi({ pluginId, generation: 1, lifetime: new AbortController().signal }),
         version: '0.0.1',
         logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
-        memoryCache,
-        persistCache,
-        cache: createPluginCache({ memoryCache, persistCache }),
+        ...pluginServerFixture(),
         storage: {
           kv: {
             get: async () => undefined,
@@ -262,7 +260,10 @@ describe('Official GitHub + official Git real-Git integration', () => {
         },
         events: { emit: () => {} },
         hooks: { tap: () => noopDispose },
-        registerSurfaces: () => noopDispose,
+        registerSurfaces(provider) {
+          if (pluginId === 'cherry.github') surfaces = new SurfacePublication(provider, '<html></html>')
+        },
+        registerMcpServer: () => noopDispose,
         registerRpcRouter: (router) => {
           routers.set(pluginId, router)
           return noopDispose
@@ -284,6 +285,7 @@ describe('Official GitHub + official Git real-Git integration', () => {
     }
 
     return {
+      surfaces,
       callRpc(pluginId: string, methodPath: readonly string[], input: unknown) {
         const context: CallContext = {
           pluginId,
@@ -296,6 +298,63 @@ describe('Official GitHub + official Git real-Git integration', () => {
       }
     }
   }
+
+  it('keeps Git and session-link events scoped without waking a second time for remote writes', async () => {
+    const { surfaces } = await setupPlugins(process.env)
+    const scope = { sessionId: 's', workspacePath: '/repo', environmentId: null, workspaceId: 'work', locale: 'en-us' }
+    const target = { host: 'github.com', owner: 'Trial', repo: 'Widgets', number: 42 }
+    const attach = (route: string, item = target) => {
+      const notify = vi.fn()
+      surfaces.trackPage(new AbortController().signal, notify, {
+        route,
+        locale: 'en-us',
+        target:
+          route === 'detail' ? item : route === 'create' ? { host: item.host, owner: item.owner, repo: item.repo } : {},
+        scope: ['detail', 'create'].includes(route) ? scope : undefined
+      })
+      return notify
+    }
+    const review = attach('detail')
+    const other = attach('detail', { ...target, number: 43 })
+    const enterprise = attach('detail', { ...target, host: 'enterprise.example' })
+    const inbox = attach('inbox')
+    const issues = attach('issues')
+    const create = attach('create')
+    const updated = (event: string) =>
+      surfaces.onEvent(
+        {
+          pluginId: 'cherry.github',
+          visibility: 'private',
+          source: 'mutation',
+          event,
+          payload: { ...target, owner: 'trial', repo: 'widgets', workspacePath: '/clone' }
+        },
+        true,
+        vi.fn()
+      )
+    updated('github.pr.updated')
+    updated('github.issue.updated')
+    for (const notify of [review, other, enterprise, inbox, issues, create]) expect(notify).not.toHaveBeenCalled()
+    const branch = { sessionId: 's', workspacePath: '/repo' }
+    surfaces.onEvent(
+      {
+        pluginId: 'cherry.git',
+        visibility: 'public',
+        event: 'vcs.targetBranch.changed',
+        payload: branch,
+        scope: branch
+      },
+      false,
+      vi.fn()
+    )
+    expect(create).toHaveBeenCalledOnce()
+    expect(inbox).not.toHaveBeenCalled()
+    updated('github.pr.sessions.changed')
+    expect(inbox).toHaveBeenCalledOnce()
+    for (const notify of [review, other, enterprise, issues]) expect(notify).not.toHaveBeenCalled()
+    expect(create).toHaveBeenCalledOnce()
+    surfaces.dispose()
+  })
 
   it('keeps standalone commit_push targeting GitLab origin while blocking ambiguous GitHub mirror PR actions pre-mutation', async () => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'gh-vcs-gitlab-origin-'))
@@ -466,13 +525,7 @@ describe('Official GitHub + official Git real-Git integration', () => {
     expect(sh(forkBare, env, 'rev-parse', '--verify', 'refs/heads/topic')).toMatch(/^[0-9a-f]{40}$/)
     expect(shAllowFail(upstreamBare, env, 'rev-parse', '--verify', 'refs/heads/topic')).toBe('')
 
-    const vcsStatus = await callRpc('cherry.git', ['changes', 'status'], { workspacePath: work })
-    expect(vcsStatus).toEqual({
-      ok: true,
-      data: expect.objectContaining({
-        upstream: 'origin/main'
-      })
-    })
+    expect(sh(work, env, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/main')
     expect(sh(work, env, 'config', '--get', 'branch.topic.pushRemote')).toBe('fork')
     expect(sh(work, env, 'config', '--get', 'branch.topic.remote')).toBe('origin')
 
@@ -526,12 +579,14 @@ describe('Official GitHub + official Git real-Git integration', () => {
     try {
       const { callRpc } = await setupPlugins(cloneEnv)
 
-      const rootRes = (await callRpc('cherry.git', ['repo', 'getReposRoot'], undefined)) as {
+      const rootRes = (await callRpc('cherry.git', ['repo', 'preview'], {
+        url: 'https://github.com/acme/demo.git'
+      })) as {
         ok: boolean
-        data: { reposRoot: string }
+        data: { root: string }
       }
       expect(rootRes.ok).toBe(true)
-      const { reposRoot } = rootRes.data
+      const { root: reposRoot } = rootRes.data
 
       const cloneRes = await callRpc('cherry.git', ['repo', 'clone'], {
         url: 'https://github.com/acme/demo.git'
@@ -548,6 +603,11 @@ describe('Official GitHub + official Git real-Git integration', () => {
       expect(sh(expectedClonePath, cloneEnv, 'rev-parse', '--is-inside-work-tree')).toBe('true')
 
       mockGhState.handler = (args) => {
+        if (args[0] === '--version') return { stdout: 'gh version 2.80.0' }
+        if (args[0] === 'auth' && args[1] === 'status')
+          return {
+            stdout: 'github.com\n  ✓ Logged in to github.com account octocat (keyring)\n  - Active account: true'
+          }
         if (args[0] === 'api' && args.includes('graphql')) {
           return {
             stdout: JSON.stringify({

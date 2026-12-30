@@ -1,5 +1,17 @@
 # @cherrystudio/gen-ui-protocol
 
+## 0.5.0
+
+### Minor Changes
+
+- [#30392](https://github.com/CherryHQ/cherry-studio/pull/30392) [`0740e27`](https://github.com/CherryHQ/cherry-studio/commit/0740e2795585145f317a44e9256a0f352cdf6a6e) Thanks [@DeJeune](https://github.com/DeJeune)! - Compose rich list items, buttons and table rows with child references. Preview long lists and expand them locally. Add local filtering, typed sorting, column sizing and host-bound buttons while retaining scalar collections and chat messages.
+
+### Patch Changes
+
+- [#30702](https://github.com/CherryHQ/cherry-studio/pull/30702) [`d96ab35`](https://github.com/CherryHQ/cherry-studio/commit/d96ab35796fd2073595811527904776d53281379) Thanks [@1lck](https://github.com/1lck)! - Preserve Unicode surrogate pairs when truncating fallback text.
+
+- [#30825](https://github.com/CherryHQ/cherry-studio/pull/30825) [`7aaf2c2`](https://github.com/CherryHQ/cherry-studio/commit/7aaf2c2e78ac0e8c57a57149187e3004ecbc697e) Thanks [@1lck](https://github.com/1lck)! - Escape image alternative text when Markdown output does not embed the image.
+
 ## 0.4.0
 
 ### Minor Changes

@@ -127,6 +127,9 @@ prepare_catalog() {
     exit 1
   fi
   git -C "$checkout" show HEAD:catalog.json > "$work/previous.json"
+  if git -C "$checkout" cat-file -e HEAD:approvals.json 2>/dev/null; then
+    git -C "$checkout" show HEAD:approvals.json > "$work/previous-approvals.json"
+  fi
   sequence=$("${cli[@]}" sequence "$work/previous.json")
   if [[ $sequence != "$revisions" ]]; then
     echo "Signed catalog sequence $sequence disagrees with $revisions catalog revisions" >&2
@@ -135,7 +138,8 @@ prepare_catalog() {
 }
 
 sign_catalog() {
-  local previous="$work/previous.json"
+  local previous="$work/previous.json" prior="$work/previous-approvals.json"
+  [[ -z ${PLUGIN_APPROVALS:-} || $ACTION == renew ]] || exit 1
   if [[ ${BOOTSTRAP:-false} == true && ! -f $previous ]]; then previous=-; fi
   set --
   case "$ACTION" in
@@ -145,11 +149,19 @@ sign_catalog() {
     *) exit 1 ;;
   esac
   "${cli[@]}" "$ACTION" "$previous" "$checkout/catalog.json" "$@"
+  if [[ -f $previous ]] && cmp -s "$previous" "$checkout/catalog.json"; then
+    if [[ -f $prior ]]; then cp "$prior" "$checkout/approvals.json"; fi
+    return
+  fi
+  set --
+  if [[ -f $prior ]]; then set -- "$previous" "$prior"; fi
+  "${cli[@]}" approvals "$checkout/catalog.json" "$checkout/approvals.json" "$@"
 }
 
 push_catalog() {
   git -C "$checkout" add --force -- catalog.json
-  if ! git -C "$checkout" diff --cached --quiet -- catalog.json; then
+  if [[ -f $checkout/approvals.json ]]; then git -C "$checkout" add --force -- approvals.json; fi
+  if ! git -C "$checkout" diff --cached --quiet -- catalog.json approvals.json; then
     # Replaying bootstrap can only verify the original publication.
     if [[ ${BOOTSTRAP:-false} == true && -f $work/previous.json ]]; then exit 1; fi
     git -C "$checkout" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
@@ -161,6 +173,10 @@ push_catalog() {
   commit=$(git -C "$checkout" rev-parse HEAD)
   download "https://raw.githubusercontent.com/$repo/$commit/catalog.json" "$work/published.json" 2097152
   cmp "$checkout/catalog.json" "$work/published.json"
+  if [[ -f $checkout/approvals.json ]]; then
+    download "https://raw.githubusercontent.com/$repo/$commit/approvals.json" "$work/published-approvals.json" 2097152
+    cmp "$checkout/approvals.json" "$work/published-approvals.json"
+  fi
 }
 
 case "$1" in

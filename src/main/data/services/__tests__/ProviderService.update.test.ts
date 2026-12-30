@@ -11,7 +11,7 @@ import { ErrorCode } from '@shared/data/api/errors'
 import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 
 describe('ProviderService.update', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   it('merges providerSettings patches without dropping existing settings', async () => {
     await dbh.db.insert(userProviderTable).values({

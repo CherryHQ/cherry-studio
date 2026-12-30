@@ -1,12 +1,8 @@
 import { useMemo } from 'react'
 
-import { useProvider, useProviderApiKeys, useProviderPreset } from '@renderer/hooks/useProvider'
+import { useProvider, useProviderPreset } from '@renderer/hooks/useProvider'
 
-import {
-  createPaintingProviderRuntime,
-  type PaintingProviderRuntime,
-  pickFirstEnabledApiKey
-} from '../model/types/paintingProviderRuntime'
+import { createPaintingProviderRuntime, type PaintingProviderRuntime } from '../model/types/paintingProviderRuntime'
 
 const ENDPOINT_CONFIG_PRESET_FIELDS = ['endpointConfigs'] as const
 
@@ -16,18 +12,15 @@ export function usePaintingProviderRuntime(providerId: string): {
   error?: unknown
 } {
   const { provider, isLoading, error } = useProvider(providerId)
-  const { data: apiKeysData } = useProviderApiKeys(providerId)
   const {
     data: preset,
     isLoading: isPresetLoading,
     error: presetError
   } = useProviderPreset(providerId, ENDPOINT_CONFIG_PRESET_FIELDS)
 
-  const apiKey = useMemo(() => pickFirstEnabledApiKey(apiKeysData?.keys), [apiKeysData])
-
   const runtimeProvider = useMemo(
-    () => createPaintingProviderRuntime(provider, providerId, apiKey, preset?.endpointConfigs),
-    [provider, providerId, apiKey, preset?.endpointConfigs]
+    () => createPaintingProviderRuntime(provider, providerId, preset?.endpointConfigs),
+    [provider, providerId, preset?.endpointConfigs]
   )
 
   return {

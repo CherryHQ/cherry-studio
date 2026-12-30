@@ -3,11 +3,22 @@ import type { FC } from 'react'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Input, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Textarea, HelpTooltip } from '@cherrystudio/ui'
+import {
+  Button,
+  Input,
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+  Textarea,
+  HelpTooltip
+} from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { useProvider, useProviderAuthConfig, useProviderMutations } from '@renderer/hooks/useProvider'
+import { useVaultSecretReveal } from '@renderer/hooks/useVaultSecretReveal'
 import { toast } from '@renderer/services/toast'
 import { DEFAULT_VERTEX_AI_LOCATIONS, parseVertexAIServiceAccountJson } from '@renderer/utils/vertexAi'
+import { providerAuthConfig } from '@shared/utils/vault'
 
 import { ProviderHelpLink, ProviderSettingsSubtitle } from '../primitives/ProviderSettingsPrimitives'
 
@@ -17,6 +28,8 @@ interface Props {
   providerId: string
 }
 
+const selectPrivateKey = (raw: string) => JSON.parse(raw)?.credentials?.privateKey
+const selectClientEmail = (raw: string) => JSON.parse(raw)?.credentials?.clientEmail
 const VertexAiSettings: FC<Props> = ({ providerId }) => {
   const { t } = useTranslation()
   const { provider } = useProvider(providerId)
@@ -24,18 +37,20 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
   const { updateAuthConfig: saveAuthConfigToServer } = useProviderMutations(providerId)
 
   const gcpConfig = authConfig?.type === 'iam-gcp' ? authConfig : null
-  const credentials = gcpConfig?.credentials as Record<string, string> | undefined
 
   const [localProjectId, setLocalProjectId] = useState(gcpConfig?.project ?? '')
   const [localLocation, setLocalLocation] = useState(gcpConfig?.location ?? '')
-  const [localPrivateKey, setLocalPrivateKey] = useState(credentials?.privateKey ?? '')
-  const [localClientEmail, setLocalClientEmail] = useState(credentials?.clientEmail ?? '')
+  const [localPrivateKey, setLocalPrivateKey] = useState('')
+  const [localClientEmail, setLocalClientEmail] = useState('')
   const [serviceAccountJson, setServiceAccountJson] = useState('')
   const [serviceAccountJsonError, setServiceAccountJsonError] = useState(false)
 
   // 敏感内容显示/隐藏的状态
-  const [showClientEmail, setShowClientEmail] = useState(false)
-  const [showPrivateKey, setShowPrivateKey] = useState(false)
+  const address = gcpConfig?.hasSecret ? providerAuthConfig(providerId) : undefined
+  const email = useVaultSecretReveal(address, localClientEmail, selectClientEmail)
+  const privateKey = useVaultSecretReveal(address, localPrivateKey, selectPrivateKey)
+  const showClientEmail = email.visible,
+    showPrivateKey = privateKey.visible
   const [showProjectId, setShowProjectId] = useState(false)
 
   // 地区下拉框展开状态
@@ -50,20 +65,30 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
   const resetLocalAuthConfig = useCallback(() => {
     setLocalProjectId(gcpConfig?.project ?? '')
     setLocalLocation(gcpConfig?.location ?? '')
-    setLocalPrivateKey(credentials?.privateKey ?? '')
-    setLocalClientEmail(credentials?.clientEmail ?? '')
+    setLocalPrivateKey('')
+    setLocalClientEmail('')
     if (!serviceAccountJsonError) {
       setServiceAccountJson('')
       setServiceAccountJsonError(false)
     }
-  }, [
-    credentials?.clientEmail,
-    credentials?.privateKey,
-    gcpConfig?.location,
-    gcpConfig?.project,
-    serviceAccountJsonError
-  ])
+  }, [gcpConfig?.location, gcpConfig?.project, serviceAccountJsonError])
 
+  function clearDraft() {
+    setLocalPrivateKey('')
+    setLocalClientEmail('')
+    setServiceAccountJson('')
+    setServiceAccountJsonError(false)
+    isDraftDirtyRef.current = false
+    privateKey.hide()
+    email.hide()
+  }
+  useEffect(() => {
+    isDraftDirtyRef.current = false
+    setLocalPrivateKey('')
+    setLocalClientEmail('')
+    setServiceAccountJson('')
+    setServiceAccountJsonError(false)
+  }, [providerId])
   useEffect(() => {
     if (!isDraftDirtyRef.current && activeSaveRequestsRef.current === 0) {
       resetLocalAuthConfig()
@@ -76,6 +101,13 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
 
   const apiKeyWebsite = provider?.websites?.apiKey
 
+  async function editedCredentials() {
+    if (!localPrivateKey && !localClientEmail) return undefined
+    return {
+      ...(localPrivateKey ? { privateKey: localPrivateKey } : {}),
+      ...(localClientEmail ? { clientEmail: localClientEmail } : {})
+    }
+  }
   const saveAuthConfig = async () => {
     activeSaveRequestsRef.current++
     try {
@@ -83,14 +115,9 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
         type: 'iam-gcp' as const,
         project: localProjectId,
         location: localLocation,
-        credentials: {
-          privateKey: localPrivateKey,
-          clientEmail: localClientEmail
-        }
+        credentials: await editedCredentials()
       })
-      if (activeSaveRequestsRef.current === 1) {
-        isDraftDirtyRef.current = false
-      }
+      if (activeSaveRequestsRef.current === 1) clearDraft()
     } catch (error) {
       logger.error('Failed to save Vertex AI auth config', { providerId, error })
       toast.error(t('settings.provider.save_failed'))
@@ -140,11 +167,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
         setTimeout(() => {
           setServiceAccountJson('')
         }, 0)
-        setServiceAccountJsonError(false)
-        // Intentionally do NOT clear isDraftDirtyRef here: the useEffect reset
-        // will run on the next server refetch and re-sync local state from
-        // gcpConfig (which already contains the values we just saved). Clearing
-        // here would clobber a concurrent user edit in another field.
+        clearDraft()
         toast.success(t('settings.provider.vertex_ai.service_account.json_parse_success'))
       } catch (error) {
         logger.error('Failed to save Vertex AI auth config from JSON import', { providerId, error })
@@ -193,8 +216,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
           clientEmail: parsed.clientEmail
         }
       })
-      setServiceAccountJson('')
-      setServiceAccountJsonError(false)
+      clearDraft()
       toast.success(t('settings.provider.vertex_ai.service_account.json_parse_success'))
     } catch (error) {
       logger.error('Failed to save Vertex AI auth config from JSON import', { providerId, error })
@@ -222,14 +244,9 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
         type: 'iam-gcp' as const,
         project: localProjectId,
         location: trimmedLocation,
-        credentials: {
-          privateKey: localPrivateKey,
-          clientEmail: localClientEmail
-        }
+        credentials: await editedCredentials()
       })
-      if (activeSaveRequestsRef.current === 1) {
-        isDraftDirtyRef.current = false
-      }
+      if (activeSaveRequestsRef.current === 1) clearDraft()
     } catch (error) {
       logger.error('Failed to save Vertex AI auth config with location', { providerId, error })
       toast.error(t('settings.provider.save_failed'))
@@ -245,6 +262,21 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
 
   return (
     <div className="flex flex-col">
+      {address && (
+        <Button
+          variant="outline"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={async () => {
+            try {
+              await saveAuthConfigToServer({ type: 'iam-gcp', project: localProjectId, location: localLocation }, true)
+              clearDraft()
+            } catch {
+              toast.error(t('settings.provider.save_failed'))
+            }
+          }}>
+          {t('settings.vault.clear')}
+        </Button>
+      )}
       <ProviderSettingsSubtitle className="mt-1.5">
         {t('settings.provider.vertex_ai.service_account.title')}
       </ProviderSettingsSubtitle>
@@ -274,7 +306,11 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
       <Textarea.Input
         className="mt-1.5 min-h-10 w-full px-3 py-1.5 text-sm"
         value={serviceAccountJson}
-        placeholder={t('settings.provider.vertex_ai.service_account.json_input_placeholder')}
+        placeholder={
+          gcpConfig?.hasSecret
+            ? t('settings.vault.secretSet')
+            : t('settings.provider.vertex_ai.service_account.json_input_placeholder')
+        }
         onChange={handleServiceAccountJsonChange}
         onBlur={handleServiceAccountJsonBlur}
         spellCheck={false}
@@ -288,17 +324,25 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
         <Input
           className="w-full pr-10"
           type={showClientEmail ? 'text' : 'password'}
-          value={localClientEmail}
-          placeholder={t('settings.provider.vertex_ai.service_account.client_email_placeholder')}
+          readOnly={email.plaintext !== undefined}
+          value={email.plaintext ?? localClientEmail}
+          placeholder={
+            gcpConfig?.hasSecret
+              ? t('settings.vault.secretSet')
+              : t('settings.provider.vertex_ai.service_account.client_email_placeholder')
+          }
           onChange={(e) => {
             markDraftDirty()
             setLocalClientEmail(e.target.value)
           }}
-          onBlur={saveAuthConfig}
+          onBlur={() => {
+            if (isDraftDirtyRef.current) void saveAuthConfig()
+          }}
         />
         <button
           type="button"
-          onClick={() => setShowClientEmail(!showClientEmail)}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={email.toggle}
           className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground hover:text-foreground"
           aria-label={t('settings.provider.vertex_ai.service_account.toggle_client_email_visibility')}>
           {showClientEmail ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
@@ -317,19 +361,27 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
               maxHeight: localPrivateKey ? '52px' : '32px'
             } as React.CSSProperties
           }
-          value={localPrivateKey}
-          placeholder={t('settings.provider.vertex_ai.service_account.private_key_placeholder')}
+          readOnly={privateKey.plaintext !== undefined}
+          value={privateKey.plaintext ?? localPrivateKey}
+          placeholder={
+            gcpConfig?.hasSecret
+              ? t('settings.vault.secretSet')
+              : t('settings.provider.vertex_ai.service_account.private_key_placeholder')
+          }
           onChange={(e) => {
             markDraftDirty()
             setLocalPrivateKey(e.target.value)
           }}
-          onBlur={saveAuthConfig}
+          onBlur={() => {
+            if (isDraftDirtyRef.current) void saveAuthConfig()
+          }}
           spellCheck={false}
           rows={localPrivateKey ? 2 : 1}
         />
         <button
           type="button"
-          onClick={() => setShowPrivateKey(!showPrivateKey)}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={privateKey.toggle}
           className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground hover:text-foreground"
           aria-label={t('settings.provider.vertex_ai.service_account.toggle_private_key_visibility')}>
           {showPrivateKey ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
@@ -350,10 +402,13 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
               markDraftDirty()
               setLocalProjectId(e.target.value)
             }}
-            onBlur={saveAuthConfig}
+            onBlur={() => {
+              if (isDraftDirtyRef.current) void saveAuthConfig()
+            }}
           />
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setShowProjectId(!showProjectId)}
             className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             aria-label={t('settings.provider.vertex_ai.service_account.toggle_project_id_visibility')}>

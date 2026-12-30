@@ -62,13 +62,13 @@ export function readDatabaseUpgradeSnapshot<K extends PreferenceKeyType>(
   return { ...settings, usedDatabaseBytes }
 }
 
-export function runDatabaseUpgrade(sqlite: Database.Database, migrationsFolder: string): Promise<void> {
+export function runDatabaseUpgrade(sqlite: Database.Database, migrationsFolder: string | null): Promise<void> {
   const startedAt = performance.now()
   logger.info('Starting database upgrade worker', { migrationsFolder })
   const worker = createDatabaseUpgradeWorker({ workerData: { databasePath: sqlite.name, migrationsFolder } })
   const completion = new Promise<void>((resolve, reject) => {
-    let result: ReturnType<typeof runMigrations> | undefined
-    worker.once('message', (message: ReturnType<typeof runMigrations>) => {
+    let result: ReturnType<typeof runMigrations> | 'vacuumed' | undefined
+    worker.once('message', (message: typeof result) => {
       result = message
     })
     worker.once('error', (error: unknown) => {
@@ -83,7 +83,7 @@ export function runDatabaseUpgrade(sqlite: Database.Database, migrationsFolder: 
         return
       }
       logger.info('Database upgrade worker completed', { durationMs })
-      reportMigrationResult(result)
+      if (result !== 'vacuumed') reportMigrationResult(result)
       resolve()
     })
   })

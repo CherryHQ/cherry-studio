@@ -50,7 +50,7 @@ function ScopeProvider({
     if (attachmentRef.current?.element === element) return
     attachmentRef.current?.dispose()
     attachmentRef.current = registry ? { element, dispose: registry.attach(scope) } : null
-  })
+  }, [options, registry, scope])
   useLayoutEffect(
     () => () => {
       attachmentRef.current?.dispose()
@@ -63,7 +63,7 @@ function ScopeProvider({
     if (isEqual(publishedOptions.current, next)) return
     publishedOptions.current = next
     scope.publish()
-  })
+  }, [options, scope])
   const active = options.active()
   if (boundary) registry?.updateBoundaryActivation(scope, active)
   useLayoutEffect(() => {
