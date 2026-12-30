@@ -371,6 +371,10 @@ function VoiceSettings() {
   // A retry cannot lift the device's language limit, so the row names it instead of a failed download.
   const localeLimitReached =
     localePreparationState?.status === 'failed' && localePreparationState.reason === 'locale_limit_reached'
+  // Only choosing a language fails with a reason. Its background retry reports in the row, so the page message goes.
+  useEffect(() => {
+    if (localePreparation && typeof actionFailed === 'string') setActionFailed(false)
+  }, [localePreparation, actionFailed])
   const selectedVoice = voices.find((voice) => voice.id === speechVoice)
   const effectiveSpeechLanguage = languageValue(speechLanguage) ?? defaultLanguage
   useLayoutEffect(() => {
@@ -1058,90 +1062,95 @@ function VoiceSettings() {
               <span role="status" className="text-muted-foreground text-xs">
                 {t('settings.voice.recognition.language_downloading')}
               </span>
-            ) : localePreparation === 'failed' ? (
-              <span role="alert" className="text-destructive text-xs">
-                {t(
-                  localeLimitReached
-                    ? 'settings.voice.status.locale_limit_reached'
-                    : 'settings.voice.recognition.language_download_failed'
-                )}
-              </span>
             ) : null}
           </SettingRowTitle>
-          {localePreparation === 'failed' ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto h-8"
-              onClick={() => {
-                setActionFailed(false)
-                void voiceService.prepareTranscriptionLanguage().catch(() => setActionFailed(true))
-              }}>
-              {t('common.retry')}
-            </Button>
-          ) : null}
-          <Select
-            value={
-              automaticLanguage ? (incompatibleLanguage ?? 'auto') : (languageValue(recognitionLanguage) ?? EMPTY_VALUE)
-            }
-            disabled={recognitionLanguageDisabled}
-            onValueChange={(value) => void selectRecognitionLanguage(value)}>
-            <SelectTrigger
-              size="sm"
-              className={cn(selectorClassName, localePreparation === 'failed' && 'ml-0')}
-              aria-label={t('settings.voice.recognition.language')}>
-              <SelectValue placeholder={t('common.select')}>
-                {automaticLanguage
-                  ? undefined
-                  : recognitionLanguageOptions.find(
-                      (option) => option.value === (languageValue(recognitionLanguage) ?? EMPTY_VALUE)
-                    )?.label}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {automaticLanguage ? (
-                <>
-                  <SelectItem value="auto">{t('settings.voice.language.auto_detect')}</SelectItem>
-                  {incompatibleLanguage ? (
-                    <SelectItem value={incompatibleLanguage} disabled>
-                      {incompatibleLanguage} — {t('settings.voice.status.unsupported')}
-                    </SelectItem>
-                  ) : null}
-                </>
-              ) : (
-                recognitionLanguageOptions.map((option) => (
-                  <SelectItem
-                    key={option.value}
-                    className="group/locale cursor-pointer hover:bg-accent data-[highlighted]:bg-accent"
-                    value={
-                      needsLocaleInstallation(option.value) ? `${INSTALL_LOCALE_PREFIX}${option.value}` : option.value
-                    }
-                    disabled={option.disabled}>
-                    <span>{option.label}</span>
-                    {needsLocaleInstallation(option.value) ? (
-                      <span className="inline-flex items-center gap-1 text-link group-hover/locale:underline group-data-[highlighted]/locale:underline">
-                        <Download className="size-3" aria-hidden="true" />
-                        {t(
-                          localeDownloading(option.value)
-                            ? 'settings.dependencies.localModels.status.downloading'
-                            : 'settings.dependencies.localModels.download'
-                        )}
-                      </span>
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+            {localePreparation === 'failed' ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8"
+                onClick={() => {
+                  setActionFailed(false)
+                  void voiceService.prepareTranscriptionLanguage().catch(() => setActionFailed(true))
+                }}>
+                {t('common.retry')}
+              </Button>
+            ) : null}
+            <Select
+              value={
+                automaticLanguage
+                  ? (incompatibleLanguage ?? 'auto')
+                  : (languageValue(recognitionLanguage) ?? EMPTY_VALUE)
+              }
+              disabled={recognitionLanguageDisabled}
+              onValueChange={(value) => void selectRecognitionLanguage(value)}>
+              <SelectTrigger
+                size="sm"
+                className={selectorClassName}
+                aria-label={t('settings.voice.recognition.language')}>
+                <SelectValue placeholder={t('common.select')}>
+                  {automaticLanguage
+                    ? undefined
+                    : recognitionLanguageOptions.find(
+                        (option) => option.value === (languageValue(recognitionLanguage) ?? EMPTY_VALUE)
+                      )?.label}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {automaticLanguage ? (
+                  <>
+                    <SelectItem value="auto">{t('settings.voice.language.auto_detect')}</SelectItem>
+                    {incompatibleLanguage ? (
+                      <SelectItem value={incompatibleLanguage} disabled>
+                        {incompatibleLanguage} — {t('settings.voice.status.unsupported')}
+                      </SelectItem>
                     ) : null}
-                  </SelectItem>
-                ))
+                  </>
+                ) : (
+                  recognitionLanguageOptions.map((option) => (
+                    <SelectItem
+                      key={option.value}
+                      className="group/locale cursor-pointer hover:bg-accent data-[highlighted]:bg-accent"
+                      value={
+                        needsLocaleInstallation(option.value) ? `${INSTALL_LOCALE_PREFIX}${option.value}` : option.value
+                      }
+                      disabled={option.disabled}>
+                      <span>{option.label}</span>
+                      {needsLocaleInstallation(option.value) ? (
+                        <span className="inline-flex items-center gap-1 text-link group-hover/locale:underline group-data-[highlighted]/locale:underline">
+                          <Download className="size-3" aria-hidden="true" />
+                          {t(
+                            localeDownloading(option.value)
+                              ? 'settings.dependencies.localModels.status.downloading'
+                              : 'settings.dependencies.localModels.download'
+                          )}
+                        </span>
+                      ) : null}
+                    </SelectItem>
+                  ))
+                )}
+                {!automaticLanguage &&
+                recognitionDescriptor &&
+                !recognitionDescriptor.resourceOperations.includes(VoiceResourceOperation.InstallLocale) &&
+                !recognitionDescriptor.resourceOperations.includes(VoiceResourceOperation.Download) ? (
+                  <>
+                    <SelectSeparator />
+                    <SelectItem value={SYSTEM_SETTINGS_VALUE}>{t('settings.voice.resources.open_settings')}</SelectItem>
+                  </>
+                ) : null}
+              </SelectContent>
+            </Select>
+          </div>
+          {localePreparation === 'failed' ? (
+            <p role="alert" className="w-full text-destructive text-sm">
+              {t(
+                localeLimitReached
+                  ? 'settings.voice.status.locale_limit_reached'
+                  : 'settings.voice.recognition.language_download_failed'
               )}
-              {!automaticLanguage &&
-              recognitionDescriptor &&
-              !recognitionDescriptor.resourceOperations.includes(VoiceResourceOperation.InstallLocale) &&
-              !recognitionDescriptor.resourceOperations.includes(VoiceResourceOperation.Download) ? (
-                <>
-                  <SelectSeparator />
-                  <SelectItem value={SYSTEM_SETTINGS_VALUE}>{t('settings.voice.resources.open_settings')}</SelectItem>
-                </>
-              ) : null}
-            </SelectContent>
-          </Select>
+            </p>
+          ) : null}
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
         <DictationShortcutSettings disabled={recognitionOff} />

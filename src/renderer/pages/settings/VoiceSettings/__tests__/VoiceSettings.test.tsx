@@ -151,11 +151,11 @@ function publishAsrInstallation(snapshot: LocalModelStatusSnapshot) {
   })
 }
 
-function publishLocalePreparation(state?: VoiceLocalePreparationState) {
+function publishLocalePreparation(state?: VoiceLocalePreparationState, locale = 'en-US') {
   act(() => {
     cacheService.setShared(
       VOICE_LOCALE_PREPARATIONS_CACHE_KEY,
-      state ? { [voiceLocalePreparationKey(APPLE_ASR_MODEL_ID, 'en-US')]: state } : {}
+      state ? { [voiceLocalePreparationKey(APPLE_ASR_MODEL_ID, locale)]: state } : {}
     )
   })
 }
@@ -1063,6 +1063,26 @@ describe('VoiceSettings', () => {
         'No more speech recognition languages can be added on this device. Choose a language that is already installed.'
       )
     )
+  })
+
+  it('leaves one failure message when the background retry of a chosen language fails too', async () => {
+    const user = userEvent.setup()
+    voice.install.mockImplementation(() => ({ result: Promise.reject(new VoiceDomainError('locale_limit_reached')) }))
+    render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+    await user.click(await screen.findByRole('option', { name: /Chinese.*Download/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No more speech recognition languages')
+
+    // The main window asks again shortly after the language preference changed.
+    publishLocalePreparation({ status: 'installing' }, 'zh-CN')
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    publishLocalePreparation({ status: 'failed', reason: 'locale_limit_reached' }, 'zh-CN')
+
+    const row = document.getElementById('setting-voice-recognition-language')!
+    expect(await within(row).findByRole('alert')).toHaveTextContent('No more speech recognition languages')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
   })
 
   it('reports a failed background language download and retries it on request', async () => {
