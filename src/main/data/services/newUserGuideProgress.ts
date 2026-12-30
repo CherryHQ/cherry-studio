@@ -22,7 +22,9 @@ const progressSchema = z.object({
   menu: z.enum(['tasks', 'task']),
   /** Tidy or Rename was picked at least once, so the user has read that file contents are not sent. */
   promisedNoContents: z.boolean(),
-  isTaskSent: z.boolean()
+  isTaskSent: z.boolean(),
+  /** IDs of the tool calls that Main let run as the script of the file tasks. Only their results count. */
+  fileTasksCalls: z.array(z.string()).optional()
 })
 export type NewUserGuideProgress = z.infer<typeof progressSchema>
 
@@ -48,6 +50,14 @@ export function writeNewUserGuideProgressTx(
     .values({ key: KEY, value })
     .onConflictDoUpdate({ target: appStateTable.key, set: { value, updatedAt: Date.now() } })
     .run()
+}
+
+/** Leaves `step` alone, because the choices on the screen do not change. */
+export function recordFileTasksCallTx(tx: DbOrTx, sessionId: string, toolCallId: string): void {
+  const progress = readNewUserGuideProgress(tx)
+  if (progress?.sessionId !== sessionId || progress.fileTasksCalls?.includes(toolCallId)) return
+  const value: NewUserGuideProgress = { ...progress, fileTasksCalls: [...(progress.fileTasksCalls ?? []), toolCallId] }
+  tx.update(appStateTable).set({ value, updatedAt: Date.now() }).where(eq(appStateTable.key, KEY)).run()
 }
 
 /**

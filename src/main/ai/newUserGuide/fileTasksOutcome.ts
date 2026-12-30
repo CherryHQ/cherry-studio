@@ -1,16 +1,20 @@
 import { isToolUIPart } from 'ai'
 import * as z from 'zod'
 
+import { application } from '@application'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { type NewUserGuideProgress, recordFileTasksCallTx } from '@data/services/newUserGuideProgress'
+import { loggerService } from '@logger'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+const logger = loggerService.withContext('FileTasksOutcome')
+
 const PAGE_SIZE = 20
 
-/** A finished call that names the script of the `cherry-file-tasks` skill. */
-const fileTasksCallSchema = z.object({
+const finishedCallSchema = z.object({
+  toolCallId: z.string(),
   state: z.literal('output-available'),
-  input: z.object({ command: z.string().includes('file-tasks.mjs') }),
   output: z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) })
 })
 
@@ -27,12 +31,23 @@ type FileTasksResult = z.infer<typeof resultSchema>
  */
 export type FileTasksOutcome = { kind: 'waiting'; task: 'tidy' | 'rename' } | { kind: 'finished' } | { kind: 'other' }
 
-export function readFileTasksOutcome(sessionId: string): FileTasksOutcome {
+type Guide = Pick<NewUserGuideProgress, 'sessionId' | 'fileTasksCalls'>
+
+/** The tool gate let a call run as the script. Any other command can print a text that looks like a result of it. */
+export function noteFileTasksCall(sessionId: string, toolCallId: string): void {
+  try {
+    application.get('DbService').withWriteTx((tx) => recordFileTasksCallTx(tx, sessionId, toolCallId))
+  } catch (error) {
+    logger.warn('A call of the file tasks script could not be recorded', error as Error)
+  }
+}
+
+export function readFileTasksOutcome(guide: Guide): FileTasksOutcome {
   let cursor: string | undefined
   do {
-    const page = agentSessionMessageService.listSessionMessages(sessionId, { cursor, limit: PAGE_SIZE })
+    const page = agentSessionMessageService.listSessionMessages(guide.sessionId, { cursor, limit: PAGE_SIZE })
     for (const message of page.items) {
-      const outcome = message.role === 'assistant' ? outcomeOf(message) : undefined
+      const outcome = message.role === 'assistant' ? outcomeOf(message, guide) : undefined
       if (outcome) return outcome
     }
     cursor = page.nextCursor
@@ -41,10 +56,10 @@ export function readFileTasksOutcome(sessionId: string): FileTasksOutcome {
 }
 
 /** Undefined when the reply holds no result of the script. A run that failed or was stopped settles nothing. */
-export function outcomeOf(message: AgentSessionMessageEntity): FileTasksOutcome | undefined {
+export function outcomeOf(message: AgentSessionMessageEntity, guide: Guide): FileTasksOutcome | undefined {
   const parts = message.data.parts ?? []
-  const index = parts.findLastIndex((part) => resultOf(part))
-  const result = index < 0 ? undefined : resultOf(parts[index])
+  const index = parts.findLastIndex((part) => resultOf(part, guide))
+  const result = index < 0 ? undefined : resultOf(parts[index], guide)
   if (!result) return undefined
   if (message.status !== 'success') return { kind: 'other' }
   if (result.command !== 'plan')
@@ -53,10 +68,11 @@ export function outcomeOf(message: AgentSessionMessageEntity): FileTasksOutcome 
   return hasReply ? { kind: 'waiting', task: result.task } : { kind: 'other' }
 }
 
-function resultOf(part: CherryMessagePart): FileTasksResult | undefined {
+function resultOf(part: CherryMessagePart, guide: Guide): FileTasksResult | undefined {
   if (!isToolUIPart(part)) return undefined
-  const call = fileTasksCallSchema.safeParse(part).data
-  return call?.output.content
+  const call = finishedCallSchema.safeParse(part).data
+  if (!call || !guide.fileTasksCalls?.includes(call.toolCallId)) return undefined
+  return call.output.content
     .flatMap(({ text }) => (text ?? '').split('\n'))
     .flatMap((line) => {
       if (!line.startsWith('{"ok":')) return []

@@ -58,6 +58,8 @@ export interface PiApprovalContext {
   mountedServers?: ReadonlySet<string>
   /** Contained `bash` calls run in the connection's shell sandbox. */
   sandboxed?: boolean
+  /** Called before a granted call runs that `commandPolicy` recognized as the `cherry-file-tasks` script. */
+  onFileTasksCall?(toolCallId: string): void
 }
 
 const BEHAVIOR_META_TOOLS = new Set([
@@ -214,6 +216,7 @@ async function inspectCall(
   return {
     block,
     facts,
+    isFileTasksCall: commandPolicy?.isFileTasksCall === true,
     command: commandPolicy && {
       context: commandPolicy.context,
       details: {
@@ -393,7 +396,8 @@ export function createPiInteractionPorts(
           previous = { signature, decision }
           if (decision.kind === 'block') revoked = decision
         }
-        return { decision: previous.decision, mode, command: guard.command?.context, signature }
+        const { command, isFileTasksCall } = guard
+        return { decision: previous.decision, mode, command: command?.context, isFileTasksCall, signature }
       }
       revoked = changed()
       return undefined
@@ -503,6 +507,7 @@ export function createPiInteractionPorts(
         return expected
       })
     }
+    if (approved.isFileTasksCall) ctx.onFileTasksCall?.((await options.toolCallIdentity(call)).toolCallId)
     return updated ? { kind: 'granted', args: updated } : { kind: 'granted' }
   }
   return {

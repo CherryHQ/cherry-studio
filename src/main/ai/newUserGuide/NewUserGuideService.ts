@@ -183,8 +183,9 @@ export class NewUserGuideService extends BaseService {
   private settleRun(sessionId: string, replyId: string): void {
     try {
       const dbService = application.get('DbService')
-      if (readNewUserGuideProgress(dbService.getDb())?.sessionId !== sessionId) return
-      if (outcomeOf(agentSessionMessageService.getSessionMessage(sessionId, replyId))?.kind === 'finished')
+      const guide = readNewUserGuideProgress(dbService.getDb())
+      if (guide?.sessionId !== sessionId) return
+      if (outcomeOf(agentSessionMessageService.getSessionMessage(sessionId, replyId), guide)?.kind === 'finished')
         dbService.withWriteTx((tx) => {
           const progress = readNewUserGuideProgress(tx)
           if (progress?.phase === 'working') writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended' })
@@ -218,12 +219,12 @@ function choicesOf(progress: NewUserGuideProgress): NewUserGuideChoice[] {
     return [...picker[progress.task], 'something_else']
   }
   if (progress.phase !== 'working') return []
-  return readFileTasksOutcome(progress.sessionId).kind === 'waiting' ? ['go_ahead', 'change', 'leave'] : ['leave']
+  return readFileTasksOutcome(progress).kind === 'waiting' ? ['go_ahead', 'change', 'leave'] : ['leave']
 }
 
 function labelOf(choice: NewUserGuideChoice, progress: NewUserGuideProgress): string {
   if (choice !== 'go_ahead') return LABELS[choice]()
-  const outcome = readFileTasksOutcome(progress.sessionId)
+  const outcome = readFileTasksOutcome(progress)
   return outcome.kind === 'waiting' && outcome.task === 'rename'
     ? t('new_user_guide.choice.go_ahead_rename')
     : LABELS.go_ahead()
