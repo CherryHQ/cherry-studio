@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useState } from 'react'
+import { type RefObject, useEffect, useState } from 'react'
 
 /** Matches the gap the message list keeps between its content and the composer. */
 const COMPOSER_CLEARANCE_GAP_PX = 16
@@ -15,7 +15,7 @@ export function useElevatedComposerInset(
 ): number | null {
   const [inset, setInset] = useState<number | null>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!active) {
       setInset(null)
       return

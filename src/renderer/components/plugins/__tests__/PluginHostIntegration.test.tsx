@@ -6,13 +6,15 @@ import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { defineEvent, PluginError, type PluginDescriptorSummary, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { AgentSessionPluginProvider, PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { VcsEnvironment } from '@cherrystudio/protocol/domain/version-control'
+import { RightPanelProvider, RightPanelViewport, useRightPanelActions } from '@renderer/components/chat/panes/Shell'
+import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
+import { useCommandContextSnapshot } from '@renderer/hooks/command'
+import { AgentSessionPluginProvider, useAgentSessionActions } from '@renderer/hooks/plugins/agentScope'
 import {
-  appLaunchpadPageSlot,
-  defineUiPlugin,
+  PluginScopeProvider,
   getPluginContextKey,
-  getPluginI18nNamespace,
-  PluginDiffView,
   usePluginContextKey,
   useAgent,
   useWorkspace,
@@ -21,21 +23,7 @@ import {
   usePluginRpcClient,
   usePluginTranslation,
   useWindow
-} from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentDiffSourcePoint,
-  agentRightPanelSlot,
-  agentSessionDetailsSlot,
-  agentSessionHeaderSlot,
-  agentSessionSidebarBadgeSlot,
-  type AgentSessionScope,
-  agentWorkspaceSourceSlot,
-  useAgentSessionActions
-} from '@cherrystudio/plugin-sdk/ui/agent'
-import { RightPanelProvider, RightPanelViewport, useRightPanelActions } from '@renderer/components/chat/panes/Shell'
-import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
-import { useCommandContextSnapshot } from '@renderer/hooks/command'
-import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
+} from '@renderer/hooks/plugins/pluginScope'
 import { ipcApi } from '@renderer/ipc'
 import { parseUiManifest } from '@renderer/services/plugins/pluginManifest'
 import {
@@ -46,6 +34,15 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import * as websiteService from '@renderer/services/website'
+import {
+  agentDiffSourcePoint,
+  agentRightPanelSlot,
+  agentSessionDetailsSlot,
+  agentSessionHeaderSlot,
+  agentSessionSidebarBadgeSlot,
+  agentWorkspaceSourceSlot
+} from '@renderer/utils/agentPluginSlots'
+import { appLaunchpadPageSlot, defineUiPlugin, getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 
 import { useAgentOverviewSlots } from '../AgentOverviewSlots'
 import {
@@ -550,7 +547,12 @@ describe('Renderer plugin host bridges', () => {
     expect(screen.getByTestId('ctx-val')).toHaveTextContent('undefined')
   })
 
-  it('invokes plugin.rpc.call via oRPC Proxy client and propagates domain PluginError codes', async () => {
+  it('invokes plugin.rpc.call via oRPC Proxy client and propagates domain PluginError codes', async ({
+    onTestFinished
+  }) => {
+    const registry = new UiPluginRegistry()
+    const registration = registry.registerPlugin(defineUiPlugin({ id: 'fixture.alpha', setup() {} }))
+    onTestFinished(() => registration.dispose())
     const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route: any, input: any) => {
       if (route === 'plugin.rpc.call' && input.path.join('.') === 'status.get') {
         return { ok: true, data: { label: 'ready' } }
@@ -596,7 +598,7 @@ describe('Renderer plugin host bridges', () => {
 
     render(
       <CommandContextKeyProvider>
-        <CherryPluginUiHostProvider>
+        <CherryPluginUiHostProvider registry={registry}>
           <PluginScopeProvider pluginId="fixture.alpha">
             <RpcConsumer />
           </PluginScopeProvider>
@@ -1420,79 +1422,6 @@ describe('Renderer plugin host bridges', () => {
     spy.mockRestore()
   })
 
-  it('renders PluginDiffView inside CherryPluginUiHostProvider with lazy host diff surface and line annotations', async () => {
-    const prevWorker = globalThis.Worker
-    const prevReplaceSync = globalThis.CSSStyleSheet?.prototype?.replaceSync
-    vi.stubGlobal('Worker', undefined)
-    if (typeof CSSStyleSheet !== 'undefined') {
-      CSSStyleSheet.prototype.replaceSync = () => {}
-    }
-    try {
-      const registry = new UiPluginRegistry()
-      const DummyIcon = () => null
-      const onGutterAction = vi.fn()
-
-      function DiffPluginPage() {
-        return (
-          <PluginDiffView<{ text: string }>
-            source={{
-              kind: 'patch',
-              filePath: 'src/sample.ts',
-              patch:
-                'diff --git a/src/sample.ts b/src/sample.ts\n--- a/src/sample.ts\n+++ b/src/sample.ts\n@@ -1,1 +1,1 @@\n-oldLine\n+newLine\n'
-            }}
-            lineAnnotations={[{ side: 'additions', lineNumber: 1, metadata: { text: 'Inline review note' } }]}
-            renderAnnotation={(annotation) => (
-              <span data-testid="plugin-diff-annotation">{annotation.metadata.text}</span>
-            )}
-            onGutterAction={onGutterAction}
-          />
-        )
-      }
-
-      registry.registerPlugin(
-        defineUiPlugin({
-          id: 'fixture.diff-page',
-          setup(ctx) {
-            ctx.slots.register(appLaunchpadPageSlot, {
-              id: 'diff',
-              titleKey: 'page.diff',
-              icon: DummyIcon,
-              component: DiffPluginPage
-            })
-          }
-        })
-      )
-
-      const mockCodeStyle = {
-        highlightRange: vi.fn(),
-        cleanupTokenizers: vi.fn(),
-        highlightCode: vi.fn(async (code: string) => code),
-        renderMarkdown: vi.fn(async (code: string) => code),
-        codeThemes: ['github-light', 'github-dark'] as [string, string],
-        activeCodeTheme: 'github-light',
-        activeCmTheme: 'light' as never,
-        requestCmTheme: vi.fn(),
-        isCodeThemeDark: false
-      }
-
-      render(
-        <CodeStyleContext value={mockCodeStyle}>
-          <CherryPluginUiHostProvider>
-            <PluginAppPage pluginId="fixture.diff-page" pageId="diff" registry={registry} />
-          </CherryPluginUiHostProvider>
-        </CodeStyleContext>
-      )
-
-      await waitFor(() => expect(screen.getByTestId('plugin-diff-annotation')).toHaveTextContent('Inline review note'))
-    } finally {
-      vi.stubGlobal('Worker', prevWorker)
-      if (typeof CSSStyleSheet !== 'undefined' && prevReplaceSync) {
-        CSSStyleSheet.prototype.replaceSync = prevReplaceSync
-      }
-    }
-  })
-
   it('forwards plugin.storage_cleared IPC events to matching uiPluginRegistry plugin onCacheCleared hooks until disabled', () => {
     const handlers = new Map<string, (payload: any) => void>()
     vi.spyOn(ipcApi, 'on').mockImplementation(((event: string, listener: (payload: any) => void) => {
@@ -1715,7 +1644,101 @@ describe('Renderer plugin host bridges', () => {
     view.unmount()
   })
 
-  it('opens Git help and revokes window actions when the published controls retire', async () => {
+  it('refreshes both native slots only on the published workspace event', async () => {
+    const registry = new UiPluginRegistry()
+    const { id } = versionControlPlugin
+    const event = 'other.workspace.changed'
+    const scope: AgentSessionScope = { sessionId: 's', workspaceId: 'w', workspacePath: '/repo', isStreaming: false }
+    const listeners = new Set<
+      (input: { pluginId: string; event: string; payload: { workspacePath: string } }) => void
+    >()
+    vi.spyOn(ipcApi, 'on').mockImplementation((channel, handler) => {
+      if (channel !== 'plugin.event') return () => {}
+      const listen = handler as (input: { pluginId: string; event: string; payload: { workspacePath: string } }) => void
+      listeners.add(listen)
+      return () => listeners.delete(listen)
+    })
+    const current = vi.fn(() => ({
+      target: 'ref',
+      label: 'ref',
+      dirtyCount: 1,
+      actions: [{ kind: 'message', id: 'save', titleKey: 'Save changes', labelKey: 'Record revision' }]
+    }))
+    const files = vi.fn(() => ({
+      scopeId: 'opaque',
+      files: [{ path: 'a.txt', kind: 'added', previousPath: null, binary: false, additions: 1, deletions: 0 }]
+    }))
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route, input) => {
+      if (route === 'plugin.list') return []
+      if (route === 'plugin.ui_manifest')
+        return {
+          ...versionControlPublication,
+          declaration: {
+            versionControl: {
+              version: 1,
+              changeEvent: event,
+              header: { id: 'quick', labelKey: 'Quick actions' },
+              summary: { id: 'files', labelKey: 'Files' }
+            }
+          }
+        }
+      if (
+        route === 'plugin.rpc.call' &&
+        input &&
+        typeof input === 'object' &&
+        'path' in input &&
+        Array.isArray(input.path)
+      ) {
+        if (input.path.join('.') === 'changes.status') return { ok: true, data: current() }
+        if (input.path.join('.') === 'changes.working') return { ok: true, data: files() }
+      }
+      return undefined
+    })
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <div />
+      </CherryPluginUiHostProvider>
+    )
+    try {
+      await act(async () => registry.sync(versionControlPlugin, true, () => import('../surfaceModule')))
+      const Header = registry.getExtensions(agentSessionHeaderSlot)[0].contribution.component
+      const Section = registry.getExtensions(agentSessionDetailsSlot)[0].contribution.component
+      view.rerender(
+        <CherryPluginUiHostProvider registry={registry}>
+          <AgentSessionPluginProvider scope={scope}>
+            <PluginScopeProvider pluginId={id}>
+              <Header scope={scope} />
+            </PluginScopeProvider>
+            <PluginScopeProvider pluginId={id}>
+              <Section scope={scope} />
+            </PluginScopeProvider>
+          </AgentSessionPluginProvider>
+        </CherryPluginUiHostProvider>
+      )
+      await screen.findByTitle('a.txt')
+      await waitFor(() => expect(screen.getAllByRole('button', { name: 'Record revision' })).toHaveLength(2))
+      current.mockClear()
+      files.mockClear()
+      const emit = async (workspacePath: string, name = event) =>
+        act(async () => {
+          for (const listener of listeners) listener({ pluginId: id, event: name, payload: { workspacePath } })
+        })
+      await emit('/elsewhere')
+      await emit('/repo', 'unrelated')
+      expect(current).not.toHaveBeenCalled()
+      expect(files).not.toHaveBeenCalled()
+      files.mockReturnValue({ scopeId: 'opaque', files: [] })
+      current.mockReturnValue({ target: 'ref', label: 'ref', dirtyCount: 0, actions: [] })
+      await emit('/repo')
+      await waitFor(() => expect(screen.queryByTitle('a.txt')).toBeNull())
+      await waitFor(() => expect(screen.queryAllByRole('button', { name: 'Record revision' })).toHaveLength(0))
+      expect(files).toHaveBeenCalledOnce()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('opens provider-supplied help and revokes window actions when the published controls retire', async () => {
     const registry = new UiPluginRegistry()
     const { id } = versionControlPlugin
     const open = vi.spyOn(websiteService, 'openExternalWebsite').mockResolvedValue(undefined)
@@ -1723,7 +1746,16 @@ describe('Renderer plugin host bridges', () => {
     vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
       if (route === 'plugin.list') return []
       if (route === 'plugin.ui_manifest') return versionControlPublication
-      if (route === 'plugin.rpc.call') return { ok: true, data: { available: false } }
+      if (route === 'plugin.rpc.call')
+        return {
+          ok: true,
+          data: {
+            tone: 'error',
+            labelKey: 'settings.status.missing',
+            fields: [],
+            helpUrl: 'https://example.org/provider/help'
+          } satisfies VcsEnvironment
+        }
       return undefined
     })
     const view = render(
@@ -1744,8 +1776,8 @@ describe('Renderer plugin host bridges', () => {
       )
       Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
       const help = i18n.t('settings.status.install_docs', { ns: getPluginI18nNamespace(id) })
-      fireEvent.click(screen.getByRole('button', { name: help }))
-      await waitFor(() => expect(open).toHaveBeenCalledWith('https://git-scm.com/downloads'))
+      fireEvent.click(await screen.findByRole('button', { name: help }))
+      await waitFor(() => expect(open).toHaveBeenCalledWith('https://example.org/provider/help'))
       const actions = registry.getApi(id)!.window
       actions.notify({ level: 'warn', title: 'Branch in use' })
       expect(warn).toHaveBeenCalledWith(expect.objectContaining({ title: 'Branch in use' }))

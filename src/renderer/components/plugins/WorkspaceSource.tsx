@@ -2,14 +2,14 @@ import { Check } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
+import { Badge, Button, Input, ScrollArea } from '@cherrystudio/ui'
+import { ipcApi } from '@renderer/ipc'
 import type {
   AgentWorkspaceSourceDraft,
   AgentWorkspaceSourcePrepareContext,
   AgentWorkspaceSourceProps
-} from '@cherrystudio/plugin-sdk/ui/agent'
-import { Badge, Button, Input, ScrollArea } from '@cherrystudio/ui'
-import { ipcApi } from '@renderer/ipc'
+} from '@renderer/utils/agentPluginSlots'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
 import type { PublishedDeclaration, WorkspaceLabels } from '@shared/utils/pluginSurfaces'
 

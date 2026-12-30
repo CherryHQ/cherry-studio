@@ -3,11 +3,11 @@ import { mockPreferenceService } from '@test-mocks/renderer/PreferenceService'
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { SidebarIcon } from '@renderer/components/app/sidebarIcons'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { preferenceService } from '@renderer/data/PreferenceService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { appLaunchpadPageSlot, defineUiPlugin } from '@renderer/utils/pluginUi'
 // @vitest-environment jsdom
 import type { SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { CodeCli } from '@shared/types/codeCli'

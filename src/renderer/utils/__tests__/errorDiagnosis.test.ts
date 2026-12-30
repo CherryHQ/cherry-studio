@@ -117,6 +117,20 @@ required service tier.`,
       }
     })
 
+    it('does not tell AI diagnosis that a Groq token rate limit exhausted the balance', async () => {
+      const message =
+        '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+      respondWith(JSON.stringify({ summary: 'Token rate limit', category: 'rate_limit', explanation: '', steps: [] }))
+
+      await diagnoseError(makeError({ message }), 'en', { providerId: 'groq' })
+
+      const input = requestInput()
+      const context = input.system?.split('## Context\n')[1]?.split('\n')[0]
+      expect(context).toContain('rate limit')
+      expect(context).not.toContain('quota or account balance is exhausted')
+      expect(JSON.parse(input.prompt as string).message).toBe(message)
+    })
+
     it('returns parsed diagnosis result from AI', async () => {
       const mockResult = {
         summary: 'Auth error',

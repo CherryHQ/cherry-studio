@@ -1,5 +1,12 @@
 # @cherrystudio/agent-runtime-snow-acp
 
+## 0.1.7
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @cherrystudio/agent-runtime-acp@0.3.3
+
 ## 0.1.6
 
 ### Patch Changes

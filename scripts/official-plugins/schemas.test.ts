@@ -141,7 +141,7 @@ describe('generated plugin schemas', () => {
     const embedded = plugin.allOf[1].properties.extensions.properties['com.cherryai.studio']
     const key = 'com.cherryai.studio'
     const example = load('examples/minimal.json')
-    for (const tag of ['schema-v1.0.0', 'schema-v1.0.1', 'schema-v1.2.0', 'schema-v2.0.0']) {
+    for (const tag of ['schema-v1.0.0', 'schema-v1.0.1', 'schema-v1.1.0', 'schema-v1.2.0', 'schema-v2.0.0']) {
       const $schema = load('extension.schema.json').$id.replace(/schema-v[0-9.]+/, tag)
       const extension = { ...example.extensions[key], $schema }
       expect(validateExtension(extension)).toBe(tag.startsWith('schema-v1.'))

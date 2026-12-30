@@ -61,13 +61,29 @@ it('packs compatible extensions without executing the entry and rejects impossib
 })
 
 describe('package directory', () => {
-  it('packs an app whose first tar header splits the npm path across fields', async () => {
-    const { build, out, root } = fixture()
-    const name = 'a'.repeat(70) + '.html'
+  it('accepts one official page and rejects per-route HTML in builds and independent archives', async () => {
+    const { build, out, root, independentArchive } = fixture()
     mkdirSync(join(root, 'apps'))
-    writeFileSync(join(root, 'apps', name), '<main />')
+    writeFileSync(join(root, 'apps/index.html'), '<main />')
     const packed = await packageDirectory(build, out)
-    expect(verifyPackage(packed.path).inventory.map((item) => item.path)).toContain('com.cherryai.studio/apps/' + name)
+    expect(verifyPackage(packed.path).inventory.map((item) => item.path)).toContain(
+      'com.cherryai.studio/apps/index.html'
+    )
+    writeFileSync(join(root, 'apps/detail.html'), '<aside />')
+    const path = independentArchive('com.cherryai.studio/apps/index.html', 'com.cherryai.studio/apps/detail.html')
+    expect(() => verifyPackage(path)).toThrow('Invalid package path')
+    await expect(packageDirectory(build, out)).rejects.toThrow('Invalid package path')
+  })
+
+  it('packs an asset whose first tar header splits the npm path across fields', async () => {
+    const { build, out, root } = fixture()
+    const name = 'a'.repeat(70) + '.svg'
+    mkdirSync(join(root, 'assets'))
+    writeFileSync(join(root, 'assets', name), '<svg />')
+    const packed = await packageDirectory(build, out)
+    expect(verifyPackage(packed.path).inventory.map((item) => item.path)).toContain(
+      'com.cherryai.studio/assets/' + name
+    )
   })
 
   it('packs a finished server without a package manager on PATH and never executes it', async () => {

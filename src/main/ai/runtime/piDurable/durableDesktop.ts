@@ -34,7 +34,7 @@ import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
-import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
+import { buildPiBashOptions, mergePiShellExecutionEnv } from './piShell'
 import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
 import { taskRunResultHooks } from './taskRunResultHooks'
 
@@ -168,7 +168,7 @@ export async function prepareDurableDesktop(
     const coding = tools.createCodingTools({ images: await images.createNodePiImages() })
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
-    const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+    const bashOptions = buildPiBashOptions(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
     const canManage = () =>
       !sandbox &&
       !resolveAgentCapabilities(agent).hostTools?.doctor &&
@@ -190,11 +190,11 @@ export async function prepareDurableDesktop(
       }
     }
     const bash = sandbox
-      ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
+      ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool(bashOptions)))
       : terminalTools.bindDurable(
           withDurableShellTimeout(
             tools.createBashTool({
-              commandPrefix,
+              ...bashOptions,
               background: terminalTools.durableBackground(
                 () => (canManage() ? PI_SHELL_TIMEOUT_SECONDS : undefined),
                 resolveShellWakeup

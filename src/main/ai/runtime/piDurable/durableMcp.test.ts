@@ -14,17 +14,22 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as z from 'zod'
 
-import { runtimeId } from '@cherrystudio/agent-runtime'
+import { type NestedToolRecord, projectNestedTool, runtimeId } from '@cherrystudio/agent-runtime'
 import { genUiInputSchema, readGenUi } from '@cherrystudio/gen-ui-protocol'
 import { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
+import { GENERATED_IMAGES_META_KEY } from '@main/ai/mcp/servers/registerImageGenerationTools'
 import * as access from '@main/ai/toolApproval/mcpAccess'
 import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { projectMessagePartForRenderer } from '@main/utils/messageOutputProjection'
+import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { createDurableMcp } from './durableMcp'
 import { buildPiMcpToolName, resolvePiDisabledTools } from './piMcpExtension'
+import { PiMessageMetadata } from './PiMessageMetadata'
 
 function fixture(bridge: Awaited<ReturnType<typeof createDurableMcp>>): PiApprovalContext {
   const spy = vi.spyOn(access, 'sessionToolAccess').mockReturnValue({ enabled: true, approval: 'auto' })
@@ -798,6 +803,256 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
       expect(bridge.extension.tools?.map((tool) => tool.name)).toEqual([addedName])
       expect(resolvePiDisabledTools(['legacy-dsh:mcp__docs__blocked'], bridge.metadata).has(blockedName)).toBe(true)
     } finally {
+      await bridge.close()
+    }
+  })
+
+  // Regression #30962: codemode nested generate_image calls must keep compact FileEntry IDs under the 64 KiB cap.
+  it('retains nested generate_image results across codemode approvals and task transport without dropping direct inline images', async () => {
+    const bigBase64 = 'A'.repeat(1_500_000)
+    const generated = new Map([
+      ['a red square', { id: 'img-1', name: 'red-square.png', text: 'Generated 1 image(s): red-square.png (img-1)' }],
+      [
+        'a blue circle',
+        { id: 'img-2', name: 'blue-circle.png', text: 'Generated 1 image(s): blue-circle.png (img-2)' }
+      ],
+      ['direct', { id: 'img-0', name: 'direct.png', text: 'Generated 1 image(s): direct.png (img-0)' }]
+    ])
+
+    const coordinateInMemoryTask = vi.fn(
+      async (params: {
+        client: { getTask: (id: string) => Promise<{ status: string; result?: unknown }> }
+        initialTask: { taskId: string }
+      }) => {
+        for (let i = 0; i < 40; i++) {
+          const snapshot = await params.client.getTask(params.initialTask.taskId)
+          if (snapshot.status === 'completed') return snapshot.result
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        throw new Error('Task did not complete in time')
+      }
+    )
+    MockApplicationUtils.setService('McpTaskService', { coordinateInMemoryTask })
+    onTestFinished(() => MockApplicationUtils.resetServices())
+
+    const bridge = await createDurableMcp({
+      [CHERRY_MCP_SERVER.IMAGE_GENERATION]: {
+        id: CHERRY_MCP_SERVER.IMAGE_GENERATION,
+        name: CHERRY_MCP_SERVER.IMAGE_GENERATION,
+        async connect(transport) {
+          const tasks = new TasksServerExtension()
+          const server = new McpServer({ name: 'image-generation', version: '1' }, { extensions: [tasks] })
+          server.registerTool(
+            GENERATE_IMAGE_TOOL_NAME,
+            { inputSchema: z.object({ prompt: z.string() }) },
+            async ({ prompt }, ctx) =>
+              tasks.runAsTaskIfSupported(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 }, async () => {
+                if (prompt === 'fail-note') {
+                  return { content: [{ type: 'text' as const, text: 'No painting model is configured.' }] }
+                }
+                if (prompt === 'fail-error') {
+                  return {
+                    isError: true,
+                    content: [{ type: 'text' as const, text: 'Provider error' }]
+                  }
+                }
+                const entry = generated.get(prompt)!
+                return {
+                  content: [
+                    { type: 'text' as const, text: entry.text },
+                    { type: 'image' as const, data: bigBase64, mimeType: 'image/png' }
+                  ],
+                  _meta: { [GENERATED_IMAGES_META_KEY]: [{ id: entry.id, name: entry.name }] }
+                }
+              })
+          )
+          return serveStdio(() => server, { transport, legacy: 'reject' })
+        }
+      }
+    })
+
+    const accessSpy = vi.spyOn(access, 'sessionToolAccess').mockReturnValue({ enabled: true, approval: 'prompt' })
+    const dispatchSpy = vi.spyOn(toolApprovalRegistry, 'dispatch')
+    onTestFinished(() => {
+      accessSpy.mockRestore()
+      dispatchSpy.mockRestore()
+    })
+
+    const approvalContext: PiApprovalContext = {
+      sessionId: 'fixture-30962',
+      workspacePath: '/tmp',
+      agentDataPath: '/tmp',
+      additionalReadOnlyRoots: [],
+      getPermissionMode: () => 'default',
+      getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      isDisabled: () => false,
+      mcp: bridge.metadata,
+      mountedServers: new Set([...bridge.metadata.values()].map((tool) => tool.serverId))
+    }
+
+    const registry = createRegistry()
+    registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
+    registry.install(createToolSearchExtension())
+    registry.install(bridge.extension)
+    registry.install(piMcpApproval(approvalContext))
+
+    const fake = fauxProvider({ tokensPerSecond: 10000 })
+    fake.setResponses([
+      fauxAssistantMessage(fauxToolCall('tool_search', { query: 'generate_image', limit: 10 }), {
+        stopReason: 'toolUse'
+      }),
+      fauxAssistantMessage('search done'),
+      fauxAssistantMessage(fauxToolCall('mcp__image_generation__generate_image', { prompt: 'direct' }), {
+        stopReason: 'toolUse'
+      }),
+      fauxAssistantMessage('direct done'),
+      fauxAssistantMessage(
+        fauxToolCall('codemode', {
+          code: `const r1 = await tools.mcp__image_generation__generate_image({ prompt: 'a red square' });
+const r2 = await tools.mcp__image_generation__generate_image({ prompt: 'a blue circle' });
+return JSON.stringify([r1, r2]);`
+        }),
+        { stopReason: 'toolUse' }
+      ),
+      fauxAssistantMessage('nested done'),
+      fauxAssistantMessage(
+        fauxToolCall('codemode', {
+          code: `const r1 = await tools.mcp__image_generation__generate_image({ prompt: 'fail-note' });
+let r2 = '';
+try { r2 = await tools.mcp__image_generation__generate_image({ prompt: 'fail-error' }); } catch (e) { r2 = String(e); }
+return JSON.stringify([r1, r2]);`
+        }),
+        { stopReason: 'toolUse' }
+      ),
+      fauxAssistantMessage('failures done')
+    ])
+
+    const models = createModels()
+    models.setProvider(fake.provider)
+    const native = await Harness.open(new MemoryStorage(), { registry, models }, BACKGROUND_CONTEXT)
+    try {
+      const root = await native.createConversation(
+        { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
+        BACKGROUND_CONTEXT
+      )
+      native.resume()
+
+      const searchTurn = await root.submit(
+        { type: 'input', content: 'find generate_image', requestId: 'search-1' },
+        BACKGROUND_CONTEXT
+      )
+      await searchTurn.wait(BACKGROUND_CONTEXT)
+
+      const directTurn = await root.submit(
+        { type: 'input', content: 'direct image', requestId: 'direct-1' },
+        BACKGROUND_CONTEXT
+      )
+      await directTurn.wait(BACKGROUND_CONTEXT)
+
+      const nestedTurn = await root.submit(
+        { type: 'input', content: 'two nested images', requestId: 'nested-1' },
+        BACKGROUND_CONTEXT
+      )
+      await nestedTurn.wait(BACKGROUND_CONTEXT)
+
+      const failTurn = await root.submit(
+        { type: 'input', content: 'nested failures', requestId: 'nested-fail-1' },
+        BACKGROUND_CONTEXT
+      )
+      await failTurn.wait(BACKGROUND_CONTEXT)
+
+      const entries = await root.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
+      const toolResults = entries.items
+        .flatMap((entry) => entry.model ?? [])
+        .filter((message) => message.role === 'toolResult')
+
+      // Direct call still keeps the inline base64 image block.
+      const directResult = toolResults.find((message) => message.toolName === 'mcp__image_generation__generate_image')
+      expect(directResult?.isError).toBe(false)
+      expect(directResult?.content).toContainEqual({ type: 'image', data: bigBase64, mimeType: 'image/png' })
+
+      // Nested calls requested approval (1 direct + 2 nested + 2 failed nested = 5).
+      expect(dispatchSpy).toHaveBeenCalledTimes(5)
+
+      const codemodeResults = toolResults.filter((message) => message.toolName === 'codemode')
+      const successScript = codemodeResults[0] as unknown as {
+        isError: boolean
+        content: Array<{ type: string; text?: string }>
+        nestedCalls?: { calls: Array<NestedToolRecord & { resultOmitted?: string }> }
+      }
+      expect(successScript.isError).toBe(false)
+      expect(successScript.content).toEqual(
+        expect.arrayContaining([
+          {
+            type: 'text',
+            text: JSON.stringify([generated.get('a red square')!.text, generated.get('a blue circle')!.text])
+          }
+        ])
+      )
+      expect(successScript.nestedCalls?.calls).toHaveLength(2)
+
+      for (const [index, expected] of [generated.get('a red square')!, generated.get('a blue circle')!].entries()) {
+        const record = successScript.nestedCalls!.calls[index]
+        expect(record.status).toBe('ok')
+        expect(record.resultOmitted).toBeUndefined()
+        expect(record.result).toMatchObject({
+          content: [{ type: 'text', text: expected.text }],
+          details: { generatedImages: [{ id: expected.id, name: expected.name }] }
+        })
+        expect((record.result as { structuredContent?: unknown }).structuredContent).toBe(expected.text)
+      }
+
+      const projectedParts = successScript.nestedCalls!.calls.map((record) =>
+        projectNestedTool(record, (value) => value as never)
+      )
+      const decorated = new PiMessageMetadata().decorate({
+        id: 'assistant-nested',
+        role: 'assistant',
+        parts: projectedParts
+      })
+      expect(decorated.parts).toHaveLength(2)
+
+      for (const [index, expected] of [generated.get('a red square')!, generated.get('a blue circle')!].entries()) {
+        const part = decorated.parts[index]
+        expect(part).toMatchObject({
+          type: 'dynamic-tool',
+          state: 'output-available',
+          output: [{ id: expected.id, name: expected.name }]
+        })
+        expect(
+          (part as { callProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } } })
+            .callProviderMetadata?.cherry?.canonicalTool
+        ).not.toHaveProperty('output')
+        const reloaded = projectMessagePartForRenderer(part, 'agent-session:test', 'msg-1')
+        expect(reloaded).toMatchObject({
+          type: 'dynamic-tool',
+          state: 'output-available',
+          output: [{ id: expected.id, name: expected.name }]
+        })
+      }
+
+      // True failures stay failures and never project a GenerateImageOutput array.
+      const failScript = codemodeResults[1] as unknown as {
+        nestedCalls?: { calls: NestedToolRecord[] }
+      }
+      expect(failScript.nestedCalls?.calls).toHaveLength(2)
+      const failDecorated = new PiMessageMetadata().decorate({
+        id: 'assistant-fail',
+        role: 'assistant',
+        parts: failScript.nestedCalls!.calls.map((record) => projectNestedTool(record, (value) => value as never))
+      })
+      expect(failDecorated.parts[0]).toMatchObject({
+        type: 'dynamic-tool',
+        state: 'output-available',
+        output: 'No painting model is configured.'
+      })
+      expect(failDecorated.parts[1]).toMatchObject({
+        type: 'dynamic-tool',
+        state: 'output-error',
+        errorText: 'Provider error'
+      })
+    } finally {
+      await native.close(BACKGROUND_CONTEXT)
       await bridge.close()
     }
   })

@@ -1087,6 +1087,7 @@ describe('local agent settings navigation', () => {
       },
       addTab: vi.fn(),
       closeTab: vi.fn(),
+      replaceActiveRoute: vi.fn(),
       openTab: (url, options) => {
         activeTabId = 'new-work'
         tabs.push({ id: activeTabId, type: 'route', title: options?.title ?? url, url })

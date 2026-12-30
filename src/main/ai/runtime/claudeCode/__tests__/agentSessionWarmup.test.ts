@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   getProviderByProviderId: vi.fn(),
   getModelByKey: vi.fn(),
   resolveApiKey: vi.fn(),
-  getApiKeys: vi.fn(),
+  getApiKeysForRuntime: vi.fn(),
   getLastRuntimeResumeToken: vi.fn(),
   resolveEffectiveEndpoint: vi.fn(),
   buildSessionSettings: vi.fn(),
@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   findChannelBySessionId: vi.fn(),
   findMcpServerByIdOrName: vi.fn(),
   getMcpInstructions: vi.fn(),
+  hostedMountKey: vi.fn(),
   preferenceGet: vi.fn(),
   apiGatewayEnsureInternal: vi.fn(),
   apiGatewayStart: vi.fn(),
@@ -50,7 +51,7 @@ vi.mock('@data/services/ProviderService', () => ({
   providerService: {
     getByProviderId: mocks.getProviderByProviderId,
     resolveApiKey: mocks.resolveApiKey,
-    getApiKeys: mocks.getApiKeys
+    getApiKeysForRuntime: mocks.getApiKeysForRuntime
   }
 }))
 
@@ -92,6 +93,9 @@ vi.mock('@application', () => ({
       }
       if (name === 'AgentSessionRuntimeService') {
         return { getTurnTrustedNotifyChannels: mocks.getTurnTrustedNotifyChannels }
+      }
+      if (name === 'PluginRegistryService') {
+        return { getHostedMcpServer: () => ({ mountKey: mocks.hostedMountKey }) }
       }
       if (name === 'McpRuntimeService') {
         return { getConnectedServerInstructions: mocks.getMcpInstructions }
@@ -169,7 +173,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       value: 'api-key',
       apiKeySelection: { attribution: 'explicit', id: 'key-a', masked: 'api-****-key' }
     })
-    mocks.getApiKeys.mockReturnValue([{ key: 'api-key', isEnabled: true }])
+    mocks.getApiKeysForRuntime.mockReturnValue([{ key: 'api-key', isEnabled: true }])
     mocks.buildClaudeSkillScope.mockResolvedValue({ skills: [], skillRoots: [] })
     mocks.findChannelBySessionId.mockReturnValue(null)
     mocks.findMcpServerByIdOrName.mockReturnValue(undefined)
@@ -1341,7 +1345,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
   })
 
   it('keeps upstream key rotation and key-set edits outside the warm query credentials', async () => {
-    mocks.getApiKeys.mockReturnValue([
+    mocks.getApiKeysForRuntime.mockReturnValue([
       { key: 'key-a', isEnabled: true },
       { key: 'key-b', isEnabled: true }
     ])
@@ -1363,12 +1367,12 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(second?.settings.env?.ANTHROPIC_API_KEY).toBe('gateway-key')
     expect(first?.credentialsFingerprint).toBe(second?.credentialsFingerprint)
 
-    mocks.getApiKeys.mockReturnValue([{ key: 'key-a', isEnabled: true }])
+    mocks.getApiKeysForRuntime.mockReturnValue([{ key: 'key-a', isEnabled: true }])
     const afterKeyRemoval = await buildClaudeCodeQueryRequestForAgentSession('session-1')
 
     expect(afterKeyRemoval?.credentialsFingerprint).toBe(first?.credentialsFingerprint)
     expect(mocks.resolveApiKey).not.toHaveBeenCalled()
-    expect(mocks.getApiKeys).not.toHaveBeenCalled()
+    expect(mocks.getApiKeysForRuntime).not.toHaveBeenCalled()
   })
 
   it('keeps upstream provider headers out of the native gateway client', async () => {
@@ -1417,7 +1421,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     }
     expect(request?.usageCapture).toEqual({ owner: 'provider-calls' })
     expect(mocks.resolveApiKey).not.toHaveBeenCalled()
-    expect(mocks.getApiKeys).not.toHaveBeenCalled()
+    expect(mocks.getApiKeysForRuntime).not.toHaveBeenCalled()
   })
 
   it('routes an OpenCode Go OpenAI-compatible model through the gateway despite its Anthropic endpoint', async () => {
@@ -2031,6 +2035,42 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(request?.options.env?.ANTHROPIC_CUSTOM_HEADERS).toBeUndefined()
   })
 
+  it('keeps CLI default effort undefined for always-on adaptive models while honoring explicit selections', async () => {
+    const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+    mocks.getProviderByProviderId.mockReturnValue({
+      id: 'provider-1',
+      authMethods: ['external-cli'],
+      endpointConfigs: { 'anthropic-messages': { baseUrl: 'https://api.anthropic.com' } }
+    })
+    mocks.getModelByKey.mockReturnValue({
+      id: 'model-1',
+      apiModelId: 'claude-fable-5-2',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: [...efforts], default: 'high' }],
+        selectableEfforts: [...efforts],
+        defaultEffort: 'high'
+      }
+    })
+    mocks.resolveReasoningProfile.mockReturnValue({
+      format: 'anthropic',
+      wire: REASONING_FORMAT_PROFILES.anthropic.alwaysOnWire
+    })
+
+    const defaultRequest = await buildClaudeCodeQueryRequestForAgentSession(
+      'session-1',
+      undefined,
+      undefined,
+      'default'
+    )
+    expect(defaultRequest?.options.effort).toBeUndefined()
+    expect(defaultRequest?.options.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+
+    const explicitRequest = await buildClaudeCodeQueryRequestForAgentSession('session-1', undefined, undefined, 'high')
+    expect(explicitRequest?.options.effort).toBe('high')
+    expect(explicitRequest?.options.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+  })
+
   it('carries Codex Fast through the internal gateway header', async () => {
     mocks.getAgent.mockReturnValue({ id: 'agent-1', model: 'openai-codex::gpt-5-4' })
     mocks.getProviderByProviderId.mockReturnValue({
@@ -2308,7 +2348,7 @@ describe('deriveConnectionConfig', () => {
       apiModelId: `${modelId}-api`
     }))
     mocks.resolveEffectiveEndpoint.mockImplementation(resolveTestEffectiveEndpoint)
-    mocks.getApiKeys.mockReturnValue([{ key: 'api-key', isEnabled: true }])
+    mocks.getApiKeysForRuntime.mockReturnValue([{ key: 'api-key', isEnabled: true }])
     mocks.buildClaudeSkillScope.mockResolvedValue({ skills: [], skillRoots: [] })
     mocks.findChannelBySessionId.mockReturnValue(null)
     mocks.findMcpServerByIdOrName.mockReturnValue(undefined)
@@ -2324,6 +2364,29 @@ describe('deriveConnectionConfig', () => {
     if (!result.ok) throw new Error('expected ok derive')
     return result.config
   }
+
+  it('rebuilds a Claude connection after a hosted server rebind even when its catalog and server ID stay identical', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: ['mcp-1'],
+      configuration: {}
+    })
+    mocks.findMcpServerByIdOrName.mockReturnValue({
+      id: 'mcp-1',
+      name: 'review',
+      type: 'inMemory',
+      installSource: 'plugin',
+      sourcePluginId: 'cherry.github',
+      isActive: true
+    })
+    mocks.hostedMountKey.mockReturnValue('mounted')
+    const first = await deriveSignature()
+    expect((await deriveSignature()).rebuildSignature).toBe(first.rebuildSignature)
+    mocks.hostedMountKey.mockReturnValue('new-mount')
+    expect((await deriveSignature()).rebuildSignature).not.toBe(first.rebuildSignature)
+  })
 
   it('is a pure read: no rotation advance, no gateway effects, no settings materialization', async () => {
     const result = await deriveConnectionConfig('session-1')
@@ -2522,15 +2585,18 @@ describe('deriveConnectionConfig', () => {
   it('ignores changes to unmounted knowledge and doctor tools', async () => {
     const signature = async () => (await deriveSignature()).rebuildSignature
     const before = await signature()
-    mockBuiltinPlugins(['builtin.app', 'builtin.knowledge'])
+    mockBuiltinPlugins(['builtin.knowledge'], { 'builtin.app': { tools: { mcp: { doctor_fix: { enabled: false } } } } })
     expect(await signature()).toBe(before)
   })
 
-  it.each(['builtin.files', 'builtin.schedules'])('rebuilds a warm connection when %s is disabled', async (id) => {
-    const enabled = await deriveSignature()
-    mockBuiltinPlugins([id])
-    expect((await deriveSignature()).rebuildSignature).not.toBe(enabled.rebuildSignature)
-  })
+  it.each(['builtin.app', 'builtin.files', 'builtin.schedules'])(
+    'rebuilds a warm connection when %s is disabled',
+    async (id) => {
+      const enabled = await deriveSignature()
+      mockBuiltinPlugins([id])
+      expect((await deriveSignature()).rebuildSignature).not.toBe(enabled.rebuildSignature)
+    }
+  )
 
   // Catches a warm connection that keeps offering, or keeps hiding, render_ui after the switch flips.
   it('changes the rebuild signature when the inline UI switch changes', async () => {

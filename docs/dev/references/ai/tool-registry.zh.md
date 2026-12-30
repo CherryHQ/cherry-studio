@@ -1,8 +1,12 @@
 ---
 description: 统一的 aiSdk ToolEntry 注册表，涵盖内置 web/kb 工具、MCP 同步、元工具和延迟暴露
 sources:
+  - src/main/services/plugins/builtin
+  - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/tools/adapters/aiSdk
   - src/main/ai/tools/adapters/claudeCode/agentTools.ts
+  - src/main/ai/mcp/McpCatalogService.ts
+  - src/main/ai/mcp/createMcpBridgeServer.ts
 ---
 
 # 工具注册表
@@ -49,7 +53,8 @@ Claude Code 保留自己独立的运行时命名约定。
 
 ## 内置工具
 
-`src/main/ai/tools/adapters/aiSdk/builtin/` 当前注册 **11 个**条目：
+[Agent 设置目录](../../../../src/shared/ai/builtinPluginTools.ts)只列出用户可配置的选项。
+[AI SDK 适配器](../../../../src/main/ai/tools/adapters/aiSdk/builtin/builtinPluginTools.ts)根据请求可用的能力选择聊天工具。
 
 | 命名空间 | 工具 | 当前启用条件 |
 |---|---|---|
@@ -57,11 +62,15 @@ Claude Code 保留自己独立的运行时命名约定。
 | `kb` | `kb_list`、`kb_search`、`kb_read`、`kb_manage` | 至少有一个请求范围内的知识库 |
 | `file` | `read_file` | 存在第一方对话附件 |
 | `fs` | `fs_read` | 可以读回已持久化或卸载的工具输出 |
+| `automation` | `automation_repl`、`automation_repl_reset` | 请求启用了内置浏览器或计算机使用 |
 | `mcp_resource` | `mcp_resource_list`、`mcp_resource_read` | 至少有一个请求范围内的 MCP 资源服务器 |
 | `image` | `generate_image` | 助手已启用且已配置绘图模型 |
+| `ui` | `render_ui` | 对话开启了内联 UI，始终直接提供给模型 |
 
-注册由 `builtin/registerBuiltinTools.ts` 中的 `registerBuiltinTools` 完成。
-每个工具的 `applies` 谓词根据当前请求范围决定是否启用，而不限于助手设置。
+启动时，`registerBuiltinTools` 加载内置插件声明的工厂。浏览器与计算机使用共用一组工具。
+宿主直接注册附件读取、输出分页和 MCP 资源工具。选择工具时，各条目的 `applies` 检查请求范围，
+所以停用插件无需重建进程注册表。需要审批的内置工具保留在内联集合中。执行前适配器会复查
+组件是否停用、是否新增审批要求，防止旧的工具选择绕过最新设置。
 
 ## MCP 工具
 
@@ -74,7 +83,8 @@ Claude Code 保留自己独立的运行时命名约定。
   一旦所有选中 ID 都已匹配就提前停止扫描。所有权使用稳定的
   `namespace: mcp:<serverId>`，从不取决于显示名称；`tool_search` 使用
   `namespaceLabel: mcp:<serverName>` 分组并显示给模型。
-  因为读取的是最近一次有效缓存快照，临时目录故障不会移除仍活跃服务器的旧条目。
+  助手工具注册表跳过[官方插件托管的服务器](../plugin/README.md#mount-a-plugins-mcp-tools)。
+  只有为 Agent 显式选择这些服务器后，宿主才会为其建立桥接。
 
 同步是幂等的，旧条目会在下一次同步中被覆盖。
 
@@ -106,8 +116,9 @@ MCP 运行时在执行前也会在来源连接上检查同一可见性，包括�
 缓存 `undefined` 与已预热但为空的 `[]` 不同，因此无界面或定时启动可以自行预热，
 而不会反复探测失效服务器。
 
-取舍是工具可用性具有**最终一致性**。会话启动时缓存仍冷的服务器不会为该会话提供工具，
-而是在下一个会话出现。Claude Agent SDK 在每个会话开始时快照工具列表，因此无法在会话中途实时更新。
+托管服务器跳过启动预热。首次发现工具时，列表可能暂时为空。缓存变化后，桥接层发出
+`tools/list_changed` 通知，客户端可以重新获取列表。切换插件版本时，宿主让旧列表和旧连接失效。
+如果发现失败，列表保持为空，直到重试成功。用户无需重新为 Agent 选择服务器。
 
 ## 元工具
 
@@ -137,9 +148,8 @@ MCP 运行时在执行前也会在来源连接上检查同一可见性，包括�
   注入 `tool_search` / `tool_inspect` / `tool_invoke`，并返回系统提示词
   `<DEFERRED_TOOLS>` 部分需要列举的条目，让模型知道有哪些命名空间。
 
-**需要审批的工具绝不延迟。** 强制提示的 MCP 工具以 `defer: 'never'` 注册。
-`mcp/mcpTools.ts` 读取一次 `isMcpToolForcePromptBySource`，同时决定 `defer`
-和 `needsApproval`，使工具保留在内联集合中并触发 SDK 原生审批。
+**需要审批的工具绝不延迟。** `defer` 和 `needsApproval` 使用同一份 MCP 审批决定。
+需要用户同意的工具会保留在内联集合中。
 如果延迟，它就不在 SDK 工具集中，审批门禁不会触发，只能通过没有审批卡的
 `tool_invoke` 访问。运行时还有后备检查：`tool_invoke` / `tool_exec`
 在执行时调用 `isApprovalGated`，拒绝需审批工具，包括 `registry.getByName(any-name)`

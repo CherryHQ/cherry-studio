@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import {
   ChatBottomOverlayInsetProvider,
@@ -82,7 +82,7 @@ export default function ComposerDockTransitionFrame({
     return () => setQuickPanelFill(false)
   }, [placement, setQuickPanelFill])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const node = composerRef.current
     if (!node) return
     let observer: ResizeObserver | null = null
