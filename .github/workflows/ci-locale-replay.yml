@@ -10,24 +10,13 @@ permissions:
 
 jobs:
   candidate:
-    name: Locale replay (${{ matrix.sample.label }}, candidate)
+    name: Locale replay (Agent UI, 3-worker control)
     runs-on: ubuntu-latest
-    timeout-minutes: 8
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        sample:
-          - label: Web Search
-            sha: 366adbcfb79df67361a11aeb9ae5aa12315468b8
-          - label: Sign-in fallback
-            sha: 88cec44434bdd57eb7ac822420bb503cf323df02
-          - label: Agent UI
-            sha: 4b187d524c73f588e09d6de3d20a8e00cd62fea3
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ matrix.sample.sha }}
+          ref: 4b187d524c73f588e09d6de3d20a8e00cd62fea3
           fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/setup-validation
@@ -40,7 +29,7 @@ jobs:
             fi
           fi
       - name: Run one related-test pass without locale fan-out
-        timeout-minutes: 5
+        timeout-minutes: 7
         run: |
           node --input-type=module <<'JS'
           import { execFileSync, spawnSync } from 'node:child_process'
@@ -104,7 +93,7 @@ jobs:
             }
           `)
           const start = performance.now()
-          const result = spawnSync('pnpm', ['exec', 'vitest', 'related', '--run', '--maxWorkers=4', '--silent=passed-only', '--reporter=default', '--reporter=json', `--reporter=${timingReporter}`, `--outputFile.json=${report}`, ...sources], {
+          const result = spawnSync('pnpm', ['exec', 'vitest', 'related', '--run', '--maxWorkers=3', '--silent=passed-only', '--reporter=default', '--reporter=json', `--reporter=${timingReporter}`, `--outputFile.json=${report}`, ...sources], {
             stdio: 'inherit',
             env: { ...process.env, REPLAY_START_MS: String(Date.now()) }
           })
