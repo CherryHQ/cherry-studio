@@ -47,4 +47,3 @@ export function decodeRemoteDocument(body: Buffer, contentType?: string): { text
     (mime?.subtype.endsWith('+xml') && mime.essence !== 'application/xhtml+xml')
   return { text, inputKind: isText ? 'text' : 'html' }
 }
-
