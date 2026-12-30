@@ -754,7 +754,8 @@ function resolveClaudeCodeThinkingOptions(
   const encoded = encodeReasoningInvocation(invocation)
 
   return {
-    effort: encoded.effort as Options['effort'] | undefined,
+    // Keep CLI default effort owned by Claude Code unless the user chose a tier.
+    effort: invocation.selection === 'default' ? undefined : (encoded.effort as Options['effort'] | undefined),
     thinking: encoded.thinking as Options['thinking'] | undefined
   }
 }

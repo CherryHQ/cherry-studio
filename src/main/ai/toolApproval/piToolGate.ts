@@ -125,6 +125,7 @@ async function inspectCall(
           args: shellInput,
           cwd,
           workspacePath: ctx.workspacePath,
+          agentDataPath: ctx.agentDataPath,
           builtinRole: ctx.builtinRole,
           permissionMode: mode,
           checkReadOnly: planning || mode === 'plan'
@@ -340,7 +341,7 @@ export function createPiInteractionPorts(
     const target = ctx.mcp?.get(call.tool)
     const external = target && ctx.servers?.get(target.serverName)?.id === target.serverId
     const fromSubagent = call.thread !== root()
-    const mount = external ? hostedApproval(target, ctx.sessionId) : undefined
+    const mount = hostedApproval(external ? target : undefined, ctx.sessionId, call.tool, input)
     const modeNow = () => ctx.getPermissionMode() ?? 'default'
     function access(mode: AgentPermissionMode, interaction: ToolGuardInteractionState) {
       if (!target) return undefined

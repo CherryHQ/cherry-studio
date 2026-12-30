@@ -380,7 +380,7 @@ export type WebSearchProviderOverride = {
   capabilities?: WebSearchProviderCapabilityOverrides
   engines?: string[]
   basicAuthUsername?: string
-  basicAuthPassword?: string
+  basicAuthPassword?: string | null
 }
 
 export type WebSearchProviderOverrides = Partial<Record<WebSearchProviderId, WebSearchProviderOverride>>
@@ -566,3 +566,25 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
 export type HtmlArtifactDefaultView = 'preview' | 'code'
 
 export type ContextUsageDisplayFormat = 'compact' | 'exact'
+
+export type {
+  RedactionAuditRecord,
+  RedactionAuditStatus,
+  RedactionCategory,
+  RedactionCustomRule,
+  RedactionDistinctValueItem,
+  RedactionFailureMode,
+  RedactionFlowEdge,
+  RedactionLayer,
+  RedactionLayersConfig,
+  RedactionLiveEvent,
+  RedactionOverviewStats,
+  RedactionRequestSourceType,
+  RedactionRetentionDays,
+  RedactionPreferences,
+  RedactionSourceSummary,
+  RedactionStorageMode,
+  RedactionTimelineBucket,
+  RedactionValueHitRecord,
+  RedactionWhitelistItem
+} from '../types/redaction'

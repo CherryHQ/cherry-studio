@@ -7,7 +7,7 @@ import { providerService } from '@data/services/ProviderService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
 
 describe('ProviderService.batchUpsert — legacy invalid order keys (#21282)', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   it('re-keys a legacy order_key=zz row instead of aborting the startup registry sync', async () => {
     // Older releases wrote 'zz' as the end-of-list sentinel; the

@@ -1,15 +1,14 @@
-import '@testing-library/jest-dom/vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import '@testing-library/jest-dom/vitest'
 import { StrictMode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { McpEventSubscriptionSummary, McpTaskSummary } from '@cherrystudio/protocol/domain/mcp'
 import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 import i18n from '@renderer/i18n/resolver'
 import type { DataApiDataChangeEffect, DataRequest, DataResponse } from '@shared/data/api/types'
-import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
-import type { McpTaskSummary } from '@shared/types/mcpTasks'
 
 import { getAutomationsSummary, SessionAutomationsList } from '../SessionAutomationsSection'
 import { SessionMcpActivityProvider, useOptionalSessionMcpActivity } from '../SessionMcpConnectorsSection'

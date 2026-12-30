@@ -104,6 +104,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
         builtinRole: ctx.builtinRole,
         pluginDirectories: ctx.pluginDirectories,
         cwd,
+        shellCwd: input.cwd || cwd,
         agentDataPath,
         skillRoots: ctx.skillRoots,
         signal: options?.signal,

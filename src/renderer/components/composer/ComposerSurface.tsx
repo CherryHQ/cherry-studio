@@ -516,7 +516,13 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
             }}
           />
         )}
-        <ComposerFocusShortcut focus={() => textareaRef.current?.focus()} editable={props.editable} />
+        {props.editorOverlay}
+        <ComposerFocusShortcut
+          focus={() => textareaRef.current?.focus()}
+          editable={props.editable}
+          inputRef={textareaRef}
+          draft={props}
+        />
       </div>
 
       <div

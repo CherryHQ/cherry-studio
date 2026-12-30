@@ -74,15 +74,20 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
       - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build GenUI protocol for the release CLI
+        run: pnpm --filter @cherrystudio/gen-ui-protocol build
       - uses: actions/download-artifact@v8
         with:
           name: unsigned-plugin
           path: ${{ runner.temp }}/package
       - name: Check the catalog key against the host pin
         run: node --import tsx scripts/official-plugins/release.ts verify-pin
-      - name: Publish the verified archive through npm trusted publishing
+      - name: Publish the verified archive to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/package.tgz"
 
   publish:
@@ -107,6 +112,8 @@ jobs:
           node-version-file: .node-version
       - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build GenUI protocol for the release CLI
+        run: pnpm --filter @cherrystudio/gen-ui-protocol build
       - name: Check the catalog key against the host pin
         run: node --import tsx scripts/official-plugins/release.ts verify-pin
       - name: Read the current public catalog at a fixed commit

@@ -84,6 +84,7 @@ export interface MessageMenuBarActionContext {
   isGrouped?: boolean
   isLastMessage: boolean
   isProcessing: boolean
+  isRegenerating: boolean
   isTranslating: boolean
   hasTranslationBlocks: boolean
   isUserMessage: boolean
@@ -159,6 +160,7 @@ function messageMenuState(context: MessageMenuBarActionContext) {
     isGrouped: context.isGrouped,
     isUserMessage: context.isUserMessage,
     isProcessing: context.isProcessing,
+    isRegenerating: context.isRegenerating,
     isEditable: context.isEditable,
     editUnavailableReason: context.editUnavailableReason,
     hasTranslationBlocks: context.hasTranslationBlocks,
@@ -188,7 +190,10 @@ function toolbarAvailability(
     const visible = isVisible(context)
     return {
       visible,
-      enabled: visible && !(context.isProcessing && STREAMING_DISABLED_BUTTON_IDS.has(id))
+      enabled:
+        visible &&
+        !(id === 'assistant-regenerate' && context.isRegenerating) &&
+        !(context.isProcessing && STREAMING_DISABLED_BUTTON_IDS.has(id))
     }
   }
 }

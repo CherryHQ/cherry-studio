@@ -16,6 +16,7 @@ import {
   DEFAULT_ASSISTANT_TOOL_NAMES,
   DOCTOR_TOOL_NAMES,
   HOST_FILE_TOOL_NAMES,
+  REDACTION_TOOL_NAMES,
   WORKSPACE_HOST_TOOL_NAMES
 } from '@main/ai/toolApproval/assistantToolNames'
 import type { SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
@@ -164,6 +165,7 @@ export function resolveAgentMcpToolExposure(
   const hostFiles = host !== undefined && capabilities.hostTools?.files !== false
   const doctor = host !== undefined && capabilities.hostTools?.doctor === true
   const openEnvironment = capabilities.environment === 'open'
+  const redaction = openEnvironment && !options.channelLinked
   const hostAppTools = hostTools
     ? APP_HOST_TOOL_NAMES.filter((tool) => hostTools.some((candidate) => candidate === tool))
     : []
@@ -176,6 +178,7 @@ export function resolveAgentMcpToolExposure(
     hostWorkspaceTools,
     hostFiles,
     doctor,
+    redaction,
     openEnvironment,
     resourceCreateEnabled,
     selfConfigEnabled,
@@ -185,6 +188,7 @@ export function resolveAgentMcpToolExposure(
       if (access?.enabled === false) return false
       switch (server) {
         case CHERRY_MCP_SERVER.APP:
+          if (REDACTION_TOOL_NAMES.some((tool) => tool === name)) return redaction && access !== undefined
           if (doctor && DOCTOR_TOOL_SET.has(name)) return true
           return hostAppTools.some((tool) => tool === name)
         case CHERRY_MCP_SERVER.WORKSPACE:
@@ -263,6 +267,7 @@ export function resolveMountedMcpServers(
     mounted.add(CHERRY_MCP_SERVER.GEN_UI)
   }
   if (capabilities.environment === 'open') {
+    if (!channelLinked && REDACTION_TOOL_NAMES.some(isAppToolEnabled)) mounted.add(CHERRY_MCP_SERVER.APP)
     const automation = resolveAutomationAccess(agent, { channelLinked, browserEnabled, computerUseEnabled })
     if (automation.browser || automation.computer) mounted.add(CHERRY_MCP_SERVER.AUTOMATION)
   }

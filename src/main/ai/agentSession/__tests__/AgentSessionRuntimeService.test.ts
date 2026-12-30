@@ -2991,6 +2991,13 @@ describe('AgentSessionRuntimeService', () => {
       const service = new AgentSessionRuntimeService()
       const attachment = path.join(tmpdir(), 'photo.jpg')
       const message = userMessage('user-attachment')
+      const managed = path.join(tmpdir(), 'relocated.pdf')
+      message.data.parts.push({
+        type: 'file',
+        url: pathToFileURL(path.join(tmpdir(), 'old.pdf')).href,
+        mediaType: 'application/pdf',
+        providerMetadata: { cherry: { fileEntryId: 'report' } }
+      })
       message.data.parts.push({
         type: 'file',
         url: pathToFileURL(attachment).href,
@@ -3005,11 +3012,12 @@ describe('AgentSessionRuntimeService', () => {
         userMessage: message
       })
 
+      mocks.applicationGet.mockReturnValueOnce({ getPhysicalPath: () => managed })
       expect(service.getInteractionState('session-1')).toEqual({
         currentTurn: 'headless',
         userResponse: 'unavailable',
         autoApproveHeadlessTools: true,
-        attachmentPaths: [attachment]
+        attachmentPaths: [managed, attachment]
       })
       service.markTurnTerminal('session-1', 'success')
       expect(service.getInteractionState('session-1')).not.toHaveProperty('attachmentPaths')

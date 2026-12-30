@@ -4,10 +4,10 @@ import { useEffect } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import { agentWorkspaceSettingsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentWorkspaceSettingsSlot } from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 
 const { ipcRequestMock, toastErrorMock, toastSuccessMock } = vi.hoisted(() => ({
   ipcRequestMock: vi.fn(),

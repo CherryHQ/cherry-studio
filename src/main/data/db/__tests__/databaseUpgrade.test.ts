@@ -13,6 +13,19 @@ import { hasPendingDatabaseUpgrade, readDatabaseUpgradeSnapshot, runDatabaseUpgr
 describe('database upgrade at startup', () => {
   const dbh = setupTestDatabase({ wal: true })
 
+  it('removes deleted plaintext and truncates the WAL from the vacuum worker', async () => {
+    const { sqlite } = dbh
+    sqlite.pragma('secure_delete = OFF')
+    sqlite.exec(
+      "CREATE TABLE residue(value TEXT); INSERT INTO residue VALUES ('vacuum-fixture' || zeroblob(65536)); DELETE FROM residue"
+    )
+    sqlite.pragma('wal_checkpoint(TRUNCATE)')
+    expect(readFileSync(sqlite.name).includes('vacuum-fixture')).toBe(true)
+    await runDatabaseUpgrade(sqlite, null)
+    expect(readFileSync(sqlite.name).includes('vacuum-fixture')).toBe(false)
+    expect(readFileSync(sqlite.name + '-wal')).toHaveLength(0)
+  })
+
   it('bases upgrade size on occupied pages, including WAL writes and excluding deleted data', () => {
     const { sqlite } = dbh
     sqlite.pragma('wal_autocheckpoint = 0')

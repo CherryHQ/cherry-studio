@@ -1,0 +1,92 @@
+diff --git a/dist/index.js b/dist/index.js
+index e5974ad..74ae46a 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -115,19 +115,21 @@ function usePresence(present) {
+     const wasPresent = prevPresentRef.current;
+     const hasPresentChanged = wasPresent !== present;
+     if (hasPresentChanged) {
+-      const prevAnimationName = prevAnimationNameRef.current;
+-      const currentAnimationName = getAnimationName(styles);
+       if (present) {
+-        mountAnimationNameRef.current = currentAnimationName;
++        mountAnimationNameRef.current = void 0;
+         send("MOUNT");
+-      } else if (currentAnimationName === "none" || styles?.display === "none") {
+-        send("UNMOUNT");
+       } else {
+-        const isAnimating = prevAnimationName !== currentAnimationName;
+-        if (wasPresent && isAnimating) {
+-          send("ANIMATION_OUT");
+-        } else {
++        const prevAnimationName = prevAnimationNameRef.current;
++        const currentAnimationName = getAnimationName(styles);
++        if (currentAnimationName === "none" || styles?.display === "none") {
+           send("UNMOUNT");
++        } else {
++          const isAnimating = prevAnimationName !== currentAnimationName;
++          if (wasPresent && isAnimating) {
++            send("ANIMATION_OUT");
++          } else {
++            send("UNMOUNT");
++          }
+         }
+       }
+       prevPresentRef.current = present;
+@@ -186,9 +188,7 @@ function usePresence(present) {
+         animationCleanupRef.current?.();
+         animationCleanupRef.current = void 0;
+         if (node) {
+-          const styles = (0, import_dom.getOwnerWindow)(node).getComputedStyle(node);
+-          stylesRef.current = styles;
+-          mountAnimationNameRef.current = getAnimationName(styles);
++          stylesRef.current = (0, import_dom.getOwnerWindow)(node).getComputedStyle(node);
+           animationCleanupRef.current = subscribeToAnimation(node);
+         } else {
+           stylesRef.current = null;
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 4b9bef4..c495c25 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -80,19 +80,21 @@ function usePresence(present) {
+     const wasPresent = prevPresentRef.current;
+     const hasPresentChanged = wasPresent !== present;
+     if (hasPresentChanged) {
+-      const prevAnimationName = prevAnimationNameRef.current;
+-      const currentAnimationName = getAnimationName(styles);
+       if (present) {
+-        mountAnimationNameRef.current = currentAnimationName;
++        mountAnimationNameRef.current = void 0;
+         send("MOUNT");
+-      } else if (currentAnimationName === "none" || styles?.display === "none") {
+-        send("UNMOUNT");
+       } else {
+-        const isAnimating = prevAnimationName !== currentAnimationName;
+-        if (wasPresent && isAnimating) {
+-          send("ANIMATION_OUT");
+-        } else {
++        const prevAnimationName = prevAnimationNameRef.current;
++        const currentAnimationName = getAnimationName(styles);
++        if (currentAnimationName === "none" || styles?.display === "none") {
+           send("UNMOUNT");
++        } else {
++          const isAnimating = prevAnimationName !== currentAnimationName;
++          if (wasPresent && isAnimating) {
++            send("ANIMATION_OUT");
++          } else {
++            send("UNMOUNT");
++          }
+         }
+       }
+       prevPresentRef.current = present;
+@@ -151,9 +153,7 @@ function usePresence(present) {
+         animationCleanupRef.current?.();
+         animationCleanupRef.current = void 0;
+         if (node) {
+-          const styles = getOwnerWindow(node).getComputedStyle(node);
+-          stylesRef.current = styles;
+-          mountAnimationNameRef.current = getAnimationName(styles);
++          stylesRef.current = getOwnerWindow(node).getComputedStyle(node);
+           animationCleanupRef.current = subscribeToAnimation(node);
+         } else {
+           stylesRef.current = null;

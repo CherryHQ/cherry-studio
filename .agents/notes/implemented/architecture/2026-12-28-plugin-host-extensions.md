@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
+The [plugin discovery decision](../feature/2026-12-30-official-plugin-discovery.md) moves browsing to Discover and supplies release information before download. This note retains the consent and activation boundary.
+
 The [first-release decision](../simplification/2026-12-29-plugin-contribution-declarations.md) removes the unused GitHub UI entry and gives the Worker ID one source. The [page decision](../simplification/2026-12-30-official-plugin-page-entry.md) gives destinations to the plugin. Explicit placements, verified artwork and user preferences remain required.
 
 The [online update decision](2026-12-29-official-plugin-online-updates.md) adds offers for installed plugins while preserving the first-install flow, explicit placement and user preferences.
@@ -25,8 +27,8 @@ The following observations describe the baseline at `bf2119fcb98f`. The [built-i
 | Pass the original workspace `order`, badge `defaultVisible`, settings `descriptionKey` or a panel through the [publication schema](../../../../src/shared/utils/pluginSurfaces.ts). | Each is rejected. The [adapter](../../../../src/renderer/components/plugins/surfaceModule.tsx) enables the badge and derives a panel from `summary ?? header`. The panel loses its independent title, workspace condition and overview shortcut. |
 | Compare Git (10) with GitHub (20) after packaging drops GitHub's order. | [Registration](../../../../src/renderer/services/plugins/pluginActivation.ts) defaults to 100. The [wizard](../../../../src/renderer/components/resourceCatalog/dialogs/workspace/WorkspaceCreateDialog.tsx) sorts again with 0. |
 | Inspect the regular and Worker archives, then try a badge with `routes: []`. | Both [builds](../../../../plugins/github/vite.config.ts) omit SVGs. The locale filter also drops `plugin.description` and `setup.*`. Empty routes fail validation. Inventing a route requires a matching HTML file in [SurfacePublication](../../../../src/main/services/plugins/SurfacePublication.ts). |
-| Open the picker with the CLI missing, then with the user signed out. | Both become the same failure. [WorkspaceSource](../../../../src/renderer/components/plugins/WorkspaceSource.tsx) offers only Retry. The packaged settings form also loses the [status card](../../../../plugins/github/src/ui/GitHubSettingsCard.tsx). |
-| Compare a private repository and the PR badge with the [built-in picker](../../../../plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) and [badge](../../../../plugins/github/src/ui/GitHubPrSidebarBadge.tsx). | The packaged choice drops the owner avatar, privacy marker and suggested project icon. The badge reduces the review to a status label and tone. |
+| Open the picker with the CLI missing, then with the user signed out. | Both become the same failure. [WorkspaceSource](../../../../src/renderer/components/plugins/WorkspaceSource.tsx) offers only Retry. The packaged settings form also loses the [status card](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/GitHubSettingsCard.tsx). |
+| Compare a private repository and the PR badge with the [built-in picker](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) and [badge](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/GitHubPrSidebarBadge.tsx). | The packaged choice drops the owner avatar, privacy marker and suggested project icon. The badge reduces the review to a status label and tone. |
 
 ## Bounded context and domain model
 
@@ -88,7 +90,7 @@ A GitHub glyph in GenUI would leave ordering and settings broken. Mapping built-
 
 ### Share the existing slot contract
 
-Built-in plugins keep `defineSlot`, [domain slot tokens](../../../../packages/plugin-sdk/src/ui/agent/index.ts) and `ctx.slots.register`. The [server declaration](../../../../packages/plugin-sdk/src/server/surfaces.ts) shares [serializable slot fields](../../../../packages/protocol/src/domain/pluginSlots.ts) with them under the [SDK ownership rules](../../../../packages/plugin-sdk/README.md). The [registry](../../../../src/renderer/services/plugins/uiContributions.ts) applies user overrides. React components, resolvers and service callbacks stay with their executors.
+Built-in plugins keep `defineSlot`, [domain slot tokens](../../../../src/renderer/utils/agentPluginSlots.ts) and `ctx.slots.register`. The [server declaration](../../../../packages/plugin-sdk/src/server/surfaces.ts) shares [serializable slot fields](../../../../packages/protocol/src/domain/pluginSlots.ts) with them under the [SDK ownership rules](../../../../packages/plugin-sdk/README.md). The [registry](../../../../src/renderer/services/plugins/uiContributions.ts) applies user overrides. React components, resolvers and service callbacks stay with their executors.
 
 The server registers one group. The window attaches host-owned renderers to existing tokens. Only data crosses IPC. The following subset uses the package logo by default.
 
@@ -122,9 +124,9 @@ Pins, badge choices and overview layout stay scoped to their original plugin and
 
 ### Install by explicit choice
 
-Opening the [official catalog](../../../../src/renderer/components/extensions/OfficialPluginInstaller.tsx) asks main to verify the signed index against the host pin. It lists unrevoked releases compatible with the desktop, SDK, platform and channel. An unavailable index blocks new installations. An enabled package may resume offline after local verification. Startup and ordinary settings visits never fetch a package.
+Opening the [official catalog](../../../../src/renderer/pages/marketplace/MarketplacePlugins.tsx) asks main to verify the signed index against the host pin. It lists unrevoked releases compatible with the desktop, SDK, platform and channel. An unavailable index blocks new installations. An enabled package may resume offline after local verification. Startup and ordinary settings visits never fetch a package.
 
-Users see the ID, version and size before authorizing the download. Main chooses the source, verifies the bytes and returns a short-lived permission preview bound to the requesting window. Cancellation drops that preview. Installation requires a second confirmation of the same release and capabilities. The installed plugin starts disabled. The user's Enable switch starts the server for the first time. Normal startup recovery applies thereafter. Workers need separate approval. The renderer cannot select a key, an arbitrary URL or an executable.
+Users see an Official badge, version and size before downloading. The permission review shows the verified plugin ID before installation. Main chooses the source, verifies the bytes and returns a short-lived permission preview bound to the requesting window. Cancellation drops that preview. Installation requires a second confirmation of the same release and capabilities. The installed plugin starts disabled. The user's Enable switch starts the server for the first time. Normal startup recovery applies thereafter. Workers need separate approval. The renderer cannot select a key, an arbitrary URL or an executable.
 
 ## Consequences
 

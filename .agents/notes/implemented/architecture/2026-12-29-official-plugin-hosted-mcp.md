@@ -89,14 +89,16 @@ The [built-in tool catalog](./2026-12-24-agent-builtin-plugin-tool-catalog.md) l
 `ctx.registerMcpServer(key, factory)` is the sole Server registration entry point for hosted MCP. The [GitHub entry](../../../../plugins/github/src/server/official.ts) registers `review` once during `setup(ctx)` using the adapter it shares with the review page.
 
 ```ts
-ctx.registerMcpServer('review', () => createReviewServer(adapter))
+ctx.registerMcpServer('review', () => createReviewServer(adapter, ctx.version))
 ```
 
 The host supplies `pluginId` from the verified activation. The key identifies the server even when its tools change. The method returns a disposable owned by that activation. Main resolves the live factory and creates one instance per connection on demand using the [in-process transport](../../../../src/main/ai/mcp/connections/InProcessMcpConnection.ts). Only the host supplies the call scope and cancellation signal. Never keep a mutable current session on the shared adapter. No extra process, listening port or UI Worker is needed.
 
 The server defines each tool once. Keep hosted server keys and tool lists out of the official manifest and the built-in tool catalog. If `tools/list` fails, preserve the mount and retry discovery against the current registration. Never serve tools cached from a previous activation.
 
-GitHub's [read-only tool](../../../../plugins/github/src/server/reviewMcp.ts) `get_pull_request` accepts only a PR number. Resolve the repository and Git host from the session workspace and verify the account through the [GitHub adapter](../../../../plugins/github/src/server/githubAdapter.ts). Return the PR number, title and state. Reject an ambiguous repository or a changed account. Keep page RPC independent. Resources, Prompts, Apps, Tasks and Events remain deferred for official packages.
+GitHub's [read-only tool](../../../../plugins/github/src/server/reviewMcp.ts) `get_pull_request` accepts only a PR number. Request roots inside the handler and resolve the repository and Git host from the session worktree and verify the account through the [GitHub adapter](../../../../plugins/github/src/server/githubAdapter.ts). Return the PR number, title and state. Reject an ambiguous repository or a changed account. Keep page RPC independent. MCP Apps remain outside this integration.
+
+The [standard Server decision](./2026-12-30-official-plugin-mcp-server.md) defines the shared MCP types and negotiation for Tools, Events, Skills, Tasks, Resources and Prompts. This decision continues to own registration, Agent selection, inheritance, approval and revocation.
 
 ## Compatibility and migration
 

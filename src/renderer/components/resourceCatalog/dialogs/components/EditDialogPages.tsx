@@ -103,7 +103,12 @@ export function EditDialogPageShell<TValues extends FieldValues>({
             </div>
             <ScrollArea
               className="min-h-0 flex-1"
-              viewportProps={{ ref: scrollRef }}
+              viewportProps={{
+                ref: scrollRef,
+                tabIndex: 0,
+                role: 'region',
+                'aria-label': title
+              }}
               contentProps={{ className: cn('px-5 pt-4 pb-2', fill && 'flex h-full flex-col') }}>
               {children}
             </ScrollArea>
