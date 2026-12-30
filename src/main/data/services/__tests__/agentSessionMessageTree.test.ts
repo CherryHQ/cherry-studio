@@ -21,6 +21,7 @@ import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
 import { LocalInvariantError } from '@main/utils/LocalInvariantError'
 import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
 import { isDeferredToolOutput } from '@shared/ai/transport'
+import { ErrorCode } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 // Catch lost branches, orphaned descendants, and output retargeted by a later UI selection.
@@ -646,7 +647,15 @@ describe('Agent message tree', () => {
       expected: ['accepted'],
       turnRef: response.id
     })
-    expect(() => service.deleteSessionMessage(sessionId, senderHead.id)).toThrow()
+    expect(() => service.deleteSessionMessage(sessionId, senderHead.id)).toThrow(
+      expect.objectContaining({
+        code: ErrorCode.RESOURCE_LOCKED,
+        status: 423,
+        details: { resource: 'Message', id: senderHead.id, lockedBy: 'native input binding' }
+      })
+    )
+    expect(service.getSessionMessage(sessionId, senderHead.id).id).toBe(senderHead.id)
+    expect(service.getSessionMessage('receiver', request.id).id).toBe(request.id)
     const result = service.finalizeSessionDelivery({
       requestSessionId: 'receiver',
       requestMessageId: request.id,
