@@ -2696,4 +2696,68 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
   expect(sentInputs[7].input.contextMode).toBe('delta')
   expect(sentInputs[7].input.contextPlacement).toBe('prepend')
   expect(JSON.stringify(sentInputs[7].input.context)).toContain('Compare both workspace logs')
+
+  // 9. Context-usage cache fallback is strictly scoped by (contextId, modelId, epoch) and never borrows
+  // a session-wide reading from another retained or secondary-root context when live usage is unknown.
+  const foreignUsage = {
+    model: 'small-64k',
+    revision: 'rev-foreign',
+    contextWindow: 64_000,
+    used: { tokens: 5_000, precision: 'estimated' as const },
+    basis: 'current-context' as const
+  }
+  const ownUsage = {
+    model: 'small-64k',
+    revision: 'rev-own',
+    contextWindow: 64_000,
+    used: { tokens: 55_000, precision: 'estimated' as const },
+    basis: 'current-context' as const
+  }
+  MockApplicationUtils.setService('CacheService', {
+    getShared: () => ({
+      sessionId: 'roll-session',
+      modelId: 'test::small-64k',
+      result: { status: 'confirmed', value: foreignUsage }
+    }),
+    setShared: () => {},
+    deleteShared: () => {}
+  })
+  const entryStub = {
+    sessionId: 'roll-session',
+    agentType: 'pi-durable',
+    modelId: 'test::small-64k',
+    contextUsageEpoch: 1
+  } as never
+  const unknownConn = {
+    contextId: 'ctx-foreground-isolated',
+    getContextUsage: async () => ({ status: 'unknown' as const, error: { code: 'unavailable', message: 'busy' } })
+  } as never
+  // Session-wide CacheService holds `foreignUsage`, but `ctx-foreground-isolated` has no reading of its own -> undefined!
+  await expect(service['readConfirmedContextUsage'](entryStub, unknownConn, 'test::small-64k')).resolves.toBeUndefined()
+
+  // Recording a live confirmed reading for `ctx-foreground-isolated` caches it for that exact context & epoch.
+  const liveConn = {
+    contextId: 'ctx-foreground-isolated',
+    getContextUsage: async () => ({ status: 'confirmed' as const, value: ownUsage })
+  } as never
+  await expect(service['readConfirmedContextUsage'](entryStub, liveConn, 'test::small-64k')).resolves.toEqual(ownUsage)
+  await expect(service['readConfirmedContextUsage'](entryStub, unknownConn, 'test::small-64k')).resolves.toEqual(
+    ownUsage
+  )
+
+  // A different contextId or bumped contextUsageEpoch never borrows `ctx-foreground-isolated`'s cached reading.
+  const otherConn = {
+    contextId: 'ctx-other-branch',
+    getContextUsage: async () => ({ status: 'unknown' as const, error: { code: 'unavailable', message: 'busy' } })
+  } as never
+  await expect(service['readConfirmedContextUsage'](entryStub, otherConn, 'test::small-64k')).resolves.toBeUndefined()
+  const bumpedEntry = {
+    sessionId: 'roll-session',
+    agentType: 'pi-durable',
+    modelId: 'test::small-64k',
+    contextUsageEpoch: 2
+  } as never
+  await expect(
+    service['readConfirmedContextUsage'](bumpedEntry, unknownConn, 'test::small-64k')
+  ).resolves.toBeUndefined()
 })

@@ -769,6 +769,10 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly entries = new Map<string, AgentSessionRuntimeEntry>()
   /** Calibrated runtime static overhead (tokens) keyed by backend + workspace from confirmed ThreadContextUsage breakdowns. */
   private readonly observedRuntimeOverhead = new Map<string, number>()
+  private readonly confirmedContextUsageByContext = new Map<
+    string,
+    { readonly modelId?: string; readonly epoch: number; readonly usage: ThreadContextUsage }
+  >()
   private readonly closingSessions = new Map<
     string,
     { promise: Promise<void>; resumeToken?: string; branchHead?: string; entry?: AgentSessionRuntimeEntry }
@@ -5275,6 +5279,9 @@ export class AgentSessionRuntimeService extends BaseService {
   private invalidateContextUsage(entry: AgentSessionRuntimeEntry, options?: { clearPersisted?: boolean }): void {
     entry.prediction?.controller.abort()
     entry.contextUsageEpoch = (entry.contextUsageEpoch ?? 0) + 1
+    const contextId = this.currentConnection(entry)?.contextId
+    if (contextId) this.confirmedContextUsageByContext.delete(contextId)
+    if (this.entries.get(entry.sessionId) !== entry) return
     application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId))
     if (options?.clearPersisted) {
       try {
@@ -5300,7 +5307,16 @@ export class AgentSessionRuntimeService extends BaseService {
     if (entry.contextUsageModel !== entry.modelId) return
     if (result.status === 'confirmed') {
       this.recordObservedRuntimeOverhead(entry, result.value)
+      const contextId = this.currentConnection(entry)?.contextId
+      if (contextId) {
+        this.confirmedContextUsageByContext.set(contextId, {
+          modelId: entry.modelId,
+          epoch: entry.contextUsageEpoch ?? 0,
+          usage: result.value
+        })
+      }
     }
+    if (this.entries.get(entry.sessionId) !== entry) return
     const snapshot = {
       modelId: entry.modelId,
       sessionId: entry.sessionId,
@@ -5374,13 +5390,19 @@ export class AgentSessionRuntimeService extends BaseService {
     const liveUsage = await connection.getContextUsage?.().catch(() => undefined)
     if (liveUsage?.status === 'confirmed') {
       this.recordObservedRuntimeOverhead(entry, liveUsage.value)
+      if (connection.contextId) {
+        this.confirmedContextUsageByContext.set(connection.contextId, {
+          modelId: effectiveModelId,
+          epoch: entry.contextUsageEpoch ?? 0,
+          usage: liveUsage.value
+        })
+      }
       return liveUsage.value
     }
-    const cachedUsage = application
-      .get('CacheService')
-      .getShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId))
-    if (cachedUsage?.result.status === 'confirmed' && cachedUsage.modelId === effectiveModelId) {
-      return cachedUsage.result.value
+    if (!connection.contextId) return undefined
+    const cached = this.confirmedContextUsageByContext.get(connection.contextId)
+    if (cached && cached.modelId === effectiveModelId && cached.epoch === (entry.contextUsageEpoch ?? 0)) {
+      return cached.usage
     }
     return undefined
   }
