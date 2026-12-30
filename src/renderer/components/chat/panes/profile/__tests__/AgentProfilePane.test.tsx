@@ -55,14 +55,14 @@ const task = (id: string, agentId: string, name: string, enabled = true): Schedu
     status: enabled ? 'active' : 'paused'
   }) as unknown as ScheduledTaskEntity
 
-function serveAgentData({ tasks = [] }: { tasks?: ScheduledTaskEntity[] } = {}) {
+function serveAgentData({ tasks = [], channels = [] }: { tasks?: ScheduledTaskEntity[]; channels?: unknown[] } = {}) {
   serveQueries({
     '/agents/:agentId': ({ params }) => (params?.agentId === agent.id ? agent : undefined),
     '/agents/:agentId/tasks': ({ params }) => {
       const items = tasks.filter((item) => item.agentId === params?.agentId)
       return { items, total: items.length, page: 1 }
     },
-    '/agent-channels': () => [],
+    '/agent-channels': () => channels,
     '/mcp-servers': () => ({ items: [], total: 0, page: 1 }),
     [`/models/${DEFAULT_MODEL_ID}`]: () => ({ id: DEFAULT_MODEL_ID, name: 'GPT-5' })
   })
@@ -135,6 +135,24 @@ describe('AgentProfilePane', () => {
     expect(screen.getByRole('heading', { name: 'Code Reviewer' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Choose avatar' })).not.toBeInTheDocument()
     expect(screen.queryByText('🍉')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['assistant', true],
+    ['support', false],
+    [undefined, false]
+  ] as const)('says who can have the Agent run commands in its channels (role %s: %s)', async (role, shown) => {
+    agent = createAgent(role ? { builtin_role: role } : {})
+    serveAgentData({
+      channels: [{ id: 'c1', agentId: agent.id, name: 'Team bot', type: 'telegram', config: {}, isActive: false }]
+    })
+    renderInRightPane(<AgentProfilePane agentId={agent.id} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Channels' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Manage Team bot' }))
+
+    expect(await screen.findByText('Channel Permission Mode')).toBeInTheDocument()
+    expect(screen.queryAllByText(/have Cherry Assistant run commands/)).toHaveLength(shown ? 1 : 0)
   })
 
   it('shows every supported platform in Channels for an Agent with no accounts', () => {

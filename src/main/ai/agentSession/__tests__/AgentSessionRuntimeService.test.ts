@@ -2987,6 +2987,23 @@ describe('AgentSessionRuntimeService', () => {
       expect(service.getInteractionState('session-1').currentTurn).toBe('headless')
     })
 
+    it('keeps the mode of a queued channel message when its turn starts', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      service.enqueueUserMessage('session-1', userMessage('user-2'), {
+        headless: true,
+        permissionModeOverride: 'default'
+      })
+
+      service.markTurnTerminal('session-1', 'success')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(getEntry(service).currentTurn).toMatchObject({
+        userMessage: { id: 'user-2' },
+        permissionModeOverride: 'default'
+      })
+    })
+
     it('reports current-turn attachment paths for read-only approval roots', () => {
       const service = new AgentSessionRuntimeService()
       const attachment = path.join(tmpdir(), 'photo.jpg')
@@ -3247,6 +3264,28 @@ describe('AgentSessionRuntimeService', () => {
         await service.closeSession('session-1')
       }
     )
+
+    // Catches a runtime that falls back to the Agent's own mode, which may run commands unasked.
+    it('connects and reconciles a channel turn in the mode stored on the channel', async () => {
+      const events = createAsyncQueue<AgentRuntimeEvent>()
+      const connection = {
+        events: events.iterable,
+        send: vi.fn(),
+        close: vi.fn(async () => events.end()),
+        reconcile: vi.fn().mockResolvedValue('current')
+      }
+      const connect = vi.fn().mockResolvedValue(connection)
+      runtimeDriverRegistry.register({ type: 'test-runtime', connect, validateSession: vi.fn() })
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn({ ...baseTurnInput, headless: true, permissionModeOverride: 'default' })
+      const entry = getEntry(service)
+
+      await expect((service as any).ensureConnection(entry)).resolves.toBe(true)
+      expect(connect).toHaveBeenCalledWith(expect.objectContaining({ permissionModeOverride: 'default' }))
+      await expect((service as any).ensureConnection(entry)).resolves.toBe(true)
+      expect(connection.reconcile).toHaveBeenCalledWith(expect.objectContaining({ permissionModeOverride: 'default' }))
+      await service.closeSession('session-1')
+    })
 
     it.each([true, false])(
       'preserves the active run interaction mode across placed steer (headless: %s)',
