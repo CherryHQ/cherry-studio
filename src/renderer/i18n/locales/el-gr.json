@@ -224,6 +224,8 @@
   "agent.edit_resend.label": "Επεξεργασία και επαναποστολή",
   "agent.edit_resend.save": "Αποθήκευση και επαναποστολή",
   "agent.edit_resend.warning": "Αντικαθιστά αυτό το μήνυμα και διαγράφει όλα τα επόμενα μηνύματα. Τα αρχεία δεν επαναφέρονται.",
+  "agent.guide.choices": "Επόμενο βήμα",
+  "agent.guide.typing": "Πληκτρολογεί",
   "agent.home.welcome_title": "Τι θα συζητήσουμε σήμερα;",
   "agent.icon.type": "Εικονίδιο Πράκτορα",
   "agent.import.description": "Εισαγάγετε ένα ZIP DeepSeek σε έναν νέο πράκτορα DeepSeek. Το κλείσιμο αυτού του διαλόγου δεν σταματά την εισαγωγή.",

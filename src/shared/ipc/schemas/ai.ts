@@ -25,6 +25,7 @@ import {
   type LocalAgentDetection
 } from '@shared/ai/localAgent'
 import type { ProjectionNotification, MessageProjectionView, ProjectionTarget } from '@shared/ai/messageProjection'
+import { NEW_USER_GUIDE_STEPS, type NewUserGuideView } from '@shared/ai/newUserGuide'
 import { ProfileStarterModeSchema, ProfileStartersSchema } from '@shared/ai/profileStarters'
 import type {
   AiStreamAttachResponse,
@@ -427,6 +428,25 @@ export const aiRequestSchemas = {
   'ai.claude_code.binary.status': defineRoute({ input: z.void(), output: z.custom<ClaudeCodeBinaryStatus>() }),
   'ai.claude_code.binary.ensure': defineRoute({ input: z.void(), output: z.custom<ClaudeCodeBinaryStatus>() }),
   'ai.claude_code.binary.retry': defineRoute({ input: z.void(), output: z.custom<ClaudeCodeBinaryStatus>() }),
+  /** Onboarding ended with a Cherry Cloud sign-in. Main decides whether the new-user guide starts. */
+  'ai.agent.guide.prepare': defineRoute({ input: z.void(), output: z.void() }),
+  'ai.agent.guide.get': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1) }),
+    output: z.custom<NewUserGuideView | null>()
+  }),
+  'ai.agent.guide.greet': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1) }),
+    output: z.custom<NewUserGuideView | null>()
+  }),
+  /** Takes identifiers only: the text of a preset line always comes from Main. Returns whether the choice counted. */
+  'ai.agent.guide.choose': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      step: z.number().int().nonnegative(),
+      choice: z.enum(NEW_USER_GUIDE_STEPS)
+    }),
+    output: z.boolean()
+  }),
   'ai.agent.attachment_selections.list': defineRoute({
     input: z.object({ sessionId: z.string() }),
     output: z.custom<AgentAttachmentSelection[]>()
@@ -1089,6 +1109,7 @@ export type AiEventSchemas = {
   'ai.projection.changed': { subscriptionId: string; update: ProjectionNotification }
   'ai.claude_code.binary.changed': ClaudeCodeBinaryStatus
   'ai.agent.attachment_selections.changed': { sessionId: string }
+  'ai.agent.guide.changed': { sessionId: string }
   'ai.stream.chunk': StreamChunkPayload
   'ai.stream.done': StreamDonePayload
   'ai.stream.error': StreamErrorPayload

@@ -224,6 +224,8 @@
   "agent.edit_resend.label": "Sửa và gửi lại",
   "agent.edit_resend.save": "Lưu và gửi lại",
   "agent.edit_resend.warning": "Thay thế tin nhắn này và xóa tất cả tin nhắn phía sau. Các tệp không được khôi phục.",
+  "agent.guide.choices": "Làm gì tiếp theo",
+  "agent.guide.typing": "Đang nhập",
   "agent.home.welcome_title": "Hôm nay chúng ta sẽ nói về điều gì?",
   "agent.icon.type": "Biểu tượng Agent",
   "agent.import.description": "Nhập tệp ZIP DeepSeek vào một tác nhân DeepSeek mới. Đóng hộp thoại này không dừng quá trình nhập.",

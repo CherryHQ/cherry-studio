@@ -224,6 +224,8 @@
   "agent.edit_resend.label": "編輯重發",
   "agent.edit_resend.save": "儲存並重發",
   "agent.edit_resend.warning": "取代這則訊息並刪除其後續訊息，已修改的檔案不會還原。",
+  "agent.guide.choices": "接下來做什麼",
+  "agent.guide.typing": "正在輸入",
   "agent.home.welcome_title": "今天要做些什麼？",
   "agent.icon.type": "智能體圖示",
   "agent.import.description": "將 DeepSeek ZIP 匯入新建的 DeepSeek 智能體。關閉此對話框不會停止匯入。",

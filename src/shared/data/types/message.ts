@@ -176,6 +176,8 @@ export interface MessageData {
   localSessionCost?: AgentSessionCostSnapshot
   /** Main-authored trusted wakeup marker for non-delivery (standing) autonomous triggers. */
   wakeupKind?: 'mcp-task' | 'mcp-events'
+  /** Main-authored line of the new-user guide. No run produced it, but the model receives it as earlier history. */
+  guideLine?: true
 }
 
 // ── Cherry-specific UI message types ────────────────────────────────
@@ -245,6 +247,8 @@ export interface CherryUIMessageMetadata {
   delivery?: AgentSessionDelivery
   /** Trusted wakeup marker mirrored from delivery or standing-trigger user data. */
   wakeupKind?: 'mcp-task' | 'mcp-events'
+  /** Preset line of the new-user guide, mirrored from the stored data. */
+  guideLine?: true
   /** Why a runtime opened this assistant turn with no user message (goal round, background work). */
   turnOrigin?: AutonomousTurnOrigin
 }
@@ -443,6 +447,7 @@ export const MessageDataSchema = z.custom<MessageData>((value) => {
     return false
   if (v.localTurnUsage !== undefined && !LocalAgentTurnUsageSchema.safeParse(v.localTurnUsage).success) return false
   if (v.wakeupKind !== undefined && v.wakeupKind !== 'mcp-task' && v.wakeupKind !== 'mcp-events') return false
+  if (v.guideLine !== undefined && v.guideLine !== true) return false
   if (v.modelSelection !== undefined && v.modelSelection !== 'default' && v.modelSelection !== 'explicit') return false
   if (v.turnOptions !== undefined) {
     if (typeof v.turnOptions !== 'object' || v.turnOptions === null || Array.isArray(v.turnOptions)) return false

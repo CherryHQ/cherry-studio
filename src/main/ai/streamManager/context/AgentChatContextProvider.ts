@@ -20,6 +20,7 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
+import { acceptNewUserGuideSendTx } from '@data/services/newUserGuideProgress'
 import { providerService } from '@data/services/ProviderService'
 import { reserveLocalBranchTx } from '@main/ai/agentSession/localContext'
 import { resolveTargetAgentRuntime } from '@main/ai/agentSession/sessionTransition'
@@ -342,6 +343,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     )
     if (validated.resendUnsent)
       agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, validated.resendUnsent)
+    acceptNewUserGuideSendTx(tx, validated.sessionId)
     return {
       validated,
       assistantMessageId,

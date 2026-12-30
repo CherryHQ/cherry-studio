@@ -26,6 +26,7 @@ import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { modelService } from '@data/services/ModelService'
+import { endNewUserGuideTx } from '@data/services/newUserGuideProgress'
 import { pinService } from '@data/services/PinService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { promptService } from '@data/services/PromptService'
@@ -1266,6 +1267,7 @@ export class AgentService {
         }
       }
     })()
+    endNewUserGuideTx(tx, result.sessionImpact?.sessionIds ?? [])
     return {
       deleted: result.rowsAffected > 0,
       permanent,

@@ -484,6 +484,11 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
     }
   },
+  'ai.agent.guide.prepare': async () => application.get('NewUserGuideService').prepare(),
+  'ai.agent.guide.get': async ({ sessionId }) => application.get('NewUserGuideService').getView(sessionId),
+  'ai.agent.guide.greet': ({ sessionId }) => application.get('NewUserGuideService').greet(sessionId),
+  'ai.agent.guide.choose': ({ sessionId, step, choice }) =>
+    application.get('NewUserGuideService').choose(sessionId, step, choice),
   'ai.agent.attachment_selections.list': ({ sessionId }) =>
     application.get('AttachmentPresenceService').list(sessionId),
   'ai.agent.sessions.delete': ({ agentId }) =>

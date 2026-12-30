@@ -224,6 +224,8 @@
   "agent.edit_resend.label": "Upravit a znovu odeslat",
   "agent.edit_resend.save": "Uložit a znovu odeslat",
   "agent.edit_resend.warning": "Nahradí tuto zprávu a smaže vše, co následuje. Soubory se neobnoví.",
+  "agent.guide.choices": "Co dál",
+  "agent.guide.typing": "Píše",
   "agent.home.welcome_title": "Na čem dnes budeme pracovat?",
   "agent.icon.type": "Ikona agenta",
   "agent.import.description": "Importujte ZIP DeepSeek do nového agenta DeepSeek. Zavření tohoto dialogu import nezastaví.",

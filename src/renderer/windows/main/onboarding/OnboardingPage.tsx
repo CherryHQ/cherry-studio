@@ -202,6 +202,8 @@ export default function OnboardingPage() {
         await updateSeededAgentModels(modelId)
         if (expectedStatus.scopeId !== cloudStatusRef.current?.scopeId) return
         await updateOnboardingPreferences({ providerSetupStatus: 'skipped' })
+        // The Work page may already be open by now; it is told when the guide is ready.
+        void ipcApi.request('ai.agent.guide.prepare').catch(() => undefined)
       } catch {
         if (expectedStatus.scopeId === cloudStatusRef.current?.scopeId) {
           toast.error(t('onboarding.toast.complete_failed'))

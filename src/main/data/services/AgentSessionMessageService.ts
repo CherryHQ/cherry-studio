@@ -258,6 +258,7 @@ function mapRunHistoryRow(row: {
   nativePlaced: number | null
   locallyHandled: number | null
   importedHistory: number | null
+  guideLine: number | null
 }): RunHistoryRow {
   return {
     id: row.id,
@@ -273,7 +274,8 @@ function mapRunHistoryRow(row: {
     data: {
       nativePlaced: row.nativePlaced ? true : undefined,
       locallyHandled: row.locallyHandled ? true : undefined,
-      importedHistory: row.importedHistory ? true : undefined
+      importedHistory: row.importedHistory ? true : undefined,
+      guideLine: row.guideLine ? true : undefined
     }
   }
 }
@@ -292,8 +294,14 @@ function runHistoryRowColumns() {
     hasDelivery: sql<number>`CASE WHEN ${sessionMessagesTable.delivery} IS NOT NULL THEN 1 ELSE 0 END`,
     nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
     locallyHandled: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.locallyHandled')`,
-    importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`
+    importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`,
+    guideLine: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.guideLine')`
   }
+}
+
+/** Leaves out lines of the new-user guide, which do not make a conversation used. */
+function isNotGuideLineSql(): SQL {
+  return sql`json_extract(${sessionMessagesTable.data}, '$.guideLine') IS NULL`
 }
 
 function isUnplacedRunInputCandidate(row: RunHistoryRow): boolean {
@@ -2240,6 +2248,7 @@ export class AgentSessionMessageService {
       nativePlaced: number | null
       locallyHandled: number | null
       importedHistory: number | null
+      guideLine: number | null
     }>(sql`
       WITH RECURSIVE walk(
         id,
@@ -2255,6 +2264,7 @@ export class AgentSessionMessageService {
         native_placed,
         locally_handled,
         imported_history,
+        guide_line,
         depth
       ) AS (
         SELECT
@@ -2271,6 +2281,7 @@ export class AgentSessionMessageService {
           json_extract(data, '$.nativePlaced'),
           json_extract(data, '$.locallyHandled'),
           json_extract(data, '$.importedHistory'),
+          json_extract(data, '$.guideLine'),
           0
         FROM agent_session_message
         WHERE session_id = ${sessionId} AND id = ${startId}
@@ -2290,6 +2301,7 @@ export class AgentSessionMessageService {
           json_extract(m.data, '$.nativePlaced'),
           json_extract(m.data, '$.locallyHandled'),
           json_extract(m.data, '$.importedHistory'),
+          json_extract(m.data, '$.guideLine'),
           w.depth + 1
         FROM walk w
         JOIN agent_session_message m ON m.session_id = ${sessionId} AND m.id = w.parent_id
@@ -2308,7 +2320,8 @@ export class AgentSessionMessageService {
         has_delivery AS hasDelivery,
         native_placed AS nativePlaced,
         locally_handled AS locallyHandled,
-        imported_history AS importedHistory
+        imported_history AS importedHistory,
+        guide_line AS guideLine
       FROM walk
     `)
     if (raw.length === 0) return { rows: [], reachedEnd: true }
@@ -3098,6 +3111,7 @@ export class AgentSessionMessageService {
   /**
    * Lightweight existence check used to distinguish an untouched session's
    * initial turn without loading a potentially large message payload.
+   * Lines of the new-user guide do not count.
    */
   hasSessionMessages(sessionId: string, excludingMessageId?: string): boolean {
     const database = application.get('DbService').getDb()
@@ -3109,6 +3123,7 @@ export class AgentSessionMessageService {
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
             ne(sessionMessagesTable.role, 'root'),
+            isNotGuideLineSql(),
             excludingMessageId ? ne(sessionMessagesTable.id, excludingMessageId) : undefined
           )
         )
@@ -3255,6 +3270,7 @@ export class AgentSessionMessageService {
           eq(sessionMessagesTable.role, 'user'),
           inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)),
           sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`,
+          isNotGuideLineSql(),
           not(isCodexSetupMessageSql())
         )
       )
@@ -4167,6 +4183,8 @@ export class AgentSessionMessageService {
       if (existing.data.localTurnUsage) mergedData.localTurnUsage = existing.data.localTurnUsage
       delete mergedData.localSessionCost
       if (existing.data.localSessionCost) mergedData.localSessionCost = existing.data.localSessionCost
+      delete mergedData.guideLine
+      if (existing.data.guideLine) mergedData.guideLine = true
       if (existing.data.deliveryReplyAnchor) mergedData.deliveryReplyAnchor = existing.data.deliveryReplyAnchor
       this.invalidateForkPrefixTx(tx, sessionId, messageId)
       const incomingBody = MessagePartBody.fromFreshParts(mergedData.parts ?? [])
@@ -4889,6 +4907,7 @@ export class AgentSessionMessageService {
       if (existingRow.data.nativePlaced) data.nativePlaced = true
       if (existingRow.data.locallyHandled) data.locallyHandled = true
       if (existingRow.data.stagedFollowup) data.stagedFollowup = true
+      if (existingRow.data.guideLine) data.guideLine = true
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
         sessionId,
         messageId,

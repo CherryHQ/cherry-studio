@@ -224,6 +224,8 @@
   "agent.edit_resend.label": "Edit and resend",
   "agent.edit_resend.save": "Save and resend",
   "agent.edit_resend.warning": "Replaces this message and deletes everything after it. Files are not restored.",
+  "agent.guide.choices": "What to do next",
+  "agent.guide.typing": "Typing",
   "agent.home.welcome_title": "What should we work on today?",
   "agent.icon.type": "Agent Icon",
   "agent.import.description": "Import a DeepSeek ZIP into a new DeepSeek Agent. Closing this dialog does not stop an import.",

@@ -224,6 +224,8 @@
   "agent.edit_resend.label": "Editează și retrimite",
   "agent.edit_resend.save": "Salvează și retrimite",
   "agent.edit_resend.warning": "Înlocuiește acest mesaj și șterge toate mesajele următoare. Fișierele nu sunt restaurate.",
+  "agent.guide.choices": "Ce urmează",
+  "agent.guide.typing": "Scrie",
   "agent.home.welcome_title": "Despre ce să vorbim astăzi?",
   "agent.icon.type": "Pictogramă Agent",
   "agent.import.description": "Importați un ZIP DeepSeek într-un agent DeepSeek nou. Închiderea acestui dialog nu oprește importul.",

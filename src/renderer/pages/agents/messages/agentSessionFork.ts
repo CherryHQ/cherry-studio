@@ -10,6 +10,7 @@ export function agentSessionForkAvailability(
   message: MessageListItem,
   actions?: AgentSessionHistoryActions
 ): ActionAvailabilityInput {
+  if (message.isGuideLine) return false
   if (message.role === 'user') {
     if (actions?.fork !== null) return false
     return { visible: true, enabled: true }

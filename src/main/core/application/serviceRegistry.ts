@@ -29,6 +29,7 @@ import { McpAppViewService } from '@main/ai/mcp/McpAppViewService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
+import { NewUserGuideService } from '@main/ai/newUserGuide/NewUserGuideService'
 import { ClaudeCodeTraceBridgeService, NodeTraceService, TraceStorageService } from '@main/ai/observability'
 import { RedactionRetentionService } from '@main/ai/redaction/RedactionRetentionService'
 import {
@@ -245,6 +246,7 @@ export const services = {
   AgentTaskNotificationService,
   AgentTaskNotificationDispatchService,
   AgentSessionDeliveryService,
+  NewUserGuideService,
   AgentJobsService,
   AgentLifecycleService,
   ChannelManager,

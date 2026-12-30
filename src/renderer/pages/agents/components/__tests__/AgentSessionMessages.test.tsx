@@ -10,7 +10,7 @@ import AgentSessionMessages from '../AgentSessionMessages'
 const useAgentMessageListProviderValueMock = vi.hoisted(() =>
   vi.fn((_params: unknown) => ({ state: {}, actions: {}, meta: {} }))
 )
-const ipcRequestMock = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)))
+const ipcRequestMock = vi.hoisted(() => vi.fn((): Promise<unknown> => Promise.resolve(undefined)))
 const ipcListenMock = vi.hoisted(() =>
   vi.fn<
     (
@@ -117,6 +117,30 @@ describe('AgentSessionMessages', () => {
         })
       })
     )
+  })
+
+  it('ends the list with the choices of the new-user guide and expands the steps of its task', async () => {
+    ipcRequestMock.mockResolvedValueOnce([])
+    const guide = {
+      messages: [],
+      isTyping: false,
+      choices: [{ id: 'leave' as const, label: 'Leave it for now' }],
+      isTaskSent: true,
+      choose: vi.fn(),
+      dismiss: vi.fn()
+    }
+    const props = { agentId: 'agent-1', sessionId: 'session-1', messages: [], partsByMessageId: {}, isLoading: false }
+    const { rerender } = render(<AgentSessionMessages {...props} guide={guide} />)
+    const guided = useAgentMessageListProviderValueMock.mock.lastCall?.[0] as {
+      expandSteps?: boolean
+      afterMessages: ReactNode
+    }
+    expect(guided.expandSteps).toBe(true)
+    render(guided.afterMessages)
+    expect(await screen.findByRole('button', { name: 'Leave it for now' })).toBeInTheDocument()
+
+    rerender(<AgentSessionMessages {...props} />)
+    expect(useAgentMessageListProviderValueMock.mock.lastCall?.[0]).toMatchObject({ expandSteps: undefined })
   })
 
   it('uses the active session workspace path for message actions', () => {

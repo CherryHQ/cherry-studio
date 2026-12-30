@@ -40,6 +40,8 @@ import {
   useAgentMessageListProviderValue
 } from '../messages/agentMessageListAdapter'
 import { AgentPendingAttachments } from '../messages/AgentPendingAttachments'
+import type { NewUserGuide } from '../useNewUserGuide'
+import { NewUserGuideChoices } from './NewUserGuideChoices'
 import { WorkspaceProvisioningCard } from './WorkspaceProvisioningCard'
 
 type Props = {
@@ -47,6 +49,7 @@ type Props = {
   sessionId: string
   workspacePath?: string
   messages: CherryUIMessage[]
+  guide?: NewUserGuide
   historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
   activeAgent?: GetAgentResponse
   partsByMessageId: MessagePartRows
@@ -91,6 +94,7 @@ const AgentSessionMessages = ({
   sessionId,
   workspacePath,
   messages,
+  guide,
   historyActions,
   activeAgent,
   partsByMessageId,
@@ -274,7 +278,8 @@ const AgentSessionMessages = ({
 
   const messageIds = useStableStringArray(messages.map((message) => message.id))
   const { activity } = useAgentWorkspaceProvisioning(sessionId)
-  const pendingActivity = messages.length === 0 ? activity : undefined
+  const firstMessage = messages.find((message) => !message.metadata?.guideLine)
+  const pendingActivity = firstMessage ? undefined : activity
   const afterMessages = useMemo(
     () => (
       <>
@@ -291,11 +296,12 @@ const AgentSessionMessages = ({
             deltaMessageCount={transitionPreview.deltaMessageCount}
           />
         ) : null}
+        {guide && <NewUserGuideChoices guide={guide} />}
       </>
     ),
-    [messageIds, pendingActivity, pendingHandoffToAgent, sessionId, transitionPreview]
+    [guide, messageIds, pendingActivity, pendingHandoffToAgent, sessionId, transitionPreview]
   )
-  const firstMessageId = !hasOlder && messages[0]?.role === 'user' ? messages[0].id : undefined
+  const firstMessageId = !hasOlder && firstMessage?.role === 'user' ? firstMessage.id : undefined
   const firstTurnActivity = useMemo(
     () =>
       activity?.status === 'completed' && firstMessageId
@@ -354,6 +360,7 @@ const AgentSessionMessages = ({
     messageNavigation,
     workspacePath: workspacePath ?? (session ? (session.environment?.path ?? session.workspace?.path) : undefined),
     inFlightHandoff,
+    expandSteps: guide?.isTaskSent,
     afterMessages
   })
 

@@ -224,6 +224,8 @@
   "agent.edit_resend.label": "Editar e reenviar",
   "agent.edit_resend.save": "Guardar e reenviar",
   "agent.edit_resend.warning": "Substitui esta mensagem e elimina todas as mensagens seguintes. Os ficheiros não são restaurados.",
+  "agent.guide.choices": "O que fazer a seguir",
+  "agent.guide.typing": "A escrever",
   "agent.home.welcome_title": "Sobre o que vamos falar hoje?",
   "agent.icon.type": "Ícone de Agente",
   "agent.import.description": "Importe um ZIP do DeepSeek para um novo agente DeepSeek. Fechar esta janela não interrompe a importação.",

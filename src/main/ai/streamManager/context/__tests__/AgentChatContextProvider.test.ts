@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   reserveDurableBranchTx: vi.fn(),
   resolveTargetAgentRuntime: vi.fn(),
   reserveLocalBranchTx: vi.fn(),
+  acceptNewUserGuideSendTx: vi.fn(),
   getModelNames: vi.fn(() => new Map<string, string>())
 }))
 
@@ -69,6 +70,8 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     stampMessageContextTx: mocks.stampMessageContextTx
   }
 }))
+
+vi.mock('@data/services/newUserGuideProgress', () => ({ acceptNewUserGuideSendTx: mocks.acceptNewUserGuideSendTx }))
 
 vi.mock('@main/services/TopicNamingService', () => ({
   topicNamingService: {
@@ -845,6 +848,22 @@ describe('AgentChatContextProvider', () => {
     })
     const validated = await provider.validateDispatch(openReq())
     expect(validated.shouldAutoNameInitialTurn).toBe(!manual)
+  })
+
+  it('records an accepted send for the new-user guide in the transaction that stores the message', async () => {
+    const order: string[] = []
+    mocks.saveMessagesTx.mockImplementationOnce((_tx, { messages }) => {
+      order.push('message')
+      return messages.map((message: object, index: number) => ({ id: `saved-${index}`, ...message }))
+    })
+    mocks.acceptNewUserGuideSendTx.mockImplementationOnce(() => order.push('guide'))
+
+    await provider.prepareDispatch(makeSubscriber(), openReq())
+
+    expect(order.toSorted()).toEqual(['guide', 'message'])
+    const [guideTx, sessionId] = mocks.acceptNewUserGuideSendTx.mock.calls[0]
+    expect(sessionId).toBe('session-1')
+    expect(guideTx).toBe(mocks.saveMessagesTx.mock.calls[0][0])
   })
 
   it('does not auto-name a later idle turn in a session with messages', async () => {

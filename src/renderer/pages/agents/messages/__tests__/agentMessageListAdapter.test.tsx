@@ -412,6 +412,25 @@ describe('useAgentMessageListProviderValue', () => {
     expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(false)
   })
 
+  it('expands execution steps, running and finished, only when asked to', () => {
+    const topic = { id: 'agent-session:first', assistantId: 'agent-1', name: 'First', messages: [] } as unknown as Topic
+    const { result, rerender } = renderHook(
+      ({ expandSteps }: { expandSteps?: boolean }) =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages: [],
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'none',
+          expandSteps
+        }),
+      { initialProps: { expandSteps: true as boolean | undefined } }
+    )
+    expect(result.current.state.renderConfig).toMatchObject({ expandToolSteps: true, expandLiveToolSteps: true })
+    rerender({ expandSteps: undefined })
+    expect(result.current.state.renderConfig).toMatchObject({ expandToolSteps: false, expandLiveToolSteps: false })
+  })
+
   it('keeps historical avatars current until their agent is deleted', () => {
     const messages: CherryUIMessage[] = [
       {

@@ -294,6 +294,8 @@ interface AgentMessageListParams {
   messageTail?: MessageListState['messageTail']
   firstTurnActivity?: { messageId: string; content: ReactNode }
   inFlightHandoff?: InFlightContextHandoff
+  /** Opens the execution steps of every reply by default, running and finished. */
+  expandSteps?: boolean
   afterMessages?: MessageListState['afterMessages']
 }
 
@@ -379,6 +381,7 @@ export function useAgentMessageListProviderValue({
   messageTail,
   firstTurnActivity,
   inFlightHandoff,
+  expandSteps = false,
   afterMessages
 }: AgentMessageListParams): MessageListProviderValue {
   const { t } = useTranslation()
@@ -721,9 +724,10 @@ export function useAgentMessageListProviderValue({
       presentation,
       messageStyle: presentation === 'simplified' ? 'bubble' : renderConfig.messageStyle,
       keepLiveIntermediateAssistantText: true,
-      expandToolSteps: false
+      expandToolSteps: expandSteps,
+      expandLiveToolSteps: expandSteps || renderConfig.expandLiveToolSteps
     }),
-    [presentation, renderConfig]
+    [expandSteps, presentation, renderConfig]
   )
 
   const sessionChangesIndex = use(SessionChangesContext)

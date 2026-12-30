@@ -224,6 +224,8 @@
   "agent.edit_resend.label": "แก้ไขแล้วส่งใหม่",
   "agent.edit_resend.save": "บันทึกและส่งใหม่",
   "agent.edit_resend.warning": "แทนที่ข้อความนี้และลบข้อความทั้งหมดที่ตามมา ไฟล์จะไม่ถูกกู้คืน",
+  "agent.guide.choices": "ทำอะไรต่อดี",
+  "agent.guide.typing": "กำลังพิมพ์",
   "agent.home.welcome_title": "วันนี้เราจะทำงานอะไรดี?",
   "agent.icon.type": "ไอคอนเอเจนต์",
   "agent.import.description": "นำเข้า ZIP ของ DeepSeek ไปยังเอเจนต์ DeepSeek ใหม่ การปิดกล่องโต้ตอบนี้จะไม่หยุดการนำเข้า",

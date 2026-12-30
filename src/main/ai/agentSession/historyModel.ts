@@ -15,6 +15,7 @@ export type HistoryBoundary = Omit<RunHistoryBoundary, 'id'> & { id?: string; ed
 export function resolveForkAvailability(
   boundary: HistoryBoundary
 ): { reason: null } | { reason: NonNullable<AgentSessionHistoryActions['fork']> } {
+  if (boundary.guideLine) return { reason: 'not_turn_boundary' }
   if (boundary.role === 'user') {
     return boundary.edit?.kind === 'ready' && boundary.edit.boundary !== null
       ? { reason: null }

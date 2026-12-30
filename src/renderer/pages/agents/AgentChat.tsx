@@ -107,6 +107,7 @@ import {
   useAgentChatRuntimeState
 } from './useAgentChatRuntimeState'
 import type { AgentConversationBootstrap } from './useAgentConversationBootstrap'
+import { type NewUserGuide, useNewUserGuide } from './useNewUserGuide'
 
 const EMPTY_MESSAGES: CherryUIMessage[] = []
 const EMPTY_PARTS: Record<string, CherryMessagePart[]> = {}
@@ -380,13 +381,14 @@ const AgentChat = ({
     },
     [currentSessionId]
   )
+  // Lines of the new-user guide do not make a conversation used.
   const isEmptyConversation = Boolean(
     sessionSnapshot &&
     sessionMessagesEnabled &&
     !runtime.isLoading &&
     !runtime.isPending &&
     !runtime.hasOlder &&
-    runtime.uiMessages.length === 0
+    runtime.uiMessages.every((message) => message.metadata?.guideLine)
   )
   const canChangeWorkspace = Boolean(onSessionWorkspaceChange && isEmptyConversation)
   const visibleAgentTriggerMode = !sessionSnapshot?.deletedAt && !onStartNewTaskConversation ? 'selector' : 'edit'
@@ -472,8 +474,8 @@ const AgentChat = ({
       topicId: buildAgentSessionTopicId(runtime.sessionId)
     })
   }, [runtime.sessionId])
-  const firstMessageId =
-    !runtime.hasOlder && runtime.uiMessages[0]?.role === 'user' ? runtime.uiMessages[0].id : undefined
+  const firstMessage = runtime.hasOlder ? undefined : runtime.uiMessages.find((message) => !message.metadata?.guideLine)
+  const firstMessageId = firstMessage?.role === 'user' ? firstMessage.id : undefined
   const locateLoadRequestRef = useRef<string | undefined>(undefined)
   const sessionTopicId = runtimeSessionId ? buildAgentSessionTopicId(runtimeSessionId) : ''
 
@@ -559,6 +561,13 @@ const AgentChat = ({
     },
     [getPageContext, runTurnWithProvision]
   )
+
+  const guide = useNewUserGuide({
+    sessionId: isAssistantAgent && !sessionSnapshot?.deletedAt ? sessionSnapshot?.id : undefined,
+    messages: runtime.uiMessages,
+    isRunning: runtime.isPending || runtime.isLoading,
+    sendMessage: sendMessageWithProvision
+  })
 
   const handleSelectEnvironment = useCallback(
     async (environmentId: string | null) => {
@@ -783,6 +792,7 @@ const AgentChat = ({
         activeModel={activeModel}
         workspaceWarning={workspaceWarning}
         isEmptyConversation={isEmptyConversation}
+        guide={guide}
         isMultiSelectMode={isMultiSelectMode}
         sessionMessagesEnabled={sessionMessagesEnabled}
         onAgentChange={handleSessionAgentChange}
@@ -869,6 +879,7 @@ interface AgentChatSessionCenterProps {
   activeModel?: Model
   workspaceWarning?: string
   isEmptyConversation: boolean
+  guide?: NewUserGuide
   isMultiSelectMode: boolean
   sessionMessagesEnabled: boolean
   onAgentChange?: (agentId: string | null) => void | Promise<void>
@@ -905,6 +916,7 @@ const AgentChatSessionCenter = ({
   activeModel,
   workspaceWarning,
   isEmptyConversation,
+  guide,
   isMultiSelectMode,
   sessionMessagesEnabled,
   onAgentChange,
@@ -1045,7 +1057,8 @@ const AgentChatSessionCenter = ({
     }
   }, [agentId, canActivateRuntime, sessionId, usesSessionLease, workspacePath])
 
-  const showGreeting = isEmptyConversation && !provisioning.activity
+  const showGreeting =
+    isEmptyConversation && runtime.uiMessages.length === 0 && !guide?.isTyping && !provisioning.activity
   const profileLabel =
     showGreeting && profile && activeAgent ? t('chat.profile_pane.open', { name: activeAgent.name }) : undefined
   const modelSettingsLabel =
@@ -1190,7 +1203,8 @@ const AgentChatSessionCenter = ({
       agentId={agentId}
       sessionId={runtime.sessionId}
       workspacePath={workspacePath}
-      messages={runtime.uiMessages}
+      messages={guide?.messages ?? runtime.uiMessages}
+      guide={guide}
       historyActions={runtime.historyActions}
       activeAgent={activeAgent}
       partsByMessageId={runtime.partsByMessageId}
@@ -1259,9 +1273,9 @@ function AgentConversationShell({
       topRightTool={maximized ? null : props.topRightTool}
       centerClassName={cn(
         props.centerClassName,
-        maximized && !showConversation && 'invisible pointer-events-none opacity-0',
+        maximized && !showConversation && 'pointer-events-none invisible opacity-0',
         showConversation &&
-          'absolute inset-x-0 top-(--navbar-height) bottom-0 z-[43] bg-chat-message-well-solid motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-left-1 motion-safe:duration-200 motion-safe:ease-out'
+          'absolute inset-x-0 top-(--navbar-height) bottom-0 z-[43] bg-chat-message-well-solid motion-safe:animate-in motion-safe:duration-200 motion-safe:ease-out motion-safe:fade-in-0 motion-safe:slide-in-from-left-1'
       )}
       center={<ConversationPanelPresentation active={Boolean(maximized)}>{props.center}</ConversationPanelPresentation>}
     />

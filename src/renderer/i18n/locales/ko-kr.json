@@ -224,6 +224,8 @@
   "agent.edit_resend.label": "편집 후 다시 보내기",
   "agent.edit_resend.save": "저장 후 다시 보내기",
   "agent.edit_resend.warning": "이 메시지를 교체하고 이후 내용을 모두 삭제합니다. 파일은 복원되지 않습니다.",
+  "agent.guide.choices": "다음에 할 일",
+  "agent.guide.typing": "입력 중",
   "agent.home.welcome_title": "오늘은 어떤 작업을 할까요?",
   "agent.icon.type": "에이전트 아이콘",
   "agent.import.description": "DeepSeek ZIP을 새 DeepSeek 에이전트로 가져옵니다. 이 대화 상자를 닫아도 가져오기는 중지되지 않습니다.",

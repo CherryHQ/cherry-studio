@@ -78,6 +78,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     ...((metadata.wakeupKind ?? metadata.delivery?.wakeupKind)
       ? { wakeupKind: metadata.wakeupKind ?? metadata.delivery?.wakeupKind }
       : {}),
+    ...(metadata.guideLine ? { isGuideLine: true } : {}),
     scheduledRunReport,
     turnOrigin: metadata.turnOrigin
   }

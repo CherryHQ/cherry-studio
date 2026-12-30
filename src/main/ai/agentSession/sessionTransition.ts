@@ -228,7 +228,7 @@ export async function previewSessionTransition(
     target,
     head
   )
-  if (!hasVisibleHistory) return { kind: 'none' }
+  if (!hasVisibleHistory || followsOnlyGuideLinesTx(db, sessionId, head)) return { kind: 'none' }
   if (plan.kind === 'reuse' && (!lastCommittedAgent?.id || lastCommittedAgent.id === agent.id)) {
     return { kind: 'none' }
   }
@@ -257,17 +257,34 @@ function hasImportedToolHistoryTx(db: DbOrTx, sessionId: string, preTurnHead: st
     )
 }
 
+type TurnHandoverInput = {
+  sessionId: string
+  userMessageId: string
+  agent: AgentEntity
+  target: TargetAgentRuntime
+  admittedContextId?: string
+}
+
 /** Decide the single authoritative history injection directive and timeline handoff divider for an admitted turn. */
-export function resolveTurnHandover(
-  db: DbOrTx,
-  input: {
-    sessionId: string
-    userMessageId: string
-    agent: AgentEntity
-    target: TargetAgentRuntime
-    admittedContextId?: string
-  }
-): TurnHandoverPlan {
+export function resolveTurnHandover(db: DbOrTx, input: TurnHandoverInput): TurnHandoverPlan {
+  const { handoff, ...plan } = planTurnHandover(db, input)
+  return handoff && !followsOnlyGuideLinesTx(db, input.sessionId, input.userMessageId) ? { ...plan, handoff } : plan
+}
+
+/**
+ * Whether lines of the new-user guide are all that was answered up to `head`. The model receives them as
+ * history, but no other context is handed over, so the timeline says nothing about a handoff. A first send
+ * that failed and is tried again changes nothing about that.
+ */
+function followsOnlyGuideLinesTx(db: DbOrTx, sessionId: string, head: string): boolean {
+  const path = readAgentSessionPath(db, sessionId, head)
+  const isAnswered = path.some(
+    (row) => row.role === 'assistant' && !row.data.guideLine && (row.status === 'success' || row.status === 'paused')
+  )
+  return !isAnswered && path.some((row) => row.data.guideLine)
+}
+
+function planTurnHandover(db: DbOrTx, input: TurnHandoverInput): TurnHandoverPlan {
   const userRow = db
     .select({
       parentId: agentSessionMessageTable.parentId,

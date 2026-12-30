@@ -224,6 +224,8 @@
   "agent.edit_resend.label": "Bearbeiten und erneut senden",
   "agent.edit_resend.save": "Speichern und erneut senden",
   "agent.edit_resend.warning": "Ersetzt diese Nachricht und löscht alle nachfolgenden Nachrichten. Dateien werden nicht wiederhergestellt.",
+  "agent.guide.choices": "Wie es weitergeht",
+  "agent.guide.typing": "Schreibt",
   "agent.home.welcome_title": "Wovon sollen wir heute sprechen?",
   "agent.icon.type": "Agent-Symbol",
   "agent.import.description": "Importieren Sie eine DeepSeek-ZIP-Datei in einen neuen DeepSeek-Agenten. Das Schließen dieses Dialogs stoppt den Import nicht.",

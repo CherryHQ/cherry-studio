@@ -20,6 +20,7 @@ import type { Model } from '@shared/data/types/model'
 import { useAgentRightPaneActions } from './components/AgentRightPane'
 import AgentSessionMessages from './components/AgentSessionMessages'
 import type { NavigateToForkSource } from './messages/agentMessageListAdapter'
+import type { NewUserGuide } from './useNewUserGuide'
 
 interface AgentChatMainProps {
   placement: ConversationComposerPlacement
@@ -28,6 +29,7 @@ interface AgentChatMainProps {
   sessionId: string
   workspacePath?: string
   messages: CherryUIMessage[]
+  guide?: NewUserGuide
   historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
   activeAgent: GetAgentResponse | undefined
   partsByMessageId: MessagePartRows
@@ -62,6 +64,7 @@ export default function AgentChatMain({
   sessionId,
   workspacePath,
   messages,
+  guide,
   historyActions,
   activeAgent,
   partsByMessageId,
@@ -107,6 +110,7 @@ export default function AgentChatMain({
           sessionId={sessionId}
           workspacePath={workspacePath}
           messages={messages}
+          guide={guide}
           historyActions={historyActions}
           activeAgent={activeAgent}
           partsByMessageId={partsByMessageId}

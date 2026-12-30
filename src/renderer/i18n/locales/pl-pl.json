@@ -232,6 +232,8 @@
   "agent.edit_resend.label": "Edytuj i wyślij ponownie",
   "agent.edit_resend.save": "Zapisz i wyślij ponownie",
   "agent.edit_resend.warning": "Zastępuje tę wiadomość i usuwa wszystko po niej. Pliki nie zostaną przywrócone.",
+  "agent.guide.choices": "Co dalej",
+  "agent.guide.typing": "Pisze",
   "agent.home.welcome_title": "Nad czym dzisiaj popracujemy?",
   "agent.icon.type": "Ikona agenta",
   "agent.import.description": "Zaimportuj plik ZIP DeepSeek do nowego agenta DeepSeek. Zamknięcie tego okna nie zatrzymuje importu.",

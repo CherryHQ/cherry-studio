@@ -8,7 +8,8 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 const PAGE_SIZE = 20
 const PLAN_LINE = /^\{"ok":true,"command":"plan","plan":"([0-9a-f]{32})"/gm
 
-const planCallSchema = z.object({
+/** A finished call that names the script of the `cherry-file-tasks` skill. */
+export const fileTasksCallSchema = z.object({
   state: z.literal('output-available'),
   input: z.object({ command: z.string().includes('file-tasks.mjs') }),
   output: z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) })
@@ -48,7 +49,7 @@ const isWrittenByUser = (message: AgentSessionMessageEntity) =>
 
 function planOf(part: CherryMessagePart): string | undefined {
   if (!isToolUIPart(part)) return undefined
-  const call = planCallSchema.safeParse(part).data
+  const call = fileTasksCallSchema.safeParse(part).data
   return call?.output.content
     .flatMap(({ text }) => [...(text ?? '').matchAll(PLAN_LINE)])
     .at(-1)
