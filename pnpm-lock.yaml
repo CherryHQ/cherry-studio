@@ -774,9 +774,6 @@ importers:
       '@floating-ui/dom':
         specifier: 1.7.3
         version: 1.7.3
-      '@fontsource/ubuntu':
-        specifier: 5.2.8
-        version: 5.2.8
       '@hookform/resolvers':
         specifier: ^5.0.1
         version: 5.2.2(react-hook-form@7.75.0(react@19.3.1))
@@ -3092,6 +3089,9 @@ importers:
       '@dnd-kit/react':
         specifier: 0.5.1
         version: 0.5.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@fontsource/ubuntu':
+        specifier: 5.2.8
+        version: 5.2.8
       '@hookform/resolvers':
         specifier: ^5.0.0
         version: 5.2.2(react-hook-form@7.75.0(react@19.3.1))
@@ -3110,6 +3110,9 @@ importers:
       '@mermanjs/web-render':
         specifier: 0.11.0
         version: 0.11.0
+      '@pierre/diffs':
+        specifier: 1.6.1
+        version: 1.6.1(patch_hash=b8ec963ce47d395d8855b443f3d8ca81083124469e97210453e34fd03f8eb18a)(@shikijs/themes@4.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@pierre/highlights':
         specifier: 0.2.0
         version: 0.2.0

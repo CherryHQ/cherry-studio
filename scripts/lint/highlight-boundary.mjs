@@ -14,7 +14,6 @@ export const overrides = [
     excludeFiles: [
       'src/renderer/components/diff/**',
       'src/renderer/components/FileEditor.tsx',
-      'src/renderer/utils/pierreCodeTheme.ts',
       'src/renderer/workers/fileEditor.worker.ts',
       'src/renderer/**/__tests__/**',
       'src/renderer/**/*.test.{ts,tsx}'

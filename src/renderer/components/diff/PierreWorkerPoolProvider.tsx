@@ -5,7 +5,7 @@ import { type ReactNode, use, useEffect } from 'react'
 
 import { loggerService } from '@logger'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
-import '@renderer/utils/pierreCodeTheme'
+import '@cherrystudio/ui/diff'
 // oxlint-disable-next-line import/default -- Vite exports the worker URL for ?worker&url.
 import fileEditorWorkerUrl from '@renderer/workers/fileEditor.worker.ts?worker&url'
 

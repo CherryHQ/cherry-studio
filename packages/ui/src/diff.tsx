@@ -1,6 +1,14 @@
-import { registerCustomTheme } from '@pierre/diffs'
+import {
+  parsePatchFiles,
+  registerCustomTheme,
+  type DiffLineAnnotation,
+  type FileDiffOptions,
+  type SelectedLineRange as DiffLineRange
+} from '@pierre/diffs'
+import { FileDiff } from '@pierre/diffs/react'
+import { type CSSProperties, type ReactNode, useMemo } from 'react'
 
-import { CHERRY_CODE_THEME, cherryCodeTheme } from '@cherrystudio/ui/code-highlight'
+import { CHERRY_CODE_THEME, cherryCodeTheme } from './code-highlight'
 
 // The worker pool resolves themes on the main thread, so one registration covers workers too.
 registerCustomTheme(CHERRY_CODE_THEME, () => Promise.resolve(cherryCodeTheme), 'zed')
@@ -53,5 +61,63 @@ export function excerptGutterCSS(scope: string, commentable: boolean): string {
     (commentable
       ? `${scope} [data-gutter-utility-slot]{right:unset;justify-content:flex-start}` + commentMarginCSS(scope)
       : '')
+  )
+}
+
+export const SPLIT_WRAP_CSS =
+  '[data-diff-type="split"][data-overflow="wrap"]{--diffs-code-grid:var(--diffs-grid-number-column-width) minmax(0,1fr)}'
+
+export type { DiffLineAnnotation, DiffLineRange }
+
+/** Render a single-file patch and its inline notes without requiring an app window or a worker pool. */
+export function PatchDiff<T>({
+  patch,
+  diffStyle,
+  overflow,
+  themeType,
+  lineAnnotations,
+  renderAnnotation,
+  onGutterAction
+}: {
+  patch: string
+  themeType: 'dark' | 'light'
+  diffStyle: 'unified' | 'split'
+  overflow: 'wrap' | 'scroll'
+  lineAnnotations?: readonly DiffLineAnnotation<T>[]
+  renderAnnotation: (annotation: DiffLineAnnotation<T>) => ReactNode
+  onGutterAction?: (range: DiffLineRange) => void
+}) {
+  const file = useMemo(() => parsePatchFiles(patch)[0]?.files[0], [patch])
+  const annotations = useMemo(() => [...(lineAnnotations ?? [])], [lineAnnotations])
+  const options = useMemo<FileDiffOptions<T, undefined>>(
+    () => ({
+      diffStyle,
+      overflow,
+      diffIndicators: 'bars',
+      lineDiffType: 'word-alt',
+      hunkSeparators: 'line-info',
+      disableFileHeader: true,
+      enableLineSelection: true,
+      preferredHighlighter: 'highlights',
+      useTokenTransformer: true,
+      theme: CHERRY_CODE_THEME,
+      themeType,
+      unsafeCSS:
+        CHERRY_EDITOR_CSS +
+        (onGutterAction ? COMMENT_BUTTON_CSS : '') +
+        (diffStyle === 'split' && overflow === 'wrap' ? SPLIT_WRAP_CSS : ''),
+      ...(onGutterAction && { enableGutterUtility: true, onGutterUtilityClick: onGutterAction })
+    }),
+    [diffStyle, overflow, onGutterAction, themeType]
+  )
+  if (!file) return <pre className="text-xs break-words whitespace-pre-wrap">{patch}</pre>
+  return (
+    <FileDiff
+      style={{ '--diffs-font-family': 'var(--code-font-family)' } as CSSProperties}
+      fileDiff={file}
+      options={options}
+      lineAnnotations={annotations}
+      renderAnnotation={renderAnnotation}
+    />
   )
 }
