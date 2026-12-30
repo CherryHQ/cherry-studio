@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
-import { and, eq, inArray, notExists } from 'drizzle-orm'
+import { and, eq, inArray, notExists, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { agentProviderBindingTable as bindings, agentProviderTable as providers } from '@data/db/schemas/agentProvider'
@@ -197,6 +197,19 @@ class AgentProviderService {
     tx.insert(bindings).values(binding).onConflictDoUpdate({ target: bindings.agentId, set: binding }).run()
     if (existing && existing.provider.id !== provider.id) this.pruneUnreferencedTx(tx)
     return bindingConfiguration(binding, provider)
+  }
+
+  clearGatewayModelsTx(tx: Pick<DbType, 'update'>, modelIds: readonly string[]): void {
+    tx.update(bindings)
+      .set({ model: { kind: 'native-default' } })
+      .where(
+        and(
+          sql`json_valid(${bindings.model})`,
+          sql`json_extract(${bindings.model}, '$.kind') = 'cherry'`,
+          inArray(sql`json_extract(${bindings.model}, '$.modelId')`, modelIds)
+        )
+      )
+      .run()
   }
 
   /** Deletes connections no Agent binds and no session context resumes, with their protected environment. */

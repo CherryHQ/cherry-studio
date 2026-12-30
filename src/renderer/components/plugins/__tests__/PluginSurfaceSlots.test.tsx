@@ -2,21 +2,21 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
-import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentWorkspaceSourceSlot,
-  agentSessionSidebarBadgeSlot,
-  agentSessionHeaderSlot,
-  agentSessionDetailsSlot,
-  agentRightPanelSlot
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import { AgentSessionPluginProvider } from '@renderer/hooks/plugins/agentScope'
 import type * as ipc from '@renderer/ipc'
 import {
   attachPluginI18nBridge,
   translatePluginNamespaceKey,
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  agentWorkspaceSourceSlot,
+  agentSessionSidebarBadgeSlot,
+  agentSessionHeaderSlot,
+  agentSessionDetailsSlot,
+  agentRightPanelSlot
+} from '@renderer/utils/agentPluginSlots'
+import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 
 const { request, on } = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn() }))
 vi.mock('@renderer/ipc', async (importOriginal) => ({
@@ -40,7 +40,6 @@ const declaration = {
   badge: { id: 'checks', labelKey: 'Checks' },
   summary: { id: 'summary', labelKey: 'Reviews' },
   header: { id: 'new', labelKey: 'New', route: 'new' },
-  routes: [{ id: 'detail' }, { id: 'list' }, { id: 'new' }],
   panel: { id: 'page', titleKey: 'Review details' },
   launchpad: [{ id: 'list', route: 'list', titleKey: 'Inbox' }]
 }
@@ -103,7 +102,7 @@ it('publishes the entire group atomically and retracts retired contributions', a
   expect(host.getExtensions(agentRightPanelSlot)).toHaveLength(0)
   expect(host.getExtensions(appLaunchpadPageSlot)).toHaveLength(0)
   expect(host.getSettingsPage(active.id)).toBeUndefined()
-  expect(off).toHaveBeenCalledTimes(2)
+  expect(off).toHaveBeenCalledTimes(on.mock.calls.length)
 })
 
 it('publishes a clone-only version control source without granting a renderer API', async () => {
@@ -163,6 +162,11 @@ it('opens only from a valid selection, closes on unmount, and reopens after a cr
     'plugin.page.open',
     expect.objectContaining({ route: expect.objectContaining({ kind: 'selection', token: 'token' }) })
   )
+  const guest = view.container.querySelector('webview')
+  await act(async () => host.notifyStorageCleared(active.id, 'cache', 2))
+  expect(view.container.querySelector('webview')).toBe(guest)
+  expect(close).not.toHaveBeenCalled()
+  expect(request.mock.calls.filter(([method]) => method === 'plugin.surface.read')).toHaveLength(2)
   act(() => events.get('plugin.page.closed')!({ id: '1' }))
   expect(view.container.querySelector('webview')).toBeNull()
   expect(page).toBe(1)
@@ -190,7 +194,7 @@ it('does not publish a partial group or revive a disabled generation when the re
   expect(on).not.toHaveBeenCalled()
   request.mockResolvedValueOnce({
     ...publication,
-    declaration: { ...declaration, routes: [...declaration.routes, declaration.routes[0]] }
+    declaration: { ...declaration, launchpad: [...declaration.launchpad, declaration.launchpad[0]] }
   })
   await host.sync({ ...active, revision: 3 }, false, loadSurfaces)
   expect(host.getExtensions(agentSessionSidebarBadgeSlot)).toHaveLength(0)
@@ -251,7 +255,6 @@ it('opens a bound page from a header without a summary and never falls back to a
       return {
         ...publication,
         declaration: {
-          routes: declaration.routes,
           panel: declaration.panel,
           header: { id: 'tasks', labelKey: 'Tasks' }
         }
@@ -535,7 +538,6 @@ it('keeps the panel, overview and badge independent of a read-only summary and r
     generation: 5,
     declaration: {
       ...base,
-      routes: [{ id: 'detail' }],
       launchpad: [{ id: 'queue', route: 'detail', titleKey: 'Inbox', order: 11 }],
       panel: { id: 'inspect', titleKey: 'Details', requiresWorkspace: true, order: 40, overview: { order: 10 } }
     }
@@ -563,7 +565,6 @@ it('keeps valid entry artwork and uses the plugin logo only for an absent overri
     ...publication,
     artwork: { 'icon.svg': image('red'), [name]: image('blue') },
     declaration: {
-      routes: [{ id: 'queue' }, { id: 'issues' }],
       launchpad: [
         { id: 'review', route: 'queue', titleKey: 'Queue', order: 1, artwork: name },
         { id: 'issues', route: 'issues', titleKey: 'Issues', order: 2, artwork: 'missing.svg' }

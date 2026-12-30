@@ -2,21 +2,30 @@ import * as z from 'zod'
 
 import { decimal, digest, opaqueId, pageOf, pageParams, timestamp, unicodeText } from '../values'
 import { attachmentSelectionSchema, attachmentDraftSubmissionSchema } from './attachmentDrafts'
+import { attentionMethods } from './attention'
 import { agentCheckpointDescriptorSchema, agentCheckpointPageSchema } from './checkpoints'
+import { controlMethods, sessionCreateEffortSchema } from './controls'
+import { followupMethods } from './followups'
 import { commandMethod, method, sessionCommand, sessionTarget, subscriptionTarget } from './primitives'
 import {
+  agentAvatarSchema,
   agentCursorSchema,
+  agentPermissionModeSchema,
+  agentTypeSchema,
   commandReceiptSchema,
   interactionSchema,
   interactionResponseSchema,
   workspaceSelectionSchema,
   messageListItemSchema,
+  modelDefaultKindSchema,
   modelOptionSchema,
   modelSelectionSchema,
   modelSummarySchema,
   partSchema,
-  sessionSchema
+  sessionSchema,
+  type AgentAvatar
 } from './resources'
+import { sessionManagementMethods } from './sessionManagement'
 import { taskMethods } from './tasks'
 import {
   uploadMetadataSchema,
@@ -27,15 +36,15 @@ import {
   uploadCompleteSchema
 } from './uploads'
 
-export const agentAvatarSchema = z.looseObject({
-  mediaType: z.enum(['image/webp', 'image/png']),
-  lightDigest: digest,
-  darkDigest: digest.optional()
-})
-export type AgentAvatar = z.infer<typeof agentAvatarSchema>
+export { agentAvatarSchema }
+export type { AgentAvatar }
 
 export const agentMethods = {
   ...taskMethods,
+  ...controlMethods,
+  ...sessionManagementMethods,
+  ...attentionMethods,
+  ...followupMethods,
   'agent.agents.list': method(
     z.strictObject(pageParams),
     pageOf(
@@ -44,7 +53,11 @@ export const agentMethods = {
         name: unicodeText.max(4096),
         emoji: unicodeText.trim().min(1).max(64).optional(),
         avatar: agentAvatarSchema.optional(),
-        model: modelSummarySchema.nullable().optional()
+        model: modelSummarySchema.nullable().optional(),
+        agentType: agentTypeSchema.optional(),
+        presetId: opaqueId.optional(),
+        modelDefaultKind: modelDefaultKindSchema.optional(),
+        permissionMode: agentPermissionModeSchema.optional()
       })
     )
   ),
@@ -72,6 +85,8 @@ export const agentMethods = {
       agentId: opaqueId.optional(),
       workspaceId: opaqueId.optional(),
       taskId: opaqueId.optional(),
+      search: unicodeText.max(256).optional(),
+      inTrash: z.boolean().optional(),
       ...pageParams
     }),
     pageOf(sessionSchema)
@@ -84,14 +99,16 @@ export const agentMethods = {
         agentId: opaqueId,
         workspace: workspaceSelectionSchema,
         model: modelSelectionSchema.optional(),
-        title: unicodeText.max(4096).optional()
+        title: unicodeText.max(4096).optional(),
+        effort: sessionCreateEffortSchema.optional()
       }),
       z.strictObject({
         commandId: opaqueId,
         agentId: opaqueId,
         workspaceId: opaqueId,
         model: modelSelectionSchema.optional(),
-        title: unicodeText.max(4096).optional()
+        title: unicodeText.max(4096).optional(),
+        effort: sessionCreateEffortSchema.optional()
       })
     ])
   ),

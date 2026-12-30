@@ -3,6 +3,7 @@ import { type FC, useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import type { McpServerType } from '@cherrystudio/protocol/domain/mcp'
 import {
   Accordion,
   AccordionContent,
@@ -23,7 +24,6 @@ import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { toast } from '@renderer/services/toast'
 import { isDataApiError } from '@shared/data/api/errors'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
-import type { McpServerType } from '@shared/data/types/mcpServer'
 
 import {
   buildMcpSchema,

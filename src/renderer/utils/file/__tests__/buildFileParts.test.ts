@@ -141,4 +141,20 @@ describe('buildFilePartsForAttachments', () => {
       composerFileKind: 'pasted-text'
     })
   })
+
+  it('reuses prePublishedPart verbatim without creating a duplicate internal file entry', async () => {
+    const prePublishedPart = {
+      type: 'file' as const,
+      url: 'file:///internal/remote-1.txt',
+      mediaType: 'text/plain',
+      filename: 'remote.txt',
+      providerMetadata: { cherry: { fileEntryId: 'remote-1' } }
+    }
+    const [part] = await buildFilePartsForAttachments([
+      attachment({ path: undefined, name: 'remote.txt', prePublishedPart })
+    ])
+
+    expect(part).toEqual(prePublishedPart)
+    expect(mocks.createInternalEntry).not.toHaveBeenCalled()
+  })
 })

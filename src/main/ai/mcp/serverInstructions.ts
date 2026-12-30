@@ -1,6 +1,6 @@
 import { application } from '@application'
-import type { McpServer } from '@shared/data/types/mcpServer'
-import { MCP_SERVER_INSTRUCTIONS_MAX_CHARS, type McpServerInstructions } from '@shared/types/mcp'
+import type { McpServer, McpServerInstructions } from '@cherrystudio/protocol/domain/mcp'
+import { MCP_SERVER_INSTRUCTIONS_MAX_CHARS } from '@shared/utils/mcp'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 export function projectServerInstructions(

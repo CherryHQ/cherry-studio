@@ -166,6 +166,27 @@ describe('ErrorBlock', () => {
     vi.clearAllMocks()
   })
 
+  it.each([enUS, zhCN])('shows model recovery for the Chinese provider rejection (#31126)', async (translations) => {
+    const user = userEvent.setup()
+    const detail = '模型不存在: kimi-k3.1-pro-cloud，请调用 /v1/models 查看可用模型'
+    const messageText =
+      '400: ' + JSON.stringify({ error: { message: detail, type: 'invalid_request_error', param: null, code: null } })
+    mocks.translations = new Map(Object.entries(translations))
+    mocks.actions = { navigateErrorTarget: vi.fn(), openErrorDetail: vi.fn() }
+    const error = serializeError(Object.assign(new Error(messageText), { reason: 'model-error' }))
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(translations['error.notice.model.title'])).toBeInTheDocument()
+    expect(screen.queryByText(translations['error.notice.bad_request.title'])).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: translations['error.diagnosis.go_to_settings'] }))
+    expect(mocks.actions.navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+    await user.click(screen.getByText(translations['common.detail'], { exact: true }))
+    expect(mocks.actions.openErrorDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.objectContaining({ message: expect.stringContaining(detail) }) })
+    )
+  })
+
   it.each(['[SQLITE_BUSY] database is locked', 'operation timed out'])(
     'shows the serialized local initialization cause without network guidance (%s)',
     (cause) => {
@@ -278,6 +299,39 @@ describe('ErrorBlock', () => {
     const info = enUS['error.notice.server.info'].replace('{{provider}}', CUSTOM_PROVIDER.name)
     expect(screen.getByText(info, { exact: true })).toBeInTheDocument()
   })
+
+  it.each([undefined, 413])(
+    'shows rate-limit guidance for a serialized Groq token rejection (status %s)',
+    async (statusCode) => {
+      mocks.translations = new Map(Object.entries(enUS))
+      const openErrorDetail = vi.fn()
+      mocks.actions = { openErrorDetail }
+      const detail =
+        '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+      const failure = new Error(detail)
+      if (statusCode !== undefined) Object.assign(failure, { statusCode })
+      const error = JSON.parse(JSON.stringify(serializeError(failure)))
+
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={error}
+          message={{ ...message, model: { ...message.model!, provider: 'groq' } }}
+        />
+      )
+
+      expect(screen.getByText(enUS['error.notice.rate_limit.title'], { exact: true })).toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.notice.quota.title'], { exact: true })).not.toBeInTheDocument()
+      await userEvent.setup().click(screen.getByText(enUS['common.detail'], { exact: true }))
+      expect(openErrorDetail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          error: expect.objectContaining({
+            message: expect.stringContaining('Please reduce your message size and try again')
+          })
+        })
+      )
+    }
+  )
 
   it('renders Groq entitlement copy and opens its provider settings', async () => {
     const user = userEvent.setup()
@@ -2076,8 +2130,82 @@ required service tier.`
     })
   })
 
+  it.each<[string, typeof enUS | typeof zhCN, string, unknown]>([
+    [
+      'structured HTTP 400',
+      enUS,
+      'At most 10 image(s) may be provided in one prompt. (parameter=image)',
+      new APICallError({
+        message: 'Bad Request',
+        statusCode: 400,
+        responseBody: JSON.stringify({
+          error: {
+            message: 'At most 10 image(s) may be provided in one prompt. (parameter=image)',
+            type: 'BadRequestError',
+            param: 'image',
+            code: 'bad_request'
+          }
+        }),
+        url: 'https://provider.test/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    ],
+    [
+      'zh-CN HTTP 400 text',
+      zhCN,
+      'At most 10 image(s) may be provided in one prompt. (parameter=image)',
+      new Error(
+        `400: ${JSON.stringify({ error: { message: 'At most 10 image(s) may be provided in one prompt. (parameter=image)', type: 'BadRequestError', param: 'image', code: 'bad_request' } })}`
+      )
+    ],
+    [
+      'statusless stream with a leading code',
+      enUS,
+      'Error code: 400 - At most 3 image(s) may be provided in one prompt.',
+      {
+        name: null,
+        message: 'Error code: 400 - At most 3 image(s) may be provided in one prompt.',
+        stack: null,
+        streamStage: 'response-stream'
+      }
+    ],
+    [
+      'structured stream',
+      enUS,
+      'At most 3 image(s) may be provided in one prompt.',
+      {
+        name: null,
+        message: 'At most 3 image(s) may be provided in one prompt.',
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: 'bad_request',
+        streamStage: 'response-stream'
+      }
+    ]
+  ])(
+    'explains the image count limit and keeps the exact provider limit in Details: %s (#22185)',
+    async (_source, catalog, detail, failure) => {
+      const user = userEvent.setup()
+      const openErrorDetail = vi.fn()
+      mocks.actions = { navigateErrorTarget: vi.fn(), openErrorDetail }
+      mocks.translations = new Map(Object.entries(catalog))
+      mocks.i18nKeys.add('error.diagnosis.image_count_limit')
+      const error = failure instanceof Error ? serializeError(failure) : (failure as SerializedError)
+
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+      expect(screen.getByText(catalog['error.diagnosis.image_count_limit'])).toBeVisible()
+      expect(screen.queryByText(catalog['error.notice.bad_request.title'])).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+      await user.click(screen.getByText(catalog['common.detail'], { exact: true }))
+      expect(openErrorDetail).toHaveBeenCalledWith(
+        expect.objectContaining({ error: expect.objectContaining({ message: expect.stringContaining(detail) }) })
+      )
+    }
+  )
+
   it('shows the bad request notice and settings for a statusless streamed error with a leading code', () => {
-    const providerMessage = 'Error code: 400 - At most 3 image(s) may be provided in one prompt.'
+    const providerMessage = 'Error code: 400 - Unsupported request parameter: custom_mode.'
     mocks.actions = { navigateErrorTarget: vi.fn() }
     mocks.translations = new Map(Object.entries(enUS))
 
@@ -2095,7 +2223,7 @@ required service tier.`
   })
 
   it('shows the bad request notice and settings for a structured streamed error', () => {
-    const providerMessage = 'At most 3 image(s) may be provided in one prompt.'
+    const providerMessage = 'Unsupported request parameter: custom_mode.'
     mocks.actions = { navigateErrorTarget: vi.fn() }
     mocks.translations = new Map(Object.entries(enUS))
 
@@ -2885,6 +3013,51 @@ required service tier.`
       // The provider's own sentence is the raw cause, kept in Details rather than the notice.
       expect(screen.queryByText(/CherryIN \/ google\/gemini-3\.6-flash/)).not.toBeInTheDocument()
       expect(screen.queryByText(/anthropic\.com\/legal\/aup/i)).not.toBeInTheDocument()
+    }
+  )
+
+  // #25237 / #25401: AI SDK tool-input JSON parse failures must report an invalid AI response
+  // instead of blaming network/stream stability.
+  it.each([
+    {
+      language: 'en-US' as const,
+      toolName: 'write',
+      toolInput: '{"path": "/workspace/doc.md", "content": "# Private draft mentioning network timeout'
+    },
+    {
+      language: 'zh-CN' as const,
+      toolName: 'AskUserQuestion',
+      toolInput: '{"questions": [{"description": "私密草稿截断内容'
+    }
+  ])(
+    'explains unparsable tool arguments without exposing them for $toolName ($language)',
+    ({ language, toolName, toolInput }) => {
+      const catalog = language === 'en-US' ? enUS : zhCN
+      mocks.language = language
+      mocks.translations = new Map(Object.entries(catalog))
+      mocks.i18nKeys.add('error.diagnosis.tool_arguments')
+
+      const { container } = render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{
+            name: 'AI_InvalidToolInputError',
+            message: `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${toolInput}`,
+            toolName,
+            toolInput,
+            stack: null,
+            streamStage: 'response-stream'
+          }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByText(catalog['error.diagnosis.tool_arguments'], { exact: true })).toBeInTheDocument()
+      expect(screen.getByText(catalog['error.notice.parse.title'], { exact: true })).toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.notice.stream.title'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.notice.network.title'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.go_to_settings'], { exact: true })).not.toBeInTheDocument()
+      expect(container).not.toHaveTextContent(toolInput)
     }
   )
 })

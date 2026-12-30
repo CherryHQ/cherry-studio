@@ -30,7 +30,7 @@ Trusted server and renderer plugins receive `ctx.api` in `setup`. Both expose `a
 
 The ES-only client lives in `plugin-sdk/src/api`. Each domain declares one operation contract such as `AgentHostContract`. The SDK composes these into `HostApiContract`. A typed tuple path determines the input, result and progress type. The SDK snapshots page context on submission, binds cancellation and isolates progress callback errors. Each domain composes its own window commands, alongside [`api/window`](../../../../packages/plugin-sdk/src/api/window/index.ts) (`window.notify` and `window.openExternalUrl`) validated by the renderer host adapter.
 
-Host assembly providers and low-level bridges (`PluginUiHostProvider`, `PluginScopeProvider`, `useOptionalPluginUiHostBridge`, `usePluginScopeId`, `createPluginRpcClient`, `AgentSessionPluginProvider`, and `AgentSurfaceProvider`) live under `@cherrystudio/plugin-sdk/host` (gated behind the custom `cherry-host` export condition so plugins cannot resolve it). `<PluginScopeProvider>` freezes one capability-scoped `BoundPluginScope` in closure so hooks under `@cherrystudio/plugin-sdk/ui` accept no `explicitPluginId` escape hatch, and legacy bridges (`useHostActions`, `AgentSessionActions.sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`) are removed. Cross-plugin event subscriptions and host event emissions use forge-proof `defineEvent()` tokens checked by `PluginRegistryService`.
+[Plugin providers](../../../../src/renderer/hooks/plugins/pluginScope.ts) and [Agent providers](../../../../src/renderer/hooks/plugins/agentScope.ts) live in the renderer. `PluginScopeProvider` freezes one `BoundPluginScope` per activation. Hooks cannot override that scope with `explicitPluginId`. The SDK exposes no React bridge. `PluginRegistryService` checks `defineEvent()` tokens for cross-plugin subscriptions and host emissions.
 
 ### Host calls and extension boundaries
 
@@ -42,7 +42,7 @@ Clearing data for an enabled built-in deactivates the old instance. After attemp
 
 Server plugins submit headless turns through the main process without a window. The caller receives provisioning progress directly. Disabling the caller cancels its pending operation even when a different plugin supplies the environment.
 
-Scoped renderer plugins read the same instance with `usePluginApi`, `useAgent`, `useWorkspace` and `useWindow` from `@cherrystudio/plugin-sdk/ui`. They return `null` without an active plugin scope.
+Host components in a plugin scope share one client through `usePluginApi`, `useAgent`, `useWorkspace` and `useWindow`. These hooks return `null` without an active scope.
 
 Client implementations are grouped by domain under `packages/plugin-sdk/src/api/`. The package export map determines public imports.
 
@@ -52,8 +52,8 @@ Client implementations are grouped by domain under `packages/plugin-sdk/src/api/
 | `api/workspace` | `workspace.list` and `workspace.register`. Request an environment through `agent.sessions.create`. Progress and cancellation belong to that call |
 | `api/files` | Renderer plugins use `files.pickDirectory` to select a directory. Cancellation returns null. Workspace registration is a separate operation |
 | `api/window` | Renderer plugins call `window.notify` and `window.openExternalUrl` (validated in `rendererPluginApi`) through `useWindow()`, replacing `useHostActions()` |
-| `host` | Host-only assembly entry (`@cherrystudio/plugin-sdk/host` under `cherry-host`): `PluginUiHostProvider`, `PluginScopeProvider`, `AgentSessionPluginProvider`, `AgentSurfaceProvider`, `createPluginRpcClient`, `useOptionalPluginUiHostBridge`, and `usePluginScopeId` |
-| `ui/agent` | Consumes the bound context from `host` (`AgentSurfaceProvider` supplies chat components only); inactive plugin scopes cannot fall back to host page permissions |
+| `src/renderer/hooks/plugins/pluginScope.ts` | Host assembly and typed RPC — `PluginUiHostProvider`, `PluginScopeProvider`, `createPluginRpcClient`, `useOptionalPluginUiHostBridge`, `usePluginScopeId` |
+| `src/renderer/hooks/plugins/agentScope.ts` | `AgentSessionPluginProvider` and `AgentSurfaceProvider` supply session context and chat components. An inactive scope cannot borrow host permissions. |
 | `server/agent` | Host-initiated context collection, turn observation and workspace provisioning |
 
 Define values in `protocol` and expose them through `@cherrystudio/plugin-sdk/api`. Before publishing the SDK, migrate all in-repository callers with each contract change. Exercise the client against a fake host without React, Electron or a database.
@@ -80,8 +80,8 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 
 ### Enforce boundaries
 
-- **Compile consumers.** The production IPC client binds to `HostApiContract`. A path, its input and progress must match together. Callers cannot specify arbitrary result types. SDK fixtures cover missing operations and mismatched arguments. Run the [VCS module boundary tests](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) and [GitHub module boundary tests](../../../../plugins/github/src/server/__tests__/moduleBoundaries.test.ts) to check that TypeScript compiles each standalone server and UI project and rejects `@cherrystudio/plugin-sdk/host` before probing forbidden imports.
-- **Review dependencies.** Keep `api/` ES-only. `plugin-contract/contract-owner` checks package imports (including `@cherrystudio/plugin-sdk/host` in plugins), provider identities and some copied protocol fields. `plugin-contract/client-owner` checks duplicate clients, contracts, host-only re-exports from `plugin-sdk/src/ui`, and retired escape hatches (`useHostActions`, `PluginHostActions`, `sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`, `useRegisterPluginSender`). `plugin-contract/host-boundary` restricts raw transport calls and business dependencies. Static checks cannot decide whether two names represent the same business concept.
+- **Compile consumers.** The production IPC client binds to `HostApiContract`. A path, its input and progress must match together. Callers cannot specify arbitrary result types. SDK fixtures cover missing operations and mismatched arguments. Run the [VCS module boundary tests](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) and [GitHub module boundary tests](../../../../plugins/github/src/server/__tests__/moduleBoundaries.test.ts) to check that TypeScript compiles the Servers and the GitHub Worker independently and rejects imports of host providers.
+- **Review dependencies.** Keep `api/` ES-only. `plugin-contract/contract-owner` checks package imports, provider identities and some copied protocol fields. `plugin-contract/client-owner` checks duplicate clients, contracts, provider exports from any SDK module, and retired escape hatches (`useHostActions`, `PluginHostActions`, `sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`, `useRegisterPluginSender`). `plugin-contract/host-boundary` restricts raw transport calls and business dependencies. Static checks cannot decide whether two names represent the same business concept.
 - **Verify behavior.** Compare server and window results for the same input. Keep two windows open across a plugin restart and check that new clients work, old references fail and only the initiating window receives progress. Distinguish cancellation during validation, cancellation in flight and a turn already accepted by its session.
 
 ## Alternatives considered
@@ -91,9 +91,9 @@ Exposing only a drawer limits layout. Passing host services leaks private state 
 ## Verification
 
 - AC1 — `packages/plugin-sdk/src/api/agent/index.ts`, `packages/plugin-sdk/src/api/index.ts`, and `src/main/ai/agents/agentPluginApi.ts` support headless turn submission with per-turn `AgentPageContext` snapshots without a mounted chat; covered by `packages/plugin-sdk/tests/unit/api.test.ts`.
-- AC2 — `plugins/github/src/ui/GitHubPrAgentDrawer.tsx` and `src/renderer/services/plugins/rendererPluginApi.ts` consume shared session/workspace contracts while keeping the PR workflow owned by the plugin; covered by `plugins/github/src/ui/__tests__/GitHubInboxAndIssues.test.tsx` and `src/renderer/services/plugins/__tests__/pluginApi.test.ts`.
+- AC2 — The [PR drawer](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx) uses the [GitHub page contract](../../../../plugins/github/src/server/pageContract.ts). The [Server](../../../../plugins/github/src/server/pageAgent.ts) calls Agent and workspace APIs. The desktop owns the conversation and the user decision.
 - AC3 — `scripts/lint/__tests__/plugin-isolation-boundary.test.ts`, `scripts/lint/__tests__/repository-rules.test.ts`, `plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`, and `plugins/github/src/server/__tests__/moduleBoundaries.test.ts` enforce forbidden imports and single-owner host contracts while allowing plugin extensions.
-- AC4 — `src/main/services/plugins/registerBuiltinPlugins.ts`, `src/renderer/components/diff/LazyPluginDiffView.tsx`, and `plugins/github/src/ui/GitHubPrCodeTab.tsx` preserve `CHERRY_HOME` user asset paths and reuse host diff rendering; covered by `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx`.
+- AC4 — `src/main/services/plugins/registerBuiltinPlugins.ts` preserves `CHERRY_HOME` user asset paths. The [diff surface decision](2026-12-15-host-diff-surface.md) distinguishes host review controls from the isolated page’s public patch component.
 - AC5 — `packages/plugin-sdk/src/api/index.ts`, `packages/plugin-sdk/src/api/contract.ts`, and `packages/plugin-sdk/src/api/window/index.ts` provide ES-only domain contracts verified without React in `packages/plugin-sdk/tests/boundary/api.consumer.ts` and `packages/plugin-sdk/tests/boundary/dependencies.test.ts`.
 - AC6 — `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx`, `src/main/ai/agents/__tests__/WorkspaceEnvironmentService.test.ts`, and `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` verify host sessions, workspaces, provisioners, and diff sources remain functional without GitHub or Git.
 

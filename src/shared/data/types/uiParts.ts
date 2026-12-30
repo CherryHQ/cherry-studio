@@ -57,12 +57,13 @@ export type ErrorPartData = Partial<SerializedError> & {
 }
 
 /** Translation data — replaces TranslationBlock */
-export interface TranslationPartData {
-  content: string
-  targetLanguage: string
-  sourceLanguage?: string
-  sourceBlockId?: string
-}
+export const TranslationPartDataSchema = z.strictObject({
+  content: z.string(),
+  targetLanguage: z.string(),
+  sourceLanguage: z.string().optional(),
+  sourceBlockId: z.string().optional()
+})
+export type TranslationPartData = z.infer<typeof TranslationPartDataSchema>
 
 /** Video data — replaces VideoBlock */
 export interface VideoPartData {
@@ -171,7 +172,11 @@ export const RetryPartDataSchema = z.discriminatedUnion('state', [
     /** 1-based number of the upcoming attempt, including the original call. */
     attempt: z.number(),
     /** Short human reason, e.g. http 429: rate limit exceeded. */
-    reason: z.string()
+    reason: z.string(),
+    /** Epoch ms when the retry backoff window began. */
+    retryFrom: z.number().optional(),
+    /** Epoch ms when the upcoming retry attempt is scheduled. */
+    retryAt: z.number().optional()
   }),
   z.object({ state: z.literal('settled') })
 ])
@@ -187,8 +192,18 @@ export type RetryPartData = z.infer<typeof RetryPartDataSchema>
  */
 export type PromptProgressPartData = { percent: number; etaMs: number } | null
 
+export type RuntimeStatusPhase = 'launching' | 'handshaking' | 'resuming' | 'rebuilding' | 'creating' | 'configuring'
+
+export type RuntimeStatusPartData = {
+  phase: RuntimeStatusPhase
+  startedAt: number
+  agentName?: string
+  restoreMode?: 'resume' | 'load'
+} | null
+
 export type CherryDataPartTypes = {
   'prompt-progress': PromptProgressPartData
+  'runtime-status': RuntimeStatusPartData
   'agent-plan': LocalAgentPlan
   'imported-status': { status: string }
   error: ErrorPartData
@@ -568,7 +583,8 @@ const STATIC_PART_HIDDEN = {
   'data-clear': true,
   'data-code': false,
   'data-retry': false,
-  'data-prompt-progress': true
+  'data-prompt-progress': true,
+  'data-runtime-status': true
 } as const satisfies Record<StaticMessagePartType, boolean>
 
 // Legacy persisted part type predating CherryDataPartTypes; kept hidden for backward compatibility.
@@ -622,6 +638,16 @@ export function isBlankUserTurn(input: {
   parts: readonly unknown[] | undefined
 }): boolean {
   return input.role === 'user' && input.status === 'success' && (input.parts?.length ?? 0) === 0
+}
+
+/** Replace only the inline translation, keeping edits made while the translation was streaming. */
+export function withTranslationPart(
+  parts: readonly CherryMessagePart[] | undefined,
+  translation: TranslationPartData | null
+): CherryMessagePart[] {
+  const content: CherryMessagePart[] = (parts ?? []).filter((part) => part.type !== 'data-translation')
+  if (translation) content.push({ type: 'data-translation', data: translation })
+  return content
 }
 
 /** Replace the aggregate knowledge scope part while preserving every content part. */

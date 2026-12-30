@@ -103,7 +103,11 @@ describe('package release freshness', () => {
   it('gates the action immediately before mutation without cancelling npm publication', () => {
     const actionIndex = steps.findIndex((step: { id?: string }) => step.id === 'changesets')
     expect(steps[actionIndex - 1].id).toBe('release-head')
-    expect(steps[actionIndex].if).toBe("steps.release-head.outputs.current == 'true'")
+    expect(steps[actionIndex].if).toBe("steps.release-head.outputs.current == 'true' && !inputs.ui_version")
+    const ui = steps.find((step: { name?: string }) => step.name === 'Publish checked UI alpha')
+    expect(ui.if).toBe(
+      "steps.release-head.outputs.current == 'true' && github.event_name == 'workflow_dispatch' && inputs.ui_version != ''"
+    )
     const checkoutStep = steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/checkout@'))
     expect(checkoutStep.with.ref).toBe('${{ github.sha }}')
     expect(workflow.concurrency).toEqual({

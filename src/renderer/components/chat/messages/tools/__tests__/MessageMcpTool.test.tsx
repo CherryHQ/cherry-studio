@@ -436,6 +436,7 @@ describe('MessageMcpTool', () => {
     const user = userEvent.setup()
     const listeners = new Map<string, Set<(data: unknown) => void>>()
     const defaultQueryImpl = mockUseQuery.getMockImplementation()
+    mockTopicId.mockReturnValue('agent-session:sess-1/context/branch')
     let currentDetail: any = {
       id: 'task-42',
       serverId: 'srv-docs',
@@ -521,7 +522,7 @@ describe('MessageMcpTool', () => {
       await waitFor(() => expect(screen.getByText('Page 2 of 10')).toBeInTheDocument())
 
       await user.click(within(statusBar).getByRole('button', { name: 'settings.mcp.tasks.cancel' }))
-      expect(requestSpy).toHaveBeenCalledWith('mcp.task.cancel', { taskId: 'task-42' })
+      expect(requestSpy).toHaveBeenCalledWith('mcp.task.cancel', { taskId: 'task-42', sessionId: 'sess-1' })
 
       currentDetail = {
         ...currentDetail,

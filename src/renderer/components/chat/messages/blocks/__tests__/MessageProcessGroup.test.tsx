@@ -320,6 +320,46 @@ describe('MessageProcessGroup', () => {
     expect(screen.queryByTestId('process-retry-reason')).toBeNull()
   })
 
+  it('renders countdown label and progress bar when active retry includes retryFrom and retryAt', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(12_500)
+      const message = {
+        id: 'message-retry-progress',
+        role: 'assistant',
+        topicId: 'topic-1',
+        createdAt: '2026-01-01T00:00:00Z',
+        status: 'pending'
+      } as MessageListItem
+
+      render(
+        <MessageProcessGroup
+          phase="active"
+          message={message}
+          toolItems={[]}
+          retry={{
+            state: 'retrying',
+            modelId: 'gpt-5',
+            attempt: 2,
+            reason: 'http 503',
+            retryFrom: 10_000,
+            retryAt: 20_000
+          }}
+          defaultExpanded={false}>
+          {() => <div>Steps</div>}
+        </MessageProcessGroup>
+      )
+
+      expect(screen.getByTestId('process-header')).toHaveTextContent('message.retry.status_in')
+      const progress = screen.getByTestId('process-retry-progress')
+      expect(progress).toHaveAttribute('role', 'progressbar')
+      expect(progress).toHaveAttribute('aria-valuenow', '25')
+      expect(screen.getByTestId('process-retry-reason')).toHaveTextContent('http 503')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('omits the stack icon on normal headers and keeps child spinners/pulses suppressed inside the group', () => {
     const message = {
       id: 'message-1',

@@ -84,6 +84,5 @@ export type ChannelEventSchemas = {
     status: ChannelQrStatus
     reason?: ChannelQrFailureReason
     appId?: string
-    appSecret?: string
   }
 }

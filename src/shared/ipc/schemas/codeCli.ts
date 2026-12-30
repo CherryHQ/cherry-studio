@@ -56,10 +56,12 @@ export const codeCliRequestSchemas = {
     // Targets, not paths — the same enum allow-list as write_config. Duplicate
     // targets are deduplicated here (first occurrence wins): one entry per file.
     input: z.object({
+      preview: z.object({ cliTool: z.enum(CodeCli).or(z.literal('factory-droid')), providerId: z.string() }).optional(),
       targets: z.array(z.enum(CLI_CONFIG_TARGET_IDS)).transform((targets) => [...new Set(targets)])
     }),
     // content === null ⇔ the file does not exist (ENOENT); other read errors reject.
     output: z.object({
+      preview: z.object({ credentialMatchesProvider: z.boolean() }).optional(),
       files: z.array(
         z.object({
           target: z.enum(CLI_CONFIG_TARGET_IDS),

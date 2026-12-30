@@ -4,7 +4,7 @@ icon: gear
 
 # 软件设置
 
-Cherry Studio 的设置面板覆盖 **模型配置、工具能力、界面偏好、效率工具与系统行为** 等所有选项。设置左侧先列出模型等常用入口，接着按 **扩展 / 工具 / 偏好 / 效率 / 其他** 分组。
+Cherry Studio 的设置面板覆盖 **模型配置、工具能力、界面偏好、效率工具与系统行为** 等所有选项。设置左侧先列出模型等常用入口，接着按 **扩展 / 内置工具 / 偏好 / 效率 / 其他** 分组。
 
 ### 模型
 
@@ -23,7 +23,7 @@ Cherry Studio 的设置面板覆盖 **模型配置、工具能力、界面偏好
 | MCP | [MCP 与外部工具](../../advanced-basic/extensions/mcp/) | Model Context Protocol 工具接入 |
 | 技能 | [技能与能力库](../../advanced-basic/extensions/skills.md) | 为助手或智能体加装专项能力 |
 
-### 工具
+### 内置工具
 
 | 设置项 | 文档 | 内容 |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ Cherry Studio 的设置面板覆盖 **模型配置、工具能力、界面偏好
 | 快捷键 | [快捷键设置](key-shortcut.md) | 全部快捷键的修改与启停 |
 | 快捷助手 | [快捷助手](../../cherrystudio/preview/quick-assistant.md) | 全局悬浮的迷你对话窗 |
 | 划词助手 | [划词助手](../../cherrystudio/preview/selection-assistant.md) | 选中文字即时翻译 / 解释 / 改写 |
-| 手机遥控电脑 | [手机遥控电脑](device-connections.md) | 与手机配对；Cherry Relay、局域网 / VPN 直连、自建 Relay 三种连接方式 |
+| 移动端 | [移动端](device-connections.md) | 与手机配对；Cherry Relay、局域网 / VPN 直连、自建 Relay 三种连接方式 |
 | 截图 | — | 截图相关设置（文档待补充）|
 
 <a id="系统"></a>

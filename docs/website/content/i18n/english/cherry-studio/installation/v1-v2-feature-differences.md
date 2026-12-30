@@ -6,6 +6,8 @@ icon: table-columns
 
 V2 adjusted the data structure and multiple feature entry points. Before upgrading, review the items that require reconfiguration; for specific steps, see [**Upgrade from V1 to V2**](v1-to-v2-migration.md).
 
+Still using V1? Browse the [archived V1 documentation](https://github.com/CherryHQ/cherry-studio-docs/blob/5bc06d153bc24cbd2af8d2b768da7821b6ebdffb/i18n/english/SUMMARY.md) or go straight to the [chat guide](https://github.com/CherryHQ/cherry-studio-docs/blob/5bc06d153bc24cbd2af8d2b768da7821b6ebdffb/i18n/english/cherrystudio/preview/chat.md) to learn how topics are grouped under assistants and how to use buttons such as **New Topic**.
+
 ## V2 Migration Changes
 
 | Scenario | V2 Handling | Notes |

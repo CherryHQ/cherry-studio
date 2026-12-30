@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-28-official-plugin-contract-v1.zh.md)
 
+The [online update decision](../architecture/2026-12-29-official-plugin-online-updates.md) accepts compatible schema tags within the same major version. The server entry, explicit slots and offline validation remain required.
+
 ## Problem
 
 The generated example once passed packaging with an entry that the installer rejected. A server could also receive a panel it never requested. The first release needs a single entry format and explicit placement.
@@ -38,7 +40,7 @@ Lowering the manifests alone leaves the Worker gate and obsolete sample intact. 
 
 ## Decision
 
-The official `schema-v1.0.0` extension requires a server entry and rejects `native.ui` and hosted MCP declarations. Optional Workers use the same schema and require `ui.worker`, protocol 1, a slot ID and the matching entry. Approval still binds to the exact archive. A route declares only a page ID. The server declares `panel` and `launchpad` independently.
+The official v1 extension requires a server entry and rejects `native.ui` and hosted MCP declarations. Optional Workers use the same schema and require `ui.worker`, protocol 1, a slot ID and the matching entry. Approval still binds to the exact archive. The server declares `panel` and `launchpad` independently. Both use the [single page entry](2026-12-30-official-plugin-page-entry.md).
 
 ## Compatibility and migration
 
@@ -46,7 +48,7 @@ Both unpublished packages start at `1.0.0` and target SDK `^1.0.0`. Their deskto
 
 ## Consequences
 
-Development fixtures using `label` on a slot or flags on a route must switch to `labelKey` and explicit placements. A structurally valid example still needs a server export, a signed catalog entry and user approval. Page CSS stays inside the WebView.
+Development fixtures using `label` on a slot or a `routes` table must switch to `labelKey` and explicit placements. A structurally valid example still needs a server export, a signed catalog entry and user approval. Page CSS stays inside the WebView.
 
 ## Verification
 
