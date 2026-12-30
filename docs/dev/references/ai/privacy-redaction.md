@@ -2,6 +2,8 @@
 description: Local pre-egress privacy redaction pipeline, three-layer detection (secret, rule, ONNX NER), streaming restoration, encrypted audit storage, and Settings UI ownership
 sources:
   - src/main/ai/redaction
+  - src/main/ai/mcp/servers/registerRedactionTools.ts
+  - src/main/ai/mcp/servers/redactionServer.ts
   - src/main/ai/localModel/capabilities/redaction
   - src/main/ai/runtime/aiSdk/params/features/privacyRedaction.ts
   - src/main/data/services/RedactionAuditService.ts
@@ -49,3 +51,13 @@ False-positive filtering (`filters/falsePositiveFilter.ts`) suppresses exact whi
 - **Rules & Config.** The configuration button and settings search both open `/settings/redaction?panel=config`. Search also targets the matching settings group. Both views share the master switch. Configuration covers detection layers, local model download and removal, custom rules, the whitelist, exemptions, failure mode, and retention. Each edit updates the latest saved preferences. Failed saves keep the rule or whitelist draft available for retry. Clearing the audit log requires confirmation and also resets session placeholder mappings.
 
 A model exemption applies to a full `providerId::modelId` pair. A model with the same name on another provider is still checked. Deleting a custom provider also removes its provider and model exemptions in the same transaction. If an older exemption refers to an entry missing from the catalog, the picker shows its saved ID so the user can remove it.
+
+## Agent controls
+
+Interactive desktop agents use the built-in App component. Pi can load the tools with `tool_search` and the query `redaction`. Compatible [ACP sessions](./local-agent-runtime.md) get a dedicated `cherry_redaction` server. Both paths work while Settings is closed.
+
+- `redaction_status` reports switches, local model readiness, failure policy, retention and exception counts.
+- `redaction_overview` returns numeric counters for 7 or 30 days, capped at the configured retention period. It includes the effective window.
+- `redaction_update` requires [approval](./tool-approval.md#mcp-approval-contract) for each patch, including in Full Access. It merges the requested switches, failure policy and retention into the latest `feature.redaction.settings` preference. The local layer requires an installed model.
+
+The tools omit audit samples, provider and model IDs, rule text and whitelist values. Users manage individual exceptions, install models, reveal values and clear history in Settings.

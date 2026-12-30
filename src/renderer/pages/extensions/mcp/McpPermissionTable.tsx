@@ -28,7 +28,7 @@ type McpPermissionTableProps<T extends PermissionEntry> = Pick<
   nameLabel: string
   enableLabel: string
   disabled?: boolean
-  getSettings: (entry: T) => Record<Field, boolean>
+  getSettings: (entry: T) => Record<Field, boolean> & { alwaysAsk?: boolean }
   onChange: (entry: T, field: Field, checked: boolean) => void
   hideResetTooltip?: boolean
   onReset?: (entry: T, field: Field) => void
@@ -50,6 +50,8 @@ export default function McpPermissionTable<T extends PermissionEntry>({
   const control = (entry: T, field: Field) => {
     const settings = getSettings(entry)
     const auto = field === 'autoApprove'
+    if (auto && settings.alwaysAsk)
+      return <span className="text-xs text-muted-foreground">{t('agent.toolPermission.title')}</span>
     const label = (auto ? autoLabel : enableLabel) + ': ' + permissionEntryLabel(entry)
     const toggle = (
       <Switch
