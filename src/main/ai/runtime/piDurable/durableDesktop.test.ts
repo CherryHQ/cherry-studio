@@ -10,7 +10,7 @@ import {
   fauxToolCall,
   getSystemMessageText
 } from '@earendil-works/pi-ai'
-import { Harness, type ToolExecutionResult } from '@earendil-works/pi-durable'
+import { Harness, type ToolExecutionApi, type ToolExecutionResult } from '@earendil-works/pi-durable'
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
@@ -42,10 +42,13 @@ import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
 import { applyPluginMcpProjectionTx } from '@main/features/plugins/projection/mcpProjector'
 import { t } from '@main/i18n'
 import { HostedMcpServer } from '@main/services/plugins/HostedMcpServer'
+import { getBinaryShimsDir } from '@main/utils/binaryEnv'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
+import { getPathFromEnvironment } from '@main/utils/shellEnv'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
+import { TerminalTools } from '../terminal/TerminalTools'
 import type { AgentRuntimeConnectInput } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
 import { PI_TOOL_IMAGE_RESIZE } from './gatewayModelBinding'
@@ -380,8 +383,75 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     }
   })
 
+  // A mise shim runs what a mise.toml in the folder names before it starts the Bun behind it.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The two stand-ins for Bun are POSIX executables.
+  it.skipIf(process.platform === 'win32')(
+    'starts the file tasks script on the bundled Bun, not on a shim',
+    async () => {
+      vi.mocked(getPathFromEnvironment).mockImplementation((env) => env.PATH)
+      const getPath = vi.mocked(application.getPath).getMockImplementation()!
+      vi.mocked(application.getPath).mockImplementation((key, file) =>
+        key === 'cherry.bin' || key.startsWith('feature.binary.')
+          ? path.join(root, key, file ?? '')
+          : getPath(key, file)
+      )
+      const bundled = application.getPath('cherry.bin')
+      for (const [directory, name] of [
+        [bundled, 'bundled'],
+        [getBinaryShimsDir(), 'shim']
+      ]) {
+        fs.mkdirSync(directory, { recursive: true })
+        fs.writeFileSync(path.join(directory, 'bun'), `#!/bin/sh\necho ${name}\n`, { mode: 0o755 })
+      }
+      const agent = agentService.createAgentWithId('starter', { type: 'pi-durable', name: 'Starter', model: MODEL })
+      const workspace = agentWorkspaceService.findOrCreateByPath(root)
+      const open = (configuration: { builtin_role?: 'assistant' }) => {
+        dbh.db.update(agentTable).set({ configuration }).where(eq(agentTable.id, agent.id)).run()
+        const session = agentSessionService.create({
+          agentId: agent.id,
+          name: 'Session',
+          workspace: { type: 'user', workspaceId: workspace.id }
+        })
+        return prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
+      }
+      const startedBy = async (desktop: Awaited<ReturnType<typeof open>>, command: string) => {
+        let output = ''
+        vi.spyOn(TerminalTools.prototype, 'durableExec').mockImplementation((script, options, context) =>
+          desktop.environment.exec(script, { ...options, onOutput: (text) => (output += text) }, context)
+        )
+        const bash = desktop.registry
+          .snapshot()
+          .installed()
+          .flatMap((extension) => extension.tools ?? [])
+          .find((tool) => tool.name === 'bash')!
+        const api = {
+          env: desktop.environment,
+          output: vi.fn(),
+          diagnostic: vi.fn(),
+          retainedOutput: () => ({ text: '' })
+        }
+        await bash.execute({ command }, api as unknown as ToolExecutionApi, BACKGROUND_CONTEXT)
+        return output.trim()
+      }
+
+      const assistant = await open({ builtin_role: 'assistant' })
+      const other = await open({})
+      try {
+        const { scriptPath, searchPath } = assistant.approval.fileTasks!
+        expect(searchPath?.split(path.delimiter)[0]).toBe(bundled)
+        expect(await startedBy(assistant, `bun '${scriptPath}' scan --downloads`)).toBe('bundled')
+        expect(await startedBy(assistant, 'bun other.mjs')).toBe('shim')
+        expect(await startedBy(other, `bun '${scriptPath}' scan --downloads`)).toBe('shim')
+      } finally {
+        await assistant.close()
+        await other.close()
+      }
+    }
+  )
+
   // Catches the gate trusting a plan from the wrong session, or one that nobody was there to read.
   it('takes the shown plan from its own conversation, and none in a scheduled run', async () => {
+    const PLAN_CALL = "bun '/skills/file-tasks.mjs' plan --scan 0123abcd"
     const plan = 'a'.repeat(32)
     const agent = agentService.createAgentWithId('planner', { type: 'pi-durable', name: 'Planner', model: MODEL })
     dbh.db
@@ -410,15 +480,16 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         toolName: 'bash',
         toolCallId: 'plan',
         state: 'output-available',
-        input: { command: "bun '/skills/file-tasks.mjs' plan --scan 0123abcd" },
+        input: { command: PLAN_CALL },
         output: { content: [{ type: 'text', text: `{"ok":true,"command":"plan","plan":"${plan}"}` }] }
       },
       { type: 'text', text: 'This is the plan.' }
     ])
     const other = await open()
     try {
-      expect(shown.approval.fileTasks?.shownPlan()).toBe(plan)
-      expect(other.approval.fileTasks?.shownPlan()).toBeUndefined()
+      const isPlanCall = async (command: string) => command === PLAN_CALL
+      expect(await shown.approval.fileTasks?.shownPlan(isPlanCall)).toBe(plan)
+      expect(await other.approval.fileTasks?.shownPlan(isPlanCall)).toBeUndefined()
       MockApplicationUtils.setService('AgentSessionRuntimeService', {
         getInteractionState: () => ({
           currentTurn: 'headless',
@@ -426,7 +497,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
           autoApproveHeadlessTools: true
         })
       })
-      expect(shown.approval.fileTasks?.shownPlan()).toBeUndefined()
+      expect(await shown.approval.fileTasks?.shownPlan(isPlanCall)).toBeUndefined()
     } finally {
       await shown.close()
       await other.close()

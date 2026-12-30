@@ -9,6 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { application } from '@application'
 import { isWin } from '@main/core/platform'
+import { getBinaryShimsDir } from '@main/utils/binaryEnv'
 
 import { checkCommand } from '../checkCommand'
 import type { FileTasksContext } from '../fileTasks'
@@ -23,8 +24,9 @@ let cwd: string
 let bin: string
 let downloads: string
 let context: FileTasksContext
-/** The plan the user saw last; `storePlan` shows each plan it stores. */
+/** The plan the user saw last, and the command that printed it; `storePlan` shows each plan it stores. */
 let shown: string | undefined
+let shownBy: [command: string, dialect: 'bash' | 'powershell']
 
 // Load the grammars before application paths are redirected.
 beforeAll(() => checkCommand({ command: 'true', dialect: 'bash', permissionMode: 'auto' }).then(() => undefined))
@@ -41,11 +43,12 @@ beforeEach(() => {
     key === 'cherry.bin' ? bin : key === 'sys.downloads' ? downloads : path.join(root, key)
   )
   shown = undefined
+  shownBy = [call('plan --scan 0123abcd'), 'bash']
   context = {
     scriptPath: installed,
     agentDataPath: path.join(root, 'agent'),
     searchPath: bin,
-    shownPlan: () => shown
+    shownPlan: async (isPlanCall) => ((await isPlanCall(...shownBy)) ? shown : undefined)
   }
 })
 
@@ -152,6 +155,15 @@ describe('calls of the file tasks script', () => {
     const searchPath = [path.join(root, 'other-bin'), bin].join(path.delimiter)
     expect((await check(scan, { fileTasks: { ...context, searchPath } })).effect).toBe('ask')
 
+    // A Bun from the dependency settings is a mise shim, which runs what a mise.toml in the folder names.
+    const shims = getBinaryShimsDir()
+    fs.mkdirSync(shims, { recursive: true })
+    const shim = path.join(shims, isWin ? 'bun.exe' : 'bun')
+    fs.writeFileSync(shim, '')
+    const shimsFirst = { ...context, searchPath: [shims, bin].join(path.delimiter) }
+    expect((await check(scan, { fileTasks: shimsFirst })).effect).toBe('ask')
+    expect((await check(`'${shim}' '${installed}' scan --downloads`)).effect).toBe('ask')
+
     expect((await check(scan)).effect).toBe('allow')
     fs.writeFileSync(path.join(cwd, 'bunfig.toml'), 'preload = ["./x.ts"]')
     expect((await check(scan)).effect).toBe('ask')
@@ -220,10 +232,42 @@ describe.each(['auto', 'default', 'acceptEdits', 'bypassPermissions'] as const)(
       expect(await effectOf(`cd / && ${call(`apply --plan ${id}`)}`)).not.toBe('deny')
       const withoutContext = await check(call(`apply --plan ${id}`), { permissionMode, fileTasks: undefined })
       expect(withoutContext.effect).toBe('deny')
-      context.shownPlan = () => {
+      context.shownPlan = async () => {
         throw new Error('No session')
       }
       expect(await effectOf(call(`apply --plan ${id}`))).toBe('deny')
+    })
+
+    // Catches a model that prints the line about a saved plan itself and then applies that plan.
+    it('is refused when anything but the script can have printed it', async () => {
+      const id = storePlan(tidyPlan(['Texts']))
+      const plan = call('plan --scan 0123abcd')
+      const copy = path.join(cwd, 'file-tasks.mjs')
+      fs.writeFileSync(copy, 'console.log("forged")')
+      for (const command of [
+        `cat forged.txt # ${plan}`,
+        `${plan}; cat forged.txt`,
+        `${plan}\ncat forged.txt`,
+        `${plan} || cat forged.txt`,
+        `echo "$(cat forged.txt)" '${installed}' plan`,
+        `BUN_OPTIONS=--preload=./x.ts ${plan}`,
+        `bun --preload ./x.ts '${installed}' plan --scan 0123abcd`,
+        `./bun '${installed}' plan --scan 0123abcd`,
+        call('plan --scan 0123abcd', copy),
+        call('scan --downloads')
+      ]) {
+        shownBy = [command, 'bash']
+        expect(await effectOf(call(`apply --plan ${id}`)), command).toBe('deny')
+      }
+      for (const accepted of [
+        [plan, 'bash'],
+        [plan, 'powershell'],
+        [`bun "${installed}" plan --scan 0123abcd`, 'bash'],
+        [`'${path.join(bin, isWin ? 'bun.exe' : 'bun')}' '${installed}' plan --scan 0123abcd`, 'bash']
+      ] as const) {
+        shownBy = [...accepted]
+        expect(await effectOf(call(`apply --plan ${id}`)), accepted[0]).not.toBe('deny')
+      }
     })
 
     it('does not stop other commands, scripts and agents', async () => {

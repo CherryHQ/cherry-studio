@@ -23,6 +23,7 @@ const mcpEntries = {
     CommandDialect: ['ai/runtime/claudeCode/guardRules', 'ai/agents/builtin/assistantCommandSafety'],
     CommandSemantics: ['ai/agents/builtin/assistantCommandSafety'],
     isReadOnlyCommand: ['ai/runtime/claudeCode/guardRules'],
+    namesFileTasksScript: ['ai/runtime/piDurable/durableDesktop'],
     resolveInvocationCommands: ['ai/agents/builtin/assistantCommandSafety']
   },
   mcpApproval: {
