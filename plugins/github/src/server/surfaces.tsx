@@ -62,13 +62,7 @@ function rowLabel(row: Row, checks: string, labels: Language) {
   return [`#${row.number} ${row.title}`, state, checks].filter(Boolean).join(' · ')
 }
 
-function snapshot(
-  rows: Row[],
-  labels: Language,
-  account: string,
-  hasRepository: boolean,
-  live: boolean
-): SurfaceSnapshot {
+function snapshot(rows: Row[], labels: Language, account: string, hasRepository: boolean): SurfaceSnapshot {
   const entries = rows.map((row) => {
     const { host, owner, repo, number, checksFailed, checksPending, checksPassed } = row
     const target = { host, owner, repo, number, account }
@@ -76,7 +70,7 @@ function snapshot(
     const tone = checksFailed ? 'error' : checksPending ? 'warning' : checksPassed ? 'success' : 'neutral'
     const key = checksFailed ? 'failure' : checksPending ? 'pending' : checksPassed ? 'success' : 'neutral'
     const label = labels['pr.checks.state.' + key]
-    const id = live ? 'review-' + ref.toLowerCase() : ref
+    const id = 'review-' + ref.toLowerCase()
     return { row, id, ref, target, tone, label, name: rowLabel(row, label, labels) } as const
   })
   const actions: SurfaceAction[] = entries.map(({ target, ref }) => ({ ref, target, route: 'detail' }))
@@ -131,23 +125,21 @@ function snapshot(
       )
     },
     summaryCount: entries.length,
-    ...(live && {
-      viewProps: {
-        summary: {
-          items: entries.map(({ id, ref, row, name }) => ({
-            id,
-            openRef: ref,
-            failed: row.checksFailed > 0,
-            label: name
-          })),
-          showAll: labels['details.pr.show_all'],
-          showFailed: labels['details.pr.failed_only'],
-          resetFilter: labels['inbox.filter.menu.reset'],
-          empty: labels['details.pr.no_failed'],
-          showLess: labels['details.pr.show_less']
-        } satisfies ReviewSummaryProps
-      }
-    }),
+    viewProps: {
+      summary: {
+        items: entries.map(({ id, ref, row, name }) => ({
+          id,
+          openRef: ref,
+          failed: row.checksFailed > 0,
+          label: name
+        })),
+        showAll: labels['details.pr.show_all'],
+        showFailed: labels['details.pr.failed_only'],
+        resetFilter: labels['inbox.filter.menu.reset'],
+        empty: labels['details.pr.no_failed'],
+        showLess: labels['details.pr.show_less']
+      } satisfies ReviewSummaryProps
+    },
     summary: genUi(
       <ui.List
         id="pulls"
@@ -168,8 +160,7 @@ function snapshot(
 export function createReviewSurfaces(
   adapter: GitHubAdapter,
   bindings: Bindings,
-  i18n: Readonly<Record<string, Language>>,
-  live = false
+  i18n: Readonly<Record<string, Language>>
 ): SurfaceProvider {
   const declaration: SurfaceDeclaration = {
     workspace: {
@@ -182,7 +173,6 @@ export function createReviewSurfaces(
     summary: { ...githubSlots.summary, icon: 'pull-request' },
     header: { ...githubSlots.header, icon: 'create-pull-request' },
     panel: { ...githubSlots.panel, icon: 'pull-request', requiresWorkspace: true },
-    routes: [{ id: 'detail' }, { id: 'inbox' }, { id: 'issues' }, { id: 'create' }],
     launchpad: [
       { ...githubSlots.inbox, route: 'inbox', artwork: 'pr-review.svg' },
       { ...githubSlots.issues, route: 'issues', artwork: 'issues.svg' }
@@ -353,7 +343,7 @@ export function createReviewSurfaces(
         }
       }
       if (!rows.length && unavailable) throw unavailable
-      return snapshot(rows, language(scope.locale), account, hasRepository, live)
+      return snapshot(rows, language(scope.locale), account, hasRepository)
     },
     async readPage({ route, scope, target, locale, query }, signal) {
       const configured = await adapter.getAuthStatus(signal, true)

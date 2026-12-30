@@ -34,7 +34,7 @@ it('keeps the renamed group and its dialog in the closed phase before unmounting
     editingGroup: { id: 'group-1', name: 'Research' } as { id: string; name: string } | null,
     editingBase: null,
     restoringBase: null,
-    isAddSourceDialogOpen: false,
+    pendingAddId: undefined,
     isCreateBaseDialogOpen: false,
     isCreateGroupDialogOpen: false,
     isUpdatingGroup: false,

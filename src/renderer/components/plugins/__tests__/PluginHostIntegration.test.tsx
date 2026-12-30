@@ -1673,6 +1673,48 @@ describe('Renderer plugin host bridges', () => {
     expect(registry.getPluginIcon('fixture.icon-settings')).toBeUndefined()
   })
 
+  it('keeps delayed RPC callbacks bound to the publication that rendered their controls', async () => {
+    const registry = new UiPluginRegistry()
+    const { id } = versionControlPlugin
+    let generation: number = versionControlPlugin.generation
+    const calls: number[] = []
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route, input) => {
+      if (route === 'plugin.list') return []
+      if (route === 'plugin.ui_manifest') return { ...versionControlPublication, generation }
+      if (route === 'plugin.rpc.call') {
+        if (input && typeof input === 'object' && 'generation' in input && typeof input.generation === 'number')
+          calls.push(input.generation)
+        return { ok: true, data: true }
+      }
+      return undefined
+    })
+    let run = async () => {}
+    function Probe() {
+      const client = usePluginRpcClient() as unknown as { publish(input: object): Promise<void> }
+      run = async () => {
+        await client.publish({})
+      }
+      return null
+    }
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={id}>
+          <Probe />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    await act(async () => registry.sync(versionControlPlugin, true, () => import('../surfaceModule')))
+    const delayed = run
+    generation++
+    await act(async () =>
+      registry.sync({ ...versionControlPlugin, generation }, false, () => import('../surfaceModule'))
+    )
+    await run()
+    await delayed()
+    expect(calls).toEqual([generation, generation - 1])
+    view.unmount()
+  })
+
   it('opens Git help and revokes window actions when the published controls retire', async () => {
     const registry = new UiPluginRegistry()
     const { id } = versionControlPlugin

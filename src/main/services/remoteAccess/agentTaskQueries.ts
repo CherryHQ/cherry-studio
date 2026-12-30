@@ -110,8 +110,7 @@ export function listTasks(params: AgentParams<'agent.tasks.list'>): AgentResult<
   }, params.limit)
 }
 
-export function getTask(taskId: string): TaskDetail {
-  const task = taskById(taskId)
+function toTaskDetail(task: ScheduledTaskEntity): TaskDetail {
   return {
     ...toTaskSummary(task),
     prompt: contentOf(promptId(task), revisionOf(task.updatedAt), task.prompt),
@@ -119,6 +118,10 @@ export function getTask(taskId: string): TaskDetail {
     workspace: toTaskWorkspace(task.workspace),
     reuse: task.reuseSession ? { kind: 'reuse', sessionId: task.reuseSessionId } : { kind: 'fresh' }
   }
+}
+
+export function getTask(taskId: string): TaskDetail {
+  return toTaskDetail(taskById(taskId))
 }
 
 function toTaskRun(run: TaskRunRecord): TaskRun {

@@ -4,7 +4,7 @@ import { vertexAiService } from '@main/services/VertexAiService'
 import type { Provider } from '@shared/data/types/provider'
 import { isBareVertexApiHost, withoutTrailingSlash } from '@shared/utils/api'
 
-import { getBaseUrl, getProviderAppHeaders } from '../../utils/provider'
+import { getBaseUrl, getProviderAppHeaders, resolveProviderHeaders } from '../../utils/provider'
 import { normalizeVertexCredentials } from '../vertex'
 
 const logger = loggerService.withContext('ModelListService')
@@ -68,7 +68,7 @@ export async function createVertexModelListRequest(
     return undefined
   }
 
-  const authConfig = providerService.getAuthConfig(provider.id)
+  const authConfig = providerService.getAuthConfigForRuntime(provider.id)
   if (authConfig?.type !== 'iam-gcp') {
     return failOrSkip('provider is not configured with iam-gcp auth', {
       providerId: provider.id,
@@ -114,7 +114,7 @@ export async function createVertexModelListRequest(
     headers: {
       ...getProviderAppHeaders(provider),
       ...authHeaders,
-      ...provider.settings?.extraHeaders
+      ...resolveProviderHeaders(provider)
     }
   }
 }

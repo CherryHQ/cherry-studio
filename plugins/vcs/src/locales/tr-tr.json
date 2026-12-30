@@ -45,6 +45,7 @@
   "changes.scope.branch": "Değişiklikler",
   "changes.scope.commit": "Commit",
   "changes.scope.commits": "Commit'ler",
+  "changes.scope.compare_branch": "Dalı karşılaştır",
   "changes.scope.latest_turn": "Son tur",
   "changes.scope.no_commits": "Commit bulunamadı",
   "changes.scope.no_turns": "Henüz tur kaydı yok",

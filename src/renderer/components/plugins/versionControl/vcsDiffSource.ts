@@ -9,7 +9,7 @@ import type {
 import type { VcsCommitDto, VcsDiffScopeDto, VcsRpcContract, VcsStatusDto, VcsTurnSnapshotDto } from './contract'
 import { formatRefDisplayName } from './groupGitRefs'
 import { subscribeVcsChangesUpdated } from './vcsChangesEvents'
-import { VcsDiffHeaderActions } from './VcsDiffHeaderActions'
+import { VcsDiffScopeAdornment } from './VcsDiffHeaderActions'
 import {
   makeVcsCommitScopeId,
   makeVcsTargetScopeId,
@@ -71,16 +71,21 @@ function hasErrorCode(error: unknown, code: string): boolean {
 }
 
 export const vcsDiffSource: Omit<AgentDiffSourceContribution, 'id' | 'order'> = {
-  headerActions: VcsDiffHeaderActions,
+  scopeAdornment: VcsDiffScopeAdornment,
 
   async listScopes(ctx) {
     const workspacePath = ctx.scope.workspacePath
     if (!workspacePath || !ctx.createRpcClient) return []
 
     const rpc = ctx.createRpcClient<VcsRpcContract>()
+    const statusPromise = rpc.changes.status({ workspacePath }, { signal: ctx.signal })
+    const targetPromise = rpc.changes
+      .resolveTargetBranch({ workspacePath, sessionId: ctx.scope.sessionId }, { signal: ctx.signal })
+      .catch(() => ({ branch: null }))
+
     let status: VcsStatusDto
     try {
-      status = await rpc.changes.status({ workspacePath }, { signal: ctx.signal })
+      status = await statusPromise
     } catch (error) {
       if (
         ctx.signal?.aborted ||
@@ -93,24 +98,14 @@ export const vcsDiffSource: Omit<AgentDiffSourceContribution, 'id' | 'order'> = 
       throw error
     }
 
+    const targetRes = await targetPromise
+
     const t = ctx.t ?? ((key: string) => key)
     const emptyMessage = t('changes.empty')
     const scopes: DiffScopeDescriptor[] = []
 
-    const [targetRes, currentRes, turns] = await Promise.all([
-      rpc.changes
-        .resolveTargetBranch({ workspacePath, sessionId: ctx.scope.sessionId }, { signal: ctx.signal })
-        .catch(() => ({ branch: null })),
-      rpc.worktree.getCurrentBranch({ workspacePath }, { signal: ctx.signal }).catch(() => ({ branch: null })),
-      ctx.scope.sessionId && !ctx.signal?.aborted
-        ? rpc.changes
-            .turns({ workspacePath, sessionId: ctx.scope.sessionId, limit: 30 }, { signal: ctx.signal })
-            .catch(() => [])
-        : Promise.resolve([])
-    ])
-
     const targetRef = targetRes.branch?.trim() || null
-    const currentBranch = currentRes.branch?.trim() || null
+    const currentBranch = status.head?.kind === 'branch' ? status.head.name.trim() || null : null
     const sameAsCurrent = Boolean(targetRef && currentBranch && refMatchesBranch(targetRef, currentBranch))
 
     if (targetRef && !sameAsCurrent) {
@@ -119,6 +114,7 @@ export const vcsDiffSource: Omit<AgentDiffSourceContribution, 'id' | 'order'> = 
         id: makeVcsTargetScopeId(targetRef),
         kind: 'comparison',
         group: 'workspace',
+        triggerLabel: t('changes.scope.compare_branch'),
         label: `${t('changes.compare_prefix')} ${displayRef}`,
         emptyMessage: t('changes.empty.branch', { ref: displayRef })
       })
@@ -157,6 +153,30 @@ export const vcsDiffSource: Omit<AgentDiffSourceContribution, 'id' | 'order'> = 
       }
     }
 
+    return scopes
+  },
+
+  async listHistoryScopes(ctx) {
+    const workspacePath = ctx.scope.workspacePath
+    if (!workspacePath || !ctx.createRpcClient) return []
+
+    const rpc = ctx.createRpcClient<VcsRpcContract>()
+    const t = ctx.t ?? ((key: string) => key)
+    const emptyMessage = t('changes.empty')
+    const scopes: DiffScopeDescriptor[] = []
+
+    const [targetRes, currentRes, turns] = await Promise.all([
+      rpc.changes
+        .resolveTargetBranch({ workspacePath, sessionId: ctx.scope.sessionId }, { signal: ctx.signal })
+        .catch(() => ({ branch: null })),
+      rpc.worktree.getCurrentBranch({ workspacePath }, { signal: ctx.signal }).catch(() => ({ branch: null })),
+      ctx.scope.sessionId && !ctx.signal?.aborted
+        ? rpc.changes
+            .turns({ workspacePath, sessionId: ctx.scope.sessionId, limit: 30 }, { signal: ctx.signal })
+            .catch(() => [])
+        : Promise.resolve([])
+    ])
+
     for (const turn of turns) {
       if (!isCompleteTurnSnapshot(turn) || turn.beforeTreeOid === turn.afterTreeOid) continue
       scopes.push({
@@ -168,6 +188,9 @@ export const vcsDiffSource: Omit<AgentDiffSourceContribution, 'id' | 'order'> = 
       })
     }
 
+    const targetRef = targetRes.branch?.trim() || null
+    const currentBranch = currentRes.branch?.trim() || null
+    const sameAsCurrent = Boolean(targetRef && currentBranch && refMatchesBranch(targetRef, currentBranch))
     const useBaseRange = Boolean(targetRef && currentBranch && !sameAsCurrent)
     let commits: readonly VcsCommitDto[] = []
     if (!ctx.signal?.aborted) {
@@ -208,7 +231,8 @@ export const vcsDiffSource: Omit<AgentDiffSourceContribution, 'id' | 'order'> = 
       additions: file.additions,
       deletions: file.deletions,
       binary: file.binary,
-      fingerprint: `${file.kind}:${file.previousPath ?? ''}:${file.additions}:${file.deletions}:${file.binary ? '1' : '0'}`
+      fingerprint: `${file.kind}:${file.previousPath ?? ''}:${file.additions}:${file.deletions}:${file.binary ? '1' : '0'}`,
+      ...(file.contentDigest ? { contentDigest: file.contentDigest } : undefined)
     }))
   },
 
@@ -229,7 +253,14 @@ export const vcsDiffSource: Omit<AgentDiffSourceContribution, 'id' | 'order'> = 
 
     const rpc = ctx.createRpcClient<VcsRpcContract>()
     const diff = await rpc.changes.fileDiff(
-      { workspacePath, scope: vcsScope, filePath: file.path, ...(options?.full ? { full: true } : undefined) },
+      {
+        workspacePath,
+        scope: vcsScope,
+        filePath: file.path,
+        kind: file.kind,
+        previousPath: file.previousPath,
+        ...(options?.full ? { full: true } : undefined)
+      },
       { signal: ctx.signal }
     )
     return {
@@ -240,6 +271,18 @@ export const vcsDiffSource: Omit<AgentDiffSourceContribution, 'id' | 'order'> = 
       binary: diff.binary,
       patch: diff.patch,
       truncated: diff.truncated
+    }
+  },
+
+  async classifyIgnoredPaths(ctx, paths) {
+    const workspacePath = ctx.scope.workspacePath
+    if (!workspacePath || paths.length === 0 || !ctx.createRpcClient) return new Set()
+    const rpc = ctx.createRpcClient<VcsRpcContract>()
+    try {
+      const ignored = await rpc.changes.checkIgnored({ workspacePath, paths: [...paths] }, { signal: ctx.signal })
+      return new Set(ignored)
+    } catch {
+      return new Set()
     }
   },
 

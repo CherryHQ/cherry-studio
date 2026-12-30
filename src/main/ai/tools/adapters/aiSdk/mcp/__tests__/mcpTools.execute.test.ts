@@ -24,7 +24,7 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('@main/data/services/McpServerService', () => ({
-  mcpServerService: { list, getById }
+  mcpServerService: { list, getById, getByIdWithSecrets: getById }
 }))
 
 // Import AFTER vi.mock so the mocks bind correctly.

@@ -1,5 +1,5 @@
 import { ArrowLeft, GitBranch } from 'lucide-react'
-import type { ComponentProps, ReactNode } from 'react'
+import type { ComponentProps, Dispatch, ReactNode, RefObject, SetStateAction } from 'react'
 import {
   Activity,
   createContext,
@@ -99,6 +99,7 @@ import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSe
 import { useAgentSessionCompaction } from '@renderer/hooks/agent/useAgentSessionCompaction'
 import { useAgentSessionContextUsage } from '@renderer/hooks/agent/useAgentSessionContextUsage'
 import { useAgentSessionCost } from '@renderer/hooks/agent/useAgentSessionCost'
+import { useAgentSessionStats } from '@renderer/hooks/agent/useAgentSessionStats'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentSessionTaskEvents } from '@renderer/hooks/agent/useAgentSessionTaskEvents'
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
@@ -125,6 +126,7 @@ import { getFilePreviewExtension, normalizeFilePreviewPath } from '@renderer/uti
 import { type MessagePartRows, messagePartEntries, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
 import type { AgentSessionBackgroundTasks } from '@shared/ai/agentSessionBackgroundTasks'
+import { hasAgentSessionStats } from '@shared/ai/agentSessionStats'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -897,6 +899,240 @@ function AgentRightPaneActionsProvider({
   return <AgentRightPaneActionsContext value={actions}>{children}</AgentRightPaneActionsContext>
 }
 
+// Session detachment saves in the background; persistence never owns the next navigation.
+function runFileTransition(transition: () => void) {
+  transition()
+}
+
+type PendingLeaveState = {
+  fileName: string
+  session: FileEditSession
+  proceed: () => void
+  cancel?: () => void
+} | null
+
+interface RightPaneFileActionDeps {
+  artifactOpenRequestRef: RefObject<number>
+  autoSave: boolean
+  fileWorkspacePath?: string | null
+  getFileEditSession: (selection: ArtifactPaneFileSelection | null) => FileEditSession
+  leaveRef: RefObject<PendingLeaveState>
+  openFiles: RefObject<ArtifactPaneFileSelection[]>
+  previewFileSelection: ArtifactPaneFileSelection | null
+  renderPendingLeave: Dispatch<SetStateAction<PendingLeaveState>>
+  setEditModeByKey: Dispatch<SetStateAction<Record<string, AgentFileEditorMode>>>
+  setFileSessionVersion: Dispatch<SetStateAction<number>>
+  setFileTabs: (tabs: ArtifactPaneFileSelection[]) => void
+  setPreviewFileSelection: Dispatch<SetStateAction<ArtifactPaneFileSelection | null>>
+  setSelectedFile: Dispatch<SetStateAction<string | null>>
+}
+
+// Module-scoped factory prevents V8 shared-context closure chains across AgentRightPaneStateProvider renders.
+function createRightPaneFileActions(depsRef: RefObject<RightPaneFileActionDeps>) {
+  const bumpFileSessionVersion = () => {
+    depsRef.current.setFileSessionVersion((version) => version + 1)
+  }
+  const setPendingLeave = (next: PendingLeaveState) => {
+    depsRef.current.leaveRef.current?.cancel?.()
+    depsRef.current.leaveRef.current = next
+    depsRef.current.renderPendingLeave(next)
+  }
+  const showFileTabs = (nextTabs: ArtifactPaneFileSelection[], next: ArtifactPaneFileSelection | null) => {
+    const deps = depsRef.current
+    deps.artifactOpenRequestRef.current += 1
+    if (next) {
+      const key = buildFileTabKey(next)
+      const nextDefaultMode: AgentFileEditorMode =
+        !next.readOnly && !hasRenderedFilePreview(getArtifactPaneSelectionPath(next)) ? 'edit' : 'preview'
+      deps.setEditModeByKey((current) =>
+        current[key] === nextDefaultMode ? current : { ...current, [key]: current[key] ?? nextDefaultMode }
+      )
+    }
+    deps.setFileTabs(nextTabs)
+    deps.setPreviewFileSelection(next)
+    deps.setSelectedFile(next && next.workspacePath === deps.fileWorkspacePath ? next.filePath : null)
+  }
+  const applyFileSelection: RequestFileSelection = (selection, onAccepted, closeActive = !selection) => {
+    const deps = depsRef.current
+    if (!closeActive && isSameFileSelection(deps.previewFileSelection, selection)) {
+      deps.setPreviewFileSelection(selection)
+      onAccepted?.()
+      return
+    }
+    const fileTabs = deps.openFiles.current
+    const activeIndex = fileTabs.findIndex((tab) => isSameFileSelection(tab, deps.previewFileSelection))
+    let nextTabs = fileTabs
+    let next = selection
+    if (closeActive) {
+      nextTabs = activeIndex < 0 ? fileTabs : fileTabs.toSpliced(activeIndex, 1)
+      if (!nextTabs.some((tab) => isSameFileSelection(tab, next))) {
+        next = nextTabs[Math.min(activeIndex, nextTabs.length - 1)] ?? null
+      }
+    } else if (next && !nextTabs.some((tab) => isSameFileSelection(tab, next))) {
+      nextTabs = nextTabs.toSpliced(activeIndex + 1, 0, { ...next, location: undefined })
+    }
+    showFileTabs(nextTabs, next)
+    onAccepted?.()
+  }
+  const requestFileSelection: RequestFileSelection = (selection, onAccepted, closeActive, onCancelled) => {
+    const deps = depsRef.current
+    const currentSession = deps.getFileEditSession(deps.previewFileSelection)
+    if (
+      deps.autoSave ||
+      !currentSession.isDirty ||
+      !deps.previewFileSelection ||
+      (!closeActive && isSameFileSelection(deps.previewFileSelection, selection))
+    ) {
+      applyFileSelection(selection, onAccepted, closeActive)
+      return
+    }
+    const requestId = deps.artifactOpenRequestRef.current
+    setPendingLeave({
+      fileName: getPathBasename(deps.previewFileSelection.filePath),
+      session: currentSession,
+      proceed: () => {
+        if (depsRef.current.artifactOpenRequestRef.current === requestId)
+          applyFileSelection(selection, onAccepted, closeActive)
+        else onCancelled?.()
+      },
+      cancel: onCancelled
+    })
+  }
+  const promptCloseDirtyTab = (
+    tab: ArtifactPaneFileSelection,
+    session: FileEditSession,
+    onDiscard: () => void,
+    onCancel: () => void
+  ) => {
+    const requestId = depsRef.current.artifactOpenRequestRef.current
+    setPendingLeave({
+      fileName: getPathBasename(tab.filePath),
+      session,
+      proceed: () => {
+        if (depsRef.current.artifactOpenRequestRef.current === requestId) onDiscard()
+        else onCancel()
+      },
+      cancel: onCancel
+    })
+  }
+  const closeInactiveFileTab = (tab: ArtifactPaneFileSelection) => {
+    const deps = depsRef.current
+    const nextTabs = deps.openFiles.current.filter((candidate) => !isSameFileSelection(candidate, tab))
+    deps.setFileTabs(nextTabs)
+    if (isSameFileSelection(deps.previewFileSelection, tab)) {
+      const nextSelection = nextTabs[0] ?? null
+      deps.setPreviewFileSelection(nextSelection)
+      deps.setSelectedFile(
+        nextSelection && nextSelection.workspacePath === deps.fileWorkspacePath ? nextSelection.filePath : null
+      )
+    }
+  }
+  const focusFileSelectionDirectly = (tab: ArtifactPaneFileSelection) => {
+    const deps = depsRef.current
+    deps.setPreviewFileSelection(tab)
+    deps.setSelectedFile(tab.workspacePath === deps.fileWorkspacePath ? tab.filePath : null)
+  }
+  const closeFileTabDirect = (tab: ArtifactPaneFileSelection, options?: { skipPrompt?: boolean }): Promise<boolean> =>
+    new Promise((resolve) => {
+      const deps = depsRef.current
+      const tabSession = deps.getFileEditSession(tab)
+      if (isSameFileSelection(deps.previewFileSelection, tab)) {
+        if (options?.skipPrompt) {
+          closeInactiveFileTab(tab)
+          resolve(true)
+          return
+        }
+        requestFileSelection(
+          null,
+          () => resolve(true),
+          true,
+          () => resolve(false)
+        )
+        return
+      }
+      if (!options?.skipPrompt && !deps.autoSave && tabSession.isDirty) {
+        promptCloseDirtyTab(
+          tab,
+          tabSession,
+          () => {
+            closeInactiveFileTab(tab)
+            resolve(true)
+          },
+          () => resolve(false)
+        )
+        return
+      }
+      closeInactiveFileTab(tab)
+      resolve(true)
+    })
+  const retainFileTabs: RequestFileSelection = (keep, onAccepted) => {
+    requestFileSelection(keep, () => {
+      depsRef.current.setFileTabs(keep ? [keep] : [])
+      if (!keep) {
+        depsRef.current.setPreviewFileSelection(null)
+        depsRef.current.setSelectedFile(null)
+      }
+      onAccepted?.()
+    })
+  }
+  const requestFileEditModeFor = (file: ArtifactPaneFileSelection | null, mode: AgentFileEditorMode) => {
+    if (!file) return
+    const key = buildFileTabKey(file)
+    depsRef.current.setEditModeByKey((current) => (current[key] === mode ? current : { ...current, [key]: mode }))
+  }
+  const requestFileEditMode = (mode: AgentFileEditorMode) => {
+    requestFileEditModeFor(depsRef.current.previewFileSelection, mode)
+  }
+  const selectFile = (file: string | null, onAccepted?: () => void) => {
+    const path = depsRef.current.fileWorkspacePath
+    requestFileSelection(file && path ? { workspacePath: path, filePath: file } : null, onAccepted)
+  }
+  return {
+    bumpFileSessionVersion,
+    setPendingLeave,
+    showFileTabs,
+    applyFileSelection,
+    requestFileSelection,
+    promptCloseDirtyTab,
+    closeInactiveFileTab,
+    focusFileSelectionDirectly,
+    closeFileTabDirect,
+    retainFileTabs,
+    requestFileEditModeFor,
+    requestFileEditMode,
+    selectFile
+  }
+}
+
+// Isolate SessionChangeIndex from AgentRightPaneStateProvider's callback scope and dispose retained diffs on switch/unmount.
+function SessionChangesOwner({
+  workspacePath,
+  sessionId,
+  messages,
+  partsByMessageId,
+  hasOlder,
+  children
+}: {
+  workspacePath?: string | null
+  sessionId?: string
+  messages: readonly CherryUIMessage[]
+  partsByMessageId: MessagePartRows
+  hasOlder?: boolean
+  children: ReactNode
+}) {
+  const index = useMemo(() => new SessionChangeIndex(workspacePath, sessionId), [workspacePath, sessionId])
+  const diffToolParts = useAgentToolParts(sessionId, partsByMessageId, isAgentDiffToolPart)
+  useLayoutEffect(() => {
+    index.reconcile(messages, diffToolParts, hasOlder)
+  }, [index, messages, diffToolParts, hasOlder])
+  useEffect(() => () => index.dispose(), [index])
+  return (
+    <SessionChangesContext value={index}>
+      <ToolChangesContext value={index}>{children}</ToolChangesContext>
+    </SessionChangesContext>
+  )
+}
+
 function AgentRightPaneStateProvider({
   runtimeType,
   subscriptionUsageRevision,
@@ -1053,11 +1289,6 @@ function AgentRightPaneStateProvider({
     },
     [sessionId]
   )
-  const index = useMemo(() => new SessionChangeIndex(workspacePath, sessionId), [workspacePath, sessionId])
-  const diffToolParts = useAgentToolParts(sessionId, partsByMessageId, isAgentDiffToolPart)
-  useLayoutEffect(() => {
-    index.reconcile(messages, diffToolParts, hasOlder)
-  }, [index, messages, diffToolParts, hasOlder])
   const previewParts = useAgentToolParts(sessionId, partsByMessageId, isAgentPreviewPart)
   const flowBackgroundTasks = useAgentSessionBackgroundTasks(flowTab ? sessionId : undefined)
   const flowTaskEvents = useAgentSessionTaskEvents(flowTab ? sessionId : undefined)
@@ -1220,9 +1451,6 @@ function AgentRightPaneStateProvider({
   )
   const fileSessionsRef = useRef<Map<string, FileEditSession>>(new Map())
   const [fileSessionVersion, setFileSessionVersion] = useState(0)
-  const bumpFileSessionVersion = useCallback(() => {
-    setFileSessionVersion((version) => version + 1)
-  }, [])
   const [bottomOpen, setBottomOpen] = useState(false)
 
   const getFileEditMode = useCallback(
@@ -1272,18 +1500,38 @@ function AgentRightPaneStateProvider({
     [fileTabs, getFileEditMode]
   )
 
-  const [pendingLeave, renderPendingLeave] = useState<{
-    fileName: string
-    session: FileEditSession
-    proceed: () => void
-    cancel?: () => void
-  } | null>(null)
-  const leaveRef = useRef(pendingLeave)
-  const setPendingLeave = useCallback((next: typeof pendingLeave) => {
-    leaveRef.current?.cancel?.()
-    leaveRef.current = next
-    renderPendingLeave(next)
-  }, [])
+  const [pendingLeave, renderPendingLeave] = useState<PendingLeaveState>(null)
+  const leaveRef = useRef<PendingLeaveState>(pendingLeave)
+  const fileActionDepsRef = useRef<RightPaneFileActionDeps>(null!)
+  fileActionDepsRef.current = {
+    artifactOpenRequestRef,
+    autoSave,
+    fileWorkspacePath: fileWorkspace.path,
+    getFileEditSession,
+    leaveRef,
+    openFiles,
+    previewFileSelection,
+    renderPendingLeave,
+    setEditModeByKey,
+    setFileSessionVersion,
+    setFileTabs,
+    setPreviewFileSelection,
+    setSelectedFile
+  }
+  const {
+    bumpFileSessionVersion,
+    setPendingLeave,
+    showFileTabs,
+    requestFileSelection,
+    promptCloseDirtyTab,
+    closeInactiveFileTab,
+    focusFileSelectionDirectly,
+    closeFileTabDirect,
+    retainFileTabs,
+    requestFileEditModeFor,
+    requestFileEditMode,
+    selectFile
+  } = useMemo(() => createRightPaneFileActions(fileActionDepsRef), [])
   useLayoutEffect(
     () => () => {
       leaveRef.current?.cancel?.()
@@ -1309,176 +1557,10 @@ function AgentRightPaneStateProvider({
     setFlowTabState((current) => (current.sessionId === sessionId ? current : { sessionId, tabs: [] }))
   }, [sessionId])
 
-  const requestFileTransition = useCallback((transition: () => void) => {
-    // Session detachment saves in the background; persistence never owns the next navigation.
-    transition()
-  }, [])
-
   useLayoutEffect(() => {
-    onFileNavigationRequestChange?.(requestFileTransition)
+    onFileNavigationRequestChange?.(runFileTransition)
     return () => onFileNavigationRequestChange?.(null)
-  }, [onFileNavigationRequestChange, requestFileTransition])
-
-  const showFileTabs = useCallback(
-    (nextTabs: ArtifactPaneFileSelection[], next: ArtifactPaneFileSelection | null) => {
-      artifactOpenRequestRef.current += 1
-      if (next) {
-        const key = buildFileTabKey(next)
-        const nextDefaultMode: AgentFileEditorMode =
-          !next.readOnly && !hasRenderedFilePreview(getArtifactPaneSelectionPath(next)) ? 'edit' : 'preview'
-        setEditModeByKey((current) =>
-          current[key] === nextDefaultMode ? current : { ...current, [key]: current[key] ?? nextDefaultMode }
-        )
-      }
-      setFileTabs(nextTabs)
-      setPreviewFileSelection(next)
-      setSelectedFile(next && next.workspacePath === fileWorkspace.path ? next.filePath : null)
-    },
-    [artifactOpenRequestRef, fileWorkspace.path, setFileTabs]
-  )
-  const applyFileSelection = useCallback<RequestFileSelection>(
-    (selection, onAccepted, closeActive = !selection) => {
-      if (!closeActive && isSameFileSelection(previewFileSelection, selection)) {
-        setPreviewFileSelection(selection)
-        onAccepted?.()
-        return
-      }
-      const fileTabs = openFiles.current
-      const activeIndex = fileTabs.findIndex((tab) => isSameFileSelection(tab, previewFileSelection))
-      let nextTabs = fileTabs
-      let next = selection
-      if (closeActive) {
-        nextTabs = activeIndex < 0 ? fileTabs : fileTabs.toSpliced(activeIndex, 1)
-        // Closing only moves among open tabs: a return target the user already closed stays closed.
-        if (!nextTabs.some((tab) => isSameFileSelection(tab, next))) {
-          next = nextTabs[Math.min(activeIndex, nextTabs.length - 1)] ?? null
-        }
-      } else if (next && !nextTabs.some((tab) => isSameFileSelection(tab, next))) {
-        nextTabs = nextTabs.toSpliced(activeIndex + 1, 0, { ...next, location: undefined })
-      }
-      showFileTabs(nextTabs, next)
-      onAccepted?.()
-    },
-    [previewFileSelection, showFileTabs]
-  )
-  // Without autosave, leaving a file with unsaved edits asks first; other exits still flush on release.
-  const requestFileSelection = useCallback<RequestFileSelection>(
-    (selection, onAccepted, closeActive, onCancelled) => {
-      const currentSession = getFileEditSession(previewFileSelection)
-      if (
-        autoSave ||
-        !currentSession.isDirty ||
-        !previewFileSelection ||
-        (!closeActive && isSameFileSelection(previewFileSelection, selection))
-      ) {
-        applyFileSelection(selection, onAccepted, closeActive)
-        return
-      }
-      const requestId = artifactOpenRequestRef.current
-      setPendingLeave({
-        fileName: getPathBasename(previewFileSelection.filePath),
-        session: currentSession,
-        proceed: () => {
-          if (artifactOpenRequestRef.current === requestId) applyFileSelection(selection, onAccepted, closeActive)
-          else onCancelled?.()
-        },
-        cancel: onCancelled
-      })
-    },
-    [applyFileSelection, artifactOpenRequestRef, autoSave, getFileEditSession, previewFileSelection, setPendingLeave]
-  )
-  const promptCloseDirtyTab = useCallback(
-    (tab: ArtifactPaneFileSelection, session: FileEditSession, onDiscard: () => void, onCancel: () => void) => {
-      const requestId = artifactOpenRequestRef.current
-      setPendingLeave({
-        fileName: getPathBasename(tab.filePath),
-        session,
-        proceed: () => {
-          if (artifactOpenRequestRef.current === requestId) onDiscard()
-          else onCancel()
-        },
-        cancel: onCancel
-      })
-    },
-    [artifactOpenRequestRef, setPendingLeave]
-  )
-  const closeInactiveFileTab = useCallback(
-    (tab: ArtifactPaneFileSelection) => {
-      const nextTabs = openFiles.current.filter((candidate) => !isSameFileSelection(candidate, tab))
-      setFileTabs(nextTabs)
-      if (isSameFileSelection(previewFileSelection, tab)) {
-        const nextSelection = nextTabs[0] ?? null
-        setPreviewFileSelection(nextSelection)
-        setSelectedFile(
-          nextSelection && nextSelection.workspacePath === fileWorkspace.path ? nextSelection.filePath : null
-        )
-      }
-    },
-    [fileWorkspace.path, previewFileSelection, setFileTabs]
-  )
-  const focusFileSelectionDirectly = useCallback(
-    (tab: ArtifactPaneFileSelection) => {
-      setPreviewFileSelection(tab)
-      setSelectedFile(tab.workspacePath === fileWorkspace.path ? tab.filePath : null)
-    },
-    [fileWorkspace.path]
-  )
-  const closeFileTabDirect = useCallback(
-    (tab: ArtifactPaneFileSelection, options?: { skipPrompt?: boolean }): Promise<boolean> =>
-      new Promise((resolve) => {
-        const tabSession = getFileEditSession(tab)
-        if (isSameFileSelection(previewFileSelection, tab)) {
-          if (options?.skipPrompt) {
-            closeInactiveFileTab(tab)
-            resolve(true)
-            return
-          }
-          requestFileSelection(
-            null,
-            () => resolve(true),
-            true,
-            () => resolve(false)
-          )
-          return
-        }
-        if (!options?.skipPrompt && !autoSave && tabSession.isDirty) {
-          promptCloseDirtyTab(
-            tab,
-            tabSession,
-            () => {
-              closeInactiveFileTab(tab)
-              resolve(true)
-            },
-            () => resolve(false)
-          )
-          return
-        }
-        closeInactiveFileTab(tab)
-        resolve(true)
-      }),
-    [
-      autoSave,
-      closeInactiveFileTab,
-      getFileEditSession,
-      previewFileSelection,
-      promptCloseDirtyTab,
-      requestFileSelection
-    ]
-  )
-  // Goes through one selection request, so unsaved edits still prompt before the tabs are dropped.
-  const retainFileTabs = useCallback<RequestFileSelection>(
-    (keep, onAccepted) => {
-      requestFileSelection(keep, () => {
-        setFileTabs(keep ? [keep] : [])
-        if (!keep) {
-          setPreviewFileSelection(null)
-          setSelectedFile(null)
-        }
-        onAccepted?.()
-      })
-    },
-    [requestFileSelection, setFileTabs]
-  )
+  }, [onFileNavigationRequestChange])
 
   // Attachment tabs preview the previous session's messages; workspace files stay open.
   useLayoutEffect(() => {
@@ -1490,18 +1572,6 @@ function AgentRightPaneStateProvider({
     if (kept.length === fileTabs.length && !next?.location) return
     showFileTabs(kept, next ? { ...next, location: undefined } : null)
   }, [fileTabs, previewFileSelection, sessionId, showFileTabs])
-
-  const requestFileEditModeFor = useCallback((file: ArtifactPaneFileSelection | null, mode: AgentFileEditorMode) => {
-    if (!file) return
-    const key = buildFileTabKey(file)
-    setEditModeByKey((current) => (current[key] === mode ? current : { ...current, [key]: mode }))
-  }, [])
-  const requestFileEditMode = useCallback(
-    (mode: AgentFileEditorMode) => {
-      requestFileEditModeFor(previewFileSelection, mode)
-    },
-    [previewFileSelection, requestFileEditModeFor]
-  )
 
   const replaceFlowTab = useCallback(
     (input: AgentToolFlowOpenInput, nested = false) => {
@@ -1528,16 +1598,6 @@ function AgentRightPaneStateProvider({
       }))
     },
     [sessionId]
-  )
-
-  const selectFile = useCallback(
-    (file: string | null, onAccepted?: () => void) => {
-      requestFileSelection(
-        file && fileWorkspace.path ? { workspacePath: fileWorkspace.path, filePath: file } : null,
-        onAccepted
-      )
-    },
-    [fileWorkspace.path, requestFileSelection]
   )
 
   useLayoutEffect(() => {
@@ -1692,110 +1752,113 @@ function AgentRightPaneStateProvider({
   const pluginSessionScope = useMemo(() => toPluginSessionScope(scope), [scope, toPluginSessionScope])
 
   return (
-    <AgentFileNavigationContext value={requestFileTransition}>
+    <AgentFileNavigationContext value={runFileTransition}>
       <AgentRightPaneMetaContext value={meta}>
         <AgentRightPaneFileStateContext value={fileState}>
           <AgentRightPaneRuntimeContext value={runtime}>
-            <SessionChangesContext value={index}>
-              <ToolChangesContext value={index}>
-                <AgentRightPaneDiffRequestContext value={diffReviewRequest}>
-                  <RightPanelProvider
-                    capabilities={capabilities}
-                    scope={scope}
-                    defaultPanelId={RESOURCE_PANE_TAB}
-                    defaultOpen={defaultOpen}
-                    onOpenChange={onOpenChange}
-                    userOpenIntentSeq={userOpenIntentSeq}
-                    present={present}>
-                    <ResourcePaneLocateOpener revealRequest={revealRequest} />
-                    <AgentRightPaneActionsProvider
-                      artifactOpenRequestRef={artifactOpenRequestRef}
-                      conversationState={conversationState}
-                      sessionId={sessionId}
-                      workspacePath={workspacePath}
-                      acceptedWorkspacePath={fileWorkspace.path}
-                      replaceFlowTab={replaceFlowTab}
-                      openBrowserUrl={openBrowserUrl}
-                      previewFileSelection={previewFileSelection}
-                      requestFileSelection={requestFileSelection}
-                      closeInactiveFileTab={closeInactiveFileTab}
-                      retainFileTabs={retainFileTabs}
-                      selectFile={selectFile}
-                      getFileEditSession={getFileEditSession}
-                      promptCloseDirtyTab={promptCloseDirtyTab}
-                      setFileEditMode={requestFileEditMode}
-                      setFileEditModeFor={requestFileEditModeFor}
-                      setFileTreeExpandedIds={setFileTreeExpandedIds}
-                      setFileTreeSearchKeyword={setFileTreeSearchKeyword}
-                      addCommittedLineComment={addCommittedLineComment}
-                      removeCommittedLineComment={removeCommittedLineComment}
-                      updateCommittedLineComments={updateCommittedLineComments}
-                      workspaceCurrent={fileWorkspace.key === workspaceKey}
-                      requestDiffReviewTarget={requestDiffReviewTarget}>
-                      <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present} extraVisible={bottomOpen}>
-                        {editableFileTabs.map((item) => (
-                          <FileTabEditSessionBridge
-                            key={item.key}
-                            tabKey={item.key}
-                            editPath={item.editPath}
-                            sessionId={sessionId}
-                            autoSave={autoSave}
-                            sessionsRef={fileSessionsRef}
-                            onVersionBump={bumpFileSessionVersion}
-                          />
-                        ))}
-                        <AgentWorkbenchProvider
+            <SessionChangesOwner
+              workspacePath={workspacePath}
+              sessionId={sessionId}
+              messages={messages}
+              partsByMessageId={partsByMessageId}
+              hasOlder={hasOlder}>
+              <AgentRightPaneDiffRequestContext value={diffReviewRequest}>
+                <RightPanelProvider
+                  capabilities={capabilities}
+                  scope={scope}
+                  defaultPanelId={RESOURCE_PANE_TAB}
+                  defaultOpen={defaultOpen}
+                  onOpenChange={onOpenChange}
+                  userOpenIntentSeq={userOpenIntentSeq}
+                  present={present}>
+                  <ResourcePaneLocateOpener revealRequest={revealRequest} />
+                  <AgentRightPaneActionsProvider
+                    artifactOpenRequestRef={artifactOpenRequestRef}
+                    conversationState={conversationState}
+                    sessionId={sessionId}
+                    workspacePath={workspacePath}
+                    acceptedWorkspacePath={fileWorkspace.path}
+                    replaceFlowTab={replaceFlowTab}
+                    openBrowserUrl={openBrowserUrl}
+                    previewFileSelection={previewFileSelection}
+                    requestFileSelection={requestFileSelection}
+                    closeInactiveFileTab={closeInactiveFileTab}
+                    retainFileTabs={retainFileTabs}
+                    selectFile={selectFile}
+                    getFileEditSession={getFileEditSession}
+                    promptCloseDirtyTab={promptCloseDirtyTab}
+                    setFileEditMode={requestFileEditMode}
+                    setFileEditModeFor={requestFileEditModeFor}
+                    setFileTreeExpandedIds={setFileTreeExpandedIds}
+                    setFileTreeSearchKeyword={setFileTreeSearchKeyword}
+                    addCommittedLineComment={addCommittedLineComment}
+                    removeCommittedLineComment={removeCommittedLineComment}
+                    updateCommittedLineComments={updateCommittedLineComments}
+                    workspaceCurrent={fileWorkspace.key === workspaceKey}
+                    requestDiffReviewTarget={requestDiffReviewTarget}>
+                    <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present} extraVisible={bottomOpen}>
+                      {editableFileTabs.map((item) => (
+                        <FileTabEditSessionBridge
+                          key={item.key}
+                          tabKey={item.key}
+                          editPath={item.editPath}
                           sessionId={sessionId}
-                          agentAvatar={agentAvatar}
-                          workspaceKey={workspaceKey}
-                          filesReadiness={resolveAgentFilesReadiness(scope)}
-                          browserEnabled={browserEnabled}
-                          pluginLaunchers={pluginLaunchers}
-                          pluginCapabilities={workbenchPluginCapabilities}
-                          fileTabs={fileTabs}
-                          activeFileSelection={previewFileSelection}
-                          dirtyFileKeys={dirtyFileKeys}
-                          flowTab={flowTabMeta}
-                          browserUrl={browserUrl}
-                          browserProfile={browserProfile}
-                          onActivateFileSelection={focusFileSelectionDirectly}
-                          onCloseFileSelection={closeFileTabDirect}
-                          onCloseFlowTab={closeFlowTab}
-                          onBottomOpenChange={setBottomOpen}>
-                          <AgentWorkbenchRenderBridge scope={scope} pluginCapabilities={pluginCapabilities}>
-                            <AgentDetailsScope present={present} pluginSessionScope={pluginSessionScope}>
-                              {children}
-                            </AgentDetailsScope>
-                          </AgentWorkbenchRenderBridge>
-                        </AgentWorkbenchProvider>
-                      </TerminalResourcesProvider>
-                    </AgentRightPaneActionsProvider>
-                  </RightPanelProvider>
-                </AgentRightPaneDiffRequestContext>
-                <ConfirmDialog
-                  open={pendingLeave !== null}
-                  onOpenChange={(open) => {
-                    if (!open) {
-                      setPendingLeave(null)
-                    }
-                  }}
-                  title={t('agent.preview_pane.edit.leave.title')}
-                  description={t('agent.preview_pane.edit.leave.tab_description', {
-                    name: pendingLeave?.fileName ?? ''
-                  })}
-                  cancelText={t('agent.preview_pane.edit.leave.keep_editing')}
-                  confirmText={t('agent.preview_pane.edit.leave.discard')}
-                  destructive
-                  onConfirm={async () => {
-                    const leave = leaveRef.current
-                    leaveRef.current = null
-                    renderPendingLeave(null)
-                    await leave?.session.discard().catch(() => undefined)
-                    leave?.proceed()
-                  }}
-                />
-              </ToolChangesContext>
-            </SessionChangesContext>
+                          autoSave={autoSave}
+                          sessionsRef={fileSessionsRef}
+                          onVersionBump={bumpFileSessionVersion}
+                        />
+                      ))}
+                      <AgentWorkbenchProvider
+                        sessionId={sessionId}
+                        agentAvatar={agentAvatar}
+                        workspaceKey={workspaceKey}
+                        filesReadiness={resolveAgentFilesReadiness(scope)}
+                        browserEnabled={browserEnabled}
+                        pluginLaunchers={pluginLaunchers}
+                        pluginCapabilities={workbenchPluginCapabilities}
+                        fileTabs={fileTabs}
+                        activeFileSelection={previewFileSelection}
+                        dirtyFileKeys={dirtyFileKeys}
+                        flowTab={flowTabMeta}
+                        browserUrl={browserUrl}
+                        browserProfile={browserProfile}
+                        onActivateFileSelection={focusFileSelectionDirectly}
+                        onCloseFileSelection={closeFileTabDirect}
+                        onCloseFlowTab={closeFlowTab}
+                        onBottomOpenChange={setBottomOpen}>
+                        <AgentWorkbenchRenderBridge scope={scope} pluginCapabilities={pluginCapabilities}>
+                          <AgentDetailsScope present={present} pluginSessionScope={pluginSessionScope}>
+                            {children}
+                          </AgentDetailsScope>
+                        </AgentWorkbenchRenderBridge>
+                      </AgentWorkbenchProvider>
+                    </TerminalResourcesProvider>
+                  </AgentRightPaneActionsProvider>
+                </RightPanelProvider>
+              </AgentRightPaneDiffRequestContext>
+              <ConfirmDialog
+                open={pendingLeave !== null}
+                onOpenChange={(open) => {
+                  if (!open) {
+                    setPendingLeave(null)
+                  }
+                }}
+                title={t('agent.preview_pane.edit.leave.title')}
+                description={t('agent.preview_pane.edit.leave.tab_description', {
+                  name: pendingLeave?.fileName ?? ''
+                })}
+                cancelText={t('agent.preview_pane.edit.leave.keep_editing')}
+                confirmText={t('agent.preview_pane.edit.leave.discard')}
+                destructive
+                onConfirm={async () => {
+                  const leave = leaveRef.current
+                  leaveRef.current = null
+                  renderPendingLeave(null)
+                  await leave?.session.discard().catch(() => undefined)
+                  leave?.proceed()
+                }}
+              />
+            </SessionChangesOwner>
           </AgentRightPaneRuntimeContext>
         </AgentRightPaneFileStateContext>
       </AgentRightPaneMetaContext>
@@ -2287,6 +2350,15 @@ function AgentChangesRightPanel({
       builtInSource={builtInSource}
       targetRequest={diffReviewRequest}
       paneActions={group ? undefined : <RightPanelHeaderControls canMaximize />}
+      renderHeaderMenu={
+        group
+          ? (items) => (
+              <AgentResourceHeaderMenu active={active} label={t('agent.diff.settings.title')}>
+                {items}
+              </AgentResourceHeaderMenu>
+            )
+          : undefined
+      }
       onLineComment={sessionId ? insertDiffLineComment : undefined}
       onOpenFileInEditor={actions.canOpenArtifactFile ? handleOpenFileInEditor : undefined}
     />
@@ -2438,7 +2510,13 @@ function AgentFlowRightPanel({
     tab?.toolCallId,
     active && !!meta.sessionId && !isShellFlow
   )
-  const contextUsage = useAgentSessionContextUsage(child?.view?.sessionId)
+  const contextUsage = useAgentSessionContextUsage(
+    child?.view?.sessionId,
+    undefined,
+    active && !isShellFlow && meta.sessionId && tab?.toolCallId
+      ? { ownerSessionId: meta.sessionId, toolCallId: tab.toolCallId }
+      : undefined
+  )
   const flowParts = useAgentToolParts(
     active && !child?.view ? meta.sessionId : undefined,
     runtime.partsByMessageId,
@@ -3029,8 +3107,9 @@ function AgentDetailsContent() {
   const actions = useAgentRightPaneActions()
   const details = useAgentSessionDetails()
   const status = useAgentRightPaneStatus()
-  const { usage, percentage } = useAgentSessionContextUsage(sessionId, meta.model)
+  const { usage, percentage, status: contextUsageStatus } = useAgentSessionContextUsage(sessionId, meta.model)
   const cost = useAgentSessionCost(sessionId)
+  const sessionStats = useAgentSessionStats(sessionId)
   const compaction = useAgentSessionCompaction(sessionId)
   const desktopControls = use(DesktopControlsContext)
   const mcpActivity = useOptionalSessionMcpActivity()
@@ -3071,11 +3150,13 @@ function AgentDetailsContent() {
         onResumeMcpWatch={(subscriptionId) => void mcpActivity?.resumeWatch(subscriptionId)}
         onDeleteMcpWatch={(subscriptionId) => void mcpActivity?.deleteWatch(subscriptionId)}
         contextUsage={
-          usage?.used ? (
+          usage?.used || hasAgentSessionStats(sessionStats) || cost ? (
             <AgentContextUsageSummary
               cost={cost}
               usage={usage}
               percentage={percentage}
+              status={contextUsageStatus}
+              sessionStats={sessionStats}
               isCompacting={compaction.status === 'compacting'}
             />
           ) : null

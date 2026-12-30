@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WebSearchError, type WebSearchErrorInfo } from '@cherrystudio/web-search'
+import { WebSearchConfigError } from '@main/services/webSearch/WebSearchConfigError'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 const webSearchService = vi.hoisted(() => ({
@@ -8,7 +9,10 @@ const webSearchService = vi.hoisted(() => ({
   fetchUrls: vi.fn()
 }))
 
-vi.mock('@main/services/webSearch', () => ({ webSearchService }))
+vi.mock('@main/services/webSearch', async () => ({
+  webSearchService,
+  ...(await import('@main/services/webSearch/WebSearchConfigError'))
+}))
 
 import { webSearchHandlers } from '../webSearch'
 
@@ -16,11 +20,15 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-// Web-search handlers ignore IpcContext (they act on shared service state, not the
-// caller's window), so the senderId value is irrelevant — pass a stable stub.
 const ctx = { senderId: 'w1' }
 
 describe('webSearchHandlers', () => {
+  it('requires a window to sync saved DeepSeek keys', async () => {
+    await expect(
+      webSearchHandlers['web_search.sync_deepseek_keys'](undefined, { senderId: null })
+    ).rejects.toMatchObject({ code: 'VAULT_WINDOW_REQUIRED' })
+  })
+
   it('search_keywords forwards the request and resolves void (the response is not surfaced over IPC)', async () => {
     const request = { providerId: 'tavily' as const, keywords: ['hello'] }
     webSearchService.searchKeywords.mockResolvedValue({
@@ -49,6 +57,19 @@ describe('webSearchHandlers', () => {
 
     expect(webSearchService.fetchUrls).toHaveBeenCalledWith(request, undefined, { fallback: false })
     expect(result).toBeUndefined()
+  })
+
+  it('distinguishes a missing shared Exa key from other provider errors', async () => {
+    const request = { providerId: 'exa-mcp' as const, keywords: ['hello'] }
+    webSearchService.searchKeywords.mockRejectedValueOnce(
+      new WebSearchConfigError('api_key_missing', 'Free MCP rate limit reached')
+    )
+    await expect(webSearchHandlers['web_search.search_keywords'](request, ctx)).rejects.toMatchObject({
+      code: 'WEB_SEARCH_EXA_MCP_KEY_REQUIRED'
+    })
+    const invalid = new Error('Unauthorized')
+    webSearchService.searchKeywords.mockRejectedValueOnce(invalid)
+    await expect(webSearchHandlers['web_search.search_keywords'](request, ctx)).rejects.toBe(invalid)
   })
 
   // A rejected check must not become a false success through the void IPC output.

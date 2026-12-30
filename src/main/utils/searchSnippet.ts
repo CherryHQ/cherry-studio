@@ -11,8 +11,10 @@ const EMAIL_AUTOLINK_REGEX =
   /<([0-9][\w.#$%&'*+/=?^`{|}~-]*@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)>/gi
 
 const MARKDOWN_SYNTAX_CHAR_REGEX = /[`[*#<]|~~~/
+// An unclosed code block runs to the end of the message or the first line outside its quote.
+// For unquoted fences the empty quote backreference matches every line.
 const CODE_FENCE =
-  /^ {0,3}(?<fence>(?<fenceChar>[`~])\k<fenceChar>{2,})[^\r\n`~]*\r?\n([\s\S]*?)^ {0,3}\k<fence>\k<fenceChar>*[ \t]*$/
+  /^ {0,3}(?:(?<quote>>) ?)?(?<fence>(?<fenceChar>[`~])\k<fenceChar>{2,})[^\r\n`~]*\r?\n([\s\S]*?)(?:(?<=\n)(?! {0,3}\k<quote>)|^ {0,3}(?:> ?)?\k<fence>\k<fenceChar>*[ \t]*$|(?![\s\S]))/
 const CODE_SPAN = /(?<!`)(?<ticks>`+)(?!`)(.+?)(?<!`)\k<ticks>(?!`)/
 // Only an odd-length backslash run escapes a backtick.
 const ESCAPED_BACKTICK = /(?<!\\)(?:\\\\)*\\`/
@@ -24,7 +26,7 @@ export function stripMarkdownFormatting(text: string) {
   // Keep code literal while stripping surrounding markup, including links with code labels.
   const literals: string[] = []
   const stripped = text
-    .replace(CODE_OR_MARKER, (match, _fence, _fenceChar, block, _ticks, inline) => {
+    .replace(CODE_OR_MARKER, (match, _quote, _fence, _fenceChar, block, _ticks, inline) => {
       literals.push(block ?? inline ?? match)
       return `\uE000${literals.length - 1}\uE001`
     })

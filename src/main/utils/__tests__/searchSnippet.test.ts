@@ -62,6 +62,26 @@ describe('searchSnippet', () => {
     expect(stripMarkdownFormatting(text).trim()).toBe('<input name="address">')
   })
 
+  it('keeps code identifiers searchable inside quoted fences', () => {
+    const text = '> ```jsx\n> <MCV_QuotedCheckout />\n> ```'
+
+    expect(stripMarkdownFormatting(text)).toBe('> <MCV_QuotedCheckout />\n')
+    expect(buildSearchSnippet(text, ['MCV_QuotedCheckout'], 'substring')).toContain('<MCV_QuotedCheckout />')
+  })
+
+  it.each(['```sh\necho <endtag>', '~~~html\r\n<endtag>\r\n', '> ```sh\n> echo <endtag>'])(
+    'keeps code literals searchable when a message ends inside a fence: %j',
+    (text) => {
+      expect(buildSearchSnippet(text, ['endtag'], 'substring')).toContain('<endtag>')
+    }
+  )
+
+  it('resumes stripping HTML when the blockquote containing an open fence ends', () => {
+    expect(stripMarkdownFormatting('> ~~~html\r\n> first\r\n> <literal>\r\n<span>outside</span>')).toBe(
+      '> first\r\n> <literal>\r\noutside'
+    )
+  })
+
   it('preserves literal markers and backticks in a multi-backtick span', () => {
     expect(stripMarkdownFormatting('``<T> `value` end`` \uE0000\uE001')).toBe('<T> `value` end \uE0000\uE001')
   })

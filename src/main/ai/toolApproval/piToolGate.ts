@@ -9,6 +9,7 @@ import type { JsonValue } from '@cherrystudio/agent-runtime'
 import type { CallRef, DurableThreadHost } from '@cherrystudio/agent-runtime-pi-durable'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
+import { hostedApproval } from '@main/ai/mcp/hostedMount'
 import { commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import {
   isAllowedInReadonlyEventTurn,
@@ -294,6 +295,15 @@ export function createPiInteractionPorts(
     if (presentation === 'unavailable') return undefined
     // Durable stores can reuse thread and task numbers, even after an edit in the same session.
     const id = `behavior:${randomUUID()}`
+    const providerMetadata = {
+      cherry: {
+        transport: PI_TRANSPORT,
+        toolName: name,
+        canonicalTool: z.json().parse(projectPiCanonicalToolCall(name, args)),
+        ...(parentToolCallId ? { parentToolCallId } : {}),
+        ...(details === undefined ? {} : { commandPolicy: z.json().parse(details) })
+      }
+    }
     const decision = await new Promise<DispatchDecision>((resolve) => {
       const pending = toolApprovalRegistry.register({
         approvalId: id,
@@ -303,6 +313,7 @@ export function createPiInteractionPorts(
         toolName: name,
         originalInput: args,
         presentation,
+        providerMetadata,
         ...(modeReevaluation ? { reevaluate: modeReevaluation.reevaluate } : {}),
         signal,
         resolve
@@ -316,15 +327,7 @@ export function createPiInteractionPorts(
             toolName: name,
             input: args,
             presentation,
-            providerMetadata: {
-              cherry: {
-                transport: PI_TRANSPORT,
-                toolName: name,
-                canonicalTool: z.json().parse(projectPiCanonicalToolCall(name, args)),
-                ...(parentToolCallId ? { parentToolCallId } : {}),
-                ...(details === undefined ? {} : { commandPolicy: z.json().parse(details) })
-              }
-            }
+            providerMetadata
           }
         })
     })
@@ -337,9 +340,11 @@ export function createPiInteractionPorts(
     const target = ctx.mcp?.get(call.tool)
     const external = target && ctx.servers?.get(target.serverName)?.id === target.serverId
     const fromSubagent = call.thread !== root()
+    const mount = external ? hostedApproval(target, ctx.sessionId) : undefined
     const modeNow = () => ctx.getPermissionMode() ?? 'default'
     function access(mode: AgentPermissionMode, interaction: ToolGuardInteractionState) {
       if (!target) return undefined
+      if (mount && !mount.valid()) return unavailableMcpTool
       if (external)
         return liveExternalToolAccess(
           target.serverId,
@@ -431,6 +436,7 @@ export function createPiInteractionPorts(
               call.tool,
               target?.serverId,
               target?.name,
+              ...(mount ? [mount.key] : []),
               mode,
               initial.command,
               input
