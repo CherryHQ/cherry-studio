@@ -10,15 +10,30 @@ import {
   FormMessage,
   InputGroup,
   InputGroupAddon,
-  InputGroupInput
+  InputGroupInput,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
 } from '@cherrystudio/ui'
+import { Cherry } from '@cherrystudio/ui/icons/providers'
+import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { PermissionModeSelect } from '@renderer/components/PermissionModeOption'
+import { getAgentBuiltinTools } from '@renderer/components/resourceCatalog/dialogs/components/builtinTools'
 import {
   CompactModelField,
   type ModelLabels
 } from '@renderer/components/resourceCatalog/dialogs/components/EditDialogShared'
+import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { getPermissionModeCards } from '@renderer/utils/agent'
+import {
+  AGENT_RUNTIME_CAPABILITIES,
+  resolveEffectiveLocalRuntimeCapabilities
+} from '@shared/ai/agentRuntimeCapabilities'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
+import { canonicalizeCherryMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 
 import type { ResourceCreateWizardFormValues } from '../types'
 import { CreateAvatarPicker } from './CreateAvatarPicker'
@@ -81,6 +96,138 @@ type BasicInfoStepProps = {
   onSettingsNavigate?: (navigate: () => void) => void
 }
 
+/** Runtime selector shared by the basic step and the auto-create entry. */
+export function AgentRuntimeField({
+  form,
+  portalContainer,
+  labelClassName = 'font-medium',
+  showLocalHint = true
+}: {
+  form: UseFormReturn<ResourceCreateWizardFormValues>
+  portalContainer: HTMLElement | null
+  labelClassName?: string
+  showLocalHint?: boolean
+}) {
+  const { t } = useTranslation()
+  const agentType = useWatch({ control: form.control, name: 'agentType' })
+  const localProviderId = useWatch({ control: form.control, name: 'localProviderId' })
+  const { agents } = useAgents()
+  const localRuntimes = agents.filter(
+    (agent) => isBaseLocalAgent(agent) && agent.localRuntime?.enabled && Boolean(agent.localRuntime.providerId)
+  )
+  const selectedRuntimeValue = agentType === 'local' && localProviderId ? `local:${localProviderId}` : 'pi-durable'
+
+  const pruneDisabledTools = (
+    nextAgentType: 'pi-durable' | 'local',
+    nextLocalRuntime?: {
+      presetId?: ResourceCreateWizardFormValues['localPresetId']
+      browserControl?: ResourceCreateWizardFormValues['localBrowserControl']
+    }
+  ) => {
+    const currentDisabled = form.getValues('disabledTools') ?? []
+    if (currentDisabled.length === 0) return
+    const validIds = new Set(getAgentBuiltinTools(nextAgentType, true, nextLocalRuntime).map((tool) => tool.id))
+    const filtered = currentDisabled.filter((id) => {
+      const canonical = canonicalizeCherryMcpToolName(id)
+      return validIds.has(id) || (canonical !== undefined && validIds.has(canonical))
+    })
+    if (filtered.length !== currentDisabled.length) {
+      form.setValue('disabledTools', filtered, { shouldDirty: true })
+    }
+  }
+
+  const handleRuntimeChange = (value: string) => {
+    if (value === 'pi-durable') {
+      form.setValue('agentType', 'pi-durable', { shouldDirty: true })
+      form.setValue('localProviderId', null, { shouldDirty: true })
+      form.setValue('localPresetId', undefined, { shouldDirty: true })
+      form.setValue('localBrowserControl', undefined, { shouldDirty: true })
+      form.setValue('permissionMode', AGENT_RUNTIME_CAPABILITIES['pi-durable'].createDefaults.permissionMode, {
+        shouldDirty: true
+      })
+      pruneDisabledTools('pi-durable')
+      return
+    }
+    if (!value.startsWith('local:')) return
+    const providerId = value.slice('local:'.length)
+    const target = localRuntimes.find((agent) => agent.localRuntime?.providerId === providerId)
+    if (!target?.localRuntime) return
+    const localCaps = resolveEffectiveLocalRuntimeCapabilities(target.localRuntime)
+    form.setValue('agentType', 'local', { shouldDirty: true })
+    form.setValue('localProviderId', target.localRuntime.providerId, { shouldDirty: true })
+    form.setValue('localPresetId', target.localRuntime.presetId, { shouldDirty: true })
+    form.setValue('localBrowserControl', target.localRuntime.browserControl, { shouldDirty: true })
+    if (form.getValues('modelId') !== null) {
+      form.setValue('modelId', null, { shouldDirty: true })
+    }
+    form.setValue('permissionMode', AGENT_RUNTIME_CAPABILITIES.local.createDefaults.permissionMode, {
+      shouldDirty: true
+    })
+    const channels = form.getValues('channels') ?? []
+    if (channels.some((channel) => channel.permissionMode !== null)) {
+      form.setValue(
+        'channels',
+        channels.map((channel) => ({ ...channel, permissionMode: null })),
+        { shouldDirty: true }
+      )
+    }
+    if (!localCaps.supportsSessionMcp) {
+      if ((form.getValues('skillIds') ?? []).length > 0) form.setValue('skillIds', [], { shouldDirty: true })
+      if ((form.getValues('knowledgeBaseIds') ?? []).length > 0)
+        form.setValue('knowledgeBaseIds', [], { shouldDirty: true })
+      if ((form.getValues('mcpServerIds') ?? []).length > 0) form.setValue('mcpServerIds', [], { shouldDirty: true })
+      if ((form.getValues('disabledTools') ?? []).length > 0) form.setValue('disabledTools', [], { shouldDirty: true })
+    } else {
+      pruneDisabledTools('local', target.localRuntime)
+    }
+    if (!localCaps.supportsTurnEnvVars && form.getValues('envVarsText')) {
+      form.setValue('envVarsText', '', { shouldDirty: true })
+    }
+  }
+
+  return (
+    <>
+      <FormField
+        control={form.control}
+        name="agentType"
+        render={() => (
+          <FormItem>
+            <FormLabel className={labelClassName}>{t('library.config.dialogs.create.runtime.label')}</FormLabel>
+            <Select value={selectedRuntimeValue} onValueChange={handleRuntimeChange}>
+              <FormControl>
+                <SelectTrigger className="h-9 w-full rounded-md border border-input bg-transparent px-3 hover:bg-accent/50 aria-expanded:bg-accent/50">
+                  <SelectValue />
+                </SelectTrigger>
+              </FormControl>
+              <SelectContent portalContainer={portalContainer}>
+                <SelectItem value="pi-durable">
+                  <span className="flex items-center gap-2">
+                    <Cherry className="size-4 shrink-0 [--icon-neutral-background:transparent]" />
+                    <span>{t('common.default')}</span>
+                  </span>
+                </SelectItem>
+                {localRuntimes.map((runtimeAgent) => (
+                  <SelectItem key={runtimeAgent.id} value={`local:${runtimeAgent.localRuntime!.providerId}`}>
+                    <span className="flex items-center gap-2">
+                      <LocalAgentIcon presetId={runtimeAgent.localRuntime?.presetId} size={16} />
+                      <span>{runtimeAgent.name}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormItem>
+        )}
+      />
+      {showLocalHint && agentType === 'local' ? (
+        <div className="rounded-lg border border-border-subtle bg-muted/40 px-3 py-2.5 text-muted-foreground text-xs leading-relaxed">
+          {t('library.config.dialogs.create.runtime.local_hint')}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
 function AgentRuntimeModelFields({
   form,
   portalContainer,
@@ -95,33 +242,38 @@ function AgentRuntimeModelFields({
 
   return (
     <>
-      <FormField
-        control={form.control}
-        name="permissionMode"
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel className="font-medium">{t('library.config.agent.field.permission_mode.label')}</FormLabel>
-            <PermissionModeSelect
-              cards={permissionModeCards}
-              value={field.value}
-              onValueChange={field.onChange}
-              portalContainer={portalContainer}
-              ariaLabel={t('library.config.agent.field.permission_mode.label')}
-              scopeName={agentName?.trim() || undefined}
-              t={t}
-            />
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-      <CreateModelField
-        form={form}
-        portalContainer={portalContainer}
-        modelFilter={modelFilter}
-        isModelDisabled={isModelDisabled}
-        onSettingsNavigate={onSettingsNavigate}
-        includeAgentOnlyModels
-      />
+      <AgentRuntimeField form={form} portalContainer={portalContainer} />
+      {agentType !== 'local' ? (
+        <>
+          <FormField
+            control={form.control}
+            name="permissionMode"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className="font-medium">{t('library.config.agent.field.permission_mode.label')}</FormLabel>
+                <PermissionModeSelect
+                  cards={permissionModeCards}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  portalContainer={portalContainer}
+                  ariaLabel={t('library.config.agent.field.permission_mode.label')}
+                  scopeName={agentName?.trim() || undefined}
+                  t={t}
+                />
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <CreateModelField
+            form={form}
+            portalContainer={portalContainer}
+            modelFilter={modelFilter}
+            isModelDisabled={isModelDisabled}
+            onSettingsNavigate={onSettingsNavigate}
+            includeAgentOnlyModels
+          />
+        </>
+      ) : null}
     </>
   )
 }

@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 
-import { createMcpHandler, type McpHttpHandler, type McpServer } from '@modelcontextprotocol/server'
+import { createMcpHandler, type McpHttpHandler, type McpServer, type Server } from '@modelcontextprotocol/server'
 
 import { loggerService } from '@logger'
 import { createAutomationReplController } from '@main/ai/mcp/servers/automationRepl'
@@ -26,6 +26,16 @@ export interface LocalAgentBrowserLeaseInput extends Pick<LocalAgentLeaseInput, 
   isBrowserAllowed?: () => boolean
   permissionMode?: LocalAgentLeaseInput['permissionMode']
   isReadOnly?: () => boolean
+}
+
+export interface LocalAgentMcpServerLeaseInput {
+  name: string
+  createServer: () => McpServer | Server
+  onDispose?: () => Promise<void> | void
+}
+
+export interface LocalAgentMcpServerLease extends LocalAgentMcpLease {
+  readonly name: string
 }
 
 export type LocalAgentBrowserLease = LocalAgentMcpLease
@@ -132,8 +142,18 @@ export class LocalAgentMcpBridgeService extends BaseService {
     return this.issueLease(() => createRedactionController(input), input.signal)
   }
 
+  async issueServerLease(input: LocalAgentMcpServerLeaseInput): Promise<LocalAgentMcpServerLease> {
+    const lease = await this.issueLease(() => ({
+      createServer: input.createServer,
+      dispose: async () => {
+        await input.onDispose?.()
+      }
+    }))
+    return { ...lease, name: input.name }
+  }
+
   private async issueLease(
-    createController: () => { createServer(): McpServer; dispose(): Promise<void> },
+    createController: () => { createServer(): McpServer | Server; dispose(): Promise<void> },
     signal?: AbortSignal
   ): Promise<LocalAgentMcpLease> {
     if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')

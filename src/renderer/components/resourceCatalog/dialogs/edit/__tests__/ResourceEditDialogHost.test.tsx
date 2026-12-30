@@ -1,10 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { Activity, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
-import { OPEN_MAIN_ROUTE_EVENT } from '@renderer/services/mainWindowNavigation'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 
 import { ResourceEditDialogHost } from '../ResourceEditDialogHost'
@@ -99,46 +98,13 @@ vi.mock('../AgentEditDialog', async () => {
 })
 
 describe('ResourceEditDialogHost', () => {
-  it('consumes a local agent edit request before hiding the workspace so Back stays in the workspace', () => {
-    vi.useFakeTimers()
+  it('opens the edit dialog for a base local agent without a runtime settings jump button', () => {
     mocks.useAgent.mockReturnValue({ agent: { id: 'local-1', type: 'local' } })
 
-    function Workspace() {
-      const [settings, setSettings] = useState(false)
-      const [target, setTarget] = useState<ResourceEditDialogTarget | null>(null)
-      useEffect(() => {
-        const navigate = (event: Event) => {
-          event.preventDefault()
-          setSettings(true)
-        }
-        window.addEventListener(OPEN_MAIN_ROUTE_EVENT, navigate)
-        return () => window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, navigate)
-      }, [])
-      return (
-        <>
-          {settings && (
-            <button type="button" onClick={() => setSettings(false)}>
-              Back to workspace
-            </button>
-          )}
-          <Activity mode={settings ? 'hidden' : 'visible'}>
-            <button type="button" onClick={() => setTarget({ kind: 'agent', id: 'local-1' })}>
-              Edit local agent
-            </button>
-            <span>{target ? 'Pending edit' : 'No pending edit'}</span>
-            <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
-          </Activity>
-        </>
-      )
-    }
+    render(<ResourceEditDialogHost target={{ kind: 'agent', id: 'local-1' }} onOpenChange={mocks.onOpenChange} />)
 
-    render(<Workspace />)
-    fireEvent.click(screen.getByRole('button', { name: 'Edit local agent' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Back to workspace' }))
-
-    expect(screen.queryByRole('button', { name: 'Back to workspace' })).not.toBeInTheDocument()
-    expect(screen.getByText('No pending edit')).toBeVisible()
-    expect(screen.queryByTestId('agent-edit-dialog')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-edit-dialog')).toHaveAttribute('data-open', 'true')
+    expect(screen.queryByRole('button', { name: 'Runtime settings' })).not.toBeInTheDocument()
   })
 
   afterEach(() => {
