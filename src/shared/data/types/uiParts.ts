@@ -286,6 +286,8 @@ export type CommandApprovalSummary = {
   text: string
   /** The folder or file the invocation works on. */
   path?: string
+  /** Each file the invocation moves or renames, relative to `path`. */
+  files?: { from: string; to: string }[]
 }
 
 export interface CommandApprovalDetails {

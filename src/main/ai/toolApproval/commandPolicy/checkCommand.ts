@@ -36,7 +36,7 @@ export interface CommandCheck {
 
 const MAX_CACHED_DECISIONS = 128
 /** These rules concern where a command reads or which script it names, so reading alone needs no approval. */
-const READ_ONLY_EXEMPT_RULES = new Set(['home-path', 'file-tasks'])
+const READ_ONLY_EXEMPT_RULES = new Set(['home-path', 'file-tasks', 'file-tasks-unseen-plan'])
 const decisions = new Map<string, Promise<CommandPolicyDecision>>()
 
 /** Runtimes check one call several times (hook, permission callback, re-check after approval). */
@@ -58,7 +58,7 @@ function evaluate(input: CommandCheckInput): Promise<CommandPolicyDecision> {
       // A move is checked again each time, because a path may since lead elsewhere or a stored plan may change.
       if (decision.dependsOnFiles || (decision.effect === 'deny' && decision.hits.length === 0)) decisions.delete(key)
       if (
-        decision.effect === 'ask' &&
+        decision.effect !== 'allow' &&
         decision.hits.length > 0 &&
         decision.hits.every(({ ruleId }) => READ_ONLY_EXEMPT_RULES.has(ruleId)) &&
         (await isReadOnlyCommand(command, dialect))

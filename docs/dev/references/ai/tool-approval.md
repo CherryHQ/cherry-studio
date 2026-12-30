@@ -41,6 +41,7 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
   - src/main/ai/toolApproval/commandPolicy/outsideWorkspaceMove.ts
   - src/main/ai/toolApproval/commandPolicy/fileTasks.ts
+  - src/main/ai/messages/shownFileTasksPlan.ts
   - src/main/ai/toolApproval/piToolGate.ts
   - src/main/ai/runtime/piDurable/durableMcp.ts
   - packages/agent-runtime-pi-durable/src/behavior/harness.ts
@@ -278,21 +279,39 @@ Relative paths start from the directory the runtime reports for the shell, which
 the workspace root. The [decision note](../../../../.agents/notes/implemented/bug-fix/2026-12-29-outside-workspace-move-approval.md)
 records the trade-offs.
 
-The `file-tasks` rule covers the script of the Assistant's `cherry-file-tasks` skill, because the text
-of such a call does not show that it moves files. In `auto`, `scan`, `plan`, `status` and `sheet` run
+The `file-tasks` rule covers the script of the Assistant's `cherry-file-tasks` skill, because the text of
+such a call does not show that it moves files. In `auto`, `scan`, `plan`, `status` and `sheet` run
 without a card, and every `apply`, `undo` and unrecognized call asks. Recognition only withholds this
 rule's own question, so `default` still asks for each command and Full Access still asks for none. A
 recognized call is one direct command with only literal words: a Bun that Cherry Studio manages, found
 first on the session's `PATH`; the installed script with unchanged contents; and no `bunfig.toml` in the
-working directory. The Pi Durable runtime passes these facts as `fileTasks`. Claude Code sessions and
-open terminals do not, so there each call asks. Reading the script file does not ask.
+working directory. The Pi Durable runtime passes these facts as `fileTasks`. Cherry Assistant on Claude
+Code does not pass them and an open terminal can have its own shell state, so there each call asks.
+Reading the script file does not ask.
+
+The `file-tasks-unseen-plan` rule denies, in every permission mode, an `apply` of any plan but the newest
+one that the user saw before their latest message, or of a plan edited since. Main looks the plan up in
+the stored conversation, so the rule holds after a restart. A plan counts as seen once the run that saved
+it has finished with a reply; a run that failed, was stopped or is still going does not count. Messages
+from other sessions and background work are not the user's, and scheduled runs have no plan that anyone
+saw.
+
+The rule covers only this skill's `apply`, and only for Cherry Assistant. Other agents, including
+ordinary Claude Code sessions, are not checked. The call is found among the parsed words of each command,
+so a commit message or a note that quotes it is left alone. So is another skill's script of the same
+name, unless it is given a plan of this skill. Within that scope the rule also covers calls that are not
+recognized, commands typed into an open terminal and sessions that pass no `fileTasks`. Where the words
+cannot be read, such as inline Python, `xargs` or text piped to a shell, a text that names the script,
+`apply` and an unseen plan is denied. `undo` is not restricted. The reason tells the model to show the
+current plan and end its reply.
 
 A command names its plan by the digest of the stored plan, and both Main and the script check it. For
 `apply` and `undo`, Main reads that plan and adds a `summary` to the approval details: the action, the
-number of files and the folder, never text from the model. The card shows the summary first and keeps
-the command behind **View command**. The summary is part of the `context` fingerprint, so a plan that
-changes while the card is open invalidates the grant. Without a readable plan the card shows the command
-as before. `summary` is optional and not specific to this skill.
+number of files, the folder, and the old and new place of each file, never text from the model. The card
+shows the sentence first and keeps the files behind **View files** and the command behind **View
+command**. The summary is part of the `context` fingerprint, so a plan that changes while the card is
+open invalidates the grant. Without a readable plan the card shows the command as before. `summary` is
+optional and not specific to this skill.
 
 This is a usability guard, not operating-system isolation or proof of safety. Unmatched
 programs, script files, aliases, Git hooks and ambient configuration can still have arbitrary

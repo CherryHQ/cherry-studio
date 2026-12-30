@@ -740,6 +740,7 @@
   "agent.toolPermission.title": "需要你的核准",
   "agent.toolPermission.variableWarning": "此命令中的變數在執行前無法檢查。",
   "agent.toolPermission.viewCommand": "查看命令",
+  "agent.toolPermission.viewFiles": "查看檔案（{{count}}）",
   "agent.toolPermission.waiting": "等待工具權限決定...",
   "agent.toolPermission.workingDirectory": "工作目錄",
   "agent.tools.builtin.Bash.description": "在你的環境中執行 Shell 命令",

@@ -14,6 +14,7 @@ import {
   outboundMediaBudgetFor,
   upstreamBodyLimit
 } from '@main/ai/messages/outboundMediaBudget'
+import { findShownFileTasksPlan } from '@main/ai/messages/shownFileTasksPlan'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
@@ -435,6 +436,8 @@ export async function prepareDurableDesktop(
     }
     // Tracks the latest external MCP catalog signature applied to `mcp` so revert toggles re-sync without rebuilding.
     let appliedCatalogSignature = snapshot.signature
+    const getInteractionState = () =>
+      application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId)
     return {
       snapshot,
       registry,
@@ -447,8 +450,7 @@ export async function prepareDurableDesktop(
         sessionId: input.sessionId,
         workspacePath: cwd,
         agentDataPath,
-        getInteractionState: () =>
-          application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
+        getInteractionState,
         getPermissionMode: () => permissionMode,
         builtinRole: agent.configuration?.builtin_role,
         ...(assistantPlugins
@@ -456,7 +458,14 @@ export async function prepareDurableDesktop(
               fileTasks: {
                 scriptPath: path.join(assistantPlugins, 'skills/cherry-file-tasks/scripts/file-tasks.mjs'),
                 agentDataPath,
-                searchPath: getPathFromEnvironment(shellEnv)
+                searchPath: getPathFromEnvironment(shellEnv),
+                shownPlan: () => {
+                  // Nobody reads along in a scheduled run or an event turn, so no plan counts as shown there.
+                  const { autoApproveHeadlessTools, readonlyEventTurn } = getInteractionState()
+                  return autoApproveHeadlessTools || readonlyEventTurn
+                    ? undefined
+                    : findShownFileTasksPlan(input.sessionId)
+                }
               }
             }
           : {}),

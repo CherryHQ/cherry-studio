@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "Λειτουργία δίσκου ή συστήματος αρχείων",
   "command_approval.download-to-shell": "Εκτέλεση ληφθέντος κώδικα",
   "command_approval.file-tasks": "Εκτέλεση του σεναρίου δεξιότητας που μετακινεί και μετονομάζει αρχεία",
+  "command_approval.file-tasks-unseen-plan": "Μπορεί να εκτελεστεί μόνο το νεότερο σχέδιο που έχει ήδη δει ο χρήστης και μόνο αν δεν έχει αλλάξει από τότε. Δείξτε στον χρήστη το τρέχον σχέδιο, ολοκληρώστε την απάντηση και εκτελέστε το αφού συμφωνήσει.",
   "command_approval.file_tasks.downloads": "«Λήψεις»",
   "command_approval.file_tasks.file": "1 αρχείο",
   "command_approval.file_tasks.files": "{{count}} αρχεία",

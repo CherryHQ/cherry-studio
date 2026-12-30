@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "磁盘或文件系统操作",
   "command_approval.download-to-shell": "执行下载的代码",
   "command_approval.file-tasks": "运行会移动或重命名文件的技能脚本",
+  "command_approval.file-tasks-unseen-plan": "只能执行用户已经看过的最新计划，而且之后不能有改动。请把当前计划展示给用户并结束这次回复，等用户同意后再执行。",
   "command_approval.file_tasks.downloads": "「下载」",
   "command_approval.file_tasks.file": "1 个文件",
   "command_approval.file_tasks.files": "{{count}} 个文件",

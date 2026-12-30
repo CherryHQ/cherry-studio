@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "Operace s diskem nebo souborovým systémem",
   "command_approval.download-to-shell": "Spouštění staženého kódu",
   "command_approval.file-tasks": "Spuštění skriptu dovednosti, který přesouvá a přejmenovává soubory",
+  "command_approval.file-tasks-unseen-plan": "Spustit lze pouze nejnovější plán, který uživatel už viděl, a jen pokud se od té doby nezměnil. Ukažte uživateli aktuální plán, ukončete odpověď a spusťte ho, až bude uživatel souhlasit.",
   "command_approval.file_tasks.downloads": "„Stažené soubory“",
   "command_approval.file_tasks.file": "1 soubor",
   "command_approval.file_tasks.files": "soubory ({{count}})",

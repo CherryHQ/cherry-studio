@@ -10,6 +10,7 @@ import type { MessageToolApprovalMatch } from '@renderer/components/chat/message
 import { messagePartEntries, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
+import { isPlainRecord } from '@shared/utils/type'
 
 export type PermissionRequestComposerRequest = {
   messageId: string
@@ -66,8 +67,12 @@ function getPermissionTitle(part: PermissionToolPart, fallback: string): string 
   return getStringField(part.input, ['question', 'message', 'prompt', 'title', 'description', 'path']) ?? fallback
 }
 
-function isApprovalSummary(value: unknown): value is { text: string; path?: unknown } {
+function isApprovalSummary(value: unknown): value is { text: string; path?: unknown; files?: unknown } {
   return !!value && typeof value === 'object' && 'text' in value && typeof value.text === 'string' && !!value.text
+}
+
+function isFileChange(value: unknown): value is { from: string; to: string } {
+  return isPlainRecord(value) && typeof value.from === 'string' && typeof value.to === 'string'
 }
 
 /** Return the FIFO head from the newest reply that has pending tool permissions. */
@@ -94,7 +99,8 @@ function getCommandPolicy(part: PermissionToolPart): CommandApprovalDetails | un
         ? {
             summary: {
               text: policy.summary.text,
-              ...(typeof policy.summary.path === 'string' ? { path: policy.summary.path } : {})
+              ...(typeof policy.summary.path === 'string' ? { path: policy.summary.path } : {}),
+              ...(Array.isArray(policy.summary.files) ? { files: policy.summary.files.filter(isFileChange) } : {})
             }
           }
         : {}),

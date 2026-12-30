@@ -18,7 +18,8 @@ export const COMMAND_DETECTORS = [
   'inline-interpreter',
   'git-executable-configuration',
   'outside-workspace-move',
-  'file-tasks'
+  'file-tasks',
+  'file-tasks-unseen-plan'
 ] as const
 const selector = z.discriminatedUnion('kind', [
   z.strictObject({

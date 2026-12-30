@@ -740,6 +740,7 @@
   "agent.toolPermission.title": "Onay gerekli",
   "agent.toolPermission.variableWarning": "Bu komuttaki bir değişken çalıştırılmadan önce denetlenemiyor.",
   "agent.toolPermission.viewCommand": "Komutu görüntüle",
+  "agent.toolPermission.viewFiles": "Dosyaları görüntüle ({{count}})",
   "agent.toolPermission.waiting": "Araç izni kararı bekleniyor...",
   "agent.toolPermission.workingDirectory": "Çalışma dizini",
   "agent.tools.builtin.Bash.description": "Ortamda kabuk komutlarını çalıştırır",

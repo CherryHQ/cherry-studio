@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "磁碟或檔案系統操作",
   "command_approval.download-to-shell": "執行下載的程式碼",
   "command_approval.file-tasks": "執行會移動或重新命名檔案的技能指令碼",
+  "command_approval.file-tasks-unseen-plan": "只能執行使用者已經看過的最新計畫，而且之後不能有改動。請把目前的計畫展示給使用者並結束這次回覆，等使用者同意後再執行。",
   "command_approval.file_tasks.downloads": "「下載」",
   "command_approval.file_tasks.file": "1 個檔案",
   "command_approval.file_tasks.files": "{{count}} 個檔案",

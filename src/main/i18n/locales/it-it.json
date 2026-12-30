@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "Operazione su disco o file system",
   "command_approval.download-to-shell": "Esecuzione di codice scaricato",
   "command_approval.file-tasks": "Esecuzione dello script della skill che sposta e rinomina i file",
+  "command_approval.file-tasks-unseen-plan": "Può essere eseguito solo il piano più recente già visto dall'utente, e solo se da allora non è cambiato. Mostrare all'utente il piano attuale, terminare la risposta ed eseguirlo dopo il suo consenso.",
   "command_approval.file_tasks.downloads": "“Download”",
   "command_approval.file_tasks.file": "1 file",
   "command_approval.file_tasks.files": "{{count}} file",

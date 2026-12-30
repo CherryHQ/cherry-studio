@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "Disk or filesystem operation",
   "command_approval.download-to-shell": "Running downloaded code",
   "command_approval.file-tasks": "Running the skill script that moves and renames files",
+  "command_approval.file-tasks-unseen-plan": "Only the newest plan the user has already seen can run, and only if it has not changed since. Show the user the current plan, end the reply, and run it after they agree.",
   "command_approval.file_tasks.downloads": "Downloads",
   "command_approval.file_tasks.file": "1 file",
   "command_approval.file_tasks.files": "{{count}} files",

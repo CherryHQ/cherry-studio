@@ -31,6 +31,7 @@ import { pluginTable } from '@data/db/schemas/plugin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
@@ -41,6 +42,7 @@ import { applyPluginMcpProjectionTx } from '@main/features/plugins/projection/mc
 import { t } from '@main/i18n'
 import { HostedMcpServer } from '@main/services/plugins/HostedMcpServer'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { McpTool } from '@shared/types/mcp'
 
@@ -373,6 +375,59 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(await run(other)).toBe('|')
     } finally {
       await assistant.close()
+      await other.close()
+    }
+  })
+
+  // Catches the gate trusting a plan from the wrong session, or one that nobody was there to read.
+  it('takes the shown plan from its own conversation, and none in a scheduled run', async () => {
+    const plan = 'a'.repeat(32)
+    const agent = agentService.createAgentWithId('planner', { type: 'pi-durable', name: 'Planner', model: MODEL })
+    dbh.db
+      .update(agentTable)
+      .set({ configuration: { builtin_role: 'assistant' } })
+      .where(eq(agentTable.id, agent.id))
+      .run()
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const open = async (parts?: CherryMessagePart[]) => {
+      const session = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Session',
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+      if (parts)
+        for (const message of [
+          { role: 'assistant' as const, data: { parts } },
+          { role: 'user' as const, data: { parts: [{ type: 'text' as const, text: 'Go ahead' }] } }
+        ])
+          agentSessionMessageService.saveMessage({ sessionId: session.id, message: { ...message, status: 'success' } })
+      return prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
+    }
+    const shown = await open([
+      {
+        type: 'dynamic-tool',
+        toolName: 'bash',
+        toolCallId: 'plan',
+        state: 'output-available',
+        input: { command: "bun '/skills/file-tasks.mjs' plan --scan 0123abcd" },
+        output: { content: [{ type: 'text', text: `{"ok":true,"command":"plan","plan":"${plan}"}` }] }
+      },
+      { type: 'text', text: 'This is the plan.' }
+    ])
+    const other = await open()
+    try {
+      expect(shown.approval.fileTasks?.shownPlan()).toBe(plan)
+      expect(other.approval.fileTasks?.shownPlan()).toBeUndefined()
+      MockApplicationUtils.setService('AgentSessionRuntimeService', {
+        getInteractionState: () => ({
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          autoApproveHeadlessTools: true
+        })
+      })
+      expect(shown.approval.fileTasks?.shownPlan()).toBeUndefined()
+    } finally {
+      await shown.close()
       await other.close()
     }
   })

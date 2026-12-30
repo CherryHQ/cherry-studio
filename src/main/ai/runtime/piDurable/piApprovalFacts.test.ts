@@ -216,13 +216,15 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       'resources/builtin-agents/cherry-assistant/.claude/skills/cherry-file-tasks/scripts/file-tasks.mjs'
     )
     let planFile: string
+    let id: string
     let apply: string
 
     beforeEach(() => {
       vi.mocked(application.getPath).mockImplementation((key) => (key === 'cherry.bin' ? outside : `/mock/${key}`))
       writeFileSync(join(outside, process.platform === 'win32' ? 'bun.exe' : 'bun'), '')
-      const plan = JSON.stringify({ task: 'rename', folder: outside, files: [{ to: null }, { to: null }] })
-      const id = createHash('sha256').update(plan).digest('hex').slice(0, 32)
+      const files = ['a', 'b'].map((name) => ({ from: `${name}.txt`, to: null, name: `new ${name}.txt` }))
+      const plan = JSON.stringify({ task: 'rename', folder: outside, files })
+      id = createHash('sha256').update(plan).digest('hex').slice(0, 32)
       const plans = join(agentData, 'file-tasks', 'plans')
       mkdirSync(plans, { recursive: true })
       planFile = join(plans, `${id}.json`)
@@ -234,7 +236,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       buildGate({
         builtinRole: 'assistant',
         getPermissionMode: () => mode,
-        fileTasks: { scriptPath, agentDataPath: agentData, searchPath: outside }
+        fileTasks: { scriptPath, agentDataPath: agentData, searchPath: outside, shownPlan: () => id }
       })
 
     it('scans without a card and shows one summarized card for each apply', async () => {
@@ -268,6 +270,30 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       writeFileSync(planFile, '{}')
       toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
       await expect(pending).resolves.toMatchObject({ block: true, reason: expect.stringContaining('changed') })
+    })
+
+    // Full Access shows no card, so this refusal is the only thing between an unseen plan and the user's files.
+    it('refuses a plan the user has not seen under Full Access, in the shell and in an open terminal', async () => {
+      const shellFacts = { kind: 'prompt', cwd: workspace }
+      MockApplicationUtils.setService('TerminalService', {
+        list: () => [{ id: 'terminal', kind: 'pty', controlRevision: 4, control: { kind: 'unassigned' }, shellFacts }]
+      })
+      const { handler, emitted } = buildAssistant('bypassPermissions')
+      const run = (command: string) => handler(toolEvent('bash', { command }), extCtx)
+      const type = (data: string) =>
+        handler(
+          toolEvent('terminal_send', { terminal_id: 'terminal', control_revision: 4, kind: 'command', data }),
+          extCtx
+        )
+      for (const send of [run, type]) {
+        await expect(send(apply)).resolves.toBeUndefined()
+        await expect(send(apply.replace(id, 'a'.repeat(32)))).resolves.toMatchObject({
+          block: true,
+          reason: expect.stringContaining('newest plan')
+        })
+      }
+      await expect(run(apply.replace(' apply ', ' undo '))).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(0)
     })
 
     it('asks for a scan typed into an open terminal, whose shell Main cannot vouch for', async () => {

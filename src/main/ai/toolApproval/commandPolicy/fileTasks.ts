@@ -6,6 +6,7 @@ import path from 'node:path'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { getBinarySearchDirs } from '@main/utils/binaryEnv'
@@ -22,26 +23,38 @@ export interface FileTasksContext {
   agentDataPath: string
   /** The PATH that the session's shell resolves `bun` on. */
   searchPath?: string
+  /** An open terminal can have its own PATH, aliases and working directory, so no call in it is recognized. */
+  openTerminal?: boolean
+  /** The ID of the newest plan that the user saw before their latest message. */
+  shownPlan(): string | undefined
 }
 
 export interface FileTasksCall {
   /** `report` leaves the user's files alone, `change` moves or renames them, `unknown` could be either. */
   kind: 'report' | 'change' | 'unknown'
   command: CommandSemantics
+  /** The call would apply a plan other than the newest one that the user saw, or one that was edited since. */
+  unseenPlan?: true
   /** What a `change` does, taken from the stored plan. Absent when that plan cannot be read. */
   summary?: CommandApprovalSummary
 }
 
+const logger = loggerService.withContext('FileTasksPolicy')
+
 const MENTION = /cherry-file-tasks|file-tasks\.mjs/i
+const SCRIPT_WORD = /(?:^|[\\/])file-tasks(?:\.mjs)?$/i
+const PLAN_ID = /^[0-9a-f]{32}$/
 const REPORT_COMMANDS = new Set(['scan', 'plan', 'status', 'sheet'])
 const BUN_NAMES = isWin ? ['bun.exe', 'bun.cmd', 'bun.bat', 'bun'] : ['bun']
 const MAX_PLAN_BYTES = 4_000_000
+const MAX_LISTED_FILES = 500
 
 const planSchema = z.object({
   task: z.enum(['tidy', 'rename']),
   folder: z.string().min(1),
-  files: z.array(z.object({ to: z.string().nullable() })).min(1)
+  files: z.array(z.object({ from: z.string(), to: z.string().nullable(), name: z.string() })).min(1)
 })
+type Plan = z.infer<typeof planSchema>
 const recordSchema = z.object({
   command: z.enum(['apply', 'undo']),
   file: z.number().int(),
@@ -58,8 +71,10 @@ export async function inspectFileTasksCall(
 ): Promise<FileTasksCall | undefined> {
   if (!MENTION.test(text) || !commands.length) return undefined
   const command = commands.find(({ node }) => MENTION.test(node.raw)) ?? commands[0]
+  if (await appliesUnseenPlan(text, commands, analysis, context, cwd))
+    return { kind: 'unknown', command, unseenPlan: true }
   const words = directCallWords(commands, analysis)
-  if (!context || !cwd || !words) return { kind: 'unknown', command }
+  if (!context || !cwd || !words || context.openTerminal) return { kind: 'unknown', command }
   const [program, script, name, ...args] = words
   if (!script || !isManagedBun(program, context.searchPath, cwd) || !(await isBundledScript(script, context, cwd)))
     return { kind: 'unknown', command }
@@ -68,6 +83,84 @@ export async function inspectFileTasksCall(
     return { kind: 'unknown', command }
   const summary = await summarize(name, args[1], context.agentDataPath)
   return { kind: 'change', command, ...(summary ? { summary } : {}) }
+}
+
+/** Holds for every way of writing the call, because a permission mode may run it without a card. */
+async function appliesUnseenPlan(
+  text: string,
+  commands: readonly CommandSemantics[],
+  analysis: CommandAnalysis,
+  context: FileTasksContext | undefined,
+  cwd: string | undefined
+): Promise<boolean> {
+  if (!/\bapply\b/.test(text) || !/--plan\b/.test(text)) return false
+  const calls = [...commands.flatMap(applyCalls), ...applyCallsInCode(text, commands, analysis)]
+  for (const { script, plan } of calls)
+    if (!(await isShownPlan(plan, context)) && (await usesThisSkill(script, plan, context, cwd))) return true
+  return false
+}
+
+/** A script or plan is undefined when it is only known once the shell runs the command. */
+interface ApplyCall {
+  script?: string
+  plan?: string
+}
+
+/** Finds `<script> apply --plan <id>` among the words of a command, not inside a text such as a commit message. */
+function applyCalls({ node }: CommandSemantics): ApplyCall[] {
+  const words = node.words.map(({ value }) => value)
+  return words.flatMap((script, index) => {
+    const [name, ...args] = words.slice(index + 1)
+    if (index + 1 >= words.length || (name !== undefined && name !== 'apply')) return []
+    const plans = args.flatMap((word, at) =>
+      word === '--plan' ? [args[at + 1]] : word?.startsWith('--plan=') ? [word.slice('--plan='.length)] : []
+    )
+    if (script === undefined ? !plans.length : !SCRIPT_WORD.test(script)) return []
+    const isOpen = args.includes(undefined) || (name === undefined && !plans.length)
+    return [...plans, ...(isOpen ? [undefined] : [])].map((plan) => ({ script, plan }))
+  })
+}
+
+/** Python code, `xargs` or text piped to a shell cannot be read as words, so their text decides. */
+function applyCallsInCode(text: string, commands: readonly CommandSemantics[], analysis: CommandAnalysis): ApplyCall[] {
+  const isUnread = analysis.diagnostics.length > 0 || commands.some(({ node }) => node.words[0]?.value === 'xargs')
+  const code = commands.flatMap(({ inline }) =>
+    inline && !['bash', 'powershell'].includes(inline.language) ? [inline.code ?? text] : []
+  )
+  return [...(isUnread ? [text] : []), ...code]
+    .filter((source) => MENTION.test(source) && /\bapply\b/.test(source))
+    .flatMap((source) => [...source.matchAll(/--plan\b(?:[\s='",]+([0-9a-f]{32})\b)?/g)])
+    .map(([, plan]) => ({ plan }))
+}
+
+async function isShownPlan(plan: string | undefined, context: FileTasksContext | undefined): Promise<boolean> {
+  if (!context || !plan) return false
+  try {
+    if (context.shownPlan() !== plan) return false
+  } catch (error) {
+    logger.warn('The plan that the user saw could not be looked up', error as Error)
+    return false
+  }
+  const content = await readPlanFile(plan, context.agentDataPath)
+  return content === undefined || isUnchanged(content, plan)
+}
+
+/** Another skill may have a script of the same name; it is left alone unless it is given a plan of this skill. */
+async function usesThisSkill(
+  script: string | undefined,
+  plan: string | undefined,
+  context: FileTasksContext | undefined,
+  cwd: string | undefined
+): Promise<boolean> {
+  if (script === undefined || !cwd) return true
+  try {
+    const file = await realpath(path.resolve(cwd, script))
+    if (context && file === (await realpath(context.scriptPath))) return true
+    if ((await readFile(file, 'utf8')) === bundledScript) return true
+  } catch {
+    return true
+  }
+  return !!context && !!plan && (await readPlanFile(plan, context.agentDataPath)) !== undefined
 }
 
 /** The words of an invocation that is exactly one command, with nothing around it and nothing left to expand. */
@@ -115,13 +208,20 @@ async function isBundledScript(script: string, context: FileTasksContext, cwd: s
   }
 }
 
-async function readPlan(id: string, directory: string): Promise<z.infer<typeof planSchema> | undefined> {
-  if (!/^[0-9a-f]{32}$/.test(id)) return undefined
+const storeOf = (agentDataPath: string) => path.join(agentDataPath, 'file-tasks')
+
+async function readPlanFile(id: string, agentDataPath: string): Promise<Buffer | undefined> {
+  if (!PLAN_ID.test(id)) return undefined
+  return readFile(path.join(storeOf(agentDataPath), 'plans', `${id}.json`)).catch(() => undefined)
+}
+
+/** The script stores a plan under the digest of its text, so an edited plan no longer matches its ID. */
+const isUnchanged = (content: Buffer, id: string) => createHash('sha256').update(content).digest('hex').startsWith(id)
+
+async function readPlan(id: string, agentDataPath: string): Promise<Plan | undefined> {
+  const content = await readPlanFile(id, agentDataPath)
+  if (!content || content.length > MAX_PLAN_BYTES || !isUnchanged(content, id)) return undefined
   try {
-    const content = await readFile(path.join(directory, 'plans', `${id}.json`))
-    if (content.length > MAX_PLAN_BYTES) return undefined
-    // The script stores a plan under the digest of its text, so an edited plan no longer matches the command.
-    if (!createHash('sha256').update(content).digest('hex').startsWith(id)) return undefined
     return planSchema.safeParse(JSON.parse(content.toString('utf8'))).data
   } catch {
     return undefined
@@ -129,9 +229,9 @@ async function readPlan(id: string, directory: string): Promise<z.infer<typeof p
 }
 
 /** Files the script has moved and not put back. A file whose move was cut off counts as not moved. */
-async function readMoved(id: string, directory: string): Promise<Set<number>> {
+async function readMoved(id: string, agentDataPath: string): Promise<Set<number>> {
   const moved = new Set<number>()
-  const text = await readFile(path.join(directory, 'records', `${id}.jsonl`), 'utf8').catch(() => '')
+  const text = await readFile(path.join(storeOf(agentDataPath), 'records', `${id}.jsonl`), 'utf8').catch(() => '')
   for (const line of text.split('\n')) {
     let entry: z.infer<typeof recordSchema> | undefined
     try {
@@ -151,40 +251,47 @@ async function summarize(
   id: string,
   agentDataPath: string
 ): Promise<CommandApprovalSummary | undefined> {
-  const directory = path.join(agentDataPath, 'file-tasks')
-  const plan = await readPlan(id, directory)
+  const plan = await readPlan(id, agentDataPath)
   if (!plan) return undefined
-  const moved = await readMoved(id, directory)
+  const moved = await readMoved(id, agentDataPath)
   const affected = plan.files.filter((_, index) => moved.has(index) === (command === 'undo'))
   if (!affected.length) return undefined
+  return {
+    text: await describe(command, plan, affected),
+    path: plan.folder,
+    files: affected.slice(0, MAX_LISTED_FILES).map(({ from, to, name }) => {
+      const before = visibleName(from)
+      const after = to === null ? visibleName(name) : `${visibleName(to)}/${visibleName(name)}`
+      return command === 'undo' ? { from: after, to: before } : { from: before, to: after }
+    })
+  }
+}
 
+async function describe(command: 'apply' | 'undo', plan: Plan, affected: Plan['files']): Promise<string> {
   const files =
     affected.length === 1
       ? t('command_approval.file_tasks.file')
       : t('command_approval.file_tasks.files', { count: affected.length })
   const folder = await folderLabel(plan.folder)
   if (command === 'undo')
-    return {
-      text:
-        plan.task === 'tidy'
-          ? t('command_approval.file_tasks.undo_tidy', { files, folder })
-          : t('command_approval.file_tasks.undo_rename', { files, folder }),
-      path: plan.folder
-    }
-  if (plan.task === 'rename')
-    return { text: t('command_approval.file_tasks.rename', { files, folder }), path: plan.folder }
+    return plan.task === 'tidy'
+      ? t('command_approval.file_tasks.undo_tidy', { files, folder })
+      : t('command_approval.file_tasks.undo_rename', { files, folder })
+  if (plan.task === 'rename') return t('command_approval.file_tasks.rename', { files, folder })
   const count = new Set(affected.map(({ to }) => to)).size
   const subfolders =
     count === 1 ? t('command_approval.file_tasks.subfolder') : t('command_approval.file_tasks.subfolders', { count })
-  return { text: t('command_approval.file_tasks.tidy', { files, folder, subfolders }), path: plan.folder }
+  return t('command_approval.file_tasks.tidy', { files, folder, subfolders })
 }
+
+/** Line breaks and direction marks in a name must not rearrange the text around it. */
+const visibleName = (name: string) => name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')
 
 async function folderLabel(folder: string): Promise<string> {
   const downloads = application.getPath('sys.downloads')
   if (isSamePath(folder, await realpath(downloads).catch(() => downloads)))
     return t('command_approval.file_tasks.downloads')
-  // Line breaks and direction marks in a folder name must not rearrange the sentence.
-  const name = path.basename(folder).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')
+  const name = visibleName(path.basename(folder))
   const characters = [...name]
   return t('command_approval.file_tasks.folder', {
     name: characters.length > 60 ? `${characters.slice(0, 59).join('')}…` : name

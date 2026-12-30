@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "2026-12-29.2",
+  "revision": "2026-12-30.1",
   "auto": {
     "defaultDecision": "allow",
     "incompleteAnalysisDecision": "ask"
@@ -166,6 +166,18 @@
       },
       "effect": "ask",
       "reasonCode": "file-tasks",
+      "appliesTo": {
+        "builtinRoles": ["assistant"]
+      }
+    },
+    {
+      "id": "file-tasks-unseen-plan",
+      "selector": {
+        "kind": "detector",
+        "name": "file-tasks-unseen-plan"
+      },
+      "effect": "deny",
+      "reasonCode": "file-tasks-unseen-plan",
       "appliesTo": {
         "builtinRoles": ["assistant"]
       }

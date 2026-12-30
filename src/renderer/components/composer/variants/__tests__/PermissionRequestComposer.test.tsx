@@ -431,6 +431,34 @@ describe('PermissionRequestComposer', () => {
     expect(onRespond).toHaveBeenCalledWith({ match: request.match, approved: true })
   })
 
+  // Catch a user approving a move without any way to see which files go where.
+  it('lists the files of a summarized command behind their own toggle', async () => {
+    const user = userEvent.setup()
+    const request = makeShellRequest("bun '/app/file-tasks.mjs' apply --plan 0123", {
+      revision: '1',
+      reason: 'Moves files',
+      summary: {
+        text: 'Move 2 files in Downloads into 2 subfolders.',
+        files: [
+          { from: 'a.png', to: 'Images/a.png' },
+          { from: 'b.pdf', to: 'Documents/b.pdf' }
+        ]
+      },
+      rules: []
+    })
+    render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
+
+    const toggle = screen.getByRole('button', { name: /agent\.toolPermission\.viewFiles/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    const rows = within(screen.getByTestId('command-approval-files')).getAllByRole('listitem')
+    expect(rows.map((row) => row.textContent)).toEqual(['a.pngImages/a.png', 'b.pdfDocuments/b.pdf'])
+    expect(screen.getByRole('button', { name: 'agent.toolPermission.viewCommand' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
+  })
+
   // Catch approvals persisted before rule labels existed rendering empty tags.
   it('falls back to the matched segment for rules persisted without a label', () => {
     render(

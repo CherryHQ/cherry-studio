@@ -740,6 +740,7 @@
   "agent.toolPermission.title": "Approvazione richiesta",
   "agent.toolPermission.variableWarning": "Una variabile di questo comando non può essere verificata prima dell’esecuzione.",
   "agent.toolPermission.viewCommand": "Mostra comando",
+  "agent.toolPermission.viewFiles": "Mostra file ({{count}})",
   "agent.toolPermission.waiting": "In attesa della decisione sull'autorizzazione dello strumento...",
   "agent.toolPermission.workingDirectory": "Directory di lavoro",
   "agent.tools.builtin.Bash.description": "Esegue comandi della shell nel tuo ambiente",

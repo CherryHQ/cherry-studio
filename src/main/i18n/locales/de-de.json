@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "Datenträger- oder Dateisystemoperation",
   "command_approval.download-to-shell": "Heruntergeladenen Code ausführen",
   "command_approval.file-tasks": "Ausführen des Skill-Skripts, das Dateien verschiebt und umbenennt",
+  "command_approval.file-tasks-unseen-plan": "Nur der neueste Plan, den der Benutzer bereits gesehen hat, kann ausgeführt werden, und nur, wenn er seitdem unverändert ist. Zeigen Sie dem Benutzer den aktuellen Plan, beenden Sie die Antwort und führen Sie ihn nach der Zustimmung aus.",
   "command_approval.file_tasks.downloads": "„Downloads“",
   "command_approval.file_tasks.file": "1 Datei",
   "command_approval.file_tasks.files": "{{count}} Dateien",

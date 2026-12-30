@@ -79,6 +79,7 @@ const ruleReasons = {
   'disk-operation': () => t('command_approval.disk-operation'),
   'download-to-shell': () => t('command_approval.download-to-shell'),
   'file-tasks': () => t('command_approval.file-tasks'),
+  'file-tasks-unseen-plan': () => t('command_approval.file-tasks-unseen-plan'),
   'find-deletion': () => t('command_approval.find-deletion'),
   'forced-overwrite': () => t('command_approval.forced-overwrite'),
   'git-discard-worktree': () => t('command_approval.git-discard-worktree'),
@@ -478,7 +479,9 @@ export async function evaluateCommandPolicy(
             ? candidate === outsideMove
             : rule.selector.name === 'file-tasks'
               ? candidate === fileTasks?.command
-              : matchesDetector(rule.selector.name, candidate, commands, analysis)
+              : rule.selector.name === 'file-tasks-unseen-plan'
+                ? fileTasks?.unseenPlan && candidate === fileTasks.command
+                : matchesDetector(rule.selector.name, candidate, commands, analysis)
       )
       if (!command && rule.selector.kind === 'detector' && rule.selector.name === 'home-path') {
         const redirect = analysis.redirections.find(

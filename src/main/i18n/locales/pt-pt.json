@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "Operação de disco ou sistema de ficheiros",
   "command_approval.download-to-shell": "Execução de código transferido",
   "command_approval.file-tasks": "Execução do script da competência que move e muda o nome de ficheiros",
+  "command_approval.file-tasks-unseen-plan": "Só pode ser executado o plano mais recente que o utilizador já viu, e apenas se não tiver sido alterado desde então. Mostre o plano atual ao utilizador, termine a resposta e execute-o depois de o utilizador concordar.",
   "command_approval.file_tasks.downloads": "“Transferências”",
   "command_approval.file_tasks.file": "1 ficheiro",
   "command_approval.file_tasks.files": "{{count}} ficheiros",

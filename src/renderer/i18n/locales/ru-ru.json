@@ -768,6 +768,7 @@
   "agent.toolPermission.title": "Требуется одобрение",
   "agent.toolPermission.variableWarning": "Переменную в этой команде нельзя проверить до её выполнения.",
   "agent.toolPermission.viewCommand": "Показать команду",
+  "agent.toolPermission.viewFiles": "Показать файлы ({{count}})",
   "agent.toolPermission.waiting": "Ожидание решения о разрешении на использование инструмента...",
   "agent.toolPermission.workingDirectory": "Рабочий каталог",
   "agent.tools.builtin.Bash.description": "Выполняет shell-команды в вашей среде",

@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "Operacja na dysku lub systemie plików",
   "command_approval.download-to-shell": "Uruchamianie pobranego kodu",
   "command_approval.file-tasks": "Uruchamianie skryptu umiejętności, który przenosi pliki i zmienia ich nazwy",
+  "command_approval.file-tasks-unseen-plan": "Można wykonać tylko najnowszy plan, który użytkownik już widział, i tylko jeśli od tego czasu się nie zmienił. Pokaż użytkownikowi bieżący plan, zakończ odpowiedź i wykonaj go po uzyskaniu zgody.",
   "command_approval.file_tasks.downloads": "„Pobrane”",
   "command_approval.file_tasks.file": "1 plik",
   "command_approval.file_tasks.files": "pliki ({{count}})",

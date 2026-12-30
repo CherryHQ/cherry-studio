@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "Operație pe disc sau în sistemul de fișiere",
   "command_approval.download-to-shell": "Executarea codului descărcat",
   "command_approval.file-tasks": "Rularea scriptului de skill care mută și redenumește fișiere",
+  "command_approval.file-tasks-unseen-plan": "Poate fi executat doar cel mai recent plan pe care utilizatorul l-a văzut deja și doar dacă nu s-a modificat de atunci. Arătați utilizatorului planul actual, încheiați răspunsul și executați-l după ce utilizatorul este de acord.",
   "command_approval.file_tasks.downloads": "„Descărcări”",
   "command_approval.file_tasks.file": "1 fișier",
   "command_approval.file_tasks.files": "fișiere ({{count}})",

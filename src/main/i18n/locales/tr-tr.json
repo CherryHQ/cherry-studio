@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "Disk veya dosya sistemi işlemi",
   "command_approval.download-to-shell": "İndirilen kodu çalıştırma",
   "command_approval.file-tasks": "Dosyaları taşıyan ve yeniden adlandıran beceri betiğini çalıştırma",
+  "command_approval.file-tasks-unseen-plan": "Yalnızca kullanıcının daha önce gördüğü en yeni plan ve yalnızca o zamandan beri değişmediyse çalıştırılabilir. Geçerli planı kullanıcıya gösterin, yanıtı bitirin ve kullanıcı onayladıktan sonra çalıştırın.",
   "command_approval.file_tasks.downloads": "“İndirilenler”",
   "command_approval.file_tasks.file": "1 dosya",
   "command_approval.file_tasks.files": "{{count}} dosya",

@@ -768,6 +768,7 @@
   "agent.toolPermission.title": "Wymagane zatwierdzenie",
   "agent.toolPermission.variableWarning": "Nie można sprawdzić zmiennej w tym poleceniu przed jego wykonaniem.",
   "agent.toolPermission.viewCommand": "Pokaż polecenie",
+  "agent.toolPermission.viewFiles": "Pokaż pliki ({{count}})",
   "agent.toolPermission.waiting": "Oczekiwanie na decyzję o uprawnieniach narzędzia...",
   "agent.toolPermission.workingDirectory": "Katalog roboczy",
   "agent.tools.builtin.Bash.description": "Wykonuje polecenia powłoki w Twoim środowisku",

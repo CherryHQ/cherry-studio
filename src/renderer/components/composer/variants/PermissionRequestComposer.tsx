@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bot, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Bot, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { type ComponentType, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWRImmutable from 'swr/immutable'
@@ -486,7 +486,7 @@ function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }
   )
 }
 
-/** Says what the command does first; the command itself stays one click away. */
+/** Says what the command does first; the files and the command itself stay one click away. */
 function SummarizedCommand({
   summary,
   command,
@@ -500,6 +500,28 @@ function SummarizedCommand({
   return (
     <div className="mt-2 px-1" data-testid="command-approval-summary">
       <p className="break-words text-foreground text-sm">{summary.text}</p>
+      {summary.files?.length ? (
+        <MessageDisclosure.Root className="mt-1">
+          <MessageDisclosure.Trigger className="text-xs">
+            {t('agent.toolPermission.viewFiles', { count: summary.files.length })}
+          </MessageDisclosure.Trigger>
+          <MessageDisclosure.Content>
+            <ScrollArea viewportProps={{ className: 'overflow-x-hidden' }} className="max-h-48 rounded-lg bg-muted/40">
+              <ul className="space-y-1.5 px-3 py-2 text-xs" data-testid="command-approval-files">
+                {summary.files.map(({ from, to }) => (
+                  <li key={from}>
+                    <div className="break-all text-muted-foreground">{from}</div>
+                    <div className="flex items-start gap-1 text-foreground">
+                      <ArrowRight aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 break-all">{to}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </ScrollArea>
+          </MessageDisclosure.Content>
+        </MessageDisclosure.Root>
+      ) : null}
       <MessageDisclosure.Root className="mt-1">
         <MessageDisclosure.Trigger className="text-xs">
           {t('agent.toolPermission.viewCommand')}

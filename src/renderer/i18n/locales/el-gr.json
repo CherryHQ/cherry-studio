@@ -740,6 +740,7 @@
   "agent.toolPermission.title": "Απαιτείται έγκριση",
   "agent.toolPermission.variableWarning": "Μια μεταβλητή αυτής της εντολής δεν μπορεί να ελεγχθεί πριν από την εκτέλεση.",
   "agent.toolPermission.viewCommand": "Προβολή εντολής",
+  "agent.toolPermission.viewFiles": "Προβολή αρχείων ({{count}})",
   "agent.toolPermission.waiting": "Αναμονή για απόφαση άδειας εργαλείου...",
   "agent.toolPermission.workingDirectory": "Κατάλογος εργασίας",
   "agent.tools.builtin.Bash.description": "Εκτελεί εντολές κελύφους στο περιβάλλον σας",

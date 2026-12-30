@@ -128,8 +128,7 @@ async function inspectCall(
           cwd,
           workspacePath: ctx.workspacePath,
           builtinRole: ctx.builtinRole,
-          // An open terminal can have its own PATH, aliases and working directory.
-          fileTasks: terminalCommand ? undefined : ctx.fileTasks,
+          fileTasks: ctx.fileTasks && { ...ctx.fileTasks, openTerminal: Boolean(terminalCommand) },
           permissionMode: mode,
           checkReadOnly: planning || mode === 'plan'
         })

@@ -178,6 +178,7 @@
   "command_approval.disk-operation": "ディスクまたはファイルシステムの操作",
   "command_approval.download-to-shell": "ダウンロードしたコードの実行",
   "command_approval.file-tasks": "ファイルの移動や名前の変更を行うスキルのスクリプトを実行",
+  "command_approval.file-tasks-unseen-plan": "実行できるのは、ユーザーがすでに確認した最新の計画だけで、その後変更されていないことが条件です。現在の計画をユーザーに示して返信を終え、同意を得てから実行してください。",
   "command_approval.file_tasks.downloads": "「ダウンロード」",
   "command_approval.file_tasks.file": "1 個のファイル",
   "command_approval.file_tasks.files": "{{count}} 個のファイル",

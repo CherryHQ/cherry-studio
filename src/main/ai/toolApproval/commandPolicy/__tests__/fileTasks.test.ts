@@ -22,6 +22,8 @@ let cwd: string
 let bin: string
 let downloads: string
 let context: FileTasksContext
+/** The plan the user saw last; `storePlan` shows each plan it stores. */
+let shown: string | undefined
 
 // Load the grammars before application paths are redirected.
 beforeAll(() => checkCommand({ command: 'true', dialect: 'bash', permissionMode: 'auto' }).then(() => undefined))
@@ -37,7 +39,13 @@ beforeEach(() => {
   vi.mocked(application.getPath).mockImplementation((key) =>
     key === 'cherry.bin' ? bin : key === 'sys.downloads' ? downloads : path.join(root, key)
   )
-  context = { scriptPath: installed, agentDataPath: path.join(root, 'agent'), searchPath: bin }
+  shown = undefined
+  context = {
+    scriptPath: installed,
+    agentDataPath: path.join(root, 'agent'),
+    searchPath: bin,
+    shownPlan: () => shown
+  }
 })
 
 afterEach(() => {
@@ -70,8 +78,12 @@ function storePlan(plan: object, records: object[] = []): string {
     path.join(store, 'records', `${id}.jsonl`),
     records.map((entry) => `\n${JSON.stringify(entry)}`).join('')
   )
+  shown = id
   return id
 }
+
+const editPlan = (id: string) =>
+  fs.appendFileSync(path.join(context.agentDataPath, 'file-tasks', 'plans', `${id}.json`), ' ')
 
 const tidyPlan = (targets: string[], folder = downloads) => ({
   task: 'tidy',
@@ -87,6 +99,7 @@ describe('calls of the file tasks script', () => {
       for (const rest of [
         'scan --downloads',
         "scan --folder '/Users/me/My Files'",
+        'scan --after 0123abcd',
         'plan --scan 0123abcd',
         `status --plan ${PLAN_ID}`,
         'status',
@@ -99,7 +112,7 @@ describe('calls of the file tasks script', () => {
 
   it.each(['bash', 'powershell'] as const)('asks for every apply and undo in %s', async (dialect) => {
     const id = storePlan(tidyPlan(['Texts']))
-    for (const command of [`apply --plan ${id}`, `undo --plan ${id}`, `apply --plan ${PLAN_ID}`])
+    for (const command of [`apply --plan ${id}`, `undo --plan ${id}`, `undo --plan ${PLAN_ID}`])
       for (let round = 0; round < 2; round++) {
         const result = await check(call(command), { dialect })
         expect(result.effect).toBe('ask')
@@ -122,6 +135,7 @@ describe('calls of the file tasks script', () => {
     ['a shell', () => `bash -c "bun '${installed}' apply --plan ${PLAN_ID}"`],
     ['an unknown command', () => call('delete --downloads')]
   ])('asks when the script is called with %s', async (_, build) => {
+    shown = PLAN_ID
     expect((await check(build(call('scan --downloads')))).effect).toBe('ask')
   })
 
@@ -148,11 +162,103 @@ describe('calls of the file tasks script', () => {
     expect((await check(`cat '${installed}' > copy.mjs`)).effect).toBe('ask')
   })
 
-  it('leaves Full Access without a card', async () => {
+  it('leaves Full Access without a card for apply and undo', async () => {
     const id = storePlan(tidyPlan(['Texts']))
-    expect((await check(call(`apply --plan ${id}`), { permissionMode: 'bypassPermissions' })).effect).toBe('allow')
+    for (const command of ['apply', 'undo'])
+      expect((await check(call(`${command} --plan ${id}`), { permissionMode: 'bypassPermissions' })).effect).toBe(
+        'allow'
+      )
   })
 })
+
+describe.each(['auto', 'default', 'acceptEdits', 'bypassPermissions'] as const)(
+  'a plan that the user has not seen, in %s mode',
+  (permissionMode) => {
+    const effectOf = async (command: string) => (await check(command, { permissionMode })).effect
+
+    it('is refused when it was edited after it was saved', async () => {
+      const id = storePlan(tidyPlan(['Texts']))
+      expect(await effectOf(call(`apply --plan ${id}`))).not.toBe('deny')
+      editPlan(id)
+      const result = await check(call(`apply --plan ${id}`), { permissionMode })
+      expect(result.effect).toBe('deny')
+      expect(result.reason).toContain('Show the user the current plan')
+    })
+
+    it('is refused when another plan is the newest one the user saw, or none is', async () => {
+      const older = storePlan(tidyPlan(['Texts']))
+      const newer = storePlan(tidyPlan(['Documents']))
+      for (const [seen, applied] of [
+        [newer, older],
+        [older, newer],
+        [undefined, newer]
+      ]) {
+        shown = seen
+        expect(await effectOf(call(`apply --plan ${applied}`))).toBe('deny')
+      }
+    })
+
+    it('is refused however the call is written, and when nothing says what the user saw', async () => {
+      const id = storePlan(tidyPlan(['Texts']))
+      const other = `apply --plan ${PLAN_ID}`
+      for (const command of [
+        `cd / && ${call(other)}`,
+        `bash -c "bun '${installed}' ${other}"`,
+        `S='${installed}'; bun "$S" ${other}`,
+        `P=${id}; ${call('apply --plan "$P"')}`,
+        `C=apply; ${call(`"$C" --plan ${PLAN_ID}`)}`,
+        `A=(${other}); ${call('"${A[@]}"')}`,
+        `echo "${call(other)}" | sh`,
+        `sh <<'EOF'\n${call(other)}\nEOF`,
+        `echo ${PLAN_ID} | xargs bun '${installed}' apply --plan`,
+        `echo ${other} | xargs bun '${installed}'`,
+        `python3 -c "import os; os.system('bun ${installed} ${other}')"`,
+        call(other, path.join(cwd, 'file-tasks.mjs'))
+      ])
+        expect(await effectOf(command), command).toBe('deny')
+      expect(await effectOf(`cd / && ${call(`apply --plan ${id}`)}`)).not.toBe('deny')
+      const withoutContext = await check(call(`apply --plan ${id}`), { permissionMode, fileTasks: undefined })
+      expect(withoutContext.effect).toBe('deny')
+      context.shownPlan = () => {
+        throw new Error('No session')
+      }
+      expect(await effectOf(call(`apply --plan ${id}`))).toBe('deny')
+    })
+
+    it('does not stop other commands, scripts and agents', async () => {
+      const id = storePlan(tidyPlan(['Texts']))
+      shown = undefined
+      const theirs = path.join(cwd, 'other-skill', 'file-tasks.mjs')
+      fs.mkdirSync(path.dirname(theirs))
+      fs.writeFileSync(theirs, 'console.log("deploy")')
+      const example = `bun file-tasks.mjs apply --plan ${id}`
+      for (const command of [
+        `git commit -m "docs: explain ${example}"`,
+        `git commit -m "$(cat <<'EOF'\ndocs: explain it\n\n${example}\nEOF\n)"`,
+        `cat > notes.md <<'EOF'\n${example}\nEOF`,
+        `echo '${example}' >> notes.md`,
+        `terraform apply --plan "$P" && git add '${installed}'`,
+        `bun '${theirs}' apply --plan ${PLAN_ID}`
+      ])
+        expect(await effectOf(command), command).not.toBe('deny')
+      expect(await effectOf(`bun '${theirs}' apply --plan ${id}`)).toBe('deny')
+      const otherAgent = { permissionMode, builtinRole: undefined, fileTasks: undefined }
+      expect((await check(call(`apply --plan ${id}`), otherAgent)).effect).toBe('allow')
+    })
+
+    it('can still be undone, looked up and read about', async () => {
+      const id = storePlan(tidyPlan(['Texts']))
+      shown = undefined
+      for (const command of [
+        call(`undo --plan ${id}`),
+        call(`undo --plan ${id}`, path.join(cwd, 'apply', 'file-tasks.mjs')),
+        call(`status --plan ${id}`),
+        `grep -n 'apply --plan' '${installed}'`
+      ])
+        expect(await effectOf(command), command).not.toBe('deny')
+    })
+  }
+)
 
 describe('the approval summary', () => {
   const summaryOf = async (command: string) => (await check(call(command))).evidence.summary
@@ -186,10 +292,20 @@ describe('the approval summary', () => {
     expect(text.length).toBeLessThan(200)
   })
 
-  it('is absent when the plan is missing, changed or not a plan', async () => {
-    const id = storePlan(tidyPlan(['Texts']))
-    fs.appendFileSync(path.join(context.agentDataPath, 'file-tasks', 'plans', `${id}.json`), ' ')
-    for (const plan of [PLAN_ID, id, storePlan({ task: 'tidy', folder: downloads, files: [] })]) {
+  it('lists each file with its old and new place, and an undo the other way round', async () => {
+    const files = async (command: string) => (await check(call(command))).evidence.summary?.files
+    const tidy = storePlan(tidyPlan(['Texts', 'Notes']), [{ command: 'apply', file: 0, step: 'done' }])
+    expect(await files(`apply --plan ${tidy}`)).toEqual([{ from: '1.txt', to: 'Notes/1.txt' }])
+    expect(await files(`undo --plan ${tidy}`)).toEqual([{ from: 'Texts/0.txt', to: '0.txt' }])
+
+    const name = 'Trip\u202egnp.\n1.jpg'
+    const rename = storePlan({ task: 'rename', folder: downloads, files: [{ from: 'IMG_1.jpg', to: null, name }] })
+    expect(await files(`apply --plan ${rename}`)).toEqual([{ from: 'IMG_1.jpg', to: 'Tripgnp.1.jpg' }])
+  })
+
+  it('is absent when the plan is missing or not a plan', async () => {
+    for (const plan of [PLAN_ID, storePlan({ task: 'tidy', folder: downloads, files: [] })]) {
+      shown = plan
       const result = await check(call(`apply --plan ${plan}`))
       expect(result.effect).toBe('ask')
       expect(result.evidence.summary).toBeUndefined()
@@ -201,7 +317,7 @@ describe('the approval summary', () => {
     const id = storePlan(tidyPlan(['Texts']))
     const before = await check(call(`apply --plan ${id}`))
     expect((await check(call(`apply --plan ${id}`))).context).toBe(before.context)
-    fs.appendFileSync(path.join(context.agentDataPath, 'file-tasks', 'plans', `${id}.json`), ' ')
+    editPlan(id)
     expect((await check(call(`apply --plan ${id}`))).context).not.toBe(before.context)
   })
 })
