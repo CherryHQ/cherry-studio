@@ -13,11 +13,11 @@ import { omit } from 'es-toolkit'
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentProviderBindingTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
-import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
@@ -317,21 +317,21 @@ export class AgentTaskService {
         .select({
           id: agentTable.id,
           deletedAt: agentTable.deletedAt,
-          type: agentTable.type
+          type: agentTable.type,
+          localEnabled: agentProviderBindingTable.enabled
         })
         .from(agentTable)
+        .leftJoin(agentProviderBindingTable, eq(agentTable.id, agentProviderBindingTable.agentId))
         .where(inArray(agentTable.id, ids))
         .all()
         .map((row) => [row.id, row])
     )
-    const localIds = [...owners.values()].filter((owner) => owner.type === 'local').map((owner) => owner.id)
-    const runtimes = agentProviderService.getProjectionsTx(tx, localIds)
     const changedIds: string[] = []
     for (const schedule of schedules) {
       const template = schedule.jobInputTemplate
       if (!isPlainRecord(template) || typeof template.agentId !== 'string') continue
       const owner = owners.get(template.agentId)
-      const localDisabled = owner?.type === 'local' && runtimes.get(owner.id)?.enabled !== true
+      const localDisabled = owner?.type === 'local' && owner.localEnabled !== true
       const state = !owner ? 'missing' : owner.deletedAt !== null || localDisabled ? 'trashed' : 'active'
       if (this.transitionOwnerTx(tx, schedule, state, now)) changedIds.push(schedule.id)
       const missed = schedule.metadata.missed
@@ -453,13 +453,17 @@ export class AgentTaskService {
   /** Transactional visibility + owner check for command handlers running inside withWriteTx. */
   getTaskOwnerStateTx(tx: DbOrTx, agentId: string): 'active' | 'disabled' | 'not-found' {
     const row = tx
-      .select({ type: agentTable.type })
+      .select({
+        type: agentTable.type,
+        localEnabled: agentProviderBindingTable.enabled
+      })
       .from(agentTable)
+      .leftJoin(agentProviderBindingTable, eq(agentTable.id, agentProviderBindingTable.agentId))
       .where(and(eq(agentTable.id, agentId), isNull(agentTable.deletedAt), notDoctorAgent))
       .limit(1)
       .get()
     if (!row) return 'not-found'
-    if (row.type === 'local' && !agentProviderService.isEnabledTx(tx, agentId)) return 'disabled'
+    if (row.type === 'local' && row.localEnabled !== true) return 'disabled'
     return 'active'
   }
 

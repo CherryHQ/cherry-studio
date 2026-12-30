@@ -40,7 +40,6 @@ vi.mock('@data/services/AgentSessionService', () => ({
 
 vi.mock('../../agentSession/localContext', () => ({
   bindLocalContext: vi.fn(),
-  computeLocalAgentProfileSignature: vi.fn(() => ''),
   localBindingMatches: vi.fn(() => true),
   localContext: vi.fn()
 }))

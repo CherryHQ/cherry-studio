@@ -16,7 +16,6 @@ import { CodexSessionHost } from '../CodexSessionHost'
 vi.mock('../../../agentSession/localContext', () => ({
   localContext: () => ({ id: 'local-context', runtimeKind: 'local', localProviderId: 'local-backend' }),
   localBindingMatches: () => true,
-  computeLocalAgentProfileSignature: () => '',
   bindLocalContext: (id: string, nativeThreadId: string) => ({
     id,
     runtimeKind: 'local',

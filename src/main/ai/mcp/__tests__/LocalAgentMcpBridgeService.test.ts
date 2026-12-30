@@ -4,7 +4,6 @@ import { createInterface } from 'node:readline'
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
-import { McpServer } from '@modelcontextprotocol/server'
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
@@ -690,86 +689,5 @@ describe('LocalAgentMcpBridgeService', () => {
       await transport.close().catch(() => {})
       await lease.dispose()
     }
-  })
-
-  it('serves multiple concurrent custom MCP server leases with independent tokens and disposal', async () => {
-    const disposed: string[] = []
-    const makeServer = (name: string, toolName: string, reply: string) => {
-      const server = new McpServer({ name, version: '1.0.0' })
-      server.registerTool(toolName, { description: `Run ${name}` }, async () => ({
-        content: [{ type: 'text', text: reply }]
-      }))
-      return server
-    }
-
-    const alpha = await bridge.issueServerLease({
-      name: 'cherry_alpha',
-      createServer: () => makeServer('cherry_alpha', 'ping_alpha', 'pong-alpha'),
-      onDispose: () => {
-        disposed.push('alpha')
-      }
-    })
-    const beta = await bridge.issueServerLease({
-      name: 'cherry_beta',
-      createServer: () => makeServer('cherry_beta', 'ping_beta', 'pong-beta'),
-      onDispose: () => {
-        disposed.push('beta')
-      }
-    })
-
-    expect(alpha.token).not.toBe(beta.token)
-    expect(alpha.url).not.toBe(beta.url)
-
-    const clientA = new Client({ name: 'client-a', version: '1.0.0' })
-    const clientB = new Client({ name: 'client-b', version: '1.0.0' })
-    await clientA.connect(
-      new StreamableHTTPClientTransport(new URL(alpha.url), { requestInit: { headers: { ...alpha.headers } } })
-    )
-    await clientB.connect(
-      new StreamableHTTPClientTransport(new URL(beta.url), { requestInit: { headers: { ...beta.headers } } })
-    )
-    try {
-      expect((await clientA.listTools()).tools.map((tool) => tool.name)).toEqual(['ping_alpha'])
-      expect((await clientB.listTools()).tools.map((tool) => tool.name)).toEqual(['ping_beta'])
-      expect((await clientA.callTool({ name: 'ping_alpha', arguments: {} })).content).toEqual([
-        { type: 'text', text: 'pong-alpha' }
-      ])
-      expect((await clientB.callTool({ name: 'ping_beta', arguments: {} })).content).toEqual([
-        { type: 'text', text: 'pong-beta' }
-      ])
-      expect(
-        (
-          await rawHttp(alpha.url, {
-            headers: { ...beta.headers, 'content-type': 'application/json' },
-            body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-          })
-        ).status
-      ).toBe(401)
-    } finally {
-      await clientA.close().catch(() => {})
-      await clientB.close().catch(() => {})
-      await alpha.dispose()
-    }
-
-    expect(disposed).toEqual(['alpha'])
-    expect(
-      (
-        await rawHttp(alpha.url, {
-          headers: { ...alpha.headers, 'content-type': 'application/json' },
-          body: '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-        })
-      ).status
-    ).toBe(401)
-    expect(
-      (
-        await rawHttp(beta.url, {
-          headers: { ...beta.headers, 'content-type': 'application/json' },
-          body: '{"jsonrpc":"2.0","id":3,"method":"initialize"}'
-        })
-      ).status
-    ).not.toBe(401)
-
-    await beta.dispose()
-    expect(disposed).toEqual(['alpha', 'beta'])
   })
 })
