@@ -100,12 +100,12 @@ The Worker entry bundles React and a matching custom renderer. After each React 
 
 ### Route one gesture
 
-The [layout proposal](../../proposed/architecture/2026-12-30-gen-ui-layout-composition.md) would let a Worker group the same approved content inside a bound action. The current host still rejects supplied children. Frame replacement, gesture routing and callback retirement remain as described here.
+A Worker can [regroup approved content](2026-12-30-gen-ui-layout-composition.md) inside a bound action. Frame replacement, gesture routing and callback retirement remain as described here.
 
 | Author input | Accepted representation and effect |
 | --- | --- |
 | `onClick` | The Worker sends the button ID and an `eventId` in the transient table. The button has no business reference or message. A real activation sends only the scoped event back to the Worker. React may commit another frame. |
-| `actionRef` | The ID, accessible label and exact reference must match one bound button in the current slot fallback. The host restores that button’s visible contents from the fallback and rejects replacement children. Only a user activation enters `plugin.surface.select`. Main resolves the target. |
+| `actionRef` | The ID, accessible label and exact reference must match one bound button in the current slot fallback. The host restores omitted content and accepts regrouping only when it preserves every approved leaf in order. Only a user activation enters `plugin.surface.select`. Main resolves the target. |
 | `message` | Chat validates fields and submits a user message. Plugin frames reject this effect. Chat rejects plugin references and event tables. |
 
 Scope each frame and event to `mountId`, `revision` and a monotonically increasing `frame` within that revision. Derive ownership from the channel. On a user gesture the host checks that the frame is still displayed. The Worker also checks the event against its current handler table before invoking the closure.

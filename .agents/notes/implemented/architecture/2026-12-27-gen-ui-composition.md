@@ -124,7 +124,7 @@ Hiding successful rows needs only local state. Evaluate programmable execution w
 
 ### Choosing an extension
 
-The [layout proposal](../../proposed/architecture/2026-12-30-gen-ui-layout-composition.md) would allow passive grouping inside a button. Until it ships, only inline children are supported. The document structure, single-effect rule and replay contract here still apply.
+The [layout rules](2026-12-30-gen-ui-layout-composition.md) permit passive `Stack` and `Grid` groups inside a button. The document structure, single-effect rule and replay contract here still apply.
 
 1. Compose first. Retain flat elements and `children` references. Declare permitted child types and cardinality per parent. Rich tables contain rows. Each direct child of a row occupies one cell in column order. Wrap several controls in one `Stack` to share a cell. Each rich list item is also one subtree. Structural checks, tolerant reading and text export share these role definitions.
 2. Add a primitive when reusable data semantics or native behavior are missing. A new chart kind needs coordinates, units, missing-value rules and a text alternative. Keep business nouns in the data instead of adding a PR node.
