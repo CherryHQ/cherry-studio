@@ -6998,6 +6998,7 @@
   "settings.provider.api.url.reset_confirm": "Θέλετε να επαναφέρετε τον κεντρικό υπολογιστή API στην προεπιλεγμένη τιμή του; Αυτό θα αντικαταστήσει την προσαρμοσμένη διεύθυνση URL σας.",
   "settings.provider.api_host": "Διεύθυνση API",
   "settings.provider.api_host_drawer_hint": "Προσαρμοσμένο URL αιτήματος API· αφήστε το κενό όταν ισχύει ο κατάλογος προεπιλογής.",
+  "settings.provider.api_host_model_routed_note": "Το πραγματικό τελικό σημείο του αιτήματος εξαρτάται από το μοντέλο.",
   "settings.provider.api_host_no_valid": "Η διεύθυνση API δεν είναι έγκυρη",
   "settings.provider.api_host_placeholder": "Δεν έχει διαμορφωθεί",
   "settings.provider.api_host_preview": "Προεπισκόπηση αιτήματος: {{url}}",

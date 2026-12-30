@@ -256,7 +256,7 @@ describe('Model-routed gateway preview', () => {
   // AiHubMix and Dmxapi choose an endpoint per model (`resolveGatewayChatRoute`);
   // e.g. AiHubMix gpt-4o-mini posts to `/v1/responses` while the primary
   // chat-completions host preview would claim `/v1/chat/completions`.
-  const gatewayEndpointConfigs = {
+  const aihubmixEndpointConfigs = {
     [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://aihubmix.com', adapterFamily: 'aihubmix' },
     [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://aihubmix.com/v1', adapterFamily: 'aihubmix' },
     [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://aihubmix.com/v1', adapterFamily: 'aihubmix' },
@@ -265,31 +265,53 @@ describe('Model-routed gateway preview', () => {
       adapterFamily: 'aihubmix'
     }
   }
+  const dmxapiEndpointConfigs = {
+    [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://www.dmxapi.cn', adapterFamily: 'dmxapi' },
+    [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://www.dmxapi.cn/v1beta/', adapterFamily: 'dmxapi' },
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://www.dmxapi.cn', adapterFamily: 'dmxapi' }
+  }
+  const buildParams = (
+    identity: { id: string; presetProviderId?: string },
+    endpointConfigs: Parameters<typeof buildHostEndpointPreviews>[0]['provider']['endpointConfigs'],
+    apiHost: string,
+    providerAnthropicHost: string
+  ): Parameters<typeof buildHostEndpointPreviews>[0] => ({
+    provider: {
+      ...identity,
+      name: 'Model-routed gateway',
+      authType: 'api-key',
+      apiKeys: [],
+      reportsActualCost: false,
+      isEnabled: true,
+      settings: {},
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs
+    },
+    authConfig: null,
+    primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    apiHost,
+    anthropicApiHost: '',
+    providerAnthropicHost
+  })
 
   it.each([
     ['canonical AiHubMix', { id: 'aihubmix' }],
-    ['cloned AiHubMix', { id: 'custom-aihubmix', presetProviderId: 'aihubmix' }],
+    ['cloned AiHubMix', { id: 'custom-aihubmix', presetProviderId: 'aihubmix' }]
+  ])('shows no primary-host preview for %s (request path is model-dependent)', (_label, identity) => {
+    const { hostPreview } = buildHostEndpointPreviews(
+      buildParams(identity, aihubmixEndpointConfigs, 'https://aihubmix.com/v1', 'https://aihubmix.com')
+    )
+
+    expect(hostPreview).toBe('')
+  })
+
+  it.each([
     ['canonical Dmxapi', { id: 'dmxapi' }],
     ['cloned Dmxapi', { id: 'custom-dmxapi', presetProviderId: 'dmxapi' }]
   ])('shows no primary-host preview for %s (request path is model-dependent)', (_label, identity) => {
-    const { hostPreview } = buildHostEndpointPreviews({
-      provider: {
-        ...identity,
-        name: 'Model-routed gateway',
-        authType: 'api-key',
-        apiKeys: [],
-        reportsActualCost: false,
-        isEnabled: true,
-        settings: {},
-        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-        endpointConfigs: gatewayEndpointConfigs
-      },
-      authConfig: null,
-      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-      apiHost: 'https://aihubmix.com/v1',
-      anthropicApiHost: '',
-      providerAnthropicHost: 'https://aihubmix.com'
-    })
+    const { hostPreview } = buildHostEndpointPreviews(
+      buildParams(identity, dmxapiEndpointConfigs, 'https://www.dmxapi.cn', 'https://www.dmxapi.cn')
+    )
 
     expect(hostPreview).toBe('')
   })

@@ -6999,6 +6999,7 @@
   "settings.provider.api.url.reset_confirm": "Voulez-vous réinitialiser l’hôte API à sa valeur par défaut ? Cela remplacera votre URL personnalisée.",
   "settings.provider.api_host": "Adresse API",
   "settings.provider.api_host_drawer_hint": "URL personnalisée de requête API ; laisser vide lorsque la valeur par défaut du catalogue s'applique.",
+  "settings.provider.api_host_model_routed_note": "Le point de terminaison effectif de la requête dépend du modèle.",
   "settings.provider.api_host_no_valid": "Adresse API invalide",
   "settings.provider.api_host_placeholder": "Non configuré",
   "settings.provider.api_host_preview": "Aperçu de la requête : {{url}}",

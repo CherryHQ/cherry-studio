@@ -6998,6 +6998,7 @@
   "settings.provider.api.url.reset_confirm": "APIホストをデフォルトにリセットしますか？カスタムURLが置き換えられます。",
   "settings.provider.api_host": "APIホスト",
   "settings.provider.api_host_drawer_hint": "カスタムAPIリクエストURL; カタログのデフォルトが適用される場合は空のままにしてください。",
+  "settings.provider.api_host_model_routed_note": "実際のリクエストエンドポイントは選択したモデルによって決まります。",
   "settings.provider.api_host_no_valid": "APIアドレスが無効です",
   "settings.provider.api_host_placeholder": "未設定",
   "settings.provider.api_host_preview": "リクエストプレビュー：{{url}}",

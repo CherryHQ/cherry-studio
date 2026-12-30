@@ -6998,6 +6998,7 @@
   "settings.provider.api.url.reset_confirm": "Reset the API host to its default? This will replace your custom URL.",
   "settings.provider.api_host": "API Host",
   "settings.provider.api_host_drawer_hint": "Custom API request URL; leave empty when the catalog default applies.",
+  "settings.provider.api_host_model_routed_note": "The effective request endpoint depends on the model.",
   "settings.provider.api_host_no_valid": "API address is invalid",
   "settings.provider.api_host_placeholder": "Not configured",
   "settings.provider.api_host_preview": "Request preview: {{url}}",

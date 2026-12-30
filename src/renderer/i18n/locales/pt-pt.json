@@ -6999,6 +6999,7 @@
   "settings.provider.api.url.reset_confirm": "Pretende repor o anfitrião da API para o valor predefinido? Isto irá substituir o seu URL personalizado.",
   "settings.provider.api_host": "Endereço API",
   "settings.provider.api_host_drawer_hint": "URL personalizado do pedido da API; deixe vazio quando o padrão do catálogo se aplicar.",
+  "settings.provider.api_host_model_routed_note": "O endpoint efetivo do pedido depende do modelo.",
   "settings.provider.api_host_no_valid": "O endereço da API é inválido",
   "settings.provider.api_host_placeholder": "Não configurado",
   "settings.provider.api_host_preview": "Pré-visualização do pedido: {{url}}",

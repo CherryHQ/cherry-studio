@@ -6999,6 +6999,7 @@
   "settings.provider.api.url.reset_confirm": "Vuoi reimpostare l’host API al valore predefinito? Questo sostituirà il tuo URL personalizzato.",
   "settings.provider.api_host": "Host dell'API",
   "settings.provider.api_host_drawer_hint": "URL personalizzato per le richieste API; lascia vuoto per usare il valore predefinito del catalogo.",
+  "settings.provider.api_host_model_routed_note": "L'endpoint effettivo della richiesta dipende dal modello.",
   "settings.provider.api_host_no_valid": "L'indirizzo API non è valido",
   "settings.provider.api_host_placeholder": "Non configurato",
   "settings.provider.api_host_preview": "Anteprima richiesta: {{url}}",

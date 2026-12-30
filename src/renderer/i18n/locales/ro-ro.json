@@ -7004,6 +7004,7 @@
   "settings.provider.api.url.reset_confirm": "Resetezi gazda API la valoarea implicită? Aceasta va înlocui URL-ul tău personalizat.",
   "settings.provider.api_host": "Gazdă API",
   "settings.provider.api_host_drawer_hint": "URL personalizat pentru cererea API; lăsați gol când se aplică valoarea implicită a catalogului.",
+  "settings.provider.api_host_model_routed_note": "Punctul final efectiv al cererii depinde de model.",
   "settings.provider.api_host_no_valid": "Adresa API este invalidă",
   "settings.provider.api_host_placeholder": "Neconfigurat",
   "settings.provider.api_host_preview": "Previzualizare cerere: {{url}}",

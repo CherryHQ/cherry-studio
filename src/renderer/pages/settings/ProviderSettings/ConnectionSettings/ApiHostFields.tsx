@@ -62,6 +62,7 @@ interface ApiHostFieldProps {
   providerIdForSettings: string
   apiHost: string
   hostPreview: string
+  isModelRoutedGateway: boolean
   isCherryIN: boolean
   isChineseUser: boolean
   isVertexAI: boolean
@@ -76,6 +77,7 @@ export function ApiHostField({
   providerIdForSettings,
   apiHost,
   hostPreview,
+  isModelRoutedGateway,
   isCherryIN,
   isChineseUser,
   isVertexAI,
@@ -100,6 +102,10 @@ export function ApiHostField({
         {t('settings.provider.vertex_ai.api_host_help')}
       </div>
       {previewHelp}
+    </div>
+  ) : isModelRoutedGateway ? (
+    <div className="pt-1 text-[12px] leading-[1.35] text-muted-foreground">
+      {t('settings.provider.api_host_model_routed_note')}
     </div>
   ) : (
     previewHelp

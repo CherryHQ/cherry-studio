@@ -7110,6 +7110,7 @@
   "settings.provider.api.url.reset_confirm": "Zresetować host API do wartości domyślnej? Spowoduje to zastąpienie niestandardowego adresu URL.",
   "settings.provider.api_host": "Host API",
   "settings.provider.api_host_drawer_hint": "Niestandardowy adres URL żądań API; pozostaw puste, gdy obowiązuje wartość domyślna z katalogu.",
+  "settings.provider.api_host_model_routed_note": "Rzeczywisty punkt końcowy żądania zależy od modelu.",
   "settings.provider.api_host_no_valid": "Adres API jest nieprawidłowy",
   "settings.provider.api_host_placeholder": "Nie skonfigurowano",
   "settings.provider.api_host_preview": "Podgląd żądania: {{url}}",

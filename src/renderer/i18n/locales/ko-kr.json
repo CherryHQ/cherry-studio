@@ -6998,6 +6998,7 @@
   "settings.provider.api.url.reset_confirm": "API 호스트를 기본값으로 초기화하시겠습니까? 사용자 지정 URL이 대체됩니다.",
   "settings.provider.api_host": "API 호스트",
   "settings.provider.api_host_drawer_hint": "사용자 지정 API 요청 URL입니다. 카탈로그 기본값을 사용하려면 비워 두세요.",
+  "settings.provider.api_host_model_routed_note": "실제 요청 엔드포인트는 선택한 모델에 따라 달라집니다.",
   "settings.provider.api_host_no_valid": "API 주소가 유효하지 않습니다",
   "settings.provider.api_host_placeholder": "설정되지 않음",
   "settings.provider.api_host_preview": "요청 미리보기: {{url}}",

@@ -63,7 +63,9 @@ export function buildHostEndpointPreviews(params: {
     adapterFamily === 'gateway' || provider.id === 'gateway' || provider.presetProviderId === 'gateway'
   // AiHubMix and Dmxapi route each model to a different wire endpoint
   // (`resolveGatewayChatRoute`), so the host preview for the primary endpoint
-  // is not the request URL for every model on the provider either.
+  // is not the request URL for every model on the provider either. Dmxapi's
+  // settings page hides the generic host field, but the helper still
+  // suppresses the preview for any model-routed provider identity.
   const isModelRoutedGateway = isModelRoutedGatewayProvider(provider)
   // Copilot's adapter picks the wire path per model id (`gpt-5*`/`gpt-6*` go
   // to `/responses`, everything else to `/chat/completions` — see

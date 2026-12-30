@@ -6998,6 +6998,7 @@
   "settings.provider.api.url.reset_confirm": "API ana bilgisayarını varsayılan değerine sıfırlamak istiyor musunuz? Bu işlem özel URL’nizi değiştirecektir.",
   "settings.provider.api_host": "API Sunucusu",
   "settings.provider.api_host_drawer_hint": "Özel API istek URL'si; katalog varsayılanı geçerliyse boş bırakın.",
+  "settings.provider.api_host_model_routed_note": "Etkin istek uç noktası modele bağlıdır.",
   "settings.provider.api_host_no_valid": "API adresi geçersiz",
   "settings.provider.api_host_placeholder": "Yapılandırılmadı",
   "settings.provider.api_host_preview": "İstek önizlemesi: {{url}}",

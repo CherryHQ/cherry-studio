@@ -42,7 +42,10 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
   // chooses `/responses` vs `/chat/completions` per model id (`gpt-5*`/
   // `gpt-6*` take Responses), so no static preview path is exact either.
   // AiHubMix and Dmxapi also switch endpoints per model (`resolveGatewayChatRoute`),
-  // so their primary endpoint preview cannot represent every model.
+  // so their primary endpoint preview cannot represent every model. Their API
+  // host field explains that the endpoint depends on the model instead of
+  // showing a static URL; Dmxapi's settings page hides this generic field in
+  // favor of its platform selector.
   // Only show the preview where the path is derivable. The gateway/copilot
   // adapter checks cover migrated custom rows whose id is not the canonical
   // id: production routes by `adapterFamily`, not provider id.
@@ -148,6 +151,7 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
             providerIdForSettings={provider.id}
             apiHost={apiHost}
             hostPreview={isHostPreviewable ? hostPreview.hostPreview : ''}
+            isModelRoutedGateway={isModelRoutedGateway}
             isCherryIN={meta.isCherryIN}
             isChineseUser={meta.isChineseUser}
             isVertexAI={provider.id === 'vertexai'}

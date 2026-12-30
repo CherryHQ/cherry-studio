@@ -7110,6 +7110,7 @@
   "settings.provider.api.url.reset_confirm": "Сбросить хост API до значения по умолчанию? Это заменит ваш пользовательский URL.",
   "settings.provider.api_host": "Хост API",
   "settings.provider.api_host_drawer_hint": "Пользовательский URL запроса API; оставьте пустым, если применяется каталог по умолчанию.",
+  "settings.provider.api_host_model_routed_note": "Фактическая конечная точка запроса зависит от модели.",
   "settings.provider.api_host_no_valid": "Недопустимый адрес API",
   "settings.provider.api_host_placeholder": "Не настроено",
   "settings.provider.api_host_preview": "Предпросмотр запроса: {{url}}",

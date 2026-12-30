@@ -6998,6 +6998,7 @@
   "settings.provider.api.url.reset_confirm": "Möchten Sie den API-Host auf den Standardwert zurücksetzen? Dadurch wird Ihre benutzerdefinierte URL ersetzt.",
   "settings.provider.api_host": "API-Adresse",
   "settings.provider.api_host_drawer_hint": "Benutzerdefinierte API-Anfrage-URL; leer lassen, wenn der Katalogstandard gilt.",
+  "settings.provider.api_host_model_routed_note": "Der tatsächliche Anfrage-Endpunkt hängt vom Modell ab.",
   "settings.provider.api_host_no_valid": "API-Adresse ist ungültig",
   "settings.provider.api_host_placeholder": "Nicht konfiguriert",
   "settings.provider.api_host_preview": "Anfragevorschau: {{url}}",
