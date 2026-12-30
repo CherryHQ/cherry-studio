@@ -1,12 +1,18 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
-import { dismissOnboarding, openLaunchpad, openMarketplace, selectSidebarApp } from './navigation'
+import { dismissOnboarding, openMarketplace, selectSidebarApp } from './navigation'
 
+/**
+ * Opens Settings › Usage and its Requests secondary view. Usage left Launchpad and the request rows
+ * moved behind the Analysis header (UsageSettings.tsx); both callers read those rows, so the
+ * secondary view opens here instead of being repeated per case.
+ */
 export async function openUsage(page: Page): Promise<void> {
-  await openLaunchpad(page)
-  const usage = page.locator('[data-ui~="app.content"]').getByRole('button', { name: 'Usage', exact: true }).last()
-  if (await usage.isVisible()) await usage.click()
-  else await openSettingsSection(page, 'Usage')
+  await openSettingsSection(page, 'Usage')
+  const content = page.locator('[data-ui~="settings.content"]:visible')
+  await expect(content.locator('#setting-usage-overview')).toBeVisible()
+  await content.getByRole('button', { name: /^Requests/ }).click()
+  await expect(content.getByRole('heading', { name: 'Requests', exact: true })).toBeVisible()
 }
 
 async function openExtensionSection(page: Page, section: 'MCP' | 'Skills'): Promise<Locator> {

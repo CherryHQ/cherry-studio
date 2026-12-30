@@ -1063,10 +1063,7 @@ test(...caseDefinition('MP-48'), async ({ app, mainWindow }, testInfo) => {
   const namingEnabled = await page.evaluate(() => window.api.preference.get('topic.naming.enabled'))
   const chat = () => page.locator('[data-ui~="chat.view"]:visible')
   const composer = () => chat().locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()
-  const row = (name: string) =>
-    chat()
-      .getByTestId('topic-list-row')
-      .filter({ has: page.getByText(name, { exact: true }) })
+  const row = (name: string) => chat().getByTestId('topic-list-row').filter({ hasText: name })
   const screenshot = async (name: string) => {
     const path = testInfo.outputPath(`${name}.png`)
     await writeFile(path, await captureMaskedScreenshot(page, getSensitiveConfigValues()))
@@ -1171,7 +1168,9 @@ test(...caseDefinition('MP-48'), async ({ app, mainWindow }, testInfo) => {
 
     await row(otherTopic.name).click()
     await expect(composer()).toHaveText('')
-    await expect(row(topic.name).getByRole('img', { name: 'Draft', exact: true })).toBeVisible()
+    const draftPrefix = row(topic.name).getByTestId('topic-draft-prefix')
+    await expect(draftPrefix).toBeVisible()
+    await expect(draftPrefix).toHaveText('Draft:')
     await row(topic.name).click()
     await expect(composer()).toHaveText(draft)
     await composer().focus()
@@ -1213,7 +1212,7 @@ test(...caseDefinition('MP-48'), async ({ app, mainWindow }, testInfo) => {
     ).toEqual([draft, answer])
     await expect(composer()).toHaveText('')
     await row(otherTopic.name).click()
-    await expect(row(topic.name).getByRole('img', { name: 'Draft', exact: true })).toHaveCount(0)
+    await expect(draftPrefix).toHaveCount(0)
     expect(await readMessages(otherTopic.id)).toEqual([])
     await row(topic.name).click()
     await expect(composer()).toHaveText('')

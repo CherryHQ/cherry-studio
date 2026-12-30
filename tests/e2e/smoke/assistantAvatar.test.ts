@@ -261,7 +261,11 @@ test('persists an uploaded assistant avatar and freezes past message avatars aft
   await expect(picker).toBeVisible()
   await screenshot(page, testInfo, 'avatar-editor')
   await picker.click()
-  await expect(page.getByRole('button', { name: 'Upload image', exact: true })).toBeVisible()
+  await dialog.getByRole('tab', { name: 'Upload', exact: true }).click()
+  const upload = dialog
+    .getByRole('tabpanel', { name: 'Upload', exact: true })
+    .getByRole('button', { name: /^Upload image\b/ })
+  await expect(upload).toBeVisible()
   const fixture = testInfo.outputPath('avatar.png')
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
     <rect width="128" height="128" fill="#ff2d9b" />
@@ -281,7 +285,7 @@ test('persists an uploaded assistant avatar and freezes past message avatars aft
     .getByRole('button', { name: 'Confirm', exact: true })
     .click()
   await expectDecodedImage(picker.locator('img'))
-  await expect(page.getByRole('button', { name: 'Upload image', exact: true })).toBeHidden()
+  await expect(upload).toBeHidden()
   const uploaded = await readAssistant(page, assistant.name)
   expect(uploaded.avatarFileId).toMatch(/^[0-9a-z]{8}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{12}$/i)
   expect(uploaded.avatarSrc).toMatch(/^file:\/\/\/.+/)

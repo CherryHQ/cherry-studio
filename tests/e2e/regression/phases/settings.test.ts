@@ -858,7 +858,7 @@ test(...caseDefinition('MP-108'), async ({ app, mainWindow: page }, testInfo) =>
     const rows = ['default-assistant', 'quick', 'translate', 'painting']
     for (const [index, row] of rows.entries()) {
       const setting = page.locator(`#setting-model-${row}-model`)
-      await setting.locator('[data-selector-shell-root="true"] > button').click()
+      await setting.locator('[data-selector-root="true"] > button').click()
       await selectVisibleModel(page, modelIds[index], providerId)
       await expect(setting).toContainText(modelIds[index])
       await expect
@@ -932,7 +932,7 @@ test(...caseDefinition('MP-108'), async ({ app, mainWindow: page }, testInfo) =>
     const translation = page.locator('[data-ui~="translate.view"]:visible')
     // The translate selector truncates its visible label in a narrow pane; the accessible name keeps the model Id.
     await expect(
-      translation.locator(`[data-selector-shell-root="true"] > button[aria-label="${modelIds[2]}"]`)
+      translation.locator(`[data-selector-root="true"] > button[aria-label="${modelIds[2]}"]`)
     ).toBeVisible()
     await page.locator('[data-ui~="translate.input"] textarea').fill('Default model assignment MP108')
     await translation.getByRole('button', { name: 'Translate', exact: true }).click()
@@ -949,7 +949,7 @@ test(...caseDefinition('MP-108'), async ({ app, mainWindow: page }, testInfo) =>
     await selectSidebarApp(page, 'Paintings')
     await page.getByRole('button', { name: 'New Image', exact: true }).click()
     await expect(
-      page.locator('[data-selector-shell-root="true"] > button').filter({ hasText: modelIds[3] })
+      page.locator('[data-selector-root="true"] > button').filter({ hasText: modelIds[3] })
     ).toBeVisible()
     await screenshot('MP-108 new drawing uses assigned model')
 
@@ -960,7 +960,7 @@ test(...caseDefinition('MP-108'), async ({ app, mainWindow: page }, testInfo) =>
     await expect
       .poll(() => page.evaluate(() => window.api.preference.get('feature.quick_assistant.model_id')))
       .toBeNull()
-    await expect(page.locator('#setting-model-quick-model [data-selector-shell-root="true"] > button')).toContainText(
+    await expect(page.locator('#setting-model-quick-model [data-selector-root="true"] > button')).toContainText(
       modelIds[0]
     )
     await screenshot('MP-108 quick model falls back to the default model')

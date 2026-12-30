@@ -234,7 +234,7 @@ test(...caseDefinition('MP-82'), async ({ app, mainWindow: page }, testInfo) => 
     await closeSettings(page)
     await selectSidebarApp(page, 'Translation')
     await expect(view).toBeVisible()
-    await view.locator('[data-selector-shell-root="true"] > button').click()
+    await view.locator('[data-selector-root="true"] > button').click()
     await selectVisibleModel(page, app.config.customProvider.chatModel, providerId)
     await input.fill('')
 
@@ -369,7 +369,7 @@ test(...caseDefinition('MP-83'), async ({ app, mainWindow: page }, testInfo) => 
     await closeSettings(page)
     await selectSidebarApp(page, 'Translation')
     await expect(view).toBeVisible()
-    await view.locator('[data-selector-shell-root="true"] > button').click()
+    await view.locator('[data-selector-root="true"] > button').click()
     await selectVisibleModel(page, app.config.customProvider.chatModel, providerId)
     await input.fill('')
     await drop(sample)
@@ -652,7 +652,7 @@ test(...caseDefinition('MP-86'), async ({ app, mainWindow }, testInfo) => {
   const selectModel = async (modelId: string) => {
     await openSettingsSection(page, 'Default Model')
     const row = page.locator('#setting-model-translate-model')
-    await row.locator('[data-selector-shell-root="true"] > button').click()
+    await row.locator('[data-selector-root="true"] > button').click()
     await selectVisibleModel(page, modelId, providerId)
     await expect(row).toContainText(modelId)
     await expect
@@ -794,7 +794,9 @@ test(...caseDefinition('MP-86'), async ({ app, mainWindow }, testInfo) => {
       .toBe(2)
     await openUsage(page)
     const usageRows = page.getByRole('row').filter({ hasText: modelIds[0] })
-    await expect(usageRows.filter({ has: page.getByRole('cell', { name: '20', exact: true }) })).toHaveCount(2)
+    // The tokens cell renders the input/output split under the total (UsageEntriesTable.tsx).
+    const totalTokensCell = page.getByRole('cell').filter({ has: page.getByText('20', { exact: true }) })
+    await expect(usageRows.filter({ has: totalTokensCell })).toHaveCount(2)
     await screenshot('MP-86 LLM detection token usage')
 
     page = await app.restart('authenticated')

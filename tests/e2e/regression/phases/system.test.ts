@@ -14,7 +14,13 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { isPathInside } from '../../../../scripts/e2e/regression/paths'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { expect, test } from '../fixture'
-import { openLaunchpad, openLaunchpadApp, resizeGlobalSidebar, selectSidebarApp } from '../helpers/navigation'
+import {
+  launchpadApps,
+  openLaunchpad,
+  openLaunchpadApp,
+  resizeGlobalSidebar,
+  selectSidebarApp
+} from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
 import { launchpadPinning } from '../scenarios/launchpadPinning'
 
@@ -59,7 +65,7 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     }
     await menu(tabs.first(), 'Close Tab')
     await expect(tab('Launchpad')).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
+    await expect(launchpadApps(page)).toBeVisible()
 
     await selectSidebarApp(page, 'Chat')
     await expect(chat).toBeVisible()
@@ -80,7 +86,7 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await expect(knowledge).toBeVisible()
 
     await menu(pinned, 'Pin Tab')
-    await expect(pinned).toHaveAttribute('title', /.+/)
+    await expect(pinned).toHaveAttribute('aria-label', /.+/)
     await expect(pinned.getByRole('button', { name: 'Close Tab', exact: true })).toHaveCount(0)
     await pinned.click({ button: 'right' })
     await expect(page.getByRole('menuitem', { name: 'Unpin Tab', exact: true })).toBeVisible()
@@ -143,7 +149,7 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await menu(pinned, 'Close Tab')
     await expect(tabs).toHaveCount(1)
     await expect(tab('Launchpad')).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
+    await expect(launchpadApps(page)).toBeVisible()
     await expect(chat).toHaveCount(0)
     await expect(knowledge).toHaveCount(0)
     await expect(page.locator('[data-ui~="settings.view"]:visible')).toHaveCount(0)
@@ -152,7 +158,7 @@ test(...caseDefinition('MP-131'), async ({ app, mainWindow: page }, testInfo) =>
     await selectSidebarApp(page, 'Chat')
     await expect(chat).toBeVisible()
     await expect(page.locator('[data-ui~="chat.composer"]:visible [contenteditable="true"]').first()).toBeEditable()
-    await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeHidden()
+    await expect(launchpadApps(page)).toBeHidden()
     await expect(tabs).toHaveCount(1)
     await openLaunchpad(page)
     await openLaunchpadApp(page, 'Knowledge Base')

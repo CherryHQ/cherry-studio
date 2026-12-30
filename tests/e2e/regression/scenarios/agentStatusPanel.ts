@@ -2,7 +2,6 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
-import { escapeRegExp } from 'es-toolkit'
 
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentEntity } from '@shared/data/types/agent'
@@ -118,7 +117,7 @@ export async function agentStatusPanel(app: RegressionApp, page: Page, testInfo:
     for (const file of files) {
       const fileLink = messageCards
         .getByTestId('tool-history-content')
-        .getByRole('link', { name: new RegExp(String.raw`[/\\]${escapeRegExp(file.name)}$`) })
+        .getByRole('link', { name: file.name, exact: true })
       await expect.soft(fileLink.first()).toBeVisible({ timeout: 10_000 })
     }
     await openAgentPane(page, 'Overview')

@@ -9,7 +9,7 @@ import { AgentSessionEntitySchema } from '../../../src/shared/data/api/schemas/a
 import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { type MockChatServer, startMockChatServer } from '../../helpers/http/mockChatServer'
-import { openConversationListOptions, selectSidebarApp } from '../regression/helpers/navigation'
+import { openMarketplace, selectSidebarApp } from '../regression/helpers/navigation'
 import { expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 import { stickyWindow } from './utils/stickySmoke'
 
@@ -118,10 +118,13 @@ async function readAgent(page: Page, id: string) {
 }
 
 async function catalog(page: Page, name: string) {
-  const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
-  await openConversationListOptions(view)
-  await page.getByRole('menuitem', { name: 'Manage Agents', exact: true }).click()
-  const card = view.locator('[data-chat-app-shell-center]:visible').getByRole('button', { name, exact: true })
+  await openMarketplace(page)
+  const extensions = page.locator('[data-ui~="extensions.view"]:visible')
+  await extensions
+    .getByRole('complementary', { name: 'Extensions', exact: true })
+    .getByRole('button', { name: /^Agents \d+$/ })
+    .click()
+  const card = extensions.getByRole('button', { name, exact: true })
   await expect(card).toBeVisible()
   return card
 }
@@ -284,6 +287,7 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   await expect(dialog).toBeVisible()
   const picker = dialog.getByRole('button', { name: 'Choose avatar', exact: true }).first()
   await picker.click()
+  await dialog.getByRole('tab', { name: 'Upload', exact: true }).click()
   const fixture = testInfo.outputPath('avatar.png')
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="#ff2d9b"/><circle cx="64" cy="64" r="52" fill="none" stroke="white" stroke-width="8"/><text x="64" y="87" text-anchor="middle" font-family="sans-serif" font-size="64" fill="white">A</text></svg>`
   await sharp(Buffer.from(svg)).png().toFile(fixture)
@@ -427,7 +431,10 @@ test('applies an image selected after the avatar menu is dismissed', async ({ ma
   await sharp(Buffer.from(svg)).png().toFile(fixture)
   await testInfo.attach('avatar-fixture', { path: fixture, contentType: 'image/png' })
   await picker.click()
-  const upload = page.getByRole('button', { name: 'Upload image', exact: true })
+  await dialog.getByRole('tab', { name: 'Upload', exact: true }).click()
+  const upload = dialog
+    .getByRole('tabpanel', { name: 'Upload', exact: true })
+    .getByRole('button', { name: /^Upload image\b/ })
   await expect(upload).toBeVisible()
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).click()
   await expect(upload).toBeHidden()

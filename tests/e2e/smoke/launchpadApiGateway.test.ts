@@ -39,7 +39,23 @@ const copyBaseUrlName = `${uiLocale['common.copy']} · ${uiLocale['settings.mode
 
 async function openLaunchpad(page: Page) {
   await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/app/launchpad' }))
-  await expect(page.getByRole('heading', { name: uiLocale['launchpad.apps'], exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: uiLocale['launchpad.apps'], exact: true })).toBeVisible()
+}
+
+/** The launchpad grid paginates when the window is narrow (#21053); walk its pager until the gateway tile renders. */
+async function revealGatewayTile(page: Page): Promise<Locator> {
+  await page.waitForTimeout(500)
+  const tile = gatewayTile(page)
+  const pager = page.getByRole('navigation', { name: uiLocale['title.launchpad'] })
+  if ((await pager.count()) === 0) return tile
+  const pages = pager.getByRole('button')
+  const count = await pages.count()
+  for (let index = 0; index < count; index++) {
+    await pages.nth(index).click()
+    await page.waitForTimeout(150)
+    if (await tile.isVisible()) return tile
+  }
+  throw new Error('Unified Gateway tile is not on any launchpad page')
 }
 
 test('launchpad, sidebar and device connections reach the gateway', async ({ mainWindow: page }) => {
@@ -178,7 +194,7 @@ test('gateway starts and stops and stays usable in a narrow dark window', async 
   )
   await page.setViewportSize({ width: 800, height: 500 })
   await openLaunchpad(page)
-  await gatewayTile(page).click()
+  await (await revealGatewayTile(page)).click()
   const panel = uiLocator(page, 'api-gateway.panel').filter({ visible: true })
   await expect(panel).toBeVisible()
   await expect(page.locator('body')).toHaveClass(/light/)
@@ -220,7 +236,7 @@ test('gateway starts and stops and stays usable in a narrow dark window', async 
       expect(a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height).toBe(false)
     }
   }
-  await gatewayTile(page).click()
+  await (await revealGatewayTile(page)).click()
   await expect(uiLocator(page, 'api-gateway.panel').filter({ visible: true })).toBeVisible()
   await expect(page.locator('body')).toHaveClass(/dark/)
   await expectLanContrast(panel)
