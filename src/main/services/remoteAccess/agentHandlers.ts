@@ -17,6 +17,7 @@ import {
 import { RemoteRpcError, type RemoteRpcServer } from '@cherrystudio/remote-transport'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { hasCoordinatedNativeAncestorsTx } from '@data/services/coordinatedMessageVisibility'
 import { remoteCommandService, type RemoteCommandOutcome } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -27,6 +28,7 @@ import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import type { RemoteAgentHub } from './agentJournal'
 import { pageOf, queryPage } from './agentPagination'
 import {
+  assertUnmanagedSession,
   createSessionTx,
   getSession,
   listAgents,
@@ -281,6 +283,8 @@ export function registerAgentMethods(
     return hub.uploads.cancel(auth, uploadId)
   })
   on('agent.messages.send', (params, auth) => {
+    // Preserve receipts for ordinary sessions after their deletion.
+    assertUnmanagedSession(params.sessionId)
     return command(auth, 'agent.messages.send', params, params.sessionId, async () => {
       if (params.attachmentDraft)
         throw new RemoteRpcError('NOT_FOUND', 'Previous attachment draft is no longer available; prepare a new send')
@@ -292,6 +296,9 @@ export function registerAgentMethods(
             params.text,
             summaryOf(params.sessionId).agentId,
             (tx, reservation) => {
+              // Check the reserved input's original parent even if the desktop selected a different branch.
+              if (hasCoordinatedNativeAncestorsTx(tx, params.sessionId, reservation.userMessageId))
+                throw new RemoteRpcError('TARGET_UNAVAILABLE', 'Conversation branch is unavailable')
               remoteCommandService.reserveExecutionTx(tx, { ...auth, commandId: params.commandId }, reservation)
             },
             () => {

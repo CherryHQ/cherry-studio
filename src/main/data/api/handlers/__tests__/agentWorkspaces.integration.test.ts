@@ -11,6 +11,7 @@ import { agentWorkspaceHandlers } from '@data/api/handlers/agentWorkspaces'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { assistantProjectTable } from '@data/db/schemas/personalAssistant'
 import { pinTable } from '@data/db/schemas/pin'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -41,6 +42,29 @@ describe('agentWorkspaceHandlers integration', () => {
   async function createWorkspace(name: string): Promise<AgentWorkspaceEntity> {
     return dbh.db.transaction((tx) => agentWorkspaceService.findOrCreateByPathTx(tx, workspacePath(name)))
   }
+
+  it('advances an archived project version once when the ordinary endpoint changes its workspace name', async () => {
+    const workspace = await createWorkspace('original-name')
+    const project = dbh.db
+      .insert(assistantProjectTable)
+      .values({ workspaceId: workspace.id, state: 'archived' })
+      .returning()
+      .get()
+    const workspaceHandler = agentWorkspaceHandlers['/agent-workspaces/:workspaceId']
+    const params = { workspaceId: workspace.id }
+    const getProject = () =>
+      dbh.db.select().from(assistantProjectTable).where(eq(assistantProjectTable.workspaceId, workspace.id)).get()
+
+    await expect(workspaceHandler.PATCH({ params, body: { name: ' Renamed ' } })).resolves.toMatchObject({
+      name: 'Renamed'
+    })
+    expect(getProject()).toMatchObject({ state: 'archived', revision: project.revision + 1 })
+
+    await expect(workspaceHandler.PATCH({ params, body: { name: 'Renamed' } })).resolves.toMatchObject({
+      name: 'Renamed'
+    })
+    expect(getProject()?.revision).toBe(project.revision + 1)
+  })
 
   it('deletes a user workspace and its bound sessions and pins in one handler call', async () => {
     const workspace = await createWorkspace('cascade')

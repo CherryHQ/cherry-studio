@@ -30,6 +30,7 @@ import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from
 import { claudeBranchQueryIdentity, rebuildClaudeBranch } from './claudeContext'
 import { forkClaudeSession } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
+import { canReadClaudeDelegatedAttachments } from './delegatedAttachments'
 import { classifyClaudeFailure } from './failureFacts'
 import { ClaudeForkCheckpointSchema } from './forkCheckpoint'
 import { assertSandboxSettingsUnchanged } from './sandboxSettings'
@@ -266,6 +267,7 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     return ClaudeForkCheckpointSchema.safeParse(value).success
   }
   readonly type = 'claude-code'
+  readonly canReadDelegatedAttachments = canReadClaudeDelegatedAttachments
 
   async validateSession(session: AgentSessionEntity): Promise<void> {
     await application.get('ClaudeCodeBinaryService').ensureExecutable()

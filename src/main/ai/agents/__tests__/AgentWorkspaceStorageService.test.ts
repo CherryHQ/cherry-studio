@@ -9,6 +9,7 @@ import { create } from 'tar'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 
 import * as storage from '../agentWorkspaceStorage'
@@ -144,7 +145,10 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     MockApplicationUtils.setService('AgentWorkspaceStorageService', service)
     root = await mkdtemp(path.join(os.tmpdir(), 'workspace-protocol-'))
     workspace = { id: 'session', path: path.join(root, '2026-10-14', 'session') }
-    vi.spyOn(application, 'getPath').mockImplementation((_key, file) => (file ? path.join(root, file) : root))
+    vi.spyOn(application, 'getPath').mockImplementation((key, file) => {
+      const base = key === 'feature.personal_assistant.project_workspaces' ? path.join(root, 'projects') : root
+      return file ? path.join(base, file) : base
+    })
     await mkdir(path.join(workspace.path, 'empty'), { recursive: true })
     await writeFile(path.join(workspace.path, 'result.txt'), 'recoverable output')
     await writeFile(path.join(workspace.path, '.hidden'), Buffer.from([0, 1, 255]))
@@ -152,6 +156,39 @@ describe(`workspace storage protocol (${process.platform})`, () => {
   afterEach(async () => {
     vi.restoreAllMocks()
     await rm(root, { recursive: true, force: true })
+  })
+
+  it('rejects a linked project storage parent before creating a directory there', async () => {
+    const linked = path.join(root, 'linked')
+    const target = path.join(root, 'elsewhere')
+    await mkdir(target)
+    await symlink(target, linked, 'junction')
+    vi.mocked(application.getPath).mockReturnValueOnce(path.join(linked, 'projects'))
+
+    expect(() => service.prepareManagedProjectDirectory()).toThrow(/real directory/)
+    expect(existsSync(path.join(target, 'projects'))).toBe(false)
+  })
+
+  it('discards only the still-owned empty directory of an unsuccessful project creation', async () => {
+    const empty = service.prepareManagedProjectDirectory()
+    const occupied = service.prepareManagedProjectDirectory()
+    const claimed = service.prepareManagedProjectDirectory()
+    const replaced = service.prepareManagedProjectDirectory()
+
+    await writeFile(path.join(occupied.path, 'result.txt'), 'output belongs to the project')
+    agentWorkspaceService.findOrCreateByPath(claimed.path, { name: 'Already claimed' })
+    await rename(replaced.path, replaced.path + '-original')
+    await mkdir(replaced.path)
+
+    for (const pending of [empty, occupied, claimed, replaced]) pending.discardIfUnused()
+
+    expect(new Set([empty.path, occupied.path, claimed.path, replaced.path]).size).toBe(4)
+    expect(existsSync(empty.path)).toBe(false)
+    await expect(readFile(path.join(occupied.path, 'result.txt'), 'utf8')).resolves.toBe(
+      'output belongs to the project'
+    )
+    expect(existsSync(claimed.path)).toBe(true)
+    expect(existsSync(replaced.path)).toBe(true)
   })
 
   it('round trips output, binary and hidden files, and empty directories', async () => {

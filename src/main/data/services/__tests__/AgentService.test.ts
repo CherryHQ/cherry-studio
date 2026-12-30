@@ -18,6 +18,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
+import { assistantProjectTable, personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import { promptBindingTable, promptTable } from '@data/db/schemas/prompt'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -528,6 +529,188 @@ describe('AgentService', () => {
           'Feishu QR': false,
           'Feishu App': true
         })
+      })
+    })
+  })
+
+  describe('Personal Assistant identities', () => {
+    const coordinatorDefaults: Parameters<typeof agentService.ensureBuiltinAgent>[0] = {
+      builtinRole: 'personal-assistant',
+      name: 'Coordinator',
+      preferredModelId: null,
+      type: 'pi-durable',
+      configuration: { permission_mode: 'default' }
+    }
+
+    function createCoordinator(scope: 'global' | 'active' | 'archived') {
+      return dbh.db.transaction((tx) => {
+        const { agent } = agentService.ensureBuiltinAgentTx(tx, coordinatorDefaults, { createScopedIdentity: true })
+        const mainSessionId = randomUUID()
+        const workspaceId = randomUUID()
+        if (scope !== 'global') {
+          tx.insert(agentWorkspaceTable)
+            .values({
+              id: workspaceId,
+              name: 'Shared project name',
+              path: `/tmp/pa-test-${workspaceId}`,
+              orderKey: 'a0'
+            })
+            .run()
+        }
+
+        agentSessionService.createTx(
+          tx,
+          mainSessionId,
+          {
+            agentId: agent.id,
+            name: '',
+            workspace: scope === 'global' ? { type: 'system' } : { type: 'user', workspaceId }
+          },
+          { type: 'conversation', purpose: 'coordinator' }
+        )
+        const binding = { agentId: agent.id, mainSessionId }
+        if (scope === 'global') {
+          tx.insert(personalAssistantTable)
+            .values({ scope: 'global', ...binding })
+            .run()
+        } else {
+          tx.insert(assistantProjectTable)
+            .values({ workspaceId, state: scope, revision: 1, managed: false, ...binding })
+            .run()
+        }
+        return binding
+      })
+    }
+
+    it('resolves only the global Agent for a Personal Assistant role lookup', () => {
+      const first = createCoordinator('active')
+      const second = createCoordinator('active')
+
+      expect(agentService.findBuiltinAgentByRoleTx(dbh.db, 'personal-assistant')).toBeNull()
+
+      const global = createCoordinator('global')
+      expect(new Set([first.agentId, second.agentId, global.agentId]).size).toBe(3)
+      expect(agentService.findBuiltinAgentByRoleTx(dbh.db, 'personal-assistant')?.id).toBe(global.agentId)
+
+      dbh.db.update(agentTable).set({ deletedAt: 10 }).where(eq(agentTable.id, global.agentId)).run()
+      expect(agentService.findBuiltinAgentByRoleTx(dbh.db, 'personal-assistant')).toBeNull()
+      expect(agentService.findBuiltinAgentByRoleTx(dbh.db, 'personal-assistant', { includeDeleted: true })?.id).toBe(
+        global.agentId
+      )
+    })
+
+    it('rejects both model and generic configuration edits on the bound project Agent', () => {
+      const { agentId, mainSessionId } = createCoordinator('active')
+      const original = agentService.getAgent(agentId)?.model
+      expect(captureError(() => agentService.updateAgent(agentId, { model: TEST_MODEL_ID }))).toMatchObject({
+        code: ErrorCode.NOT_FOUND
+      })
+      expect(
+        captureError(() =>
+          agentService.updateAgent(agentId, {
+            model: null,
+            configuration: { permission_mode: 'default', env_vars: { PROJECT_OVERRIDE: 'changed' } }
+          })
+        )
+      ).toMatchObject({ code: ErrorCode.NOT_FOUND })
+      expect(agentService.getAgent(agentId)?.model).toBe(original)
+      expect(dbh.db.select().from(assistantProjectTable).get()).toMatchObject({ agentId, mainSessionId })
+    })
+
+    it('rejects installation attachments for damaged, deleted, missing, and local Agents', async () => {
+      const damaged = createCoordinator('active')
+      dbh.db.update(agentTable).set({ configuration: {} }).where(eq(agentTable.id, damaged.agentId)).run()
+      const deleted = await insertAgent({ deletedAt: 10 })
+      const local = await insertAgent({ type: 'local' })
+      await insertMcpServer('mcp-install-target')
+
+      for (const id of [damaged.agentId, deleted.id, 'missing-agent']) {
+        expect(agentService.attachMcpServerForInstall(id, 'mcp-install-target')).toBe(false)
+      }
+      expect(captureError(() => agentService.attachMcpServerForInstall(local.id, 'mcp-install-target'))).toMatchObject({
+        code: ErrorCode.INVALID_OPERATION
+      })
+      expect(dbh.db.select().from(agentMcpServerTable).all()).toEqual([])
+    })
+
+    it('rejects a project coordinator as a history import target', async () => {
+      const { agentId } = createCoordinator('active')
+      const ordinary = await insertAgent({ type: 'pi-durable' })
+
+      expect(() => agentService.getImportTargetTx(dbh.db, agentId)).toThrow('target_changed')
+      expect(agentService.getImportTargetTx(dbh.db, ordinary.id).id).toBe(ordinary.id)
+    })
+
+    it('keeps a bound Agent out of public results after losing its role marker', async () => {
+      const { agentId } = createCoordinator('active')
+      const ordinary = await insertAgent({ name: 'Ordinary Coordinator' })
+      dbh.db.update(agentTable).set({ configuration: {} }).where(eq(agentTable.id, agentId)).run()
+
+      expect(agentService.listAgents({ ids: [agentId, ordinary.id] }).agents.map(({ id }) => id)).toEqual([ordinary.id])
+      expect(agentService.search({ q: 'Coordinator', limit: 10 }).map(({ id }) => id)).toEqual([ordinary.id])
+      expect(() => agentService.getImportTargetTx(dbh.db, agentId)).toThrow('target_changed')
+
+      dbh.db
+        .update(agentTable)
+        .set({ configuration: { builtin_role: 'assistant' } })
+        .where(eq(agentTable.id, agentId))
+        .run()
+      expect(agentService.findBuiltinAgentByRoleTx(dbh.db, 'assistant')).toBeNull()
+    })
+
+    it('rejects ordinary session creation for a coordinator that has lost its role marker', () => {
+      const { agentId, mainSessionId } = createCoordinator('active')
+      dbh.db.update(agentTable).set({ configuration: {} }).where(eq(agentTable.id, agentId)).run()
+
+      expect(() => agentSessionService.create({ agentId, name: '', workspace: { type: 'system' } })).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+      expect(
+        dbh.db
+          .select({ id: agentSessionTable.id })
+          .from(agentSessionTable)
+          .where(eq(agentSessionTable.agentId, agentId))
+          .all()
+      ).toEqual([{ id: mainSessionId }])
+    })
+
+    it('rejects reassignment to a coordinator that has lost its role marker', async () => {
+      const { agentId } = createCoordinator('active')
+      const ordinary = await insertAgent()
+      const session = agentSessionService.create({ agentId: ordinary.id, name: '', workspace: { type: 'system' } })
+      dbh.db.update(agentTable).set({ configuration: {} }).where(eq(agentTable.id, agentId)).run()
+
+      expect(() => agentSessionService.update(session.id, { agentId })).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+      expect(agentSessionService.getById(session.id).agentId).toBe(ordinary.id)
+    })
+
+    it('rejects a project coordinator as a public reorder target or anchor', async () => {
+      const { agentId } = createCoordinator('active')
+      const ordinary = await insertAgent({ orderKey: 'a1' })
+
+      expect(captureError(() => agentService.reorder(agentId, { position: 'last' }))).toMatchObject({
+        code: ErrorCode.NOT_FOUND
+      })
+      expect(
+        captureError(() => agentService.reorderBatch([{ id: ordinary.id, anchor: { before: agentId } }]))
+      ).toMatchObject({ code: ErrorCode.NOT_FOUND })
+    })
+
+    it('preserves a damaged archived project identity through ordinary trash operations', async () => {
+      const { agentId, mainSessionId } = createCoordinator('archived')
+      const ordinary = await insertAgent({ deletedAt: 10 })
+      dbh.db.update(agentTable).set({ configuration: {}, deletedAt: 10 }).where(eq(agentTable.id, agentId)).run()
+
+      expect(captureError(() => agentService.restoreAgent(agentId))).toMatchObject({ code: ErrorCode.NOT_FOUND })
+      expect(agentService.listExpiredTrashIds(20, 10)).toEqual([ordinary.id])
+      expect(dbh.db.transaction((tx) => agentService.purgeExpiredTx(tx, 20, 10)).purgedIds).toEqual([ordinary.id])
+      expect(agentService.getLifecycleState(agentId)).toBe('trashed')
+      expect(dbh.db.select().from(assistantProjectTable).get()).toMatchObject({
+        agentId,
+        mainSessionId,
+        state: 'archived'
       })
     })
   })

@@ -11,6 +11,7 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { hasCoordinatedHistoryTx } from '@data/services/coordinatedMessageVisibility'
 import { messageService } from '@data/services/MessageService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
@@ -23,6 +24,7 @@ import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { defangSystemReminderTags, sanitizeUntrustedText } from '@main/ai/untrustedContent'
 import { logFileOverlaps, parseLogFileName } from '@main/core/logger/logFileName'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { Message } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
@@ -35,6 +37,7 @@ const BODY_LIMIT = 4 * 1024
 const ATTEMPT_MESSAGE_LIMIT = 300
 const PART_TEXT_LIMIT = 500
 const LOG_LINE_LIMIT = 1000
+const RAW_SESSION_EVIDENCE_UNAVAILABLE = 'raw diagnostic evidence is unavailable for this session'
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Upper bound on one tool result, so a long conversation cannot flood the doctor's context. */
 const OUTPUT_LIMIT = 16 * 1024
@@ -82,15 +85,42 @@ export function conversationIdOf(topicId: string): string {
   return isAgentSessionTopic(topicId) ? extractAgentSessionId(topicId) : topicId
 }
 
-/** The incident message, or undefined once it was deleted. */
+function ordinaryAgentSession(sessionId: string) {
+  try {
+    return agentSessionService.getById(sessionId, { ordinaryOnly: true })
+  } catch (error) {
+    if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) return undefined
+    throw error
+  }
+}
+
+function hasPrivateHistory(sessionId: string): boolean {
+  return hasCoordinatedHistoryTx(application.get('DbService').getDb(), sessionId)
+}
+
+function canReadRawSessionEvidence(sessionId: string): boolean {
+  return Boolean(ordinaryAgentSession(sessionId)) && !hasPrivateHistory(sessionId)
+}
+
+export function canReadIncidentLogs(incident: DoctorAgentIncident): boolean {
+  return !isAgentSessionTopic(incident.topicId) || canReadRawSessionEvidence(conversationIdOf(incident.topicId))
+}
+
+/** The initial prompt and all Doctor tools read the same permitted parts. */
 export function readIncidentMessage(incident: DoctorAgentIncident): IncidentMessage | undefined {
   const conversationId = conversationIdOf(incident.topicId)
   try {
+    if (isAgentSessionTopic(incident.topicId) && !ordinaryAgentSession(conversationId)) return undefined
     if (temporaryChatService.hasTopic(conversationId)) {
       return temporaryChatService.listMessages(conversationId).find((message) => message.id === incident.messageId)
     }
     const result = readConversation({ sessionId: conversationId, messageId: incident.messageId })
-    return 'message' in result ? result.message : undefined
+    if (!('message' in result) || !result.message) return undefined
+    if ((result.source === 'agent') !== isAgentSessionTopic(incident.topicId)) return undefined
+    if (result.source === 'agent' && hasPrivateHistory(conversationId)) {
+      return { ...result.message, data: { parts: [] } }
+    }
+    return result.message
   } catch {
     return undefined
   }
@@ -138,14 +168,14 @@ function compactPart(part: Parameters<typeof conversationPartEvidence>[0]): unkn
   )
 }
 
-function compactMessage(message: IncidentMessage): unknown {
+function compactMessage(message: IncidentMessage, includeParts = true): unknown {
   return {
     id: message.id,
     role: message.role,
     status: message.status,
     createdAt: message.createdAt,
     modelId: message.modelId,
-    parts: (message.data.parts ?? []).map(compactPart).filter((part) => part !== null)
+    parts: includeParts ? (message.data.parts ?? []).map(compactPart).filter((part) => part !== null) : []
   }
 }
 
@@ -153,11 +183,12 @@ function compactMessage(message: IncidentMessage): unknown {
 export function incidentOverview(incident: DoctorAgentIncident): unknown {
   const kind = conversationKind(incident)
   const conversationId = conversationIdOf(incident.topicId)
+  const session = kind === 'agent' ? ordinaryAgentSession(conversationId) : undefined
+  if (kind === 'agent' && !session) return { missing: true }
   const message = readIncidentMessage(incident)
   let owner: unknown
   try {
-    if (kind === 'agent') {
-      const session = agentSessionService.getById(conversationId)
+    if (session) {
       const agent = session.agentId ? agentService.getAgent(session.agentId) : null
       owner = {
         workspaceType: session.workspace.type,
@@ -188,9 +219,11 @@ function precedingMessages(incident: DoctorAgentIncident, count: number): Incide
   const kind = conversationKind(incident)
   if (kind === 'topic') return messageService.getPathToNode(incident.messageId, { last: count + 1 })
   if (kind === 'agent') {
+    if (!ordinaryAgentSession(conversationId)) return []
     const { items } = agentSessionMessageService.listSessionMessages(conversationId, {
       messageId: incident.messageId,
-      limit: count + 1
+      limit: count + 1,
+      visibility: 'external'
     })
     return items[0]?.id === incident.messageId ? items.toReversed() : []
   }
@@ -203,7 +236,13 @@ function precedingMessages(incident: DoctorAgentIncident, count: number): Incide
 export function incidentMessages(incident: DoctorAgentIncident, before: number): unknown {
   let messages: unknown[]
   try {
-    messages = precedingMessages(incident, before).map(compactMessage)
+    const history = precedingMessages(incident, before)
+    const mixed =
+      history.length > 0 &&
+      isAgentSessionTopic(incident.topicId) &&
+      hasPrivateHistory(conversationIdOf(incident.topicId))
+    // An ordinary assistant reply can repeat provider errors or tool data from a private native turn.
+    messages = history.map((message) => compactMessage(message, !mixed || message.role === 'user'))
   } catch {
     messages = []
   }
@@ -239,7 +278,9 @@ function incidentLogFiles(incident: DoctorAgentIncident, logsDir: string): strin
  * parsed: text redaction on a raw JSON line treats a leading `agentSessionId` key as a secret and eats the line.
  */
 export async function incidentLogs(incident: DoctorAgentIncident, limit: number): Promise<unknown> {
-  const ids = new Set([incident.topicId, conversationIdOf(incident.topicId)])
+  const conversationId = conversationIdOf(incident.topicId)
+  if (!canReadIncidentLogs(incident)) return { unavailable: RAW_SESSION_EVIDENCE_UNAVAILABLE }
+  const ids = new Set([incident.topicId, conversationId])
   const logsDir = application.getPath('app.logs')
   const files = fs.existsSync(logsDir) ? incidentLogFiles(incident, logsDir) : []
   const matches: Record<string, unknown>[] = []
@@ -265,6 +306,7 @@ export async function incidentLogs(incident: DoctorAgentIncident, limit: number)
       skippedFileCount += 1
     }
   }
+  if (!canReadIncidentLogs(incident)) return { unavailable: RAW_SESSION_EVIDENCE_UNAVAILABLE }
   matches.sort((a, b) => String(a.timestamp ?? '').localeCompare(String(b.timestamp ?? '')))
   let entries = matches.slice(-limit)
   while (entries.length > 1 && JSON.stringify(entries).length > OUTPUT_LIMIT) entries = entries.slice(1)
@@ -313,6 +355,8 @@ function originOf(url: unknown): string | undefined {
 export function incidentRequest(incident: DoctorAgentIncident): unknown {
   const message = readIncidentMessage(incident)
   if (!message) return { missing: true }
+  if (isAgentSessionTopic(incident.topicId) && hasPrivateHistory(conversationIdOf(incident.topicId)))
+    return { unavailable: RAW_SESSION_EVIDENCE_UNAVAILABLE }
   let route: { endpointType?: string; baseUrl?: string; optionsNamespace?: string; providerId: string } | undefined
   try {
     if (message.modelId) {
@@ -348,15 +392,17 @@ export function incidentRequest(incident: DoctorAgentIncident): unknown {
 export async function incidentTranscript(incident: DoctorAgentIncident, maxEntries: number): Promise<unknown> {
   if (conversationKind(incident) !== 'agent') return { unavailable: 'only Agent sessions keep a runtime transcript' }
   const sessionId = conversationIdOf(incident.topicId)
-  const session = agentSessionService.getById(sessionId)
+  const session = ordinaryAgentSession(sessionId)
+  if (!session || hasPrivateHistory(sessionId)) return { unavailable: RAW_SESSION_EVIDENCE_UNAVAILABLE }
   const agent = session.agentId ? agentService.getAgent(session.agentId) : null
   const driver = agent ? runtimeDriverRegistry.getAgentSessionDriver(agent.type) : undefined
   if (!agent || !driver?.readTranscriptEvidence) {
     return { unavailable: `the ${agent?.type ?? 'unknown'} runtime keeps no readable transcript` }
   }
-  const message = readIncidentMessage(incident) as AgentSessionMessageEntity | undefined
+  const message = readIncidentMessage(incident)
   const token = agentSessionMessageService.getNativeSessionId(sessionId, message?.id)
   const events = token ? await driver.readTranscriptEvidence(token, maxEntries) : undefined
+  if (!canReadRawSessionEvidence(sessionId)) return { unavailable: RAW_SESSION_EVIDENCE_UNAVAILABLE }
   if (!events) return { unavailable: 'no transcript for this session (Claude-login sessions keep theirs in ~/.claude)' }
   let kept = events
   while (kept.length > 1 && JSON.stringify(kept).length > OUTPUT_LIMIT) kept = kept.slice(1)

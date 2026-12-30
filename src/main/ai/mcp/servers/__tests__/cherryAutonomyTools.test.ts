@@ -7,7 +7,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type * as ChannelsModule from '@main/ai/channels'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
 // Mock TaskService before importing CherryAutonomyTools
@@ -35,6 +35,7 @@ const mockDeleteChannel = vi.fn()
 const mockReconnectChannel = vi.fn()
 const mockReconnectChannelWithQr = vi.fn()
 const mockGetSession = vi.fn()
+const mockIsOrdinarySession = vi.fn()
 const mockGetLatestActive = vi.fn()
 const mockReadConversation = vi.fn()
 const mockFindPersistedToolOutput = vi.fn()
@@ -74,6 +75,10 @@ vi.mock('@main/ai/messages/readConversation', () => ({
 }))
 vi.mock('@main/ai/messages/persistedToolOutput', () => ({
   findPersistedToolOutput: mockFindPersistedToolOutput
+}))
+
+vi.mock('@data/services/PersonalAssistantService', () => ({
+  personalAssistantService: { isOrdinarySession: mockIsOrdinarySession }
 }))
 
 vi.mock('@data/services/AgentSessionService', () => ({
@@ -139,10 +144,8 @@ vi.mock('@data/services/AgentChannelService', () => ({
   }
 }))
 
-vi.mock('@main/ai/channels', async (importOriginal) => {
-  const actual = await importOriginal<typeof ChannelsModule>()
+vi.mock('@main/ai/channels/channelCommands', () => {
   return {
-    ...actual,
     createAgentChannel: mockCreateChannel,
     createAgentChannelAndWaitForQr: mockCreateChannelAndWaitForQr,
     updateAgentChannel: mockUpdateChannel,
@@ -217,6 +220,7 @@ describe('cherry-tools autonomy tools', () => {
     mockGetChannel.mockImplementation((channelId: string) => ({ id: channelId, agentId: 'agent_1' }))
     mockGetSession.mockReturnValue({ id: 'session_test', agentId: 'agent_test' })
     mockGetLatestActive.mockReturnValue(null)
+    mockIsOrdinarySession.mockReturnValue(true)
     mockGetAgent.mockReturnValue({ id: 'agent_test', name: 'Agent A', model: 'provider::model' })
     mockListAgents.mockReturnValue({ agents: [], total: 0 })
     mockListSessions.mockReturnValue({ items: [], nextCursor: undefined })
@@ -256,6 +260,16 @@ describe('cherry-tools autonomy tools', () => {
   })
 
   describe('session tools', () => {
+    it('keeps an interactive worker out of cross-session discovery', async () => {
+      mockIsOrdinarySession.mockReturnValue(false)
+
+      const result = await callTool(createServer(), {}, 'agent_list')
+
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toBe(DataApiErrorFactory.notFound('Session', 'session_test').message)
+      expect(mockListAgents).not.toHaveBeenCalled()
+    })
+
     it('lists public Agent identity and runtime readiness without configuration', async () => {
       mockListAgents.mockReturnValue({
         agents: [
