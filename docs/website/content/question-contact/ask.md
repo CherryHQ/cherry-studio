@@ -18,7 +18,7 @@ icon: compass
 | 讨论用法或方案 | GitHub Discussion / Questions |
 | 只需要查操作步骤 | 当前文档与 Cherry Assistant |
 
-Cherry Assistant 可以读取当前安装包信息，并在你同意后收集必要诊断。它会先展示脱敏后的预览，再提交反馈或生成诊断包；不需要你先学会看日志。新安装只内置一个 **Cherry Assistant**（旧版本升级且仍保留**产品反馈**时，会优先使用仍在使用的产品反馈）；如果 Cherry Assistant 已被删除，点击反馈入口会提示是否一键加回，也可在【市场】→【智能体】重新添加。详情见[工作 / 智能体](../advanced-basic/agent.md)。
+Cherry Assistant 可以读取当前安装包信息，并在你同意后收集必要诊断。它会先展示脱敏后的预览，再提交反馈或生成诊断包；不需要你先学会看日志。新安装只内置一个 **Cherry Assistant**（旧版本升级且仍保留**产品反馈**时，会优先使用仍在使用的产品反馈）；如果两者都没在使用，点击反馈入口会提示是否一键加回 Cherry Assistant，也可在【市场】→【智能体】重新添加。详情见[工作 / 智能体](../advanced-basic/agent.md)。
 
 {% hint style="warning" %}
 如果把 Cherry Assistant 接入[频道](../advanced-basic/automation/channels.md)并放宽权限（开启【完全访问】、为 `diagnose` 开启【自动批准】，或使用 / 继承【智能批准】），频道允许范围内的所有人都可以读取诊断信息（不含 API Key）或让它执行本机命令；之前为其他会话开启的【自动批准】也会在频道中生效。建议为放宽权限的频道配置允许名单。

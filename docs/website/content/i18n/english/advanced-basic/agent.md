@@ -36,7 +36,7 @@ The easiest way to use it: tell the Agent what you want to accomplish and let it
 * **Adding Cherry Assistant back**:
   * Open **Marketplace → Agents** and click **Add** on **Cherry Assistant** to bring it back in one click (an archived Assistant is restored with its settings and sessions archived with it; otherwise a new one is created with one empty session).
   * Restore an archived Cherry Assistant from **Settings → Archive**. If another one is already active, archive the active one first.
-  * When you open **Feedback**, the default selection action, or **Try Skill** without an active Cherry Assistant, a prompt offers to add it back and then continues the original action.
+  * When you use the default selection action or **Try now** on a skill without an active Cherry Assistant, a prompt offers to add it back and then continues the original action. **Feedback** does the same, unless **Cherry Support** is still active: it then handles the feedback directly, without a prompt.
 
 ## Permission Modes
 
