@@ -7,7 +7,6 @@ import { promisify } from 'node:util'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { personalAssistantHandlers } from '@data/api/handlers/personalAssistant'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { ErrorCode } from '@shared/data/api/errors'
 
@@ -107,11 +106,6 @@ describe('projectOnboardingRecon', () => {
       'Item five'
     ])
 
-    // Verify DataApi handler wiring returns the same structured recon.
-    const handlerRecon = await personalAssistantHandlers['/pa/projects/:workspaceId/recon'].GET({
-      params: { workspaceId: workspace.id }
-    })
-    expect(handlerRecon).toEqual(recon)
     expect(dbh.db).toBeDefined()
   })
 

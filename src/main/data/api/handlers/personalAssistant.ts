@@ -5,7 +5,6 @@ import { readWorkProcess } from '@data/services/assistantWorkProcess'
 import { initializeCoordinatorModel } from '@data/services/coordinatorModel'
 import { mcpAutomationReadService } from '@data/services/McpAutomationReadService'
 import { mcpServerService } from '@data/services/McpServerService'
-import { buildPaCatchUpDigest } from '@data/services/paCatchUpDigest'
 import {
   createDefaultPaEventSubscriptionState,
   getAllPaEventSubscriptionStates,
@@ -13,10 +12,8 @@ import {
   setPaEventSubscriptionNotifyDuringQuietHours
 } from '@data/services/paQuietHours'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
-import { inspectProjectOnboarding } from '@data/services/projectOnboardingRecon'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import {
-  CatchUpQuerySchema,
   ConversationQuerySchema,
   WorkModelQuerySchema,
   WorkProcessQuerySchema,
@@ -86,9 +83,6 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
     PUT: async ({ params, body }) =>
       personalAssistantService.updateProject(params.workspaceId, UpdateProjectSchema.parse(body))
   },
-  '/pa/projects/:workspaceId/recon': {
-    GET: async ({ params }) => inspectProjectOnboarding(params.workspaceId)
-  },
   '/pa/projects/:workspaceId/proposals/:proposalId': {
     POST: async ({ params, body }) =>
       personalAssistantService.resolveProjectProposal(
@@ -148,8 +142,5 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
       const updatedState = setPaEventSubscriptionNotifyDuringQuietHours(dbService, params.id, notifyDuringQuietHours)
       return toPaEventSubscriptionItem(existing, updatedState)
     }
-  },
-  '/pa/catch-up': {
-    GET: async ({ query }) => buildPaCatchUpDigest(CatchUpQuerySchema.parse(query ?? {}).since)
   }
 }

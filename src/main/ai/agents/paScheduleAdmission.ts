@@ -1,9 +1,12 @@
+import { and, desc, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
+
 import { application } from '@application'
-import type { AgentTaskRunRow } from '@data/db/schemas/agentTaskRun'
+import { type AgentTaskRunRow, agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
+import { defangSystemReminderTags } from '@main/ai/untrustedContent'
 import { isDataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
@@ -131,8 +134,68 @@ export function assertScheduledReservationTx(
   return { run, plan }
 }
 
-function scheduledInstruction(plan: PaPlan, initialization: boolean, review?: ScheduleReview) {
+const MAX_PRIOR_DELIVERIES = 3
+const MAX_PRIOR_DELIVERY_CHARS = 400
+
+export type PriorPlanDelivery = {
+  at: string
+  text: string
+}
+
+export function readPriorConditionalDeliveriesTx(tx: DbOrTx, taskId: string): PriorPlanDelivery[] {
+  const rows = tx
+    .select({
+      id: agentTaskRunTable.id,
+      requestedDelivery: agentTaskRunTable.requestedDelivery,
+      summary: agentTaskRunTable.summary,
+      scheduledAt: agentTaskRunTable.scheduledAt,
+      finishedAt: agentTaskRunTable.finishedAt
+    })
+    .from(agentTaskRunTable)
+    .where(
+      and(
+        eq(agentTaskRunTable.taskId, taskId),
+        eq(agentTaskRunTable.status, 'completed'),
+        isNotNull(agentTaskRunTable.planRevision),
+        or(isNull(agentTaskRunTable.operationKind), ne(agentTaskRunTable.operationKind, 'initialize')),
+        or(
+          eq(agentTaskRunTable.report, 'relayed'),
+          isNotNull(agentTaskRunTable.localPublicationId),
+          eq(agentTaskRunTable.reasonCode, 'quiet-hours-buffered')
+        )
+      )
+    )
+    .orderBy(
+      desc(sql`coalesce(${agentTaskRunTable.finishedAt}, ${agentTaskRunTable.scheduledAt})`),
+      desc(agentTaskRunTable.id)
+    )
+    .limit(6)
+    .all()
+
+  const items: PriorPlanDelivery[] = []
+  for (const row of rows) {
+    const raw = (
+      row.requestedDelivery && 'text' in row.requestedDelivery ? row.requestedDelivery.text : row.summary
+    )?.trim()
+    if (!raw) continue
+    const text = defangSystemReminderTags(raw).slice(0, MAX_PRIOR_DELIVERY_CHARS)
+    items.push({
+      at: new Date(row.finishedAt ?? row.scheduledAt).toISOString(),
+      text
+    })
+    if (items.length >= MAX_PRIOR_DELIVERIES) break
+  }
+  return items
+}
+
+function scheduledInstruction(
+  plan: PaPlan,
+  initialization: boolean,
+  review?: ScheduleReview,
+  priorDeliveries: readonly PriorPlanDelivery[] = []
+) {
   const { instruction, condition, delivery, sources } = plan
+  const includePriorDeliveries = !initialization && delivery === 'conditional' && priorDeliveries.length > 0
   return [
     'This is a previously authorized scheduled run. No user has sent a new message.',
     initialization
@@ -153,7 +216,15 @@ function scheduledInstruction(plan: PaPlan, initialization: boolean, review?: Sc
         : delivery === 'always'
           ? 'When you have the final result, use schedule_request_delivery once with notify. Report the result even if nothing changed. If a check was impossible, explain what you could not verify.'
           : 'When you have the final result, use schedule_request_delivery once. Choose notify with a message for a report due to the user, no-change for a checked but unmet condition, or unable when you could not check.'),
-    JSON.stringify({ instruction, condition, delivery, sources: paScheduleSourceReferences(plan) })
+    includePriorDeliveries &&
+      'priorDeliveries lists the most recent reports already delivered (or buffered for Morning Brief) by this plan, newest first. Treat them as baseline data: report only genuinely new deltas since lastNotifiedAt, and choose no-change if current findings merely repeat or rephrase priorDeliveries.',
+    JSON.stringify({
+      instruction,
+      condition,
+      delivery,
+      sources: paScheduleSourceReferences(plan),
+      ...(includePriorDeliveries && { lastNotifiedAt: priorDeliveries[0].at, priorDeliveries })
+    })
   ]
     .filter(Boolean)
     .join('\n')
@@ -188,9 +259,15 @@ export async function startManagedScheduleTurn(input: {
   }
 
   const initialization = candidate.run.operationKind === 'initialize'
+  const priorDeliveries =
+    !initialization && candidate.plan.delivery === 'conditional'
+      ? readPriorConditionalDeliveriesTx(draft, candidate.run.taskId)
+      : []
   const start = await startAgentSessionRun({
     sessionId: input.sessionId,
-    userParts: [{ type: 'text', text: scheduledInstruction(candidate.plan, initialization, candidate.review) }],
+    userParts: [
+      { type: 'text', text: scheduledInstruction(candidate.plan, initialization, candidate.review, priorDeliveries) }
+    ],
     listeners: [input.subscriber],
     managedScheduleRunId: input.runId,
     headless: true,

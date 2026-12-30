@@ -232,28 +232,6 @@ export type ProjectOnboardingRecon = {
   openTodos: string[]
 }
 
-export const CatchUpQuerySchema = z.strictObject({
-  since: z.coerce.number().int().nonnegative().optional()
-})
-export type CatchUpQuery = z.infer<typeof CatchUpQuerySchema>
-
-export type PaCatchUpProjectUpdate = {
-  workspaceId: string
-  name: string
-  branch?: string
-  dirtyFileCount: number
-  recentCommits: string[]
-}
-
-export type PaCatchUpDigest = {
-  generatedAt: number
-  since?: number
-  unmergedWorktrees: Pick<WorkCardData, 'workRef' | 'workspaceId' | 'title' | 'status' | 'createdAt'>[]
-  stalledWorks: Pick<WorkCardData, 'workRef' | 'workspaceId' | 'title' | 'status' | 'createdAt'>[]
-  projectUpdates: PaCatchUpProjectUpdate[]
-  totalItems: number
-}
-
 export type PersonalAssistantSchemas = PaSettingsSchemas & {
   '/pa/works/:id/process': {
     GET: { params: { id: string }; query: WorkProcessQuery; response: WorkProcess }
@@ -266,9 +244,6 @@ export type PersonalAssistantSchemas = PaSettingsSchemas & {
   '/pa/projects': { POST: { body: EnableProject; response: ProjectScope } }
   '/pa/projects/:workspaceId': {
     PUT: { params: { workspaceId: string }; body: UpdateProject; response: ProjectScope }
-  }
-  '/pa/projects/:workspaceId/recon': {
-    GET: { params: { workspaceId: string }; response: ProjectOnboardingRecon }
   }
   '/pa/projects/:workspaceId/proposals/:proposalId': {
     POST: {
@@ -300,8 +275,5 @@ export type PersonalAssistantSchemas = PaSettingsSchemas & {
   }
   '/pa/event-subscriptions/:id': {
     PATCH: { params: { id: string }; body: UpdatePaEventSubscription; response: PaEventSubscriptionItem }
-  }
-  '/pa/catch-up': {
-    GET: { query?: CatchUpQuery; response: PaCatchUpDigest }
   }
 }
