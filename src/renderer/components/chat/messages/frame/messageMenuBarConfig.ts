@@ -1,5 +1,6 @@
 export type MessageMenuBarButtonId =
   | 'user-edit'
+  | 'user-fork-session'
   | 'copy'
   | 'read-aloud'
   | 'assistant-regenerate'
@@ -14,6 +15,7 @@ export const DEFAULT_MESSAGE_MENUBAR_BUTTON_IDS: MessageMenuBarButtonId[] = [
   'copy',
   'read-aloud',
   'user-edit',
+  'user-fork-session',
   'assistant-regenerate',
   'assistant-mention-model',
   'translate',

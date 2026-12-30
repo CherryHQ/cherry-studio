@@ -1,7 +1,9 @@
 import { useState } from 'react'
 
 import { useProvider, useProviderMutations, useProviderPreset } from '@renderer/hooks/useProvider'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { isAIGatewayProvider, isAzureOpenAIProvider, isVertexProvider } from '@shared/utils/provider'
 import { getProviderHostTopology } from '@shared/utils/providerTopology'
 
 import { useProviderEndpointActions } from '../hooks/providerSetting/useProviderEndpointActions'
@@ -32,6 +34,49 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
   // Factory-default host for the primary endpoint (registry-sourced); '' for custom providers.
   const defaultApiHost = preset?.endpointConfigs?.[topology.primaryEndpoint]?.baseUrl ?? ''
   const isAnthropicPrimaryEndpoint = primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+  // Azure, Vertex and the Vercel AI Gateway share the chat/responses protocol
+  // ids but own their URL contracts (deployment URLs, publisher base URLs,
+  // `/language-model`), so a generic `<host>/chat/completions` preview would
+  // mislead. GitHub Copilot is excluded for a different reason: its adapter
+  // chooses `/responses` vs `/chat/completions` per model id (`gpt-5*`/
+  // `gpt-6*` take Responses), so no static preview path is exact either.
+  // Only show the preview where the path is derivable. The gateway/copilot
+  // adapter checks cover migrated custom rows whose id is not the canonical
+  // id: production routes by `adapterFamily`, not provider id.
+  const isGatewayAdapter =
+    provider !== undefined &&
+    (provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily === 'gateway' || isAIGatewayProvider(provider))
+  const isCopilotAdapter =
+    provider !== undefined &&
+    (provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily === 'github-copilot-openai-compatible' ||
+      provider.id === 'copilot' ||
+      provider.presetProviderId === 'copilot')
+  // Same non-derivable adapter families the preview helper suppresses, plus
+  // managed Cherry Cloud (its builder ignores the configured host). Mirrored
+  // here so the render gate never passes a preview the helper would hide.
+  const primaryAdapterFamily = provider?.endpointConfigs?.[primaryEndpoint]?.adapterFamily
+  const isNonDerivableAdapterFamily =
+    primaryAdapterFamily !== undefined &&
+    [
+      'azure',
+      'azure-responses',
+      'google-vertex',
+      'google-vertex-anthropic',
+      'google-vertex-maas',
+      'bedrock',
+      'comfyui'
+    ].includes(primaryAdapterFamily)
+  const isHostPreviewable =
+    (primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+      primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES ||
+      primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) &&
+    provider !== undefined &&
+    !isManagedCherryCloudModel(provider.id) &&
+    !isNonDerivableAdapterFamily &&
+    !isAzureOpenAIProvider(provider) &&
+    !isVertexProvider(provider) &&
+    !isGatewayAdapter &&
+    !isCopilotAdapter
   const hostPreview = useProviderHostPreview({
     provider,
     apiHost,
@@ -97,6 +142,7 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
           <ApiHostField
             providerIdForSettings={provider.id}
             apiHost={apiHost}
+            hostPreview={isHostPreviewable ? hostPreview.hostPreview : ''}
             isCherryIN={meta.isCherryIN}
             isChineseUser={meta.isChineseUser}
             isVertexAI={provider.id === 'vertexai'}

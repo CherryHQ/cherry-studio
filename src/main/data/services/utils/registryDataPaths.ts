@@ -41,7 +41,9 @@ function inspectOverrideSnapshot(): { manifest: CatalogManifest } | { rejection:
     return { rejection: { file: OVERRIDE_MANIFEST, cause: 'incompatible' } }
   }
 
-  const files = REMOTE_REGISTRY_FILES.filter((file) => file !== 'local-models.json' || file in manifest.files)
+  const files = REMOTE_REGISTRY_FILES.filter(
+    (file) => (file !== 'local-models.json' && file !== 'local-runtimes.json') || file in manifest.files
+  )
   for (const file of files) {
     if (!existsSync(application.getPath('feature.provider_registry.override', file))) {
       return { rejection: { file, cause: 'missing' } }
@@ -94,7 +96,12 @@ export function resolveRegistryPaths(): RegistryPaths {
   const manifest = readActiveOverrideManifest()
   const modelData = manifest ? 'feature.provider_registry.override' : bundled
   return {
-    ...(manifest?.files['local-models.json'] && { localModels: application.getPath(modelData, 'local-models.json') }),
+    ...(manifest?.files['local-runtimes.json'] && {
+      localRuntimes: application.getPath(modelData, 'local-runtimes.json')
+    }),
+    ...((manifest?.files['local-models.json'] || manifest?.files['local-runtimes.json']) && {
+      localModels: application.getPath(manifest.files['local-models.json'] ? modelData : bundled, 'local-models.json')
+    }),
     models: application.getPath(modelData, 'models.json'),
     providers: application.getPath(bundled, 'providers.json'),
     providerModels: application.getPath(modelData, 'provider-models.json')

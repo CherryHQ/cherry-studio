@@ -288,9 +288,12 @@ vi.mock('fs-extra', () => ({
   }
 }))
 
+const prepareBackupDatabase = vi.hoisted(() => vi.fn())
+const assertWritable = vi.hoisted(() => vi.fn())
 vi.mock('@application', () => ({
   application: {
     get: vi.fn((name: string) => {
+      if (name === 'VaultService') return { assertWritable, prepareBackupDatabase }
       if (name === 'MainWindowService') {
         return { getMainWindow: vi.fn() }
       }
@@ -327,6 +330,7 @@ vi.mock('@application', () => ({
         'feature.backup.temp': '/mock/temp/backup',
         'feature.backup.restore.file': '/mock/userData/Data/restore-journal.json',
         'feature.backup.restore.staging': '/mock/userData/restore-staging',
+        'feature.agents.launch_overlays': '/mock/userData/Data/Agents/LaunchOverlays',
         'feature.agents.claude.root': '/mock/userData/Data/Agents/.claude'
       }
       const base = paths[key] ?? '/mock/unknown'
@@ -625,6 +629,10 @@ describe('BackupManager direct v2 data compatibility', () => {
       '/mock/userData/Data/cherrystudio.sqlite',
       '/mock/temp/backup/create-operation-id/cherrystudio.sqlite'
     )
+    expect(prepareBackupDatabase).toHaveBeenCalledWith(
+      '/mock/temp/backup/create-operation-id/Data/cherrystudio.sqlite',
+      'export'
+    )
     expect(archive.directory).toHaveBeenCalledWith('/mock/temp/backup/create-operation-id', false)
     expect(mockAgentIngressHold.dispose).toHaveBeenCalledOnce()
     expect(mockAiStreamHold.dispose).toHaveBeenCalledOnce()
@@ -684,7 +692,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockStatfs).toHaveBeenCalledWith('/mock/temp/backup/create-operation-id/Data')
   })
 
-  it('copies Data while excluding transient SQLite sidecars and the restore journal', async () => {
+  it('copies persistent Data while excluding SQLite sidecars, the restore journal and CLI launch overlays', async () => {
     vi.mocked(fs.pathExists).mockImplementation(async (entryPath) => {
       return ['/mock/userData/cache.json', '/mock/userData/Data'].includes(String(entryPath))
     })
@@ -704,6 +712,9 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(options.excludeRelativePath('cherrystudio.sqlite-shm')).toBe(true)
     expect(options.excludeRelativePath('restore-journal.json')).toBe(true)
     expect(options.excludeRelativePath('restore-journal.json.tmp')).toBe(true)
+    expect(options.excludeRelativePath('Agents/LaunchOverlays')).toBe(true)
+    expect(options.excludeRelativePath('Agents/LaunchOverlays-old')).toBe(false)
+    expect(options.excludeRelativePath('Files/LaunchOverlays')).toBe(false)
     expect(options.excludeRelativePath('Agents/.claude/projects/session.jsonl')).toBe(false)
     expect(options.excludeRelativePath('Files/document.pdf')).toBe(false)
   })
@@ -846,6 +857,18 @@ describe('BackupManager direct v2 data compatibility', () => {
     vi.spyOn(backupManager as any, 'validateStagedDatabase').mockReturnValue(chain)
     vi.spyOn(backupManager as any, 'fsyncTree').mockResolvedValue(undefined)
   }
+
+  it('does not stage a replacement if the destination key store fails', async () => {
+    arrangeDirectRestore()
+    prepareBackupDatabase.mockRejectedValueOnce(new Error('key store offline'))
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow('key store offline')
+    expect(prepareBackupDatabase).toHaveBeenCalledWith(
+      '/mock/userData/restore-staging/operation-id/work.sqlite',
+      'restore'
+    )
+    expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
+    expect(fs.remove).toHaveBeenCalledWith('/mock/userData/restore-staging/operation-id')
+  })
 
   it('keeps restore progress monotonic after copying Data', async () => {
     arrangeDirectRestore(completeDataMetadata)
@@ -1072,7 +1095,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(events.indexOf('remove:/mock/temp/backup/extract-operation-id')).toBeLessThan(events.indexOf('relaunch'))
   })
 
-  it('removes the WebDAV download directory before relaunching', async () => {
+  it('keeps the WebDAV name out of the download path and cleans up before relaunching', async () => {
     mockDownloadedFileWrite()
     const createReadStream = vi.fn(() => Readable.from(Buffer.from('backup')))
     vi.spyOn(backupManager as any, 'getWebDavInstance').mockReturnValue({
@@ -1089,15 +1112,15 @@ describe('BackupManager direct v2 data compatibility', () => {
 
     await backupManager.restoreFromWebdav({} as Electron.IpcMainInvokeEvent, {
       webdavHost: 'https://example.com',
-      fileName: 'backup.zip'
+      fileName: '2026-12-21T09:30:00.zip'
     })
 
     expect(restoreUnlocked).toHaveBeenCalledWith('/mock/temp/backup/webdav-download-operation-id/backup.zip')
-    expect(createReadStream).toHaveBeenCalledWith('backup.zip')
+    expect(createReadStream).toHaveBeenCalledWith('2026-12-21T09:30:00.zip')
     expect(events).toEqual(['remove:/mock/temp/backup/webdav-download-operation-id', 'relaunch'])
   })
 
-  it('removes the S3 download directory before relaunching', async () => {
+  it('keeps the S3 key out of the download path and cleans up before relaunching', async () => {
     mockDownloadedFileWrite()
     const getFileStream = vi.fn().mockResolvedValue(Readable.from(Buffer.from('backup')))
     vi.spyOn(backupManager as any, 'getS3Storage').mockReturnValue({
@@ -1118,22 +1141,43 @@ describe('BackupManager direct v2 data compatibility', () => {
       bucket: 'backups',
       accessKeyId: 'access-key',
       secretAccessKey: 'secret-key',
-      fileName: 'backup.zip',
+      fileName: 'weekly/Project | review.zip',
       autoSync: false,
       syncInterval: 0,
       maxBackups: 1
     })
 
     expect(restoreUnlocked).toHaveBeenCalledWith('/mock/temp/backup/s3-download-operation-id/backup.zip')
-    expect(getFileStream).toHaveBeenCalledWith('backup.zip')
+    expect(getFileStream).toHaveBeenCalledWith('weekly/Project | review.zip')
     expect(events).toEqual(['remove:/mock/temp/backup/s3-download-operation-id', 'relaunch'])
   })
 
-  it('streams S3 backups with a known content length', async () => {
-    const backupPath = '/mock/temp/backup/backup.zip'
+  it('blocks manual remote backups before archive creation when the vault is unavailable', async () => {
+    const archive = vi.spyOn(backupManager as any, 'backupDirect')
+    assertWritable.mockImplementationOnce(() => {
+      throw new Error('VAULT_UNAVAILABLE')
+    })
+    await expect(
+      backupManager.backupToS3({} as Electron.IpcMainInvokeEvent, {
+        endpoint: 'https://s3.example.com',
+        region: 'test',
+        bucket: 'backups',
+        accessKeyId: 'access-key',
+        secretAccessKey: 'secret-key',
+        fileName: 'backup.zip',
+        autoSync: false,
+        syncInterval: 0,
+        maxBackups: 1
+      })
+    ).rejects.toThrow('VAULT_UNAVAILABLE')
+    expect(archive).not.toHaveBeenCalled()
+  })
+  it('streams a locally staged archive to the original S3 key with a known content length', async () => {
+    const fileName = '2026-12-21T09:30:00.zip'
     const uploadStream = Readable.from(Buffer.from('backup'))
     const putFileContents = vi.fn().mockResolvedValue({})
-    vi.spyOn(backupManager as any, 'backupDirect').mockResolvedValue(backupPath)
+    vi.mocked(fs.pathExists).mockImplementation(async (entryPath) => String(entryPath) === '/mock/userData/cache.json')
+    mockArchiveClose()
     vi.spyOn(backupManager as any, 'getS3Storage').mockReturnValue({ putFileContents })
     vi.mocked(fs.stat).mockResolvedValue(createStats('file', 6) as never)
     vi.mocked(fs.createReadStream).mockReturnValue(uploadStream as never)
@@ -1144,13 +1188,14 @@ describe('BackupManager direct v2 data compatibility', () => {
       bucket: 'backups',
       accessKeyId: 'access-key',
       secretAccessKey: 'secret-key',
-      fileName: 'backup.zip',
+      fileName,
       autoSync: false,
       syncInterval: 0,
-      maxBackups: 1
+      maxBackups: 0
     })
 
-    expect(putFileContents).toHaveBeenCalledWith('backup.zip', uploadStream, 6, { signal: undefined })
+    expect(fs.createReadStream).toHaveBeenCalledWith('/mock/temp/backup/operation-id-backup.zip')
+    expect(putFileContents).toHaveBeenCalledWith(fileName, uploadStream, 6, { signal: undefined })
     expect(fs.promises.readFile).not.toHaveBeenCalled()
   })
 

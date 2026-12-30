@@ -1,5 +1,36 @@
 # @cherrystudio/agent-runtime-factory-acp
 
+## 0.1.7
+
+### Patch Changes
+
+- Updated dependencies [[`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88)]:
+  - @cherrystudio/agent-runtime@0.3.2
+  - @cherrystudio/agent-runtime-acp@0.3.3
+
+## 0.1.6
+
+### Patch Changes
+
+- Updated dependencies [[`571af00`](https://github.com/CherryHQ/cherry-studio/commit/571af0084335b496e16b2c60a3b496508af24fb2), [`64824d0`](https://github.com/CherryHQ/cherry-studio/commit/64824d0a7dc6f018936bddb0e67c54bc7385b088), [`6c07f73`](https://github.com/CherryHQ/cherry-studio/commit/6c07f7382530547222db07b4d3be6f2866fecfbe), [`0f76336`](https://github.com/CherryHQ/cherry-studio/commit/0f76336e5873ed3f32169ef505e0fd01278fcb42)]:
+  - @cherrystudio/agent-runtime-acp@0.3.2
+  - @cherrystudio/agent-runtime@0.3.1
+
+## 0.1.5
+
+### Patch Changes
+
+- Updated dependencies [[`e509dd3`](https://github.com/CherryHQ/cherry-studio/commit/e509dd3f588b328880005cf1401599b226c9ba4a)]:
+  - @cherrystudio/agent-runtime-acp@0.3.1
+
+## 0.1.4
+
+### Patch Changes
+
+- Updated dependencies [[`c188fcf`](https://github.com/CherryHQ/cherry-studio/commit/c188fcfecb549ce54205f32f95d6c1b231f77015), [`5594359`](https://github.com/CherryHQ/cherry-studio/commit/5594359857cd2704916dd886fd08b69bcf9bec1e), [`06f1ede`](https://github.com/CherryHQ/cherry-studio/commit/06f1ede0aef02702cc3b5be204fd6fa54129fb35)]:
+  - @cherrystudio/agent-runtime-acp@0.3.0
+  - @cherrystudio/agent-runtime@0.3.0
+
 ## 0.1.3
 
 ### Patch Changes

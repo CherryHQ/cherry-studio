@@ -50,6 +50,7 @@ import {
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
 export interface GitHubPrFiltersMenuProps {
+  readonly disabled: boolean
   readonly stateFilter: AccountPrStateFilter
   readonly onStateFilterChange: (next: AccountPrStateFilter) => void
   readonly involvementFilter: AccountPrFilter
@@ -61,6 +62,7 @@ export interface GitHubPrFiltersMenuProps {
 }
 
 export function GitHubPrFiltersMenu({
+  disabled,
   stateFilter,
   onStateFilterChange,
   involvementFilter,
@@ -143,7 +145,7 @@ export function GitHubPrFiltersMenu({
         }
       }}>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+        <Button type="button" variant="outline" size="sm" disabled={disabled} className="h-7 gap-1 px-2 text-xs">
           <Filter className="size-3" />
           <span>{t('inbox.filter.all')}</span>
           {activeCount > 0 && <FilterCountBadge count={activeCount} />}

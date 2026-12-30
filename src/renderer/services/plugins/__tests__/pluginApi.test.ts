@@ -8,10 +8,10 @@ import type {
   PluginApi,
   WorkspaceEnvironmentProgress
 } from '@cherrystudio/plugin-sdk/api'
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import * as websiteService from '@renderer/services/website'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 
 import { createIpcHostApiTransport } from '../hostApiTransport'
 import { createHostPluginApi, resetExternalUrlCooldownsForTest } from '../rendererPluginApi'

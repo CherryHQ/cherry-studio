@@ -33,6 +33,7 @@ const logger = loggerService.withContext('AutoBackupService')
 
 const SCHEDULE_ID_PREFIX = 'auto-backup:'
 const LAST_ATTEMPT_TIMES_KEY = 'backup.auto_sync.last_attempt_times'
+const FIRST_INTERVAL_STARTS_KEY = 'backup.auto_sync.first_interval_starts'
 const MAX_ATTEMPTS = 4
 const INITIAL_DELAY_MS = 1_000
 const STARTUP_GRACE_PERIOD_MS = 60_000
@@ -51,6 +52,10 @@ const WATCHED_PREFERENCES: Record<AutoBackupType, UnifiedPreferenceKeyType[]> = 
   s3: [
     'data.backup.s3.auto_sync',
     'data.backup.s3.endpoint',
+    'data.backup.s3.region',
+    'data.backup.s3.bucket',
+    'data.backup.s3.access_key_id',
+    'data.backup.s3.secret_access_key',
     'data.backup.s3.sync_interval',
     'data.backup.s3.sync_start'
   ],
@@ -186,6 +191,7 @@ const createScheduleState = (): ScheduleState => ({
 @Injectable('AutoBackupService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn([
+  'VaultService',
   'SchedulerService',
   'WindowManager',
   'ChannelManager',
@@ -284,6 +290,18 @@ export class AutoBackupService extends BaseService {
     })
   }
 
+  private firstIntervalStart(type: AutoBackupType, mode: ScheduleMode): number {
+    const cache = application.get('CacheService')
+    const starts = cache.getPersist(FIRST_INTERVAL_STARTS_KEY)
+    const start = starts[type]
+    const now = Date.now()
+    // Resume on launch, but give a newly configured schedule its full first interval.
+    if (mode === 'startup' && typeof start === 'number' && start <= now) return start
+
+    cache.setPersist(FIRST_INTERVAL_STARTS_KEY, { ...starts, [type]: now })
+    return now
+  }
+
   private restartSchedule(type: AutoBackupType, mode: ScheduleMode): void {
     const state = this.schedules[type]
     state.generation++
@@ -312,6 +330,10 @@ export class AutoBackupService extends BaseService {
       logger.debug('Automatic backup is disabled or incomplete', { type })
       return
     }
+    if (this.isBackupBlocked()) {
+      logger.warn('Automatic backup skipped because credential vault is unavailable', { type })
+      return
+    }
 
     let delay = delayOverride ?? INITIAL_DELAY_MS
     const useAnchor = delayOverride === undefined && mode !== 'immediate' && settings.startMinute !== null
@@ -334,10 +356,8 @@ export class AutoBackupService extends BaseService {
     if (delayOverride === undefined && mode === 'fromNow') {
       delay = settings.intervalMs
     } else if (delayOverride === undefined && (mode === 'startup' || mode === 'fromLastSyncTime')) {
-      const lastSyncTime = this.schedules[type].lastSyncTime
-      delay = lastSyncTime
-        ? Math.max(INITIAL_DELAY_MS, lastSyncTime + settings.intervalMs - Date.now())
-        : settings.intervalMs
+      const start = this.schedules[type].lastSyncTime ?? this.firstIntervalStart(type, mode)
+      delay = Math.max(INITIAL_DELAY_MS, start + settings.intervalMs - Date.now())
       if (mode === 'startup') {
         delay = Math.max(STARTUP_GRACE_PERIOD_MS, delay)
       }
@@ -618,7 +638,13 @@ export class AutoBackupService extends BaseService {
       return {
         enabled:
           preferenceService.get('data.backup.s3.auto_sync') &&
-          Boolean(preferenceService.get('data.backup.s3.endpoint')),
+          Boolean(
+            preferenceService.get('data.backup.s3.endpoint') &&
+            preferenceService.get('data.backup.s3.region') &&
+            preferenceService.get('data.backup.s3.bucket') &&
+            preferenceService.get('data.backup.s3.access_key_id') &&
+            preferenceService.get('data.backup.s3.secret_access_key')
+          ),
         intervalMinutes,
         intervalMs: intervalMinutes * 60_000,
         startMinute: normalizeStartMinute(preferenceService.get('data.backup.s3.sync_start'))
@@ -646,7 +672,12 @@ export class AutoBackupService extends BaseService {
     }
   }
 
+  private isBackupBlocked(): boolean {
+    return application.getExisting('VaultService')?.canAccessSecrets === false
+  }
+
   private isEnabled(type: AutoBackupType, generation: number): boolean {
+    if (this.isBackupBlocked()) return false
     const settings = this.getScheduleSettings(type)
     return this.isCurrent(type, generation) && settings.enabled && settings.intervalMs > 0
   }

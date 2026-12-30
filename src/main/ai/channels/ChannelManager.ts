@@ -32,7 +32,7 @@ type QrLogin = { owner: WindowId; requestId: string; dispose: () => void }
 
 @Injectable('ChannelManager')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['WindowManager', 'FileManager', 'PowerService'])
+@DependsOn(['WindowManager', 'FileManager', 'PowerService', 'VaultService'])
 export class ChannelManager extends BaseService {
   readonly registration = new ChannelRegistration()
   private readonly runtimes = new Map<string, ChannelRuntime>()
@@ -58,6 +58,13 @@ export class ChannelManager extends BaseService {
 
   protected async onReady(): Promise<void> {
     this.registerDisposable(application.get('PowerService').onResume(() => this.handleSystemResume()))
+    this.registerDisposable(
+      application.get('CacheService').subscribeSharedChange('network.online', (online, previous) => {
+        if (online && previous === false) {
+          for (const runtime of this.runtimes.values()) runtime.retryNow()
+        }
+      })
+    )
     await this.start()
   }
 
@@ -78,6 +85,7 @@ export class ChannelManager extends BaseService {
   }
 
   async start(): Promise<void> {
+    if (application.getExisting('VaultService')?.canAccessSecrets === false) return
     this.acceptingConnections = true
     let channels: ReturnType<typeof channelService.listChannels>
     try {
@@ -124,8 +132,9 @@ export class ChannelManager extends BaseService {
   }
 
   beginQrLogin(owner: WindowId | null, channelId: string, requestId: string): boolean {
+    application.getExisting('VaultService')?.assertWritable()
     if (!owner || !this.acceptingConnections || this.qrLogins.has(channelId)) return false
-    const channel = channelService.getChannel(channelId)
+    const channel = channelService.getChannelWithSecrets(channelId)
     const window = application.get('WindowManager').getWindow(owner)
     if (!window || window.isDestroyed() || !channel?.agentId || channel.isActive || !isQrLoginChannel(channel)) {
       return false
@@ -174,7 +183,7 @@ export class ChannelManager extends BaseService {
     } else if (event.type === 'wechat') {
       this.sendToRenderer('channel.wechat.qr_login', event.data)
     } else {
-      this.sendToRenderer('channel.feishu.qr_login', event.data)
+      this.sendToRenderer('channel.feishu.qr_login', { channelId, url, status, appId: event.data.appId })
     }
   }
 
@@ -215,7 +224,9 @@ export class ChannelManager extends BaseService {
   }
 
   private handleSystemResume(): void {
-    for (const runtime of this.runtimes.values()) runtime.adapter?.handleSystemResume()
+    for (const runtime of this.runtimes.values()) {
+      if (!runtime.adapter?.handleSystemResume()) runtime.retryNow()
+    }
   }
 
   private getOrCreateRuntime(channelId: string): ChannelRuntime {
@@ -239,8 +250,9 @@ export class ChannelManager extends BaseService {
   }
 
   private readDesired(channelId: string): ChannelRuntimeDesired {
-    if (!this.acceptingConnections) return { kind: 'disconnected' }
-    const channel = channelService.getChannel(channelId)
+    if (!this.acceptingConnections || application.getExisting('VaultService')?.canAccessSecrets === false)
+      return { kind: 'disconnected' }
+    const channel = channelService.getChannelWithSecrets(channelId)
     if (!channel?.isActive || !channel.agentId) return { kind: 'disconnected' }
     if (agentService.getLifecycleState(channel.agentId) !== 'active') return { kind: 'disconnected' }
     return { kind: 'connected', channel, agentId: channel.agentId }
@@ -325,7 +337,7 @@ export class ChannelManager extends BaseService {
 
   private saveCredentials(agentId: string, channelId: string, credentials: { appId: string; appSecret: string }): void {
     try {
-      const channel = channelService.getChannel(channelId)
+      const channel = channelService.getChannelWithSecrets(channelId)
       if (!channel || channel.agentId !== agentId) return
       const config = channel.config as ChannelConfig & Record<string, unknown>
       channelService.updateChannel(channelId, {

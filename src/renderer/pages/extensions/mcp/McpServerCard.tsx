@@ -22,6 +22,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
+import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import { useMcpServerTrust } from './useMcpServerTrust'
@@ -80,6 +81,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
   const handleToggleActive = useCallback(
     async (active: boolean) => {
+      if (server.sourcePluginEnabled === false) return
       let serverForUpdate = server
       if (active) {
         const trustedServer = await ensureServerTrusted(server)
@@ -308,7 +310,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
               aria-label={server.name}
               checked={server.isActive}
               key={server.id}
-              disabled={isLoading}
+              disabled={isLoading || server.sourcePluginEnabled === false}
               size="xs"
               onCheckedChange={handleToggleActive}
             />
@@ -354,11 +356,12 @@ const ActiveDot = ({
   $state,
   className,
   ...props
-}: React.ComponentPropsWithoutRef<'div'> & { $state: 'disabled' | 'connecting' | 'connected' | 'error' }) => (
+}: React.ComponentPropsWithoutRef<'div'> & { $state: McpRuntimeStatus['state'] }) => (
   <div
     className={cn(
       'size-1.5 shrink-0 rounded-full',
       $state === 'connected' && 'bg-success',
+      $state === 'ready' && 'bg-foreground',
       $state === 'connecting' && 'bg-warning',
       $state === 'error' && 'bg-error',
       $state === 'disabled' && 'bg-muted-foreground/30',

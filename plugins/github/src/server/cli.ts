@@ -150,7 +150,11 @@ function runExecFile(
         )
       }
     )
-    if (opts.input !== undefined) child.stdin?.end(opts.input)
+    if (opts.input !== undefined) {
+      // The exit status reports early exits; an unhandled stdin EPIPE must not escape.
+      child.stdin?.on('error', () => undefined)
+      child.stdin?.end(opts.input)
+    }
   })
 }
 
@@ -171,6 +175,8 @@ function runSpawnStreaming(
     })
 
     if (opts.input !== undefined) {
+      // The exit status reports early exits; an unhandled stdin EPIPE must not escape.
+      child.stdin?.on('error', () => undefined)
       child.stdin?.end(opts.input)
     }
 
@@ -331,7 +337,7 @@ function runSpawnStreaming(
       if (!text) return
       stderr += text
       if (stderr.length > MAX_STREAM_STDERR_BYTES * 2) {
-        stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES)
+        stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES).replace(/^[\uDC00-\uDFFF]/, '')
       }
       opts.onStderrChunk?.(text)
     })
@@ -364,7 +370,7 @@ function runSpawnStreaming(
       if (remainingStderr) {
         stderr += remainingStderr
         if (stderr.length > MAX_STREAM_STDERR_BYTES * 2) {
-          stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES)
+          stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES).replace(/^[\uDC00-\uDFFF]/, '')
         }
         opts.onStderrChunk?.(remainingStderr)
       }

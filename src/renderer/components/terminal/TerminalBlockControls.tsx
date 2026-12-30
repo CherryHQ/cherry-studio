@@ -13,9 +13,10 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import type { TerminalBlockSummary } from '@shared/types/terminal'
+import type { TerminalBlockLayout } from '@shared/utils/terminalBlockLayout'
 
 import CopyButton from '../CopyButton'
-import { terminalBlockHeaders, type TerminalBlockLayout, type terminalBlockNavigation } from './terminalBlockLayout'
+import { terminalBlockHeaders, type terminalBlockNavigation } from './terminalBlockLayout'
 
 function TerminalBlockDuration({ timing }: { timing: NonNullable<TerminalBlockSummary['timing']> }) {
   const { t, i18n } = useTranslation()

@@ -2,28 +2,26 @@ import type { CallToolResult } from '@modelcontextprotocol/client'
 import * as z from 'zod'
 
 import { application } from '@application'
+import type {
+  McpEventDeliveryMode,
+  McpEventPermissionProfile,
+  McpEventSubscriptionReasonCode,
+  McpEventSubscriptionScope,
+  McpEventSubscriptionStatus,
+  McpEventSubscriptionSummary,
+  McpTaskDetail,
+  McpTaskStatus,
+  McpTaskSummary,
+  McpEventSubscriptionLifecycle
+} from '@cherrystudio/protocol/domain/mcp'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import type { JobRow } from '@data/db/schemas/job'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { JOB_PROGRESS_KEY_PREFIX } from '@main/core/job/types'
 import type { JobScheduleSnapshot, JobSnapshot } from '@shared/data/api/schemas/jobs'
-import {
-  MCP_EVENTS_CIRCUIT_BREAKER_LIMIT,
-  McpEventDeliveryModeSchema,
-  McpEventSubscriptionLifecycleSchema,
-  McpEventSubscriptionReasonCodeSchema
-} from '@shared/types/mcpEvents'
-import type {
-  McpEventDeliveryMode,
-  McpEventPermissionProfile,
-  McpEventSubscriptionLifecycle,
-  McpEventSubscriptionReasonCode,
-  McpEventSubscriptionScope,
-  McpEventSubscriptionStatus,
-  McpEventSubscriptionSummary
-} from '@shared/types/mcpEvents'
-import type { McpTaskDetail, McpTaskStatus, McpTaskSummary } from '@shared/types/mcpTasks'
+import { McpEventDeliveryModeSchema } from '@shared/data/api/schemas/mcpAutomations'
+import { MCP_EVENTS_CIRCUIT_BREAKER_LIMIT } from '@shared/utils/mcp'
 
 export const MCP_TASK_JOB_TYPE = 'mcp.task' as const
 export const MCP_EVENT_SCHEDULE_TYPE = 'mcp.event' as const
@@ -32,16 +30,12 @@ export const MCP_EVENT_TRIGGER_DRIVER = 'mcp_event' as const
 export const CHERRY_INTERNAL_EVENTS_SERVER_ID = 'cherry-tools' as const
 export const CHERRY_INTERNAL_EVENTS_SERVER_KEY = 'internal:cherry-tools:1' as const
 
-export interface McpTaskJobInput {
-  serverId: string
-  serverName: string
+export interface McpTaskJobInput extends Pick<
+  McpTaskSummary,
+  'serverId' | 'serverName' | 'remoteTaskId' | 'toolName' | 'agentId' | 'sessionId' | 'topicId' | 'ttlMs'
+> {
   serverKey: string
-  remoteTaskId: string
-  toolName: string
-  agentId: string | null
-  sessionId: string | null
-  topicId: string | null
-  ttlMs: number | null
+  hostedMountKey?: string
 }
 
 export interface McpTaskJobMetadata extends Record<string, unknown> {
@@ -62,41 +56,35 @@ export interface McpTaskJobMetadata extends Record<string, unknown> {
   lastRemoteUpdatedAtMs?: number | null
 }
 
-export interface McpTaskRecord {
-  id: string
-  serverId: string
-  serverName: string
+export interface McpTaskRecord extends McpTaskDetail {
   serverKey: string
-  remoteTaskId: string
-  toolName: string
-  agentId: string | null
-  sessionId: string | null
-  topicId: string | null
-  status: McpTaskStatus
-  statusMessage: string | null
-  pollIntervalMs: number | null
-  ttlMs: number | null
-  expiresAt: number | null
-  pendingInputRequests: Record<string, unknown> | null
+  hostedMountKey?: string
   fulfilledInputKeys: Record<string, string> | null
-  questionDigest: string | null
   result: CallToolResult | null
-  errorText: string | null
-  detached: boolean
   inProcess: boolean
   cancelRequestedAt: number | null
   pendingWakeStatus: string | null
   wakeSentAt: number | null
   lastWokeStatus: string | null
   lastRemoteUpdatedAtMs: number | null
-  createdAt: number
-  updatedAt: number
 }
 
 export interface McpEventPendingBatch {
   events: Array<{ eventId: string; timestamp?: string; data?: unknown }>
   truncated: boolean
 }
+
+const McpEventSubscriptionLifecycleSchema = z.enum([
+  'once',
+  'ttl',
+  'manual',
+  'persistent'
+]) satisfies z.ZodType<McpEventSubscriptionLifecycle>
+const McpEventSubscriptionReasonCodeSchema = z.enum([
+  'kill_switch',
+  'server_changed',
+  'circuit_breaker'
+]) satisfies z.ZodType<McpEventSubscriptionReasonCode>
 
 export const McpEventTriggerConfigSchema = z.strictObject({
   serverId: z.string().min(1),
@@ -121,6 +109,7 @@ export interface McpEventScheduleTemplate {
 }
 
 export interface McpEventScheduleMetadata extends Record<string, unknown> {
+  hostedDescriptor?: string
   status: McpEventSubscriptionStatus
   lastError: string | null
   lastErrorCode?: McpEventSubscriptionReasonCode | null
@@ -131,34 +120,14 @@ export interface McpEventScheduleMetadata extends Record<string, unknown> {
   pendingBatch: McpEventPendingBatch | null
 }
 
-export interface ProjectedMcpEventRecord {
-  id: string
-  scope: McpEventSubscriptionScope
-  agentId: string
-  sessionId: string | null
-  serverId: string
-  serverName: string
+export interface ProjectedMcpEventRecord extends McpEventSubscriptionSummary {
+  hostedDescriptor?: string
   serverKey: string
-  eventName: string
   arguments: Record<string, unknown> | null
-  deliveryMode: McpEventDeliveryMode
   supportedDeliveryModes: McpEventDeliveryMode[]
-  lifecycle: McpEventSubscriptionLifecycle
-  expiresAt: number | null
-  debounceMs: number
-  instruction: string
-  reuseSession: boolean
-  permissionProfile: McpEventPermissionProfile
   cursor: string | null
   recentEventIds: string[]
   pendingBatch: McpEventPendingBatch | null
-  consecutiveAutoFires: number
-  status: McpEventSubscriptionStatus
-  lastError: string | null
-  lastErrorCode: McpEventSubscriptionReasonCode | null
-  lastFiredAt: number | null
-  createdAt: number
-  updatedAt: number
 }
 
 function toTimestampMs(value: number | string | null | undefined): number {
@@ -168,6 +137,11 @@ function toTimestampMs(value: number | string | null | undefined): number {
     if (Number.isFinite(parsed)) return parsed
   }
   return Date.now()
+}
+
+/** Desktop task cards can originate in an untrusted tool result. A hosted job ID alone is insufficient. */
+export function matchesTaskSession(record: McpTaskRecord, sessionId?: string): boolean {
+  return sessionId === undefined ? !record.hostedMountKey : record.sessionId === sessionId
 }
 
 export function isTerminalMcpTaskStatus(status: McpTaskStatus): boolean {
@@ -262,6 +236,7 @@ export function jobToMcpTaskRecord(
     serverId: input.serverId,
     serverName: input.serverName,
     serverKey: input.serverKey,
+    ...(typeof input.hostedMountKey === 'string' && { hostedMountKey: input.hostedMountKey }),
     remoteTaskId: input.remoteTaskId,
     toolName: input.toolName,
     agentId: typeof input.agentId === 'string' ? input.agentId : null,
@@ -391,6 +366,7 @@ export function readMcpEventScheduleMetadata(
       typeof raw.consecutiveAutoFires === 'number' && Number.isFinite(raw.consecutiveAutoFires)
         ? raw.consecutiveAutoFires
         : 0,
+    ...(typeof raw.hostedDescriptor === 'string' && { hostedDescriptor: raw.hostedDescriptor }),
     serverKey: typeof raw.serverKey === 'string' ? raw.serverKey : '',
     cursor: typeof raw.cursor === 'string' ? raw.cursor : null,
     recentEventIds: Array.isArray(raw.recentEventIds)
@@ -438,6 +414,7 @@ export function projectMcpEventRecord(schedule: JobScheduleSnapshot): ProjectedM
     sessionId: tmpl.sessionId,
     serverId: config.serverId,
     serverName: tmpl.serverName || config.serverId,
+    ...(meta.hostedDescriptor && { hostedDescriptor: meta.hostedDescriptor }),
     serverKey: meta.serverKey || (isInternal ? CHERRY_INTERNAL_EVENTS_SERVER_KEY : ''),
     eventName: config.eventName,
     arguments: config.arguments ?? null,
@@ -520,7 +497,7 @@ export class McpAutomationReadService {
     for (const job of snapshots) {
       const record = jobToMcpTaskRecord(job, readCachedTaskStatusMessage(job.id))
       if (!record) continue
-      if (filter?.sessionId !== undefined && record.sessionId !== filter.sessionId) continue
+      if (!matchesTaskSession(record, filter?.sessionId)) continue
       if (filter?.topicId !== undefined && record.topicId !== filter.topicId) continue
       if (filter?.status !== undefined && record.status !== filter.status) continue
       if (!filter?.includeTerminal && filter?.status === undefined && isTerminalMcpTaskStatus(record.status)) continue
@@ -536,7 +513,7 @@ export class McpAutomationReadService {
     if (!snap) return null
     const record = jobToMcpTaskRecord(snap, readCachedTaskStatusMessage(taskId))
     if (!record) return null
-    if (opts?.sessionId !== undefined && record.sessionId !== opts.sessionId) return null
+    if (!matchesTaskSession(record, opts?.sessionId)) return null
     return rowToMcpTaskDetail(record)
   }
 

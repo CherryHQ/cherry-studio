@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CITATION_SNIPPET_MAX_CHARS } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 vi.mock('@logger', () => ({
@@ -177,6 +178,17 @@ describe('trimOversizedToolOutputs', () => {
       expect(skeleton[0]).toMatchObject({ id: 'cite-0', url: 'https://a.example', title: 'A' })
       // The under-threshold entity keeps its full text.
       expect(skeleton[1]).toEqual(items[1])
+    })
+
+    it('keeps a well-formed snippet when the boundary splits a surrogate pair', async () => {
+      registryGetAllMock.mockReturnValue([{ name: 'run_cmd', codec }])
+      const content = `${'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 1)}😀${'x'.repeat(THRESHOLD)}`
+      const [trimmed] = await trimOversizedToolOutputs([toolPart([{ id: 'cite-0', content }])])
+
+      const ref = (trimmed as { output: { $persistedToolOutput: Record<string, unknown> } }).output.$persistedToolOutput
+      const skeleton = ref.skeleton as Array<{ content: string }>
+      expect(skeleton[0].content).toBe(`${'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 1)}…`)
+      expect(skeleton[0].content.isWellFormed()).toBe(true)
     })
 
     it('applies even when the tool is truncatable:false (persist-only echo trim)', async () => {

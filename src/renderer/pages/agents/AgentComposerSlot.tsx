@@ -9,12 +9,11 @@ import AgentComposer, {
   MissingAgentHomeComposer
 } from '@renderer/components/composer/variants/AgentComposer'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 
 import { ClaudeCodeDownloadStatus } from './ClaudeCodeDownloadStatus'
@@ -24,16 +23,12 @@ import { useClaudeCodeBinary } from './useClaudeCodeBinary'
 
 interface AgentComposerSlotProps {
   agentId?: string
-  activeAgent?: GetAgentResponse
-  activeModel?: Model
-  workspaceWarning?: string
+  agentType?: GetAgentResponse['type']
   isMultiSelectMode: boolean
-  session: AgentSessionEntity
   sessionId: string
   sendMessage: AgentChatRuntimeState['sendMessage']
   stop: AgentChatRuntimeState['stop']
   isStreaming: boolean
-  messages?: readonly CherryUIMessage[]
   sendDisabled: boolean
   onAgentChange?: (agentId: string | null) => void | Promise<void>
   agentChanging?: boolean
@@ -46,23 +41,18 @@ interface AgentComposerSlotProps {
   cancelEditing: () => void
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
   steerWhileBusy?: boolean
-  providerQuotaExhausted?: boolean
   aboveControls?: ReactNode
   belowControls?: ReactNode
 }
 
 function AgentComposerSlot({
   agentId,
-  activeAgent,
-  activeModel,
-  workspaceWarning,
+  agentType,
   isMultiSelectMode,
-  session,
   sessionId,
   sendMessage,
   stop,
   isStreaming,
-  messages,
   sendDisabled,
   onAgentChange,
   agentChanging,
@@ -75,13 +65,14 @@ function AgentComposerSlot({
   cancelEditing,
   resendEditedMessage,
   steerWhileBusy,
-  providerQuotaExhausted,
   aboveControls,
   belowControls
 }: AgentComposerSlotProps) {
   const streamTopic = useAgentSessionStreamTopic(sessionId)
-  const binary = useClaudeCodeBinary(activeAgent?.type === 'claude-code')
-  const compactWhenSingleLine = useRightPanelPresentationMaximized()
+  const binary = useClaudeCodeBinary(agentType === 'claude-code')
+  const maximized = useRightPanelPresentationMaximized()
+  const minimalHome = useIsMinimalHome()
+  const compactWhenSingleLine = maximized || minimalHome
   const rightPaneActions = useOptionalAgentRightPaneActions()
   const { t } = useTranslation()
   const [queuedEdit, setQueuedEdit] = useState<{
@@ -171,27 +162,22 @@ function AgentComposerSlot({
       <AgentComposer
         agentId={agentId}
         sessionId={sessionId}
-        sessionOverride={session}
-        resolvedAgent={activeAgent}
-        resolvedModel={activeModel}
-        resolvedWorkspaceWarning={workspaceWarning ?? null}
         externalContextControls
         canChangeModel={!isEditing}
         onModelSelect={onModelSelect}
         sendMessage={isEditing ? (isQueuedEdit ? saveQueuedEdit : resendEditedMessage) : sendMessage}
         stop={stop}
         isStreaming={!isEditing && isStreaming}
-        messages={isEditing ? undefined : messages}
         sendDisabled={binary.blocked || sendDisabled || (isEditing && !isQueuedEdit && (isStreaming || editBusy))}
         onCreateEmptySession={isEditing ? undefined : onCreateEmptySession}
         compactWhenSingleLine={compactWhenSingleLine}
         previewInputFile={
           rightPaneActions?.canPreviewInputFileInRightPane ? rightPaneActions.previewInputFileInRightPane : undefined
         }
+        onLocateFileRange={rightPaneActions?.canOpenArtifactFile ? rightPaneActions.openArtifactFile : undefined}
         launchOptions={isEditing ? editLaunchOptions : composerLaunchOptions}
         onEditQueuedFollowup={editing ? undefined : startQueuedEdit}
         steerWhileBusy={steerWhileBusy}
-        providerQuotaExhausted={!isEditing && providerQuotaExhausted}
         aboveControls={isEditing ? undefined : aboveControls}
         belowControls={isEditing ? undefined : belowControls}
       />

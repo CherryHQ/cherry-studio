@@ -1,7 +1,7 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
+import { Activity, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
@@ -10,6 +10,8 @@ import { getAgentDraftCacheKey } from '@renderer/components/composer/variants/ag
 import { useCommandHandler } from '@renderer/hooks/command'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+
+vi.unmock('@cherrystudio/ui')
 
 const agentPageMocks = vi.hoisted(() => ({
   historyOnActiveRecordChange: undefined as ((sessionId: string | null) => void) | undefined,
@@ -312,11 +314,12 @@ vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
   )
 }))
 
-vi.mock('@renderer/hooks/tab', () => {
+vi.mock('@renderer/hooks/tab', async (importOriginal) => {
   const updateTab = (_id: string, updates: { metadata: Record<string, unknown> }) => {
     agentPageMocks.tabMetadata = updates.metadata
   }
   return {
+    ...(await importOriginal<typeof TabHooks>()),
     useCloseConversationTabs: () => agentPageMocks.closeConversationTabs,
     useCurrentTab: () => ({
       id: 'agent-tab',
@@ -359,7 +362,7 @@ vi.mock('react-i18next', () => {
       init: vi.fn(),
       type: '3rdParty'
     },
-    useTranslation: () => ({ t })
+    useTranslation: () => ({ t, i18n: { language: 'en-US' } })
   }
 })
 
@@ -380,6 +383,7 @@ vi.mock('../AgentChat', () => {
       resourcePaneCount,
       resourcePane,
       showResourceListControls,
+      minimalSessionListButton,
       onSidebarToggle,
       sessionPaneOpen,
       onSessionPaneOpenChange,
@@ -410,6 +414,7 @@ vi.mock('../AgentChat', () => {
       resourcePaneCount?: { label: string; count: number }
       resourcePane?: { node?: ReactNode; label?: string } | null
       showResourceListControls?: boolean
+      minimalSessionListButton?: ReactNode
       onSidebarToggle?: () => void
       sessionPaneOpen?: boolean
       onSessionPaneOpenChange?: (open: boolean) => void
@@ -496,7 +501,8 @@ vi.mock('../AgentChat', () => {
             Collapse pane
           </button>
         )}
-        {pane}
+        {minimalSessionListButton}
+        {(!minimalSessionListButton || paneOpen) && pane}
         {resourcePane?.node}
         {centerSurface && (
           <section data-testid="agent-conversation-page-shell">
@@ -530,6 +536,7 @@ vi.mock('../AgentSidePanel', () => ({
     onOpenHistoryRecords,
     onSetPanePosition,
     onCreateSession,
+    minimalNavigation,
     onShowMissingAgentSelection,
     revealRequest,
     setActiveSessionId
@@ -542,6 +549,9 @@ vi.mock('../AgentSidePanel', () => ({
         data-history-active={String(Boolean(historyRecordsActive))}
         data-reveal-request={JSON.stringify(revealRequest ?? null)}
         data-testid="agent-side-panel">
+        <button type="button" onClick={() => void minimalNavigation.openLatestSession('agent-b')}>
+          Start with agent B
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -723,7 +733,9 @@ vi.mock('@renderer/components/history/HistoryRecordsView', () => ({
   }
 }))
 
-import { useTabSelfVisuals } from '@renderer/hooks/tab'
+import type * as TabHooks from '@renderer/hooks/tab'
+import { TabIdContext, useTabSelfVisuals } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 
@@ -823,6 +835,79 @@ describe('AgentPage', () => {
     ipcMocks.request.mockReset()
     ipcMocks.request.mockResolvedValue(undefined)
   })
+
+  it('opens the current agent’s conversations from the header with the sidebar closed', async () => {
+    const user = userEvent.setup()
+    const selected = { ...agentPageMocks.persistedSession, id: 'session-initial', name: 'Current conversation' }
+    const older = { ...selected, id: 'older', name: 'Earlier conversation' }
+    agentPageMocks.classicLayoutSessions = [
+      selected,
+      older,
+      { ...older, id: 'unrelated', agentId: 'agent-b', name: 'Another agent conversation' }
+    ]
+    activeSessionMocks.session = selected
+    activeSessionMocks.sessionSource = 'query'
+    render(
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>
+        <TabIdContext value="agent-tab">
+          <AgentPage />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Collapse pane' }))
+    expect(screen.queryByTestId('agent-side-panel')).not.toBeInTheDocument()
+    const trigger = screen.getByRole('button', { name: 'minimal.session_list' })
+    await user.click(trigger)
+    const drawer = await screen.findByRole('dialog', { name: 'minimal.session_list Agent A' })
+    expect(within(drawer).getByRole('button', { name: 'Current conversation', pressed: true })).toBeVisible()
+    expect(within(drawer).getByRole('button', { name: 'Earlier conversation' })).toBeVisible()
+    expect(within(drawer).queryByRole('button', { name: 'Another agent conversation' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(drawer).not.toBeInTheDocument())
+    expect(trigger).toHaveFocus()
+  })
+
+  it('preserves the manually collapsed minimal sidebar when its home becomes visible again', () => {
+    const home = (visible: boolean) => (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>
+        <Activity mode={visible ? 'visible' : 'hidden'}>
+          <TabIdContext value="agent-tab">
+            <AgentPage />
+          </TabIdContext>
+        </Activity>
+      </MinimalModeContext>
+    )
+    const { rerender } = render(home(true))
+    expect(screen.getByTestId('pane-open')).toHaveTextContent('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse pane' }))
+    expect(screen.getByTestId('pane-open')).toHaveTextContent('false')
+    rerender(home(false))
+    rerender(home(true))
+    expect(screen.getByTestId('pane-open')).toHaveTextContent('false')
+  })
+
+  it.each([
+    { agentId: 'agent-a', expected: { type: AGENT_WORKSPACE_TYPE.SYSTEM } },
+    { agentId: 'agent-b', expected: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: 'workspace-a' } }
+  ])(
+    'only inherits the visible workspace for the same agent in minimal mode (from $agentId to agent-b)',
+    async ({ agentId, expected }) => {
+      activeSessionMocks.session = { ...agentPageMocks.persistedSession, id: 'session-initial', agentId }
+      activeSessionMocks.sessionSource = 'query'
+      agentPageMocks.sessionDisplayMode = 'agent'
+      render(
+        <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>
+          <TabIdContext value="agent-tab">
+            <AgentPage />
+          </TabIdContext>
+        </MinimalModeContext>
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Start with agent B' }))
+      await waitFor(() => expect(agentPageMocks.reuseOrCreateSession).toHaveBeenCalledWith('agent-b', expected))
+      expect(screen.getByTestId('session-pane-open')).toHaveTextContent('undefined')
+    }
+  )
 
   it('uses a prepared feedback session as a transient launch and skips the normal resume path', async () => {
     // Opening must not depend on Cherry Support already being present in the renderer's stale Agent list.
@@ -1524,7 +1609,7 @@ describe('AgentPage', () => {
         }
       })
     )
-    expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-picker')
+    await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-picker'))
     expect(screen.getByTestId('active-session')).toHaveTextContent('session-picker')
     expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('false')
   })
@@ -2502,6 +2587,40 @@ describe('AgentPage', () => {
       id: 'session-1',
       agentId: 'agent-a',
       name: 'Session 1',
+      workspaceId: agentPageMocks.workspace.id,
+      workspace: agentPageMocks.workspace
+    }
+    activeSessionMocks.sessionSource = 'query'
+
+    render(<AgentPage />)
+
+    expect(vi.mocked(useTabSelfVisuals)).toHaveBeenLastCalledWith(expect.objectContaining(expected))
+  })
+
+  it.each([
+    [
+      'preset local agent',
+      {
+        id: 'agent-local',
+        type: 'local',
+        model: null,
+        name: 'Google Antigravity',
+        localRuntime: { enabled: true, presetId: 'antigravity-acp' }
+      },
+      { emoji: undefined, icon: 'cli:antigravity-cli' }
+    ],
+    [
+      'custom local agent without preset',
+      { id: 'agent-custom-local', type: 'local', model: null, name: 'Custom ACP', localRuntime: { enabled: true } },
+      { emoji: undefined, icon: 'cli:' }
+    ]
+  ])('labels the Work tab with the local agent avatar for a %s', (_label, agent, expected) => {
+    agentPageMocks.routeSearch = { sessionId: 'session-local' }
+    agentPageMocks.agents = [agent as never]
+    activeSessionMocks.session = {
+      id: 'session-local',
+      agentId: agent.id,
+      name: 'Local Session',
       workspaceId: agentPageMocks.workspace.id,
       workspace: agentPageMocks.workspace
     }

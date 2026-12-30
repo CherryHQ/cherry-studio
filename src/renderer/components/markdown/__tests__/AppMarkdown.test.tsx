@@ -1,8 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { Components } from 'streamdown'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { Components } from '@cherrystudio/ui'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { StreamStartContext, StreamText } from '@renderer/components/StreamText'
@@ -158,7 +158,7 @@ After`}</AppMarkdown>
     expect(screen.queryByRole('link')).toBeNull()
   })
 
-  it('renders a bare image URL as an image during animated streaming', () => {
+  it('renders a bare image URL as an image during streaming', () => {
     const { container } = render(<AppMarkdown isStreaming>{'https://example.com/图片.png'}</AppMarkdown>)
     expect(container.querySelector('img')).toHaveAttribute('src', 'https://example.com/%E5%9B%BE%E7%89%87.png')
     expect(screen.queryByRole('link')).toBeNull()

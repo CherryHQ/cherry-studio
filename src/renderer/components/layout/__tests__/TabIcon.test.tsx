@@ -42,8 +42,8 @@ it('shows the Archive glyph on the Archive tab', () => {
   expect(container.querySelector('svg.lucide-archive')).toBeInTheDocument()
 })
 
-it('uses the sidebar glyph for the phone remote tab', () => {
-  const tab: Tab = { id: 'phone-remote', type: 'route', url: '/app/phone-remote', title: 'Phone Remote' }
+it('uses the sidebar glyph for the Mobile tab', () => {
+  const tab: Tab = { id: 'phone-remote', type: 'route', url: '/app/phone-remote', title: 'Mobile' }
   const tabIcon = render(<TabIcon tab={tab} size={16} />)
   const sidebarIcon = render(<SidebarIcon icon="phone_remote" size={16} />)
 
@@ -98,6 +98,19 @@ it('renders CLI Web UI tabs with a local circular icon at the tab size, without 
   expect(container.querySelector('img')).not.toBeInTheDocument()
   expect(container.querySelector('[data-slot="cli-icon"] svg')).toBeInTheDocument()
   expect(container.querySelector('[data-slot="cli-icon"]')).toHaveStyle({ width: '16px', height: '16px' })
+})
+
+it('renders custom local agent tabs with the terminal avatar fallback instead of the route icon', () => {
+  const tab: Tab = {
+    id: 'custom-local',
+    type: 'route',
+    url: '/app/agents?sessionId=session-1',
+    title: 'Custom Local',
+    icon: 'cli:'
+  }
+  const { container } = render(<TabIcon tab={tab} size={14} />)
+  expect(container.querySelector('svg.lucide-terminal')).toBeInTheDocument()
+  expect(container.querySelector('svg.lucide-mouse-pointer-click')).not.toBeInTheDocument()
 })
 
 // Catches a chat tab showing a broken image instead of the assistant's saved emoji.

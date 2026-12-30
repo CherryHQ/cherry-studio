@@ -72,6 +72,38 @@ describe('AgentSessionMessageBackend', () => {
     })
   })
 
+  it.each([
+    ['records the model a Cherry Cloud Auto turn answered on', true],
+    ['keeps the Auto snapshot when no attempt answered', false]
+  ])('%s', async (_case, answers) => {
+    const messageSnapshot = {
+      id: 'agent',
+      name: 'Cherry Assistant',
+      model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+    }
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { id: assistantMessageId, role: 'assistant', status: 'pending', data: {}, messageSnapshot }
+    })
+    const backend = new AgentSessionMessageBackend({ sessionId, assistantMessageId })
+    const listener = new PersistenceListener({ topicId: 'agent-session:session-1', backend, onPersistFailed: vi.fn() })
+    const answeredModel = { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+
+    await listener.onDone({
+      status: 'success',
+      finalMessage: {
+        id: assistantMessageId,
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'Done' }],
+        ...(answers && { metadata: { answeredModel } })
+      }
+    })
+
+    expect(agentSessionMessageService.getSessionMessage(sessionId, assistantMessageId).messageSnapshot).toEqual(
+      answers ? { ...messageSnapshot, answeredModel } : messageSnapshot
+    )
+  })
+
   it('persists a cost reported before messages existed when the first assistant reply settles', async () => {
     const snapshot = { nativeSessionId: 'native-session', reportedAt: 1, cost: { amount: 0, currency: 'JPY' } }
     const backend = new AgentSessionMessageBackend({ sessionId, assistantMessageId, localSessionCost: () => snapshot })

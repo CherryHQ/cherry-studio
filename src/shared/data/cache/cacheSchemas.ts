@@ -3,7 +3,7 @@ import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups
 import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
 import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
-import type { LocalAgentSessionOverrides } from '@shared/ai/localAgent'
+import type { LocalAgentPreset, LocalAgentSessionOverrides } from '@shared/ai/localAgent'
 import type {
   AiUsageRecordListSortBy,
   AiUsageRecordScope,
@@ -169,9 +169,12 @@ export type UseCacheSchema = {
     hiddenTerminalIds: string[]
     selectedTerminalId: string | null
   }
+  // Per-session workbench maximized presentation state. Renderer memory only; app restart discards it.
+  'agent.workbench.maximized.${sessionId}': CacheValueTypes.AgentWorkbenchSessionMaximizedState | null
   // Detached Chat/Agent windows keep pane state within their renderer process. These values are
   // seeded from the matching persisted preference but never sync back to the main window.
   'ui.window.chat.sidebar.width': number
+  'ui.window.chat.browser_pane.width': number | null
   'ui.window.chat.artifact_pane.width': number
   'ui.window.chat.resource_pane.width': number
   'ui.window.chat.profile_pane.width': number
@@ -288,7 +291,9 @@ export const DefaultUseCache: UseCacheSchema = {
     hiddenTerminalIds: [],
     selectedTerminalId: null
   },
+  'agent.workbench.maximized.${sessionId}': null,
   'ui.window.chat.sidebar.width': 275,
+  'ui.window.chat.browser_pane.width': null,
   'ui.window.chat.artifact_pane.width': 460,
   'ui.window.chat.resource_pane.width': 275,
   'ui.window.chat.profile_pane.width': 360,
@@ -376,8 +381,9 @@ export type SharedCacheSchema = {
   'agent.session.goal.${sessionId}': AgentSessionGoal | null
   'agent.session.stream_topic.${sessionId}': string | null
   'agent.session.followups.${topicId}': AgentSessionFollowupQueue
-  'agent.session.closing.${sessionId}': boolean
+  'agent.session.readiness.${sessionId}': CacheValueTypes.CacheAgentSessionReadiness
   'agent.session.api_retry.${sessionId}': CacheValueTypes.CacheAgentSessionApiRetryState
+  'agent.session.local_model.${sessionId}': { requestId: string; percent?: number } | null
   'agent.session.cost.${sessionId}': CacheValueTypes.CacheAgentSessionCost
   'agent.session.context_usage.${sessionId}': CacheValueTypes.CacheAgentSessionContextUsage
   'agent.session.slash_commands.${sessionId}': CacheValueTypes.CacheAgentSessionSlashCommands
@@ -393,6 +399,7 @@ export type SharedCacheSchema = {
   'feature.openclaw.gateway_status': CacheValueTypes.OpenClawGatewayStatus
   'feature.deepseek_harness.status': ManagedToolStatusState
   'feature.local_agent.web_ui.status': Record<string, ManagedToolStatusState>
+  'feature.local_agent.installing': Partial<Record<LocalAgentPreset['id'], { targetVersion?: string }>>
   'feature.codebuddy.web_ui.status': CodeBuddyWebUiStatus
   'feature.hermes_dashboard.status': ManagedToolStatusState
   // API gateway  runtime running state.
@@ -455,6 +462,8 @@ export type SharedCacheSchema = {
   'file_processing.task.${taskId}': FileProcessingTask | null
   // Per-session Agent Workbench tab layout synced across windows and mirrored into MainPersistCache.
   'agent.workbench.tab_groups.${sessionId}': CacheValueTypes.AgentWorkbenchSessionTabGroups | null
+  // Per-key disposable cross-window memory cache partitioned by hex-encoded pluginId and entryKey.
+  'plugin.ui_shared_cache.${pluginId}.${entryKey}': unknown
 }
 
 export const DefaultSharedCache: SharedCacheSchema = {
@@ -479,8 +488,9 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'agent.session.goal.${sessionId}': null,
   'agent.session.stream_topic.${sessionId}': null,
   'agent.session.followups.${topicId}': { items: [], paused: false },
-  'agent.session.closing.${sessionId}': false,
+  'agent.session.readiness.${sessionId}': { busy: false },
   'agent.session.api_retry.${sessionId}': null,
+  'agent.session.local_model.${sessionId}': null,
   'agent.session.cost.${sessionId}': null,
   'agent.session.context_usage.${sessionId}': null,
   'agent.session.slash_commands.${sessionId}': null,
@@ -496,6 +506,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.openclaw.gateway_status': 'stopped',
   'feature.deepseek_harness.status': { status: 'stopped' },
   'feature.local_agent.web_ui.status': {},
+  'feature.local_agent.installing': {},
   'feature.codebuddy.web_ui.status': { status: 'stopped', owned: false },
   'feature.hermes_dashboard.status': { status: 'stopped' },
   'feature.api_gateway.running': false,
@@ -524,7 +535,8 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'knowledge.item.reindex_blocked.${itemId}': null,
   'knowledge.item.file_processing_progress.${itemId}': null,
   'file_processing.task.${taskId}': null,
-  'agent.workbench.tab_groups.${sessionId}': null
+  'agent.workbench.tab_groups.${sessionId}': null,
+  'plugin.ui_shared_cache.${pluginId}.${entryKey}': undefined
 }
 
 /**
@@ -550,6 +562,8 @@ export type RendererPersistCacheSchema = {
   'ui.sidebar.last_visible_width': number
   'ui.chat.sidebar.width': number
   'ui.chat.artifact_pane.width': number
+  // A null browser width uses the current shell width until the user resizes the pane.
+  'ui.chat.browser_pane.width': number | null
   // Right-pane width for the topic/session list tab. Separate from the artifact pane's key so a
   // width dragged for an artifact never widens the list (and vice versa).
   'ui.chat.resource_pane.width': number
@@ -590,6 +604,14 @@ export type RendererPersistCacheSchema = {
   'ui.agent.file_pane.unpinned_tree_workspaces': string[]
   // File tree column width in a wide Agent file pane, in pixels.
   'ui.agent.file_pane.tree_width': number
+  // Workspace paths whose changed-files tree is unpinned in a wide Agent diff pane; absent means pinned.
+  'ui.agent.diff_pane.unpinned_tree_workspaces': string[]
+  // Changed-files tree column width in a wide Agent diff pane, in pixels.
+  'ui.agent.diff_pane.tree_width': number
+  // Sticky global fallback diff scope preference for new sessions without a remembered scope.
+  'ui.agent.diff_pane.last_scope_preference': CacheValueTypes.DiffScopePreference | null
+  // Bounded per-session diff review continuity (selected scope, search query, and content-keyed reviewed files).
+  'ui.agent.diff_pane.session_review_state': CacheValueTypes.DiffSessionReviewStateMap
   'settings.provider.last_selected_provider_id': string | null
   'settings.provider.filter_mode': 'all' | 'agent' | 'enabled' | 'disabled'
   'settings.skills.enabled_only': boolean
@@ -630,6 +652,9 @@ export type RendererPersistCacheSchema = {
   // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
   // keeps offering them as locked rows after sign-out.
   'ui.cherry_cloud.plan_models': CherryCloudPlanModel[]
+  // A paid plan activation waiting for its first Auto policy read, with the chat, translate and quick assistant
+  // defaults seen at activation; losing it only skips one silent switch to Auto.
+  'feature.cherry_cloud.pending_auto_default': { accountId: string; defaultModelIds: Array<string | null> } | null
   // Disposable plugin UI persist cache partitioned by pluginId -> key.
   'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
 }
@@ -651,6 +676,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.sidebar.last_visible_width': DEFAULT_SIDEBAR_ICON_WIDTH,
   'ui.sidebar.width': DEFAULT_SIDEBAR_ICON_WIDTH,
   'ui.chat.sidebar.width': 275,
+  'ui.chat.browser_pane.width': null,
   'ui.chat.artifact_pane.width': 280,
   'ui.chat.resource_pane.width': 275, // keep in sync with 'ui.chat.sidebar.width'
   'ui.chat.profile_pane.width': 360,
@@ -676,6 +702,10 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.agent.session.expansion.status': null,
   'ui.agent.file_pane.unpinned_tree_workspaces': [],
   'ui.agent.file_pane.tree_width': 256,
+  'ui.agent.diff_pane.unpinned_tree_workspaces': [],
+  'ui.agent.diff_pane.tree_width': 256,
+  'ui.agent.diff_pane.last_scope_preference': null,
+  'ui.agent.diff_pane.session_review_state': {},
   'settings.provider.last_selected_provider_id': null,
   'settings.provider.filter_mode': 'all',
   'settings.skills.enabled_only': false,
@@ -705,6 +735,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.extensions.nav_guide_seen': false,
   'ui.agent.project_overview_guide_seen': false,
   'ui.cherry_cloud.plan_models': [],
+  'feature.cherry_cloud.pending_auto_default': null,
   'plugin.ui_persist_cache': {}
 }
 
@@ -716,6 +747,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
  * with, or readable by the renderer.
  */
 export type MainPersistCacheSchema = {
+  'mcp.stdio.legacy_hints': Record<string, { fingerprint: string; checkedAt: number }>
   'skill.subscription.catalogs': Record<string, SkillSubscriptionSnapshot>
   // ZIP-derived contents only; installed state still comes from the skill library.
   'skill.marketplace.members': Record<string, MarketplaceSkillMember[]>
@@ -723,6 +755,8 @@ export type MainPersistCacheSchema = {
   // Last completed automatic-backup attempt (or manual backup) per backend.
   // AutoBackupService owns this restart-safe scheduling baseline.
   'backup.auto_sync.last_attempt_times': Record<AutoBackupType, number | null>
+  // Plain interval schedules need a starting point even before the first attempt.
+  'backup.auto_sync.first_interval_starts': Partial<Record<AutoBackupType, number>>
   // Last processed Cherry Cloud notification position per account id; losing one only rebuilds that baseline.
   'cherry_cloud.notification_cursors': Record<string, string>
   'cherryin.models.last_attempt_at': number | null
@@ -737,27 +771,29 @@ export type MainPersistCacheSchema = {
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
+  // Persistent ACP capability snapshots keyed by non-secret launch fingerprint digest.
+  'local_agent.acp_capabilities': Record<string, CacheValueTypes.CachedAcpCapabilities>
   // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
-  // Disposable main-process plugin persist cache partitioned by pluginId.
-  'plugin.persist_cache': Record<string, Record<string, { value: unknown; expiresAt?: number }>>
   // Authoritative restorable Agent Workbench tab-group layouts keyed by sessionId.
   'agent.workbench.tab_groups': Record<string, CacheValueTypes.AgentWorkbenchSessionTabGroups>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
+  'mcp.stdio.legacy_hints': {},
   'skill.subscription.catalogs': {},
   'skill.marketplace.members': {},
   'browser.favicons': {},
   'backup.auto_sync.last_attempt_times': { webdav: null, s3: null, local: null, nutstore: null },
+  'backup.auto_sync.first_interval_starts': {},
   'cherry_cloud.notification_cursors': {},
   'cherryin.models.last_attempt_at': null,
   'codex.client_version': { version: null, checkedAt: null },
   'internal.persist_probe': 0,
   'window.bounds': {},
   'local_agent.session_overrides': {},
+  'local_agent.acp_capabilities': {},
   'local_agent.subscription_usage.prewarm_agents': {},
-  'plugin.persist_cache': {},
   'agent.workbench.tab_groups': {}
 }
 

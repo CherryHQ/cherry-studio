@@ -7,12 +7,12 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { PopupHost } from '@renderer/components/PopupHost'
 import i18n from '@renderer/i18n/resolver'
 import { POPUP_EXIT_MS, popupService } from '@renderer/services/popup'
 import { formatErrorMessage } from '@renderer/utils/error'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 
 const { toastError, ipcRequest } = vi.hoisted(() => ({ toastError: vi.fn(), ipcRequest: vi.fn() }))
 
@@ -470,7 +470,8 @@ describe('permanent deletion confirmation', () => {
     expect(action).not.toHaveBeenCalled()
   })
 
-  it('submits the unchecked owner cascade by default and the checked cascade after an explicit choice', async () => {
+  it('keeps permanent agent deletion opt-in for related sessions even in minimal mode', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'minimal')
     const user = userEvent.setup()
     const unchecked = vi.fn()
     const checked = vi.fn()

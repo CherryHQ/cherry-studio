@@ -107,7 +107,7 @@ function historicalJson(value: unknown) {
   return JSON.stringify(value, function (key, v: unknown) {
     if (
       typeof v === 'string' &&
-      (v.startsWith('data:') || key === 'blob' || (key === 'data' && ['image', 'audio'].includes(this.type)))
+      (/^data:/i.test(v) || key === 'blob' || (key === 'data' && ['image', 'audio'].includes(this.type)))
     )
       return '[Historical attachment]'
     return v
@@ -132,7 +132,7 @@ function itemContent(item: Record<string, unknown>): Pick<NormalizedMessage, 'ro
         const ref = block.path ?? block.url
         parts.push({
           type: 'text',
-          text: '[Historical attachment]' + (typeof ref === 'string' && !ref.startsWith('data:') ? ' ' + ref : '')
+          text: '[Historical attachment]' + (typeof ref === 'string' && !/^data:/i.test(ref) ? ' ' + ref : '')
         })
       }
     }
@@ -176,7 +176,7 @@ function itemContent(item: Record<string, unknown>): Pick<NormalizedMessage, 'ro
     const ref = item.savedPath ?? item.path
     parts.push({
       type: 'text',
-      text: '[Historical attachment]' + (typeof ref === 'string' && !ref.startsWith('data:') ? ' ' + ref : '')
+      text: '[Historical attachment]' + (typeof ref === 'string' && !/^data:/i.test(ref) ? ' ' + ref : '')
     })
   } else if (typeof item.type === 'string' && !['userMessage', 'sleep', 'contextCompaction'].includes(item.type)) {
     // Retain other projected activities as inert history, including file edits and search results.

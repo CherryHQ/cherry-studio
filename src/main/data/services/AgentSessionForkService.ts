@@ -76,17 +76,7 @@ export class AgentSessionForkService {
   readHistoryBoundaries(sessionId: string, messageIds: readonly string[]) {
     if (!messageIds.length) return []
     const db = application.get('DbService').getDb()
-    const histories = [agentSessionMessageService.readRunHistoryTx(db, sessionId)]
-    return messageIds.flatMap((id) => {
-      for (const history of histories) {
-        const resolved = history.inspect(id)
-        if (resolved) return [resolved]
-      }
-      const history = agentSessionMessageService.readRunHistoryTx(db, sessionId, id)
-      histories.push(history)
-      const resolved = history.inspect(id)
-      return resolved ? [resolved] : []
-    })
+    return agentSessionMessageService.readHistoryBoundariesTx(db, sessionId, messageIds)
   }
 
   /** The newest placed row on the session's active branch that `accept` takes. */

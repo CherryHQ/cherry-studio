@@ -49,7 +49,7 @@ function userInput(id: string, text = 'hello'): AgentRuntimeUserInput {
   } as unknown as AgentRuntimeUserInput
 }
 
-async function createCursorSession(nativeModel?: string, resume?: string) {
+async function createCursorSession(nativeModel?: string, resume?: string, defaultModel?: SDKAgent['model']) {
   vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
   const agent: SDKAgent = {
     agentId: resume ?? 'cursor-agent-1',
@@ -59,6 +59,7 @@ async function createCursorSession(nativeModel?: string, resume?: string) {
   } as unknown as SDKAgent
   vi.mocked(openCursorSession).mockResolvedValue({
     agent,
+    defaultModel,
     effort: undefined,
     lease: leaseResource('in-process', { ownership: 'owned', resource: agent, close: async () => agent.close() })
   })
@@ -141,6 +142,19 @@ describe('CursorConnection', () => {
         changes: expect.arrayContaining([expect.objectContaining({ text: 'Reviewed with the selected Skill' })])
       })
     )
+  })
+
+  it('forwards the catalog defaults when the session has no effort control', async () => {
+    const model = { id: 'composer-2.5', params: [{ id: 'fast', value: 'false' }] }
+    const { connection, closeAndDrain } = await createCursorSession(model.id, undefined, model)
+    onTestFinished(closeAndDrain)
+    vi.mocked(sendCursorTurn).mockResolvedValueOnce({
+      status: 'completed',
+      wait: async () => ({ id: 'run-1', status: 'completed', model })
+    } as unknown as Run)
+
+    await connection.send(userInput('msg-1'))
+    expect(vi.mocked(sendCursorTurn).mock.calls[0][4]).toEqual(model)
   })
 
   it('reports the last model call as context usage and keeps the turn total for billing', async () => {

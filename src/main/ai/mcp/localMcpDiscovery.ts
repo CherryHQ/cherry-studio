@@ -5,10 +5,15 @@ import path from 'node:path'
 
 import { parse as parseToml } from 'smol-toml'
 
+import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
+import { maskSecret } from '@data/vault/vaultMask'
+import { mapMcpCredentials } from '@data/vault/vaultMigration'
 import { loggerService } from '@logger'
+import { CreateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { LocalMcpCandidate, LocalMcpPlacement } from '@shared/ipc/schemas/mcp'
+import { maskMcpUrl, MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
 const logger = loggerService.withContext('LocalMcpDiscovery')
 
@@ -451,12 +456,64 @@ export function buildLocalMcpSources(
   ]
 }
 
+function projectCandidate(entry: NormalizedMcpEntry): NormalizedMcpEntry {
+  const fields = mapMcpCredentials(entry, (path, schema, value) =>
+    schema === 'mcp.url'
+      ? maskMcpUrl(value)
+      : schema === 'mcp.arg' && value
+        ? MASKED_VAULT_SECRET + '[' + path[1] + ']'
+        : maskSecret(value)
+  )
+  return {
+    ...entry,
+    args: fields.args ?? undefined,
+    env: fields.env ?? undefined,
+    headers: fields.headers ?? undefined,
+    baseUrl: fields.baseUrl ?? undefined
+  }
+}
+
 export async function discoverLocalMcpServers(options: DiscoverLocalMcpOptions = {}): Promise<LocalMcpCandidate[]> {
+  const candidates = await scanLocalMcpServers(options)
+  return candidates.map((candidate) => ({ ...candidate, ...projectCandidate(candidate) }))
+}
+
+export async function importLocalMcpServer(id: string, options: DiscoverLocalMcpOptions = {}) {
+  const candidate = (await scanLocalMcpServers(options)).find((item) => item.id === id)
+  if (!candidate || candidate.status === 'installed') throw new Error('Local MCP configuration changed')
+  const { name, description, type, command, args, env, cwd, baseUrl, headers, manualAuthEnvVars } = candidate
+  const created = mcpServerService.create(
+    CreateMcpServerSchema.parse({
+      name,
+      description,
+      type,
+      command,
+      args,
+      env,
+      cwd,
+      baseUrl,
+      headers,
+      reference: manualAuthEnvVars?.length ? id : undefined,
+      isActive: false,
+      isTrusted: false,
+      installSource: 'manual',
+      installedAt: Date.now()
+    })
+  )
+  mcpServerService.notifyAvailabilityChanged([created.id], 'updated')
+}
+
+async function scanLocalMcpServers(options: DiscoverLocalMcpOptions): Promise<LocalMcpCandidate[]> {
   const home = options.home ?? os.homedir()
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const sources = options.sources ?? buildLocalMcpSources(home, env, platform)
-  const existingServers = options.existingServers ?? mcpServerService.list({}).items
+  const accessible = application.getExisting('VaultService')?.canAccessSecrets !== false
+  const existingServers =
+    options.existingServers ??
+    mcpServerService
+      .list({})
+      .items.map((server) => (accessible ? mcpServerService.getByIdWithSecrets(server.id) : server))
 
   const installedFingerprints = new Set<string>()
   const existingByReference = new Map<string, ExistingLocalMcpServer[]>()
@@ -515,10 +572,12 @@ export async function discoverLocalMcpServers(options: DiscoverLocalMcpOptions =
     .map(([fingerprint, { entry, placements }]): LocalMcpCandidate => {
       const id = deriveCandidateId(fingerprint)
       const isInstalled =
-        installedFingerprints.has(fingerprint) ||
+        installedFingerprints.has(accessible ? fingerprint : buildServerFingerprint(projectCandidate(entry))!) ||
         Boolean(
           entry.manualAuthEnvVars?.length &&
-          existingByReference.get(id)?.some((existing) => isCompatibleManualAuthImport(existing, entry))
+          existingByReference
+            .get(id)
+            ?.some((existing) => isCompatibleManualAuthImport(existing, accessible ? entry : projectCandidate(entry)))
         )
       return {
         id,

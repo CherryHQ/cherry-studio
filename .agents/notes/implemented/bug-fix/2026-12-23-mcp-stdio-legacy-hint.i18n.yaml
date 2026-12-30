@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-mcp-stdio-legacy-hint.md
+2026-12-23-mcp-stdio-legacy-hint.md: c0b9ffd9c72780590d01a3057c6293afdf308965
+2026-12-23-mcp-stdio-legacy-hint.zh.md: 024b3d3691fa54a70456d9d0241c8d70ee46db2e

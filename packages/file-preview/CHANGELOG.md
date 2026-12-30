@@ -6,6 +6,30 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.6.1
+
+### Patch Changes
+
+- [#30809](https://github.com/CherryHQ/cherry-studio/pull/30809) [`2f368d5`](https://github.com/CherryHQ/cherry-studio/commit/2f368d52ccfc4507f2d8bd0966d5b9001a04dbc1) Thanks [@SiinXu](https://github.com/SiinXu)! - Keep an overflowing header toolbar scrollable from its first control, and let hosts pass a `className` to `FilePreviewToolbarPortalHost` to size the toolbar slot.
+
+## 0.6.0
+
+### Minor Changes
+
+- [#30238](https://github.com/CherryHQ/cherry-studio/pull/30238) [`9805941`](https://github.com/CherryHQ/cherry-studio/commit/9805941890601e82cf345669cadd18f7ae40aa5a) Thanks [@DeJeune](https://github.com/DeJeune)! - Add an "Open Dialog" fullscreen preview action (`ImagePreviewDialog`) to image file previews, with localized toolbar labels and host dialog-portal forwarding.
+
+## 0.5.12
+
+### Patch Changes
+
+- [#30105](https://github.com/CherryHQ/cherry-studio/pull/30105) [`50fa1ba`](https://github.com/CherryHQ/cherry-studio/commit/50fa1ba0ff38a78da4aaecd4cb1e0beb088062ab) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Preserve cell values, formatting, rich-text labels, and formula results when previewing XLSX spreadsheets with hyperlinks.
+
+## 0.5.11
+
+### Patch Changes
+
+- [#30003](https://github.com/CherryHQ/cherry-studio/pull/30003) [`a92f466`](https://github.com/CherryHQ/cherry-studio/commit/a92f4664dc53cfc09ee1fce23b6661a5e2d90663) Thanks [@DeJeune](https://github.com/DeJeune)! - Keep image previews locked to the preview viewport height so large raster and SVG images remain centered instead of expanding the scroll container vertically.
+
 ## 0.5.10
 
 ### Patch Changes

@@ -16,8 +16,10 @@ import { projectCodexToolCall } from '@cherrystudio/agent-runtime-codex/tools'
 import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import {
   getCanonicalToolDisplayTitle,
+  patchCanonicalTerminalDelta,
   stripCanonicalToolOutput,
-  type CanonicalToolCall
+  type CanonicalToolCall,
+  type ToolTerminalDelta
 } from '@cherrystudio/agent-runtime/tools'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
@@ -29,6 +31,7 @@ import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import { buildCherryProviderMetadata, type AgentTaskEventPartData } from '@shared/data/types/uiParts'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
@@ -81,7 +84,7 @@ function truncateText(text: string | undefined, max = 96): string | undefined {
   if (!text) return undefined
   const collapsed = text.replace(/\s+/g, ' ').trim()
   if (!collapsed) return undefined
-  return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed
+  return collapsed.length > max ? `${collapsed.slice(0, clampSurrogateBoundary(collapsed, max - 1))}…` : collapsed
 }
 
 function mapCodexSubagentTaskStatus(status: CodexSubagentStatus): AgentTaskEventPartData['status'] {
@@ -114,6 +117,10 @@ function buildCodexCanonicalTool(
   return (
     projectBuiltinToolCall(name, rawInput, options?.output) ?? projectCodexToolCall(itemId, name, rawInput, options)
   )
+}
+
+function appendedOutput(itemId: string, append: string): ToolTerminalDelta {
+  return { toolCallId: itemId, terminalId: itemId, drop: 0, append, truncated: false }
 }
 
 function buildDynamicToolPart(
@@ -281,8 +288,14 @@ export class CodexSessionHost extends LocalConnection {
         {
           ...codexProcessHost,
           approve: async ({ itemId, title, input, options }, approvalSignal) => {
-            const toolName = resolveCodexApprovalToolName(title, input, this.codexTools.get(itemId)?.name)
-            const canonicalTool = buildCodexCanonicalTool(itemId, toolName, input)
+            const tracked = this.codexTools.get(itemId)
+            const toolName = resolveCodexApprovalToolName(title, input, tracked?.name)
+            const requested = buildCodexCanonicalTool(itemId, toolName, input)
+            // The approval replaces the whole card, and later chunks only append to it.
+            const canonicalTool =
+              requested && tracked?.liveOutput
+                ? (patchCanonicalTerminalDelta(requested, appendedOutput(itemId, tracked.liveOutput)) ?? requested)
+                : requested
             const decision = await this.approve(itemId, title, input, approvalSignal, {
               approval: {
                 options,
@@ -416,7 +429,9 @@ export class CodexSessionHost extends LocalConnection {
         return this.content(event.text)
       case 'tool': {
         const rawInput = isPlainRecord(event.input) ? event.input : {}
-        this.codexTools.set(event.itemId, { name: event.name, rawInput, liveOutput: '' })
+        // Completion repeats this event, and its result can omit the output that already streamed.
+        const liveOutput = this.codexTools.get(event.itemId)?.liveOutput ?? ''
+        this.codexTools.set(event.itemId, { name: event.name, rawInput, liveOutput })
         const canonicalTool = buildCodexCanonicalTool(event.itemId, event.name, event.input)
         return this.tool(
           event.itemId,
@@ -439,18 +454,15 @@ export class CodexSessionHost extends LocalConnection {
           return
         }
         toolState.liveOutput += event.delta
-        const canonicalTool = buildCodexCanonicalTool(event.itemId, toolState.name, toolState.rawInput, {
-          liveOutput: toolState.liveOutput
+        const slot = this.tools.get(event.itemId)
+        if (!slot) return
+        this.events.push({
+          type: 'local-tool-terminal',
+          contextId: slot.source.contextId,
+          itemId: slot.source.ref.id,
+          part: slot.part,
+          delta: appendedOutput(event.itemId, event.delta)
         })
-        if (canonicalTool) {
-          this.tool(
-            event.itemId,
-            toolState.name,
-            toolState.rawInput,
-            true,
-            buildCherryProviderMetadata({ canonicalTool })
-          )
-        }
         return
       }
       case 'tool-result': {

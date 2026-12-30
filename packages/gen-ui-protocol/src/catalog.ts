@@ -1,6 +1,34 @@
 import * as z from 'zod'
 
+import { baseIconNames } from './icons'
+
 const gap = z.enum(['none', 'xs', 'sm', 'md', 'lg'])
+const width = z.enum(['content', 'fill'])
+const alignment = z.enum(['start', 'center', 'end', 'stretch'])
+const size = z.enum(['sm', 'md', 'lg'])
+const item = {
+  grow: z.boolean().optional(),
+  shrink: z.boolean().optional(),
+  basis: width.optional(),
+  alignSelf: alignment.optional()
+}
+const box = {
+  ...item,
+  width: width.optional(),
+  minWidth: size.optional(),
+  maxWidth: size.optional(),
+  minHeight: size.optional(),
+  height: size.optional(),
+  padding: gap.optional(),
+  margin: gap.optional(),
+  surface: z.enum(['default', 'muted']).optional(),
+  border: z.boolean().optional(),
+  radius: z.enum(['none', 'sm', 'md', 'lg']).optional(),
+  align: alignment.optional(),
+  gap: gap.default('md')
+}
+const trigger = z.strictObject({ label: z.string().regex(/\S/) })
+const rowData = z.record(z.string(), z.union([z.string(), z.number(), z.null()]))
 const options = z.array(z.string()).min(1)
 const textTone = z.enum(['default', 'muted', 'info', 'success', 'warning', 'error'])
 const field = {
@@ -9,69 +37,10 @@ const field = {
   required: z.boolean().optional()
 }
 
-/** Icon names describe meaning rather than a glyph, so each reader may draw them with its own icon set. */
-export const GEN_UI_ICON_NAMES = [
-  'success',
-  'warning',
-  'error',
-  'info',
-  'help',
-  'check',
-  'cross',
-  'plus',
-  'minus',
-  'star',
-  'heart',
-  'flag',
-  'bookmark',
-  'bell',
-  'arrow-up',
-  'arrow-down',
-  'arrow-left',
-  'arrow-right',
-  'trend-up',
-  'trend-down',
-  'calendar',
-  'clock',
-  'location',
-  'globe',
-  'home',
-  'flight',
-  'car',
-  'train',
-  'hotel',
-  'food',
-  'person',
-  'people',
-  'mail',
-  'phone',
-  'chat',
-  'money',
-  'cart',
-  'tag',
-  'gift',
-  'file',
-  'folder',
-  'image',
-  'link',
-  'code',
-  'book',
-  'search',
-  'settings',
-  'lock',
-  'sun',
-  'moon',
-  'cloud',
-  'rain',
-  'snow',
-  'wind',
-  'temperature',
-  'idea',
-  'lightning',
-  'trophy',
-  'target'
-] as const
-export type GenUiIconName = (typeof GEN_UI_ICON_NAMES)[number]
+export const genUiIconSymbol = z
+  .string()
+  .max(64)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 
 export type GenUiGroup = 'layout' | 'display' | 'input'
 
@@ -82,8 +51,6 @@ export interface GenUiComponentDefinition {
   description: string
   /** `.default()` marks a token's default value; the tool schema leaves it optional. */
   props: z.ZodObject
-  /** Required props whose absence a reader tolerates by degrading the component instead of skipping it. */
-  degradesWithout?: readonly string[]
 }
 
 /**
@@ -100,8 +67,7 @@ export const genUiCatalog = {
     description: 'Lays out children in a row or column.',
     props: z.strictObject({
       direction: z.enum(['vertical', 'horizontal']).default('vertical'),
-      gap: gap.default('md'),
-      align: z.enum(['start', 'center', 'end', 'stretch']).optional(),
+      ...box,
       justify: z.enum(['start', 'center', 'end', 'between']).optional(),
       wrap: z.boolean().optional()
     })
@@ -109,11 +75,30 @@ export const genUiCatalog = {
   Grid: {
     group: 'layout',
     container: true,
-    description: 'Equal-width grid; children flow into the given number of columns.',
+    description: 'Grid with equal columns by default. Optionally give one width per column.',
     props: z.strictObject({
       columns: z.number().int().min(1).max(4),
-      gap: gap.default('md')
+      widths: z.array(width).min(1).max(4).optional(),
+      ...box
     })
+  },
+  Scroll: {
+    group: 'layout',
+    container: true,
+    description: 'A vertical region that scrolls when content exceeds the chosen height.',
+    props: z.strictObject({ maxHeight: size.default('md') })
+  },
+  Popover: {
+    group: 'layout',
+    container: true,
+    description: 'A labeled trigger that reveals its children in a popup.',
+    props: trigger
+  },
+  Menu: {
+    group: 'layout',
+    container: true,
+    description: 'A labeled actions menu. Supply one or more labeled Button children directly.',
+    props: trigger
   },
   Card: {
     group: 'layout',
@@ -146,7 +131,13 @@ export const genUiCatalog = {
     container: false,
     description: 'A run of text.',
     props: z.strictObject({
-      variant: z.enum(['title', 'heading', 'body', 'caption', 'code']).default('body'),
+      ...item,
+      variant: z.enum(['title', 'heading', 'body', 'caption', 'code', 'label']).default('body'),
+      lineClamp: z.literal([1, 2, 3]).optional().describe('Limit visible lines. Omit truncate when using this.'),
+      truncate: z
+        .boolean()
+        .optional()
+        .describe('Use a single line and ellipsis in the space left by adjacent controls.'),
       tone: textTone.default('default'),
       weight: z.enum(['regular', 'medium', 'semibold', 'bold']).optional(),
       align: z.enum(['start', 'center', 'end']).optional(),
@@ -160,7 +151,10 @@ export const genUiCatalog = {
       'A decorative symbol named by its meaning. Screen readers skip it, so say in text anything it means. ' +
       'To show one beside text, put both in a horizontal Stack with align center.',
     props: z.strictObject({
-      name: z.enum(GEN_UI_ICON_NAMES),
+      name: z.enum(baseIconNames),
+      symbol: genUiIconSymbol
+        .optional()
+        .describe('Optional local icon name in kebab case. Readers without it display name.'),
       size: z.enum(['sm', 'md', 'lg']).default('md'),
       tone: textTone.default('default')
     })
@@ -231,22 +225,53 @@ export const genUiCatalog = {
   },
   Table: {
     group: 'display',
-    container: false,
-    description: 'Data table. Each row maps column keys to cell values.',
+    container: true,
+    description: 'Give either scalar rows or TableRow children. Sort and filter use scalar values by column key.',
     props: z.strictObject({
       columns: z
-        .array(z.strictObject({ key: z.string(), label: z.string(), align: z.enum(['start', 'end']).optional() }))
+        .array(
+          z.strictObject({
+            key: z.string(),
+            label: z.string(),
+            align: z.enum(['start', 'end']).optional(),
+            width: width.optional(),
+            overflow: z.enum(['wrap', 'truncate']).optional(),
+            sort: z.enum(['text', 'number']).optional()
+          })
+        )
         .min(1),
-      rows: z.array(z.record(z.string(), z.union([z.string(), z.number(), z.null()])))
+      filter: z
+        .strictObject({ field: z.string().min(1), key: z.string(), all: z.string().optional() })
+        .optional()
+        .describe('Match a Select or RadioGroup value to this column. The optional all value shows every row.'),
+      rows: z.array(rowData).optional()
+    })
+  },
+  TableRow: {
+    group: 'display',
+    container: true,
+    description:
+      'Only under Table. One child per column in order. Use a Stack for multiple controls in a cell. Supply data for sorting and filtering.',
+    props: z.strictObject({
+      data: rowData.optional()
     })
   },
   List: {
     group: 'display',
-    container: false,
-    description: 'Bulleted or numbered list of short items.',
+    container: true,
+    description:
+      'Give either string items or one child per item. Use plain for compact rows and preview to expand long lists locally.',
     props: z.strictObject({
       ordered: z.boolean().optional(),
-      items: z.array(z.string()).min(1)
+      plain: z.boolean().optional(),
+      preview: z
+        .strictObject({
+          count: z.int().positive(),
+          more: z.string().min(1),
+          less: z.string().min(1)
+        })
+        .optional(),
+      items: z.array(z.string()).min(1).optional()
     })
   },
   Divider: {
@@ -312,35 +337,39 @@ export const genUiCatalog = {
   },
   Button: {
     group: 'input',
-    container: false,
+    container: true,
     description:
       "Clicking sends `message` as a chat message from the user, with each {name} replaced by that field's value. " +
       'The click may come several turns later, so the message must make sense on its own: name what is chosen ' +
-      "or asked instead of writing just 'this one' or 'confirm'. Disabled until every required field is filled.",
+      "or asked instead of writing just 'this one' or 'confirm'. Disabled until every required field the " +
+      'message references is filled. Group Text, Icon and Badge in Stack or Grid for a custom row. Keep the full accessible name in label.',
     props: z.strictObject({
+      ...item,
       label: z.string(),
-      message: z.string().min(1),
-      variant: z.enum(['primary', 'secondary', 'outline']).default('primary')
-    }),
-    // A Button from a newer catalog may carry an action this reader does not know; it renders disabled.
-    degradesWithout: ['message']
+      message: z.string().min(1).optional(),
+      actionRef: z.string().min(1).optional().describe('Plugin-only host binding. In chat always use message instead.'),
+      variant: z.enum(['primary', 'secondary', 'outline', 'ghost']).default('primary'),
+      size: z.enum(['sm', 'md']).optional(),
+      width: width.optional(),
+      align: z.enum(['start', 'center']).optional()
+    })
   }
 } as const satisfies Record<string, GenUiComponentDefinition>
 
 export type GenUiCatalog = typeof genUiCatalog
 export type GenUiComponentName = keyof GenUiCatalog
 
+/** A row must size to its contents and have only one focus target. */
+export function isButtonContent(node: { type: GenUiComponentName; props: object }): boolean {
+  if (node.type === 'Stack' || node.type === 'Grid') return !('height' in node.props)
+  return node.type === 'Text' || node.type === 'Icon' || node.type === 'Badge'
+}
+
 export const GEN_UI_FIELD_TYPES = ['Input', 'Select', 'RadioGroup', 'CheckboxGroup'] as const
 export type GenUiFieldType = (typeof GEN_UI_FIELD_TYPES)[number]
 
-type DegradedKeys<D> = D extends { degradesWithout: readonly (infer K extends string)[] } ? K : never
-type Loosen<P, K extends PropertyKey> = [K] extends [never] ? P : Omit<P, K> & Partial<Pick<P, K & keyof P>>
-
-/** Props as a reader sees them: defaults filled in, and degradable props possibly absent. */
-export type GenUiProps<T extends GenUiComponentName> = Loosen<
-  z.output<GenUiCatalog[T]['props']>,
-  DegradedKeys<GenUiCatalog[T]>
->
+/** Props as a reader sees them with defaults filled in. */
+export type GenUiProps<T extends GenUiComponentName> = z.output<GenUiCatalog[T]['props']>
 
 /** Props as the model writes them and the conversation stores them. */
 export type GenUiInputProps<T extends GenUiComponentName> = z.input<GenUiCatalog[T]['props']>

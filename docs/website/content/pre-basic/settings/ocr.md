@@ -24,6 +24,7 @@ OCR 是一页独立的设置。你在 【设置】→【OCR】 里配一次识�
 | **PaddleOCR** | 填 API 密钥（[飞桨星河社区](https://aistudio.baidu.com/paddleocr/)）；如自部署则把 API 地址指向你的服务。可选解析模型 | 不想占本地资源、又想要 Paddle 的识别效果 |
 | **本地 PaddleOCR** | 离线，需先在【设置】→【本地模型】下载本地 OCR 模型（约 140MB）| 中文识别效果好且完全在本机运行，隐私优先 |
 | **Tesseract OCR** | 离线、已内置 | 经典开源 OCR，支持多语言，可作为兜底 |
+| **MiniCPM-OCR** | 填写自部署服务的 API 地址和模型 ID，密钥可选 | 使用已有的 MiniCPM-OCR 服务识别图片 |
 | **Mistral** | Mistral API 密钥 | 借助多模态大模型识别，复杂版式 / 手写体等更智能 |
 | **Intel OV OCR** | 本地运行（Intel OpenVINO，NPU 加速）| **仅在 Windows + Intel 酷睿 Ultra（带 NPU）、且已部署 OV 模型时才出现**，其余设备看不到此项 |
 
@@ -37,6 +38,15 @@ OCR 是一页独立的设置。你在 【设置】→【OCR】 里配一次识�
 * 选择「本地 PaddleOCR」前，请先在【设置】→【本地模型】下载「本地 OCR 模型」，否则无法调用。
 * **Tesseract**（及 Windows 上的 System OCR）可在面板的「语言」下拉里勾选要识别的语种。
 {% endhint %}
+
+### 连接 MiniCPM-OCR
+
+先在服务器上启动 MiniCPM-OCR，再在 OCR 设置中选择 **MiniCPM-OCR**。Cherry Studio 会把图片发送到你填写的服务器。请只使用可信的地址。
+
+* **vLLM**：如果服务在本机的 8000 端口运行，API 地址填 `http://127.0.0.1:8000/v1`，模型 ID 填启动时的 `--served-model-name`，例如 `minicpm-ocr`。
+* **Ollama**：API 地址填 `http://127.0.0.1:11434/v1`，模型 ID 填 `ollama list` 中支持图片输入的 MiniCPM-OCR 模型名称（含标签）。
+
+如果服务在另一台机器上，请替换主机名和端口。保留 `/v1`，Cherry Studio 会自动追加 `/chat/completions`。仅当服务需要身份验证时才填写 API 密钥。此选项只识别图片。SGLang 和 llama.cpp 尚未完成桌面端验证。
 
 ### 与文档处理的区别
 

@@ -15,6 +15,8 @@ import type {
 
 import { gitWorktreeHeadMoved, gitWorktreeId, type VcsFetchSource } from '../contract'
 import { type Git, GitCommandError } from './git'
+import type { WorktreeProjectDefaultBase, WorktreeProjectSettings } from './projectSettings'
+import { readRemoteFetchRefspecs, resolveTrackingRefForFetchSource } from './refs'
 import { currentHeadRef, readRepo } from './repo'
 import { DEFAULT_VCS_SETTINGS, resolveWorktreesRoot, type VcsPluginSettings } from './settings'
 
@@ -106,6 +108,7 @@ const OptionsSchema = z.object({
   baseRef: z.string().trim().max(1024).optional(),
   fetchRemote: z.string().trim().max(100).optional(),
   fetchRef: z.string().trim().max(200).optional(),
+  preferRemote: z.boolean().optional(),
   expectedCommitOid: z
     .string()
     .trim()
@@ -168,6 +171,203 @@ async function clearFetchSource(state: WorktreeState, run: (args: readonly strin
 
 const DELETE_BRANCH_OPTION = 'deleteBranch'
 
+export interface RemoteStartSource {
+  readonly remote: string
+  readonly ref: string
+}
+
+export interface ResolvedWorktreeDefaultBase {
+  readonly baseRef?: string
+  readonly remote: RemoteStartSource | null
+  readonly preferRemote: boolean
+}
+
+function stripLocalRef(ref: string | null): string | null {
+  if (!ref) return null
+  return ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref
+}
+
+async function listOrderedRemotes(git: Git, cwd: string, signal?: AbortSignal): Promise<string[]> {
+  const remotes: string[] = await git
+    .run(['remote'], { cwd, signal })
+    .then((out) =>
+      out
+        .split(/\r?\n/)
+        .map((name) => name.trim())
+        .filter(Boolean)
+    )
+    .catch((): string[] => [])
+  return remotes.includes('origin') ? ['origin', ...remotes.filter((name) => name !== 'origin')] : remotes
+}
+
+async function resolveDefaultRemoteBranch(
+  git: Git,
+  cwd: string,
+  signal?: AbortSignal
+): Promise<(RemoteStartSource & { readonly branch: string }) | null> {
+  const ordered = await listOrderedRemotes(git, cwd, signal)
+  for (const remote of ordered) {
+    const target = await git
+      .run(['symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`], { cwd, signal })
+      .then((out) => out.trim())
+      .catch(() => '')
+    const prefix = `refs/remotes/${remote}/`
+    if (target.startsWith(prefix) && target.length > prefix.length) {
+      const branch = target.slice(prefix.length)
+      return { remote, branch, ref: `refs/heads/${branch}` }
+    }
+    for (const candidate of ['main', 'master']) {
+      if (
+        await git.succeeds(['show-ref', '--verify', '--quiet', `refs/remotes/${remote}/${candidate}`], {
+          cwd,
+          signal
+        })
+      ) {
+        return { remote, branch: candidate, ref: `refs/heads/${candidate}` }
+      }
+    }
+  }
+  return null
+}
+
+async function resolveCurrentBranchUpstream(
+  git: Git,
+  cwd: string,
+  signal?: AbortSignal
+): Promise<RemoteStartSource | null> {
+  const branch = stripLocalRef(await currentHeadRef(git, cwd, signal))
+  if (!branch) return null
+  const [remote, merge] = await Promise.all([
+    git
+      .run(['config', '--get', `branch.${branch}.remote`], { cwd, signal })
+      .then((out) => out.trim())
+      .catch(() => ''),
+    git
+      .run(['config', '--get', `branch.${branch}.merge`], { cwd, signal })
+      .then((out) => out.trim())
+      .catch(() => '')
+  ])
+  if (remote && remote !== '.' && merge.startsWith('refs/heads/')) return { remote, ref: merge }
+  return null
+}
+
+/** Resolves the remote branch a new worktree session should fetch when starting from remote (default branch first). */
+export async function resolveRemoteStartSource(
+  git: Git,
+  cwd: string,
+  signal?: AbortSignal
+): Promise<RemoteStartSource | null> {
+  const defaultRemote = await resolveDefaultRemoteBranch(git, cwd, signal)
+  if (defaultRemote) return { remote: defaultRemote.remote, ref: defaultRemote.ref }
+  return resolveCurrentBranchUpstream(git, cwd, signal)
+}
+
+/** Resolves the repository default local branch (`origin/HEAD` -> `main` -> `master`), falling back to `HEAD`. */
+export async function resolveDefaultLocalBaseRef(git: Git, cwd: string, signal?: AbortSignal): Promise<string | null> {
+  const defaultRemote = await resolveDefaultRemoteBranch(git, cwd, signal)
+  if (defaultRemote) {
+    const localRef = `refs/heads/${defaultRemote.branch}`
+    if (await git.succeeds(['show-ref', '--verify', '--quiet', localRef], { cwd, signal })) {
+      return localRef
+    }
+  }
+  for (const candidate of ['main', 'master']) {
+    const localRef = `refs/heads/${candidate}`
+    if (await git.succeeds(['show-ref', '--verify', '--quiet', localRef], { cwd, signal })) {
+      return localRef
+    }
+  }
+  return currentHeadRef(git, cwd, signal)
+}
+
+function isMissingRemoteRefError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /couldn't find remote ref/i.test(message)
+}
+
+/** Resolves the effective default worktree base, honoring a valid project-saved base before repo defaults. */
+export async function resolveWorktreeDefaultBase(
+  git: Git,
+  cwd: string,
+  opts: { readonly startFromRemote: boolean; readonly saved?: WorktreeProjectDefaultBase },
+  signal?: AbortSignal
+): Promise<ResolvedWorktreeDefaultBase> {
+  const saved = opts.saved
+  const preferRemote = saved?.preferRemote ?? opts.startFromRemote
+  const refspecs = await readRemoteFetchRefspecs(git, cwd, signal)
+
+  if (saved && (saved.baseRef || (saved.fetchRemote && saved.fetchRef))) {
+    const refExists = (ref: string) => git.succeeds(['show-ref', '--verify', '--quiet', ref], { cwd, signal })
+    const savedBaseValid = saved.baseRef ? await refExists(saved.baseRef) : false
+    const trackingRef =
+      saved.fetchRemote && saved.fetchRef
+        ? ((saved.baseRef?.startsWith('refs/remotes/') ? saved.baseRef : null) ??
+          resolveTrackingRefForFetchSource(saved.fetchRemote, saved.fetchRef, refspecs))
+        : null
+    const savedRemoteValid = Boolean(
+      saved.fetchRemote &&
+      saved.fetchRef &&
+      (trackingRef
+        ? await refExists(trackingRef)
+        : await git.succeeds(['remote', 'get-url', '--', saved.fetchRemote], { cwd, signal }))
+    )
+
+    const wantsSavedRemote = Boolean(saved.fetchRemote && saved.fetchRef && saved.preferRemote !== false)
+    if (wantsSavedRemote && !savedRemoteValid) {
+      // Saved remote upstream was deleted/pruned; fall through to repo default instead of silently restoring a stale local branch.
+    } else if (savedBaseValid && saved.baseRef) {
+      const remote =
+        wantsSavedRemote && savedRemoteValid && saved.fetchRemote && saved.fetchRef
+          ? { remote: saved.fetchRemote, ref: saved.fetchRef }
+          : null
+      return { baseRef: saved.baseRef, remote, preferRemote }
+    } else if (!saved.baseRef && savedRemoteValid && saved.fetchRemote && saved.fetchRef) {
+      const localMatch = saved.fetchRef.startsWith('refs/heads/') && (await refExists(saved.fetchRef))
+      return {
+        baseRef: localMatch ? saved.fetchRef : (trackingRef ?? undefined),
+        remote: { remote: saved.fetchRemote, ref: saved.fetchRef },
+        preferRemote: true
+      }
+    }
+  }
+
+  if (preferRemote) {
+    const remote = await resolveRemoteStartSource(git, cwd, signal)
+    if (remote) {
+      const trackingRef = resolveTrackingRefForFetchSource(remote.remote, remote.ref, refspecs)
+      const localMatch =
+        remote.ref.startsWith('refs/heads/') &&
+        (await git.succeeds(['show-ref', '--verify', '--quiet', remote.ref], { cwd, signal }))
+      return {
+        baseRef: localMatch ? remote.ref : (trackingRef ?? undefined),
+        remote,
+        preferRemote: true
+      }
+    }
+  }
+
+  const localDefault = await resolveDefaultLocalBaseRef(git, cwd, signal)
+  return {
+    baseRef: localDefault ?? undefined,
+    remote: null,
+    preferRemote
+  }
+}
+
+function hasExplicitBaseOptions(options: WorktreeOptions): boolean {
+  return Boolean(options.baseRef || options.fetchRemote || options.fetchRef || options.preferRemote !== undefined)
+}
+
+function toProjectDefaultBase(options: WorktreeOptions): WorktreeProjectDefaultBase {
+  return {
+    ...(options.baseRef ? { baseRef: options.baseRef } : {}),
+    ...(options.fetchRemote && options.fetchRef
+      ? { fetchRemote: options.fetchRemote, fetchRef: options.fetchRef }
+      : {}),
+    ...(options.preferRemote !== undefined ? { preferRemote: options.preferRemote } : {})
+  }
+}
+
 /**
  * Isolated Git worktree for one Agent Session: a new (or existing, not
  * checked-out) branch under the configured worktree storage root, removed
@@ -179,8 +379,25 @@ export function createWorktreeProvisioner(deps: {
   readonly legacyWorktreesRoot?: string
   readonly logger: ServerPluginLogger
   readonly getSettings?: () => Promise<VcsPluginSettings>
+  readonly readProjectMode?: (workspaceId: string) => Promise<'current' | 'worktree'>
+  readonly writeProjectMode?: (workspaceId: string, mode: 'current' | 'worktree') => Promise<'current' | 'worktree'>
+  readonly readProjectSettings?: (workspaceId: string) => Promise<WorktreeProjectSettings>
+  readonly writeProjectDefaultBase?: (
+    workspaceId: string,
+    defaultBase: WorktreeProjectDefaultBase | undefined
+  ) => Promise<WorktreeProjectDefaultBase | undefined>
 }): AgentWorkspaceProvisioner<WorktreeOptions, WorktreeState> {
-  const { git, worktreesRoot, legacyWorktreesRoot, logger, getSettings } = deps
+  const {
+    git,
+    worktreesRoot,
+    legacyWorktreesRoot,
+    logger,
+    getSettings,
+    readProjectMode,
+    writeProjectMode,
+    readProjectSettings,
+    writeProjectDefaultBase
+  } = deps
   const loadSettings = () => (getSettings ? getSettings() : Promise.resolve(DEFAULT_VCS_SETTINGS))
 
   return {
@@ -194,7 +411,42 @@ export function createWorktreeProvisioner(deps: {
       return repo !== null && (await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: repo.root }))
     },
 
-    async provision({ parentPath, options, source, onProgress }, { signal }) {
+    async getSessionDefault({ workspaceId, parentPath }, { signal }) {
+      const projectSettings = readProjectSettings
+        ? await readProjectSettings(workspaceId)
+        : readProjectMode
+          ? { mode: await readProjectMode(workspaceId) }
+          : null
+      if (!projectSettings || projectSettings.mode !== 'worktree') return null
+      const [settings, repo] = await Promise.all([loadSettings(), readRepo(git, parentPath, signal)])
+      if (!repo) return {}
+      const resolved = await resolveWorktreeDefaultBase(
+        git,
+        repo.root,
+        { startFromRemote: settings.worktreeStartFromRemote, saved: projectSettings.defaultBase },
+        signal
+      ).catch(() => null)
+      if (!resolved) return {}
+      const options: WorktreeOptions = {
+        ...(resolved.baseRef ? { baseRef: resolved.baseRef } : {}),
+        ...(resolved.remote ? { fetchRemote: resolved.remote.remote, fetchRef: resolved.remote.ref } : {}),
+        ...(projectSettings.defaultBase?.preferRemote !== undefined || resolved.preferRemote
+          ? { preferRemote: resolved.preferRemote }
+          : {})
+      }
+      return options
+    },
+
+    async setSessionDefault({ workspaceId, options }) {
+      if (writeProjectMode) {
+        await writeProjectMode(workspaceId, options === null ? 'current' : 'worktree')
+      }
+      if (options !== null && writeProjectDefaultBase && hasExplicitBaseOptions(options)) {
+        await writeProjectDefaultBase(workspaceId, toProjectDefaultBase(options))
+      }
+    },
+
+    async provision({ workspaceId, parentPath, options, source, onProgress }, { signal }) {
       onProgress({ stageKey: 'worktree.progress.preparing' })
       const repo = await readRepo(git, parentPath, signal)
       if (!repo) throw new Error(`Not a Git repository: ${parentPath}`)
@@ -215,29 +467,88 @@ export function createWorktreeProvisioner(deps: {
 
       const sourceDirectory = source?.workingDirectory ?? cwd
       let baseRef: string
-      let fetchRemoteUsed: string | undefined
+      let resolvedDefaultBaseRef: string | undefined
+      let fetchRemoteUsed = options.fetchRemote
+      let fetchRefUsed = options.fetchRef
       let tempFetchRef: string | null = null
+      const savedDefaultBase =
+        !source && workspaceId && readProjectSettings
+          ? (await readProjectSettings(workspaceId).catch(() => undefined))?.defaultBase
+          : undefined
       try {
-        if (options.fetchRef) {
-          const remote = options.fetchRemote || 'origin'
+        if (!fetchRefUsed && !options.baseRef && !source) {
+          if (savedDefaultBase) {
+            const resolved = await resolveWorktreeDefaultBase(
+              git,
+              sourceDirectory,
+              { startFromRemote: settings.worktreeStartFromRemote, saved: savedDefaultBase },
+              signal
+            )
+            if (resolved.remote) {
+              fetchRemoteUsed = resolved.remote.remote
+              fetchRefUsed = resolved.remote.ref
+            } else if (resolved.baseRef) {
+              resolvedDefaultBaseRef = resolved.baseRef
+            }
+          } else if (settings.worktreeStartFromRemote) {
+            const remoteStart = await resolveRemoteStartSource(git, sourceDirectory, signal)
+            if (remoteStart) {
+              fetchRemoteUsed = remoteStart.remote
+              fetchRefUsed = remoteStart.ref
+            }
+          }
+        }
+        const fetchFromRemote = async (remote: string, ref: string) => {
           assertSafeFetchArg(remote, 'fetchRemote')
-          assertSafeFetchArg(options.fetchRef, 'fetchRef')
+          assertSafeFetchArg(ref, 'fetchRef')
           fetchRemoteUsed = remote
+          fetchRefUsed = ref
           // Fetch into a per-operation temp ref so concurrent fetches cannot overwrite FETCH_HEAD.
           tempFetchRef = `refs/cherry/fetch/${randomBytes(12).toString('hex')}`
           onProgress({ stageKey: 'worktree.progress.fetching', logLine: 'git fetch --no-tags --progress' })
-          await git.run(['fetch', '--no-tags', '--progress', remote, `+${options.fetchRef}:${tempFetchRef}`], {
+          await git.run(['fetch', '--no-tags', '--progress', remote, `+${ref}:${tempFetchRef}`], {
             cwd,
             signal,
             onOutputLine: reportGitOutput('worktree.progress.fetching', onProgress),
             timeoutMs: 120_000
           })
-          baseRef = (
+          return (
             await git.run(['rev-parse', '--verify', '--quiet', `${tempFetchRef}^{commit}`], { cwd, signal })
           ).trim()
+        }
+        if (fetchRefUsed) {
+          const remote = fetchRemoteUsed || 'origin'
+          try {
+            baseRef = await fetchFromRemote(remote, fetchRefUsed)
+          } catch (error) {
+            const matchesSavedRemote =
+              !source &&
+              Boolean(savedDefaultBase?.fetchRemote && savedDefaultBase.fetchRef) &&
+              savedDefaultBase?.fetchRemote === remote &&
+              savedDefaultBase?.fetchRef === fetchRefUsed
+            if (!matchesSavedRemote || !isMissingRemoteRefError(error)) {
+              throw error
+            }
+            // Stale unpruned tracking ref for a deleted remembered upstream: clear saved ref and fall back to repo default.
+            if (workspaceId && writeProjectDefaultBase) {
+              await writeProjectDefaultBase(workspaceId, { preferRemote: true }).catch(() => undefined)
+            }
+            const fallbackRemote = await resolveRemoteStartSource(git, sourceDirectory, signal)
+            if (fallbackRemote && (fallbackRemote.remote !== remote || fallbackRemote.ref !== fetchRefUsed)) {
+              baseRef = await fetchFromRemote(fallbackRemote.remote, fallbackRemote.ref)
+            } else {
+              fetchRemoteUsed = undefined
+              fetchRefUsed = undefined
+              baseRef =
+                (await resolveDefaultLocalBaseRef(git, sourceDirectory, signal)) ||
+                (await currentHeadRef(git, sourceDirectory, signal)) ||
+                (await git.run(['rev-parse', 'HEAD'], { cwd: sourceDirectory, signal })).trim()
+            }
+          }
         } else {
           baseRef =
             options.baseRef ||
+            resolvedDefaultBaseRef ||
             (await currentHeadRef(git, sourceDirectory, signal)) ||
             (await git.run(['rev-parse', 'HEAD'], { cwd: sourceDirectory, signal })).trim()
         }
@@ -250,7 +561,7 @@ export function createWorktreeProvisioner(deps: {
         if (options.expectedCommitOid && baseCommitOid.toLowerCase() !== options.expectedCommitOid.toLowerCase()) {
           throw new PluginError(
             gitWorktreeHeadMoved,
-            `Fetched ref "${options.fetchRef ?? baseRef}" resolved to ${baseCommitOid}, expected ${options.expectedCommitOid}`,
+            `Fetched ref "${fetchRefUsed ?? baseRef}" resolved to ${baseCommitOid}, expected ${options.expectedCommitOid}`,
             { outcome: 'response-received' }
           )
         }
@@ -261,8 +572,8 @@ export function createWorktreeProvisioner(deps: {
           settings.worktreeBranchPrefix,
           signal,
           {
-            forceNew: Boolean(options.fetchRef),
-            allowFallback: Boolean(options.fetchRef) || Boolean(options.allowBranchFallback)
+            forceNew: Boolean(fetchRefUsed),
+            allowFallback: Boolean(fetchRefUsed) || Boolean(options.allowBranchFallback)
           }
         )
 
@@ -286,7 +597,7 @@ export function createWorktreeProvisioner(deps: {
           branch,
           baseRef,
           branchCreatedByCherry: false,
-          ...(fetchRemoteUsed && options.fetchRef ? { fetchRemote: fetchRemoteUsed, fetchRef: options.fetchRef } : {}),
+          ...(fetchRemoteUsed && fetchRefUsed ? { fetchRemote: fetchRemoteUsed, fetchRef: fetchRefUsed } : {}),
           managedRoot: canonicalWorktreesRoot
         }
         try {
@@ -323,13 +634,13 @@ export function createWorktreeProvisioner(deps: {
                 `Branch "${branch}" changed concurrently during worktree creation (expected ${baseCommitOid}, got ${checkedOutOid})`
               )
             }
-            if (fetchRemoteUsed && options.fetchRef) {
+            if (fetchRemoteUsed && fetchRefUsed) {
               await git.run(
                 ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REMOTE_CONFIG_KEY}`, fetchRemoteUsed],
                 { cwd, signal, timeoutMs: 30_000 }
               )
               await git.run(
-                ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REF_CONFIG_KEY}`, options.fetchRef],
+                ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REF_CONFIG_KEY}`, fetchRefUsed],
                 { cwd, signal, timeoutMs: 30_000 }
               )
             }
@@ -363,7 +674,7 @@ export function createWorktreeProvisioner(deps: {
         const canonicalWorktreePath = await realpath(worktreePath).catch(() => worktreePath)
         return {
           path: canonicalWorktreePath,
-          name: `${path.basename(repo.root)} (${branch})`,
+          name: branch,
           state
         }
       } finally {
@@ -840,6 +1151,18 @@ async function resolveRetainedBranchOrRemoteRef(
   return (await runGitSucceeds(['show-ref', '--verify', '--quiet', fullRef])) ? fullRef : null
 }
 
+async function isReachableFromBaseOrUpstream(
+  runGitSucceeds: (args: readonly string[]) => Promise<boolean>,
+  tipRef: string,
+  retainedBaseRef: string | null,
+  upstreamRef: string
+): Promise<boolean> {
+  if (retainedBaseRef && (await runGitSucceeds(['merge-base', '--is-ancestor', tipRef, retainedBaseRef]))) {
+    return true
+  }
+  return runGitSucceeds(['merge-base', '--is-ancestor', tipRef, upstreamRef])
+}
+
 async function isCommitReachableFromRetainedRef(
   runGit: (args: readonly string[]) => Promise<string>,
   runGitSucceeds: (args: readonly string[]) => Promise<boolean>,
@@ -848,29 +1171,26 @@ async function isCommitReachableFromRetainedRef(
   retainedBaseRef: string | null,
   upstreamRef: string
 ): Promise<boolean> {
-  if (retainedBaseRef && (await runGitSucceeds(['merge-base', '--is-ancestor', tipRef, retainedBaseRef]))) {
-    return true
-  }
-  if (await runGitSucceeds(['merge-base', '--is-ancestor', tipRef, upstreamRef])) {
+  if (await isReachableFromBaseOrUpstream(runGitSucceeds, tipRef, retainedBaseRef, upstreamRef)) {
     return true
   }
   try {
-    const stdout = await runGit([
-      'for-each-ref',
-      '--format=%(refname)%09%(symref)',
-      '--contains',
-      tipRef,
-      'refs/heads',
-      'refs/remotes'
-    ])
-    const selfRef = `refs/heads/${stateBranch}`
-    for (const line of stdout.split('\n')) {
-      if (!line.trim()) continue
-      const [refname, symref] = line.split('\t')
-      if (refname && !symref?.trim() && refname !== selfRef) {
-        return true
-      }
-    }
+    const count = Number.parseInt(
+      (
+        await runGit([
+          'rev-list',
+          '--count',
+          tipRef,
+          '--not',
+          ...(retainedBaseRef !== null ? [retainedBaseRef] : []),
+          `--exclude=${stateBranch}`,
+          '--branches',
+          '--remotes'
+        ])
+      ).trim(),
+      10
+    )
+    if (Number.isFinite(count)) return count === 0
   } catch (error) {
     if (!(error instanceof GitCommandError)) throw error
   }
@@ -902,38 +1222,23 @@ async function findUnpushedCount(
   retainedBaseRef: string | null,
   stateBranch: string
 ): Promise<number> {
-  const reachability = await Promise.all(
-    tips.map((tip) =>
-      isCommitReachableFromRetainedRef(
-        runGit,
-        runGitSucceeds,
-        tip.tipRef,
-        stateBranch,
-        retainedBaseRef,
-        tip.upstreamRef
-      )
-    )
-  )
-  const unreachableTips = tips.filter((_, index) => !reachability[index])
-  if (unreachableTips.length === 0) return 0
-  return Math.max(1, await countUnpushed(runGit, unreachableTips, retainedBaseRef, stateBranch))
-}
-
-async function countUnpushed(
-  runGit: (args: readonly string[]) => Promise<string>,
-  tips: readonly UnpushedTip[],
-  retainedBaseRef: string | null,
-  stateBranch: string
-): Promise<number> {
+  const pendingTips: UnpushedTip[] = []
+  for (const tip of tips) {
+    if (!(await isReachableFromBaseOrUpstream(runGitSucceeds, tip.tipRef, retainedBaseRef, tip.upstreamRef))) {
+      pendingTips.push(tip)
+    }
+  }
+  if (pendingTips.length === 0) return 0
   const [resolvedTips, resolvedUpstreams] = await Promise.all([
-    Promise.all(tips.map((tip) => resolveCommitOid(runGit, tip.tipRef))),
-    Promise.all(tips.map((tip) => resolveCommitOid(runGit, tip.upstreamRef)))
+    Promise.all(pendingTips.map((tip) => resolveCommitOid(runGit, tip.tipRef))),
+    Promise.all(pendingTips.map((tip) => resolveCommitOid(runGit, tip.upstreamRef)))
   ])
   const validTips = resolvedTips.filter((oid): oid is string => oid !== null)
   const validUpstreams = resolvedUpstreams.filter((oid): oid is string => oid !== null)
   if (validTips.length > 0) {
     // `--exclude` before `--branches` matches short branch names and spares remote-tracking refs.
     const exclusions = [
+      ...validUpstreams,
       ...(retainedBaseRef !== null ? [retainedBaseRef] : []),
       `--exclude=${stateBranch}`,
       '--branches',
@@ -941,15 +1246,15 @@ async function countUnpushed(
     ]
     try {
       const count = Number.parseInt(
-        (await runGit(['rev-list', '--count', ...validTips, '--not', ...validUpstreams, ...exclusions])).trim(),
+        (await runGit(['rev-list', '--count', ...validTips, '--not', ...exclusions])).trim(),
         10
       )
-      if (Number.isFinite(count) && count > 0) return count
+      if (Number.isFinite(count)) return count
     } catch (error) {
       if (!(error instanceof GitCommandError)) throw error
     }
   }
-  // Neither upstream nor another retained branch contains the unreachable tip(s): treat as holding unpushed work.
+  // Counting failed: treat the tips as holding unpushed work.
   return 1
 }
 

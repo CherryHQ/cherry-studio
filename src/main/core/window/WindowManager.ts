@@ -38,7 +38,11 @@ const logger = loggerService.withContext('WindowManager')
 /** GC tick interval in ms — minute-grained precision is sufficient for decay/inactivity. */
 const WARMUP_GC_INTERVAL = 60_000
 
-// Electron ignores Dock hide calls for one second after show; allow a scheduling margin.
+/**
+ * @quirk electron-macos-dock-hide-cooldown: Defer app.dock.hide() until 1100ms after the latest app.dock.show() request
+ * @why Electron 45.2.2 silently ignores DockHide() during the first second after DockShow(), leaving the Dock icon stuck visible after rapid show/close
+ * @revisit Remove cooldown if Electron stops dropping DockHide() within 1s of DockShow() (verify with WindowManager.quirks.test.ts)
+ */
 const DOCK_HIDE_COOLDOWN = 1_100
 
 /**
@@ -158,6 +162,10 @@ export class WindowManager extends BaseService {
   private readonly _onWindowDestroyed = new Emitter<ManagedWindow>()
   /** Fires when a window is truly destroyed (NOT on pool release). */
   public readonly onWindowDestroyed: Event<ManagedWindow> = this._onWindowDestroyed.event
+
+  private readonly _onWindowRendererReset = new Emitter<ManagedWindow>()
+  /** The renderer was lost or is replacing its document in the same managed window. */
+  public readonly onWindowRendererReset: Event<ManagedWindow> = this._onWindowRendererReset.event
 
   private readonly _onWindowReleasedToPool = new Emitter<ManagedWindow>()
   /**
@@ -372,6 +380,7 @@ export class WindowManager extends BaseService {
     // Dispose before closing windows: every subscriber has already stopped.
     this._onWindowCreated.dispose()
     this._onWindowDestroyed.dispose()
+    this._onWindowRendererReset.dispose()
     this._onWindowReleasedToPool.dispose()
 
     this.deferredWarmupCleanup?.()
@@ -1490,6 +1499,11 @@ export class WindowManager extends BaseService {
     this.windowsByType.get(type)!.add(windowId)
 
     // 4. Fire event — domain services inject behavior HERE (before content loads)
+    const resetRenderer = () => this._onWindowRendererReset.fire(managedWindow)
+    window.webContents.on('render-process-gone', resetRenderer)
+    window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) resetRenderer()
+    })
     this._onWindowCreated.fire(managedWindow)
 
     // 4a. Apply the declarative behavior layer (non-hacky: initial alwaysOnTop

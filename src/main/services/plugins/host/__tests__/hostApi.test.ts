@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -39,18 +40,19 @@ describe('Host API runtime, transports, and domain parity', () => {
   let tempDirs: string[]
   let destroyed: Emitter<{ id: string }>
   let pooled: Emitter<{ id: string }>
+  let reset: Emitter<{ id: string }>
   let dispatchCommand: ReturnType<typeof vi.fn>
   let abortAndDrain: ReturnType<typeof vi.fn>
-  let sharedCache: Map<string, unknown>
   let sentProgress: Array<{ windowId: string; event: string; payload: { callId: string; progress: unknown } }>
   let progressListeners: Set<(payload: { callId: string; progress: unknown }) => void>
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
     tempDirs = []
     destroyed = new Emitter<{ id: string }>()
     pooled = new Emitter<{ id: string }>()
-    sharedCache = new Map()
+    reset = new Emitter<{ id: string }>()
     sentProgress = []
     progressListeners = new Set()
     dispatchCommand = vi.fn(async () => ({ mode: 'started' as const }))
@@ -62,15 +64,10 @@ describe('Host API runtime, transports, and domain parity', () => {
     MockApplicationUtils.setService('PluginRegistryService', registry)
     MockApplicationUtils.setService('AgentWorkspaceStorageService', storage)
     MockApplicationUtils.setService('AiStreamManager', { dispatchCommand, abortAndDrain })
-    MockApplicationUtils.setService('CacheService', {
-      getShared: (key: string) => sharedCache.get(key),
-      setShared: (key: string, value: unknown) => {
-        sharedCache.set(key, value)
-      }
-    })
     MockApplicationUtils.setService('WindowManager', {
       getWindow: (id: string) => ({ id, isDestroyed: () => false }),
       onWindowDestroyed: destroyed.event,
+      onWindowRendererReset: reset.event,
       onWindowReleasedToPool: pooled.event,
       broadcast: vi.fn()
     })
@@ -163,6 +160,42 @@ describe('Host API runtime, transports, and domain parity', () => {
       }
     }
   }
+
+  it('checks the current grant for both server and renderer calls before creating a workspace', async () => {
+    let api!: ServerPluginApi
+    const id = 'cherry.fixture'
+    const plugin = defineServerPlugin({
+      id,
+      setup(ctx) {
+        api = ctx.api
+      }
+    })
+    const granted = new Set<string>()
+    const prepared = await registry.preparePlugin(plugin, 4, new AbortController().signal, undefined, undefined, {
+      hook: () => 'allowed',
+      allows: (operation) => granted.has(operation)
+    })
+    prepared.publish(new Map())
+    const ipc = createIpcClient('win-1', id)
+    const path = makeTempDir('restricted-')
+    const list = () => ipc.call(['workspace', 'list'], undefined)
+    granted.add('workspace.list')
+    await expect(api.workspace.register(path)).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED })
+    await expect(ipc.call(['workspace', 'register'], { path })).rejects.toMatchObject({
+      code: PluginErrorCode.PERMISSION_DENIED
+    })
+    expect(await list()).toEqual([])
+    granted.add('workspace.register')
+    await api.workspace.register(path, 'Fixture')
+    granted.delete('workspace.register')
+    await expect(api.workspace.register(makeTempDir('revoked-'))).rejects.toMatchObject({
+      code: PluginErrorCode.PERMISSION_DENIED
+    })
+    expect(await list()).toHaveLength(1)
+    await prepared.dispose()
+    await expect(list()).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED })
+    await expect(api.workspace.register(path)).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
+  })
 
   it('supports adding a new host domain without modifying runtime or transports', async () => {
     type NotesDomainContract = {
@@ -353,10 +386,12 @@ describe('Host API runtime, transports, and domain parity', () => {
     expect(dispatchCommand.mock.calls[1][0]).not.toHaveProperty('headless')
 
     // turns.cancel resolves Main's live stream topic for both sides
-    sharedCache.set(
-      AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(rendererSession.id),
-      `agent-session:${rendererSession.id}/context/live`
-    )
+    application
+      .get('CacheService')
+      .setShared(
+        AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(rendererSession.id),
+        `agent-session:${rendererSession.id}/context/live`
+      )
     await rendererApi.agent.turns.cancel(rendererSession.id)
     expect(abortAndDrain).toHaveBeenCalledWith(`agent-session:${rendererSession.id}/context/live`, 'user-requested')
 
@@ -384,6 +419,7 @@ describe('Host API runtime, transports, and domain parity', () => {
     MockApplicationUtils.setService('WindowManager', {
       getWindow: () => undefined,
       onWindowDestroyed: destroyed.event,
+      onWindowRendererReset: reset.event,
       onWindowReleasedToPool: pooled.event
     })
     await expect(
@@ -405,6 +441,7 @@ describe('Host API runtime, transports, and domain parity', () => {
     MockApplicationUtils.setService('WindowManager', {
       getWindow: () => ({ isDestroyed: () => true }),
       onWindowDestroyed: destroyed.event,
+      onWindowRendererReset: reset.event,
       onWindowReleasedToPool: pooled.event
     })
     await expect(
@@ -417,6 +454,7 @@ describe('Host API runtime, transports, and domain parity', () => {
     MockApplicationUtils.setService('WindowManager', {
       getWindow: (id: string) => ({ id, isDestroyed: () => false }),
       onWindowDestroyed: destroyed.event,
+      onWindowRendererReset: reset.event,
       onWindowReleasedToPool: pooled.event
     })
 
@@ -448,7 +486,7 @@ describe('Host API runtime, transports, and domain parity', () => {
     ).resolves.toMatchObject({ ok: false, error: { code: PluginErrorCode.PERMISSION_DENIED } })
   })
 
-  it.each(['cancel', 'destroyed', 'pooled', 'deactivate'] as const)(
+  it.each(['cancel', 'destroyed', 'reset', 'pooled', 'deactivate'] as const)(
     'aborts pending environment provisioning on %s, rolls back resources, isolates progress per call, and cleans listeners',
     async (trigger) => {
       const repoDir = makeTempDir('host-api-prov-repo-')
@@ -525,6 +563,7 @@ describe('Host API runtime, transports, and domain parity', () => {
       // Trigger cancellation from the chosen source
       if (trigger === 'cancel') userAbort.abort()
       else if (trigger === 'destroyed') destroyed.fire({ id: 'win-a' })
+      else if (trigger === 'reset') reset.fire({ id: 'win-a' })
       else if (trigger === 'pooled') pooled.fire({ id: 'win-a' })
       else await registry.deactivatePlugin('fixture.caller')
 
@@ -537,6 +576,7 @@ describe('Host API runtime, transports, and domain parity', () => {
       expect(seenA).toEqual(['starting'])
       expect(destroyed.listenerCount).toBe(0)
       expect(pooled.listenerCount).toBe(0)
+      expect(reset.listenerCount).toBe(0)
       progressListeners.delete(unrelatedListener)
     }
   )

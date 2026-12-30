@@ -576,7 +576,7 @@ async function buildToolPermissions(
   const cwd = session.environment?.path ?? session.workspace?.path
   const conditionContext: ClaudeToolContext | undefined = cwd ? { cwd } : undefined
   const disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext)
-  const gate = createClaudeGate(mountedServers)
+  const gate = createClaudeGate(mountedServers, session.id)
   const allowedMcpTools = automaticMcpNames(visible, disallowedTools)
 
   const toolPolicySnapshot = await sessionState().ensureToolPolicySnapshot(session.id, agent, {
@@ -619,7 +619,9 @@ async function buildToolPermissions(
     decisionToPermissionResult,
     snapshot: () => sessionState().getToolPolicySnapshot(session.id),
     interaction: () => application.get('AgentSessionRuntimeService').getInteractionState(session.id),
-    emitter: () => sessionState().peekToolApprovalEmitter(session.id)?.emit
+    emitter: () => sessionState().peekToolApprovalEmitter(session.id)?.emit,
+    resolveParentToolCallId: (agentId) =>
+      sessionState().peekToolApprovalEmitter(session.id)?.resolveParentToolCallId?.(agentId)
   })
 
   return {

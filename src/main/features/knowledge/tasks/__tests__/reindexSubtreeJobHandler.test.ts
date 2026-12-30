@@ -40,7 +40,8 @@ import {
 // Real directory expansion creates files, never notes.
 function createExpandedFile(id: string, parent: string, status: 'processing' | 'deleting' = 'processing') {
   const file = createFileItem(id, status)
-  return { ...file, groupId: parent, data: { ...file.data, source: `/${parent}/${id}.pdf` } }
+  const relativePath = `${parent}/${id}.pdf` as PosixRelativeFilePath
+  return { ...file, groupId: parent, data: { source: `/${relativePath}`, relativePath } }
 }
 
 describe('reindex-subtree job handler', () => {
@@ -82,13 +83,13 @@ describe('reindex-subtree job handler', () => {
     }
   )
 
-  it('preserves a file explicitly placed in a parent folder before any reindex mutation', async () => {
+  it.each(['doc.md', 'nested/doc.md'])('protects individually added %s before reindex', async (source) => {
     const root = createDirectoryItem('dir-1')
     const nested = { ...createDirectoryItem('nested'), groupId: 'dir-1', data: { source: '/dir-1/nested' } }
     const placedFile = {
       ...createFileItem('approved-doc', 'completed'),
       groupId: 'dir-1',
-      data: { source: '/dir-1/nested/doc.md', relativePath: 'doc.md' as PosixRelativeFilePath }
+      data: { source: `/dir-1/${source}`, relativePath: 'doc.md' as PosixRelativeFilePath }
     }
     knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options = {}) =>
       options.includeRoots ? [root, nested, placedFile] : [nested, placedFile]

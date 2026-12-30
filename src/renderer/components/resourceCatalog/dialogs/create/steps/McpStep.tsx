@@ -20,6 +20,7 @@ export function McpStep({ form, onFeaturedInstall, isSubmitting = false, portalC
 
   return (
     <McpCapabilityList
+      kind="agent"
       selectedIds={mcpServerIds}
       onFeaturedInstall={onFeaturedInstall}
       onSelectedIdsChange={(ids) => form.setValue('mcpServerIds', ids, { shouldDirty: true })}

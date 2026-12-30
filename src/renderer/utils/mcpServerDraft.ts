@@ -14,12 +14,14 @@ const stripReadonlyMcpServerFields = (server: McpServerDraft): UpdateMcpServerDt
   delete dto.createdAt
   delete dto.updatedAt
   delete dto.url
+  delete dto.sourcePluginEnabled
   delete dto.sourcePluginId
   return dto
 }
 
 export const toCreateMcpServerDto = (server: CreateMcpServerDraft): CreateMcpServerDto => {
-  const dto: CreateMcpServerDto = { ...stripReadonlyMcpServerFields(server), name: server.name }
+  const { baseUrl, ...fields } = stripReadonlyMcpServerFields(server)
+  const dto: CreateMcpServerDto = { ...fields, name: server.name, baseUrl: baseUrl ?? undefined }
 
   if (dto.baseUrl === undefined && server.url !== undefined) {
     dto.baseUrl = server.url

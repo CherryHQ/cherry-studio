@@ -1,6 +1,6 @@
 'use client'
 
-import * as PopoverPrimitive from '@radix-ui/react-popover'
+import * as PopoverPrimitive from 'radix-ui/popover'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

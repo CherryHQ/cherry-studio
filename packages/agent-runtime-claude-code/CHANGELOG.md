@@ -1,5 +1,38 @@
 # @cherrystudio/agent-runtime-claude-code
 
+## 0.3.3
+
+### Patch Changes
+
+- [#30708](https://github.com/CherryHQ/cherry-studio/pull/30708) [`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88) Thanks [@DeJeune](https://github.com/DeJeune)! - Preserve optional canonical `resolvedModel` and `effort.id` on `RuntimeModelOption`, `probeClaudeModels`, and `listCursorModels`.
+- Updated dependencies [[`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88)]:
+  - @cherrystudio/agent-runtime@0.3.2
+
+## 0.3.2
+
+### Patch Changes
+
+- [#30531](https://github.com/CherryHQ/cherry-studio/pull/30531) [`3e1f8bf`](https://github.com/CherryHQ/cherry-studio/commit/3e1f8bf9420b7ef3c3529da5428d719d8f93ba23) Thanks [@tommyzhang100504](https://github.com/tommyzhang100504)! - Keep the model-facing permission-denied message on denied Claude tool calls so denied cards show the auto-mode classifier rejection wording instead of a user-decline message.
+- Updated dependencies [[`64824d0`](https://github.com/CherryHQ/cherry-studio/commit/64824d0a7dc6f018936bddb0e67c54bc7385b088), [`6c07f73`](https://github.com/CherryHQ/cherry-studio/commit/6c07f7382530547222db07b4d3be6f2866fecfbe), [`0f76336`](https://github.com/CherryHQ/cherry-studio/commit/0f76336e5873ed3f32169ef505e0fd01278fcb42)]:
+  - @cherrystudio/agent-runtime@0.3.1
+
+## 0.3.1
+
+### Patch Changes
+
+- [#30044](https://github.com/CherryHQ/cherry-studio/pull/30044) [`a930ed7`](https://github.com/CherryHQ/cherry-studio/commit/a930ed7fb9ebd94b6768396b7d2a7d3629e55f86) Thanks [@1lck](https://github.com/1lck)! - Ignore inherited property names when resolving context usage category IDs.
+
+## 0.3.0
+
+### Minor Changes
+
+- [#29863](https://github.com/CherryHQ/cherry-studio/pull/29863) [`06f1ede`](https://github.com/CherryHQ/cherry-studio/commit/06f1ede0aef02702cc3b5be204fd6fa54129fb35) Thanks [@DeJeune](https://github.com/DeJeune)! - Unify `AgentRuntime` open/create generics and add measured `RuntimeCapabilities` (`refusedOptions`, `resumeSemantics`, `mcpTransports`, `mcpToolsListChanged`) across runtime packages. Unify `AcpThreadHandle`, support call-site `open(thread, configuration?)` with `session/resume` negotiation and `fresh-process-required` guards, add `createPiRuntime()`, remove redundant `startPiSession`, and declare verified capabilities on tested ACP CLI presets.
+
+### Patch Changes
+
+- Updated dependencies [[`06f1ede`](https://github.com/CherryHQ/cherry-studio/commit/06f1ede0aef02702cc3b5be204fd6fa54129fb35)]:
+  - @cherrystudio/agent-runtime@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

@@ -2,6 +2,7 @@ import { Plus } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { useReorder } from '@data/hooks/useReorder'
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
@@ -13,7 +14,7 @@ import {
   matchKeywordsInProvider
 } from '@renderer/pages/settings/ProviderSettings/utils/providerDisplay'
 import { toast } from '@renderer/services/toast'
-import { isProviderSettingsListVisibleProvider } from '@renderer/utils/providerSettings'
+import { isProviderSettingsListVisibleProvider, orderProvidersByStatus } from '@renderer/utils/providerSettings'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Provider } from '@shared/data/types/provider'
 import { canManageProvider } from '@shared/utils/provider'
@@ -154,8 +155,7 @@ export default function ProviderList({
       }
       return matchKeywordsInProvider(keywords, provider, providerModelsIndex?.get(provider.id))
     })
-    // Stable partition: enabled providers first, preserving relative order.
-    return [...matched.filter((p) => p.isEnabled), ...matched.filter((p) => !p.isEnabled)]
+    return orderProvidersByStatus(matched)
   }, [filterMode, hasInstalledLocalModels, isOvmsSupported, providers, providerModelsIndex, searchText])
 
   const providerCounts = useMemo(
@@ -297,18 +297,6 @@ export default function ProviderList({
     )
   }
 
-  const addProviderButton = (
-    <button
-      type="button"
-      aria-label={t('settings.provider.add.button_title')}
-      disabled={dragging}
-      onClick={openProviderEditor}
-      className={providerListClasses.addButton}>
-      <Plus size={14} strokeWidth={2.5} />
-      <span>{t('settings.provider.add.button_title')}</span>
-    </button>
-  )
-
   return (
     <aside className={`${providerListClasses.shell}`}>
       <ProviderListSearchField
@@ -334,7 +322,18 @@ export default function ProviderList({
         onReorderError={handleReorderError}
         renderItem={renderProviderItem}
       />
-      <div className={providerListClasses.addFooter}>{addProviderButton}</div>
+      <div className={providerListClasses.addFooter}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={providerListClasses.addButton}
+          disabled={dragging}
+          onClick={openProviderEditor}>
+          <Plus className="size-3.5" />
+          {t('settings.provider.add.button_title')}
+        </Button>
+      </div>
       {editorActivated ? (
         <Suspense fallback={null}>
           <ProviderEditorDrawer

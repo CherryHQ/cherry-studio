@@ -156,6 +156,11 @@ function keepaliveTransform(progress?: ReturnType<typeof trackResponse>['progres
   return new TransformStream(transformer)
 }
 
+/**
+ * @quirk openai-compatible-wrapped-sse-keepalive: Strip standalone data: : keepalive frames before AI SDK JSON SSE parsing
+ * @why Some OpenAI-compatible relays wrap SSE heartbeats as data: : keepalive; @ai-sdk/provider-utils skips only [DONE] and fails with AI_JSONParseError
+ * @revisit When @ai-sdk/provider-utils or upstream relays stop wrapping SSE keepalive comments in data: lines
+ */
 export function withSseKeepaliveFilter(baseFetch: FetchFunction): FetchFunction {
   return async (input, init) => {
     const response = await baseFetch(input, init)

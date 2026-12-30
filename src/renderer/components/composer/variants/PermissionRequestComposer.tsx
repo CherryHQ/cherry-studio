@@ -1,5 +1,5 @@
 import { ArrowUpRight, Bot, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
-import { type ComponentType, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type ComponentType, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWRImmutable from 'swr/immutable'
 
@@ -235,6 +235,7 @@ export function createPermissionRequestComposerOverride({
   return {
     id: `tool-permission:${request.approvalId}`,
     priority: 90,
+    composerWidth: true,
     render: ({ className }) => (
       <Component
         request={request}
@@ -303,7 +304,7 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
               />
             )}
           </MessageDisclosure.Trigger>
-          {presentation.actions ? <div className="shrink-0">{presentation.actions}</div> : null}
+          {presentation.actions ? <div className="shrink-0 empty:hidden">{presentation.actions}</div> : null}
         </MessageDisclosure.Header>
         {canExpand && presentation.renderBody && (
           <MessageDisclosure.Content
@@ -327,6 +328,14 @@ type ConfigPreviewProps = { data?: ConfigPreview; failed: boolean }
 function KnowledgeWriteDestination({ baseId, groupId }: { baseId: string; groupId?: string }) {
   const { t } = useTranslation()
   const {
+    data: base,
+    isLoading: isBaseLoading,
+    error: baseError
+  } = useQuery('/knowledge-bases/:id', {
+    params: { id: baseId },
+    enabled: groupId === undefined
+  })
+  const {
     data: item,
     isLoading,
     error
@@ -336,7 +345,16 @@ function KnowledgeWriteDestination({ baseId, groupId }: { baseId: string; groupI
   })
 
   if (groupId === undefined) {
-    return <li className="break-all">{t('agent.toolPermission.knowledge.root')}</li>
+    const baseName = !baseError && base?.id === baseId ? base.name.trim() : undefined
+    return (
+      <li className="break-all">
+        {isBaseLoading
+          ? t('common.loading')
+          : baseName
+            ? t('agent.toolPermission.knowledge.baseRoot', { name: baseName })
+            : t('agent.toolPermission.knowledge.root')}
+      </li>
+    )
   }
 
   if (isLoading) {
@@ -643,7 +661,7 @@ export default function PermissionRequestComposer({
   const actionsRef = useRef<HTMLDivElement>(null)
   const [actionsWidth, setActionsWidth] = useState(0)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     // Measure the available row, since the buttons change width when a denial is typed.
     const el = actionsRef.current?.parentElement
     if (!el) return

@@ -28,8 +28,22 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
   readonly optionsSchema: StandardSchemaV1<unknown, TOptions>
   readonly stateSchema: StandardSchemaV1<unknown, TState>
   isApplicable(input: { readonly parentPath: string }, ctx: CallContext): Promise<boolean>
+  /**
+   * Optional project-level default for new sessions in this workspace. Return the
+   * provisioner options to preselect this provisioner, or `null` for current checkout.
+   */
+  getSessionDefault?(
+    input: { readonly workspaceId: string; readonly parentPath: string },
+    ctx: CallContext
+  ): Promise<TOptions | null>
+  /** Persists the project-level default for new sessions; `null` selects current checkout. */
+  setSessionDefault?(
+    input: { readonly workspaceId: string; readonly parentPath: string; readonly options: TOptions | null },
+    ctx: CallContext
+  ): Promise<void>
   provision(
     input: {
+      readonly workspaceId?: string
       readonly parentPath: string
       readonly options: TOptions
       /** The source session's current code baseline, independent of the history checkpoint. */

@@ -1,4 +1,5 @@
 import { defineProvider } from './types'
+import { EFFORT, modeWire } from './wires'
 
 export default defineProvider({
   id: 'commandcode',
@@ -13,7 +14,11 @@ export default defineProvider({
     'openai-chat-completions': {
       adapterFamily: 'openai-compatible',
       baseUrl: 'https://api.commandcode.ai/provider/v1',
-      modelsApiUrls: { default: 'https://api.commandcode.ai/provider/v1/models' }
+      modelsApiUrls: { default: 'https://api.commandcode.ai/provider/v1/models' },
+      reasoningFormat: {
+        type: 'openai-chat',
+        wire: modeWire('reasoningEffort', { off: 'off', auto: EFFORT, effort: EFFORT }, { autoEffort: 'medium' })
+      }
     },
     'openai-responses': {
       adapterFamily: 'openai',

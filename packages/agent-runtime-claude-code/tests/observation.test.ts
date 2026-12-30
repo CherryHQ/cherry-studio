@@ -27,13 +27,13 @@ async function retainedHeap(): Promise<number> {
   return process.memoryUsage().heapUsed
 }
 
-function denied(sessionId: string, toolUseId: string): SDKPermissionDeniedMessage {
+function denied(sessionId: string, toolUseId: string, message = 'Permission denied'): SDKPermissionDeniedMessage {
   return {
     type: 'system',
     subtype: 'permission_denied',
     tool_use_id: toolUseId,
     tool_name: 'Bash',
-    message: 'Permission denied',
+    message,
     uuid: randomUUID(),
     session_id: sessionId
   }
@@ -352,7 +352,9 @@ it('keeps a missing parent unresolved and rejects older run state after continua
 it('retains permission denials for every invocation in a late observer baseline', async () => {
   const test = await wireFixture()
   try {
-    const denials = [denied(test.sessionId, 'call-a'), denied(test.sessionId, 'call-b')]
+    const deniedMessage =
+      'Permission for this action was denied by the Claude Code auto mode classifier. Reason: destructive command'
+    const denials = [denied(test.sessionId, 'call-a', deniedMessage), denied(test.sessionId, 'call-b', deniedMessage)]
     for (const denial of denials) test.send(denial)
     await test.view.event((message) => message.uuid === denials[1].uuid)
     const assistant = test.assistant('')
@@ -364,8 +366,18 @@ it('retains permission denials for every invocation in a late observer baseline'
     await expect
       .poll(() => test.view.snapshot.messages.flatMap((message) => message.parts))
       .toMatchObject([
-        { type: 'dynamic-tool', toolCallId: 'call-a', state: 'output-denied', approval: { approved: false } },
-        { type: 'dynamic-tool', toolCallId: 'call-b', state: 'output-denied', approval: { approved: false } }
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-a',
+          state: 'output-denied',
+          approval: { approved: false, reason: deniedMessage }
+        },
+        {
+          type: 'dynamic-tool',
+          toolCallId: 'call-b',
+          state: 'output-denied',
+          approval: { approved: false, reason: deniedMessage }
+        }
       ])
     const late = await observe(test.root)
     await expect.poll(() => late.batches.length).toBeGreaterThan(0)
@@ -1068,4 +1080,53 @@ it('preserves prior foreground input ownership across a mid-turn steer boundary'
   } finally {
     await test.close()
   }
+})
+
+it('marks live synthetic refusal frames as API error messages without inferring from ordinary text', async () => {
+  const feed = new ClaudeFeed((error) => {
+    throw error
+  })
+  const batches: ClaudeObservation[] = []
+  const observed = feed.observe((batch) => {
+    batches.push(batch)
+  })
+  const sessionId = randomUUID()
+  const refusalUuid = randomUUID()
+  const normalUuid = randomUUID()
+  const refusalText =
+    "API Error: cherryin:google/gemini-3.6-flash[1m] can't help with this. Start a new session to continue.\n\nLearn more: https://www.anthropic.com/legal/aup"
+  const refusalBase = assistantMessage(sessionId, [{ type: 'text', text: refusalText, citations: null }], {
+    uuid: refusalUuid
+  })
+  const normalBase = assistantMessage(sessionId, [{ type: 'text', text: refusalText, citations: null }], {
+    uuid: normalUuid
+  })
+  const refusalMessage: SDKAssistantMessage = {
+    ...refusalBase,
+    message: {
+      ...refusalBase.message,
+      model: '<synthetic>',
+      stop_reason: 'refusal'
+    }
+  }
+  const normalMessage: SDKAssistantMessage = {
+    ...normalBase,
+    message: {
+      ...normalBase.message,
+      model: 'claude-sonnet-4-6',
+      stop_reason: 'end_turn'
+    }
+  }
+  feed.publish(
+    [],
+    [
+      { source: 'live', message: refusalMessage },
+      { source: 'live', message: normalMessage }
+    ]
+  )
+  await observed.drain()
+  await observed.stop()
+  const native = batches.flatMap((batch) => batch.native)
+  expect(native.find((entry) => entry.message.uuid === refusalUuid)?.isApiErrorMessage).toBe(true)
+  expect(native.find((entry) => entry.message.uuid === normalUuid)?.isApiErrorMessage).toBeUndefined()
 })

@@ -40,12 +40,15 @@ import {
   buildInitialAgentFormState,
   diffAgentUpdate
 } from '@shared/ai/agentForm'
+import { getAgentNativeTools } from '@shared/ai/agentNativeTools'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildCreateAssistantDto, DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { BUILTIN_PLUGIN_TOOL_CATALOG } from '@shared/ai/builtinPluginTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
+import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { type AgentEntity, type AgentPermissionMode, type AgentType } from '@shared/data/api/schemas/agents'
@@ -62,7 +65,7 @@ import {
   pickRandomCherryIpAvatar
 } from '@shared/utils/cherryIpAvatar'
 import { toAvatarEmoji } from '@shared/utils/emoji'
-import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { canSelectMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
 
 import { createAgent } from './createAgent'
@@ -82,13 +85,24 @@ type SettingsInput = z.infer<typeof SelfUpdateToolInputSchema> & { name?: string
 
 type CatalogItem = { id: string; name: string }
 
+class UnknownSkillIdsError extends Error {
+  constructor(
+    message: string,
+    readonly ids: string[]
+  ) {
+    super(message)
+  }
+}
+
 function assertKnownIds(kind: string, ids: readonly string[], catalog: readonly CatalogItem[]): void {
   const known = new Set(catalog.map((item) => item.id))
   const unknown = ids.filter((id) => !known.has(id))
   if (unknown.length === 0) return
   const available =
     catalog.map((item) => (item.name === item.id ? item.id : `${item.id} (${item.name})`)).join(', ') || 'none'
-  throw new Error(`Unknown ${kind} ID: ${unknown.join(', ')}. Installed ${kind}s: ${available}.`)
+  const message = `Unknown ${kind} ID: ${unknown.join(', ')}. Installed ${kind}s: ${available}.`
+  if (kind === 'skill') throw new UnknownSkillIdsError(message, unknown)
+  throw new Error(message)
 }
 
 function requireCapability(supported: boolean, field: string, agentType: AgentType): void {
@@ -163,15 +177,17 @@ function listKnowledgeBaseCatalog(): CatalogItem[] {
   return [...knowledgeBaseService.listAllIds()].map((id) => ({ id, name: knowledgeBaseService.getById(id).name }))
 }
 
-function listMcpServerCatalog(current: readonly string[]): CatalogItem[] {
+function listMcpServerCatalog(target: 'assistant' | 'agent', current: readonly string[] = []): CatalogItem[] {
   return mcpServerService
     .list({})
-    .items.filter((server) => (server.isActive && !isBrowserMcpServer(server)) || current.includes(server.id))
+    .items.filter((server) => (server.isActive && canSelectMcpServer(server, target)) || current.includes(server.id))
     .map(({ id, name }) => ({ id, name }))
 }
 
 function builtinToolIds(agentType: AgentType): Set<string> {
-  return new Set(AGENT_RUNTIME_CAPABILITIES[agentType].builtinTools(process.platform).map((tool) => tool.id))
+  const native = getAgentNativeTools(agentType, process.platform).map((tool) => tool.id)
+  const plugin = BUILTIN_PLUGIN_TOOL_CATALOG.map((entry) => buildRawMcpToolName(entry.server, entry.tool))
+  return new Set([...native, ...plugin])
 }
 
 function unique(ids: readonly string[]): string[] {
@@ -226,7 +242,7 @@ function applySettingsInput(
   }
   if (input.mcpServerIds !== undefined) {
     requireCapability(caps.mcp, 'mcpServerIds', agentType)
-    assertKnownIds('MCP server', input.mcpServerIds, listMcpServerCatalog(base.mcps))
+    assertKnownIds('MCP server', input.mcpServerIds, listMcpServerCatalog('agent', base.mcps))
     patch.mcps = unique(input.mcpServerIds)
   }
   if (input.disabledTools !== undefined) {
@@ -639,7 +655,7 @@ function planAssistantCreate(input: z.infer<typeof CreateAssistantToolInputSchem
   const knowledgeBaseIds = unique(input.knowledgeBaseIds ?? [])
   const mcpServerIds = unique(input.mcpServerIds ?? [])
   assertKnownIds('knowledge base', knowledgeBaseIds, listKnowledgeBaseCatalog())
-  assertKnownIds('MCP server', mcpServerIds, listMcpServerCatalog([]))
+  assertKnownIds('MCP server', mcpServerIds, listMcpServerCatalog('assistant'))
   const replyLanguage = input.language === undefined ? undefined : parseLanguage(input.language)
   const modelId = input.model ? resolveModel(input.model, 'assistant') : resolveDefaultModel(fallbackModel, 'assistant')
   const emoji = (input.emoji && toAvatarEmoji(input.emoji)) || DEFAULT_ASSISTANT_CREATE_AVATAR
@@ -836,6 +852,7 @@ export function previewAgentConfigChange(approvalId: string): AgentConfigChangeP
     return prepared.preview
   } catch (error) {
     logger.warn('Agent config preview failed', { approvalId, error })
+    if (error instanceof UnknownSkillIdsError) return { ok: false, unknownSkillIds: error.ids }
     return { ok: false }
   }
 }

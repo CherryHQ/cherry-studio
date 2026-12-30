@@ -25,13 +25,7 @@ export type LocalModelErrorCode = (typeof LOCAL_MODEL_ERROR_CODES)[number]
 export const LOCAL_MODEL_STATUS_HINT_CODES = ['missing_shared_runtime'] as const
 export type LocalModelStatusHintCode = (typeof LOCAL_MODEL_STATUS_HINT_CODES)[number]
 
-export const LOCAL_INFERENCE_RUNTIMES = [
-  'node-llama-cpp',
-  'llama-server',
-  'onnxruntime-node',
-  'mlx-node',
-  'sherpa-onnx'
-] as const
+export const LOCAL_INFERENCE_RUNTIMES = ['llama-server', 'onnxruntime-node', 'mlx-node', 'sherpa-onnx'] as const
 
 /** GPU vendors a chat model can be tuned for, and that this machine's chat runtime can run on. */
 export const LOCAL_MODEL_HARDWARE_VENDORS = ['amd', 'nvidia', 'intel', 'apple'] as const
@@ -52,6 +46,16 @@ export interface LocalModelStatusSnapshot {
   status: LocalModelStatus
   percent: number
   remainingDownloadBytes?: number
+  /** Remaining transfer bytes, excluding installed files and verified ranges. */
+  downloadPlan?: {
+    weights: number
+    projector: number
+    runtime: number
+    decoder: number
+    accelerator: number
+  }
+  missingAccelerator?: boolean
+  runtimePercent?: number
   /** Model files already on disk for a bundle that is not ready; resuming skips them. */
   keptBytes?: number
   /** Set only while `downloading`. */
@@ -97,10 +101,13 @@ export const LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY = 'local_model.registry_rev
  * Shared by main and renderer as the single mapping, and checked against the catalog so
  * the two cannot drift.
  */
+export const LOCAL_REDACTION_BUNDLE_ID = 'astrlink-guard-int8' as const
+
 export const DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK = {
   embedding: 'qwen3-embedding-0.6b',
   ocr: 'pp-ocrv6-medium',
   asr: 'funasr-nano-int8',
   tts: 'qwen3-tts-0.6b-customvoice-8bit',
-  llm: 'qwen3.5-4b-q4_k_m'
+  llm: 'qwen3.5-4b-q4_k_m',
+  redaction: LOCAL_REDACTION_BUNDLE_ID
 } as const satisfies Record<ModelTask, LocalModelBundleId>

@@ -13,15 +13,16 @@ import {
 } from '../acquisition/runtimeArtifacts'
 import {
   artifactEntryPath,
+  hasDriftedRuntimeReceipt,
   platformFilesInstalled,
   restoreRuntimeFiles,
   remainingArchiveBytes,
   isArtifactInstalled,
-  isAcceleratorInstalled,
   removeArtifact,
   sweepArtifactStaging
 } from '../acquisition/runtimeStorage'
 import { installRuntimeArchive, type ArtifactRegistryId } from '../acquisition/tarballArtifact'
+import { sharedFiles } from './sharedFiles'
 
 const logger = loggerService.withContext('RuntimeArtifactManager')
 
@@ -44,12 +45,29 @@ interface ArtifactInstall {
   waiters: number
 }
 
+export type RuntimeSweepResult = 'restored' | 'unchanged' | 'busy'
+
 interface RuntimeArtifactState {
   reservations: number
-  operation?: ArtifactInstall | { kind: 'sweep' | 'remove'; promise: Promise<void> }
+  operation?:
+    | ArtifactInstall
+    | { kind: 'sweep'; promise: Promise<RuntimeSweepResult> }
+    | { kind: 'remove'; promise: Promise<void> }
 }
 
 class RuntimeArtifactManager {
+  archivePath(digest: string) {
+    return sharedFiles.path('runtime', digest)
+  }
+
+  ensureArchive(digest: string, signal: AbortSignal, download: (destination: string) => Promise<void>) {
+    return sharedFiles.ensure('runtime', digest, signal, download)
+  }
+
+  sweepArchives(referenced: ReadonlySet<string>) {
+    return sharedFiles.sweep('runtime', (digest) => referenced.has(digest))
+  }
+
   private readonly states = new Map<SharedArtifactId, RuntimeArtifactState>()
 
   private state(id: SharedArtifactId): RuntimeArtifactState {
@@ -62,7 +80,7 @@ class RuntimeArtifactManager {
   }
 
   // Admission and publication are synchronous. Defer I/O so reentrant callers see the operation.
-  private run(state: RuntimeArtifactState, task: () => Promise<void>): Promise<void> {
+  private run<T>(state: RuntimeArtifactState, task: () => Promise<T>): Promise<T> {
     const promise = Promise.resolve()
       .then(task)
       .finally(() => {
@@ -73,10 +91,6 @@ class RuntimeArtifactManager {
 
   isReady(id: SharedArtifactId): boolean {
     return isArtifactInstalled(getSharedArtifact(id))
-  }
-
-  hasAccelerator(id: SharedArtifactId, backend: RuntimeAccelerator): boolean {
-    return isAcceleratorInstalled(getSharedArtifact(id), backend)
   }
 
   plan(ids: readonly SharedArtifactId[], backend: RuntimeAccelerator | undefined): RuntimeInstallPlan[] {
@@ -96,37 +110,55 @@ class RuntimeArtifactManager {
   }
 
   downloadSize(plans: readonly RuntimeInstallPlan[]) {
+    const breakdown = { runtime: 0, decoder: 0, accelerator: 0 }
     let archives = 0
     let extracted = 0
     for (const plan of plans) {
-      for (const { archive: item } of plan.steps) {
+      for (const { archive: item, required } of plan.steps) {
         const remaining = remainingArchiveBytes(plan.artifact, item)
         if (remaining === undefined || item.installedBytes === undefined) return undefined
+        const group = !required ? 'accelerator' : plan.artifact.id === 'ffmpeg' ? 'decoder' : 'runtime'
+        breakdown[group] += remaining
         archives += remaining
         extracted += item.installedBytes
       }
     }
-    return { archives, extracted }
+    return { archives, extracted, breakdown }
   }
 
-  async sweepAll(): Promise<void> {
+  hasDriftedReceipt(id: SharedArtifactId): boolean {
+    return hasDriftedRuntimeReceipt(getSharedArtifact(id))
+  }
+
+  async sweepAll(): Promise<SharedArtifactId[]> {
+    const restored: SharedArtifactId[] = []
     await Promise.all(
       Object.values(SHARED_ARTIFACTS).map(({ id }) =>
-        this.sweep(id).catch((error) => {
-          logger.warn('failed to sweep runtime staging', { id, error: String(error) })
-        })
+        this.sweep(id)
+          .then((result) => {
+            if (result === 'restored') restored.push(id)
+          })
+          .catch((error) => {
+            logger.warn('failed to sweep runtime staging', { id, error: String(error) })
+          })
       )
     )
+    return restored
   }
 
-  async sweep(id: SharedArtifactId): Promise<void> {
+  async sweep(id: SharedArtifactId): Promise<RuntimeSweepResult> {
     const state = this.state(id)
     if (state.operation?.kind === 'sweep') return state.operation.promise
-    if (state.operation || state.reservations) return
+    if (state.operation || state.reservations) return 'busy'
     const promise = this.run(state, async () => {
       const artifact = getSharedArtifact(id)
-      await restoreRuntimeFiles(artifact)
-      await sweepArtifactStaging(artifact)
+      const restored = await restoreRuntimeFiles(artifact)
+      try {
+        await sweepArtifactStaging(artifact)
+      } catch (error) {
+        logger.warn('failed to sweep runtime staging', { id, error: String(error) })
+      }
+      return restored ? 'restored' : 'unchanged'
     })
     state.operation = { kind: 'sweep', promise }
     return promise
@@ -361,13 +393,16 @@ class RuntimeArtifactManager {
     return signal.reason instanceof Error ? signal.reason : new Error('aborted')
   }
 
-  private async waitForOperation(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+  private async waitForOperation(promise: Promise<unknown>, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted()
     const pending = Promise.withResolvers<void>()
     const cancel = () => pending.reject(this.abortError(signal))
     signal.addEventListener('abort', cancel, { once: true })
     // A failed cleanup or cancelled install still releases its slot.
-    void promise.then(pending.resolve, () => pending.resolve())
+    void promise.then(
+      () => pending.resolve(),
+      () => pending.resolve()
+    )
     try {
       await pending.promise
     } finally {

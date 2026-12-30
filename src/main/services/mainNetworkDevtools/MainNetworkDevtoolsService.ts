@@ -707,12 +707,14 @@ async function readWebBody(
 }
 
 function createBodyAccumulator(contentType?: string) {
+  const decoder = new TextDecoder()
   let text = ''
   let size = 0
   let truncated = false
   let note: string | undefined
 
   const appendText = (value: string) => {
+    if (!value) return
     size += value.length
     if (text.length >= MAX_BODY_CHARS) {
       truncated = true
@@ -722,6 +724,10 @@ function createBodyAccumulator(contentType?: string) {
     const remaining = MAX_BODY_CHARS - text.length
     text += value.slice(0, remaining)
     if (value.length > remaining) truncated = true
+  }
+
+  const flushDecoder = () => {
+    appendText(decoder.decode())
   }
 
   return {
@@ -734,25 +740,34 @@ function createBodyAccumulator(contentType?: string) {
       }
 
       if (typeof chunk === 'string') {
+        flushDecoder()
         appendText(chunk)
         return
       }
       if (Buffer.isBuffer(chunk)) {
-        appendText(chunk.toString(typeof encoding === 'string' ? (encoding as BufferEncoding) : 'utf8'))
+        const bufferEncoding = typeof encoding === 'string' ? encoding.toLowerCase() : 'utf8'
+        if (bufferEncoding === 'utf8' || bufferEncoding === 'utf-8') {
+          appendText(decoder.decode(chunk, { stream: true }))
+        } else {
+          flushDecoder()
+          appendText(chunk.toString(encoding as BufferEncoding))
+        }
         return
       }
       if (chunk instanceof ArrayBuffer) {
-        appendText(new TextDecoder().decode(chunk))
+        appendText(decoder.decode(chunk, { stream: true }))
         return
       }
       if (ArrayBuffer.isView(chunk)) {
-        appendText(new TextDecoder().decode(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)))
+        appendText(decoder.decode(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength), { stream: true }))
         return
       }
 
+      flushDecoder()
       appendText(String(chunk))
     },
     toBody(): MainNetworkDevtoolsBody | undefined {
+      flushDecoder()
       if (!text && size === 0 && !note) return undefined
       if (note && !text) return { contentType, size, note }
       return createCapturedTextBody(text, contentType, truncated, size)

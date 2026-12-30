@@ -8,20 +8,31 @@
  * - Cascade delete and reparenting
  */
 
+import { isDeepStrictEqual } from 'node:util'
+
 import { isToolUIPart } from 'ai'
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { assistantTable } from '@data/db/schemas/assistant'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { chatMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { type MessageRow, messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
+import { projectMessagePartForRenderer } from '@main/utils/messageOutputProjection'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { collectToolOutputMediaRefIds } from '@shared/ai/toolMediaRef'
-import { applyApprovalDecisions, type ApprovalDecision, blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
+import {
+  aiStreamAdmissionReasons,
+  applyApprovalDecisions,
+  type ApprovalDecision,
+  blobRefsOf,
+  isPersistedToolOutput
+} from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
   ActiveNodeStrategy,
@@ -41,15 +52,22 @@ import {
   type MessageData,
   type MessageRuntimeStatsInput,
   type MessageStats,
+  type ModelSnapshot,
   type SiblingsGroup,
   toContentRole,
   TOPIC_MESSAGE_SEARCH_ROLES,
   TREE_OFF_PATH_DEPTH_LIMIT,
   type TreeNode,
-  type TreeResponse
+  type TreeResponse,
+  withAnsweredModel
 } from '@shared/data/types/message'
-import type { UniqueModelId } from '@shared/data/types/model'
-import { CLEAR_CONTEXT_PART_TYPE, isBlankUserTurn, readCherryMeta } from '@shared/data/types/uiParts'
+import { createUniqueModelId, isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import {
+  CLEAR_CONTEXT_PART_TYPE,
+  isBlankUserTurn,
+  readCherryMeta,
+  withTranslationPart
+} from '@shared/data/types/uiParts'
 
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { getDataService, registerDataService } from './dataServiceRegistry'
@@ -987,6 +1005,10 @@ export class MessageService {
         )
       }
 
+      if (source.role === 'user') {
+        this.assertUserSiblingProvidersEnabledTx(tx, sourceId, source.topicId)
+      }
+
       let siblingsGroupId = source.siblingsGroupId ?? 0
       if (siblingsGroupId === 0) {
         siblingsGroupId = Date.now()
@@ -1030,6 +1052,76 @@ export class MessageService {
       getDataService('TopicService').notifyReadModelChange([message.topicId], 'projection')
     }
     return message
+  }
+
+  /**
+   * Authoritative pre-write guard for edit-and-resend: reject before mutating sibling grouping
+   * or inserting the forked user row when any target resend provider has been disabled.
+   */
+  private assertUserSiblingProvidersEnabledTx(tx: DbOrTx, sourceId: string, topicId: string): void {
+    const inheritedModelIds = Array.from(
+      new Set(
+        tx
+          .select({ modelId: messageTable.modelId, messageSnapshot: messageTable.messageSnapshot })
+          .from(messageTable)
+          .where(
+            and(eq(messageTable.parentId, sourceId), eq(messageTable.role, 'assistant'), isNull(messageTable.deletedAt))
+          )
+          .all()
+          .map((row) => {
+            if (isUniqueModelId(row.modelId)) return row.modelId
+            const snapshotModel = row.messageSnapshot?.model
+            if (snapshotModel?.provider && snapshotModel?.id) {
+              return createUniqueModelId(snapshotModel.provider, snapshotModel.id)
+            }
+            return undefined
+          })
+          .filter((id): id is UniqueModelId => Boolean(id))
+      )
+    )
+    const topic = tx
+      .select({ assistantId: topicTable.assistantId })
+      .from(topicTable)
+      .where(eq(topicTable.id, topicId))
+      .get()
+    const hasAssistant = Boolean(topic?.assistantId)
+    let targetModelIds: UniqueModelId[]
+    if (inheritedModelIds.length > 1 || (!hasAssistant && inheritedModelIds.length === 1)) {
+      targetModelIds = inheritedModelIds
+    } else if (topic?.assistantId) {
+      const assistant = tx
+        .select({ modelId: assistantTable.modelId })
+        .from(assistantTable)
+        .where(eq(assistantTable.id, topic.assistantId))
+        .get()
+      targetModelIds = assistant?.modelId ? [assistant.modelId as UniqueModelId] : []
+    } else {
+      const defaultModelId = application.getExisting('PreferenceService')?.get('chat.default_model_id') as
+        | UniqueModelId
+        | null
+        | undefined
+      targetModelIds = defaultModelId ? [defaultModelId] : []
+    }
+
+    const checkedProviders = new Set<string>()
+    for (const uniqueModelId of targetModelIds) {
+      let providerId: string
+      try {
+        providerId = parseUniqueModelId(uniqueModelId).providerId
+      } catch {
+        continue
+      }
+      if (checkedProviders.has(providerId)) continue
+      checkedProviders.add(providerId)
+      const provider = tx
+        .select({ isEnabled: userProviderTable.isEnabled })
+        .from(userProviderTable)
+        .where(eq(userProviderTable.providerId, providerId))
+        .get()
+      if (provider && !provider.isEnabled) {
+        throw DataApiErrorFactory.invalidOperation('create sibling message', aiStreamAdmissionReasons.PROVIDER_DISABLED)
+      }
+    }
   }
 
   /**
@@ -1459,7 +1551,24 @@ export class MessageService {
 
       // PATCH callers send partial data (usually just parts); shallow-merge so
       // omitted keys like main-authoritative turnOptions survive the update.
-      if (dto.data !== undefined) updates.data = { ...existing.data, ...dto.data }
+      if (dto.data !== undefined) {
+        updates.data = { ...existing.data, ...dto.data }
+        if (dto.data.parts && existing.data.parts) {
+          // An edit can echo renderer previews. Match repeated call IDs in order, even if text parts moved.
+          const tools = Map.groupBy(existing.data.parts.filter(isToolUIPart), (part) => part.toolCallId)
+          updates.data.parts = dto.data.parts.map((part) => {
+            if (!isToolUIPart(part)) return part
+            const stored = tools.get(part.toolCallId)?.shift()
+            if (!stored) return part
+            const preview = projectMessagePartForRenderer(stored, existing.topicId, id)
+            return preview !== stored && isDeepStrictEqual(part, preview) ? stored : part
+          })
+        }
+      }
+      if (dto.translation !== undefined) {
+        const data = updates.data ?? existing.data
+        updates.data = { ...data, parts: withTranslationPart(data.parts, dto.translation) }
+      }
       if (dto.parentId !== undefined) updates.parentId = dto.parentId
       if (dto.siblingsGroupId !== undefined) updates.siblingsGroupId = dto.siblingsGroupId
       let activityTransitionAt: number | null = null
@@ -1477,7 +1586,7 @@ export class MessageService {
       }
 
       const [row] = tx.update(messageTable).set(updates).where(eq(messageTable.id, id)).returning().all()
-      if (updates.data !== undefined) {
+      if (dto.data !== undefined && updates.data !== undefined) {
         replaceChatMessageFileRefsTx(tx, id, updates.data, row.messageSnapshot)
       }
       if (activityTransitionAt !== null) {
@@ -1505,6 +1614,8 @@ export class MessageService {
       data: MessageData
       status: Extract<Message['status'], 'success' | 'paused' | 'error'>
       runtimeStats?: MessageRuntimeStatsInput
+      /** The real model a routed (Cherry Cloud Auto) turn answered on; recorded in the snapshot. */
+      answeredModel?: ModelSnapshot
     }
   ): Message {
     let activityTopicId: string | null = null
@@ -1522,15 +1633,20 @@ export class MessageService {
       })
         ? Date.now()
         : null
+      const messageSnapshot =
+        input.answeredModel && row.messageSnapshot
+          ? withAnsweredModel(row.messageSnapshot, input.answeredModel)
+          : row.messageSnapshot
       tx.update(messageTable)
         .set({
           data: { ...input.data, modelSelection: row.data?.modelSelection },
           status: input.status,
-          stats: stats ?? null
+          stats: stats ?? null,
+          ...(messageSnapshot !== row.messageSnapshot && { messageSnapshot })
         })
         .where(eq(messageTable.id, id))
         .run()
-      replaceChatMessageFileRefsTx(tx, id, input.data, row.messageSnapshot)
+      replaceChatMessageFileRefsTx(tx, id, input.data, messageSnapshot)
       if (activityTimestamp !== null) {
         getDataService('TopicService').advanceLastActivityAtTx(tx, row.topicId, activityTimestamp)
         activityTopicId = row.topicId
@@ -1725,6 +1841,50 @@ export class MessageService {
   }
 
   /**
+   * Revert previously applied tool-approval decisions back to `approval-requested` when
+   * continuation dispatch rejects before starting (e.g. provider disabled in the TOCTOU
+   * window after commit), so re-enabling and resubmitting resumes cleanly.
+   */
+  revertToolApprovalDecisions(anchorId: string, approvalIds: readonly string[]): boolean {
+    if (approvalIds.length === 0) return false
+    const idSet = new Set(approvalIds)
+    const activityTopicId = application.get('DbService').withWriteTx((tx) => {
+      const row = this.findAddressableMessageRowTx(tx, anchorId)
+      if (!row) return null
+
+      const existing = rowToMessage(row)
+      const parts = existing.data.parts ?? []
+      let reverted = false
+      const nextParts: CherryMessagePart[] = parts.map((part): CherryMessagePart => {
+        if (!isToolUIPart(part) || part.state !== 'approval-responded') return part
+        const approvalId = part.approval?.id
+        if (!approvalId || !idSet.has(approvalId)) return part
+        reverted = true
+        return { ...part, state: 'approval-requested', approval: { id: approvalId } }
+      })
+      if (!reverted) return null
+
+      tx.update(messageTable)
+        .set({ data: { ...existing.data, parts: nextParts } })
+        .where(eq(messageTable.id, anchorId))
+        .run()
+      return row.topicId
+    })
+    if (activityTopicId) {
+      getDataService('TopicService').notifyReadModelChange([activityTopicId], 'projection')
+      notifyDataApiDataChange([
+        {
+          endpoint: '/topics/:topicId/messages',
+          kind: 'projection',
+          entityIds: [anchorId]
+        }
+      ])
+      return true
+    }
+    return false
+  }
+
+  /**
    * Delete the complete assistant reply group containing `id`, preserving descendants.
    *
    * Group membership is resolved from the database inside the write transaction so the
@@ -1878,10 +2038,9 @@ export class MessageService {
         )
       }
 
-      const descendantIds = cascade ? this.getDescendantIdsTx(tx, id) : []
+      const descendantIds = this.getDescendantIdsTx(tx, id)
       let deletedIds: string[]
       let reparentedIds: string[] | undefined
-      let contextChangedIds: string[] = []
       let newActiveNodeId: string | null | undefined
 
       // Where the fallback starts descending once the rows are gone.
@@ -1933,10 +2092,8 @@ export class MessageService {
         const contextIndex = group.findIndex((member) => member.id === id)
         const successor = contextIndex < 0 ? undefined : (group[contextIndex + 1] ?? group[contextIndex - 1])
         if (successor) fallbackAnchorId = successor.id
-        if (isContextReply) {
-          contextChangedIds = this.getDescendantIdsTx(tx, id)
-          this.clearContextAnchorsTx(tx, contextChangedIds)
-        }
+        // Every surviving descendant loses an ancestor, even when no sibling inherits the conversation.
+        this.clearContextAnchorsTx(tx, descendantIds)
         reparentedIds = this.reparentChildrenTx(tx, [message], successor?.id)
 
         deletedIds = [id]
@@ -1976,7 +2133,7 @@ export class MessageService {
       return {
         topicId: message.topicId,
         deletedIds,
-        contextChangedIds,
+        contextChangedIds: cascade ? [] : descendantIds,
         reparentedIds: reparentedIds?.length ? reparentedIds : undefined,
         newActiveNodeId
       }

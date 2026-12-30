@@ -26,6 +26,8 @@ interface ContextUsageSummaryProps {
   summaryClassName?: string
   isBusy?: boolean
   disclosure?: { open: boolean; onOpenChange: (open: boolean) => void }
+  /** Optional concise metric shown in the collapsed disclosure summary (e.g. cache hit rate). */
+  collapsedSummary?: string
   tokenFormat?: ContextUsageDisplayFormat
   description?: string
   children?: ReactNode
@@ -39,6 +41,7 @@ export function ContextUsageSummary({
   summaryClassName,
   isBusy = false,
   disclosure,
+  collapsedSummary,
   tokenFormat = 'exact',
   description,
   children
@@ -83,7 +86,7 @@ export function ContextUsageSummary({
                 <div
                   key={segment.label}
                   title={segment.label}
-                  className={cn('h-full shrink-0', isBusy && 'animate-pulse')}
+                  className="h-full shrink-0 transition-[width] duration-200 ease-out"
                   style={{
                     width: `${Math.min(100, Math.max(0, (segment.tokens / data.maxTokens) * 100))}%`,
                     background: segment.color
@@ -92,7 +95,7 @@ export function ContextUsageSummary({
               ))
             ) : (
               <div
-                className={cn('h-full rounded-full', isBusy && 'animate-pulse')}
+                className="h-full rounded-full transition-[width] duration-200 ease-out"
                 style={{ width: `${percentage}%`, background: disclosure ? 'var(--chart-1)' : color }}
               />
             )}
@@ -106,6 +109,11 @@ export function ContextUsageSummary({
             </div>
           )}
         </div>
+        {children}
+      </div>
+    ) : children ? (
+      <div className="space-y-2">
+        <p className={cn('text-muted-foreground', summaryClassName)}>{emptyLabel}</p>
         {children}
       </div>
     ) : (
@@ -133,15 +141,23 @@ export function ContextUsageSummary({
                 <span>{title}</span>
               </span>
               {!open && (
-                <span className="ms-auto flex shrink-0 items-center gap-2 text-[11px] font-normal text-muted-foreground tabular-nums">
-                  <span id={summaryId}>{percentage === null ? emptyLabel : `${percentage}%`}</span>
+                <span className="ms-auto flex min-w-0 items-center gap-1.5 text-[11px] font-normal text-muted-foreground tabular-nums">
+                  <span id={summaryId} className="flex min-w-0 items-center gap-1.5">
+                    {collapsedSummary && <span className="truncate">{collapsedSummary}</span>}
+                    {collapsedSummary && percentage !== null && <span aria-hidden>·</span>}
+                    {percentage !== null ? (
+                      <span className="shrink-0">{`${percentage}%`}</span>
+                    ) : !collapsedSummary ? (
+                      <span className="truncate">{emptyLabel}</span>
+                    ) : null}
+                  </span>
                   {percentage !== null && (
                     <ContextUsageMeter
                       label={title}
                       percentage={percentage}
                       isBusy={isBusy}
                       tabIndex={-1}
-                      className="size-4"
+                      className="size-4 shrink-0"
                     />
                   )}
                 </span>
