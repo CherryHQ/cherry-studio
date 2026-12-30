@@ -6,7 +6,6 @@ import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
@@ -24,6 +23,7 @@ import {
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import type { McpComponentAccess, ComponentChange } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 

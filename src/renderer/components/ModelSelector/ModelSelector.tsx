@@ -224,7 +224,7 @@ function PinnedDragController({ active, target }: { active: boolean; target: Uni
     manager.sensors.forEach((sensor) => sensor.destroy())
   }, [active, manager])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!active || !manager || !target) return
     const id = `pinned:${target}`
     const droppable = manager.registry.droppables.get(id)
@@ -472,11 +472,11 @@ export function ModelSelectorFilterTags({
     setFadeState((prev) => (prev.left === left && prev.right === right ? prev : { left, right }))
   }, [])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     updateFadeState()
-  })
+  }, [tags, updateFadeState])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const element = scrollRef.current
     if (!element || typeof ResizeObserver === 'undefined') {
       return undefined

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useConversationTopBarElements } from './ConversationTopBarLayout'
 
@@ -30,7 +30,7 @@ export function useCompactLevel(element: HTMLElement | null, contentKey: string)
     }
   }, [bar, contentKey, element, end, level])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     update()
     if (!element || !bar || typeof ResizeObserver === 'undefined') return
 

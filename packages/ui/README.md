@@ -33,7 +33,7 @@ npm install motion react react-dom tailwindcss
 >
 ### Packaged WebViews
 
-Import `@cherrystudio/ui/styles/typography.css` in the page entry to bundle the desktop fonts. Import `@cherrystudio/ui/styles/tailwind.css` in the page stylesheet to include the theme and utility classes used by the distributed components. Scan only the page’s own sources. The UI package declares its own Tailwind sources.
+Import `@cherrystudio/ui/styles/typography.css` in the [page entry](../../plugins/github/src/ui/GitHubApp.tsx) to bundle the desktop fonts. Import `@cherrystudio/ui/styles/tailwind.css` in the [page stylesheet](../../plugins/github/src/ui/page.css) to include the theme and utility classes used by the distributed components. Scan only the page’s own sources. The UI package declares its own Tailwind sources.
 
 For an annotated single-file patch, import `PatchDiff` from `@cherrystudio/ui/diff` and pass the page’s light or dark mode. This entry keeps the diff library out of the main UI entry.
 

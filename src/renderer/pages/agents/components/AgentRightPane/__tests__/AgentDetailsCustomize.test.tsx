@@ -2,10 +2,10 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import { agentSessionDetailsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
+import { AgentSessionPluginProvider } from '@renderer/hooks/plugins/agentScope'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentSessionDetailsSlot } from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 import { AgentRunTaskStopsProvider, AgentSessionDetailsSections } from '../AgentSessionDetailsSections'

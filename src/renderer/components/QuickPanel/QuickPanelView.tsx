@@ -1162,7 +1162,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
   const [measuredChromeHeight, setMeasuredChromeHeight] = useState<number | null>(null)
   const [measuredEmptyStateHeight, setMeasuredEmptyStateHeight] = useState(0)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!isPanelPresent || !footerRef.current || !bodyRef.current) {
       setMeasuredChromeHeight(null)
       return
@@ -1195,7 +1195,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
 
   // Fill (home placement) measures the available height above the input against the dock layer.
   // Docked composers keep the original fixed height and skip this cap.
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!isPanelPresent || !ctx.fillToAvailableHeight) {
       setAvailableHeight(null)
       return
@@ -1236,7 +1236,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
   // Collapse is based only on regular matches. Pinned-only results still count as no match.
   const visibleNonPinnedCount = useMemo(() => list.filter((item) => !item.alwaysVisible).length, [list])
   const collapsed = !ctx.manageListExternally && hasSearchText && visibleNonPinnedCount === 0
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!isPanelPresent || !collapsed || !emptyStateRef.current) {
       setMeasuredEmptyStateHeight(0)
       return

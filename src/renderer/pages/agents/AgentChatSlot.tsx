@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { usePluginScopeId } from '@cherrystudio/plugin-sdk/host'
-import { useAgent } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentChatSlotProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button } from '@cherrystudio/ui'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
+import type { AgentChatSlotProps } from '@renderer/hooks/plugins/agentScope'
+import { usePluginScopeId, useAgent } from '@renderer/hooks/plugins/pluginScope'
 import { createHostPluginApi } from '@renderer/services/plugins/rendererPluginApi'
 import { toast } from '@renderer/services/toast'
 

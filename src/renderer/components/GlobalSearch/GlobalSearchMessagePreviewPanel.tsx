@@ -356,6 +356,7 @@ export function GlobalSearchMessagePreviewPanel({
     const previousDistanceFromBottom = pendingOlderAnchorRef.current
     if (!container || previousDistanceFromBottom === null) return
 
+    // oxlint-disable-next-line renderer-perf/no-sync-layout-read-in-layout-effect -- Pre-paint scroll anchor prevents 1-frame jump when prepending older messages.
     container.scrollTop = container.scrollHeight - previousDistanceFromBottom
     if (!isLoadingMore) {
       pendingOlderAnchorRef.current = null

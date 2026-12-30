@@ -8,10 +8,6 @@
     "./contract": {
       "types": "./src/contract/index.ts",
       "default": "./src/contract/index.ts"
-    },
-    "./controls": {
-      "types": "./src/contract/controls.ts",
-      "default": "./src/contract/controls.ts"
     }
   },
   "scripts": {
