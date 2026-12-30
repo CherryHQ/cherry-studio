@@ -146,6 +146,22 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → OpenAI：** `https://api.router.dog/v1`
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `gpt-6.2-sol`、`claude-sonnet-5.6`、`deepseek-v4.1-flash` 等模型 ID。完整模型列表与价格可查看 [https://router.dog/pricing](https://router.dog/pricing)。
 
+## 使用 OpenLux 作为自定义 AI 服务商
+
+[OpenLux](https://www.openlux.ai/?channel=c_gndgdcij&utm_source=cherry-studio) 是一个模型 API 网关，用一个 API Key 通过兼容 OpenAI 与 Anthropic 的接口调用 Claude、GPT、Gemini、DeepSeek、Qwen、GLM、Kimi 等模型，按量计费。
+
+1. **获取 API 密钥：** 登录 OpenLux 控制台，在 [令牌页面](https://www.openlux.ai/console/token) 创建 API Key。
+2. **添加自定义服务商：**
+   * **提供商名称：** `OpenLux`
+   * **API 密钥：** 填入您的 OpenLux API Key。
+   * **端点设置 → OpenAI：** `https://api.openlux.ai/v1`
+   * **端点设置 → Anthropic：** `https://api.openlux.ai/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `claude-sonnet-5-5`、`gpt-5.5`、`deepseek-v4.1-flash`、`glm-5.3`、`kimi-k3.1-pro` 等模型 ID。价格见 [OpenLux 价格页](https://www.openlux.ai/pricing)。
+
+{% hint style="info" %}
+Anthropic 端点只适用于支持 Anthropic 格式的模型（如 Claude、DeepSeek、GLM），其他模型请使用 OpenAI 端点。
+{% endhint %}
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
