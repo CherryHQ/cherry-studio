@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { PlaceholderShimmerText } from '@renderer/components/chat/messages/blocks/PlaceholderShimmerText'
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
 import { useAgentSessionTaskEvents } from '@renderer/hooks/agent/useAgentSessionTaskEvents'
+import { type AgentTaskFlowKind, resolveAgentTaskFlowKind } from '@shared/ai/agentSessionBackgroundTasks'
 
 import { RunTaskStopButton } from './AgentRunTaskStops'
 import { AgentStatusCapsulePopover } from './AgentStatusCapsulePopover'
@@ -12,7 +13,7 @@ interface Props {
   sessionId: string
   /** Foreground generation owns the single active shimmer; keep the capsule calm while it runs. */
   streaming?: boolean
-  onOpenToolFlow?: (input: { toolCallId: string; title?: string }) => void
+  onOpenToolFlow?: (input: { toolCallId: string; title?: string; flowKind?: AgentTaskFlowKind }) => void
 }
 
 /** One composer-capsule segment. The unified status capsule places it beside the task-step segment. */
@@ -38,9 +39,10 @@ export function AgentBackgroundTaskSegment({ sessionId, streaming = false, onOpe
       }>
       <ul className="space-y-0.5">
         {tasks.map((task) => {
-          const workflow = task.type === 'local_workflow'
-          const subagent = task.type === 'subagent' || task.type === 'local_agent'
           const event = taskEvents[task.id]
+          const flowKind = resolveAgentTaskFlowKind(task.type) ?? resolveAgentTaskFlowKind(event?.taskType)
+          const workflow = flowKind === 'workflow'
+          const subagent = flowKind === 'subagent'
           const toolCallId = task.toolCallId ?? event?.toolUseId
           const content = (
             <>
@@ -62,7 +64,13 @@ export function AgentBackgroundTaskSegment({ sessionId, streaming = false, onOpe
                 <button
                   type="button"
                   className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left hover:bg-accent/50 focus-visible:bg-accent focus-visible:outline-none"
-                  onClick={() => onOpenToolFlow({ toolCallId, title: task.description })}>
+                  onClick={() =>
+                    onOpenToolFlow({
+                      toolCallId,
+                      title: task.description,
+                      ...(flowKind ? { flowKind } : {})
+                    })
+                  }>
                   {content}
                 </button>
               ) : (
