@@ -64,7 +64,8 @@ flowchart LR
   Client -->|run plugin loader once| Remote["Local Git or GitHub"]
   Server -->|explicit get, set, delete, clear| KV["ctx.cache namespace"]
   Lifecycle -->|guard access and purge| KV
-  KV -->|optional persistence| Disk["Disposable snapshots"]
+  KV -->|memory per activation| Memory["CacheService private scope"]
+  KV -->|opt in| Disk["PluginPersistCacheStore per plugin"]
   Server -->|business state| Storage["ctx.storage"]
   Server -->|credentials| Secrets["ctx.secrets"]
   Client -->|changed result| Server
@@ -119,7 +120,9 @@ const subscribe = () => new QueryObserver(client, options).subscribe(onResult)
 const invalidate = () => client.invalidateQueries({ queryKey: detailKey, exact: true })
 ```
 
-**Disposable entries.** Keep `ctx.cache.namespace<T>(name, options)` with synchronous `get`, `set`, `delete` and `clear` scoped to that namespace. Default to memory. Allow opt-in persistence, TTL and bounded capacity. A persistent `get` checks memory and then disk. A miss returns `undefined` without starting work. `set` returns `true` only if the requested write succeeded.
+**Disposable entries.** Keep `ctx.cache.namespace<T>(name, options)` with synchronous `get`, `set`, `delete` and `clear` scoped to that namespace. Default to memory. Allow opt-in persistence, TTL and bounded capacity. Each activation gets a private, process-local scope from the host [CacheService](../../../../src/main/data/CacheService.ts). The service owns memory access, capacity and expiry cleanup. Deactivation and rollback release the scope. Values never broadcast to windows.
+
+Persistent entries use the existing [PluginPersistCacheStore](../../../../src/main/services/plugins/pluginPersistCache.ts) directly. It owns the memory snapshot, per-plugin file, byte quota and write result. Keep one copy in memory. Omitting `ttlMs` means no time limit. Zero expires immediately. Entries are unreadable at the deadline. Existing host callers keep their expiry rules. A miss returns `undefined` without starting work. `set` returns `true` only if the requested write succeeded.
 
 Acquire the namespace before each capture. Clear Cache or an activation change invalidates the old handle. A late write through it fails. The next capture gets a current handle and can save normally.
 
@@ -172,7 +175,7 @@ Compare each packaged change against the baseline. Keep React views, Worker layo
 - AC8 — Following the SDK guide, an author can use `ctx.query` from a typed `setup(ctx)` and subscribe through the Server entry. The example type-checks and runs as a packaged plugin with no direct TanStack dependency, bundled copy or extra host import. The page receives only the revision for invalidation. Git controls retain their existing refresh behavior. (verification: SDK example, package build and host integration)
 - AC9 — Two plugins using the same key load independently. Clearing one during a read refreshes only its active consumers once. Failed setup or discarded staging leaves no active subscription. Reactivation starts with cold queries and receives no previous result, error or notification. (verification: registry lifecycle tests with delayed reads and controlled time)
 - AC10 — An SDK consumer can store and retrieve a typed snapshot without running a loader. The public types and packaged Server expose neither raw handles nor cache loaders. Git and GitHub build and activate through this contract alone. (verification: positive and negative SDK type fixtures and packaged activation)
-- AC11 — Only unexpired persistent entries survive restart. Expiry, deletion, namespace clear and a rejected replacement cannot resurrect an older value. Clear Cache during capture blocks the late write. The next capture succeeds. Settings, worktree bindings, secrets and other plugins remain intact. (verification: KV and registry tests with restart, quota failure and delayed writes)
+- AC11 — Only unexpired persistent entries survive restart. Expiry, deletion, namespace clear and a rejected replacement cannot resurrect an older value. Clear Cache during capture blocks the late write. The next capture succeeds. Settings, worktree bindings, secrets and other plugins remain intact. Plugin memory entries expire at the deadline, including a zero TTL. Rollback and deactivation release the scope. Existing host expiry rules stay intact. (verification: host cache, registry and disk tests covering scope isolation, expiry boundaries, restart, quota failure and delayed writes)
 - AC12 — Without a network, two pickers share a local branch read. After checkout both show the new branch. Reopening the same session restores its turn snapshots. A failed save sends no success notification. Clearing snapshots leaves the checkout untouched. (verification: real Git fixture and turn hook tests)
 - AC13 — On restart only the matching viewer can see a stale first-page preview. It cannot authorize a clone. Logging out or changing accounts removes it. A live refresh replaces it. List preferences and linked sessions return only for the right account. Clearing a link preserves the session. (verification: repository picker, workspace and review page integration)
 - AC14 — Two native controls and a second window share concurrent status reads for one checkout. A partial write refreshes that checkout’s status and files once per projection. Another checkout incurs no extra read. Switching workspaces, remounting or returning after an external edit reads current state. Old replies after Clear Cache or disable cannot overwrite it. The commit draft and file choices survive refresh. The plugin-only SWR bridge is gone and ordinary host SWR still works. (verification: Git RPC counters, native control lifecycle and host data tests)

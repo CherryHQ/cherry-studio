@@ -64,7 +64,8 @@ flowchart LR
   Client -->|run plugin loader once| Remote["Local Git or GitHub"]
   Server -->|explicit get, set, delete, clear| KV["ctx.cache namespace"]
   Lifecycle -->|guard access and purge| KV
-  KV -->|optional persistence| Disk["Disposable snapshots"]
+  KV -->|memory per activation| Memory["CacheService private scope"]
+  KV -->|opt in| Disk["PluginPersistCacheStore per plugin"]
   Server -->|business state| Storage["ctx.storage"]
   Server -->|credentials| Secrets["ctx.secrets"]
   Client -->|changed result| Server
@@ -119,7 +120,9 @@ const subscribe = () => new QueryObserver(client, options).subscribe(onResult)
 const invalidate = () => client.invalidateQueries({ queryKey: detailKey, exact: true })
 ```
 
-**可清除的条目。** 保留 `ctx.cache.namespace<T>(name, options)`，仅在该命名空间内提供同步的 `get`、`set`、`delete` 和 `clear`。默认只存内存，支持按需持久化、TTL 和容量上限。持久化模式下，`get` 先查内存再查磁盘。未命中时直接返回 `undefined`，不触发加载。`set` 仅在写入成功时返回 `true`。
+**可清除的条目。** 保留 `ctx.cache.namespace<T>(name, options)`，仅在该命名空间内提供同步的 `get`、`set`、`delete` 和 `clear`。默认只存内存，支持按需持久化、TTL 和容量上限。每次激活从宿主 [CacheService](../../../../src/main/data/CacheService.ts) 获取独立的进程内作用域。宿主管理内存读写、容量和过期清理。停用或回滚时释放该作用域，缓存值不会广播给窗口。
+
+持久条目直接复用 [PluginPersistCacheStore](../../../../src/main/services/plugins/pluginPersistCache.ts) 的内存快照、独立文件、字节配额和写入结果，不再写入另一份缓存。省略 `ttlMs` 时条目不会因时间失效。传入 `0` 时立即过期，其他条目在到期时刻即不可读。现有宿主调用方的过期规则不变。未命中时直接返回 `undefined`，不触发加载。`set` 仅在写入成功时返回 `true`。
 
 每次采集前获取命名空间。清缓存或切换激活版本后，旧句柄失效，迟到的写入会失败。下次采集时重新获取句柄即可正常保存。
 
@@ -172,7 +175,7 @@ SDK 为 `staleTime`、`gcTime` 和读取重试次数设置有限的默认值，�
 - AC8 — 开发者跟随 SDK 指南，在有类型提示的 `setup(ctx)` 中使用 `ctx.query`，通过服务端入口订阅。示例能通过类型检查并作为独立插件包运行，无需直接依赖或打包 TanStack，也无需额外导入宿主模块。页面收到的失效通知只有修订号。Git 控件的刷新行为保持不变。（验证：SDK 示例、包构建和宿主集成测试）
 - AC9 — 两个插件使用同一查询键时各自独立加载。读取期间清空其中一个插件的缓存，仅该插件的活跃消费者刷新一次。初始化失败或放弃暂存后没有活跃订阅。重新激活时查询从空状态开始，收不到上一次的结果、错误或通知。（验证：延迟读取和可控时间下的注册服务生命周期测试）
 - AC10 — SDK 使用方能存取有类型的快照，全程不触发加载。公开类型和打包后的服务端都不再暴露底层句柄或缓存加载器。Git 和 GitHub 只用这套契约即可构建和激活。（验证：SDK 正反类型用例与打包激活测试）
-- AC11 — 重启后只有未过期的持久条目仍可读取。过期、删除、清空命名空间或替换被拒后，旧值不会重新出现。采集期间清缓存会阻止迟到的写入，下次采集可以正常保存。配置、工作树绑定、凭据和其他插件不受影响。（验证：覆盖重启、配额不足和延迟写入的键值缓存及注册服务测试）
+- AC11 — 重启后只有未过期的持久条目仍可读取。过期、删除、清空命名空间或替换被拒后，旧值不会重新出现。采集期间清缓存会阻止迟到的写入，下次采集可以正常保存。配置、工作树绑定、凭据和其他插件不受影响。插件内存条目在零时长和到期瞬间均不可读。回滚和停用会释放作用域，其他宿主调用方的过期规则不变。（验证：宿主缓存、注册服务和磁盘测试覆盖作用域隔离、过期边界、重启、配额不足和延迟写入）
 - AC12 — 无网络时两个选择器共享一次本地分支读取，切换分支后都显示新分支。重开同一会话可恢复回合快照。保存失败不发送成功通知。清除快照不改变工作树。（验证：真实 Git 仓库与回合钩子测试）
 - AC13 — 重启后只有匹配的账号可见过期的首页预览。预览不能授权克隆。退出或切换账号会移除预览，实时刷新会替换预览。列表偏好与关联会话只对匹配的账号恢复。清除关联后会话仍在。（验证：仓库选择器、工作区和评审页面集成测试）
 - AC14 — 同一工作树的两个原生控件和第二个窗口共用一次并发状态读取。写入部分成功时，只刷新该工作树的状态和文件，各读取一次。其他工作树没有额外读取。切换工作区、重新挂载或外部编辑后返回都能读到最新状态。清缓存或停用后的旧响应不能覆盖新状态。刷新保留提交草稿和文件选择。插件专用 SWR 桥接已移除，宿主原有 SWR 仍正常工作。（验证：Git RPC 调用计数、原生控件生命周期和宿主数据测试）

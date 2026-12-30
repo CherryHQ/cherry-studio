@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-30-github-server-queries.md
-2026-12-30-github-server-queries.md: 33af6a5654dd5d65746444134b365cf6c0e47eb0
-2026-12-30-github-server-queries.zh.md: 557c8a3cc2d9d439d43e9c76bfe4fa048684a9f6
+2026-12-30-github-server-queries.md: 73f32cd38163a383baec8701fbb0a97cc2365e59
+2026-12-30-github-server-queries.zh.md: 978ac0fd3879fc17f912110a73e5c597fa42a025
