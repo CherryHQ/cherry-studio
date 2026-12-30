@@ -8,6 +8,7 @@ import { useMinimalModePreference } from '@renderer/hooks/useMinimalMode'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
+import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 
@@ -25,6 +26,8 @@ export interface DeleteConversationOwnerConfirmDialogProps {
   onConfirm: (deleteChildren: boolean) => void | Promise<void>
   mode?: 'archive' | 'permanent'
   name?: string
+  /** Cherry Support gets an extra line: unlike Cherry Assistant, the marketplace cannot add it back. */
+  builtinRole?: BuiltinAgentRole
 }
 
 // A resolved confirm must be allowed to close. Dismissal and a second submit stay
@@ -73,7 +76,8 @@ export function DeleteConversationOwnerConfirmDialog({
   onOpenChange,
   onConfirm,
   mode = 'archive',
-  name
+  name,
+  builtinRole
 }: DeleteConversationOwnerConfirmDialogProps) {
   const { t } = useTranslation()
   const checkboxId = useId()
@@ -142,6 +146,15 @@ export function DeleteConversationOwnerConfirmDialog({
       onConfirm={() => runConfirm(() => onConfirm(shouldDeleteChildren))}
       content={
         <div className="space-y-3">
+          {builtinRole === BUILTIN_AGENT_ROLE.SUPPORT && (
+            <p className="text-sm text-muted-foreground">
+              {t(
+                permanent
+                  ? 'conversation_owner.delete_permanently.support_not_in_marketplace'
+                  : 'conversation_owner.archive.support_not_in_marketplace'
+              )}
+            </p>
+          )}
           <ControlRow
             as="div"
             control={
@@ -259,6 +272,7 @@ export function PermanentConversationDeleteDialog({
 
 export interface DeleteConversationOwnerPopupParams {
   type: 'agent' | 'assistant'
+  builtinRole?: BuiltinAgentRole
   action: (deleteChildren: boolean) => void | Promise<void>
 }
 
@@ -266,6 +280,7 @@ function PopupContainer({
   open,
   resolve,
   type,
+  builtinRole,
   action
 }: DeleteConversationOwnerPopupParams & PopupInjectedProps<boolean>) {
   const { t } = useTranslation()
@@ -292,6 +307,7 @@ function PopupContainer({
   return (
     <DeleteConversationOwnerConfirmDialog
       type={type}
+      builtinRole={builtinRole}
       open={open}
       pending={pending}
       onOpenChange={handleOpenChange}
@@ -318,6 +334,7 @@ export type PermanentDeletePopupParams =
   | {
       kind: 'owner'
       type: 'agent' | 'assistant'
+      builtinRole?: BuiltinAgentRole
       name: string
       action: (deleteChildren: boolean) => void | Promise<void>
     }
@@ -372,6 +389,7 @@ function PermanentDeletePopupContainer(props: PermanentDeletePopupParams & Popup
     <DeleteConversationOwnerConfirmDialog
       mode="permanent"
       type={props.type}
+      builtinRole={props.builtinRole}
       name={props.name}
       open={open}
       pending={pending}

@@ -21,7 +21,7 @@ import {
 } from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
 import { SESSION_UNKNOWN_AGENT_GROUP_ID } from '@renderer/utils/chat/sessionListHelpers'
-import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { isDeletableAgentRole } from '@shared/ai/builtinAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import {
   isAgentNotFoundError,
@@ -82,8 +82,8 @@ export function useAgentRemoval({
       const permanent = mode === 'permanent'
       const deleteSessionsOnly = mode === 'archive-sessions'
       const currentAgent = agentsRef.current.find((agent) => agent.id === agentId)
-      const protectedAgent = isProtectedBuiltinAgentRole(currentAgent?.configuration?.builtin_role)
-      if (protectedAgent && !deleteSessionsOnly) return
+      const builtinRole = currentAgent?.configuration?.builtin_role
+      if (!isDeletableAgentRole(builtinRole) && !deleteSessionsOnly) return
       if (permanent && (!currentAgent || agentId === SESSION_UNKNOWN_AGENT_GROUP_ID)) return
 
       const agentName = currentAgent?.name ?? t('common.unnamed')
@@ -133,7 +133,7 @@ export function useAgentRemoval({
           if (
             agentId === SESSION_UNKNOWN_AGENT_GROUP_ID ||
             !liveAgent ||
-            isProtectedBuiltinAgentRole(liveAgent.configuration?.builtin_role)
+            !isDeletableAgentRole(liveAgent.configuration?.builtin_role)
           ) {
             await refreshAgentResources()
             throw new Error(t('recycle_bin.delete.stale'))
@@ -257,13 +257,14 @@ export function useAgentRemoval({
           await permanentDeletePopup.show({
             kind: 'owner',
             type: 'agent',
+            builtinRole,
             name: agentName,
             action: performDelete
           })
           return
         }
 
-        await deleteConversationOwnerPopup.show({ type: 'agent', action: performDelete })
+        await deleteConversationOwnerPopup.show({ type: 'agent', builtinRole, action: performDelete })
       } finally {
         deleteAgentPromptLockRef.current = false
       }
@@ -289,7 +290,7 @@ export function useAgentRemoval({
       if (deleteAgentPromptLockRef.current || deletingAgentId !== null) return false
       if (agentId === SESSION_UNKNOWN_AGENT_GROUP_ID) return false
       const owner = agentsRef.current.find((agent) => agent.id === agentId)
-      return !!owner && !isProtectedBuiltinAgentRole(owner.configuration?.builtin_role)
+      return !!owner && isDeletableAgentRole(owner.configuration?.builtin_role)
     },
     [deletingAgentId]
   )

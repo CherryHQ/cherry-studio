@@ -42,7 +42,7 @@ import { matchesSearchText } from '@renderer/utils/pinyin'
 import { isWin } from '@renderer/utils/platform'
 import { applyOptimisticOrder } from '@renderer/utils/resourceEntity'
 import { cn } from '@renderer/utils/style'
-import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { isDeletableAgentRole } from '@shared/ai/builtinAgent'
 import { type AgentEntity, AgentTypeSchema } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
@@ -371,9 +371,8 @@ export function MinimalAgentList({
                 enabled: !opening,
                 run: () => setDrawerAgentId(agent.id)
               },
-              ...(isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)
-                ? []
-                : [
+              ...(isDeletableAgentRole(agent.configuration?.builtin_role)
+                ? [
                     { type: 'separator' as const },
                     {
                       type: 'command' as const,
@@ -383,7 +382,8 @@ export function MinimalAgentList({
                       enabled: !opening && deletingAgentId === null,
                       run: () => void handleDeleteAgent(agent.id)
                     }
-                  ])
+                  ]
+                : [])
             ]}>
             <Button
               type="button"

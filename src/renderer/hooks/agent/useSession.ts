@@ -102,14 +102,22 @@ function useStructurallySharedSessions(sessions: AgentSessionEntity[]): AgentSes
 export const useSession = (sessionId: string | null) => {
   const {
     data: session,
-    error,
-    isLoading,
+    error: queryError,
+    isLoading: isQueryLoading,
     mutate
   } = useQuery('/agent-sessions/:sessionId', {
     params: { sessionId: sessionId! },
     enabled: !!sessionId,
     swrOptions: { keepPreviousData: false }
   })
+  // SWR replays the last error for a key until its refetch settles, so a session that was archived and
+  // restored would look missing again.
+  const [bound, setBound] = useState({ sessionId, error: queryError })
+  if (bound.sessionId !== sessionId) setBound({ sessionId, error: queryError })
+  const replayedError = bound.sessionId === sessionId ? bound.error : queryError
+  const isReplayedError = queryError !== undefined && queryError === replayedError
+  const error = isReplayedError ? undefined : queryError
+  const isLoading = isQueryLoading || (isReplayedError && !session)
 
   const sessionModelRef = useRef(session?.model ?? null)
   useEffect(() => {

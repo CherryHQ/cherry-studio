@@ -39,6 +39,8 @@ vi.mock('@renderer/hooks/agent/useAgent', () => ({
       { id: 'a', name: 'Writer', type: 'pi-durable', orderKey: 'a0' },
       { id: 'c', name: 'Planner', type: 'pi-durable', orderKey: 'a2' },
       { id: 'd', name: 'Reviewer', type: 'claude-code', orderKey: 'a3', configuration: { builtin_role: 'support' } },
+      { id: 'e', name: 'Advisor', type: 'pi-durable', orderKey: 'a31', configuration: { builtin_role: 'assistant' } },
+      { id: 'f', name: 'Medic', type: 'pi-durable', orderKey: 'a32', configuration: { builtin_role: 'doctor' } },
       { id: 'legacy', name: 'Unavailable', type: 'legacy', orderKey: 'a4' }
     ],
     refetch: async () => undefined
@@ -225,7 +227,7 @@ it('shows available agents in their saved order and resumes their latest convers
       .getAllByRole('button')
       .filter((button) => button.hasAttribute('aria-pressed'))
       .map((button) => button.getAttribute('aria-label'))
-  ).toEqual(['Writer', 'Researcher', 'Planner', 'Reviewer'])
+  ).toEqual(['Writer', 'Researcher', 'Planner', 'Reviewer', 'Advisor', 'Medic'])
   await user.click(screen.getByRole('button', { name: 'Writer' }))
   await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('latest'))
   await user.click(screen.getByRole('button', { name: 'Planner' }))
@@ -359,12 +361,17 @@ it.each(['cancel', 'archive'] as const)(
   }
 )
 
-it('protects a built-in Agent from being archived', async () => {
+it.each([
+  { role: 'support', name: 'Reviewer', deletable: true },
+  { role: 'assistant', name: 'Advisor', deletable: true },
+  { role: 'doctor', name: 'Medic', deletable: false }
+])('offers Archive for the built-in $role: $deletable', async ({ name, deletable }) => {
   const user = userEvent.setup()
   const { t } = getI18n()
   render(<Harness loadLatestSession={async () => null} />)
-  await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name: 'Reviewer' }) })
-  expect(screen.queryByRole('menuitem', { name: t('common.archive') })).not.toBeInTheDocument()
+  await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name }) })
+  expect(screen.getByRole('menuitem', { name: t('agent.edit.title') })).toBeVisible()
+  expect(screen.queryAllByRole('menuitem', { name: t('common.archive') })).toHaveLength(deletable ? 1 : 0)
 })
 
 it('does not create another conversation while a switch is waiting for the target history', async () => {
