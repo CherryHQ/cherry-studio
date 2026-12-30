@@ -45,6 +45,13 @@ export interface ErrorToastContext {
   mcpServer?: { id: string; name: string }
   retryAfterSeconds?: number
   actions?: Partial<Record<ErrorToastAction, () => void | boolean | Promise<void | boolean>>>
+  /**
+   * Action to keep offering when the classified category has none (`unknown`):
+   * a failed Retry attempt rebuilds this same toast under its key, and dropping
+   * the action there would strand the cached input with no visible way back.
+   * Classified categories with their own action still win for that rebuild.
+   */
+  actionKind?: ErrorToastAction
   isCurrent?: () => boolean
 }
 
@@ -76,7 +83,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       : undefined,
     ...context.actions
   }
-  const actionKind = presentation.action
+  const actionKind = presentation.action ?? (category === 'unknown' ? context.actionKind : undefined)
   const diagnosisKey =
     context.category && context.category !== classification.category
       ? `error.diagnosis.${context.category}`
@@ -136,6 +143,10 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
                     ...context,
                     key,
                     category: undefined,
+                    // A blocked retry (paused admission, unavailable workspace)
+                    // classifies as `unknown` and would rebuild this toast with
+                    // no action; keep the retry the user just used available.
+                    actionKind: tracksCompletion ? actionKind : undefined,
                     actions: tracksCompletion ? context.actions : {}
                   })
               } finally {

@@ -20,6 +20,7 @@ const reasons: Partial<Record<ErrorCategory, AiFailureReason>> = {
   network: 'network',
   proxy: 'proxy_tls',
   stream: 'stream_interrupted',
+  busy: 'internal',
   content: 'content_filter',
   server: 'provider_unavailable',
   mcp: 'mcp',
@@ -44,15 +45,38 @@ export function toExecutionFailure(
   if (stored.success && !layer) return stored.data
   const raw = typeof error.message === 'string' ? error.message : ''
   const status = typeof error.statusCode === 'number' ? error.statusCode : extractHttpStatus(raw)
-  const category = isErrorCategory(error.providerErrorCategory)
+  let dataText = ''
+  try {
+    dataText =
+      error.data !== undefined && error.data !== null
+        ? typeof error.data === 'string'
+          ? error.data
+          : JSON.stringify(error.data)
+        : ''
+  } catch {
+    dataText = ''
+  }
+  const codeText = error.code !== undefined && error.code !== null ? String(error.code) : ''
+  const taggedCategory = isErrorCategory(error.providerErrorCategory)
     ? error.providerErrorCategory
     : isErrorCategory(error.claudeCodeExitCategory)
       ? error.claudeCodeExitCategory
-      : classifyErrorCategory({
-          text: raw,
+      : undefined
+  // A `busy` tag beside an authoritative HTTP status is provider prose, not a
+  // native busy rejection: let the status classify it (429 → rate_limit, …).
+  const category =
+    taggedCategory === 'busy' && status !== undefined
+      ? classifyErrorCategory({
+          text: [raw, codeText, dataText].filter(Boolean).join('\n'),
           status,
           finishReason: typeof error.finishReason === 'string' ? error.finishReason : undefined
         })
+      : (taggedCategory ??
+        classifyErrorCategory({
+          text: [raw, codeText, dataText].filter(Boolean).join('\n'),
+          status,
+          finishReason: typeof error.finishReason === 'string' ? error.finishReason : undefined
+        }))
   const message =
     safeText(
       getSafeProviderErrorMessage({
@@ -75,7 +99,13 @@ export function toExecutionFailure(
     failure: {
       version: 1,
       reasonCode,
-      source: { layer: layer ?? (status || error.providerErrorCategory ? 'provider' : 'runtime') },
+      // A statusless native busy tag is runtime provenance, not provider
+      // evidence: only a real status or a non-busy provider category is.
+      source: {
+        layer:
+          layer ??
+          (status || (error.providerErrorCategory && error.providerErrorCategory !== 'busy') ? 'provider' : 'runtime')
+      },
       context: {
         ...(status && status >= 100 && status <= 599 ? { statusCode: status } : {}),
         ...(providerId ? { providerId } : {}),

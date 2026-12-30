@@ -837,7 +837,7 @@ export const rendererPerfBaseline = {
     },
     'src/renderer/pages/agents/useAgentChatRuntimeState.ts': {
       useAgentChatRuntimeState: {
-        callbacks: 12,
+        callbacks: 13,
         refs: 5
       }
     },

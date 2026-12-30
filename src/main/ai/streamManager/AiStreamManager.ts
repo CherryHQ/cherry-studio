@@ -58,7 +58,7 @@ import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/mod
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { SerializedError } from '@shared/types/error'
 import { KeyedMutex } from '@shared/utils/async'
-import { extractProviderRequestStatus } from '@shared/utils/errorCategory'
+import { extractHttpStatus, extractProviderRequestStatus, isBusyErrorMessage } from '@shared/utils/errorCategory'
 
 import type { AiRequestOptions, AsInProcess } from '../AiService'
 import {
@@ -345,6 +345,79 @@ function findBufferedToolInput(exec: StreamExecution, toolCallId: string): UIMes
  *  thrown error whenever it still carries them. */
 function hasHttpMetadata(error: SerializedError): boolean {
   return error.statusCode != null || error.responseBody != null
+}
+
+/**
+ * An authoritative provider HTTP status (429, 503, …) already carries its own
+ * diagnosis. Busy-looking wording inside such a failure is provider prose, not
+ * evidence of a statusless native busy rejection, and must not overwrite the
+ * provider category.
+ */
+function hasAuthoritativeHttpStatus(error: SerializedError): boolean {
+  const status = error.statusCode ?? (error as Record<string, unknown>).status
+  if (typeof status === 'number' && status >= 400) return true
+  if (typeof status === 'string' && /^\d{3}$/.test(status.trim()) && Number(status) >= 400) return true
+  let dataText = ''
+  try {
+    dataText =
+      error.data !== undefined && error.data !== null
+        ? typeof error.data === 'string'
+          ? error.data
+          : JSON.stringify(error.data)
+        : ''
+  } catch {
+    dataText = ''
+  }
+  const text = [error.message, typeof error.responseBody === 'string' ? error.responseBody : '', dataText].join('\n')
+  return extractHttpStatus(text) !== undefined
+}
+
+/**
+ * Agent-session busy rejections must never be labeled as stream interruptions.
+ * The external runtime surfaces them as `RequestError -32600` with
+ * `data.code = turn.agent_busy` ("another turn is already in progress").
+ */
+function isBusySerializedError(error: SerializedError): boolean {
+  if (hasAuthoritativeHttpStatus(error)) return false
+  if (error.providerErrorCategory === 'busy') return true
+  if ((error as Record<string, unknown>).code === -32600 || (error as Record<string, unknown>).code === '-32600') {
+    const haystack = [
+      error.message,
+      error.responseBody,
+      (() => {
+        try {
+          return error.data !== undefined && error.data !== null
+            ? typeof error.data === 'string'
+              ? error.data
+              : JSON.stringify(error.data)
+            : ''
+        } catch {
+          return ''
+        }
+      })()
+    ]
+      .filter(Boolean)
+      .join('\n')
+    if (/busy|already in progress/i.test(haystack)) return true
+  }
+  const text = [
+    error.message,
+    typeof error.responseBody === 'string' ? error.responseBody : '',
+    (() => {
+      try {
+        return error.data !== undefined && error.data !== null
+          ? typeof error.data === 'string'
+            ? error.data
+            : JSON.stringify(error.data)
+          : ''
+      } catch {
+        return ''
+      }
+    })()
+  ]
+    .filter(Boolean)
+    .join('\n')
+  return isBusyErrorMessage(text)
 }
 
 /**
@@ -2613,7 +2686,11 @@ export class AiStreamManager extends BaseService {
           { topicId, modelId, err: chatErrorContext(err) }
         )
       }
-      await this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
+      const serializedPreStream = serializeError(err)
+      if (!serializedPreStream.providerErrorCategory && isBusySerializedError(serializedPreStream)) {
+        serializedPreStream.providerErrorCategory = 'busy'
+      }
+      await this.onExecutionError(topicId, modelId, serializedPreStream, exec, err)
       return
     }
 
@@ -2749,7 +2826,14 @@ export class AiStreamManager extends BaseService {
       if (typeof fromThrow.providerId === 'string' && !serialized.providerId)
         serialized.providerId = fromThrow.providerId
       if (typeof fromThrow.modelId === 'string' && !serialized.modelId) serialized.modelId = fromThrow.modelId
-      if (!abortShaped) serialized.streamStage = 'response-stream'
+      // Busy rejections are session-state errors, not transport interruptions:
+      // keep them out of the `stream` bucket and preserve the busy diagnosis.
+      // Never overwrite an existing provider category (rate_limit, server, …).
+      if (!serialized.providerErrorCategory && isBusySerializedError(serialized)) {
+        serialized.providerErrorCategory = 'busy'
+      } else if (!abortShaped && !isBusySerializedError(serialized)) {
+        serialized.streamStage = 'response-stream'
+      }
       await this.onExecutionError(topicId, modelId, serialized, exec, result.threw.error)
       return
     }

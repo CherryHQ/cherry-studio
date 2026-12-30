@@ -15,9 +15,10 @@ import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
   classifyErrorCategory,
-  type ErrorCategory,
   extractProviderRequestStatus,
   getToolArgumentParseDiagnostic,
+  isBusyErrorMessage,
+  type ErrorCategory,
   isErrorCategory
 } from '@shared/utils/errorCategory'
 
@@ -495,7 +496,14 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   ) {
     return { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
   }
-  if (isErrorCategory(providerCategory) && providerCategory !== 'unknown') {
+  // A `busy` tag beside an authoritative HTTP status is provider prose, not a
+  // native busy rejection: let the status classify it below (429 → rate_limit).
+  const hasAuthoritativeStatus = numStatus !== undefined && numStatus >= 400
+  if (
+    isErrorCategory(providerCategory) &&
+    providerCategory !== 'unknown' &&
+    !(providerCategory === 'busy' && hasAuthoritativeStatus)
+  ) {
     return classify(resolveProviderCategory(providerCategory))
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
@@ -519,10 +527,34 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       // Ignore non-serializable provider data.
     }
   }
+  const codeText = errorBag.code !== undefined && errorBag.code !== null ? String(errorBag.code) : ''
+
+  // Agent-session busy rejections (RequestError -32600 / turn.agent_busy) must
+  // never surface as network/stream interruptions. Detect structurally as well
+  // as textually: serialized `code` is preserved by the main-process serializer
+  // and `data` carries the native `turn.agent_busy` code.
+  const isBusyRequest =
+    errorBag.code === -32600 ||
+    errorBag.code === '-32600' ||
+    (typeof dataText === 'string' &&
+      (dataText.toLowerCase().includes('turn.agent_busy') || dataText.toLowerCase().includes('agent_busy')))
+  if (isBusyRequest) {
+    // Only claim busy when the payload actually names a busy condition or the
+    // message does; a bare -32600 from another RPC surface must not hijack diagnosis.
+    const busyText = [error.message ?? '', responseBodyText, dataText, codeText].filter(Boolean).join('\n')
+    if (
+      !hasAuthoritativeStatus &&
+      (busyText.toLowerCase().includes('busy') ||
+        busyText.toLowerCase().includes('already in progress') ||
+        isBusyErrorMessage(busyText))
+    ) {
+      return classify('busy')
+    }
+  }
 
   const category = resolveProviderCategory(
     classifyErrorCategory({
-      text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
+      text: [error.message ?? '', responseBodyText, dataText, codeText].filter(Boolean).join('\n'),
       status: numStatus,
       finishReason: String(errorBag.finishReason ?? '')
     })

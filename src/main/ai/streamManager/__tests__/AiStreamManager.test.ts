@@ -4578,6 +4578,82 @@ describe('AiStreamManager', () => {
       }
     )
 
+    it.each([
+      [
+        'statusless native busy rejection',
+        Object.assign(new Error('RequestError -32600: another turn is already in progress'), {
+          code: -32600,
+          data: { code: 'turn.agent_busy' }
+        }),
+        'busy'
+      ],
+      [
+        'provider 503 with busy wording',
+        Object.assign(new Error('Service unavailable or busy'), { statusCode: 503 }),
+        undefined
+      ]
+    ] as const)('tags only a %s as busy on the in-stream throw path', async (_label, failure, category) => {
+      vi.useRealTimers()
+      mockStreamText.mockImplementationOnce(async () => new ReadableStream<UIMessageChunk>({ start() {} }))
+      const pipe = vi.spyOn(pipeStreamLoopModule, 'pipeStreamLoop').mockImplementationOnce(async () => ({
+        threw: { error: failure },
+        broadcastCompletedAt: performance.now()
+      }))
+      try {
+        const listener = new FakeListener('l:a')
+        startSingle(mgr, {
+          topicId: 'a',
+          modelId: 'provider-a::model-a',
+          request: req('a'),
+          listeners: [listener]
+        })
+        await flushUntil(() => listener.errorResults.length === 1)
+
+        if (category === 'busy') {
+          expect(listener.errorResults[0].error).toMatchObject({ providerErrorCategory: 'busy' })
+          expect(listener.errorResults[0].error).not.toHaveProperty('streamStage')
+        } else {
+          expect(listener.errorResults[0].error).toMatchObject({ streamStage: 'response-stream', statusCode: 503 })
+        }
+      } finally {
+        pipe.mockRestore()
+      }
+    })
+
+    it.each([
+      [
+        'statusless native busy rejection',
+        Object.assign(new Error('RequestError -32600: another turn is already in progress'), {
+          code: -32600,
+          data: { code: 'turn.agent_busy' }
+        }),
+        'busy'
+      ],
+      [
+        'provider 429 with busy wording',
+        Object.assign(new Error('Service unavailable or busy'), { statusCode: 429 }),
+        undefined
+      ]
+    ] as const)('tags only a %s as busy on the pre-stream throw path', async (_label, failure, category) => {
+      vi.useRealTimers()
+      mockStreamText.mockRejectedValueOnce(failure)
+      const listener = new FakeListener('l:a')
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: req('a'),
+        listeners: [listener]
+      })
+      await flushUntil(() => listener.errorResults.length === 1)
+
+      if (category === 'busy') {
+        expect(listener.errorResults[0].error).toMatchObject({ providerErrorCategory: 'busy' })
+      } else {
+        expect(listener.errorResults[0].error).not.toMatchObject({ providerErrorCategory: 'busy' })
+        expect(listener.errorResults[0].error).toMatchObject({ statusCode: 429 })
+      }
+    })
+
     it('keeps a clean Stop on the paused path without an error record', async () => {
       vi.useRealTimers()
       const listener = new FakeListener('l:a')

@@ -59,6 +59,40 @@ required service tier.`,
     expect(JSON.stringify(failure)).not.toMatch(/secret|private|stack/)
   })
 
+  it('keeps a statusless native busy rejection on runtime attribution', () => {
+    expect(
+      toExecutionFailure({
+        name: 'RequestError',
+        stack: null,
+        message: 'RequestError -32600: another turn is already in progress',
+        code: -32600,
+        data: { code: 'turn.agent_busy' },
+        providerErrorCategory: 'busy'
+      }).failure
+    ).toEqual({
+      version: 1,
+      reasonCode: 'internal',
+      source: { layer: 'runtime' },
+      context: {}
+    })
+  })
+
+  it('lets an authoritative HTTP status outrank a busy tag from provider wording', () => {
+    expect(
+      toExecutionFailure({
+        name: 'APIError',
+        stack: null,
+        message: 'Service unavailable or busy',
+        statusCode: 503,
+        providerErrorCategory: 'busy'
+      }).failure
+    ).toMatchObject({
+      reasonCode: 'provider_unavailable',
+      source: { layer: 'provider' },
+      context: { statusCode: 503 }
+    })
+  })
+
   it('keeps a timeout duration out of the provider HTTP status', () => {
     const failure = toExecutionFailure({
       name: 'Error',

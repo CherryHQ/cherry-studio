@@ -676,6 +676,43 @@ describe('classifyError', () => {
     })
   })
 
+  // #26463: a busy turn ("another turn is already in progress" / turn.agent_busy,
+  // RequestError -32600) was shown as "Response interrupted, check network
+  // stability or retry". It must surface as busy instead, even when observed
+  // on the response-stream boundary.
+  it('reports an agent-session busy rejection as busy, not as a stream interruption', () => {
+    const busy = makeError({
+      name: 'RequestError',
+      message: 'Invalid request: another turn is already in progress',
+      code: -32600,
+      data: { code: 'turn.agent_busy' },
+      streamStage: 'response-stream'
+    })
+    expect(classifyError(busy)).toEqual({
+      category: 'busy',
+      i18nKey: 'error.diagnosis.busy',
+      navTarget: null
+    })
+
+    const busyTextOnly = makeError({
+      name: 'RequestError',
+      message: 'Invalid request: another turn is already in progress',
+      streamStage: 'response-stream'
+    })
+    expect(classifyError(busyTextOnly).category).toBe('busy')
+
+    // Busy wording beside an authoritative HTTP status is the provider's own
+    // diagnosis (429 → rate_limit), never a native busy rejection.
+    const providerBusy = makeError({
+      name: 'APIError',
+      message: 'Service unavailable or busy',
+      statusCode: 429,
+      providerErrorCategory: 'busy',
+      streamStage: 'response-stream'
+    })
+    expect(classifyError(providerBusy).category).toBe('rate_limit')
+  })
+
   describe('per-prompt image count limits (#22185)', () => {
     const detail = 'At most 10 image(s) may be provided in one prompt. (parameter=image)'
     const expected = { category: 'payload', i18nKey: 'error.diagnosis.image_count_limit', navTarget: null }
@@ -795,7 +832,10 @@ describe('classifyError', () => {
     }
   )
 
-  it('uses the neutral diagnosis for a sign-in refusal without provider identity', () => {
+  // Only the structured i18nKey/providerId identity may route to sign-in recovery.
+  // Without it, an unclassified response-stream failure stays on the neutral
+  // diagnosis instead of being mislabeled as a network/stream interruption.
+  it('keeps a message-only sign-in refusal on the neutral diagnosis', () => {
     const error = makeError({
       name: 'ModelUnavailableError',
       message: 'Sign in to Cherry AI to use this model',

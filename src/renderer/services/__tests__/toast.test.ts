@@ -89,6 +89,27 @@ it('warns only for tagged output limits and keeps the runtime message in details
   expect(toasts.find((item) => item.key === ordinary)).toMatchObject({ type: 'error', title: message })
 })
 
+it('keeps the Retry action on the rebuilt toast when a blocked retry surfaces an unknown paused reason', async () => {
+  const pausedMessage = 'A backup restore is in progress; new messages are paused until it completes.'
+  const retry = vi.fn().mockRejectedValueOnce(new Error(pausedMessage)).mockResolvedValueOnce(undefined)
+  const key = toast.errorFromException(
+    { name: 'Error', message: 'RequestError -32600: another turn is already in progress' },
+    { actions: { retry } }
+  )
+  const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+  expect(shown.action?.label).toBe(enUS['toast.error.retry'])
+  await shown.action!.onClick()
+
+  // The blocked retry classified as `unknown` (actual paused reason as the
+  // heading), but the rebuilt toast under the same key must still offer Retry
+  // for the cached input instead of stranding it.
+  const rebuilt = toast.getToastQueue().toasts.find((item) => item.key === key)!
+  expect(rebuilt.title).toBe(pausedMessage)
+  expect(rebuilt.action?.label).toBe(enUS['toast.error.retry'])
+  await rebuilt.action!.onClick()
+  expect(retry).toHaveBeenCalledTimes(2)
+})
+
 it('keeps Cloud rate limits retryable even when their text mentions quota', async () => {
   const retry = vi.fn().mockResolvedValue(false)
   const key = toast.errorFromException(
