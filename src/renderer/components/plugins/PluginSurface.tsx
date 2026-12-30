@@ -11,13 +11,14 @@ import {
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { Badge, Button } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 import { ipcApi } from '@renderer/ipc'
 import type { SurfaceViews, SurfaceGesture, SurfaceReading } from '@renderer/services/SurfaceViews'
 import { SurfaceWorker, type SurfaceFrame } from '@renderer/services/SurfaceWorker'
+import { formatWorkspaceEnvironmentName } from '@renderer/utils/agentPluginSlots'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
 import type { WorkerSlot } from '@shared/utils/pluginWorkerSlots'
 
@@ -25,18 +26,28 @@ interface Props {
   views: SurfaceViews
   scope: AgentSessionScope
 }
-export function useSurfaceScope(scope: AgentSessionScope) {
+export function useSurfaceScope(scope: AgentSessionScope, pluginId: string) {
   const { i18n } = useTranslation()
   const locale = i18n.language || 'en-us'
   const { sessionId, workspaceId, workspacePath, environment } = scope
   const environmentId = environment?.id ?? null
+  const own = environment?.pluginId === pluginId ? environment : undefined
+  const provisionerId = own?.provisionerId
+  const name = own?.name
   return useMemo(
-    () => ({ sessionId, workspaceId, workspacePath, environmentId, locale }),
-    [sessionId, workspaceId, workspacePath, environmentId, locale]
+    () => ({
+      sessionId,
+      workspaceId,
+      workspacePath,
+      environmentId,
+      locale,
+      environment: provisionerId && name ? { provisionerId, label: formatWorkspaceEnvironmentName(name) } : undefined
+    }),
+    [sessionId, workspaceId, workspacePath, environmentId, locale, provisionerId, name]
   )
 }
 function useReading({ views, scope }: Props) {
-  const source = useSurfaceScope(scope)
+  const source = useSurfaceScope(scope, views.pluginId)
   const subscribe = useCallback((notify: () => void) => views.subscribe(source, notify), [views, source])
   const current = () => views.current(source)
   const reading = useSyncExternalStore(subscribe, current)

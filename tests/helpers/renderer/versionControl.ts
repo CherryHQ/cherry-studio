@@ -17,3 +17,5 @@ export const versionControlPublication = {
   declaration: surfaces,
   artwork: { 'icon.svg': 'data:image/svg+xml;base64,PHN2Zy8+' }
 } as const
+
+export { previewClone, cloneRejection } from '../../../plugins/vcs/src/server/clone'

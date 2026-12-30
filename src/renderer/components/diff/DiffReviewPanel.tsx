@@ -1,22 +1,15 @@
+import type { AnyContractRouter } from '@orpc/contract'
 import { Check, ChevronDown, FileDiff, List, ListFilter, RefreshCw } from 'lucide-react'
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  createPluginRpcClient,
-  PluginScopeProvider,
-  useOptionalPluginUiHostBridge
-} from '@cherrystudio/plugin-sdk/host'
-import type { AnyContractRouter } from '@cherrystudio/plugin-sdk/ui'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
-  AgentDiffSourceContext,
-  AgentDiffSourceContribution,
-  AgentSessionScope,
   DiffFileSummary,
   DiffReviewTarget,
   DiffScopeDescriptor,
   DiffScopeGroup
-} from '@cherrystudio/plugin-sdk/ui/agent'
+} from '@cherrystudio/protocol/ui/diff'
 import {
   Button,
   DropdownMenu,
@@ -43,6 +36,11 @@ import { loggerService } from '@logger'
 import { EmptyState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
+  createPluginRpcClient,
+  PluginScopeProvider,
+  useOptionalPluginUiHostBridge
+} from '@renderer/hooks/plugins/pluginScope'
+import {
   type CachedDiffSessionSnapshot,
   clearCachedSession,
   getCachedSessionFiles,
@@ -55,6 +53,7 @@ import {
   type UiPluginRegistry,
   usePluginsI18nVersion
 } from '@renderer/services/plugins/uiPluginRegistry'
+import type { AgentDiffSourceContext, AgentDiffSourceContribution } from '@renderer/utils/agentPluginSlots'
 import { cn } from '@renderer/utils/style'
 import type { DiffScopePreference, DiffSessionReviewRecord } from '@shared/data/cache/cacheValueTypes'
 
@@ -273,6 +272,14 @@ function createDiffSourceContext(
   return {
     scope,
     signal,
+    subscribeEvent: pluginHostBridge
+      ? (event, onChange) =>
+          pluginHostBridge.subscribeEvent(pluginId, event, (_payload, eventScope) => {
+            if (!eventScope || eventScope.workspacePath !== scope.workspacePath) return
+            if (eventScope.sessionId && eventScope.sessionId !== scope.sessionId) return
+            onChange()
+          })
+      : undefined,
     ...(invokeRpc
       ? {
           createRpcClient: <TContract extends AnyContractRouter>() =>
@@ -666,7 +673,7 @@ function SessionDiffReviewPanel({
     const merged: DiffSourceEntry[] = [
       ...pluginSources.map((entry) => ({
         pluginId: entry.pluginId,
-        generation: pluginHostBridge?.getGeneration?.(entry.pluginId),
+        generation: pluginHostBridge?.getBarrier?.(entry.pluginId).generation || undefined,
         contribution: entry.contribution
       })),
       { contribution: builtInSource }
@@ -996,14 +1003,14 @@ function SessionDiffReviewPanel({
     const unsubscribers: Array<() => void> = []
     const entries: DiffSourceEntry[] = pluginSources.map((entry) => ({
       pluginId: entry.pluginId,
-      generation: pluginHostBridge?.getGeneration?.(entry.pluginId),
+      generation: pluginHostBridge?.getBarrier?.(entry.pluginId).generation || undefined,
       contribution: entry.contribution
     }))
     if (builtInSubscription) entries.push({ contribution: builtInSubscription })
     for (const entry of entries) {
       if (!entry.contribution.subscribe) continue
       try {
-        const unsub = entry.contribution.subscribe(scope, () => {
+        const unsub = entry.contribution.subscribe(createDiffSourceContext(scope, pluginHostBridge, entry), () => {
           const key = makeSourceInstanceKey(entry.pluginId, entry.contribution.id, entry.generation)
           scopeLoads.get(key)?.controller.abort()
           scopeLoads.delete(key)

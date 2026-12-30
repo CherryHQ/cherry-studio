@@ -16,8 +16,6 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
@@ -37,11 +35,13 @@ import {
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import type { PluginRightPanelLauncherMeta } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { useOptionalTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import {
   type AgentBrowserResource,
   agentBrowserRuntimeService as browserRuntime
 } from '@renderer/services/AgentBrowserRuntimeService'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import {
   AGENT_WORKBENCH_TAB_GROUPS_EMPTY_KEY,
   agentWorkbenchMaximizedKey,
@@ -2108,7 +2108,7 @@ export function AgentWorkbenchProvider({
     pendingClearRecoveredFilesRef.current = null
     terminal?.setTabs((current) => (current.fileBrowserOpen ? { ...current, fileBrowserOpen: false } : current))
     persistDockState(createInitialWorkbenchDockState(null))
-  })
+  }, [persistDockState, sessionId, terminal])
 
   // Ensure restored 'files' tab from saved placement opens the file browser cleanly when workspace has no open file tabs.
   useEffect(() => {

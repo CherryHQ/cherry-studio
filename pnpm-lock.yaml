@@ -846,6 +846,12 @@ importers:
       '@opeoginni/github-copilot-openai-compatible':
         specifier: ^1.0.0
         version: 1.0.0(patch_hash=e0be38439b76d1d8d7966c0f789373ed393adba22bd9b0ff333898c0c8223301)(zod@4.6.6)
+      '@orpc/client':
+        specifier: 1.17.3
+        version: 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/contract':
+        specifier: 1.17.3
+        version: 1.17.3(@opentelemetry/api@1.9.1)
       '@paddleocr/api-sdk':
         specifier: ^0.2.0
         version: 0.2.0(patch_hash=6fa939951ddbe87722c3f8da0143dad97a14e536ba31ba36b08d69322334b3de)
@@ -873,6 +879,9 @@ importers:
       '@tailwindcss/vite':
         specifier: ^4.3.3
         version: 4.3.3(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
+      '@tanstack/query-core':
+        specifier: 5.109.0
+        version: 5.109.0
       '@tanstack/react-router':
         specifier: ^1.170.18
         version: 1.170.33(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -2846,6 +2855,9 @@ importers:
       '@cherrystudio/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
+      '@tailwindcss/vite':
+        specifier: ^4.3.3
+        version: 4.3.3(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
     devDependencies:
       '@types/node':
         specifier: 24.10.4
@@ -2877,6 +2889,9 @@ importers:
       '@standard-schema/spec':
         specifier: 1.1.0
         version: 1.1.0
+      '@tanstack/query-core':
+        specifier: 5.109.0
+        version: 5.109.0
     devDependencies:
       '@modelcontextprotocol/server':
         specifier: 2.6.0
@@ -2887,6 +2902,9 @@ importers:
       '@types/react':
         specifier: ^19.2.7
         version: 19.2.7
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.2.3(@types/react@19.2.7)
       '@types/react-reconciler':
         specifier: 0.34.1
         version: 0.34.1(@types/react@19.2.7)
@@ -2896,6 +2914,9 @@ importers:
       react:
         specifier: 19.3.1
         version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
       react-reconciler:
         specifier: 0.34.0
         version: 0.34.0(react@19.3.1)
@@ -3349,12 +3370,6 @@ importers:
       '@cherrystudio/plugin-vcs':
         specifier: workspace:*
         version: link:../vcs
-      '@cherrystudio/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
-      lucide-react:
-        specifier: ^0.545.0
-        version: 0.545.0(react@19.3.1)
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -3362,6 +3377,9 @@ importers:
       '@cherrystudio/plugin-cli':
         specifier: workspace:*
         version: link:../../packages/plugin-cli
+      '@cherrystudio/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       '@modelcontextprotocol/client':
         specifier: 2.6.0
         version: 2.6.0(patch_hash=3b59f4cd2e054af09bd3b7773dafb88526c0ae400373c74824bc09b79de1d1c0)
@@ -3374,15 +3392,33 @@ importers:
       '@types/react':
         specifier: ^19.2.7
         version: 19.2.7
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.2.3(@types/react@19.2.7)
       '@typescript/native':
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2
+      i18next:
+        specifier: ^23.11.5
+        version: 23.16.8
+      lucide-react:
+        specifier: ^0.545.0
+        version: 0.545.0(react@19.3.1)
       react:
         specifier: 19.3.1
         version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
       react-reconciler:
         specifier: 0.34.0
         version: 0.34.0(react@19.3.1)
+      tailwindcss:
+        specifier: ^4.3.3
+        version: 4.3.3
+      tw-animate-css:
+        specifier: ^1.3.8
+        version: 1.4.0
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -9437,6 +9473,9 @@ packages:
   '@tanstack/history@1.162.2':
     resolution: {integrity: sha512-Lemp3DJbzNqcin/nZpWxycDaEqySDbnIshDbyHJMMCapD4ZQMe57szRpBXOfzfP6fyWAtHNrLrcBUyANJ6Vlow==}
     engines: {node: '>=20.19'}
+
+  '@tanstack/query-core@5.109.0':
+    resolution: {integrity: sha512-D4HU6uqb2+PQfew0sr2nPJNrN3r10DNohrrlRoqaPXu8UznIt0VlIpfVRAlihfnmt3J0clIc/inD5qja5c2Weg==}
 
   '@tanstack/react-router@1.170.33':
     resolution: {integrity: sha512-iNnI98vH3kO/V4dy6YM0CInhqwWBddU0G5wZK5jiMvr3HsK2avDQSRx3RY/y6v+6zQAqb2kD6hUPHIenrJBTSw==}
@@ -24234,6 +24273,8 @@ snapshots:
       vite: 8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2)
 
   '@tanstack/history@1.162.2': {}
+
+  '@tanstack/query-core@5.109.0': {}
 
   '@tanstack/react-router@1.170.33(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:

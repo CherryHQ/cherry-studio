@@ -48,6 +48,33 @@ function fixture(header?: SurfaceDeclaration['header']) {
   }
 }
 
+it('coalesces slot changes and releases observers on replacement, window close and disposal', async () => {
+  const { provider, read } = fixture()
+  const changed = vi.fn()
+  const publication = new SurfacePublication(provider, '<p>Page</p>', undefined, undefined, changed)
+  await publication.read(windowA, scope, signal)
+  const first = read.mock.calls[0][2]!
+  first.changed()
+  first.changed()
+  await Promise.resolve()
+  expect(changed).toHaveBeenCalledExactlyOnceWith(windowA)
+  await publication.read(windowA, scope, signal)
+  expect(first.signal.aborted).toBe(true)
+  const second = read.mock.calls[1][2]!
+  second.changed()
+  publication.releaseWindow(windowA.windowId)
+  await Promise.resolve()
+  expect(second.signal.aborted).toBe(true)
+  expect(changed).toHaveBeenCalledOnce()
+  await publication.read(windowB, scope, signal)
+  const last = read.mock.calls[2][2]!
+  publication.dispose()
+  expect(last.signal.aborted).toBe(true)
+  last.changed()
+  await Promise.resolve()
+  expect(changed).toHaveBeenCalledOnce()
+})
+
 it('binds one revision to the actual window and instance and never addresses a row by its position', async () => {
   const { publication, read } = fixture()
   const first = await publication.read(windowA, scope, signal)
@@ -130,6 +157,32 @@ it('keeps the displayed action live until a valid replacement arrives, never aft
   await expect(publication.resolve(windowA, next.revision, 'pr-13', signal)).rejects.toThrow()
   replacement.resolve(snapshot(7))
   expect((await switching).refs).toEqual(['pr-7'])
+})
+
+it('revokes stale actions after a failed refresh but keeps the mounted slot subscribed until release', async () => {
+  const { publication, read } = fixture()
+  const first = await publication.read(windowA, scope, signal)
+  read.mockRejectedValueOnce(new Error('offline'))
+  await expect(publication.read(windowA, scope, signal)).rejects.toThrow('offline')
+  await expect(publication.resolve(windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
+  const reload = vi.fn()
+  const change = () =>
+    publication.onEvent(
+      {
+        pluginId: 'cherry.reviews',
+        event: 'review.updated',
+        visibility: 'private',
+        source: 'mutation',
+        payload: {}
+      },
+      true,
+      reload
+    )
+  change()
+  expect(reload).toHaveBeenCalledExactlyOnceWith(windowA)
+  publication.release(windowA)
+  change()
+  expect(reload).toHaveBeenCalledOnce()
 })
 
 it('does not let a superseded read replace or retire a newer binding', async () => {
@@ -454,6 +507,9 @@ it('admits a subset of owner-provided version controls and rejects ambiguous or 
   const summary = { id: 'files', labelKey: 'changes' }
   for (const invalid of [
     { versionControl: { version: 1 } },
+    { versionControl: { version: 1, changeEvent: 'change' } },
+    { versionControl: { ...versionControl, changeEvent: ' invalid' } },
+    { versionControl: { ...versionControl, diff: { id: 'changes', events: [''] } } },
     { versionControl: { ...versionControl, version: 2 } },
     { versionControl: { ...versionControl, branch: { id: 'current', component: 'entry.js' } } },
     { versionControl: { ...versionControl, options: { id: 'options' } } },

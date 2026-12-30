@@ -7,7 +7,16 @@ import type {
   VirtualizerOptions
 } from '@tanstack/react-virtual'
 import { defaultRangeExtractor, elementScroll, useVirtualizer } from '@tanstack/react-virtual'
-import React, { memo, useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 
 import { ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -319,7 +328,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
   const horizontal = restOptions.horizontal
   const scrollMargin = usesExternalScroll ? contentScrollMargin : (restOptions.scrollMargin ?? contentScrollMargin)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const content = contentRef.current
     const scrollElement = usesExternalScroll ? externalScrollElement : internalScrollerRef.current
     if (!measuresContentOffset) {

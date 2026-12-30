@@ -86,38 +86,67 @@ interface ConfigDraftInitialLoadSeed {
   readonly providerId: string
 }
 
-function createConfigDraftActions(
-  depsRef: { readonly current: ConfigDraftActionDeps },
-  initialSeed: ConfigDraftInitialLoadSeed
-) {
-  let draft = initialSeed.initialDraftSeed
-  let initialDraftSnapshot = createDraftSnapshot(initialSeed.initialDraftSeed)
-  let claudeModelMode = initialSeed.initialClaudeModelMode
-  const initialClaudeModelMode = initialSeed.initialClaudeModelMode
-  let loadId = 0
-  let initialLoadHasRun = false
+class ConfigDraftControllerActions {
+  private readonly depsRef: { readonly current: ConfigDraftActionDeps }
+  private readonly initialSeed: ConfigDraftInitialLoadSeed
+  private readonly initialClaudeModelMode: ClaudeModelMode
+  private draft: ConfigDraft
+  private initialDraftSnapshot: string
+  private claudeModelMode: ClaudeModelMode
+  private loadId = 0
+  private initialLoadHasRun = false
 
-  const computeIsDirty = (nextDraft: ConfigDraft, modelMode = claudeModelMode) =>
-    isConfigDraftDirty({
-      cliTool: depsRef.current.cliTool,
-      initialClaudeModelMode,
-      initialDraftSnapshot,
+  readonly onModelSelect = (nextModelId: UniqueModelId | undefined) => {
+    this.handleModelSelect(nextModelId)
+  }
+
+  readonly onConfigChange = (nextConfig: Record<string, unknown>) => {
+    this.handleConfigChange(nextConfig)
+  }
+
+  readonly onClaudeModelModeChange = (nextMode: ClaudeModelMode) => {
+    this.handleClaudeModelModeChange(nextMode)
+  }
+
+  readonly onCliConfigFilesChange = (files: CliConfigFileDraft[]) => {
+    this.handleCliConfigFilesChange(files)
+  }
+
+  readonly onSubmit = async () => {
+    await this.handleSubmit()
+  }
+
+  constructor(depsRef: { readonly current: ConfigDraftActionDeps }, initialSeed: ConfigDraftInitialLoadSeed) {
+    this.depsRef = depsRef
+    this.initialSeed = initialSeed
+    this.draft = initialSeed.initialDraftSeed
+    this.initialDraftSnapshot = createDraftSnapshot(initialSeed.initialDraftSeed)
+    this.claudeModelMode = initialSeed.initialClaudeModelMode
+    this.initialClaudeModelMode = initialSeed.initialClaudeModelMode
+  }
+
+  private computeIsDirty(nextDraft: ConfigDraft, modelMode = this.claudeModelMode) {
+    return isConfigDraftDirty({
+      cliTool: this.depsRef.current.cliTool,
+      initialClaudeModelMode: this.initialClaudeModelMode,
+      initialDraftSnapshot: this.initialDraftSnapshot,
       nextDraft,
       nextClaudeModelMode: modelMode
     })
-
-  const commitDraft = (next: ConfigDraft | ((prev: ConfigDraft) => ConfigDraft)) => {
-    const resolved = typeof next === 'function' ? next(draft) : next
-    draft = resolved
-    depsRef.current.setDraft(resolved)
-    depsRef.current.setIsDirty(computeIsDirty(resolved))
   }
 
-  const connectionMatchesProvider = (
+  private commitDraft(next: ConfigDraft | ((prev: ConfigDraft) => ConfigDraft)) {
+    const resolved = typeof next === 'function' ? next(this.draft) : next
+    this.draft = resolved
+    this.depsRef.current.setDraft(resolved)
+    this.depsRef.current.setIsDirty(this.computeIsDirty(resolved))
+  }
+
+  private connectionMatchesProvider(
     connection: CliConfigConnection | null,
-    expectedModelId = draft.modelId
-  ): boolean => {
-    const { apiKeys, cliTool, gateway, models, provider } = depsRef.current
+    expectedModelId = this.draft.modelId
+  ): boolean {
+    const { apiKeys, cliTool, gateway, models, provider } = this.depsRef.current
     // The gateway writes the gateway-addressed id ("providerId:apiModelId"); match against the
     // same string (via the shared helper) so the stored config lights up as active, not foreign.
     const expectedModel = gateway
@@ -128,22 +157,22 @@ function createConfigDraftActions(
     return cliConfigConnectionMatchesProvider(cliTool, connection, provider, apiKeys, expectedModel)
   }
 
-  const resolveManagedOptions = (
+  private resolveManagedOptions(
     modelMode: ClaudeModelMode,
     config: Record<string, unknown>,
     modelId: UniqueModelId | undefined
-  ) => {
-    const { cliTool, gateway, models, provider } = depsRef.current
+  ) {
+    const { cliTool, gateway, models, provider } = this.depsRef.current
     return resolveManagedDraftOptions(cliTool, provider.id, modelMode, config, modelId, gateway ? models : undefined)
   }
 
-  const createManagedDraft = async (
+  private async createManagedDraft(
     nextModelId: UniqueModelId | undefined,
     nextConfig: Record<string, unknown>,
     files?: CliConfigFileDraft[],
     options: { cliConfigModelId?: UniqueModelId; writePrimaryModel?: boolean } = {}
-  ): Promise<ConfigDraft> => {
-    const { cliTool, gateway } = depsRef.current
+  ): Promise<ConfigDraft> {
+    const { cliTool, gateway } = this.depsRef.current
     return createManagedConfigDraft({
       cliTool,
       modelId: nextModelId,
@@ -154,50 +183,51 @@ function createConfigDraftActions(
     })
   }
 
-  const loadManagedDraft = (
+  private loadManagedDraft(
     nextModelId: UniqueModelId | undefined,
     nextConfig: Record<string, unknown>,
     files?: CliConfigFileDraft[],
     options?: { cliConfigModelId?: UniqueModelId; writePrimaryModel?: boolean }
-  ) => {
-    const currentLoadId = ++loadId
-    void createManagedDraft(nextModelId, nextConfig, files, options).then((nextDraft) => {
-      if (currentLoadId !== loadId) return
-      commitDraft(nextDraft)
+  ) {
+    const currentLoadId = ++this.loadId
+    void this.createManagedDraft(nextModelId, nextConfig, files, options).then((nextDraft) => {
+      if (currentLoadId !== this.loadId) return
+      this.commitDraft(nextDraft)
     })
   }
 
-  const runInitialLoad = () => {
-    if (initialLoadHasRun) return
-    initialLoadHasRun = true
+  runInitialLoad() {
+    if (this.initialLoadHasRun) return
+    this.initialLoadHasRun = true
 
-    const { gateway, models } = depsRef.current
-    const currentLoadId = ++loadId
+    const { gateway, models } = this.depsRef.current
+    const currentLoadId = ++this.loadId
     void loadInitialConfigDraft({
-      cliTool: initialSeed.cliTool,
-      providerId: initialSeed.providerId,
-      isCurrentProvider: initialSeed.isCurrentProvider,
-      initialModelId: initialSeed.initialModelId,
-      initialConfig: initialSeed.initialConfig,
-      initialClaudeModelMode: initialSeed.initialClaudeModelMode,
-      initialDraftSeed: initialSeed.initialDraftSeed,
-      connectionMatchesProvider,
-      gateway: initialSeed.gateway,
+      cliTool: this.initialSeed.cliTool,
+      providerId: this.initialSeed.providerId,
+      isCurrentProvider: this.initialSeed.isCurrentProvider,
+      initialModelId: this.initialSeed.initialModelId,
+      initialConfig: this.initialSeed.initialConfig,
+      initialClaudeModelMode: this.initialSeed.initialClaudeModelMode,
+      initialDraftSeed: this.initialSeed.initialDraftSeed,
+      connectionMatchesProvider: (connection, expectedModelId) =>
+        this.connectionMatchesProvider(connection, expectedModelId),
+      gateway: this.initialSeed.gateway,
       gatewayModels: gateway ? models : undefined
     }).then((nextDraft) => {
-      if (currentLoadId !== loadId) return
-      draft = nextDraft
-      initialDraftSnapshot = createDraftSnapshot(nextDraft)
-      depsRef.current.setDraft(nextDraft)
-      depsRef.current.setIsDirty(false)
+      if (currentLoadId !== this.loadId) return
+      this.draft = nextDraft
+      this.initialDraftSnapshot = createDraftSnapshot(nextDraft)
+      this.depsRef.current.setDraft(nextDraft)
+      this.depsRef.current.setIsDirty(false)
     })
   }
 
-  const onModelSelect = (nextModelId: UniqueModelId | undefined) => {
-    const { cliTool } = depsRef.current
-    const current = draft
+  private handleModelSelect(nextModelId: UniqueModelId | undefined) {
+    const { cliTool } = this.depsRef.current
+    const current = this.draft
     const nextConfig = cliTool === CodeCli.CLAUDE_CODE ? stripClaudeDetailedModels(current.config) : current.config
-    commitDraft({
+    this.commitDraft({
       ...current,
       modelId: nextModelId,
       config: nextConfig,
@@ -207,54 +237,54 @@ function createConfigDraftActions(
       error: ''
     })
     if (nextModelId) {
-      loadManagedDraft(nextModelId, nextConfig, current.files, {
+      this.loadManagedDraft(nextModelId, nextConfig, current.files, {
         cliConfigModelId: nextModelId,
         writePrimaryModel: true
       })
     }
   }
 
-  const onConfigChange = (nextConfig: Record<string, unknown>) => {
-    const { claudeModelMode: currentMode, cliTool } = depsRef.current
+  private handleConfigChange(nextConfig: Record<string, unknown>) {
+    const { claudeModelMode: currentMode, cliTool } = this.depsRef.current
     const sanitizedConfig = sanitizeCliConfigBlob(cliTool, nextConfig)
-    const current = draft
+    const current = this.draft
     if (current.mode === 'foreign') {
       try {
         const nextFiles = updateCliConfigDraftConfig(cliTool, current.files, sanitizedConfig)
-        commitDraft({ ...current, config: sanitizedConfig, files: nextFiles, error: '' })
+        this.commitDraft({ ...current, config: sanitizedConfig, files: nextFiles, error: '' })
       } catch (error) {
-        commitDraft({
+        this.commitDraft({
           ...current,
           config: sanitizedConfig,
           error: getErrorMessage(error)
         })
       }
     } else {
-      commitDraft({ ...current, config: sanitizedConfig, error: '' })
-      loadManagedDraft(
+      this.commitDraft({ ...current, config: sanitizedConfig, error: '' })
+      this.loadManagedDraft(
         current.modelId,
         sanitizedConfig,
         current.files,
-        resolveManagedOptions(currentMode, sanitizedConfig, current.modelId)
+        this.resolveManagedOptions(currentMode, sanitizedConfig, current.modelId)
       )
     }
   }
 
-  const onClaudeModelModeChange = (nextMode: ClaudeModelMode) => {
-    const { claudeModelMode: currentMode, setClaudeModelMode, setIsDirty } = depsRef.current
+  private handleClaudeModelModeChange(nextMode: ClaudeModelMode) {
+    const { claudeModelMode: currentMode, setClaudeModelMode, setIsDirty } = this.depsRef.current
     if (nextMode === currentMode) return
-    claudeModelMode = nextMode
+    this.claudeModelMode = nextMode
     setClaudeModelMode(nextMode)
-    setIsDirty(computeIsDirty(draft, nextMode))
+    setIsDirty(this.computeIsDirty(this.draft, nextMode))
   }
 
-  const onCliConfigFilesChange = (files: CliConfigFileDraft[]) => {
-    const { cliTool, gateway, models, provider } = depsRef.current
-    const current = draft
+  private handleCliConfigFilesChange(files: CliConfigFileDraft[]) {
+    const { cliTool, gateway, models, provider } = this.depsRef.current
+    const current = this.draft
     try {
       validateCliConfigDraftForWrite(files)
     } catch (error) {
-      commitDraft({ ...current, files, error: getErrorMessage(error) })
+      this.commitDraft({ ...current, files, error: getErrorMessage(error) })
       return
     }
 
@@ -269,9 +299,9 @@ function createConfigDraftActions(
     // resolve to an enabled one — either way persist the files verbatim rather than committing a
     // managed draft with no model, which the submit path would silently discard.
     const isForeign =
-      !!connection && (!connectionMatchesProvider(connection, resolvedModelId) || (gateway && !resolvedModelId))
+      !!connection && (!this.connectionMatchesProvider(connection, resolvedModelId) || (gateway && !resolvedModelId))
     if (isForeign) {
-      commitDraft({
+      this.commitDraft({
         ...current,
         config: nextConfig,
         files,
@@ -280,7 +310,7 @@ function createConfigDraftActions(
         error: ''
       })
     } else {
-      commitDraft({
+      this.commitDraft({
         ...current,
         // connection.model is parsed from a user-edited raw file; fall back to the current model
         // when it cannot form a valid unique id. In gateway mode use the reverse-resolved id (the
@@ -300,7 +330,7 @@ function createConfigDraftActions(
     }
   }
 
-  const onSubmit = async () => {
+  private async handleSubmit() {
     const {
       canSave,
       claudeModelMode: currentMode,
@@ -312,9 +342,9 @@ function createConfigDraftActions(
       provider,
       setSubmitting,
       t
-    } = depsRef.current
+    } = this.depsRef.current
     if (!canSave) return
-    const current = draft
+    const current = this.draft
     try {
       setSubmitting(true)
       if (current.mode === 'foreign') {
@@ -334,13 +364,13 @@ function createConfigDraftActions(
             ? stripClaudeDetailedModels(sanitizedConfig)
             : sanitizedConfig
         const submitDraft = cliConfigModelId
-          ? await createManagedDraft(current.modelId, nextConfig, current.files, {
+          ? await this.createManagedDraft(current.modelId, nextConfig, current.files, {
               cliConfigModelId,
               writePrimaryModel: !isClaudeDetailedSubmit
             })
           : null
         if (submitDraft?.error) {
-          commitDraft(submitDraft)
+          this.commitDraft(submitDraft)
           return
         }
         await submitCallback({
@@ -359,15 +389,6 @@ function createConfigDraftActions(
     } finally {
       setSubmitting(false)
     }
-  }
-
-  return {
-    runInitialLoad,
-    onModelSelect,
-    onConfigChange,
-    onClaudeModelModeChange,
-    onCliConfigFilesChange,
-    onSubmit
   }
 }
 
@@ -448,17 +469,18 @@ export function useConfigDraftController({
     }
   }, [depsRef, apiKeys, canSave, claudeModelMode, cliTool, gateway, models, onClose, onSubmit, provider, t])
 
-  const [actions] = useState(() =>
-    createConfigDraftActions(depsRef, {
-      cliTool,
-      gateway,
-      initialClaudeModelMode: initialState.claudeModelMode,
-      initialConfig: initialState.config,
-      initialDraftSeed: initialState.draft,
-      initialModelId: initialState.modelId,
-      isCurrentProvider,
-      providerId: provider.id
-    })
+  const [actions] = useState(
+    () =>
+      new ConfigDraftControllerActions(depsRef, {
+        cliTool,
+        gateway,
+        initialClaudeModelMode: initialState.claudeModelMode,
+        initialConfig: initialState.config,
+        initialDraftSeed: initialState.draft,
+        initialModelId: initialState.modelId,
+        isCurrentProvider,
+        providerId: provider.id
+      })
   )
 
   /* oxlint-disable react-doctor/no-pass-data-to-parent -- Reads external CLI config files after the keyed dialog mounts and commits the loaded local draft state. */

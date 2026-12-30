@@ -582,3 +582,14 @@ export interface PluginEventEnvelope {
 
 export type ExecutionProfile = 'data' | 'declarative' | 'sandboxed-ui' | 'trusted-worker'
 export type HookOnErrorMode = 'pass' | 'deny'
+
+export type { VersionControlContract } from './versionControl'
+export type {
+  VersionControlOperations,
+  BranchPage,
+  VcsRef,
+  VcsScope,
+  VcsBaseSelection,
+  VcsActionStatus,
+  VcsActionResult
+} from '@cherrystudio/protocol/domain/version-control'
