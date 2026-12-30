@@ -31,7 +31,7 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('@main/utils/remoteFetch', () => ({
-  fetchRemoteText: mocks.fetchRemoteText
+  fetchRemoteDocument: async (...args: unknown[]) => ({ text: await mocks.fetchRemoteText(...args), inputKind: 'html' })
 }))
 
 vi.mock('@main/services/readableContent', () => ({

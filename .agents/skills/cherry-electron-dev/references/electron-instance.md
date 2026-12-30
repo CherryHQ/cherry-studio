@@ -170,7 +170,7 @@ Immediately record the returned runner PID. Resolve and record the real
 Electron PID and PGID after launch.
 
 Keep the existing development profile for `persistent` work. For `ephemeral`
-work, set a distinct `CS_DEV_USER_DATA_SUFFIX` and record it. An isolated
+work, set and record a distinct absolute `CS_DEV_PROFILE_ROOT`. An isolated
 profile opens at onboarding, which "Set up later" skips. When the task needs
 configured model providers, such as to call a model, seed it as in
 [Seed an Isolated Profile](seed-isolated-profile.md).

@@ -2,7 +2,49 @@ import type { StandardJSONSchemaV1, StandardSchemaV1 } from '@standard-schema/sp
 
 import type { PluginEventMeta, PluginEventSource } from '@cherrystudio/protocol/domain/plugin-event'
 
+export type {
+  McpServer,
+  McpServerType,
+  McpServerInstallSource,
+  McpServerOrigin,
+  McpSessionOwner,
+  McpServerInstructions,
+  McpServerLogEntry,
+  McpProgressEvent,
+  McpTool,
+  McpPrompt,
+  McpPromptArguments,
+  McpResource,
+  McpResourceTemplate,
+  McpSkill,
+  McpSkillEntry,
+  McpEventDescriptor,
+  McpEventDeliveryMode,
+  McpEventSubscriptionScope,
+  McpEventSubscriptionLifecycle,
+  McpEventPermissionProfile,
+  McpEventSubscriptionStatus,
+  McpEventSubscriptionReasonCode,
+  McpEventCatalogItem,
+  McpEventSubscriptionSummary,
+  McpTaskStatus,
+  McpTaskSummary,
+  McpTaskDetail
+} from '@cherrystudio/protocol/domain/mcp'
+
 export type { PluginEventMeta, PluginEventSource, StandardJSONSchemaV1, StandardSchemaV1 }
+
+export interface SettingsFieldSchema {
+  readonly key: string
+  readonly type: 'boolean' | 'string' | 'number' | 'select'
+  readonly labelKey: string
+  readonly descriptionKey?: string
+  readonly placeholderKey?: string
+  readonly sectionKey?: string
+  readonly inputKind?: 'text' | 'code' | 'path' | 'directory'
+  readonly defaultValue: unknown
+  readonly options?: readonly { readonly value: string; readonly labelKey: string }[]
+}
 
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/
 export const MAX_PLUGIN_STORAGE_KEY_LENGTH = 512
@@ -520,6 +562,7 @@ export interface PluginDescriptorSummary {
 }
 
 export interface PluginRpcCallRequest {
+  readonly generation?: number
   readonly pluginId: string
   readonly path: readonly string[]
   readonly input: unknown
@@ -539,3 +582,14 @@ export interface PluginEventEnvelope {
 
 export type ExecutionProfile = 'data' | 'declarative' | 'sandboxed-ui' | 'trusted-worker'
 export type HookOnErrorMode = 'pass' | 'deny'
+
+export type { VersionControlContract } from './versionControl'
+export type {
+  VersionControlOperations,
+  BranchPage,
+  VcsRef,
+  VcsScope,
+  VcsBaseSelection,
+  VcsActionStatus,
+  VcsActionResult
+} from '@cherrystudio/protocol/domain/version-control'

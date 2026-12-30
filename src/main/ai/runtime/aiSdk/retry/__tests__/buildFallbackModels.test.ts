@@ -402,6 +402,25 @@ describe('buildFallbackModels', () => {
     expect(await resolveSupported()).not.toBeNull()
   })
 
+  it.each([
+    ['audio/ogg', false],
+    ['audio/wav', true]
+  ] as const)('checks replayed %s before choosing a Chat Completions fallback', async (mediaType, supported) => {
+    getByKey.mockReturnValue(makeModel({ capabilities: [AUDIO] }))
+    stubBuildAgentParams('gpt-audio')
+    buildAgentParams.mockResolvedValue({
+      ...(await buildAgentParams()),
+      nativeFileSupport: { ...ALL_NATIVE_SUPPORT, audioInputPolicy: 'openai-chat' }
+    })
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'google::gemini',
+      requiredNativeFileSupport: { ...NO_NATIVE_SUPPORT, audio: true, audioMediaTypes: [mediaType] },
+      retryPolicy: policy(['openai::gpt-audio'])
+    })
+    expect((await resolve()) !== null).toBe(supported)
+  })
+
   it('gates native PDF support after resolving fallback provider parameters', async () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::pdf', providerId: 'anthropic' }))
     stubBuildAgentParams('pdf-model')

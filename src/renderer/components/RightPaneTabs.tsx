@@ -5,7 +5,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  useLayoutEffect,
+  useEffect,
   useRef,
   useState
 } from 'react'
@@ -146,7 +146,7 @@ export function RightPaneTabs({
 }: RightPaneTabsProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
-  useLayoutEffect(() => {
+  useEffect(() => {
     const root = rootRef.current
     if (!root) return
     setWidth(root.getBoundingClientRect().width)
@@ -163,7 +163,7 @@ export function RightPaneTabs({
       value={activeKey ?? ''}
       onValueChange={onActivate}
       className="min-w-0 flex-1 flex-row items-center gap-1">
-      <TabsList aria-label={label} className="min-w-0 flex-1 gap-1">
+      <TabsList aria-label={label} className="min-w-0 flex-1 gap-1 overflow-hidden">
         {visible.map((tab) => {
           const active = tab.key === activeKey
           const tooltipContent = tabTooltip?.(tab)
@@ -210,7 +210,7 @@ export function RightPaneTabs({
               }}
               className={cn(
                 'flex h-7 min-w-0 items-center gap-1 rounded-md pr-1 pl-2 text-sm transition-[color,background-color] [-webkit-app-region:no-drag]',
-                visible.length === 1 ? 'max-w-96 flex-none' : 'max-w-48 flex-1 basis-28',
+                visible.length === 1 ? 'max-w-60 flex-initial' : 'max-w-48 flex-1 basis-28',
                 active
                   ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
                   : 'text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground'

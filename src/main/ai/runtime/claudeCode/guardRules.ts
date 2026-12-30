@@ -164,7 +164,9 @@ function commandDecision(ctx: ToolGuardContext): Promise<CommandCheck> | undefin
   return checkCommand({
     command,
     dialect,
-    cwd: ctx.cwd,
+    cwd: ctx.shellCwd ?? ctx.cwd,
+    workspacePath: ctx.cwd,
+    agentDataPath: ctx.agentDataPath,
     builtinRole: ctx.builtinRole,
     permissionMode: ctx.permissionMode
   })

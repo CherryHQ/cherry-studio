@@ -1,7 +1,7 @@
+import type { McpServerLogEntry } from '@cherrystudio/protocol/domain/mcp'
 import { loggerService } from '@logger'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpServerLogEntry } from '@shared/types/mcp'
 
 const logger = loggerService.withContext('McpSettings/utils')
 
@@ -64,7 +64,7 @@ export async function ensureServerTrusted(
       isTrusted: true,
       trustedAt: Date.now()
     }
-    updateServer(trustFields)
+    updateServer(trustFields satisfies UpdateMcpServerDto)
 
     return { ...currentServer, ...trustFields }
   }
@@ -77,7 +77,7 @@ export async function ensureServerTrusted(
   }
 
   // Update server with trust information, preserving its installSource
-  const trustFields: UpdateMcpServerDto = {
+  const trustFields = {
     ...(currentServer.installSource ? { installSource: currentServer.installSource } : {}),
     isTrusted: true,
     trustedAt: Date.now()

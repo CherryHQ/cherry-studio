@@ -1,11 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { PluginError } from '@cherrystudio/plugin-sdk'
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { defineUiPlugin, usePersistCache, useSharedCache } from '@cherrystudio/plugin-sdk/ui'
+import { defineEvent, PluginError } from '@cherrystudio/plugin-sdk'
 import { cacheService } from '@data/CacheService'
 import { installCacheApiMock } from '@renderer/data/hooks/__tests__/testUtils'
+import { PluginScopeProvider, usePersistCache, useSharedCache } from '@renderer/hooks/plugins/pluginScope'
 import {
   clearPluginUiPersistCache,
   pluginUiPersistCacheEntryStorageKey,
@@ -17,15 +16,14 @@ import {
 } from '@renderer/services/plugins/pluginUiPersistCache'
 import { clearPluginUiSharedCache, pluginUiSharedCacheEntryKey } from '@renderer/services/plugins/pluginUiSharedCache'
 import { clearPluginUiCaches, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import type { CacheSyncMessage } from '@shared/data/cache/cacheTypes'
 
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
+import { useVcsChanges } from '../versionControl/vcsChangesEvents'
 
 vi.unmock('@data/CacheService')
 vi.unmock('@data/hooks/useCache')
-vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
-  getBuiltinUiPlugins: vi.fn(() => [])
-}))
 
 function installHostApiMocks(): {
   broadcastSync: ReturnType<typeof vi.fn>
@@ -59,6 +57,52 @@ describe('plugin UI cache bridges (per-key shared + isolated persist)', () => {
     vi.restoreAllMocks()
     resetPluginUiPersistCacheForTests()
     window.localStorage.clear()
+  })
+
+  it('fences native control reads on clear, workspace change, disable and unmount', async () => {
+    installHostApiMocks()
+    const registry = new UiPluginRegistry()
+    const pluginId = 'fixture.native'
+    registry.registerPlugin(defineUiPlugin({ id: pluginId, setup() {} }), { enabled: true })
+    const event = defineEvent<{ workspacePath: string }>(pluginId, 'changes')
+    const pending: { resolve: (s: string) => void; signal: AbortSignal }[] = []
+    function Probe({ path }: { path: string }) {
+      const data = useVcsChanges(
+        path,
+        event,
+        (_, signal) => new Promise<string>((resolve) => pending.push({ resolve, signal }))
+      )
+      return <output data-testid="current">{data}</output>
+    }
+    const app = (path: string) => (
+      <CherryPluginUiHostProvider registry={registry}>
+        <PluginScopeProvider pluginId={pluginId}>
+          <Probe path={path} />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    const view = render(app('/a'))
+    expect(pending).toHaveLength(1)
+    act(() => clearPluginUiCaches(pluginId, 'cache', registry, 1))
+    expect(pending[0].signal.aborted).toBe(true)
+    expect(pending).toHaveLength(2)
+    view.rerender(app('/b'))
+    expect(pending[1].signal.aborted).toBe(true)
+    await act(async () => pending[2].resolve('current'))
+    await act(async () => {
+      pending[1].resolve('previous path')
+      pending[0].resolve('before clear')
+    })
+    expect(screen.getByTestId('current')).toHaveTextContent('current')
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    act(() => registry.disablePlugin(pluginId))
+    expect(pending[3].signal.aborted).toBe(true)
+    await act(async () => pending[3].resolve('after disable'))
+    expect(screen.getByTestId('current')).toBeEmptyDOMElement()
+    view.unmount()
+    expect(pending.at(-1)?.signal.aborted).toBe(true)
   })
 
   it('keeps useSharedCache mounts read-only and converges concurrent writes to distinct keys', () => {

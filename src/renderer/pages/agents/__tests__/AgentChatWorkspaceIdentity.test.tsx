@@ -45,7 +45,11 @@ vi.mock('../AgentComposerSlot', () => ({
 
 vi.mock('../components/AgentRightPane', () => ({
   AgentRightPane: {
-    Scope: ({ children }: PropsWithChildren) => <>{children}</>,
+    Scope: ({ children, environment }: PropsWithChildren<{ environment?: { id: string } }>) => (
+      <div data-testid="plugin-pane" data-environment={environment?.id}>
+        {children}
+      </div>
+    ),
     Viewport: () => null,
     BottomViewport: () => null,
     Shortcuts: () => null
@@ -298,6 +302,7 @@ describe('AgentChat top-bar controls', () => {
     )
 
     const topBar = within(screen.getByRole('banner'))
+    expect(screen.getByTestId('plugin-pane')).toHaveAttribute('data-environment', 'env-1')
     expect(topBar.queryByText('My workspace (pr/42)')).not.toBeInTheDocument()
     expect(within(screen.getByRole('main')).getByRole('button', { name: 'My workspace' })).toBeEnabled()
   })

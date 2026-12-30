@@ -8,9 +8,6 @@ import { type PropsWithChildren, type ReactNode, StrictMode, useEffect, useSyncE
 import { SWRConfig } from 'swr'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import {
@@ -22,12 +19,16 @@ import type { RightPaneSizingPolicy } from '@renderer/components/chat/shell/Righ
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
 import { useCommandContextKey } from '@renderer/hooks/command'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@renderer/hooks/plugins/pluginScope'
 import { TabIdContext, TabRouteActiveContext, TabsContext, type TabsContextValue } from '@renderer/hooks/tab'
 import enUs from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
 import type * as RendererIpc from '@renderer/ipc'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@renderer/utils/agentPluginSlots'
 import { isMac } from '@renderer/utils/platform'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import { agentWorkbenchMaximizedKey, agentWorkbenchTabGroupsKey } from '@shared/data/cache/agentWorkbenchTabGroups'
 import type {
   AgentWorkbenchConfig,
@@ -426,13 +427,6 @@ const testPluginHostBridge: PluginUiHostBridge = {
   subscribeEvent: () => () => {},
   usePersistCache: (_pluginId, _key, initialValue) => [initialValue, () => {}] as const,
   useSharedCache: (_pluginId, _key, initialValue) => [initialValue, () => {}] as const,
-  useQuery: () => ({
-    data: undefined,
-    error: undefined,
-    isLoading: false,
-    isFetching: false,
-    refresh: async () => undefined
-  }),
   useContextKey: () => {},
   useTranslation: () => ({ t: (key) => key })
 }
@@ -1335,20 +1329,24 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     }
   )
 
-  it('retains the same sandboxed frame while its workbench tab is hidden', async () => {
+  it('retains the same sandboxed frame while its workbench tab is hidden', async ({ onTestFinished }) => {
     const user = userEvent.setup()
-    customPluginDisposables.push(
-      uiPluginRegistry.registerManifest({
-        id: 'fixture.web',
-        engines: { cherry: 1 },
-        execution: 'sandboxed-ui',
-        contributes: {
-          panels: [
-            { id: 'preview', title: 'Preview', view: { mode: 'webview', entry: '<p>Preview</p>', whenHidden: 'keep' } }
-          ]
-        }
-      })
-    )
+    const id = 'fixture.web'
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValueOnce({
+      id,
+      engines: { cherry: 1 },
+      execution: 'sandboxed-ui',
+      contributes: {
+        panels: [
+          { id: 'preview', title: 'Preview', view: { mode: 'webview', entry: '<p>Preview</p>', whenHidden: 'keep' } }
+        ]
+      }
+    })
+    onTestFinished(async () => {
+      request.mockRestore()
+      await uiPluginRegistry.sync({ id, installState: 'installed-disabled' })
+    })
+    await uiPluginRegistry.sync({ id, installState: 'installed-enabled' })
     render(<TestWorkbenchHarness />)
     await user.click(screen.getByTestId('agent-workbench-toggle'))
     await user.click(screen.getByTestId('workbench-tool-tile-plugin.fixture.web.preview'))

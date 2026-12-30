@@ -2,6 +2,8 @@
 
 `PluginRegistryService` owns server registration and activation sessions, including hooks, providers, trusted caller verification, and plugin RPC dispatch. An RPC or Host API IPC call belongs to its sending window and activation generation. Closing or pooling a window, cancelling a call, or deactivating the caller aborts its in-flight calls and cleans up listeners.
 
+Each activation owns a [query client and disposable entries](pluginCache.ts). The [Server](../../../../packages/plugin-sdk/README.md#share-reads-and-save-snapshots) shares live reads across windows. Private memory uses a scope from [CacheService](../../data/CacheService.ts). Persistent snapshots share a per-plugin [disk quota](pluginPersistCache.ts). Clear Cache advances the epoch before resetting live queries and discarding snapshots. Review session ownership lives in durable storage and survives this operation.
+
 [Host API](host/) serves trusted server plugins in process and trusted renderer clients through IpcApi. The renderer binds the plugin ID and generation published by the catalog. Main checks both against the active trusted registration. A delayed call from a previous generation fails even after reactivation. The host page binding is reserved for trusted renderer code. It does not grant access to isolated guests.
 
 - [host/runtime.ts](host/runtime.ts) defines typed oRPC-backed host operations (`defineHostOperation`), error normalization, local transport creation, and runtime path/schema validation with zero business-domain imports.

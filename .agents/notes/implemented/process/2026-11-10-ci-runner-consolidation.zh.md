@@ -18,6 +18,8 @@ Status: implemented
 
 PR 和 `main` 推送执行计划选中的静态检查和仓库校验。PR 选中 lint 时，增量 Vitest 测试与静态检查并行。[验证流程](../../../../scripts/validation/README.md#ci)根据合并提交与其第一父提交之间的 diff 决定分片数。各分片自行准备 workspace，`general-test` 要求整个矩阵通过。北京时间 02:17 的 Nightly CI、手动触发和每次 `release/v*` 推送都运行所有 Linux 测试项目。通用原生契约按需在本地 macOS 或 Windows 上运行 `pnpm check --all --group platform`。发布门禁要求对应发布分支及提交的推送 CI 通过。保留测试清单、worker 限制，以及 `basic-checks`、`general-test`、`render-test` 门禁。跳过全量测试任务时，后两个门禁仍验证计划。
 
+GitHub 可以替换 `main` 推送并发组中的待运行任务。[累计静态检查计划](../../../../scripts/validation/README.md#ci)以已验证通过的祖先提交为基准，后续仅修改文档的推送仍会检查被替换推送中保留的源码改动。首次运行以及无法确认可信基准的运行会执行全量静态检查。
+
 上游仓库的定时 CI 失败并发现代码回归时，使用 [Nightly CI Repair](../../../../.github/workflows/nightly-ci-repair.yml) 修复。Claude 以只读仓库权限读取准确的失败提交和对应运行尝试的日志。Claude 报告针对性检查通过，且 `main` 仍指向失败的提交时，由独立任务发布补丁。发布任务拒绝修改 GitHub 自动化配置的补丁，并创建带签名提交的 PR 供审核。
 
 将生成的文档来源索引视为文档。本地计划继续为原生、混合和基础设施改动判断平台验证范围。托管平台验证选择 Sandbox 矩阵并由必需门禁校验。
@@ -41,6 +43,7 @@ PR 和 `main` 推送执行计划选中的静态检查和仓库校验。PR 选中
 - Regression — `scripts/__tests__/validationPlan.test.ts` 确保已准备和未准备的 workspace 都完整执行选中的测试组，并保留原生 ABI 准备。
 - Regression — `scripts/__tests__/validationPlan.test.ts` 和 `scripts/__tests__/validationWorkflow.test.ts` 复现文档索引回退问题，并验证可移植改动保留 Linux 消费者覆盖，本地计划仍能识别原生范围，缺失 Linux job 会导致必需门禁失败。
 - Regression — `scripts/__tests__/validationWorkflow.test.ts` 验证 PR 中较早提交的源码改动仍会触发静态检查，main 推送缺少比较基准时回退到全量静态检查，以及每次发布分支推送、Nightly 和手动运行均覆盖所有 Linux 测试项目。
+- Regression — `scripts/__tests__/validationWorkflow.test.ts` 在浅克隆中回放三次主干推送。最后一次只修改文档的推送仍会选中之前的源码改动，被取消、来自旧策略、不完整或不属于当前历史的基准会回退到全量静态检查。
 - Regression — `scripts/__tests__/validationWorkflow.test.ts` 用真实的 Git diff 验证两处分片阈值，并确认选中 lint 的 PR 会因增量测试未通过或缺失而被拦截。
 - Regression — `scripts/__tests__/release-workflow.test.ts` 验证即使提交 SHA 相同，`main` 上的成功运行也无法满足发布门禁。
 - Regression — `scripts/__tests__/validationWorkflow.test.ts` 验证修复流程的触发条件，并在临时 Git 仓库中应用补丁，确保发布任务会阻止基准过期或修改 GitHub 工作流的补丁。

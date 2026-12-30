@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-11-19-agent-session-timeline-and-context-transfer.md
-2026-11-19-agent-session-timeline-and-context-transfer.md: 82bc9050c81a05fd0b001c652492aa757029e2e6
-2026-11-19-agent-session-timeline-and-context-transfer.zh.md: b816f61cb04687b388be7be5bb0ce709cf60176d
+2026-11-19-agent-session-timeline-and-context-transfer.md: 60b4dd6bb1484432141769e28d69cc5e20a38440
+2026-11-19-agent-session-timeline-and-context-transfer.zh.md: 3c2bc2eeb6c1395e61b65ae9f8e533b14555c160

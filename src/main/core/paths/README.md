@@ -62,7 +62,8 @@ Format: `/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/` (enforced by ESLint `data-sche
 
 ## Auto-ensure
 
-`Application.getPath()` auto-creates directories on first access (cached, at most once per key):
+`Application.getPath()` auto-creates directories on first access. It caches the attempt for the lifetime of the process. For Cherry-owned `.temp` keys, it also checks that the directory still exists on later lookups and recreates it after cleanup.
+
 - **Directory key** → `mkdirSync(base, { recursive: true })`
 - **File key** (ends with `file`) → `mkdirSync(dirname(base))` (file itself is NOT created)
 - Failures are logged as warnings; the path is still returned
@@ -89,6 +90,7 @@ Type-checked via `satisfies` — typos and stale references fail at compile time
 | Key | Physical location | Note |
 |-----|-------------------|------|
 | `feature.mcp.oauth` | `{cherryHome}/config/mcp/oauth` | Under `config/`, not `mcp/` |
+| `feature.agents.workspace_icon_cache` | `{userData}/Cache/WorkspaceIcons` | Disposable thumbnails and index, created by the writer on demand outside `Data/` and `cache.json` |
 | `feature.agents.skills.install.temp` | `{app.temp}/skill-install` | Sibling `feature.agents.skills` lives at `{userData}/Data/Skills` |
 | `feature.pdf_translation.babeldoc` | `{userData}/Runtime/models/babeldoc` | Grouped with the other downloaded model caches, not under a `pdf_translation/` dir |
 

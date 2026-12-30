@@ -56,7 +56,13 @@ export function sessionToolAccess(
     }
   }
   const access = builtinToolAccess(server, name)
-  return access && { ...toMcpToolAccess(access), interactiveOnly: access.interactiveOnly, readOnly: access.readOnly }
+  if (!access) return undefined
+  return {
+    ...toMcpToolAccess(access),
+    interactiveOnly: access.interactiveOnly,
+    readOnly: access.readOnly,
+    alwaysAsk: access.alwaysAsk
+  }
 }
 
 // A later re-enable cannot revive a request that lost its source while waiting.

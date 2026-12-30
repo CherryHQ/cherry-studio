@@ -36,6 +36,7 @@ import { BaseService } from '@main/core/lifecycle/BaseService'
 import { t } from '@main/i18n'
 import type * as ImageDownloadModule from '@main/utils/downloadAsBase64'
 import { sanitizeSeedreamImageParams, validateSeedreamImageParams } from '@shared/ai/seedreamImageContract'
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { FileEntrySchema } from '@shared/data/types/file'
 import { createUniqueModelId, ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isGatewayRoutableModel } from '@shared/utils/model'
@@ -71,6 +72,7 @@ const mockAssistantGetById = vi.fn()
 const mockMessageGetById = vi.fn()
 const mockMessageUpdate = vi.fn()
 const mockMessageApplyApproval = vi.fn()
+const mockMessageRevertApproval = vi.fn()
 const mockProviderGetByProviderId = vi.fn()
 const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
@@ -214,9 +216,10 @@ vi.mock('@main/utils/downloadAsBase64', async (importOriginal) => {
 
 vi.mock('@main/data/services/MessageService', () => ({
   messageService: {
-    getById: mockMessageGetById,
-    update: mockMessageUpdate,
-    applyToolApprovalDecisions: mockMessageApplyApproval
+    getById: (...args: unknown[]) => mockMessageGetById(...args),
+    update: (...args: unknown[]) => mockMessageUpdate(...args),
+    applyToolApprovalDecisions: (...args: unknown[]) => mockMessageApplyApproval(...args),
+    revertToolApprovalDecisions: (...args: unknown[]) => mockMessageRevertApproval(...args)
   }
 }))
 
@@ -319,6 +322,7 @@ const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('@shared/data/presets/cherry
 const routing = await import('../messages/attachmentRouting')
 const extraction = await import('../messages/attachmentTextExtraction')
 const { messageService } = await import('@main/data/services/MessageService')
+const { AiStreamAdmissionError } = await import('../streamManager')
 
 /**
  * Instantiate `AiService` directly (without going through the lifecycle
@@ -1301,6 +1305,20 @@ describe('AiService', () => {
 
     expect(buildAgentParamsFor).not.toHaveBeenCalled()
     expect(mockApplicationGet).not.toHaveBeenCalled()
+  })
+
+  it.each(['parts', 'content'])('checks only audio still present in the replayed %s', (field) => {
+    const messages = [
+      {
+        [field]: [
+          { type: 'text', text: '[audio attachment "old.ogg" omitted]' },
+          { type: 'file', mediaType: 'audio/wav' }
+        ]
+      }
+    ]
+    expect(
+      resolveRequiredNativeFileSupport(messages, { image: false, pdf: false, audio: true, video: false })
+    ).toMatchObject({ audio: true, audioMediaTypes: ['audio/wav'] })
   })
 
   it('detects only native attachment shapes that the primary model preserves', () => {
@@ -2782,6 +2800,41 @@ describe('AiService', () => {
     })
 
     it.each([
+      ['upscale', [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }]],
+      ['edit', [{ text: 'a banana' }, { inlineData: { mimeType: 'image/png', data: pngBase64 } }]]
+    ] as const)('sends the Vertex %s request through the image adapter', async (mode, expectedParts) => {
+      const server = await startAimockServer({
+        wireTap: () =>
+          Response.json({
+            candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }] } }]
+          })
+      })
+      onTestFinished(() => server.close())
+      const core = await vi.importActual<typeof AiCoreModule>('@cherrystudio/ai-core')
+      mockGenerateImage.mockImplementation(core.generateImage)
+      const { generate, resolveTransport } = setupImageModel('gemini-nano-banana-3', 'google-vertex')
+      resolveTransport.mockResolvedValue({
+        sdkConfig: {
+          providerId: 'google-vertex',
+          providerOptionsKey: 'vertex',
+          providerSettings: { apiKey: 'test-key', baseURL: server.url, fetch: globalThis.fetch },
+          modelId: 'gemini-nano-banana-3'
+        }
+      })
+
+      await expect(
+        generate({ mode, inputImages: [dataUrl], paramValues: { aspectRatio: '16:9', imageResolution: '2K' } })
+      ).resolves.toEqual({ files: [fileEntry] })
+
+      expect(server.wireRequests).toHaveLength(1)
+      expect(server.wireRequests[0].method).toBe('POST')
+      expect(server.wireRequests[0].body.contents).toEqual([{ role: 'user', parts: expectedParts }])
+      expect((server.wireRequests[0].body.generationConfig as Record<string, unknown>).imageConfig).toEqual(
+        mode === 'upscale' ? { imageSize: '2K', task: 'UPSCALE' } : { aspectRatio: '16:9', imageSize: '2K' }
+      )
+    })
+
+    it.each([
       [512, 512],
       [2048, 1024],
       [2049, 1000]
@@ -4075,6 +4128,90 @@ describe('AiService tool approval', () => {
     expect(result).toEqual({ ok: false, reason: 'rejected' })
     expect(apply).toHaveBeenCalledWith('deleted-anchor', [{ approvalId: 'mcp-approval-1', approved: true }])
     expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it('refuses MCP tool approval before mutating DB when provider is disabled so re-enabling can still resume (#29970)', async () => {
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
+    const dispatch = vi.fn().mockResolvedValue(undefined)
+    mockApplicationGet.mockImplementation((name: string) => {
+      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
+      return undefined
+    })
+
+    vi.spyOn(messageService, 'getById').mockReturnValue({
+      id: 'anchor-1',
+      topicId: 'topic-1',
+      role: 'assistant',
+      modelId: 'aimock::gpt-4o-mini'
+    } as never)
+    mockProviderGetByProviderId
+      .mockReturnValueOnce({ id: 'aimock', isEnabled: false })
+      .mockReturnValueOnce({ id: 'aimock', isEnabled: true })
+    const committed = [{ ...pendingToolPart('mcp-approval-1'), state: 'approval-responded' }]
+    const apply = vi
+      .spyOn(messageService, 'applyToolApprovalDecisions')
+      .mockReturnValue(approvalMutationResult(committed, ['mcp-approval-1']) as never)
+
+    const handler = getApprovalHandler()
+    const blocked = await handler(fakeEvent(), {
+      approvalId: 'mcp-approval-1',
+      approved: true,
+      topicId: 'topic-1',
+      anchorId: 'anchor-1'
+    })
+
+    expect(blocked).toEqual({ ok: false, reason: 'rejected' })
+    expect(apply).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+
+    // Once the provider is re-enabled, submitting the same approval settles and resumes cleanly.
+    const resumed = await handler(fakeEvent(), {
+      approvalId: 'mcp-approval-1',
+      approved: true,
+      topicId: 'topic-1',
+      anchorId: 'anchor-1'
+    })
+
+    expect(mockProviderGetByProviderId).toHaveBeenCalledWith('aimock')
+    expect(resumed).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(dispatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('reverts applied tool approval decisions if dispatch rejects with PROVIDER_DISABLED in the TOCTOU window (#29970)', async () => {
+    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
+    const dispatch = vi
+      .fn()
+      .mockRejectedValueOnce(new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED))
+    mockApplicationGet.mockImplementation((name: string) => {
+      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
+      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
+      return undefined
+    })
+
+    vi.spyOn(messageService, 'getById').mockReturnValue({
+      id: 'anchor-1',
+      topicId: 'topic-1',
+      role: 'assistant',
+      modelId: 'aimock::gpt-4o-mini'
+    } as never)
+    mockProviderGetByProviderId.mockReturnValueOnce({ id: 'aimock', isEnabled: true })
+    const committed = [{ ...pendingToolPart('mcp-approval-race'), state: 'approval-responded' }]
+    vi.spyOn(messageService, 'applyToolApprovalDecisions').mockReturnValue(
+      approvalMutationResult(committed, ['mcp-approval-race']) as never
+    )
+
+    const handler = getApprovalHandler()
+    const result = await handler(fakeEvent(), {
+      approvalId: 'mcp-approval-race',
+      approved: true,
+      topicId: 'topic-1',
+      anchorId: 'anchor-1'
+    })
+
+    expect(result).toEqual({ ok: false, reason: 'rejected' })
+    expect(mockMessageRevertApproval).toHaveBeenCalledWith('anchor-1', ['mcp-approval-race'])
   })
 
   // Payload validation (empty `approvalId`, missing `approved`) now lives in the IpcApi router's

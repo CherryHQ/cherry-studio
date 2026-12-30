@@ -17,15 +17,15 @@ import {
 import type { InputFor } from '@shared/ipc/types'
 
 export async function detectLocalAgents(): Promise<LocalAgentDetection[]> {
-  const snapshots = await application
-    .get('BinaryManager')
-    .getToolSnapshots(
-      LOCAL_CLI_AGENT_PRESETS.flatMap((preset) => [
-        preset.executable,
-        ...(preset.aliases ?? []),
-        ...(preset.terminalCli ? [preset.terminalCli.executable] : [])
-      ])
-    )
+  const binaryManager = application.get('BinaryManager')
+  binaryManager.invalidateMiseInstallsCache?.()
+  const snapshots = await binaryManager.getToolSnapshots(
+    LOCAL_CLI_AGENT_PRESETS.flatMap((preset) => [
+      preset.executable,
+      ...(preset.aliases ?? []),
+      ...(preset.terminalCli ? [preset.terminalCli.executable] : [])
+    ])
+  )
   const unresolved = (command: string) => !snapshots[command] || snapshots[command].application?.status === 'unknown'
   return Promise.all(
     LOCAL_CLI_AGENT_PRESETS.map(async (preset) => {

@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react'
 import { type ReactNode, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -13,6 +14,10 @@ export interface DiffFileTreeProps {
   onSelectFile: (file: DiffFileSummary) => void
   searchQuery: string
   onSearchQueryChange: (query: string) => void
+  /** Set true when the caller already applied the canonical filter pipeline to `files`. */
+  preFiltered?: boolean
+  /** Paths currently marked as reviewed for the active scope. */
+  reviewedPaths?: ReadonlySet<string>
   renderFileActions?: (file: DiffFileSummary) => ReactNode
   emptyMessage?: string
 }
@@ -70,6 +75,8 @@ export function DiffFileTree({
   onSelectFile,
   searchQuery,
   onSearchQueryChange,
+  preFiltered = false,
+  reviewedPaths,
   renderFileActions,
   emptyMessage
 }: DiffFileTreeProps) {
@@ -77,10 +84,11 @@ export function DiffFileTree({
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set())
 
   const { treeNodes, nodes, nodeById } = useMemo(() => {
-    const tree = buildDiffFileTree(filterDiffFiles(files, searchQuery), { compactSingleChildDirs: true })
+    const sourceFiles = preFiltered ? files : filterDiffFiles(files, searchQuery)
+    const tree = buildDiffFileTree(sourceFiles, { compactSingleChildDirs: true })
     const index = new Map<string, DiffTreeNode>()
     return { treeNodes: tree, nodes: toFileTreeNodes(tree, index), nodeById: index }
-  }, [files, searchQuery])
+  }, [files, preFiltered, searchQuery])
 
   const dirIds = useMemo(() => collectDiffTreeDirIds(treeNodes), [treeNodes])
   const expandedIds = useMemo(() => {
@@ -117,8 +125,17 @@ export function DiffFileTree({
       const file = diffNode.file
       const kindMeta = CHANGE_KIND_META[file.kind]
       const fileActions = renderFileActions?.(file)
+      const isReviewed = reviewedPaths?.has(file.path) ?? false
       return (
         <span className="flex items-center gap-1">
+          {isReviewed ? (
+            <Check
+              size={12}
+              className="shrink-0 text-success"
+              aria-label={t('agent.diff.reviewed')}
+              data-testid="diff-tree-reviewed-icon"
+            />
+          ) : null}
           {file.binary || file.partial ? (
             <span className="text-[11px] text-muted-foreground">
               {file.partial ? t('agent.diff.partial') : t('agent.diff.binary_short')}
@@ -138,7 +155,7 @@ export function DiffFileTree({
         </span>
       )
     },
-    [nodeById, renderFileActions, t]
+    [nodeById, renderFileActions, reviewedPaths, t]
   )
 
   const emptyState = (

@@ -2,11 +2,12 @@ import { ArrowLeftRight, ArrowRight, Bot } from 'lucide-react'
 import { memo, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { EmojiIcon, Tooltip } from '@cherrystudio/ui'
-import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
+import { Tooltip } from '@cherrystudio/ui'
+import { AssistantAvatarImage, AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
+import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { cn } from '@renderer/utils/style'
 import type { ContextHandoffFromAgent, ContextHandoffMode } from '@shared/data/types/uiParts'
 import { toFileUrl } from '@shared/utils/file'
@@ -57,7 +58,9 @@ function HandoffAgentBadge({
   const avatarFileUrl = useResolvedAvatarUrl(agent.avatarFileId, Boolean(liveAgent?.avatarSrc))
   const effectiveType = agent.type ?? liveAgent?.type
   const resolvedAvatarSrc = liveAgent?.avatarSrc ?? avatarFileUrl
-  const resolvedEmoji = agent.emoji || liveAgent?.configuration?.avatar?.trim() || undefined
+  const resolvedEmoji = liveAgent
+    ? getAgentAvatarFromConfiguration(liveAgent.configuration, undefined, liveAgent.id)
+    : agent.emoji?.trim() || undefined
 
   let icon: React.ReactNode
   if (effectiveType === 'local') {
@@ -71,7 +74,7 @@ function HandoffAgentBadge({
         className="size-3.5 shrink-0 rounded-full object-cover outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
         fallback={
           resolvedEmoji ? (
-            <EmojiIcon emoji={resolvedEmoji} size={14} className="shrink-0" />
+            <AvatarGlyph emoji={resolvedEmoji} size={14} className="shrink-0" />
           ) : (
             <Bot aria-hidden="true" strokeWidth={1.5} className="size-3 shrink-0" />
           )
@@ -79,7 +82,7 @@ function HandoffAgentBadge({
       />
     )
   } else if (resolvedEmoji) {
-    icon = <EmojiIcon emoji={resolvedEmoji} size={14} className="shrink-0" />
+    icon = <AvatarGlyph emoji={resolvedEmoji} size={14} className="shrink-0" />
   } else {
     icon = <Bot aria-hidden="true" strokeWidth={1.5} className="size-3 shrink-0" />
   }
@@ -134,11 +137,11 @@ export const ContextHandoffDivider = memo(function ContextHandoffDivider({
       data-handoff-mode={mode}
       aria-label={label}
       className={className}>
-      <Tooltip content={tooltip} delay={300}>
+      <Tooltip asChild content={tooltip} delay={300}>
         <span
           tabIndex={0}
           className={cn(
-            'group/handoff inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-xs font-normal transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+            'group/handoff inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-xs font-normal transition-colors duration-150 ease-out focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
             state === 'committed'
               ? 'text-foreground-tertiary hover:text-muted-foreground focus-visible:text-muted-foreground'
               : 'text-muted-foreground hover:text-foreground focus-visible:text-foreground'
