@@ -164,6 +164,13 @@ describe('searchWithCursor', () => {
       searchableText: '```jsx\n<MCV_LongFenceCheckout />\n````',
       q: 'MCV_LongFenceCheckout',
       expectedSnippet: '<MCV_LongFenceCheckout />'
+    },
+    {
+      name: 'nested tilde fence beside a single-level control',
+      id: 'nested-quoted-fence',
+      searchableText: '> ~~~html\n> <QaSingleQuoteMarker>\n> ~~~\n\n> > ~~~html\n> > <QaNestedQuoteMarker>\n> > ~~~',
+      q: 'QaNestedQuoteMarker',
+      expectedSnippet: '<QaNestedQuoteMarker>'
     }
   ])('returns $name matches with a snippet containing the identifier', ({ id, searchableText, q, expectedSnippet }) => {
     const result = searchWithCursor<TestSearchRow, TestSearchItem>({
