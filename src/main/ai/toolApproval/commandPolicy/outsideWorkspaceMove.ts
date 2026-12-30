@@ -89,13 +89,14 @@ function isGitPreview({ wrappers, node }: CommandSemantics, words: readonly Comm
     )
   )
     return false
-  const end = words.findIndex(({ value }) => value === '--')
-  // None of its short options takes a value, and Git accepts a shortened long option.
-  return words
-    .slice(0, end < 0 ? undefined : end)
-    .some(
-      ({ value = '' }) => /^-[fkv]*n[fknv]*$/.test(value) || (value.startsWith('--d') && '--dry-run'.startsWith(value))
-    )
+  const previews = (value: string) =>
+    /^-[fkv]*n[fknv]*$/.test(value) || (value.startsWith('--d') && '--dry-run'.startsWith(value))
+  // Git reads a word as a file name after `--` and similar markers, so any other option ends the search.
+  const end = words.findIndex(
+    ({ value = '' }) =>
+      value.startsWith('-') && !previews(value) && !/^(?:-[fkv]+|--(?:force|sparse|verbose))$/.test(value)
+  )
+  return words.slice(0, end < 0 ? undefined : end).some(({ value = '' }) => previews(value))
 }
 
 /** The words of a move that can name files, or undefined when the command moves nothing. */

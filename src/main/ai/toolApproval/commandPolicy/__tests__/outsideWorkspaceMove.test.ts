@@ -206,6 +206,8 @@ describe('outside-workspace-move', () => {
         'git mv -n --no-dry-run ../Downloads/a.txt sub/',
         'git mv -n $OPTIONS ../Downloads/a.txt sub/',
         'git mv ../Downloads/a.txt -- -n',
+        'git mv --end-of-options ../Downloads/a.txt -n',
+        'git mv --unknown ../Downloads/a.txt -n',
         'git mv -fv ../Downloads/a.txt sub/',
         'git mv -n --no-d ../Downloads/a.txt sub/',
         'git -C mv -C -n mv ../Downloads/a.txt sub',
@@ -342,6 +344,7 @@ describe('outside-workspace-move', () => {
     ['git -C ../Downloads mv -nv a.txt b.txt'],
     ['git -C ../Downloads mv -fkn a.txt b.txt'],
     ['git -C ../Downloads mv --dry a.txt b.txt'],
+    ['git -C ../Downloads mv --verbose a.txt b.txt -n'],
     ['git mv -n ../Downloads/a.txt sub/', 'powershell'],
     ['Get-ChildItem HOME_DIR/Downloads | Select-Object Name,Length', 'powershell']
   ])('keeps read-only commands outside the workspace automatic: %s', async (command, dialect) => {
