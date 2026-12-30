@@ -3,10 +3,8 @@ import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
 import type { ResourceListGroup } from '@renderer/components/chat/resourceList/base'
-import { useInvalidateCache, useMutation } from '@renderer/data/hooks/useDataApi'
-import { useCloseConversationTabs } from '@renderer/hooks/tab'
+import { useMutation } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
-import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { SessionListItem, SessionWorkdirDisplayMaps } from '@renderer/utils/chat/sessionListHelpers'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
@@ -33,9 +31,7 @@ export function useWorkdirGroupHandlers({
   workdirDisplay
 }: UseWorkdirGroupHandlersOptions) {
   const { t } = useTranslation()
-  const closeConversationTabs = useCloseConversationTabs()
-  const invalidate = useInvalidateCache()
-  const [deletingWorkspaceGroupId, setDeletingWorkspaceGroupId] = useState<string | null>(null)
+  const [deletingWorkspace, setDeletingWorkspace] = useState<{ id: string; name: string; path: string } | null>(null)
   const [editingWorkspaceGroup, setEditingWorkspaceGroup] = useState<{
     workspaceId: string
     name: string
@@ -51,68 +47,26 @@ export function useWorkdirGroupHandlers({
   )
 
   const handleDeleteWorkdirGroup = useCallback(
-    async (group: ResourceListGroup) => {
-      const workspaceId = workdirDisplay.workspaceIdByGroupId.get(group.id)
-      if (!workspaceId || deletingWorkspaceGroupId) return
-
-      const sessionIds = sessionItems
-        .filter((session) => session.workspaceId === workspaceId)
-        .map((session) => session.id)
-
-      const confirmed = await popup.confirm({
-        title: t('agent.session.workdir.delete.title'),
-        content: t('agent.session.workdir.delete.content'),
-        okText: t('common.delete'),
-        cancelText: t('common.cancel'),
-        centered: true,
-        okButtonProps: {
-          danger: true
-        }
+    (group: ResourceListGroup) => {
+      const id = workdirDisplay.workspaceIdByGroupId.get(group.id)
+      if (!id || deletingWorkspace) return
+      setDeletingWorkspace({
+        id,
+        name: workdirDisplay.labelByGroupId.get(group.id) ?? group.label,
+        path: workdirDisplay.pathByGroupId.get(group.id) ?? ''
       })
-      if (!confirmed) return
-
-      setDeletingWorkspaceGroupId(group.id)
-
-      try {
-        const result = await ipcApi.request('ai.agent.workspace.delete', { workspaceId })
-        closeConversationTabs('agents', result.deletedIds)
-        const affectedSessionIds = new Set(result.deletedIds)
-
-        if (activeSessionId && affectedSessionIds.has(activeSessionId)) {
-          const remaining = findLatestActive(sessionItems.filter((session) => !affectedSessionIds.has(session.id)))
-          setActiveSessionId(remaining?.id ?? null)
-        }
-
-        try {
-          await Promise.all([
-            ...['/agent-sessions', '/agent-workspaces', '/pins', '/agent-channels'].map((key) => invalidate(key)),
-            reload(),
-            refetchWorkspaces()
-          ])
-        } catch (err) {
-          logger.warn('Failed to reconcile after deleting workspace group', { err, sessionIds, workspaceId })
-        }
-        toast.success(t('common.delete_success'))
-      } catch (err) {
-        logger.error('Failed to delete workspace group', { err, sessionIds, workspaceId })
-        toast.error(formatErrorMessageWithPrefix(err, t('agent.session.workdir.delete.error.failed')))
-      } finally {
-        setDeletingWorkspaceGroupId(null)
-      }
     },
-    [
-      activeSessionId,
-      closeConversationTabs,
-      deletingWorkspaceGroupId,
-      invalidate,
-      refetchWorkspaces,
-      reload,
-      sessionItems,
-      setActiveSessionId,
-      t,
-      workdirDisplay
-    ]
+    [deletingWorkspace, workdirDisplay]
   )
+
+  const handleWorkdirDeleted = async (_workspaceId: string, deletedIds: readonly string[]) => {
+    const affectedSessionIds = new Set(deletedIds)
+    if (activeSessionId && affectedSessionIds.has(activeSessionId)) {
+      const remaining = findLatestActive(sessionItems.filter((session) => !affectedSessionIds.has(session.id)))
+      setActiveSessionId(remaining?.id ?? null)
+    }
+    await Promise.all([reload(), refetchWorkspaces()])
+  }
 
   const handleStartEditWorkdirGroup = useCallback(
     (group: ResourceListGroup) => {
@@ -174,7 +128,9 @@ export function useWorkdirGroupHandlers({
   )
 
   return {
-    deletingWorkspaceGroupId,
+    deletingWorkspace,
+    setDeletingWorkspace,
+    handleWorkdirDeleted,
     editingWorkspaceGroup,
     handleDeleteWorkdirGroup,
     handleOpenWorkdirGroup,

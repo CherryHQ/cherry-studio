@@ -19,6 +19,7 @@ const fixtures = vi.hoisted(() => ({
 
 vi.mock('@renderer/pages/agents/AgentPage', () => ({ default: () => null }))
 vi.mock('@renderer/utils/conversationEntry', () => ({
+  resolveAgentEntryDestination: async () => ({ kind: 'ordinary' }),
   resolveAgentEntrySessionId: async () => 'session-b',
   resolveAgentEntrySessionIdForAgent: async (agentId: string) => fixtures.latestByAgent[agentId] ?? null
 }))
