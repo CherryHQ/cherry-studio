@@ -39,3 +39,12 @@ export type HostModules<Side extends PluginSide> = Record<(typeof hostImports)[S
 export function allowedImports(side: PluginSide): ReadonlySet<string> {
   return new Set(hostImports[side])
 }
+
+/** The builder and archive reader must agree on every executable entry. */
+export const namespace = 'com.cherryai.studio'
+export const officialPagePath = `${namespace}/apps/index.html`
+export const nativeEntries = {
+  server: `./${namespace}/server/index.mjs`,
+  ui: `./${namespace}/ui/index.mjs`
+} as const
+export const workerEntry = <T extends string>(slot: T) => `./${namespace}/workers/${slot}.mjs` as const
