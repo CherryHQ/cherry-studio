@@ -210,6 +210,20 @@ describe('WeCom channel contract', () => {
     expect(admitted.sort()).toEqual([...expected].sort())
   })
 
+  it('applies the user list to direct messages and commands, by exact ID and for every listed user', async () => {
+    const { instance, client } = await adapter({ allowed_user_ids: ['alice', 'carol'] })
+    const admitted: string[] = []
+    instance.on('message', ({ userId }) => admitted.push(userId))
+    instance.on('command', ({ userId, command }) => admitted.push(`${userId} /${command}`))
+    client.emit('message', frame('1', { from: { userid: 'bob' } }))
+    client.emit('message', frame('2', { from: { userid: 'bob' }, text: { content: '/compact' } }))
+    client.emit('message', frame('3', { from: { userid: 'alice2' } }))
+    client.emit('message', frame('4', { from: { userid: 'carol' } }))
+    client.emit('message', frame('5', { from: { userid: 'carol' }, text: { content: '/compact' } }))
+    await tick()
+    expect(admitted.sort()).toEqual(['carol', 'carol /compact'])
+  })
+
   it('requires both allowlists before downloading or invoking the Agent', async () => {
     const { instance, client } = await adapter({ allowed_chat_ids: ['group:team'], allowed_user_ids: ['alice'] })
     const message = vi.fn()

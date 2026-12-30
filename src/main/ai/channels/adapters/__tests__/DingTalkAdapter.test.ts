@@ -223,6 +223,20 @@ describe('DingTalk channel contract', () => {
     expect(admitted.sort()).toEqual([...expected].sort())
   })
 
+  it('applies the user list to direct messages and commands, by exact ID and for every listed user', async () => {
+    const { instance, client } = await adapter({ allowed_user_ids: ['alice', 'carol'] })
+    const admitted: string[] = []
+    instance.on('message', ({ userId }) => admitted.push(userId))
+    instance.on('command', ({ userId, command }) => admitted.push(`${userId} /${command}`))
+    client.callback(frame('1', { senderStaffId: 'bob' }))
+    client.callback(frame('2', { senderStaffId: 'bob', text: { content: '/compact' } }))
+    client.callback(frame('3', { senderStaffId: 'alice2' }))
+    client.callback(frame('4', { senderStaffId: 'carol' }))
+    client.callback(frame('5', { senderStaffId: 'carol', text: { content: '/compact' } }))
+    await tick()
+    expect(admitted.sort()).toEqual(['carol', 'carol /compact'])
+  })
+
   it('rejects unauthorized identities, wrong bots and unmentioned groups before downloads or Agent execution', async () => {
     const { instance, client } = await adapter({ allowed_chat_ids: ['group:team'], allowed_user_ids: ['alice'] })
     const messages: unknown[] = []
