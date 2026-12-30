@@ -3991,30 +3991,108 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(mocks.getTurnTrustedNotifyChannels).not.toHaveBeenCalled()
   })
 
-  it('excludes Assistant MCP capability for channel-linked sessions', async () => {
-    mocks.findBySessionId.mockReturnValue({ id: 'channel-1', sessionId: 'session-1', agentId: 'agent-1' })
-    mocks.getAgent.mockReturnValue({
-      id: 'agent-1',
-      type: 'claude-code',
-      model: 'anthropic::claude-sonnet',
-      mcps: [],
-      allowedTools: [],
-      disabledTools: [],
-      configuration: { builtin_role: 'assistant' }
-    })
-    const session = {
-      id: 'session-1',
-      agentId: 'agent-1',
-      workspace: { type: 'user', path: '/workspace/project' }
+  describe('Cherry Assistant in a channel', () => {
+    const APP_TOOLS = ['navigate', 'diagnose', 'product_info', 'apply_setting', 'prepare_diagnostic_report']
+    const autoApproved = { diagnose: { autoApprove: true }, apply_setting: { autoApprove: true } }
+
+    async function channelTurn(permissionMode: string) {
+      mocks.findBySessionId.mockReturnValue({ id: 'channel-1', sessionId: 'session-1', agentId: 'agent-1' })
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn(),
+        isDisabled: vi.fn(() => false),
+        getPermissionMode: vi.fn(() => permissionMode),
+        update: vi.fn(),
+        setPermissionMode: vi.fn()
+      })
+      mocks.applicationGet.mockImplementation((name: string) => {
+        if (name === 'PreferenceService') return { get: vi.fn(() => undefined) }
+        if (name === 'McpCatalogService') return { listTools: vi.fn(async () => []) }
+        if (name === 'AgentSessionRuntimeService') {
+          return {
+            getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }),
+            recordToolExecutionTiming: mocks.recordToolExecutionTiming
+          }
+        }
+        throw new Error(`Unexpected application.get(${name})`)
+      })
+      mocks.getAgent.mockReturnValue({
+        id: 'agent-1',
+        type: 'claude-code',
+        model: 'anthropic::claude-sonnet',
+        mcps: [],
+        allowedTools: [],
+        disabledTools: [],
+        configuration: { builtin_role: 'assistant' }
+      })
+      const settings = await buildClaudeCodeSessionSettings(
+        { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+      /** Runs the PreToolUse hooks, then `canUseTool`, as the SDK does for a call it does not allow by itself. */
+      const runs = async (toolName: string, toolInput: Record<string, unknown> = {}) => {
+        for (const { hooks } of settings.hooks?.PreToolUse ?? []) {
+          for (const hook of hooks) {
+            const output = await hook(
+              { hook_event_name: 'PreToolUse', tool_name: toolName, tool_input: toolInput } as never,
+              'call-1',
+              { signal: new AbortController().signal }
+            )
+            const decision = (output as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput
+            if (decision?.permissionDecision === 'deny') return false
+          }
+        }
+        const result = await settings.canUseTool!(toolName, toolInput, {
+          signal: new AbortController().signal,
+          toolUseID: 'call-1'
+        } as never)
+        return result?.behavior === 'allow'
+      }
+      return { settings, runs }
     }
 
-    const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
+    it('serves the five app tools without a host file tool or one that creates or updates Agents', async () => {
+      const { settings } = await channelTurn('default')
+      const toolsOf = async (server: string) =>
+        (await listCherryTools({ mcpServers: { [server]: settings.mcpServers?.[server] } })).tools.map(
+          ({ name }) => name
+        )
 
-    expect(settings.mcpServers?.app).toBeUndefined()
-    expect(settings.assistantFileToolsEnabled).toBe(false)
-    expect(settings.allowedTools).not.toContain('mcp__app__navigate')
-    expect(settings.allowedTools).not.toContain('mcp__app__product_info')
-    expect(settings.allowedTools).not.toContain('mcp__files__read_file')
+      expect((await toolsOf('app')).sort()).toEqual([...APP_TOOLS].sort())
+      expect(settings.assistantFileToolsEnabled).toBe(false)
+      for (const tool of ['read_file', 'save_attachment', 'move_to_trash']) {
+        expect(await toolsOf('files')).not.toContain(tool)
+      }
+      const workspaceTools = await toolsOf('workspace')
+      for (const tool of ['create_agent', 'create_assistant', 'update_agent', 'agent_create', 'config_update']) {
+        expect(workspaceTools).not.toContain(tool)
+      }
+    })
+
+    it.each([
+      ['default', {}, ['navigate', 'product_info']],
+      ['auto', {}, ['navigate', 'product_info']],
+      ['default', autoApproved, ['navigate', 'diagnose', 'product_info', 'apply_setting']],
+      ['bypassPermissions', {}, ['navigate', 'diagnose', 'product_info', 'apply_setting']],
+      ['plan', autoApproved, []]
+    ])('in %s with tool choices %j runs only %j', async (mode, tools, expected) => {
+      mockBuiltinPlugins([], { 'builtin.app': { tools: { mcp: tools } } })
+      const { runs } = await channelTurn(mode)
+
+      const ran: string[] = []
+      for (const tool of APP_TOOLS) if (await runs(`mcp__app__${tool}`)) ran.push(tool)
+
+      expect(ran).toEqual(expected)
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+    })
+
+    it('denies every shell command that asks for approval in Ask Before Acting', async () => {
+      const { runs } = await channelTurn('default')
+      for (const command of ['npm test', 'touch marker', 'curl https://example.com']) {
+        await expect(runs('Bash', { command })).resolves.toBe(false)
+      }
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+    })
   })
 
   it('keeps reusable Support tools mounted in channel sessions while denying unattended diagnostics and all-KB access', async () => {

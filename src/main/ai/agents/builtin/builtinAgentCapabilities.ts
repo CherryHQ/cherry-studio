@@ -75,8 +75,11 @@ export interface AgentCapabilities {
     toolsInChannelSessions?: readonly AssistantToolName[]
     /** Runtimes that mount them. */
     runtimes: readonly AgentType[]
-    /** `false` leaves the workspace file tools unmounted for an Agent that never touches files. */
-    files?: false
+    /**
+     * Omit to mount the workspace file tools with any host tool. 'local-only' leaves them unmounted
+     * in channel-linked sessions; `false` always does, for an Agent that never touches files.
+     */
+    files?: false | 'local-only'
     /** Mount the Doctor probe/write tools; only the doctor Agent is allowed to reach them. */
     doctor?: true
   }
@@ -95,7 +98,8 @@ const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
     environment: 'open',
     allKnowledgeBases: true,
     createResources: false,
-    hostTools: { runtimes: AGENT_TYPES }
+    // A channel gets the app tools alone: no host file tool, and nothing that creates or updates Agents.
+    hostTools: { toolsInChannelSessions: APP_HOST_TOOL_NAMES, runtimes: AGENT_TYPES, files: 'local-only' }
   },
   [BUILTIN_AGENT_ROLE.SUPPORT]: {
     environment: 'sealed',
@@ -139,12 +143,12 @@ export function resolveAgentCapabilities(
 export function resolveHostTools(
   agent: Pick<AgentEntity, 'type' | 'configuration'>,
   { channelLinked }: { channelLinked: boolean }
-): { readonly tools?: readonly AssistantToolName[] } | undefined {
+): { readonly tools?: readonly AssistantToolName[]; readonly files: boolean } | undefined {
   const hostTools = resolveAgentCapabilities(agent).hostTools
   if (!hostTools?.runtimes.includes(agent.type)) return undefined
-  if (!channelLinked) return { tools: hostTools.tools }
+  if (!channelLinked) return { tools: hostTools.tools, files: hostTools.files !== false }
   if (!hostTools.toolsInChannelSessions?.length) return undefined
-  return { tools: hostTools.toolsInChannelSessions }
+  return { tools: hostTools.toolsInChannelSessions, files: hostTools.files === undefined }
 }
 
 export function resolveAgentMcpToolExposure(
@@ -162,7 +166,7 @@ export function resolveAgentMcpToolExposure(
   const selfConfigEnabled = !isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)
   // People reading through a channel receive only text, so a drawn UI would never reach them.
   const genUiEnabled = options.genUiEnabled === true && !options.channelLinked && capabilities.genUi !== false
-  const hostFiles = host !== undefined && capabilities.hostTools?.files !== false
+  const hostFiles = host?.files === true
   const doctor = host !== undefined && capabilities.hostTools?.doctor === true
   const openEnvironment = capabilities.environment === 'open'
   const redaction = openEnvironment && !options.channelLinked

@@ -115,6 +115,8 @@ import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
+import { initializeBuiltinPlugins } from '@main/services/plugins/builtinAgentPlugins'
+import { patchBuiltinComponentAccess } from '@main/services/plugins/builtinPluginAccess'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as commandResolver from '@main/utils/commandResolver'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
@@ -126,6 +128,7 @@ import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY } from '@shared/ai/agentSessionFollow
 import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
 import { ENDPOINT_TYPE, ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
@@ -1087,6 +1090,84 @@ describe('desktop Pi Durable connection', () => {
     } finally {
       await desktop.close()
     }
+  })
+
+  describe('Cherry Assistant in a channel', () => {
+    const APP_TOOLS = ['navigate', 'diagnose', 'product_info', 'apply_setting', 'prepare_diagnostic_report']
+
+    /** Mounts the real built-in servers for a channel turn, where nobody can answer an approval. */
+    async function channelDesktop(permissionMode: AgentPermissionMode) {
+      sharedHosts()
+      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+      mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+      mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+      // The channel's mode wins over the looser one the Assistant has on the desktop.
+      snapshot.agent.configuration = { permission_mode: 'auto', builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }
+      snapshot.linkedChannel = { id: 'channel-1', type: 'telegram' } as PiConnectionSnapshot['linkedChannel']
+      input.headless = true
+      input.permissionModeOverride = permissionMode
+      const desktop = await prepareDurableDesktop(input)
+      onTestFinished(() => desktop.close())
+      const thread = runtimeId<'thread'>('root')
+      const runs = async (tool: string, args: Record<string, string> = {}) => {
+        const { kind } = await fixtureGate(desktop.approval, thread).authorize(
+          { tool, args, thread, key: callKeyOf(tool), nested: false, signal: new AbortController().signal },
+          async () => false,
+          (ask) => ask()
+        )
+        return kind === 'granted'
+      }
+      return { tools: desktop.mcp.extension.tools!.map(({ name }) => name), runs }
+    }
+
+    it('mounts the five app tools without a host file tool or one that creates or updates Agents', async () => {
+      const { tools } = await channelDesktop('default')
+
+      expect(tools.filter((name) => name.startsWith('mcp__app__')).sort()).toEqual(
+        APP_TOOLS.map((name) => `mcp__app__${name}`).sort()
+      )
+      expect(tools.filter((name) => /__(read_file|save_attachment|move_to_trash)$/.test(name))).toEqual([])
+      expect(
+        tools.filter((name) =>
+          /__(create_agent|create_assistant|update_agent|.*(agent|assistant)_create|config_update)$/.test(name)
+        )
+      ).toEqual([])
+    })
+
+    it.each([
+      ['default', false, ['navigate', 'product_info']],
+      ['auto', false, ['navigate', 'product_info']],
+      ['default', true, ['navigate', 'diagnose', 'product_info', 'apply_setting']],
+      ['bypassPermissions', false, ['navigate', 'diagnose', 'product_info', 'apply_setting']]
+    ] as const)('in %s with Auto Approve stored earlier: %s, runs only %j', async (mode, autoApprove, expected) => {
+      const plugin = 'builtin.app'
+      onTestFinished(() => initializeBuiltinPlugins([]))
+      initializeBuiltinPlugins([plugin])
+      if (autoApprove) {
+        for (const name of ['diagnose', 'apply_setting', 'prepare_diagnostic_report'])
+          patchBuiltinComponentAccess(plugin, { kind: 'tool', field: 'autoApprove', server: 'app', name, value: true })
+        // The next start of the app reads the choices back from the database.
+        initializeBuiltinPlugins([plugin])
+      }
+      const { runs } = await channelDesktop(mode)
+
+      const ran: string[] = []
+      for (const tool of APP_TOOLS) if (await runs(`mcp__app__${tool}`)) ran.push(tool)
+
+      expect(ran).toEqual(expected)
+    })
+
+    it('denies every shell command in Ask Before Acting, read-only ones included', async () => {
+      const { runs } = await channelDesktop('default')
+      for (const command of ['ls', 'pwd', 'git status', 'whoami', 'touch marker']) {
+        await expect(runs('bash', { command })).resolves.toBe(false)
+      }
+    })
+
+    it('still runs an allowed command where the channel uses Approve for Me', async () => {
+      const { runs } = await channelDesktop('auto')
+      await expect(runs('bash', { command: 'ls' })).resolves.toBe(true)
+    })
   })
 
   it.each([

@@ -1,6 +1,11 @@
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { describe, expect, it } from 'vitest'
 
+import {
+  APP_HOST_TOOL_NAMES,
+  HOST_FILE_TOOL_NAMES,
+  WORKSPACE_HOST_TOOL_NAMES
+} from '@main/ai/toolApproval/assistantToolNames'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { AGENT_TYPES, type AgentType } from '@shared/data/api/schemas/agents'
 
@@ -79,10 +84,34 @@ describe('hostToolsEnabled', () => {
     }
   })
 
-  it.each(AGENT_TYPES)('keeps host tools off channel-linked Cherry Assistant sessions on %s', (type) => {
-    expect(hostToolsEnabled(agentOf(type, BUILTIN_AGENT_ROLE.ASSISTANT), { channelLinked: false })).toBe(true)
-    expect(hostToolsEnabled(agentOf(type, BUILTIN_AGENT_ROLE.ASSISTANT), { channelLinked: true })).toBe(false)
-  })
+  // Catches a channel gaining the host file tools or the Agent tools that come with the desktop surface.
+  it.each(['claude-code', 'pi-durable'] as const)(
+    'gives a channel-linked Cherry Assistant the app tools of Support and nothing else from the host on %s',
+    (type) => {
+      const offered = (role: string, channelLinked: boolean) => {
+        const { allowsTool } = resolveAgentMcpToolExposure(agentOf(type, role), { channelLinked })
+        return {
+          app: APP_HOST_TOOL_NAMES.filter((tool) => allowsTool('app', tool)),
+          files: HOST_FILE_TOOL_NAMES.filter((tool) => allowsTool('files', tool)),
+          agents: [...WORKSPACE_HOST_TOOL_NAMES, 'agent_create', 'assistant_create', 'config_update'].filter((tool) =>
+            allowsTool('workspace', tool)
+          )
+        }
+      }
+
+      const channel = offered(BUILTIN_AGENT_ROLE.ASSISTANT, true)
+      expect(channel.app).toEqual(offered(BUILTIN_AGENT_ROLE.SUPPORT, true).app)
+      expect(channel.app).toHaveLength(5)
+      expect(channel).toMatchObject({ files: [], agents: [] })
+      // The desktop surface keeps what the channel leaves out.
+      expect(offered(BUILTIN_AGENT_ROLE.ASSISTANT, false)).toEqual({
+        app: channel.app,
+        files: [...HOST_FILE_TOOL_NAMES],
+        agents: [...WORKSPACE_HOST_TOOL_NAMES]
+      })
+      expect(offered(BUILTIN_AGENT_ROLE.SUPPORT, true).files).toEqual([...HOST_FILE_TOOL_NAMES])
+    }
+  )
 
   it('keeps Cherry Support host tools on Claude Code and Pi Durable, including channel-linked sessions', () => {
     for (const channelLinked of [false, true]) {
