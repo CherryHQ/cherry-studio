@@ -1,7 +1,6 @@
 import { Minus, Monitor, Moon, Plus, Sun } from 'lucide-react'
 import type React from 'react'
-import type { FC } from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { type Dispatch, type FC, type SetStateAction, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -128,6 +127,101 @@ export async function confirmMenuPresentationModeChange({
   )
 }
 
+function renderFontOption(option: ComboboxOption) {
+  return <FontOption option={option} />
+}
+
+interface AppearanceSettingsDeps {
+  menuPresentationMode: MenuPresentationMode
+  setCurrentZoom: Dispatch<SetStateAction<number>>
+  setMenuPresentationMode: (mode: MenuPresentationMode) => Promise<unknown> | unknown
+  setTimeoutTimer: (key: string, callback: () => void, delay: number) => void
+  setUseSystemTitleBar: (checked: boolean) => Promise<unknown> | unknown
+  setUserTheme: ReturnType<typeof useUserTheme>['setUserTheme']
+  setWindowStyle: (style: 'transparent' | 'opaque') => Promise<unknown> | unknown
+  t: TFunction
+  userTheme: ReturnType<typeof useUserTheme>['userTheme']
+}
+
+function createAppearanceSettingsActions(depsRef: { current: AppearanceSettingsDeps }) {
+  const handleUserFontChange = (value: string) => {
+    const { setUserTheme, userTheme } = depsRef.current
+    setUserTheme({
+      ...userTheme,
+      userFontFamily: value
+    })
+  }
+
+  const handleUserCodeFontChange = (value: string) => {
+    const { setUserTheme, userTheme } = depsRef.current
+    setUserTheme({
+      ...userTheme,
+      userCodeFontFamily: value
+    })
+  }
+
+  return {
+    handleColorPrimaryChange: (colorHex: string) => {
+      const { setUserTheme, userTheme } = depsRef.current
+      setUserTheme({
+        ...userTheme,
+        colorPrimary: colorHex
+      })
+    },
+    handleMenuPresentationModeChange: (mode: MenuPresentationMode) => {
+      const { menuPresentationMode, setMenuPresentationMode, setTimeoutTimer, t } = depsRef.current
+      void confirmMenuPresentationModeChange({
+        currentMode: menuPresentationMode,
+        mode,
+        setMenuPresentationMode,
+        setTimeoutTimer,
+        t
+      })
+    },
+    handleUseSystemTitleBarChange: async (checked: boolean) => {
+      const { setTimeoutTimer, setUseSystemTitleBar, t } = depsRef.current
+      const confirmed = await popup.confirm({
+        title: t('settings.use_system_title_bar.confirm.title'),
+        content: t('settings.use_system_title_bar.confirm.content'),
+        okText: t('common.confirm'),
+        cancelText: t('common.cancel'),
+        centered: true
+      })
+      if (!confirmed) return
+
+      try {
+        await setUseSystemTitleBar(checked)
+      } catch (error) {
+        toast.error(formatErrorMessage(error))
+        throw error
+      }
+
+      setTimeoutTimer(
+        'handleUseSystemTitleBarChange',
+        () => {
+          void ipcApi.request('app.relaunch')
+        },
+        500
+      )
+    },
+    handleUserCodeFontChange,
+    handleUserCodeFontComboboxChange: (value: string | string[]) => {
+      handleUserCodeFontChange(Array.isArray(value) ? '' : value)
+    },
+    handleUserFontChange,
+    handleUserFontComboboxChange: (value: string | string[]) => {
+      handleUserFontChange(Array.isArray(value) ? '' : value)
+    },
+    handleWindowStyleChange: (checked: boolean) => {
+      void depsRef.current.setWindowStyle(checked ? 'transparent' : 'opaque')
+    },
+    handleZoomFactor: async (delta: number, reset: boolean = false) => {
+      const zoomFactor = await ipcApi.request('app.adjust_zoom', { delta, reset })
+      depsRef.current.setCurrentZoom(zoomFactor)
+    }
+  }
+}
+
 const AppearanceSettings: FC = () => {
   const { t } = useTranslation()
   const { theme, settedTheme, setTheme } = useTheme()
@@ -190,13 +284,6 @@ const AppearanceSettings: FC = () => {
     }
   }, [])
 
-  const handleWindowStyleChange = useCallback(
-    (checked: boolean) => {
-      void setWindowStyle(checked ? 'transparent' : 'opaque')
-    },
-    [setWindowStyle]
-  )
-
   const menuPresentationModeOptions = useMemo(
     () => [
       { value: 'cherry' as const, label: t('settings.general.common.menu.presentation_mode.cherry') },
@@ -213,80 +300,6 @@ const AppearanceSettings: FC = () => {
     [t]
   )
 
-  const handleMenuPresentationModeChange = useCallback(
-    (mode: MenuPresentationMode) => {
-      void confirmMenuPresentationModeChange({
-        currentMode: menuPresentationMode,
-        mode,
-        setMenuPresentationMode,
-        setTimeoutTimer,
-        t
-      })
-    },
-    [menuPresentationMode, setMenuPresentationMode, setTimeoutTimer, t]
-  )
-
-  const handleUseSystemTitleBarChange = async (checked: boolean) => {
-    const confirmed = await popup.confirm({
-      title: t('settings.use_system_title_bar.confirm.title'),
-      content: t('settings.use_system_title_bar.confirm.content'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      centered: true
-    })
-    if (!confirmed) return
-
-    try {
-      await setUseSystemTitleBar(checked)
-    } catch (error) {
-      toast.error(formatErrorMessage(error))
-      throw error
-    }
-
-    setTimeoutTimer(
-      'handleUseSystemTitleBarChange',
-      () => {
-        void ipcApi.request('app.relaunch')
-      },
-      500
-    )
-  }
-
-  const handleZoomFactor = async (delta: number, reset: boolean = false) => {
-    const zoomFactor = await ipcApi.request('app.adjust_zoom', { delta, reset })
-    setCurrentZoom(zoomFactor)
-  }
-
-  const handleColorPrimaryChange = useCallback(
-    (colorHex: string) => {
-      setUserTheme({
-        ...userTheme,
-        colorPrimary: colorHex
-      })
-    },
-    [setUserTheme, userTheme]
-  )
-
-  const handleUserFontChange = useCallback(
-    (value: string) => {
-      setUserTheme({
-        ...userTheme,
-        userFontFamily: value
-      })
-    },
-    [setUserTheme, userTheme]
-  )
-
-  const handleUserCodeFontChange = useCallback(
-    (value: string) => {
-      setUserTheme({
-        ...userTheme,
-        userCodeFontFamily: value
-      })
-    },
-    [setUserTheme, userTheme]
-  )
-
   const fontOptions = useMemo<ComboboxOption[]>(
     () => [
       {
@@ -298,25 +311,43 @@ const AppearanceSettings: FC = () => {
     [fontList, t]
   )
 
-  const renderFontOption = useCallback((option: ComboboxOption) => <FontOption option={option} />, [])
-
-  const handleFontComboboxChange = useCallback((value: string | string[], onChange: (font: string) => void) => {
-    onChange(Array.isArray(value) ? '' : value)
-  }, [])
-
-  const handleUserFontComboboxChange = useCallback(
-    (value: string | string[]) => {
-      handleFontComboboxChange(value, handleUserFontChange)
-    },
-    [handleFontComboboxChange, handleUserFontChange]
-  )
-
-  const handleUserCodeFontComboboxChange = useCallback(
-    (value: string | string[]) => {
-      handleFontComboboxChange(value, handleUserCodeFontChange)
-    },
-    [handleFontComboboxChange, handleUserCodeFontChange]
-  )
+  const [depsRef] = useState<{ current: AppearanceSettingsDeps }>(() => ({
+    current: {
+      menuPresentationMode,
+      setCurrentZoom,
+      setMenuPresentationMode,
+      setTimeoutTimer,
+      setUseSystemTitleBar,
+      setUserTheme,
+      setWindowStyle,
+      t,
+      userTheme
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      menuPresentationMode,
+      setCurrentZoom,
+      setMenuPresentationMode,
+      setTimeoutTimer,
+      setUseSystemTitleBar,
+      setUserTheme,
+      setWindowStyle,
+      t,
+      userTheme
+    }
+  }, [
+    depsRef,
+    menuPresentationMode,
+    setMenuPresentationMode,
+    setTimeoutTimer,
+    setUseSystemTitleBar,
+    setUserTheme,
+    setWindowStyle,
+    t,
+    userTheme
+  ])
+  const [actions] = useState(() => createAppearanceSettingsActions(depsRef))
 
   return (
     <SettingsContentColumn theme={theme}>
@@ -340,7 +371,7 @@ const AppearanceSettings: FC = () => {
             <ThemeColorPicker
               value={userTheme.colorPrimary}
               presets={THEME_COLOR_PRESETS}
-              onChange={handleColorPrimaryChange}
+              onChange={actions.handleColorPrimaryChange}
               ariaLabel={t('settings.theme.color_primary')}
               className="w-full justify-end"
             />
@@ -358,7 +389,7 @@ const AppearanceSettings: FC = () => {
           <>
             <SettingRow>
               <SettingRowTitle>{t('settings.use_system_title_bar.title')}</SettingRowTitle>
-              <Switch checked={useSystemTitleBar} onCheckedChange={handleUseSystemTitleBarChange} />
+              <Switch checked={useSystemTitleBar} onCheckedChange={actions.handleUseSystemTitleBarChange} />
             </SettingRow>
             <SettingDivider className={settingsFlatDividerClassName} />
           </>
@@ -368,7 +399,7 @@ const AppearanceSettings: FC = () => {
           <ZoomButtonGroup>
             {!isDefaultZoom && (
               <Button
-                onClick={() => handleZoomFactor(0, true)}
+                onClick={() => actions.handleZoomFactor(0, true)}
                 variant="ghost"
                 size="icon"
                 aria-label={t('preview.reset')}
@@ -377,7 +408,7 @@ const AppearanceSettings: FC = () => {
               </Button>
             )}
             <Button
-              onClick={() => handleZoomFactor(-0.1)}
+              onClick={() => actions.handleZoomFactor(-0.1)}
               variant="ghost"
               size="icon"
               aria-label={t('preview.zoom_out')}
@@ -386,7 +417,7 @@ const AppearanceSettings: FC = () => {
             </Button>
             <ZoomValue>{Math.round(currentZoom * 100)}%</ZoomValue>
             <Button
-              onClick={() => handleZoomFactor(0.1)}
+              onClick={() => actions.handleZoomFactor(0.1)}
               variant="ghost"
               size="icon"
               aria-label={t('preview.zoom_in')}
@@ -400,7 +431,7 @@ const AppearanceSettings: FC = () => {
             <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingRowTitle>{t('settings.theme.window.style.transparent')}</SettingRowTitle>
-              <Switch checked={windowStyle === 'transparent'} onCheckedChange={handleWindowStyleChange} />
+              <Switch checked={windowStyle === 'transparent'} onCheckedChange={actions.handleWindowStyleChange} />
             </SettingRow>
           </>
         )}
@@ -410,7 +441,7 @@ const AppearanceSettings: FC = () => {
           <SegmentedControl<MenuPresentationMode>
             value={menuPresentationMode}
             aria-label={t('settings.general.common.menu.presentation_mode.title')}
-            onValueChange={handleMenuPresentationModeChange}
+            onValueChange={actions.handleMenuPresentationModeChange}
             options={menuPresentationModeOptions}
             size="sm"
           />
@@ -450,7 +481,7 @@ const AppearanceSettings: FC = () => {
           <SelectorRow className="gap-2">
             {userTheme.userFontFamily && (
               <Button
-                onClick={() => handleUserFontChange('')}
+                onClick={() => actions.handleUserFontChange('')}
                 variant="ghost"
                 size="icon"
                 className="size-8 text-muted-foreground">
@@ -463,7 +494,7 @@ const AppearanceSettings: FC = () => {
                 emptyText={t('common.no_results')}
                 options={fontOptions}
                 value={userTheme.userFontFamily || ''}
-                onChange={handleUserFontComboboxChange}
+                onChange={actions.handleUserFontComboboxChange}
                 renderOption={renderFontOption}
                 searchPlacement="trigger"
                 className={fontComboboxClassName}
@@ -479,7 +510,7 @@ const AppearanceSettings: FC = () => {
           <SelectorRow className="gap-2">
             {userTheme.userCodeFontFamily && (
               <Button
-                onClick={() => handleUserCodeFontChange('')}
+                onClick={() => actions.handleUserCodeFontChange('')}
                 variant="ghost"
                 size="icon"
                 className="size-8 text-muted-foreground">
@@ -492,7 +523,7 @@ const AppearanceSettings: FC = () => {
                 emptyText={t('common.no_results')}
                 options={fontOptions}
                 value={userTheme.userCodeFontFamily || ''}
-                onChange={handleUserCodeFontComboboxChange}
+                onChange={actions.handleUserCodeFontComboboxChange}
                 renderOption={renderFontOption}
                 searchPlacement="trigger"
                 className={fontComboboxClassName}

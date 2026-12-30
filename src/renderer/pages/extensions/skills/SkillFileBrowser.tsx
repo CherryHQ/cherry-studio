@@ -1,6 +1,17 @@
 import { useBlocker } from '@tanstack/react-router'
 import { AlertTriangle, Check, FileText, Loader2, RotateCcw } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import {
+  type Dispatch,
+  lazy,
+  type SetStateAction,
+  Suspense,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ConfirmDialog, EmptyState, SegmentedControl, Skeleton } from '@cherrystudio/ui'
@@ -74,6 +85,129 @@ function findInitialFile(nodes: FileTreeNode[]): string | null {
   return null
 }
 
+interface SkillFileBrowserDeps {
+  access: Props['access']
+  disabled: boolean
+  fileSession: ReturnType<typeof useFileEditSession>
+  pendingFile: AbsoluteFilePath | null
+  selectedFile: AbsoluteFilePath | null
+  setIsSyncing: Dispatch<SetStateAction<boolean>>
+  setPendingFile: Dispatch<SetStateAction<AbsoluteFilePath | null>>
+  setSelectedFile: Dispatch<SetStateAction<AbsoluteFilePath | null>>
+  setSyncError: Dispatch<SetStateAction<Error | null>>
+  setViewMode: Dispatch<SetStateAction<'preview' | 'edit'>>
+  skillId: string
+  syncError: Error | null
+  t: ReturnType<typeof useTranslation>['t']
+}
+
+function createSkillFileBrowserActions(depsRef: { current: SkillFileBrowserDeps }) {
+  let reconcileChain: Promise<void> = Promise.resolve()
+
+  const reconcileSkill = (): Promise<void> => {
+    const { setIsSyncing, skillId } = depsRef.current
+    const task = reconcileChain.catch(() => undefined).then(() => ipcApi.request('skill.reconcile', { skillId }))
+    reconcileChain = task
+    setIsSyncing(true)
+    void task.then(
+      () => {
+        if (reconcileChain === task) depsRef.current.setSyncError(null)
+      },
+      (error) => {
+        if (reconcileChain !== task) return
+        const normalized = error instanceof Error ? error : new Error(String(error))
+        logger.error('Failed to reconcile edited Skill', normalized, { skillId })
+        depsRef.current.setSyncError(normalized)
+      }
+    )
+    const finish = () => {
+      if (reconcileChain === task) depsRef.current.setIsSyncing(false)
+    }
+    void task.then(finish, finish)
+    return task
+  }
+
+  const flush = async () => {
+    const { access, fileSession, selectedFile, syncError } = depsRef.current
+    if (access !== 'read_write' || !selectedFile) return
+    const shouldReconcile = fileSession.isDirty || fileSession.saveError !== undefined || syncError !== null
+    await fileSession.flush()
+    if (shouldReconcile) await reconcileSkill()
+    else await reconcileChain
+  }
+
+  return {
+    discardAndSelectPending: async () => {
+      const { fileSession, pendingFile, setPendingFile, setSelectedFile, setSyncError, setViewMode } = depsRef.current
+      const nextFile = pendingFile
+      try {
+        await fileSession.discard()
+      } catch {
+        return
+      }
+      setSyncError(null)
+      setPendingFile(null)
+      if (nextFile) {
+        setSelectedFile(nextFile)
+        setViewMode(isMarkdownFile(nextFile) ? 'preview' : 'edit')
+      }
+    },
+    flush,
+    handleTreeMutation: (event: TreeMutationEvent) => {
+      const { access, selectedFile } = depsRef.current
+      if (access !== 'read_write') return
+      if (event.type === 'updated' && selectedFile === event.path) {
+        return
+      }
+      void reconcileSkill().catch(() => undefined)
+    },
+    reconcileSkill,
+    reloadConflictedFile: async () => {
+      const { fileSession, selectedFile, skillId, t } = depsRef.current
+      try {
+        await fileSession.reload()
+      } catch (error) {
+        logger.error('Failed to reload conflicted Skill file', error as Error, { skillId, selectedFile })
+        toast.error(t('library.skill_detail.file_load_failed'))
+      }
+    },
+    retryPendingSelection: async () => {
+      const { pendingFile, selectedFile, setPendingFile, setSelectedFile, setViewMode, skillId, t } = depsRef.current
+      const nextFile = pendingFile
+      if (!nextFile) return
+      try {
+        await flush()
+        setPendingFile(null)
+        setSelectedFile(nextFile)
+        setViewMode(isMarkdownFile(nextFile) ? 'preview' : 'edit')
+      } catch (error) {
+        logger.error('Failed to save Skill file before switching files', error as Error, { skillId, selectedFile })
+        toast.error(t('settings.skills.editor.saveFailed'))
+      }
+    },
+    saveCurrentDraft: async () => {
+      const { fileSession, selectedFile, skillId, t } = depsRef.current
+      try {
+        await fileSession.keepDraft()
+      } catch (error) {
+        logger.error('Failed to save the current Skill draft', error as Error, { skillId, selectedFile })
+        toast.error(t('settings.skills.editor.saveFailed'))
+      }
+    },
+    selectFile: async (nextFile: AbsoluteFilePath) => {
+      const { disabled, selectedFile, setPendingFile, setSelectedFile, setViewMode } = depsRef.current
+      if (nextFile === selectedFile || disabled) return
+      try {
+        await flush()
+        setSelectedFile(nextFile)
+        setViewMode(isMarkdownFile(nextFile) ? 'preview' : 'edit')
+      } catch {
+        setPendingFile(nextFile)
+      }
+    }
+  }
+}
+
 export const SkillFileBrowser = function SkillFileBrowser({
   ref,
   rootPath,
@@ -95,49 +229,44 @@ export const SkillFileBrowser = function SkillFileBrowser({
     [access, selectedFile]
   )
   const fileSession = useFileEditSession(editableHandle, `skill:${skillId}`)
-  const reloadFile = fileSession.reload
-  const keepCurrentDraft = fileSession.keepDraft
-  const selectedFileRef = useRef<AbsoluteFilePath | null>(selectedFile)
-  selectedFileRef.current = selectedFile
-  const reconcileChainRef = useRef<Promise<void>>(Promise.resolve())
 
-  const reconcileSkill = useCallback((): Promise<void> => {
-    const task = reconcileChainRef.current
-      .catch(() => undefined)
-      .then(() => ipcApi.request('skill.reconcile', { skillId }))
-    reconcileChainRef.current = task
-    setIsSyncing(true)
-    void task.then(
-      () => {
-        if (reconcileChainRef.current === task) setSyncError(null)
-      },
-      (error) => {
-        if (reconcileChainRef.current !== task) return
-        const normalized = error instanceof Error ? error : new Error(String(error))
-        logger.error('Failed to reconcile edited Skill', normalized, { skillId })
-        setSyncError(normalized)
-      }
-    )
-    const finish = () => {
-      if (reconcileChainRef.current === task) setIsSyncing(false)
+  const [depsRef] = useState<{ current: SkillFileBrowserDeps }>(() => ({
+    current: {
+      access,
+      disabled,
+      fileSession,
+      pendingFile,
+      selectedFile,
+      setIsSyncing,
+      setPendingFile,
+      setSelectedFile,
+      setSyncError,
+      setViewMode,
+      skillId,
+      syncError,
+      t
     }
-    void task.then(finish, finish)
-    return task
-  }, [skillId])
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      access,
+      disabled,
+      fileSession,
+      pendingFile,
+      selectedFile,
+      setIsSyncing,
+      setPendingFile,
+      setSelectedFile,
+      setSyncError,
+      setViewMode,
+      skillId,
+      syncError,
+      t
+    }
+  }, [access, depsRef, disabled, fileSession, pendingFile, selectedFile, skillId, syncError, t])
+  const [actions] = useState(() => createSkillFileBrowserActions(depsRef))
 
-  const handleTreeMutation = useCallback(
-    (event: TreeMutationEvent) => {
-      if (access !== 'read_write') return
-      const activePath = selectedFileRef.current
-      if (event.type === 'updated' && activePath === event.path) {
-        return
-      }
-      void reconcileSkill().catch(() => undefined)
-    },
-    [access, reconcileSkill]
-  )
-
-  const { root, version, isLoading, error } = useDirectoryTree(rootPath, undefined, handleTreeMutation)
+  const { root, version, isLoading, error } = useDirectoryTree(rootPath, undefined, actions.handleTreeMutation)
   const tree = useMemo(() => {
     version
     return root ? projectTree(root) : []
@@ -175,18 +304,10 @@ export const SkillFileBrowser = function SkillFileBrowser({
     if (observed.content === fileSession.savedContent) return
     observedSaveRef.current = { path: selectedFile, content: fileSession.savedContent }
     setPreviewRevision((current) => current + 1)
-    void reconcileSkill().catch(() => undefined)
-  }, [fileSession.savedContent, fileSession.status, reconcileSkill, selectedFile])
+    void actions.reconcileSkill().catch(() => undefined)
+  }, [actions, fileSession.savedContent, fileSession.status, selectedFile])
 
-  const flush = useCallback(async () => {
-    if (access !== 'read_write' || !selectedFile) return
-    const shouldReconcile = fileSession.isDirty || fileSession.saveError !== undefined || syncError !== null
-    await fileSession.flush()
-    if (shouldReconcile) await reconcileSkill()
-    else await reconcileChainRef.current
-  }, [access, fileSession, reconcileSkill, selectedFile, syncError])
-
-  useImperativeHandle(ref, () => ({ flush }), [flush])
+  useImperativeHandle(ref, () => ({ flush: actions.flush }), [actions])
 
   const shouldGuardNavigation =
     access === 'read_write' &&
@@ -196,12 +317,10 @@ export const SkillFileBrowser = function SkillFileBrowser({
       fileSession.saveError !== undefined ||
       isSyncing ||
       syncError !== null)
-  const flushRef = useRef(flush)
-  flushRef.current = flush
   const blocker = useBlocker({
     shouldBlockFn: async () => {
       try {
-        await flushRef.current()
+        await actions.flush()
         return false
       } catch {
         return true
@@ -211,67 +330,6 @@ export const SkillFileBrowser = function SkillFileBrowser({
     disabled: !shouldGuardNavigation,
     withResolver: true
   })
-
-  const selectFile = useCallback(
-    async (nextFile: AbsoluteFilePath) => {
-      if (nextFile === selectedFile || disabled) return
-      try {
-        await flush()
-        setSelectedFile(nextFile)
-        setViewMode(isMarkdownFile(nextFile) ? 'preview' : 'edit')
-      } catch {
-        setPendingFile(nextFile)
-      }
-    },
-    [disabled, flush, selectedFile]
-  )
-
-  const discardAndSelectPending = useCallback(async () => {
-    const nextFile = pendingFile
-    try {
-      await fileSession.discard()
-    } catch {
-      return
-    }
-    setSyncError(null)
-    setPendingFile(null)
-    if (nextFile) {
-      setSelectedFile(nextFile)
-      setViewMode(isMarkdownFile(nextFile) ? 'preview' : 'edit')
-    }
-  }, [fileSession, pendingFile])
-
-  const retryPendingSelection = useCallback(async () => {
-    const nextFile = pendingFile
-    if (!nextFile) return
-    try {
-      await flush()
-      setPendingFile(null)
-      setSelectedFile(nextFile)
-      setViewMode(isMarkdownFile(nextFile) ? 'preview' : 'edit')
-    } catch (error) {
-      logger.error('Failed to save Skill file before switching files', error as Error, { skillId, selectedFile })
-      toast.error(t('settings.skills.editor.saveFailed'))
-    }
-  }, [flush, pendingFile, selectedFile, skillId, t])
-
-  const reloadConflictedFile = useCallback(async () => {
-    try {
-      await reloadFile()
-    } catch (error) {
-      logger.error('Failed to reload conflicted Skill file', error as Error, { skillId, selectedFile })
-      toast.error(t('library.skill_detail.file_load_failed'))
-    }
-  }, [reloadFile, selectedFile, skillId, t])
-
-  const saveCurrentDraft = useCallback(async () => {
-    try {
-      await keepCurrentDraft()
-    } catch (error) {
-      logger.error('Failed to save the current Skill draft', error as Error, { skillId, selectedFile })
-      toast.error(t('settings.skills.editor.saveFailed'))
-    }
-  }, [keepCurrentDraft, selectedFile, skillId, t])
 
   if (isLoading) {
     return (
@@ -381,7 +439,7 @@ export const SkillFileBrowser = function SkillFileBrowser({
                 onExpandedChange={setExpandedIds}
                 selectedId={selectedFile}
                 onSelectedChange={(id) => {
-                  if (id && filePaths.has(id)) void selectFile(AbsoluteFilePathSchema.parse(id))
+                  if (id && filePaths.has(id)) void actions.selectFile(AbsoluteFilePathSchema.parse(id))
                 }}
                 stickyFolders={false}
                 contentProps={{ className: 'px-[3px]' }}
@@ -441,15 +499,15 @@ export const SkillFileBrowser = function SkillFileBrowser({
               <span>{saveStatus}</span>
               {fileSession.conflict ? (
                 <div className="ml-auto flex items-center gap-1">
-                  <Button variant="ghost" size="sm" onClick={() => void reloadConflictedFile()}>
+                  <Button variant="ghost" size="sm" onClick={() => void actions.reloadConflictedFile()}>
                     {t('settings.skills.editor.reload')}
                   </Button>
-                  <Button variant="outline" size="sm" onClick={() => void saveCurrentDraft()}>
+                  <Button variant="outline" size="sm" onClick={() => void actions.saveCurrentDraft()}>
                     {t('settings.skills.editor.keepDraft')}
                   </Button>
                 </div>
               ) : (
-                <Button variant="ghost" size="sm" className="ml-auto" onClick={() => void reconcileSkill()}>
+                <Button variant="ghost" size="sm" className="ml-auto" onClick={() => void actions.reconcileSkill()}>
                   <RotateCcw className="size-3.5" aria-hidden />
                   {t('common.retry')}
                 </Button>
@@ -468,9 +526,12 @@ export const SkillFileBrowser = function SkillFileBrowser({
         description={t('settings.skills.editor.leaveBlockedDescription')}
         confirmText={t('common.retry')}
         cancelText={t('settings.skills.editor.keepDraft')}
-        onConfirm={retryPendingSelection}
+        onConfirm={actions.retryPendingSelection}
         content={
-          <Button variant="destructive" disabled={fileSession.isSaving || isSyncing} onClick={discardAndSelectPending}>
+          <Button
+            variant="destructive"
+            disabled={fileSession.isSaving || isSyncing}
+            onClick={actions.discardAndSelectPending}>
             {t('settings.skills.editor.discardAndContinue')}
           </Button>
         }
@@ -488,7 +549,7 @@ export const SkillFileBrowser = function SkillFileBrowser({
         onConfirm={async () => {
           if (blocker.status !== 'blocked') return
           try {
-            await flushRef.current()
+            await actions.flush()
             blocker.proceed()
           } catch (error) {
             logger.error('Failed to save Skill file before navigation', error as Error, { skillId, selectedFile })

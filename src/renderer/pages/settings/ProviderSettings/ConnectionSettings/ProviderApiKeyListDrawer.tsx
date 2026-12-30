@@ -1,5 +1,5 @@
 import { Check, Edit3, Eye, EyeOff, Plus, Trash2, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type Dispatch, type SetStateAction, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { v4 as uuidv4 } from 'uuid'
 
@@ -61,6 +61,102 @@ function toDraft(entry: ApiKeyEntry): DraftState {
   }
 }
 
+interface ProviderApiKeyListDeps {
+  addApiKey: ReturnType<typeof useProviderMutations>['addApiKey']
+  deleteApiKey: ReturnType<typeof useProviderMutations>['deleteApiKey']
+  draft: DraftState | null
+  editingId: string | null
+  providerId: string
+  setDraft: Dispatch<SetStateAction<DraftState | null>>
+  setEditingId: Dispatch<SetStateAction<string | null>>
+  setSaving: Dispatch<SetStateAction<boolean>>
+  t: ReturnType<typeof useTranslation>['t']
+  updateApiKey: ReturnType<typeof useProviderMutations>['updateApiKey']
+}
+
+function createProviderApiKeyListActions(depsRef: { current: ProviderApiKeyListDeps }) {
+  let saving = false
+
+  const persist = async (mutation: () => Promise<void>) => {
+    if (saving) {
+      return false
+    }
+
+    const { providerId, setSaving, t } = depsRef.current
+    saving = true
+    setSaving(true)
+    try {
+      await mutation()
+      return true
+    } catch (error) {
+      logger.error('Failed to persist provider API keys', { providerId, error })
+      toast.error(t('settings.provider.api_key.save_failed'))
+      return false
+    } finally {
+      saving = false
+      setSaving(false)
+    }
+  }
+
+  const validateDraft = (nextDraft: DraftState) => {
+    const key = normalizeApiKeyValue(nextDraft.key)
+    if (!key && nextDraft.isNew) {
+      toast.warning(depsRef.current.t('settings.provider.api.key.error.empty'))
+      return null
+    }
+
+    return key
+  }
+
+  const cancelEdit = () => {
+    depsRef.current.setEditingId(null)
+    depsRef.current.setDraft(null)
+  }
+
+  return {
+    cancelEdit,
+    removeKey: async (id: string) => {
+      const { deleteApiKey, editingId } = depsRef.current
+      if ((await persist(() => deleteApiKey(id))) && editingId === id) {
+        cancelEdit()
+      }
+    },
+    saveDraft: async () => {
+      const { addApiKey, draft, updateApiKey } = depsRef.current
+      if (!draft) {
+        return
+      }
+
+      const key = validateDraft(draft)
+      if (key === null) {
+        return
+      }
+
+      const label = draft.label.trim()
+      const saved = await persist(() =>
+        draft.isNew ? addApiKey(key, label || undefined) : updateApiKey(draft.id, { ...(key ? { key } : {}), label })
+      )
+      if (saved) {
+        cancelEdit()
+      }
+    },
+    startAdd: () => {
+      const nextDraft = createEmptyDraft()
+      depsRef.current.setEditingId(nextDraft.id)
+      depsRef.current.setDraft(nextDraft)
+    },
+    startEdit: (entry: ApiKeyEntry) => {
+      const nextDraft = toDraft(entry)
+      depsRef.current.setEditingId(nextDraft.id)
+      depsRef.current.setDraft(nextDraft)
+    },
+    toggleEnabled: async (entry: ApiKeyEntry, isEnabled: boolean) => {
+      const { updateApiKey } = depsRef.current
+      await persist(() => updateApiKey(entry.id, { isEnabled }))
+    }
+  }
+}
+
 export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: ProviderApiKeyListDrawerProps) {
   const { t } = useTranslation()
   const { data: apiKeysData } = useProviderApiKeys(providerId)
@@ -69,7 +165,6 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<DraftState | null>(null)
   const [saving, setSaving] = useState(false)
-  const savingRef = useRef(false)
 
   useEffect(() => {
     if (!open) {
@@ -80,93 +175,35 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
 
   const enabledCount = apiKeys.filter((item) => item.isEnabled).length
 
-  const persist = useCallback(
-    async (mutation: () => Promise<void>) => {
-      if (savingRef.current) {
-        return false
-      }
-
-      savingRef.current = true
-      setSaving(true)
-      try {
-        await mutation()
-        return true
-      } catch (error) {
-        logger.error('Failed to persist provider API keys', { providerId, error })
-        toast.error(t('settings.provider.api_key.save_failed'))
-        return false
-      } finally {
-        savingRef.current = false
-        setSaving(false)
-      }
-    },
-    [providerId, t]
-  )
-
-  const validateDraft = useCallback(
-    (nextDraft: DraftState) => {
-      const key = normalizeApiKeyValue(nextDraft.key)
-      if (!key && nextDraft.isNew) {
-        toast.warning(t('settings.provider.api.key.error.empty'))
-        return null
-      }
-
-      return key
-    },
-    [t]
-  )
-
-  const startAdd = useCallback(() => {
-    const nextDraft = createEmptyDraft()
-    setEditingId(nextDraft.id)
-    setDraft(nextDraft)
-  }, [])
-
-  const startEdit = useCallback((entry: ApiKeyEntry) => {
-    const nextDraft = toDraft(entry)
-    setEditingId(nextDraft.id)
-    setDraft(nextDraft)
-  }, [])
-
-  const cancelEdit = useCallback(() => {
-    setEditingId(null)
-    setDraft(null)
-  }, [])
-
-  const saveDraft = useCallback(async () => {
-    if (!draft) {
-      return
+  const [depsRef] = useState<{ current: ProviderApiKeyListDeps }>(() => ({
+    current: {
+      addApiKey,
+      deleteApiKey,
+      draft,
+      editingId,
+      providerId,
+      setDraft,
+      setEditingId,
+      setSaving,
+      t,
+      updateApiKey
     }
-
-    const key = validateDraft(draft)
-    if (key === null) {
-      return
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      addApiKey,
+      deleteApiKey,
+      draft,
+      editingId,
+      providerId,
+      setDraft,
+      setEditingId,
+      setSaving,
+      t,
+      updateApiKey
     }
-
-    const label = draft.label.trim()
-    const saved = await persist(() =>
-      draft.isNew ? addApiKey(key, label || undefined) : updateApiKey(draft.id, { ...(key ? { key } : {}), label })
-    )
-    if (saved) {
-      cancelEdit()
-    }
-  }, [addApiKey, cancelEdit, draft, persist, updateApiKey, validateDraft])
-
-  const removeKey = useCallback(
-    async (id: string) => {
-      if ((await persist(() => deleteApiKey(id))) && editingId === id) {
-        cancelEdit()
-      }
-    },
-    [cancelEdit, deleteApiKey, editingId, persist]
-  )
-
-  const toggleEnabled = useCallback(
-    async (entry: ApiKeyEntry, isEnabled: boolean) => {
-      await persist(() => updateApiKey(entry.id, { isEnabled }))
-    },
-    [persist, updateApiKey]
-  )
+  }, [addApiKey, deleteApiKey, depsRef, draft, editingId, providerId, t, updateApiKey])
+  const [actions] = useState(() => createProviderApiKeyListActions(depsRef))
 
   return (
     <ProviderSettingsDrawer
@@ -183,7 +220,7 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
         <div className={apiKeyListClasses.listWrap}>
           <ScrollArea className={apiKeyListClasses.listScroller}>
             {apiKeys.length === 0 && !draft ? (
-              <div className="px-4 py-6 text-center text-muted-foreground text-sm">{t('error.no_api_key')}</div>
+              <div className="px-4 py-6 text-center text-sm text-muted-foreground">{t('error.no_api_key')}</div>
             ) : null}
             {apiKeys.map((entry) => (
               <div key={entry.id} className={apiKeyListClasses.keyRow}>
@@ -193,17 +230,17 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
                     draft={draft}
                     saving={saving}
                     onChange={setDraft}
-                    onSave={saveDraft}
-                    onCancel={cancelEdit}
+                    onSave={actions.saveDraft}
+                    onCancel={actions.cancelEdit}
                   />
                 ) : (
                   <ApiKeyDisplayRow
                     providerId={providerId}
                     entry={entry}
                     saving={saving}
-                    onEdit={() => startEdit(entry)}
-                    onRemove={() => void removeKey(entry.id)}
-                    onToggleEnabled={(next) => void toggleEnabled(entry, next)}
+                    onEdit={() => actions.startEdit(entry)}
+                    onRemove={() => void actions.removeKey(entry.id)}
+                    onToggleEnabled={(next) => void actions.toggleEnabled(entry, next)}
                   />
                 )}
               </div>
@@ -215,15 +252,20 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
                   draft={draft}
                   saving={saving}
                   onChange={setDraft}
-                  onSave={saveDraft}
-                  onCancel={cancelEdit}
+                  onSave={actions.saveDraft}
+                  onCancel={actions.cancelEdit}
                 />
               </div>
             ) : null}
           </ScrollArea>
         </div>
 
-        <Button className="w-full" variant="secondary" size="sm" disabled={!!draft || saving} onClick={startAdd}>
+        <Button
+          className="w-full"
+          variant="secondary"
+          size="sm"
+          disabled={!!draft || saving}
+          onClick={actions.startAdd}>
           <Plus size={14} />
           {t('settings.provider.api_setup.add_key')}
         </Button>

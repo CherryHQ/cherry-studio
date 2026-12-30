@@ -323,12 +323,6 @@ export const rendererPerfBaseline = {
         refs: 7
       }
     },
-    'src/renderer/components/extensions/InstallExtensionDialog.tsx': {
-      InstallExtensionDialog: {
-        callbacks: 9,
-        refs: 8
-      }
-    },
     'src/renderer/components/history/AgentHistoryRecords.tsx': {
       AgentHistoryRecords: {
         callbacks: 14,
@@ -437,18 +431,6 @@ export const rendererPerfBaseline = {
         refs: 5
       }
     },
-    'src/renderer/pages/extensions/mcp/McpServerCard.tsx': {
-      McpServerCard: {
-        callbacks: 10,
-        refs: 4
-      }
-    },
-    'src/renderer/pages/extensions/skills/SkillFileBrowser.tsx': {
-      SkillFileBrowser: {
-        callbacks: 8,
-        refs: 4
-      }
-    },
     'src/renderer/pages/files/FilesPage.tsx': {
       FilesPage: {
         callbacks: 22,
@@ -503,58 +485,10 @@ export const rendererPerfBaseline = {
         refs: 13
       }
     },
-    'src/renderer/pages/marketplace/MarketplaceSkills.tsx': {
-      MarketplaceSkills: {
-        callbacks: 8,
-        refs: 6
-      }
-    },
-    'src/renderer/pages/marketplace/useMarketplace.ts': {
-      useMarketplace: {
-        callbacks: 9,
-        refs: 9
-      }
-    },
     'src/renderer/pages/notes/NotesPage.tsx': {
       NotesPage: {
         callbacks: 28,
         refs: 31
-      }
-    },
-    'src/renderer/pages/settings/AppearanceSettings/AppearanceSettings.tsx': {
-      AppearanceSettings: {
-        callbacks: 9,
-        refs: 4
-      }
-    },
-    'src/renderer/pages/settings/FileProcessingSettings/components/ProcessorPanel.tsx': {
-      ProcessorPanel: {
-        callbacks: 9,
-        refs: 8
-      }
-    },
-    'src/renderer/pages/settings/ProviderSettings/ConnectionSettings/ProviderApiKeyListDrawer.tsx': {
-      ProviderApiKeyListDrawer: {
-        callbacks: 8,
-        refs: 6
-      }
-    },
-    'src/renderer/pages/settings/ProviderSettings/ConnectionSettings/ProviderApiSetupDialog.tsx': {
-      ProviderApiSetupDialog: {
-        callbacks: 15,
-        refs: 12
-      }
-    },
-    'src/renderer/pages/settings/ProviderSettings/ModelList/ModelDrawer/EditModelDrawer.tsx': {
-      EditModelDrawer: {
-        callbacks: 10,
-        refs: 9
-      }
-    },
-    'src/renderer/pages/settings/UsageSettings/UsageSettings.tsx': {
-      UsageSettings: {
-        callbacks: 10,
-        refs: 6
       }
     },
     'src/renderer/pages/translate/TranslatePage.tsx': {
