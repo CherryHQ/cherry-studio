@@ -23,6 +23,10 @@ interface MessageEditingContextType {
   ) => void
   cancelEditing: () => void
   stopEditing: () => void
+  stopEditingSession: (editingSessionId: number) => void
+  savingEditingSessionId: number | null
+  beginSaving: (edit: EditingMessageSnapshot) => boolean
+  endSaving: (edit: EditingMessageSnapshot) => boolean
 }
 
 const MessageEditingContext = createContext<MessageEditingContextType | null>(null)
@@ -32,7 +36,11 @@ const IDLE_MESSAGE_EDITING_CONTEXT: MessageEditingContextType = {
   editingMessage: null,
   startEditing: () => {},
   cancelEditing: () => {},
-  stopEditing: () => {}
+  stopEditing: () => {},
+  stopEditingSession: () => {},
+  savingEditingSessionId: null,
+  beginSaving: () => false,
+  endSaving: () => false
 }
 
 export function MessageEditingProvider({ children, scopeKey }: { children: ReactNode; scopeKey?: string }) {
@@ -43,6 +51,8 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
     snapshot: EditingMessageSnapshot
   } | null>(null)
   const editingSessionIdRef = useRef(0)
+  const savingSessionsRef = useRef(new Map<string, number>())
+  const [savingEditingSessionId, setSavingEditingSessionId] = useState<number | null>(null)
   const scopeKeyRef = useRef(scopeKey)
   scopeKeyRef.current = scopeKey
   if (prevScopeKey !== scopeKey) {
@@ -56,6 +66,8 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
   const startEditing = useCallback(
     (message: MessageListItem, parts: CherryMessagePart[], options?: { lockedMentionedModels?: Model[] }) => {
       editingSessionIdRef.current += 1
+      // A previous save can finish after this edit has already cached a new draft.
+      savingSessionsRef.current.delete(message.id)
       setEditingState({
         scopeKey: scopeKeyRef.current,
         snapshot: {
@@ -73,15 +85,37 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
     setEditingState(null)
   }, [])
 
+  const stopEditingSession = useCallback((editingSessionId: number) => {
+    setEditingState((current) => (current?.snapshot.editingSessionId === editingSessionId ? null : current))
+  }, [])
+
+  // The provider outlives keyed composers, including their synchronous double-submit guard.
+  const beginSaving = useCallback(({ message, editingSessionId }: EditingMessageSnapshot) => {
+    if (savingSessionsRef.current.get(message.id) === editingSessionId) return false
+    savingSessionsRef.current.set(message.id, editingSessionId)
+    setSavingEditingSessionId(editingSessionId)
+    return true
+  }, [])
+
+  const endSaving = useCallback(({ message, editingSessionId }: EditingMessageSnapshot) => {
+    setSavingEditingSessionId((current) => (current === editingSessionId ? null : current))
+    if (savingSessionsRef.current.get(message.id) !== editingSessionId) return false
+    return savingSessionsRef.current.delete(message.id)
+  }, [])
+
   const value = useMemo<MessageEditingContextType>(
     () => ({
       editingMessageId: editingMessage?.message.id ?? null,
       editingMessage,
       startEditing,
       cancelEditing: stopEditing,
-      stopEditing
+      stopEditing,
+      stopEditingSession,
+      savingEditingSessionId,
+      beginSaving,
+      endSaving
     }),
-    [editingMessage, startEditing, stopEditing]
+    [editingMessage, startEditing, stopEditing, stopEditingSession, savingEditingSessionId, beginSaving, endSaving]
   )
 
   if (parent) return <>{children}</>

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { MessageEditingProvider } from '@renderer/components/chat/editing/MessageEditingContext'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import {
   ResourcePaneCountButton,
@@ -323,8 +324,12 @@ const Chat: FC<Props> = (props) => {
   const assistantName =
     assistantContext.assistant?.name ??
     (assistantContext.isLoading ? t('common.loading') : t('button.select_assistant'))
-  // Keep width-derived layout state outside ChatContent so topic switches reuse it in-place.
-  const center = <ChatLayoutModeProvider>{centerContent}</ChatLayoutModeProvider>
+  // Keep layout and editing state across topic switches and center-surface unmounts.
+  const center = (
+    <ChatLayoutModeProvider>
+      <MessageEditingProvider>{centerContent}</MessageEditingProvider>
+    </ChatLayoutModeProvider>
+  )
 
   return (
     <>

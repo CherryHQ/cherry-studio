@@ -4413,6 +4413,388 @@ describe('ChatComposer', () => {
     expect(cacheService.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'original draft' })
   })
 
+  function renderSwitchableEdit(role: 'assistant' | 'user' = 'user', remount = false) {
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    vi.mocked(cacheService.delete).mockImplementation((key: string) => drafts.delete(key))
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: []
+    }))
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const message = {
+      id: 'message-1',
+      role,
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+    const parts = [
+      ...(role === 'assistant' ? [{ type: 'reasoning', text: 'original reasoning', state: 'done' }] : []),
+      { type: 'text', text: 'old prompt' }
+    ]
+    const onSend = vi.fn().mockResolvedValue(true)
+    const renderComposer = (currentTopic: typeof topic) => (
+      <MessageEditingProvider>
+        <StartEditingButton
+          message={currentTopic === topic ? message : { ...message, id: 'message-2', topicId: topicTwo.id }}
+          parts={parts}
+        />
+        <ChatComposer
+          key={remount ? currentTopic.id : undefined}
+          topic={currentTopic}
+          onSend={onSend}
+          useMentionedModelSelector
+          lastUsedModelId={modelB.id}
+        />
+      </MessageEditingProvider>
+    )
+    const view = render(renderComposer(topic))
+    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+    return {
+      drafts,
+      onSend,
+      leave: () => view.rerender(renderComposer(topicTwo)),
+      back: () => view.rerender(renderComposer(topic))
+    }
+  }
+
+  it('preserves the correction behind a history preview when switching topics', () => {
+    seedInputHistory(['previous prompt'])
+    const { leave, back } = renderSwitchableEdit()
+    act(() => mocks.surfaceProps?.onTextChange('my correction'))
+    act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true))
+    expect(mocks.surfaceProps?.text).toBe('previous prompt')
+
+    leave()
+    back()
+    expect(mocks.surfaceProps?.text).toBe('my correction')
+  })
+
+  it('restores the latest shared draft after canceling a resumed edit', () => {
+    const { leave, back, drafts } = renderSwitchableEdit()
+    act(() => mocks.surfaceProps?.onTextChange('my correction'))
+    leave()
+    act(() => {
+      composerDraftService.write('chat.composer_draft.topic-1', {
+        text: 'updated by another editor',
+        tokens: [],
+        files: [],
+        knowledgeBaseIds: [],
+        mentionedModelIds: [],
+        modelMultiSelectMode: false
+      })
+    })
+    back()
+    expect(mocks.surfaceProps?.text).toBe('my correction')
+    act(() => mocks.surfaceProps?.editingState?.onCancel())
+    expect(mocks.surfaceProps?.text).toBe('updated by another editor')
+    expect(drafts.has('chat.message_edit_draft.message-1')).toBe(false)
+  })
+
+  it('caches the latest correction when switching directly between edits in the same topic', () => {
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const message = { id: 'message-1', role: 'user', topicId: topic.id, status: 'success' }
+    const renderTopic = (currentTopic: typeof topic) => (
+      <MessageEditingProvider>
+        <StartEditingButton message={message} parts={[{ type: 'text', text: 'first' }]} />
+        <StartEditingButton message={{ ...message, id: 'message-2' }} parts={[{ type: 'text', text: 'second' }]} />
+        <ChatComposer topic={currentTopic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    const view = render(renderTopic(topic))
+    const [first, second] = screen.getAllByRole('button', { name: 'start editing' })
+    fireEvent.click(first)
+    act(() => mocks.surfaceProps?.onTextChange('initial correction'))
+    view.rerender(renderTopic({ ...topic, id: 'topic-2' }))
+    view.rerender(renderTopic(topic))
+    expect(mocks.surfaceProps?.text).toBe('initial correction')
+
+    act(() => mocks.surfaceProps?.onTextChange('latest correction'))
+    fireEvent.click(second)
+    expect(mocks.surfaceProps?.text).toBe('second')
+    fireEvent.click(first)
+    expect(mocks.surfaceProps?.text).toBe('latest correction')
+  })
+
+  it('restores corrected reasoning with the edited answer after switching topics', () => {
+    const { leave, back } = renderSwitchableEdit('assistant')
+    act(() => mocks.surfaceProps?.editingState?.reasoning?.onChange('corrected reasoning'))
+    leave()
+    back()
+    expect(mocks.surfaceProps?.editingState?.reasoning?.value).toBe('corrected reasoning')
+  })
+
+  it.each(['away', 'returned', 'remounted'])('finishes the original edit after a topic switch (%s)', async (when) => {
+    const save = createDeferred<void>()
+    const editMessage = vi.fn(() => save.promise)
+    mocks.chatWrite = { pause: vi.fn(), editMessage, resend: vi.fn(), forkAndResend: vi.fn() }
+    const { leave, back, drafts } = renderSwitchableEdit('user', when === 'remounted')
+    const draft = { text: 'updated', tokens: [] }
+    act(() => {
+      void mocks.surfaceProps?.editingState?.onSave?.(draft)
+    })
+    await waitFor(() => expect(editMessage).toHaveBeenCalledTimes(1))
+    leave()
+    act(() => mocks.surfaceProps?.onTextChange('unrelated draft'))
+    if (when !== 'away') {
+      back()
+      expect(mocks.surfaceProps?.editingState?.saveDisabled).toBe(true)
+      act(() => {
+        void mocks.surfaceProps?.editingState?.onSave?.(draft)
+      })
+    }
+    await act(async () => save.resolve())
+    expect(editMessage).toHaveBeenCalledTimes(1)
+    if (when === 'away') {
+      expect(mocks.surfaceProps?.text).toBe('unrelated draft')
+      back()
+    }
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+    expect(mocks.surfaceProps?.text).toBe('')
+    expect(drafts.has('chat.message_edit_draft.message-1')).toBe(false)
+  })
+
+  it('keeps a replacement draft when an earlier save of the same message finishes', async () => {
+    const save = createDeferred<void>()
+    const editMessage = vi.fn(() => save.promise)
+    mocks.chatWrite = { pause: vi.fn(), editMessage, resend: vi.fn(), forkAndResend: vi.fn() }
+    const { leave, back, drafts } = renderSwitchableEdit('user', true)
+    act(() => {
+      void mocks.surfaceProps?.editingState?.onSave?.({ text: 'first correction', tokens: [] })
+    })
+    await waitFor(() => expect(editMessage).toHaveBeenCalledTimes(1))
+    act(() => mocks.surfaceProps?.editingState?.onCancel())
+    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+    act(() => mocks.surfaceProps?.onTextChange('second correction'))
+    leave()
+    expect(drafts.get('chat.message_edit_draft.message-1')).toMatchObject({ text: 'second correction' })
+
+    await act(async () => save.resolve())
+    back()
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('second correction'))
+  })
+
+  it('leaves a new edit intact when the previous topic finishes saving', async () => {
+    const save = createDeferred<void>()
+    const editMessage = vi.fn(() => save.promise)
+    mocks.chatWrite = { pause: vi.fn(), editMessage, resend: vi.fn(), forkAndResend: vi.fn() }
+    const { leave, drafts } = renderSwitchableEdit('user', true)
+    act(() => {
+      void mocks.surfaceProps?.editingState?.onSave?.({ text: 'updated', tokens: [] })
+    })
+    await waitFor(() => expect(editMessage).toHaveBeenCalledTimes(1))
+    leave()
+    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+    act(() => mocks.surfaceProps?.onTextChange('new edit'))
+    await act(async () => save.resolve())
+    expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-2')
+    expect(mocks.surfaceProps?.text).toBe('new edit')
+    expect(drafts.has('chat.message_edit_draft.message-1')).toBe(false)
+  })
+
+  it.each([true, false])(
+    'preserves an unsent message edit and restores ordinary sending after cancel (remount %s)',
+    async (remount) => {
+      const { drafts, leave, back, onSend } = renderSwitchableEdit('user', remount)
+      await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+      act(() => {
+        mocks.surfaceProps?.onTextChange('edited prompt')
+      })
+      await waitFor(() => expect(mocks.surfaceProps?.text).toBe('edited prompt'))
+
+      leave()
+      await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+      expect(drafts.get('chat.message_edit_draft.message-1')).toMatchObject({ text: 'edited prompt' })
+
+      back()
+      await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+      expect(mocks.surfaceProps?.text).toBe('edited prompt')
+
+      fireEvent.click(screen.getByText('toggle model multi select'))
+      fireEvent.click(screen.getByText('select models 1 and 2'))
+      await waitFor(() => expect(mocks.mentionedModels).toEqual([model, modelB]))
+      act(() => {
+        mocks.surfaceProps?.editingState?.onCancel()
+      })
+      await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+      expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'false')
+      expect(drafts.has('chat.message_edit_draft.message-1')).toBe(false)
+      expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({ text: 'ordinary', tokens: [] })
+      })
+      expect(onSend).toHaveBeenCalledWith('ordinary', expect.objectContaining({ mentionedModels: [modelB.id] }))
+
+      fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+      await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+      expect(mocks.surfaceProps?.text).toBe('old prompt')
+    }
+  )
+
+  it.each(['retained', 'replacement', 'removed elsewhere'])(
+    'preserves original attachment identity after resuming an edit (%s)',
+    async (scenario) => {
+      const replace = scenario === 'replacement'
+      const drafts = new Map<string, unknown>()
+      vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+      vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+        drafts.set(key, value)
+      })
+      const editMessage = vi.fn().mockResolvedValue(undefined)
+      mocks.chatWrite = { pause: vi.fn(), editMessage, resend: vi.fn(), forkAndResend: vi.fn() }
+      mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+        text: surfaceProps?.text ?? '',
+        tokens: surfaceProps?.tokens.map(serializeComposerToken) ?? []
+      }))
+      const message = {
+        id: 'message-1',
+        role: 'user',
+        topicId: topic.id,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'success'
+      } as const
+      const originalFile = {
+        type: 'file',
+        url: 'file:///tmp/legacy.pdf',
+        mediaType: 'application/pdf',
+        filename: 'legacy.pdf'
+      } as const
+      const replacement = {
+        fileTokenSourceId: 'replacement',
+        name: 'replacement.pdf',
+        origin_name: 'replacement.pdf',
+        path: '/tmp/replacement.pdf',
+        ext: '.pdf',
+        type: 'document',
+        size: 1
+      }
+      let persistedFile = { ...originalFile, filename: 'legacy.pdf', url: 'file:///tmp/legacy.pdf' }
+      const renderComposer = (currentTopic: typeof topic) => (
+        <MessageEditingProvider>
+          <StartEditingButton message={message} parts={[{ type: 'text', text: 'old prompt' }, persistedFile]} />
+          <ChatComposer topic={currentTopic} onSend={vi.fn()} />
+        </MessageEditingProvider>
+      )
+      const view = render(renderComposer(topic))
+      fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+      await waitFor(() =>
+        expect(mocks.surfaceProps?.tokens).toEqual([expect.objectContaining({ label: 'legacy.pdf' })])
+      )
+      if (replace) {
+        act(() => {
+          mocks.setFiles([replacement])
+          mocks.surfaceProps?.onTextChange('updated prompt')
+        })
+        await waitFor(() =>
+          expect(mocks.surfaceProps?.tokens).toEqual([expect.objectContaining({ id: 'file:replacement' })])
+        )
+      }
+
+      view.rerender(renderComposer({ ...topic, id: 'topic-2' }))
+      await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+      if (scenario === 'removed elsewhere') {
+        view.unmount()
+        persistedFile = { ...originalFile, filename: 'other.pdf', url: 'file:///tmp/other.pdf' }
+        render(renderComposer(topic))
+        fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+        await waitFor(() =>
+          expect(mocks.surfaceProps?.tokens).toEqual([expect.objectContaining({ label: 'legacy.pdf' })])
+        )
+      } else view.rerender(renderComposer(topic))
+      await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe(message.id))
+
+      await act(async () => {
+        await mocks.surfaceProps?.editingState?.onSave?.({
+          text: 'updated prompt',
+          tokens: mocks.surfaceProps.tokens.map(serializeComposerToken)
+        })
+      })
+
+      if (scenario === 'removed elsewhere') {
+        expect(editMessage).not.toHaveBeenCalled()
+        expect(toast.error).toHaveBeenCalledWith('agent.edit_resend.error.attachment_unavailable')
+        return
+      }
+      expect(editMessage).toHaveBeenCalledTimes(1)
+      const savedParts = editMessage.mock.calls[0][1]
+      const savedFiles = savedParts.filter((part: { type: string }) => part.type === 'file')
+      expect(savedFiles).toEqual([
+        replace
+          ? expect.objectContaining({ url: 'file:///p/fe-1.pdf', filename: replacement.name })
+          : expect.objectContaining(originalFile)
+      ])
+    }
+  )
+
+  it('restores the ordinary knowledge bases and model selection after canceling a resumed edit', async () => {
+    const knowledgeBase = { id: 'base-1', name: 'Base 1' } as KnowledgeBase
+    mocks.knowledgeBases = [knowledgeBase]
+    const ordinaryDraft = {
+      text: 'ordinary draft',
+      tokens: [],
+      files: [],
+      knowledgeBaseIds: [knowledgeBase.id],
+      mentionedModelIds: [model.id, modelB.id],
+      modelMultiSelectMode: true
+    }
+    const drafts = new Map<string, unknown>([['chat.composer_draft.topic-1', ordinaryDraft]])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    vi.mocked(cacheService.delete).mockImplementation((key: string) => drafts.delete(key))
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: []
+    }))
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+    const renderComposer = (currentTopic: typeof topic) => (
+      <MessageEditingProvider>
+        <StartEditingButton message={message} parts={[{ type: 'text', text: 'old prompt' }]} />
+        <ChatComposer topic={currentTopic} onSend={vi.fn()} useMentionedModelSelector />
+      </MessageEditingProvider>
+    )
+    const view = render(renderComposer(topic))
+    await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBase]))
+    await waitFor(() => expect(mocks.mentionedModels).toEqual([model, modelB]))
+    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe(message.id))
+
+    view.rerender(renderComposer({ ...topic, id: 'topic-2' }))
+    await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+    // Clear the mock tool selections before restoring the original topic.
+    mocks.mentionedModels = []
+    mocks.selectedKnowledgeBases = []
+    view.rerender(renderComposer(topic))
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe(message.id))
+
+    fireEvent.click(screen.getByText('select model 2'))
+    act(() => mocks.surfaceProps?.editingState?.onCancel())
+    await waitFor(() => {
+      expect(mocks.surfaceProps?.editingState).toBeUndefined()
+      expect(mocks.surfaceProps?.text).toBe(ordinaryDraft.text)
+      expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBase])
+      expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true')
+      expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '2')
+      expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject(ordinaryDraft)
+    })
+  })
+
   it('routes new topic shortcuts through the explicit parent action', () => {
     const onNewTopic = vi.fn()
     render(<ChatComposer topic={topic} onSend={vi.fn()} onNewTopic={onNewTopic} />)
@@ -4820,7 +5202,7 @@ describe('ChatComposer', () => {
 
     render(
       <MessageEditingProvider>
-        <StartEditingButton message={message as any} parts={parts} />
+        <StartEditingButton message={message} parts={parts} />
         <ChatComposer topic={topic} onSend={onSend} useMentionedModelSelector />
       </MessageEditingProvider>
     )
@@ -4858,7 +5240,7 @@ describe('ChatComposer', () => {
     const parts = [{ type: 'text', text: 'old prompt' }] as any[]
     const view = render(
       <MessageEditingProvider>
-        <StartEditingButton message={message as any} parts={parts} />
+        <StartEditingButton message={message} parts={parts} />
         <ChatComposer topic={topic} onSend={onSend} useMentionedModelSelector />
       </MessageEditingProvider>
     )
