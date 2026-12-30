@@ -313,6 +313,12 @@ function parseNameStatus(stdout: string): NameStatusEntry[] {
   return entries
 }
 
+export async function readWorkingRenames(git: Git, root: string, signal?: AbortSignal) {
+  const revision = await resolveRevision(git, root, { kind: 'working' }, signal)
+  const status = await git.run(buildArgs(revision, 'name-status'), { cwd: root, signal })
+  return parseNameStatus(status).filter((entry) => entry.status.startsWith('R'))
+}
+
 function parseNumstat(stdout: string): NumstatEntry[] {
   const tokens = stdout.split('\0')
   const entries: NumstatEntry[] = []

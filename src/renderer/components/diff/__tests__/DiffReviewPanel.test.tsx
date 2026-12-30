@@ -4,19 +4,15 @@ import i18n from 'i18next'
 import { type ReactNode, useSyncExternalStore } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentDiffSourcePoint,
-  type AgentDiffSourceContribution,
-  type AgentSessionScope,
-  type DiffFileSummary,
-  type DiffScopeDescriptor
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { DiffFileSummary, DiffScopeDescriptor } from '@cherrystudio/protocol/ui/diff'
 import type * as CherryUi from '@cherrystudio/ui'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@renderer/hooks/plugins/pluginScope'
 import en from '@renderer/i18n/locales/en-us.json'
 import { DiffFileCache } from '@renderer/services/agentDiff'
 import { attachPluginI18nBridge, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentDiffSourcePoint, type AgentDiffSourceContribution } from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import { DefaultRendererPersistCache } from '@shared/data/cache/cacheSchemas'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
@@ -1255,18 +1251,17 @@ describe('DiffReviewPanel', () => {
       }
       return []
     })
+    let emit: ((scope: Record<string, string>) => void) | undefined
     const bridge: PluginUiHostBridge = {
       invokeRpc,
-      subscribeEvent: () => () => {},
+      subscribeEvent: (pluginId, event, handler) => {
+        if (pluginId === 'plugin.scoped' && event === 'saved') emit = (scope) => handler(null as never, scope)
+        return () => {
+          emit = undefined
+        }
+      },
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
-      useQuery: () => ({
-        data: undefined,
-        error: undefined,
-        isLoading: false,
-        isFetching: false,
-        refresh: vi.fn(async () => undefined)
-      }),
       useContextKey: () => {},
       useTranslation: () => ({ t: (key) => key })
     }
@@ -1315,6 +1310,7 @@ describe('DiffReviewPanel', () => {
           setup(ctx) {
             ctx.contribute(agentDiffSourcePoint, {
               id: 'plugin.scoped.source',
+              subscribe: (sourceCtx, refresh) => sourceCtx.subscribeEvent!('saved', refresh),
               order: 200,
               listScopes: (sourceCtx) => [
                 {
@@ -1363,6 +1359,15 @@ describe('DiffReviewPanel', () => {
         { filePath: 'src/target.ts' },
         expect.any(AbortSignal)
       )
+      expect(emit).toBeDefined()
+      invokeRpc.mockClear()
+      await act(async () => {
+        emit!({ workspacePath: '/repo', sessionId: 'different' })
+        emit!({ workspacePath: '/other', sessionId: 'session-1' })
+      })
+      expect(invokeRpc).not.toHaveBeenCalled()
+      await act(async () => emit!({ workspacePath: '/repo', sessionId: 'session-1' }))
+      await waitFor(() => expect(invokeRpc.mock.calls.some(([, path]) => path.join('.') === 'diff.files')).toBe(true))
     } finally {
       i18nBridge.dispose()
     }

@@ -10,10 +10,16 @@ import {
 } from '@main/utils/downloadAsBase64'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
-import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
+import {
+  ChannelAdapter,
+  type ChannelAdapterConfig,
+  ChannelAuthError,
+  channelFailureRecovery,
+  type SendMessageOptions
+} from '../../ChannelAdapter'
 import { getSlashCommandName } from '../../constants'
 import { FlushController } from '../../FlushController'
-import { splitMarkdownMessage } from '../../utils'
+import { formatChannelError, splitMarkdownMessage } from '../../utils'
 import { toSlackMarkdown } from './slackMarkdown'
 
 const SLACK_API_BASE = 'https://slack.com/api'
@@ -24,18 +30,12 @@ const DEDUP_MAX_ENTRIES = 500
 const FATAL_SLACK_AUTH_ERRORS = new Set([
   'invalid_auth',
   'not_authed',
+  'not_allowed_token_type',
   'token_revoked',
   'token_expired',
   'account_inactive',
   'missing_scope'
 ])
-
-class FatalSlackAuthError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'FatalSlackAuthError'
-  }
-}
 
 function isTrustedSlackFileUrl(rawUrl: string): boolean {
   try {
@@ -223,10 +223,7 @@ class SlackAdapter extends ChannelAdapter {
   private readonly allowedChannelIds: string[]
 
   private botUserId: string | null = null
-  private reconnectAttempts = 0
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  private reconnectAbort: AbortController | null = null
-  // Bumped on disconnect and each startSocketMode attempt so unsettled fetches cannot hijack a newer session.
+  // Bumped on disconnect and each connection attempt so unsettled fetches cannot hijack a newer session.
   private connectAttemptId = 0
   private isConnecting = false
   private shouldStop = false
@@ -234,8 +231,6 @@ class SlackAdapter extends ChannelAdapter {
   /** User info cache: Slack user ID → display name */
   private readonly userNameCache = new Map<string, string>()
 
-  private readonly reconnectDelays = [1000, 2000, 5000, 10000, 30000, 60000]
-  private readonly maxReconnectAttempts = 50
   private readonly streamingControllers = new Map<string, SlackStreamingController>()
   /** Track the latest incoming message ts per chatId for reaction acknowledgment */
   private readonly pendingReactions = new Map<string, string>()
@@ -259,13 +254,10 @@ class SlackAdapter extends ChannelAdapter {
     if (!this.botToken) throw new Error('Slack bot token (xoxb-...) is required')
     if (!this.appToken) throw new Error('Slack app-level token (xapp-...) is required for Socket Mode')
     this.shouldStop = false
-    this.reconnectAttempts = 0
     this.seenEnvelopeIds.clear()
     this.seenMessageKeys.clear()
-    this.abortReconnect()
-    await this.fetchBotUserId(signal)
-    if (signal.aborted || this.shouldStop) return
-    await this.startSocketMode(signal)
+    this.botUserId = null
+    await this.performReconnect(signal)
     this.log.info('Slack bot started')
   }
 
@@ -273,7 +265,6 @@ class SlackAdapter extends ChannelAdapter {
     this.shouldStop = true
     this.connectAttemptId++
     this.isConnecting = false
-    this.abortReconnect()
     for (const controller of this.streamingControllers.values()) {
       controller.dispose()
     }
@@ -281,27 +272,22 @@ class SlackAdapter extends ChannelAdapter {
     this.pendingReactions.clear()
     this.seenEnvelopeIds.clear()
     this.seenMessageKeys.clear()
-    this.cleanup()
+    this.closeActiveSocket()
     this.log.info('Slack bot stopped')
-  }
-
-  override abortConnect(): void {
-    super.abortConnect()
-    this.abortReconnect()
   }
 
   // ─── Socket Mode Connection ─────────────────────────────────
 
-  private async fetchBotUserId(signal?: AbortSignal): Promise<void> {
+  private async fetchBotUserId(signal: AbortSignal): Promise<void> {
     try {
       const data = (await this.apiRequest('auth.test', {}, signal)) as { user_id?: string }
+      if (signal.aborted) return
       this.botUserId = data.user_id ?? null
       this.log.info('Slack bot identity resolved', { botUserId: this.botUserId })
     } catch (error) {
-      if (signal?.aborted) return
-      this.log.warn('Failed to resolve bot user ID', {
-        error: error instanceof Error ? error.message : String(error)
-      })
+      if (signal.aborted) return
+      if (error instanceof ChannelAuthError) throw error
+      this.log.warn('Failed to resolve bot user ID', { error: formatChannelError(error).error })
     }
   }
 
@@ -316,14 +302,16 @@ class SlackAdapter extends ChannelAdapter {
     })
 
     if (!response.ok) {
-      throw new Error(`Failed to open Socket Mode connection: HTTP ${response.status}`)
+      const message = `Failed to open Socket Mode connection: HTTP ${response.status}`
+      if (response.status === 401) throw new ChannelAuthError(message)
+      throw new Error(message)
     }
 
     const data = (await response.json()) as { ok: boolean; url?: string; error?: string }
     if (!data.ok || !data.url) {
       const message = `Socket Mode connection failed: ${data.error ?? 'no URL returned'}`
       if (data.error && FATAL_SLACK_AUTH_ERRORS.has(data.error)) {
-        throw new FatalSlackAuthError(message)
+        throw new ChannelAuthError(message)
       }
       throw new Error(message)
     }
@@ -331,16 +319,25 @@ class SlackAdapter extends ChannelAdapter {
     return data.url
   }
 
-  private async startSocketMode(signal?: AbortSignal): Promise<void> {
-    if (this.isConnecting || this.shouldStop || signal?.aborted) return
+  protected override async performReconnect(signal: AbortSignal): Promise<void> {
+    if (this.isConnecting || this.shouldStop || signal.aborted) return
     this.isConnecting = true
     const attemptId = ++this.connectAttemptId
+    const handshake = this.watchHandshake(signal, () => {
+      if (this.connectAttemptId !== attemptId) return
+      this.closeActiveSocket()
+      this.markDisconnected(t('common.channel_handshake_timeout'), 'resume')
+    })
 
     try {
-      this.cleanup()
+      this.closeActiveSocket()
 
-      const wsUrl = await this.getSocketModeUrl(signal)
-      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      if (!this.botUserId) {
+        await this.fetchBotUserId(handshake)
+        if (handshake.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      }
+      const wsUrl = await this.getSocketModeUrl(handshake)
+      if (handshake.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
       this.log.info('Connecting to Slack Socket Mode')
 
       const ws = new WebSocket(wsUrl)
@@ -375,9 +372,8 @@ class SlackAdapter extends ChannelAdapter {
         if (this.ws !== ws) return
         this.ws = null
         this.clearPingTimer()
-        this.markDisconnected(`WebSocket closed: ${code}`)
         this.log.warn(`WebSocket closed (code=${code}, reason=${reason.toString()})`)
-        this.scheduleReconnect()
+        this.markDisconnected(`WebSocket closed: ${code}`, 'resume')
       })
 
       ws.on('error', (err) => {
@@ -385,21 +381,13 @@ class SlackAdapter extends ChannelAdapter {
         this.log.error('Slack WebSocket error', { error: err.message })
       })
     } catch (error) {
-      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
-      const message = error instanceof Error ? error.message : String(error)
-      if (error instanceof FatalSlackAuthError) {
-        this.log.error('Fatal Slack Socket Mode auth error; not reconnecting', { error: message })
-        this.markDisconnected(message)
-        return
-      }
+      if (handshake.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      const message = formatChannelError(error).error
       this.log.error('Failed to start Slack Socket Mode', { error: message })
-      this.scheduleReconnect()
+      this.markDisconnected(message, channelFailureRecovery(error, 'resume'))
     } finally {
       if (this.connectAttemptId === attemptId) {
         this.isConnecting = false
-        if (this.reconnectAbort?.signal === signal) {
-          this.reconnectAbort = null
-        }
       }
     }
   }
@@ -422,15 +410,13 @@ class SlackAdapter extends ChannelAdapter {
 
     switch (envelope.type) {
       case 'hello':
-        this.reconnectAttempts = 0
         this.markConnected()
         this.log.info('Slack Socket Mode hello received')
         break
       case 'disconnect':
         this.log.info('Slack requested disconnect, will reconnect')
         this.closeActiveSocket(1000, 'Server requested disconnect')
-        this.markDisconnected('Server requested disconnect')
-        this.scheduleReconnect()
+        this.markDisconnected('Server requested disconnect', 'resume')
         break
       case 'events_api':
         if (envelope.envelope_id && this.recordSeen(this.seenEnvelopeIds, envelope.envelope_id)) {
@@ -792,12 +778,16 @@ class SlackAdapter extends ChannelAdapter {
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => '')
-      throw new Error(`Slack API error ${method}: HTTP ${response.status} - ${errorText}`)
+      const message = `Slack API error ${method}: HTTP ${response.status} - ${errorText}`
+      if (response.status === 401) throw new ChannelAuthError(message)
+      throw new Error(message)
     }
 
     const data = (await response.json()) as { ok: boolean; error?: string }
     if (!data.ok) {
-      throw new Error(`Slack API error ${method}: ${data.error ?? 'unknown error'}`)
+      const message = `Slack API error ${method}: ${data.error ?? 'unknown error'}`
+      if (data.error && FATAL_SLACK_AUTH_ERRORS.has(data.error)) throw new ChannelAuthError(message)
+      throw new Error(message)
     }
 
     return data
@@ -831,47 +821,6 @@ class SlackAdapter extends ChannelAdapter {
         ws.close()
       }
     }
-  }
-
-  private abortReconnect(): void {
-    this.reconnectAbort?.abort()
-    this.reconnectAbort = null
-  }
-
-  private cleanup(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer)
-      this.reconnectTimer = null
-    }
-    this.closeActiveSocket()
-  }
-
-  private scheduleReconnect(): void {
-    if (this.shouldStop || this.reconnectTimer) return
-
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      this.markDisconnected('Max reconnect attempts reached')
-      this.log.error('Max reconnect attempts reached, giving up')
-      return
-    }
-
-    const delay = this.reconnectDelays[Math.min(this.reconnectAttempts, this.reconnectDelays.length - 1)]
-    this.reconnectAttempts++
-
-    this.log.info(`Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})`)
-
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null
-      if (!this.shouldStop && !this.isConnecting) {
-        const controller = new AbortController()
-        this.reconnectAbort = controller
-        this.startSocketMode(controller.signal).catch((err) => {
-          this.log.error('Reconnect failed', {
-            error: err instanceof Error ? err.message : String(err)
-          })
-        })
-      }
-    }, delay)
   }
 }
 

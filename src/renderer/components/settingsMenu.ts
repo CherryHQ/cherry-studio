@@ -23,6 +23,7 @@ import {
   ScanText,
   Search,
   Settings2,
+  ShieldCheck,
   Terminal,
   TextCursorInput,
   UserRound,
@@ -128,6 +129,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/ocr',
     titleKey: 'settings.tool.file_processing.features.image_to_text.title',
     icon: createElement(ScanText),
+    groupKey: BUILTIN_TOOLS_GROUP_KEY
+  },
+  {
+    route: '/settings/redaction',
+    titleKey: 'settings.redaction.title',
+    icon: createElement(ShieldCheck),
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {

@@ -90,9 +90,9 @@ Keep the upstream root and the [first-release format](../simplification/2026-12-
 
 Use one semantic validator for CLI, publishing and installation. Reject malformed or unsatisfiable ranges, report the offending JSON Pointer and distinguish an incompatible target from an invalid package. The generated schema alone currently accepts SDK `1.2.3.4`. After the first release, a plugin requiring a newer host API must raise its engine minimum. An optional feature can omit its contribution on older released hosts.
 
-The [first-release proposal](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md) defines a single registration contract for the unreleased SDK and packages. It moves hook failure policy to the tap while keeping protected access in the manifest and enforcing it at runtime.
+The [first-release decision](../simplification/2026-12-29-plugin-contribution-declarations.md) defines a single registration contract for the unreleased SDK and packages. It moves hook failure policy to the tap while keeping protected access in the manifest and enforcing it at runtime.
 
-Register RPC, providers, hooks and explicit slot contributions in `setup(ctx)`. Adding a PR action, changing a WebView layout or composing existing GenUI components needs only a plugin release. A new native slot or host API requires host support. The [hosted MCP proposal](../../proposed/architecture/2026-12-29-official-plugin-hosted-mcp.md) applies these update rules to runtime registration and per-Agent mounts. Official manifests still reject `contributes.mcpServers`. Community preview remains unchanged.
+`setup(ctx)` registers RPC, providers, hooks and explicit slot contributions. It registers hosted servers through `ctx.registerMcpServer`. Adding a PR action, changing a WebView layout or composing existing GenUI components needs only a plugin release. A new native slot or host API requires host support. The [hosted MCP decision](./2026-12-29-official-plugin-hosted-mcp.md) applies these update rules to runtime registration and per-Agent mounts. Official manifests still reject `contributes.mcpServers`. Community preview remains unchanged.
 
 ### Offer an update to an installed plugin
 

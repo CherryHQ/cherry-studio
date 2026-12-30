@@ -199,6 +199,23 @@ describe('LocalModelsSection', () => {
     expect(screen.getByText(display.summary)).toBeInTheDocument()
   })
 
+  it('shows the planned context on a recommended model instead of the release preset', async () => {
+    const id = 'qwen3.8-flash-next-iq4_nl'
+    const model = {
+      id,
+      task: 'llm',
+      display: { name: 'Qwen Flash' },
+      memory: { fit: 'recommended', contextSize: 32768, mode: 'cpu' },
+      versions: { available: { engine: 'llama-server', contextSize: 65536 } }
+    }
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list' ? { host: HOST, models: [model] } : undefined
+    )
+    renderSection()
+    const card = await screen.findByRole('article', { name: 'Qwen Flash' })
+    expect(within(card).getByTitle('agent.right_pane.info.context')).toHaveTextContent('32K')
+  })
+
   it('switches from installed to available context after uninstall without a catalog refresh', async () => {
     const id = 'installed-gguf'
     const installed = { engine: 'llama-server', contextSize: 32768, capabilities: ['function-call'] }
@@ -208,7 +225,15 @@ describe('LocalModelsSection', () => {
       route === 'local_model.list'
         ? {
             host: HOST,
-            models: [{ id, task: 'llm', display: { name: 'Installed' }, versions: { installed, available } }]
+            models: [
+              {
+                id,
+                task: 'llm',
+                display: { name: 'Installed' },
+                memory: { contextSize: 32768 },
+                versions: { installed, available }
+              }
+            ]
           }
         : {}
     )

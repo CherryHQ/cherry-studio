@@ -46,8 +46,8 @@ application.getLifecycleManager().on(LifecycleEvents.SERVICE_INITIALIZING, ({ na
     const prepared = await prepareOfficialServer(pkg, signal, generation)
     return {
       ...prepared,
-      publish() {
-        prepared.publish()
+      publish(serverIds) {
+        prepared.publish(serverIds)
         if (process.argv.includes('--verify-plugin-trial')) observeCommands(generation)
       }
     }

@@ -1,4 +1,3 @@
-import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
 import {
   Bot,
@@ -10,6 +9,7 @@ import {
   CircleX,
   type LucideIcon
 } from 'lucide-react'
+import { RovingFocus as RovingFocusGroup } from 'radix-ui/internal'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -284,7 +284,7 @@ function TaskRunRow({
       variant="ghost"
       className={cn(
         rowClass,
-        'h-auto w-full cursor-pointer justify-start whitespace-normal text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:text-foreground'
+        'h-auto w-full cursor-pointer justify-start text-left font-normal whitespace-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:text-foreground'
       )}
       onClick={open.run}>
       {content}
@@ -306,7 +306,7 @@ function TaskRunRow({
           content={tooltip}
           isDisabled={!tooltip}
           placement="bottom-start"
-          className="max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap break-words">
+          className="max-h-60 max-w-md overflow-y-auto break-words whitespace-pre-wrap">
           <RovingFocusGroup.Item asChild focusable>
             {row}
           </RovingFocusGroup.Item>
@@ -524,7 +524,7 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
                     {run.taskName}
                   </span>
                 </Tooltip>{' '}
-                <span className="font-normal text-sm text-foreground-tertiary tabular-nums">
+                <span className="text-sm font-normal text-foreground-tertiary tabular-nums">
                   {format.runWhen(run.startedAt)}
                   {!running && run.durationMs != null && ` · ${formatDuration(run.durationMs, t)}`}
                 </span>

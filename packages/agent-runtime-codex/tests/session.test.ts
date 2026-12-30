@@ -13,12 +13,12 @@ async function openSession(
     approvalsReviewer: 'user' | 'auto_review' | 'guardian_subagent'
     sandbox: { type: 'workspaceWrite' }
   },
-  outputSchema?: object
+  options: Pick<Parameters<typeof CodexSession.open>[0], 'outputSchema' | 'threadMcps'> = {}
 ) {
   const peer = createPeer()
   const events: CodexSessionEvent[] = []
   const opened = CodexSession.open(
-    { cwd: '/workspace', headless: false, signal: new AbortController().signal, ...(outputSchema && { outputSchema }) },
+    { cwd: '/workspace', headless: false, signal: new AbortController().signal, ...options },
     {
       connect: (_args, handlers) => peer.connect(handlers),
       approve,
@@ -203,7 +203,7 @@ it('undoes only the native tail, including an interrupted turn that predates thi
 // Catches a run result schema missing from prompt turns or forced onto a slash command's turn.
 it('sends the output schema with prompt turns and leaves slash command turns free', async () => {
   const outputSchema = { type: 'object', properties: {}, required: [], additionalProperties: false }
-  const { peer, session, complete } = await openSession(undefined, {}, undefined, outputSchema)
+  const { peer, session, complete } = await openSession(undefined, {}, undefined, { outputSchema })
   try {
     const sent = session.send([{ type: 'text', text: 'run the task' }])
     const prompt = await peer.read()
@@ -240,6 +240,53 @@ it('executes the exported clear alias and publishes the new thread identity', as
     await sent
     expect(session.id).toBe('fresh')
     expect(events).toContainEqual({ type: 'thread-changed', threadId: 'fresh' })
+  } finally {
+    peer.close()
+  }
+})
+
+it('keeps both thread MCP servers on fork and attributes a tool result to the second server', async () => {
+  const catalog = { name: 'catalog', url: 'http://localhost/catalog', headers: {}, approvedTools: ['lookup'] }
+  const stock = { name: 'stock', url: 'http://localhost/stock', headers: { 'X-Site': 'pine' }, approvedTools: [] }
+  const { peer, session, events } = await openSession(undefined, {}, undefined, { threadMcps: [catalog, stock] })
+  try {
+    const forked = session.send([{ type: 'text', text: '/fork' }])
+    const request = await peer.read()
+    expect(request).toMatchObject({
+      method: 'thread/fork',
+      params: {
+        threadId: 'thread',
+        config: {
+          'mcp_servers.catalog.url': catalog.url,
+          'mcp_servers.catalog.tools.lookup.approval_mode': 'approve',
+          'mcp_servers.stock.url': stock.url,
+          'mcp_servers.stock.http_headers': stock.headers
+        }
+      }
+    })
+    peer.send({ id: request.id, result: { thread: { id: 'forked' } } })
+    await forked
+
+    const sent = session.send([{ type: 'text', text: 'Check stock for P-24' }])
+    const turn = await peer.read()
+    expect(turn).toMatchObject({ method: 'turn/start', params: { threadId: 'forked' } })
+    peer.send({ id: turn.id, result: { turn: { id: 'check' } } })
+    await sent
+    const input = { sku: 'P-24' }
+    const result = { content: [{ type: 'text', text: '37' }] }
+    const item = {
+      id: 'query',
+      type: 'mcpToolCall',
+      server: stock.name,
+      tool: 'lookup',
+      arguments: input,
+      status: 'completed',
+      result
+    }
+    peer.send({ method: 'item/completed', params: { threadId: 'forked', turnId: 'check', item } })
+    peer.send({ method: 'turn/completed', params: { threadId: 'forked', turn: { id: 'check', status: 'completed' } } })
+    expect(events).toContainEqual({ type: 'tool', itemId: 'query', name: 'mcp__stock__lookup', input })
+    expect(events).toContainEqual({ type: 'tool-result', itemId: 'query', output: result, failed: false })
   } finally {
     peer.close()
   }

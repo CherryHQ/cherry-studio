@@ -8,6 +8,7 @@
 
 import { mcpAutomationReadService } from '@data/services/McpAutomationReadService'
 import {
+  GetMcpTaskQuerySchema,
   ListMcpEventSubscriptionsQuerySchema,
   ListMcpTasksQuerySchema,
   type McpAutomationSchemas
@@ -23,8 +24,8 @@ export const mcpAutomationHandlers: HandlersFor<McpAutomationSchemas> = {
   },
 
   '/mcp-tasks/:id': {
-    GET: async ({ params }) => {
-      return mcpAutomationReadService.getTask(params.id)
+    GET: async ({ params, query }) => {
+      return mcpAutomationReadService.getTask(params.id, GetMcpTaskQuerySchema.parse(query ?? {}))
     }
   },
 

@@ -2,6 +2,7 @@
 description: Three-tier cache architecture (memory, shared, persist) - key types, design invariants, process responsibilities
 sources:
   - src/main/data/CacheService.ts
+  - src/main/data/MemoryCache.ts
   - src/renderer/data/CacheService.ts
   - src/renderer/data/hooks/useCache.ts
   - src/shared/data/cache
@@ -117,6 +118,7 @@ Both channels are sender-gated by `validateSender` (untrusted `Cache_Sync` messa
 | `get` / `set` / `has` / `delete`                     | Internal | Free-form string        |
 | `getShared` / `setShared` / `hasShared` / `deleteShared` | Shared | Fixed + Template        |
 | `getPersist` / `setPersist` / `hasPersist` / `deletePersist` | Persist (Main) | Fixed only |
+| `createMemoryScope(lifetime, capacity)` | Internal | Private to the owner until abort |
 | `subscribeChange<T>(key, cb)`                        | Internal | Exact key               |
 | `subscribeSharedChange<K>(key, cb)`                  | Shared  | Fixed + Template (fires for every matching concrete instance) |
 | `subscribePersistChange<K>(key, cb)`                 | Persist (Main) | Exact key (main-local)  |

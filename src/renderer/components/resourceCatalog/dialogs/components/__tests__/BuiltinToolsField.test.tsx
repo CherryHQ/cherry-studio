@@ -1,12 +1,12 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { render, screen } from '@testing-library/react'
+import { render, renderHook, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 
-import { BuiltinToolsField } from '../BuiltinToolsField'
+import { BuiltinToolsField, useAgentBuiltinToolsSummary } from '../BuiltinToolsField'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -113,5 +113,35 @@ describe('BuiltinToolsField', () => {
     expect(computerUse).not.toBeChecked()
     expect(computerUse).toBeDisabled()
     expect(screen.getAllByText(INACTIVE)).toHaveLength(1)
+  })
+
+  it('includes group switches, global availability, and local runtime capability bounds in useAgentBuiltinToolsSummary', () => {
+    MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
+    const { result: baseline } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', false, [], { presetId: 'codex' })
+    )
+    const { result: browserOff } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', false, [BROWSER_TOOL_GROUP], { presetId: 'codex' })
+    )
+    expect(browserOff.current.total).toBe(baseline.current.total)
+    expect(browserOff.current.enabled).toBe(baseline.current.total - 1)
+
+    MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
+    const { result: globalOff } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', false, [], { presetId: 'codex' })
+    )
+    expect(globalOff.current.total).toBe(baseline.current.total)
+    expect(globalOff.current.enabled).toBe(baseline.current.total - 1)
+
+    MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
+    const { result: customAcpNoBrowser } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', false, [], { presetId: undefined })
+    )
+    expect(customAcpNoBrowser.current.total).toBe(baseline.current.total - 1)
+
+    const { result: openClaw } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', true, [], { presetId: 'openclaw' })
+    )
+    expect(openClaw.current).toEqual({ enabled: 0, total: 0 })
   })
 })

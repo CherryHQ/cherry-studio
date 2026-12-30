@@ -1,19 +1,8 @@
 {
+  "extends": "./tsconfig.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
     "lib": ["ES2022"],
-    "jsx": "react-jsx",
-    "types": ["node"],
-    "strict": true,
-    "noImplicitReturns": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "isolatedModules": true,
-    "verbatimModuleSyntax": true,
-    "skipLibCheck": true,
-    "noEmit": true,
+    "types": ["node", "vite/client"],
     "paths": {
       "@cherrystudio/plugin-sdk": ["../../packages/plugin-sdk/src/shared/index.ts"],
       "@cherrystudio/plugin-sdk/api": ["../../packages/plugin-sdk/src/api/index.ts"],

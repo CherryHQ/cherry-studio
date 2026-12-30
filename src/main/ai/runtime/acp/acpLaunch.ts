@@ -8,6 +8,7 @@ import { getLocalAgentPreset, type LocalAgentConfiguration } from '@shared/ai/lo
 
 import { resolveCliProgram } from '../cli/cliProgram'
 import { resolveGatewayModel } from '../cli/launchBinding'
+import type { LocalAgentSkillMountResult } from '../localAgentSkillMount'
 import { getAcpLaunchBypassArgs } from './acpPermissionPolicy'
 import { acpPreset, type AcpChatGateway } from './acpPresets'
 
@@ -17,7 +18,7 @@ export function resolveAcpLaunch(
   config: LocalAgentConfiguration,
   signal?: AbortSignal,
   purpose: 'chat' | 'session' | 'models' | 'account' | 'terminal-account' = 'chat',
-  options?: { sessionId?: string; bindModel?: boolean }
+  options?: { sessionId?: string; bindModel?: boolean; skillMount?: LocalAgentSkillMountResult }
 ) {
   return resolveCliProgram(config, purpose, signal, acpPreset(config.presetId), options)
 }
@@ -32,7 +33,8 @@ export async function prepareAcpChatLaunch(
   signal: AbortSignal,
   bypass = false,
   permissionMode?: AgentPermissionMode,
-  sessionModelOverride?: boolean
+  sessionModelOverride?: boolean,
+  skillMount?: LocalAgentSkillMountResult
 ) {
   const preset = acpPreset(config.presetId)
   const bypassArgs = bypass && getAcpLaunchBypassArgs(config)
@@ -41,14 +43,17 @@ export async function prepareAcpChatLaunch(
   const presetManagedGateway = Boolean(
     config.sourceModelViaGateway && config.sourceModelId && preset?.supportsManagedGateway
   )
-  const { modelBinding, ...launch } = await resolveAcpLaunch(
+  const { modelBinding, skillOverlayLease, skillMountFallback, ...launch } = await resolveAcpLaunch(
     bypassArgs ? { ...config, args: [...bypassArgs] } : config,
     signal,
     'session',
-    { sessionId, bindModel: !agentEndpoint && !presetManagedGateway }
+    { sessionId, bindModel: !agentEndpoint && !presetManagedGateway, skillMount }
   )
   if (agentEndpoint && config.sourceModelId) {
-    if (!preset?.applyGatewayModel || config.executableOverride) throw new Error(t('code_cli.model.unsupported'))
+    if (!preset?.applyGatewayModel || config.executableOverride) {
+      await skillOverlayLease?.dispose()
+      throw new Error(t('code_cli.model.unsupported'))
+    }
     const { model, address } = resolveGatewayModel(config.sourceModelId)
     const lease = await application.get('ApiGatewayService').createScopedCredential({
       paths: [acpGatewayPath(endpoint)],
@@ -70,16 +75,17 @@ export async function prepareAcpChatLaunch(
             .catch((error: unknown) => logger.warn('Failed to remove ACP gateway configuration', { error }))
         }
       }
-      return { launch, gateway, contextWindow: model.contextWindow }
+      return { launch, gateway, skillOverlayLease, contextWindow: model.contextWindow, skillMountFallback }
     } catch (error) {
       lease.dispose()
+      await skillOverlayLease?.dispose()
       throw error
     }
   }
   const prepared = await Promise.resolve(
     preset?.prepareChat?.(config, launch, sessionId, permissionMode, sessionModelOverride)
   ).catch(async (error) => {
-    await modelBinding?.dispose()
+    await Promise.allSettled([modelBinding?.dispose(), skillOverlayLease?.dispose()])
     throw error
   })
   const leases = [prepared?.gateway, modelBinding].filter((lease) => lease !== undefined)
@@ -94,8 +100,10 @@ export async function prepareAcpChatLaunch(
   return {
     launch,
     gateway,
+    skillOverlayLease,
     contextWindow: prepared?.gateway?.contextWindow ?? modelBinding?.contextWindow,
-    mode: prepared?.mode
+    mode: prepared?.mode,
+    skillMountFallback
   }
 }
 

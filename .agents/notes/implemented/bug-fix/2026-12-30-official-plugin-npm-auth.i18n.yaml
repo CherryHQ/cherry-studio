@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-30-official-plugin-npm-auth.md
+2026-12-30-official-plugin-npm-auth.md: c01dc231ccb64f63cc82fc855296a5a15e45bcf9
+2026-12-30-official-plugin-npm-auth.zh.md: f44a5a4437af6aad94e5d637cfda128577f269b1

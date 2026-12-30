@@ -24,6 +24,7 @@ type CodexLaunchHost = Parameters<typeof CodexSession.launch>[2]
 vi.mock('../../../agentSession/localContext', () => ({
   localContext: () => ({ id: 'local-context', runtimeKind: 'local', localProviderId: 'local-backend' }),
   localBindingMatches: () => true,
+  computeLocalAgentProfileSignature: () => '',
   bindLocalContext: (id: string, nativeThreadId: string) => ({
     id,
     runtimeKind: 'local',
@@ -55,6 +56,22 @@ vi.mock('@data/services/AgentTaskRunService', () => ({ agentTaskRunService: { is
 vi.mock('../../../mcp/localAgentBrowserBridge', () => ({
   LOCAL_AGENT_AUTOMATION_SERVER_NAME: 'cherry-automation',
   acquireLocalAgentBrowserLease: async () => undefined
+}))
+
+const acquireCapabilityLeasesMock = vi.hoisted(() =>
+  vi.fn(async () => ({
+    leases: [] as Array<{
+      name: string
+      url: string
+      token: string
+      headers: Record<string, string>
+      dispose: () => Promise<void>
+    }>,
+    dispose: async () => {}
+  }))
+)
+vi.mock('../../../mcp/localAgentCapabilityBridge', () => ({
+  acquireLocalAgentCapabilityLeases: acquireCapabilityLeasesMock
 }))
 
 const DEFAULT_APPROVAL_OPTIONS: ToolApprovalOption[] = [
@@ -526,5 +543,98 @@ describe('CodexSessionHost local-turn-usage correlation', () => {
     } finally {
       await session.cleanup()
     }
+  })
+
+  it('forwards developerInstructions, CODEX_HOME overlay env, and capability MCP leases', async () => {
+    const dispose = vi.fn(async () => {})
+    const disposeOverlay = vi.fn(async () => {})
+    resolveCodexLaunchMock.mockResolvedValueOnce({
+      executable: 'codex',
+      args: ['app-server'],
+      env: { CODEX_HOME: '/tmp/overlay-codex' },
+      hasExplicitOpenAiEnvOverride: false,
+      skillOverlayLease: { dispose: disposeOverlay }
+    })
+    acquireCapabilityLeasesMock.mockResolvedValueOnce({
+      leases: [
+        {
+          name: 'cherry_skills',
+          url: 'http://127.0.0.1:4500/skills',
+          token: 'tok-codex-skills',
+          headers: { authorization: 'Bearer tok-codex-skills' },
+          dispose
+        }
+      ],
+      dispose
+    })
+    let capturedLaunch: Parameters<typeof CodexSession.launch>[0] | undefined
+    let capturedOptions: Parameters<typeof CodexSession.launch>[1] | undefined
+    vi.spyOn(CodexSession, 'launch').mockImplementation(async (launchArg, optionsArg) => {
+      capturedLaunch = launchArg
+      capturedOptions = optionsArg
+      return {
+        id: 'codex-custom-thread',
+        info: {
+          mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+          models: [],
+          commands: [],
+          supportsImages: false,
+          images: false,
+          supportsEffort: false
+        },
+        send: async () => {},
+        interrupt: async () => {},
+        close: async () => {}
+      } as unknown as CodexSession
+    })
+
+    const launch = localLaunch({
+      presetId: 'codex',
+      enabled: true,
+      executableOverride: 'codex',
+      args: ['app-server'],
+      env: {}
+    })
+    const skillMount = {
+      mode: 'home-overlay' as const,
+      envVar: 'CODEX_HOME',
+      realHome: '/tmp/real-codex',
+      links: [{ relativePath: 'skills/react-review', targetPath: '/tmp/skills/react-review', directory: true }]
+    }
+    const connection = new CodexSessionHost(
+      'session-codex-custom',
+      'agent-custom',
+      launch.config,
+      launch.target,
+      false,
+      {
+        systemPrompt: 'Follow repository conventions.',
+        localSkillMount: skillMount
+      }
+    )
+    await connection.start('/repo')
+    await connection.close()
+
+    expect(resolveCodexLaunchMock).toHaveBeenLastCalledWith(
+      launch.config,
+      '/repo',
+      expect.any(AbortSignal),
+      'chat',
+      'session-codex-custom',
+      skillMount
+    )
+    expect(capturedLaunch?.env.CODEX_HOME).toBe('/tmp/overlay-codex')
+    expect(capturedLaunch?.env.CHERRY_CAP_MCP_TOKEN_0).toBe('tok-codex-skills')
+    expect(capturedOptions?.developerInstructions).toBe('Follow repository conventions.')
+    expect(capturedOptions?.mcps).toEqual([
+      {
+        name: 'cherry_skills',
+        url: 'http://127.0.0.1:4500/skills',
+        tokenEnv: 'CHERRY_CAP_MCP_TOKEN_0',
+        approvedTools: []
+      }
+    ])
+    expect(dispose).toHaveBeenCalledTimes(1)
+    expect(disposeOverlay).toHaveBeenCalledTimes(1)
   })
 })

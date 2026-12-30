@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-16-plugin-ownership-and-lifecycle.md) | 中文
 
-[首发简化提案](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md)计划移除可执行 UI 清单及其按需启动的命令 Worker。声明式界面、代码注册的命令、窗口原子发布和激活清理规则仍然有效。
+[首发简化决策](../simplification/2026-12-29-plugin-contribution-declarations.md)移除可执行 UI 清单及其按需启动的命令 Worker。声明式界面、代码注册的命令、窗口原子发布和激活清理规则仍然有效。
 
 ## Problem
 
@@ -60,10 +60,10 @@ SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 
 | 安装与目录 | [管理服务](../../../../src/main/features/plugins/PluginManagerService.ts)的 `setEnabled` 返回 [SDK](../../../../packages/plugin-sdk/src/shared/index.ts) 的 `PluginDescriptorSummary`。[IPC 路由](../../../../src/shared/ipc/schemas/plugin.ts)用 `pluginDescriptorSummarySchema` 校验输出。管理服务给列表和变更事件标记进程内的目录修订号 `revision`。运行时单独维护激活代次 `generation`。 | 由管理服务统一发布安装变更。窗口必须能区分重装前后的事件顺序，不能把激活代次当作安装顺序。用同 ID 重装及旧列表迟到验证（I2、I5）。 |
 | RPC 身份 | [IPC 处理器](../../../../src/main/ipc/handlers/plugin.ts)将调用传给[注册表](../../../../src/main/services/plugins/PluginRegistryService.ts)，取消时同时检查发送方和 `callId`。窗口销毁或回到池中时中止其待处理调用。 | 由 IPC 上下文提供发送方身份，宿主在接纳时绑定实例代次。用两个窗口同时使用相同调用 ID 验证取消归属（I5），用停用后的迟到响应验证结果归属（I6）。 |
 | 环境与事务 | [Workspace](../../../../src/main/ai/agents/WorkspaceEnvironmentService.ts) 与 [Fork](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts) 通过 `withForkProvisioner` 协作。[环境适配代码](../../../../src/main/ai/agentSession/fork/environment.ts)使用 Workspace 提供的操作。 | Workspace 统一选择提供方并保证调用范围覆盖补偿。Fork 独占提交和恢复日志。停用或崩溃后验证日志与外部资源（I4、I6）。 |
-| 清单与 SDK | [管理服务](../../../../src/main/features/plugins/PluginManagerService.ts)的 `readUiManifest` 排除外部可执行清单。[IPC 路由](../../../../src/shared/ipc/schemas/plugin.ts)将返回值声明为 `z.unknown()`。[窗口宿主](../../../../src/renderer/services/plugins/uiPluginRegistry.ts)收到数据后调用[清单解析器](../../../../src/renderer/services/plugins/pluginManifest.ts)重新解析。 | 保留文件和 IPC 两处边界校验。公开位置及执行模式须与宿主许可一致。分开验证可信夹具和外部安装包（I7）。 |
+| 清单与 SDK | [管理服务](../../../../src/main/features/plugins/PluginManagerService.ts)的 `readUiManifest` 排除外部可执行清单。[IPC 路由](../../../../src/shared/ipc/schemas/plugin.ts)将返回值声明为 `z.unknown()`。[窗口宿主](../../../../src/renderer/services/plugins/uiPluginRegistry.ts)收到数据后调用[清单解析器](../../../../src/renderer/services/plugins/pluginManifest.ts)重新解析。 | 保留文件和 IPC 两处边界校验。只接受静态数据、声明式视图和沙箱界面。单独验证代码注册的命令（I7）。 |
 | 窗口贡献 | [UI 注册表](../../../../src/renderer/services/plugins/uiPluginRegistry.ts)按插件持有激活记录。[投影函数](../../../../src/renderer/services/plugins/uiContributions.ts)从同一批记录生成插槽、面板、主题、设置、语言资源和[命令索引](../../../../src/renderer/services/command/contributions.ts)。 | 只有窗口宿主可以替换已发布的贡献。菜单和快捷键只读同一版本的索引，索引不保存组件引用。最后一项失败时检查所有通知，不能只检查最终状态（I3）。 |
 
-**如何追踪一条命令。** 从[现有清单测试](../../../../src/renderer/services/plugins/__tests__/pluginActivation.test.ts)中的 `resource.context` 用例查看宿主实际接受的输入，再查看同文件的懒激活与卸载用例。前者检验菜单能否解析，后者检验命令和快捷键能否共享一次激活。两者都不能证明外部包能执行命令。跨进程协作的实现见 [VCS 后端](../../../../plugins/vcs/src/server/index.ts)与 [宿主控件](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)。
+**如何追踪一条命令。** [命令测试](../../../../src/renderer/services/plugins/__tests__/pluginActivation.test.ts)通过 `ctx.commands.registerAll` 注册菜单、快捷键和命令。窗口在卸载时一起移除它们。本地 UI 清单不能注册命令。跨进程协作的实现见 [VCS 后端](../../../../plugins/vcs/src/server/index.ts)与[宿主控件](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)。
 
 ### Invariants — 状态与实例变化时，哪些事实必须成立？
 
@@ -87,11 +87,11 @@ SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 
 
 #### 窗口内的发布与释放顺序
 
-1. **入口解析。** 主进程核对包完整性、来源和执行模式。渲染进程解码静态 IPC 结果。从明确对外开放的 `MenuId` 子集派生位置类型与运行时校验器。允许 `resource.context`，拒绝 `resource.other`，内部位置保持私有。UI 调用窗口或智能体能力时，由 [`PluginScopeProvider`](../../../../packages/plugin-sdk/src/ui/scope.ts) 在闭包中固定 `pluginId` 作用域，并由 [`rendererPluginApi`](../../../../src/renderer/services/plugins/rendererPluginApi.ts) 校验输入及核对激活生命周期。
+1. **入口解析。** 主进程核对包完整性、来源和执行模式。渲染进程解码静态 IPC 结果。从明确对外开放的 `MenuId` 子集派生位置类型与运行时校验器。允许 `resource.context`，拒绝 `resource.other`，内部位置保持私有。UI 调用窗口或智能体能力时，由 [`PluginScopeProvider`](../../../../src/renderer/hooks/plugins/pluginScope.ts) 在闭包中固定 `pluginId` 作用域，并由 [`rendererPluginApi`](../../../../src/renderer/services/plugins/rendererPluginApi.ts) 校验输入及核对激活生命周期。
 2. **发布前编译。** 纯函数处理局部 ID、命令引用、条件、快捷键、归属和配额。替换前对照当前快照检查冲突。候选失败不发通知。只有旧来源及授权仍有效时才保留上一个有效快照。
 3. **每个窗口一次发布。** 仅应用较新的修订，包括移除操作。撤下贡献后仍保留最后修订号以拒绝迟到响应。初始列表和事件按修订号合并。先准备好 UI 快照、菜单、快捷键和命令索引，再统一通知读者。初始化失败时不发布条目或语言资源变更。单独报告订阅者异常，保证其他读者仍能收到通知，注册方仍能拿到清理句柄。现有 React 视图继续持有局部处理器。Cherry 和原生菜单读取同一投影。
 4. **只派发一次。** 调用视图处理器前核对视图。插件目标移除 `viewId`。替换命令派发前超时可以回退。派发后请求取消，必要时报告完成状态未知。不得仅因计时器到期再启动默认操作。事务命令始终排除在可替换清单外。
-5. **按所有者释放。** 先摘除实例，再逆序释放活跃资源。注销时即使回调抛错也要完成静态资源清理、索引删除和通知，最后报告收集到的错误。迟到的激活只释放自己的工作线程，不得向新实例注册处理器。
+5. **按所有者释放。** 先摘除实例，再逆序释放活跃资源。注销时即使回调抛错也要完成静态资源清理、索引删除和通知，最后报告收集到的错误。迟到的激活不得向新实例派发命令。
 
 ### Subtraction — 删除哪些旧机制，是否引入第二份权威状态？
 
@@ -100,7 +100,7 @@ SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 
 | 现有路径 | 替代方式与删除条件 |
 | --- | --- |
 | [Manager](../../../../src/main/features/plugins/PluginManagerService.ts) 和 [Registry](../../../../src/main/services/plugins/PluginRegistryService.ts) 都广播安装变化 | 管理服务串行处理变更并发布目录。注册表保留激活事件，移除 `installState`。 |
-| 独立安装同步组件和清单生成的初始化函数 | 窗口宿主核对修订号。[清单解析器](../../../../src/renderer/services/plugins/pluginManifest.ts)只生成描述。[激活函数](../../../../src/renderer/services/plugins/pluginActivation.ts)负责内置插件初始化、可信 Worker 的按需创建和释放。 |
+| 独立安装同步组件和清单生成的初始化函数 | 窗口宿主核对修订号。[清单解析器](../../../../src/renderer/services/plugins/pluginManifest.ts)只生成描述。[激活函数](../../../../src/renderer/services/plugins/pluginActivation.ts)负责内置插件初始化和窗口贡献的释放。 |
 | 贡献桥、SDK 注册表和快捷键服务 | [导入检查](../../../../scripts/lint/__tests__/plugin-isolation-boundary.test.ts)将索引写入口限定在窗口注册表。菜单和快捷键只读索引。 |
 | SDK 中的 Hook 与 RPC 注册表、无生产调用的服务端清单加载器 | 主进程持有 [Hook 注册表](../../../../src/main/services/plugins/HookRegistry.ts)。每次激活持有自己的 RPC 路由。SDK 提供契约和无状态调用函数。 |
 | [Fork](../../../../src/main/ai/agentSession/fork/environment.ts) 直接查询提供方 | 创建与恢复统一经 Workspace。停用及恢复测试通过后移除 Fork 对 SDK 运行时的直接导入。 |
@@ -109,7 +109,7 @@ SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 
 
 | 保障手段 | 已有证据 | 仍需补齐的检查及失败信号 |
 | --- | --- | --- |
-| 类型 · I3, I7 | [MenuId](../../../../packages/protocol/src/ui/menu.ts) 约束从[清单校验器](../../../../src/shared/utils/pluginManifest.ts)推导的公开位置类型。 | 从校验器派生公开位置联合类型并约束为 `MenuId` 的子集。用类型反例覆盖内部位置、只读消费者尝试发布贡献、静态包声明可执行命令。反例意外通过编译时 CI 必须失败。 |
+| 类型 · I3, I7 | [MenuId](../../../../packages/protocol/src/ui/menu.ts) 约束代码注册的菜单位置。[清单校验器](../../../../src/shared/utils/pluginManifest.ts)仅接受静态贡献。 | 用类型反例覆盖只读消费者尝试发布贡献和静态包声明可执行命令。反例意外通过编译时 CI 必须失败。 |
 | 依赖 · I4, I7 | [SDK 依赖测试](../../../../packages/plugin-sdk/tests/boundary/dependencies.test.ts)和[插件导入规则](../../../../scripts/lint/__tests__/plugin-isolation-boundary.test.ts)已有部分约束。 | 禁止 Registry 反向导入 Manager，禁止 Fork 直接导入插件运行时。具体插件导入只允许出现在两个启动入口。临时加入违规导入验证门禁确实失败。 |
 | SQLite 与重启 · I1, I4 | [包集成测试](../../../../src/main/features/plugins/__tests__/PluginManagerService.test.ts)覆盖 Skill 偏好，[Fork 测试](../../../../src/main/ai/agentSession/fork/__tests__/publication.test.ts)覆盖补偿。 | 使用生产迁移，关闭两个 MCP 中的一个，中断父级停用并重启。比较单项读取、筛选计数和实际准入。在创建和发布之间停用提供方，恢复后检查日志。 |
 | 宿主与 SDK · I2, I3, I5, I6 | [注册表测试](../../../../src/main/services/plugins/__tests__/PluginRegistryService.test.ts)覆盖过期初始化，[UI 测试](../../../../src/renderer/services/plugins/__tests__/pluginActivation.test.ts)覆盖懒激活。 | 显式暂停激活与 RPC 返回。让清理抛错，重装后再放行旧响应，并记录每次订阅通知。用虚拟时钟分别在派发前后触发超时。 |
@@ -138,11 +138,11 @@ SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 
 - AC2 — `src/main/features/plugins/PluginManagerService.ts` 按插件串行处理变更、先提交启用意图再发布单调 `catalogRevision` 并核对未完成的停止操作；由 `src/main/features/plugins/__tests__/PluginManagerService.test.ts` 覆盖。
 - AC3 — `src/main/ipc/handlers/plugin.ts` 与 `src/main/services/plugins/PluginRegistryService.ts` 按发送方与 `callId` 索引活跃 RPC 调用，将取消与窗口关闭严格隔离到发起方；由 `src/main/services/plugins/__tests__/PluginRegistryService.test.ts` 覆盖。
 - AC4 — `src/main/services/plugins/PluginRegistryService.ts` 维护激活代次围栏，确保停用重启用后的迟到 RPC 无法发布成功或删除新调用；由 `src/main/services/plugins/__tests__/PluginRegistryService.test.ts` 覆盖。
-- AC5 — `src/renderer/services/plugins/uiPluginRegistry.ts` 与 `src/renderer/services/plugins/pluginActivation.ts` 在清理抛错后仍允许同 ID 重注册并在反复注册/注销循环中准确释放工作线程；由 `src/renderer/services/plugins/__tests__/uiPluginRegistry.test.ts` 与 `src/renderer/services/plugins/__tests__/pluginActivation.test.ts` 覆盖。
+- AC5 — `src/renderer/services/plugins/uiPluginRegistry.ts` 与 `src/renderer/services/plugins/pluginActivation.ts` 在清理抛错后仍允许同 ID 重注册并在卸载时释放命令和菜单；由 `src/renderer/services/plugins/__tests__/uiPluginRegistry.test.ts` 与 `src/renderer/services/plugins/__tests__/pluginActivation.test.ts` 覆盖。
 - AC6 — `src/renderer/services/plugins/uiPluginRegistry.ts` 按插件记录 `revisions` 以拒绝迟到的列表与移除事件，并在原子发布前完整校验候选贡献；由 `src/renderer/services/plugins/__tests__/uiPluginRegistry.test.ts` 覆盖。
 - AC7 — `src/renderer/services/command/CommandService.ts` 校验活跃视图、从插件目标移除 `viewId` 并强制派发前后单次执行与超时规则；由 `src/renderer/services/command/__tests__/contributions.test.ts` 覆盖。
 - AC8 — `src/main/ai/agents/WorkspaceEnvironmentService.ts`（`withForkProvisioner`）、`src/main/ai/agentSession/fork/AgentSessionForkOperations.ts` 与 `src/main/ai/agentSession/fork/environment.ts` 将 Fork 补偿与日志恢复与插件运行时隔离；由 `src/main/ai/agentSession/fork/__tests__/publication.test.ts` 与 `scripts/lint/__tests__/plugin-isolation-boundary.test.ts` 覆盖。
-- AC9 — `packages/protocol/src/ui/menu.ts`、`src/shared/utils/pluginManifest.ts` 与 `src/main/features/plugins/PluginManagerService.ts` 约束公开菜单位置（`resource.context`）并拒绝外部可执行清单；由 `src/renderer/services/plugins/__tests__/pluginActivation.test.ts` 与 `src/main/features/plugins/__tests__/PluginManagerService.test.ts` 覆盖。
+- AC9 — `packages/protocol/src/ui/menu.ts`、`src/shared/utils/pluginManifest.ts` 与 `src/main/features/plugins/PluginManagerService.ts` 分离代码注册的菜单和静态 UI，并拒绝可执行 UI 清单。测试由 `src/renderer/services/plugins/__tests__/pluginActivation.test.ts` 与 `src/main/features/plugins/__tests__/PluginManagerService.test.ts` 覆盖。
 - AC10 — `packages/plugin-sdk/tests/boundary/dependencies.test.ts`、`scripts/lint/__tests__/plugin-isolation-boundary.test.ts` 与 `src/renderer/services/plugins/__tests__/uiPluginRegistry.test.ts` 验证依赖边界、启动入口隔离与派生索引重建一致性。
 
 ## Consequences

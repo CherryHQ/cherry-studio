@@ -246,7 +246,7 @@ function AgentSummaryRow({
         </div>
 
         <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-          <div className={cn('h-full rounded-full transition-all', colorClass)} style={{ width: `${barWidth}%` }} />
+          <div className={cn('h-full rounded-full transition-[width]', colorClass)} style={{ width: `${barWidth}%` }} />
         </div>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground">

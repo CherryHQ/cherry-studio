@@ -1,6 +1,7 @@
-import { type Progress, type ReadResourceResult, Server, type Tool } from '@modelcontextprotocol/server'
+import { type Progress, type ReadResourceResult, Server, type Tool, type Transport } from '@modelcontextprotocol/server'
 
 import { application } from '@application'
+import type { McpResource, McpTool } from '@cherrystudio/protocol/domain/mcp'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { isMcpCancellation } from '@main/ai/mcp/mcpAbort'
@@ -8,10 +9,13 @@ import { chatErrorContext } from '@main/ai/utils/chatErrorContext'
 import { redactToShape } from '@main/ai/utils/redactToShape'
 import { stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
-import type { McpResource, McpTool } from '@shared/types/mcp'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
 import type { McpInteractionContext, McpResourceObservation } from './connections/McpConnection'
+import { MAX_RESOURCE_OBSERVATIONS } from './connections/ResourceObservations'
+import type { HostedMount } from './hostedMount'
 import type { McpToolListAudience } from './mcpAppTool'
+import { relayResourceSubscriptions } from './resourceAccess'
 import { mcpLegacyResult } from './toolResult'
 
 const logger = loggerService.withContext('McpBridge')
@@ -24,6 +28,8 @@ export type StrippedCatalogEntry<T extends object> = Omit<T, (typeof CATALOG_FIE
 }
 
 export interface McpBridgeOptions {
+  modernTransport?: Transport
+  mount?: HostedMount
   interactionContext?: McpInteractionContext
   /** Explicit audience filter (`'model'` for agent runtimes, `'all'` for external MCP proxies). */
   audience: McpToolListAudience
@@ -93,7 +99,7 @@ function toSdkResourceContents(content: McpResource): ReadResourceResult['conten
 export function createMcpBridgeServer(
   mcpId: string,
   serverSnapshot: McpServerEntity | undefined,
-  { listChanged = true, interactionContext, audience }: McpBridgeOptions
+  { listChanged = true, interactionContext, audience, mount, modernTransport }: McpBridgeOptions
 ): Server {
   const callAudience = audience === 'all' ? undefined : audience
   const serverConfig = serverSnapshot ?? mcpServerService.findByIdOrName(mcpId)
@@ -101,56 +107,80 @@ export function createMcpBridgeServer(
     throw new Error(`MCP server not found: ${mcpId}`)
   }
 
+  if (
+    isHostedMcpServer(serverConfig) &&
+    (!mount || mount.serverId !== serverConfig.id || audience !== 'model' || !mount.live())
+  )
+    throw new Error('Hosted MCP requires an Agent mount')
+
+  const runtime = application.get('McpRuntimeService')
+  const capabilities = mount ? runtime.getConnectedServerCapabilities(serverConfig.id) : undefined
+  // The host's live tool catalog can start empty while discovery is pending. Pi needs it to refresh after startup.
+  const hasTools = !capabilities || !!capabilities.tools
+  const resources = !mount || !!capabilities?.resources
+  const prompts = !mount || !!capabilities?.prompts
+  const subscribe = listChanged && (!mount || !!capabilities?.resources?.subscribe)
+  const resourceChanges = listChanged && (!mount || !!capabilities?.resources?.listChanged)
+  const promptChanges = listChanged && (!mount || !!capabilities?.prompts?.listChanged)
   const server = new Server(
     { name: serverConfig.name, version: '0.1.0' },
-    // `listChanged` is load-bearing twice over: the SDK client only attaches its re-list
-    // handler for servers that declared it, and the local `sendToolListChanged` below
-    // throws a capability error without it. Declaring it on a transport that cannot
-    // deliver the notification is worse than not declaring it — the client would trust a
-    // heal that never comes and serve a stale tool list indefinitely.
+    // Only advertise notifications when the bridge can relay them.
     {
       capabilities: {
-        tools: listChanged ? { listChanged: true } : {},
-        resources: listChanged ? { listChanged: true, subscribe: true } : {},
-        prompts: listChanged ? { listChanged: true } : {}
+        ...(hasTools && { tools: listChanged ? { listChanged: true } : {} }),
+        ...(resources && {
+          resources: { ...(resourceChanges && { listChanged: true }), ...(subscribe && { subscribe: true }) }
+        }),
+        ...(prompts && { prompts: promptChanges ? { listChanged: true } : {} })
       },
-      instructions: application.get('McpRuntimeService').getConnectedServerInstructions(serverConfig.id)?.text
+      instructions: runtime.getConnectedServerInstructions(serverConfig.id)?.text
     }
   )
 
-  // Relay cache updates for this server as `tools/list_changed` (see consistency model
-  // above). Subscribe on `oninitialized` rather than at construction: a bridge that is
-  // built but whose query never starts would otherwise leak the subscription forever,
-  // and nothing is missed by subscribing late — the SDK's first tools/list happens after
-  // `initialized` and reads the then-current cache. Unsubscribe when the SDK closes the
-  // in-memory transport (driver close() → query.close() → transport.close()).
+  // A modern connection starts with discovery. Only the legacy handshake sends initialized.
   let toolsCacheSubscription: { dispose: () => void } | undefined
   let catalogSubscription: { dispose: () => void } | undefined
   let resourceSubscription: { dispose: () => void } | undefined
-  const observations = new Map<
-    string,
-    { abort: AbortController; ready: Promise<void>; lease?: McpResourceObservation }
-  >()
-  server.oninitialized = () => {
+  type Observation = {
+    abort: AbortController
+    ready: Promise<void>
+    lease?: McpResourceObservation
+    listeners: Set<string | number | undefined>
+  }
+  const observations = new Map<string, Observation>()
+  const invalidate = () => {
+    dispose()
+    if (hasTools) void server.sendToolListChanged().catch(() => undefined)
+    if (resourceChanges) void server.sendResourceListChanged().catch(() => undefined)
+    if (promptChanges) void server.sendPromptListChanged().catch(() => undefined)
+  }
+  const attach = () => {
     // Nothing to relay through on a transport that declared no `listChanged`; subscribing
     // anyway would only build notifications the client never asked for and cannot receive.
     if (!listChanged) return
-    resourceSubscription ??= application.get('McpRuntimeService').onResourceUpdated(({ serverId, uri }) => {
-      if (serverId === serverConfig.id && observations.has(uri)) {
-        void server.sendResourceUpdated({ uri }).catch(() => undefined)
-      }
-    })
-    catalogSubscription ??= application.get('McpRuntimeService').onCatalogChanged(({ serverId, kind }) => {
-      if (serverId !== serverConfig.id) return
-      const notification =
-        kind === 'prompts'
-          ? server.sendPromptListChanged()
-          : kind === 'resources'
-            ? server.sendResourceListChanged()
-            : undefined
-      if (!notification) return
-      void notification.catch((error) => logger.debug('MCP bridge catalog notification failed', { mcpId, error }))
-    })
+    if (mount && !mount.live()) return
+    mount?.scope.signal.addEventListener('abort', invalidate, { once: true })
+    if (subscribe) {
+      resourceSubscription ??= runtime.onResourceUpdated(({ serverId, uri }) => {
+        if (serverId === serverConfig.id && observations.has(uri) && (!mount || mount.live())) {
+          void server.sendResourceUpdated({ uri }).catch(() => undefined)
+        }
+      })
+    }
+    if (resourceChanges || promptChanges) {
+      catalogSubscription ??= runtime.onCatalogChanged(({ serverId, kind }) => {
+        if (serverId !== serverConfig.id || (mount && !mount.live())) return
+        const notification =
+          kind === 'prompts' && promptChanges
+            ? server.sendPromptListChanged()
+            : kind === 'resources' && resourceChanges
+              ? server.sendResourceListChanged()
+              : undefined
+        if (!notification) return
+        void notification.catch((error) => logger.debug('MCP bridge catalog notification failed', { mcpId, error }))
+      })
+    }
+    if (!hasTools) return
     toolsCacheSubscription ??= application.get('McpCatalogService').onToolsCacheUpdated(({ serverId }) => {
       if (serverId !== serverConfig.id) return
       server.sendToolListChanged().catch((error) => {
@@ -166,7 +196,8 @@ export function createMcpBridgeServer(
       })
     })
   }
-  server.onclose = () => {
+  const dispose = () => {
+    mount?.scope.signal.removeEventListener('abort', invalidate)
     toolsCacheSubscription?.dispose()
     toolsCacheSubscription = undefined
     catalogSubscription?.dispose()
@@ -180,36 +211,50 @@ export function createMcpBridgeServer(
     observations.clear()
   }
 
-  if (listChanged) {
-    server.setRequestHandler('resources/subscribe', async ({ params }, ctx) => {
-      const existing = observations.get(params.uri)
+  // Modern connections begin with discovery and never send notifications/initialized.
+  if (modernTransport) attach()
+  else server.oninitialized = attach
+  server.onclose = dispose
+
+  if (subscribe) {
+    const observe = async (uri: string, listener?: string | number, requestSignal?: AbortSignal) => {
+      const existing = observations.get(uri)
       if (existing) {
-        await existing.ready
-        return {}
+        existing.listeners.add(listener)
+        return existing.ready
       }
-      if (observations.size >= 128) throw new Error('MCP bridge subscription limit reached')
-      const entry: { abort: AbortController; ready: Promise<void>; lease?: McpResourceObservation } = {
+      if (observations.size >= MAX_RESOURCE_OBSERVATIONS) throw new Error('MCP bridge subscription limit reached')
+      const entry: Observation = {
+        listeners: new Set([listener]),
         abort: new AbortController(),
         ready: Promise.resolve()
       }
-      observations.set(params.uri, entry)
+      observations.set(uri, entry)
       entry.ready = (async () => {
-        const signal = AbortSignal.any([ctx.mcpReq.signal, entry.abort.signal, AbortSignal.timeout(10_000)])
+        const signal = AbortSignal.any([
+          entry.abort.signal,
+          AbortSignal.timeout(10_000),
+          ...(requestSignal ? [requestSignal] : [])
+        ])
         const { promise: ack, resolve: acknowledge, reject } = Promise.withResolvers<void>()
         const cancel = () => reject(new Error('MCP bridge subscription cancelled'))
         signal.addEventListener('abort', cancel, { once: true })
-        const opening = application
-          .get('McpRuntimeService')
-          .observeResource(serverConfig.id, params.uri, (state) => {
-            if (state === 'subscribed') acknowledge()
-            if (state === 'unsupported' || state === 'closed')
-              reject(new Error('MCP resource subscription unavailable'))
-            if (state === 'closed') {
-              entry.abort.abort()
-              if (observations.get(params.uri) === entry) observations.delete(params.uri)
-              void entry.lease?.close()
-            }
-          })
+        const opening = runtime
+          .observeResource(
+            serverConfig.id,
+            uri,
+            (state) => {
+              if (state === 'subscribed') acknowledge()
+              if (state === 'unsupported' || state === 'closed')
+                reject(new Error('MCP resource subscription unavailable'))
+              if (state === 'closed') {
+                entry.abort.abort()
+                if (observations.get(uri) === entry) observations.delete(uri)
+                void entry.lease?.close()
+              }
+            },
+            mount
+          )
           .then(async (lease) => {
             entry.lease = lease
             if (signal.aborted) await lease.close()
@@ -219,23 +264,38 @@ export function createMcpBridgeServer(
           await Promise.all([opening, ack])
         } catch (error) {
           entry.abort.abort()
-          if (observations.get(params.uri) === entry) observations.delete(params.uri)
+          if (observations.get(uri) === entry) observations.delete(uri)
           await entry.lease?.close()
           throw error
         } finally {
           signal.removeEventListener('abort', cancel)
         }
       })()
-      await entry.ready
-      return {}
-    })
-    server.setRequestHandler('resources/unsubscribe', async ({ params }) => {
-      const entry = observations.get(params.uri)
-      observations.delete(params.uri)
-      entry?.abort.abort()
-      await entry?.lease?.close()
-      return {}
-    })
+      return entry.ready
+    }
+    const release = async (uri: string, listener?: string | number) => {
+      const entry = observations.get(uri)
+      if (!entry || !entry.listeners.delete(listener) || entry.listeners.size) return
+      observations.delete(uri)
+      entry.abort.abort()
+      await entry.lease?.close()
+    }
+    if (modernTransport && mount) {
+      const restore = relayResourceSubscriptions(modernTransport, observe, release)
+      server.onclose = () => {
+        restore()
+        dispose()
+      }
+    } else {
+      server.setRequestHandler('resources/subscribe', async ({ params }, ctx) => {
+        await observe(params.uri, undefined, ctx.mcpReq.signal)
+        return {}
+      })
+      server.setRequestHandler('resources/unsubscribe', async ({ params }) => {
+        await release(params.uri)
+        return {}
+      })
+    }
   }
 
   const logged = async <T>(operation: string, fields: Record<string, unknown>, run: () => Promise<T>): Promise<T> => {
@@ -248,114 +308,121 @@ export function createMcpBridgeServer(
     }
   }
 
-  server.setRequestHandler('tools/list', () =>
-    logged('listing tools', {}, async () => ({
-      tools: application
-        .get('McpCatalogService')
-        .listTools(serverConfig.id, { includeDisabled: false, audience })
-        .map(toSdkTool)
-    }))
-  )
-
-  server.setRequestHandler('tools/call', async (request, ctx) => {
-    const { signal } = ctx.mcpReq
-    // Relay upstream progress only when the client asked for it — the protocol keys
-    // progress notifications to the token it supplied, so without one there is nothing
-    // to address them to.
-    const progressToken = request.params._meta?.progressToken
-    const onProgress =
-      progressToken === undefined
-        ? undefined
-        : (progress: Progress) => {
-            ctx.mcpReq
-              .notify({ method: 'notifications/progress', params: { ...progress, progressToken } })
-              .catch((error) => logger.debug('MCP bridge: progress notification dropped', { mcpId, error }))
-          }
-
-    try {
-      logger.debug('MCP bridge: calling tool', { mcpId, tool: request.params.name })
-      const taskService = interactionContext?.sessionId ? application.getExisting?.('McpTaskService') : undefined
-      const result = taskService
-        ? await taskService.callToolWithTaskSupport({
-            serverId: serverConfig.id,
-            name: request.params.name,
-            args: request.params.arguments,
-            audience: callAudience,
-            onProgress,
-            signal,
-            interactionContext
-          })
-        : await application.get('McpRuntimeService').callTool({
-            serverId: serverConfig.id,
-            name: request.params.name,
-            args: request.params.arguments,
-            audience: callAudience,
-            onProgress,
-            signal,
-            interactionContext
-          })
-      return mcpLegacyResult(result)
-    } catch (error) {
-      if (isMcpCancellation(error, signal)) {
-        // Expected cancellation from the SDK side — the runtime already logged it at debug.
-        logger.debug('MCP bridge: tool call aborted', { mcpId, tool: request.params.name })
-      } else {
-        // Every agent runtime (Pi / Claude Code) reaches Cherry's tools through this
-        // handler, so this is the one place their tool failures are observable in-process.
-        logger.error('MCP bridge: failed to call tool', {
-          mcpId,
-          tool: request.params.name,
-          argsShape: redactToShape(request.params.arguments),
-          err: chatErrorContext(error)
-        })
-      }
-      throw error
-    }
-  })
-
-  server.setRequestHandler('resources/list', () =>
-    logged('listing resources', {}, async () => ({
-      resources: (await application.get('McpCatalogService').listResources(serverConfig.id)).map(stripCatalogFields)
-    }))
-  )
-
-  server.setRequestHandler('resources/templates/list', () =>
-    logged('listing resource templates', {}, async () => ({
-      resourceTemplates: (await application.get('McpCatalogService').listResourceTemplates(serverConfig.id)).map(
-        stripCatalogFields
-      )
-    }))
-  )
-
-  server.setRequestHandler('resources/read', (request, ctx) => {
-    const { uri } = request.params
-    return logged('reading resource', { uri }, async () => {
-      const { contents } = await application
-        .get('McpRuntimeService')
-        .getResource({ serverId: serverConfig.id, uri, signal: ctx.mcpReq.signal, interactionContext })
-      return { contents: contents.map(toSdkResourceContents) }
-    })
-  })
-
-  server.setRequestHandler('prompts/list', () =>
-    logged('listing prompts', {}, async () => ({
-      prompts: (await application.get('McpCatalogService').listPrompts(serverConfig.id)).map(stripCatalogFields)
-    }))
-  )
-
-  server.setRequestHandler('prompts/get', (request, ctx) => {
-    const { name, arguments: args } = request.params
-    return logged('getting prompt', { prompt: name }, () =>
-      application.get('McpRuntimeService').getPrompt({
-        serverId: serverConfig.id,
-        name,
-        args,
-        signal: ctx.mcpReq.signal,
-        interactionContext
+  if (hasTools) {
+    server.setRequestHandler('tools/list', () =>
+      logged('listing tools', {}, async () => {
+        const allowed = mount?.live()
+        if (mount && !allowed) return { tools: [] }
+        const catalog = application.get('McpCatalogService')
+        const options = { includeDisabled: false, audience }
+        const tools = catalog.listTools(serverConfig.id, options)
+        return { tools: (allowed ? tools.filter((tool) => allowed(tool.name)) : tools).map(toSdkTool) }
       })
     )
-  })
 
+    server.setRequestHandler('tools/call', async (request, ctx) => {
+      const { signal } = ctx.mcpReq
+      // Relay upstream progress only when the client asked for it — the protocol keys
+      // progress notifications to the token it supplied, so without one there is nothing
+      // to address them to.
+      const progressToken = request.params._meta?.progressToken
+      const onProgress =
+        progressToken === undefined
+          ? undefined
+          : (progress: Progress) => {
+              ctx.mcpReq
+                .notify({ method: 'notifications/progress', params: { ...progress, progressToken } })
+                .catch((error) => logger.debug('MCP bridge: progress notification dropped', { mcpId, error }))
+            }
+
+      try {
+        logger.debug('MCP bridge: calling tool', { mcpId, tool: request.params.name })
+        if (mount && !mount.current(request.params.name)) throw new Error('Hosted MCP mount expired')
+        const taskService = interactionContext?.sessionId ? application.getExisting?.('McpTaskService') : undefined
+        const serverId = serverConfig.id
+        const call = {
+          ...(mount && { mount }),
+          name: request.params.name,
+          args: request.params.arguments,
+          audience: callAudience,
+          onProgress,
+          signal,
+          interactionContext
+        }
+        const result = taskService
+          ? await taskService.callToolWithTaskSupport({ serverId, ...call })
+          : await runtime.callTool({ serverId, ...call })
+        if (mount && !mount.current(request.params.name)) throw new Error('Hosted MCP mount expired')
+        return mcpLegacyResult(result)
+      } catch (error) {
+        if (isMcpCancellation(error, signal)) {
+          // Expected cancellation from the SDK side — the runtime already logged it at debug.
+          logger.debug('MCP bridge: tool call aborted', { mcpId, tool: request.params.name })
+        } else {
+          // Every agent runtime (Pi / Claude Code) reaches Cherry's tools through this
+          // handler, so this is the one place their tool failures are observable in-process.
+          logger.error('MCP bridge: failed to call tool', {
+            mcpId,
+            tool: request.params.name,
+            argsShape: redactToShape(request.params.arguments),
+            err: chatErrorContext(error)
+          })
+        }
+        throw error
+      }
+    })
+  }
+
+  if (resources) {
+    server.setRequestHandler('resources/list', (_, ctx) =>
+      logged('listing resources', {}, async () => ({
+        resources: (
+          await application.get('McpCatalogService').listResources(serverConfig.id, ctx.mcpReq.signal, mount)
+        ).map(stripCatalogFields)
+      }))
+    )
+
+    server.setRequestHandler('resources/templates/list', (_, ctx) =>
+      logged('listing resource templates', {}, async () => ({
+        resourceTemplates: (
+          await application.get('McpCatalogService').listResourceTemplates(serverConfig.id, ctx.mcpReq.signal, mount)
+        ).map(stripCatalogFields)
+      }))
+    )
+
+    server.setRequestHandler('resources/read', (request, ctx) => {
+      const { uri } = request.params
+      return logged('reading resource', { uri }, async () => {
+        const { contents } = await application
+          .get('McpRuntimeService')
+          .getResource({ serverId: serverConfig.id, uri, signal: ctx.mcpReq.signal, interactionContext, mount })
+        return { contents: contents.map(toSdkResourceContents) }
+      })
+    })
+  }
+  if (prompts) {
+    server.setRequestHandler('prompts/list', (_, ctx) =>
+      logged('listing prompts', {}, async () => ({
+        prompts: (
+          await application.get('McpCatalogService').listPrompts(serverConfig.id, ctx.mcpReq.signal, mount)
+        ).map(stripCatalogFields)
+      }))
+    )
+
+    server.setRequestHandler('prompts/get', (request, ctx) => {
+      const { name, arguments: args } = request.params
+      return logged('getting prompt', { prompt: name }, () =>
+        application.get('McpRuntimeService').getPrompt({
+          serverId: serverConfig.id,
+          name,
+          args,
+          signal: ctx.mcpReq.signal,
+          mount,
+          interactionContext
+        })
+      )
+    })
+  }
   logger.info(`Created SDK MCP bridge for "${serverConfig.name}"`)
   return server
 }

@@ -1,5 +1,12 @@
 # @cherrystudio/agent-runtime-acp
 
+## 0.3.3
+
+### Patch Changes
+
+- Updated dependencies [[`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88)]:
+  - @cherrystudio/agent-runtime@0.3.2
+
 ## 0.3.2
 
 ### Patch Changes

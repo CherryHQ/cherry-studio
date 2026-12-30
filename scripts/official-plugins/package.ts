@@ -129,7 +129,7 @@ export function readRegularFile(path: string, limit: number) {
 /** Read a completed, local build tree. Downloaded packages go directly to the byte verifier. */
 export async function packageDirectory(root: string, output: string, channel: PackageChannel = 'official') {
   const files = new Map<string, Buffer>()
-  const guard = entryGuard()
+  const guard = entryGuard(channel)
   let remaining = maxArchiveBytes
   function visit(dir: string, prefix: string, depth: number) {
     if (depth > 2 || !lstatSync(dir).isDirectory()) throw new Error('Expected a package directory without links')

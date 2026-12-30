@@ -1087,6 +1087,7 @@ describe('local agent settings navigation', () => {
       },
       addTab: vi.fn(),
       closeTab: vi.fn(),
+      replaceActiveRoute: vi.fn(),
       openTab: (url, options) => {
         activeTabId = 'new-work'
         tabs.push({ id: activeTabId, type: 'route', title: options?.title ?? url, url })
@@ -1682,5 +1683,51 @@ describe('local agent settings navigation', () => {
 
     await user.click(cancelButton)
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('resolves a custom local profile route id without a presetId to its owning base custom-ACP runtime', async () => {
+    const baseCustomAcp: AgentEntity = {
+      id: 'base-custom-acp',
+      name: 'My Custom ACP Binary',
+      type: 'local',
+      model: null,
+      modelName: null,
+      orderKey: 'a0',
+      createdAt: '',
+      updatedAt: '',
+      localRuntime: {
+        providerId: 'prov-custom-acp',
+        executableOverride: '/usr/local/bin/custom-acp',
+        enabled: true,
+        args: ['--acp'],
+        env: {}
+      }
+    }
+    const customProfile: AgentEntity = {
+      id: 'profile-custom-acp',
+      name: 'Custom ACP Reviewer',
+      type: 'local',
+      model: null,
+      modelName: null,
+      orderKey: 'a1',
+      createdAt: '',
+      updatedAt: '',
+      configuration: { local_profile: true },
+      localRuntime: {
+        providerId: 'prov-custom-acp',
+        executableOverride: '/usr/local/bin/custom-acp',
+        enabled: true,
+        args: ['--acp'],
+        env: {}
+      }
+    }
+    navigation.search = { id: 'profile-custom-acp' }
+    MockUseDataApiUtils.mockQueryData('/agents', { items: [baseCustomAcp, customProfile], total: 2, page: 1 })
+
+    render(<LocalAgentDirectory />)
+
+    const main = document.querySelector<HTMLElement>('[data-ui="code.content"]')!
+    expect(await within(main).findByText('My Custom ACP Binary')).toBeVisible()
+    expect(screen.queryByText('Custom ACP Reviewer')).not.toBeInTheDocument()
   })
 })

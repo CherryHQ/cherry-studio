@@ -87,7 +87,7 @@ flowchart TD
 
 ### 复用现有文档和事件路径
 
-保留 `Icon.name` 作为可移植的降级图标，继续读取现有 `symbol` 细分符号，包括 `pull-request` 和 `create-pull-request`。入口图标由宿主按贡献解析。插件能否展示自己的 Logo 不再取决于[内容图标目录](../../../../packages/gen-ui-protocol/src/catalog.ts)。现有对话图片规则与包图标保持独立。
+保留 `Icon.name` 作为可移植的降级图标，继续读取已有的 `pull-request` 和 `create-pull-request`。可选的 `symbol` 用短横线分隔的小写名称指定本地图标，例如 `git-branch`。读取器只从本地图标库解析，找不到就显示 `name`，插件无需向协议逐个登记图标。入口图标由宿主按贡献解析。插件能否展示自己的 Logo 不再取决于[内容图标目录](../../../../packages/gen-ui-protocol/src/catalog.ts)。现有对话图片规则与包图标保持独立。
 
 下面两个按钮可以在同一获准 Worker 中使用。第一个改变可见行，第二个请求服务端降级视图中已经展示的那个动作。
 

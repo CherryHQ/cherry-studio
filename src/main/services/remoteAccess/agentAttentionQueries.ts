@@ -7,7 +7,7 @@ import { type PendingApprovalItem, toolApprovalRegistry } from '@main/ai/toolApp
 
 import type { RemoteAgentHub } from './agentJournal'
 import { pageOf } from './agentPagination'
-import { describePersistedInteraction, projectInteractionContent } from './agentQueries'
+import { describePersistedInteraction, projectInteractionContent, wireToolCallId } from './agentQueries'
 import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
 import type { RemoteCatalogTracker } from './RemoteCatalogTracker'
 
@@ -23,7 +23,7 @@ export function describeRegistryInteraction(entry: PendingApprovalItem, executio
       interactionId: entry.approvalId,
       revision: String(entry.requestedAt),
       executionId,
-      toolCallId: entry.toolCallId,
+      toolCallId: wireToolCallId(entry.toolCallId),
       status: 'pending'
     },
     entry.toolName,

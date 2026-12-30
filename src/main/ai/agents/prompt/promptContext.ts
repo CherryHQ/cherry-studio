@@ -227,9 +227,9 @@ ${content}
   }
 
   /** The snapshot without its `<agent_identity>` tag: Pi adds the tag to every prompt section itself. */
-  async buildMemoriesContext(agentDataPath: string) {
+  async buildMemoriesContext(agentDataPath: string, options: { includeFacts?: boolean } = {}) {
     const memoryDir = path.join(agentDataPath, 'memory')
-    const memoryEnabled = isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME)
+    const memoryEnabled = options.includeFacts !== false && isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME)
     const hasRealMemoryDirectory = memoryEnabled && (await isRealDirectory(memoryDir))
 
     const [soulPath, userPath, factPath] = await Promise.all([

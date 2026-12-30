@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { getToolName, isToolUIPart } from 'ai'
 
 import { application } from '@application'
+import type { ThreadContextUsage } from '@cherrystudio/agent-runtime'
 import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
@@ -18,16 +19,22 @@ import type { EndpointType, Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isScheduledRunReportPart, readCherryMeta, stripContextHandoffPart } from '@shared/data/types/uiParts'
 
+import {
+  DEFAULT_HANDOFF_MAX_TOKENS,
+  estimateFilePartTokens,
+  evaluateHandoffBudget,
+  type HandoffBudgetDecision
+} from './handoffBudget'
 import type { HistoryDirective } from './sessionTransition'
+import type { RuntimeKind } from './threadOwnership'
 
-export const DEFAULT_HANDOFF_MAX_TOKENS = 16_000
-const MIN_HANDOFF_TOKENS = 2_000
-const MIN_DELTA_HEADROOM_TOKENS = 512
+export { DEFAULT_HANDOFF_MAX_TOKENS }
 const REASONING_HEAD_CHARS = 400
 const REASONING_TAIL_CHARS = 600
 const ERROR_TEXT_MAX_CHARS = 256
 const MAX_HANDOFF_FILE_PARTS = 4
 const MAX_HANDOFF_INLINE_DATA_URL_CHARS = 65_536
+const MAX_MANIFEST_OMITTED_IDS = 50
 const LAZY_HYDRATION_BATCH_SIZE = 24
 const LAZY_HYDRATION_TAIL_CHUNK = 16
 const BUDGET_OMITTED_MARKER = '[Earlier turns omitted due to handoff context budget]'
@@ -50,15 +57,39 @@ export interface ReadSessionHistoryNativeUsage {
   readonly contextWindow?: number
 }
 
+export interface HandoffOmissionManifest {
+  readonly omittedTurnCount: number
+  readonly firstOmittedMessageId: string
+  readonly lastOmittedMessageId: string
+  /** Most recent omitted product message IDs (newest last), capped for downstream readback ergonomics. */
+  readonly omittedMessageIds: readonly string[]
+}
+
+export interface ReadSessionHistoryResult {
+  readonly parts: CherryMessagePart[]
+  readonly omissionManifest?: HandoffOmissionManifest
+  readonly retainedFileTokens: number
+}
+
 export interface ReadSessionHistoryOptions {
   readonly afterMessageId?: string
   readonly maxTokens?: number
+  /** Pre-resolved token budget from `evaluateHandoffBudget` (bypasses fallback budget computation). */
+  readonly resolvedBudgetTokens?: number
+  /** Full budget decision when evaluated upstream by the host admission gate. */
+  readonly budgetDecision?: HandoffBudgetDecision
   /** Target provider and model for dynamic context-window capping and remote token counting. */
   readonly targetModel?: ReadSessionHistoryTargetModel
+  /** Target runtime kind used when computing fresh static overhead fallback. */
+  readonly runtimeKind?: RuntimeKind
   /** Set false to disable outbound provider token-count requests (e.g. local slash commands). */
   readonly allowRemoteCount?: boolean
-  /** Known native context usage for delta mode headroom capping (protects KV cache from compaction). */
+  /** Confirmed runtime context usage snapshot for unified capacity budgeting. */
+  readonly contextUsage?: ThreadContextUsage
+  /** Lightweight native context usage fallback when full ThreadContextUsage is absent. */
   readonly nativeUsage?: ReadSessionHistoryNativeUsage
+  /** Pre-estimated current-turn user input tokens deducted before serializing history. */
+  readonly currentTurnInputTokens?: number
   /** Optional override for authoritative remote token counting (primarily for tests). */
   readonly remoteCountTokens?: (text: string, signal?: AbortSignal) => Promise<number | undefined>
 }
@@ -71,6 +102,7 @@ interface HistoricalAttachmentRef {
 type SerializedPart = Record<string, unknown>
 
 interface SerializedHistoryEntry {
+  readonly messageId?: string
   readonly role: string
   readonly status: string
   readonly parts: readonly SerializedPart[]
@@ -153,9 +185,11 @@ function makeSerializedEntry(
   status: string,
   parts: readonly SerializedPart[],
   attachments: readonly HistoricalAttachmentRef[],
-  files: readonly FileUIPart[] = []
+  files: readonly FileUIPart[] = [],
+  messageId?: string
 ): SerializedHistoryEntry {
   return {
+    ...(messageId !== undefined ? { messageId } : {}),
     role,
     status,
     parts,
@@ -227,7 +261,7 @@ function serializeHistoryRow(row: StoredPathRow): SerializedHistoryEntry | undef
             part.type === 'text' && Boolean(matchImportedToolText(part.text))
         )
         .map((part) => ({ type: 'text', text: part.text }))
-      if (parts.length > 0) return makeSerializedEntry('tool', row.status, parts, [])
+      if (parts.length > 0) return makeSerializedEntry('tool', row.status, parts, [], [], row.id)
     }
     return undefined
   }
@@ -280,7 +314,7 @@ function serializeHistoryRow(row: StoredPathRow): SerializedHistoryEntry | undef
       })
     }
   }
-  return makeSerializedEntry(row.role, row.status, parts, attachments, files)
+  return makeSerializedEntry(row.role, row.status, parts, attachments, files, row.id)
 }
 
 function compactToolPart(part: SerializedPart): SerializedPart {
@@ -298,9 +332,10 @@ function truncateTextToTokenBudget(
   role: string,
   status: string,
   maxTokens: number,
-  countTokens: (value: string) => number
+  countTokens: (value: string) => number,
+  messageId?: string
 ): SerializedHistoryEntry | undefined {
-  const build = (value: string) => makeSerializedEntry(role, status, [{ type: 'text', text: value }], [])
+  const build = (value: string) => makeSerializedEntry(role, status, [{ type: 'text', text: value }], [], [], messageId)
   const minEntry = build(CONTENT_TRUNCATED_MARKER)
   if (countTokens(minEntry.line) > maxTokens) return undefined
 
@@ -351,7 +386,8 @@ function truncateTextPartToFit(
       entry.status,
       [...prefixParts, { type: 'text', text: value }],
       entry.attachments,
-      entry.files
+      entry.files,
+      entry.messageId
     )
   const minEntry = build(CONTENT_TRUNCATED_MARKER)
   if (countTokens(minEntry.line) > maxTokens) return undefined
@@ -398,14 +434,21 @@ function fitSingleEntryToBudget(
 
   const withoutReasoning = entry.parts.filter((part) => part.type !== 'reasoning')
   const baseParts = withoutReasoning.length > 0 ? withoutReasoning : entry.parts
-  const step1 = makeSerializedEntry(entry.role, entry.status, baseParts, entry.attachments, entry.files)
+  const step1 = makeSerializedEntry(
+    entry.role,
+    entry.status,
+    baseParts,
+    entry.attachments,
+    entry.files,
+    entry.messageId
+  )
   if (countTokens(step1.line) <= maxTokens) return step1
 
   const markerPart: SerializedPart = { type: 'text', text: MIDDLE_STEPS_OMITTED_MARKER }
   for (const partsSource of [baseParts, baseParts.map(compactToolPart)]) {
     if (partsSource.length <= 1) continue
     const headPart = partsSource[0]
-    const headOnly = makeSerializedEntry(entry.role, entry.status, [headPart, markerPart], [])
+    const headOnly = makeSerializedEntry(entry.role, entry.status, [headPart, markerPart], [], [], entry.messageId)
     const keepHead = countTokens(headOnly.line) <= Math.floor(maxTokens * 0.45)
     const tailStart = keepHead ? 1 : 0
     const tailReversed: SerializedPart[] = []
@@ -415,13 +458,27 @@ function fitSingleEntryToBudget(
         markerPart,
         ...[...tailReversed, partsSource[i]].reverse()
       ]
-      const candidate = makeSerializedEntry(entry.role, entry.status, candidateParts, entry.attachments, entry.files)
+      const candidate = makeSerializedEntry(
+        entry.role,
+        entry.status,
+        candidateParts,
+        entry.attachments,
+        entry.files,
+        entry.messageId
+      )
       if (countTokens(candidate.line) > maxTokens) break
       tailReversed.push(partsSource[i])
     }
     if (tailReversed.length > 0) {
       const keptParts = [...(keepHead ? [headPart] : []), markerPart, ...tailReversed.reverse()]
-      const candidate = makeSerializedEntry(entry.role, entry.status, keptParts, entry.attachments, entry.files)
+      const candidate = makeSerializedEntry(
+        entry.role,
+        entry.status,
+        keptParts,
+        entry.attachments,
+        entry.files,
+        entry.messageId
+      )
       if (countTokens(candidate.line) <= maxTokens) return candidate
     }
     // Never accept a preamble-only result when the final part (e.g. a long concluding report)
@@ -439,7 +496,14 @@ function fitSingleEntryToBudget(
     }
   }
 
-  return truncateTextToTokenBudget(extractEntryFallbackText(step1), entry.role, entry.status, maxTokens, countTokens)
+  return truncateTextToTokenBudget(
+    extractEntryFallbackText(step1),
+    entry.role,
+    entry.status,
+    maxTokens,
+    countTokens,
+    entry.messageId
+  )
 }
 
 function formatAttachmentManifest(attachments: readonly HistoricalAttachmentRef[]): string | undefined {
@@ -466,8 +530,52 @@ function assembleHandoffText(
   return [header, ...bodyLines, ...(manifest ? [manifest] : []), footer].join('\n')
 }
 
-function boundHandoffFiles(files: readonly FileUIPart[]): FileUIPart[] {
-  return files.length <= MAX_HANDOFF_FILE_PARTS ? [...files] : files.slice(-MAX_HANDOFF_FILE_PARTS)
+function boundHandoffFiles(
+  files: readonly FileUIPart[],
+  maxFileTokens?: number
+): { files: FileUIPart[]; tokens: number } {
+  const recent = files.length <= MAX_HANDOFF_FILE_PARTS ? [...files] : files.slice(-MAX_HANDOFF_FILE_PARTS)
+  if (recent.length === 0) return { files: [], tokens: 0 }
+  const costs = recent.map((file) => estimateFilePartTokens(file))
+  let total = costs.reduce((sum, cost) => sum + cost, 0)
+  if (maxFileTokens === undefined || total <= maxFileTokens) {
+    return { files: recent, tokens: total }
+  }
+  // Drop oldest retained file parts first when tight budgets cannot hold all historical image tokens.
+  let start = 0
+  while (start < recent.length && total > maxFileTokens) {
+    total -= costs[start]
+    start += 1
+  }
+  return { files: recent.slice(start), tokens: total }
+}
+
+function buildOmissionManifest(
+  entries: readonly SerializedHistoryEntry[],
+  keptIndices: ReadonlySet<number>,
+  unloadedMiddleIds: readonly string[],
+  unloadedInsertIndex: number
+): HandoffOmissionManifest | undefined {
+  const omittedIds: string[] = []
+  for (let i = 0; i < entries.length; i += 1) {
+    if (i === unloadedInsertIndex) {
+      omittedIds.push(...unloadedMiddleIds)
+    }
+    if (!keptIndices.has(i) && entries[i].messageId) {
+      omittedIds.push(entries[i].messageId!)
+    }
+  }
+  if (unloadedInsertIndex >= entries.length) {
+    omittedIds.push(...unloadedMiddleIds)
+  }
+  if (omittedIds.length === 0) return undefined
+  return {
+    omittedTurnCount: omittedIds.length,
+    firstOmittedMessageId: omittedIds[0],
+    lastOmittedMessageId: omittedIds[omittedIds.length - 1],
+    omittedMessageIds:
+      omittedIds.length <= MAX_MANIFEST_OMITTED_IDS ? omittedIds : omittedIds.slice(-MAX_MANIFEST_OMITTED_IDS)
+  }
 }
 
 function fitEntriesToBudget(
@@ -477,10 +585,22 @@ function fitEntriesToBudget(
   tokenBudget: number,
   countTokens: (value: string) => number,
   preserveHead: boolean,
-  hasUnloadedMiddle: boolean
-): { text: string; trimmed: boolean; files: FileUIPart[] } {
+  unloadedMiddleIds: readonly string[],
+  unloadedInsertIndex: number
+): {
+  text: string
+  trimmed: boolean
+  files: FileUIPart[]
+  retainedFileTokens: number
+  omissionManifest?: HandoffOmissionManifest
+} {
+  const hasUnloadedMiddle = unloadedMiddleIds.length > 0
+  const maxFileTokens = Math.max(0, Math.floor(tokenBudget * 0.5))
   const fullAttachments = entries.flatMap((entry) => entry.attachments)
-  const fullFiles = boundHandoffFiles(entries.flatMap((entry) => entry.files))
+  const fullBoundedFiles = boundHandoffFiles(
+    entries.flatMap((entry) => entry.files),
+    maxFileTokens
+  )
   if (!hasUnloadedMiddle) {
     const fullText = assembleHandoffText(
       header,
@@ -489,8 +609,27 @@ function fitEntriesToBudget(
       footer,
       true
     )
-    if (countTokens(fullText) <= tokenBudget) {
-      return { text: fullText, trimmed: false, files: fullFiles }
+    if (countTokens(fullText) + fullBoundedFiles.tokens <= tokenBudget) {
+      return {
+        text: fullText,
+        trimmed: false,
+        files: fullBoundedFiles.files,
+        retainedFileTokens: fullBoundedFiles.tokens
+      }
+    }
+    // If text alone fits, bound historical files into the remaining room before trimming turns.
+    const textTokens = countTokens(fullText)
+    if (textTokens <= tokenBudget) {
+      const fittedFiles = boundHandoffFiles(
+        entries.flatMap((entry) => entry.files),
+        Math.max(0, tokenBudget - textTokens)
+      )
+      return {
+        text: fullText,
+        trimmed: false,
+        files: fittedFiles.files,
+        retainedFileTokens: fittedFiles.tokens
+      }
     }
   }
 
@@ -516,7 +655,7 @@ function fitEntriesToBudget(
     }
   }
 
-  const tailReversed: SerializedHistoryEntry[] = []
+  const tailReversed: Array<{ index: number; entry: SerializedHistoryEntry }> = []
   for (let i = entries.length - 1; i >= tailStartBoundary; i -= 1) {
     const entry = entries[i]
     const cost = countTokens(entry.line) + 1
@@ -525,20 +664,42 @@ function fitEntriesToBudget(
       // just because one turn exceeded the remaining budget — omit its middle instead.
       const shouldShrinkIntoRemaining =
         tailReversed.length === 0 ||
-        (tailReversed.length === 1 && tailReversed[0].role === 'user' && entry.role === 'assistant' && remaining >= 96)
+        (tailReversed.length === 1 &&
+          tailReversed[0].entry.role === 'user' &&
+          entry.role === 'assistant' &&
+          remaining >= 96)
       if (shouldShrinkIntoRemaining && remaining > 1) {
         const shrunk = fitSingleEntryToBudget(entry, remaining - 1, countTokens)
         if (shrunk) {
-          tailReversed.push(shrunk)
+          tailReversed.push({ index: i, entry: shrunk })
           remaining = Math.max(0, remaining - (countTokens(shrunk.line) + 1))
         }
       }
       break
     }
-    tailReversed.push(entry)
+    tailReversed.push({ index: i, entry })
     remaining -= cost
   }
-  const tailEntries = tailReversed.reverse()
+  const tailPairs = tailReversed.reverse()
+
+  const finalize = (
+    text: string,
+    keptPairs: readonly { index: number; entry: SerializedHistoryEntry }[],
+    rawFiles: readonly FileUIPart[]
+  ) => {
+    const keptIndices = new Set<number>()
+    if (headEntry && headIdx >= 0) keptIndices.add(headIdx)
+    for (const pair of keptPairs) keptIndices.add(pair.index)
+    const remainingForFiles = Math.max(0, tokenBudget - countTokens(text))
+    const bounded = boundHandoffFiles(rawFiles, Math.min(maxFileTokens, remainingForFiles))
+    return {
+      text,
+      trimmed: true,
+      files: bounded.files,
+      retainedFileTokens: bounded.tokens,
+      omissionManifest: buildOmissionManifest(entries, keptIndices, unloadedMiddleIds, unloadedInsertIndex)
+    }
+  }
 
   const bodyLines: string[] = []
   const keptAttachments: HistoricalAttachmentRef[] = []
@@ -549,65 +710,67 @@ function fitEntriesToBudget(
     keptFiles.push(...headEntry.files)
   }
   bodyLines.push(BUDGET_OMITTED_MARKER)
-  for (const entry of tailEntries) {
+  for (const { entry } of tailPairs) {
     bodyLines.push(entry.line)
     keptAttachments.push(...entry.attachments)
     keptFiles.push(...entry.files)
   }
-  const boundedFiles = boundHandoffFiles(keptFiles)
 
   const withAttachments = assembleHandoffText(header, bodyLines, keptAttachments, footer, true)
   if (countTokens(withAttachments) <= tokenBudget) {
-    return { text: withAttachments, trimmed: true, files: boundedFiles }
+    return finalize(withAttachments, tailPairs, keptFiles)
   }
   const withoutAttachments = assembleHandoffText(header, bodyLines, keptAttachments, footer, false)
   if (countTokens(withoutAttachments) <= tokenBudget) {
-    return { text: withoutAttachments, trimmed: true, files: boundedFiles }
+    return finalize(withoutAttachments, tailPairs, keptFiles)
   }
   // Final safety guard: trim tail entries from oldest to newest until the exact assembled text fits.
-  const trimmedTail = [...tailEntries]
+  const trimmedTail = [...tailPairs]
   while (trimmedTail.length > 0) {
     trimmedTail.shift()
-    const nextLines = [...(headEntry ? [headEntry.line] : []), BUDGET_OMITTED_MARKER, ...trimmedTail.map((e) => e.line)]
+    const nextLines = [
+      ...(headEntry ? [headEntry.line] : []),
+      BUDGET_OMITTED_MARKER,
+      ...trimmedTail.map((pair) => pair.entry.line)
+    ]
     const candidate = assembleHandoffText(header, nextLines, [], footer, false)
     if (countTokens(candidate) <= tokenBudget) {
-      const survivingFiles = boundHandoffFiles([
-        ...(headEntry ? headEntry.files : []),
-        ...trimmedTail.flatMap((entry) => entry.files)
-      ])
-      return { text: candidate, trimmed: true, files: survivingFiles }
+      const survivingFiles = [...(headEntry ? headEntry.files : []), ...trimmedTail.flatMap((pair) => pair.entry.files)]
+      return finalize(candidate, trimmedTail, survivingFiles)
     }
   }
-  return { text: assembleHandoffText(header, [BUDGET_OMITTED_MARKER], [], footer, false), trimmed: true, files: [] }
+  const emptyKept = new Set<number>()
+  return {
+    text: assembleHandoffText(header, [BUDGET_OMITTED_MARKER], [], footer, false),
+    trimmed: true,
+    files: [],
+    retainedFileTokens: 0,
+    omissionManifest: buildOmissionManifest(entries, emptyKept, unloadedMiddleIds, unloadedInsertIndex)
+  }
 }
 
 export function resolveHandoffTokenBudget(isDelta: boolean, options?: ReadSessionHistoryOptions): number {
-  let budget = Math.max(0, options?.maxTokens ?? DEFAULT_HANDOFF_MAX_TOKENS)
-  const contextWindow =
-    options?.nativeUsage?.contextWindow ??
-    (options?.targetModel ? resolveAgentContextWindow(options.targetModel.model) : undefined)
-  if (typeof contextWindow === 'number' && Number.isFinite(contextWindow) && contextWindow > 0) {
-    const windowCap = Math.min(contextWindow, Math.max(MIN_HANDOFF_TOKENS, Math.floor(contextWindow * 0.25)))
-    budget = Math.min(budget, windowCap)
-
-    if (
-      isDelta &&
-      typeof options?.nativeUsage?.usedTokens === 'number' &&
-      Number.isFinite(options.nativeUsage.usedTokens) &&
-      options.nativeUsage.usedTokens >= 0
-    ) {
-      const used = options.nativeUsage.usedTokens
-      // Keep delta injection below the 80% compaction threshold when possible so native KV cache survives,
-      // while always retaining a positive floor so pending deltas are never silently dropped before auto-compact.
-      const turnReserve = Math.min(2_000, Math.floor(contextWindow * 0.05))
-      const headroom =
-        used >= Math.floor(contextWindow * 0.9)
-          ? Math.max(MIN_DELTA_HEADROOM_TOKENS, Math.floor(contextWindow * 0.95) - used)
-          : Math.max(MIN_DELTA_HEADROOM_TOKENS, Math.floor(contextWindow * 0.8) - used - turnReserve)
-      budget = Math.min(budget, headroom)
-    }
+  if (typeof options?.resolvedBudgetTokens === 'number' && Number.isFinite(options.resolvedBudgetTokens)) {
+    return Math.max(0, Math.floor(options.resolvedBudgetTokens))
   }
-  return budget
+  if (options?.budgetDecision) {
+    const budget =
+      isDelta && options.budgetDecision.mode === 'rollover-fresh'
+        ? options.budgetDecision.existingThreadBudget
+        : options.budgetDecision.tokenBudget
+    return Math.max(0, Math.floor(budget))
+  }
+  const modelContextWindow = options?.targetModel ? resolveAgentContextWindow(options.targetModel.model) : undefined
+  const decision = evaluateHandoffBudget({
+    mode: isDelta ? 'delta' : 'fresh',
+    modelContextWindow,
+    maxTokensCap: options?.maxTokens ?? DEFAULT_HANDOFF_MAX_TOKENS,
+    contextUsage: options?.contextUsage,
+    nativeUsage: options?.nativeUsage,
+    runtimeKind: options?.runtimeKind,
+    currentTurnInputTokens: options?.currentTurnInputTokens
+  })
+  return isDelta && decision.mode === 'rollover-fresh' ? decision.existingThreadBudget : decision.tokenBudget
 }
 
 function hydrateAndSerializeCandidates(
@@ -616,13 +779,13 @@ function hydrateAndSerializeCandidates(
   tokenBudget: number,
   countTokens: (value: string) => number,
   preserveFirstUser: boolean
-): { entries: SerializedHistoryEntry[]; hasUnloadedMiddle: boolean } {
+): { entries: SerializedHistoryEntry[]; unloadedMiddleIds: string[]; unloadedInsertIndex: number } {
   if (candidates.length <= LAZY_HYDRATION_BATCH_SIZE) {
     const hydrated = hydrateAgentSessionMessageRowsTx(db, [...candidates])
     const entries = hydrated
       .map(serializeHistoryRow)
       .filter((entry): entry is SerializedHistoryEntry => entry !== undefined)
-    return { entries, hasUnloadedMiddle: false }
+    return { entries, unloadedMiddleIds: [], unloadedInsertIndex: 0 }
   }
 
   const headIndex = preserveFirstUser ? candidates.findIndex((row) => row.role === 'user') : -1
@@ -651,18 +814,19 @@ function hydrateAndSerializeCandidates(
     cursor = start
   }
 
+  const unloadedMiddleIds = cursor > minTailIndex ? candidates.slice(minTailIndex, cursor).map((row) => row.id) : []
   const entries = [...(headEntry ? [headEntry] : []), ...tailEntriesReversed.reverse()]
-  return { entries, hasUnloadedMiddle: cursor > minTailIndex }
+  return { entries, unloadedMiddleIds, unloadedInsertIndex: headEntry ? 1 : 0 }
 }
 
-/** Reuse product history before native input, or read a delta slice after `afterMessageId`. */
-export async function readSessionHistory(
+/** Reuse product history with structured omission metadata for downstream readback tools. */
+export async function readSessionHistoryWithManifest(
   sessionId: string,
   beforeMessageId: string,
   contextId?: string,
   includeBoundary = false,
   options?: ReadSessionHistoryOptions
-): Promise<CherryMessagePart[] | undefined> {
+): Promise<ReadSessionHistoryResult | undefined> {
   const isDelta = options?.afterMessageId !== undefined
   if (!isDelta && contextId && messages.hasContextModelInput(sessionId, contextId)) return
   const db = application.get('DbService').getDb()
@@ -724,9 +888,10 @@ export async function readSessionHistory(
 
   const hydrated = candidates.length
     ? hydrateAndSerializeCandidates(db, candidates, tokenBudget, counter.localCount, !isDelta && !checkpointEntry)
-    : { entries: [] as SerializedHistoryEntry[], hasUnloadedMiddle: false }
+    : { entries: [] as SerializedHistoryEntry[], unloadedMiddleIds: [] as string[], unloadedInsertIndex: 0 }
   const entries = checkpointEntry ? [checkpointEntry, ...hydrated.entries] : hydrated.entries
-  const hasUnloadedMiddle = hydrated.hasUnloadedMiddle
+  const unloadedMiddleIds = hydrated.unloadedMiddleIds
+  const unloadedInsertIndex = checkpointEntry ? hydrated.unloadedInsertIndex + 1 : hydrated.unloadedInsertIndex
   if (!entries.length) return
 
   const header = isDelta ? DELTA_HISTORY_HEADER : FULL_HISTORY_HEADER
@@ -742,14 +907,18 @@ export async function readSessionHistory(
     tokenBudget,
     counter.localCount,
     preserveHead,
-    hasUnloadedMiddle
+    unloadedMiddleIds,
+    unloadedInsertIndex
   )
   const localTokens = counter.localCount(fitted.text)
 
-  if (counter.remoteCount && (fitted.trimmed || localTokens > Math.floor(tokenBudget * 0.5))) {
+  if (
+    counter.remoteCount &&
+    (fitted.trimmed || localTokens + fitted.retainedFileTokens > Math.floor(tokenBudget * 0.5))
+  ) {
     const remoteTokens = await counter.remoteCount(fitted.text)
     if (remoteTokens !== undefined) {
-      if (remoteTokens > tokenBudget) {
+      if (remoteTokens + fitted.retainedFileTokens > tokenBudget) {
         const scale = (remoteTokens / Math.max(1, localTokens)) * 1.03
         fitted = fitEntriesToBudget(
           entries,
@@ -758,10 +927,14 @@ export async function readSessionHistory(
           tokenBudget,
           (text) => Math.ceil(counter.localCount(text) * scale),
           preserveHead,
-          hasUnloadedMiddle
+          unloadedMiddleIds,
+          unloadedInsertIndex
         )
       }
-    } else if (counter.fallbackScale > 1 && Math.ceil(localTokens * counter.fallbackScale) > tokenBudget) {
+    } else if (
+      counter.fallbackScale > 1 &&
+      Math.ceil(localTokens * counter.fallbackScale) + fitted.retainedFileTokens > tokenBudget
+    ) {
       fitted = fitEntriesToBudget(
         entries,
         header,
@@ -769,13 +942,14 @@ export async function readSessionHistory(
         tokenBudget,
         (text) => Math.ceil(counter.localCount(text) * counter.fallbackScale),
         preserveHead,
-        hasUnloadedMiddle
+        unloadedMiddleIds,
+        unloadedInsertIndex
       )
     }
   } else if (
     !counter.remoteCount &&
     counter.fallbackScale > 1 &&
-    Math.ceil(localTokens * counter.fallbackScale) > tokenBudget
+    Math.ceil(localTokens * counter.fallbackScale) + fitted.retainedFileTokens > tokenBudget
   ) {
     fitted = fitEntriesToBudget(
       entries,
@@ -784,11 +958,50 @@ export async function readSessionHistory(
       tokenBudget,
       (text) => Math.ceil(counter.localCount(text) * counter.fallbackScale),
       preserveHead,
-      hasUnloadedMiddle
+      unloadedMiddleIds,
+      unloadedInsertIndex
     )
   }
 
-  return [{ type: 'text', text: fitted.text }, ...fitted.files]
+  return {
+    parts: [{ type: 'text', text: fitted.text }, ...fitted.files],
+    ...(fitted.omissionManifest ? { omissionManifest: fitted.omissionManifest } : {}),
+    retainedFileTokens: fitted.retainedFileTokens
+  }
+}
+
+/** Reuse product history before native input, or read a delta slice after `afterMessageId`. */
+export async function readSessionHistory(
+  sessionId: string,
+  beforeMessageId: string,
+  contextId?: string,
+  includeBoundary = false,
+  options?: ReadSessionHistoryOptions
+): Promise<CherryMessagePart[] | undefined> {
+  const result = await readSessionHistoryWithManifest(sessionId, beforeMessageId, contextId, includeBoundary, options)
+  return result?.parts
+}
+
+/** Read history parts and omission metadata explicitly directed by the turn handover contract. */
+export async function readHistoryForDirectiveWithManifest(
+  sessionId: string,
+  beforeMessageId: string,
+  directive: HistoryDirective,
+  contextId?: string,
+  options?: Omit<ReadSessionHistoryOptions, 'afterMessageId' | 'maxTokens'>
+): Promise<ReadSessionHistoryResult | undefined> {
+  if (directive.kind === 'none') return undefined
+  if (directive.kind === 'delta') {
+    return readSessionHistoryWithManifest(sessionId, beforeMessageId, contextId, false, {
+      ...options,
+      afterMessageId: directive.afterMessageId,
+      maxTokens: directive.maxTokens
+    })
+  }
+  return readSessionHistoryWithManifest(sessionId, beforeMessageId, contextId, false, {
+    ...options,
+    maxTokens: directive.maxTokens
+  })
 }
 
 /** Read history parts explicitly directed by the turn handover contract. */
@@ -800,15 +1013,6 @@ export async function readHistoryForDirective(
   options?: Omit<ReadSessionHistoryOptions, 'afterMessageId' | 'maxTokens'>
 ): Promise<CherryMessagePart[] | undefined> {
   if (directive.kind === 'none') return undefined
-  if (directive.kind === 'delta') {
-    return readSessionHistory(sessionId, beforeMessageId, contextId, false, {
-      ...options,
-      afterMessageId: directive.afterMessageId,
-      maxTokens: directive.maxTokens
-    })
-  }
-  return readSessionHistory(sessionId, beforeMessageId, contextId, false, {
-    ...options,
-    maxTokens: directive.maxTokens
-  })
+  const result = await readHistoryForDirectiveWithManifest(sessionId, beforeMessageId, directive, contextId, options)
+  return result?.parts
 }

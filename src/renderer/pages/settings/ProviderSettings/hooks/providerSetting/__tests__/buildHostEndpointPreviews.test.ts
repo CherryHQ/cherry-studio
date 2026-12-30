@@ -382,3 +382,73 @@ describe('Anthropic endpoint preview', () => {
     expect(anthropicHostPreview).toBe(expected)
   })
 })
+
+describe('Trailing-# full endpoint preview (#30331)', () => {
+  const deepseekProvider: Parameters<typeof buildHostEndpointPreviews>[0]['provider'] = {
+    id: 'deepseek',
+    presetProviderId: 'deepseek',
+    name: 'DeepSeek',
+    authType: 'api-key',
+    apiKeys: [],
+    reportsActualCost: false,
+    isEnabled: true,
+    settings: {},
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://api.deepseek.com',
+        adapterFamily: 'deepseek'
+      }
+    }
+  }
+
+  it.each([
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.deepseek.com/v1/chat/completions#',
+      'https://api.deepseek.com/v1/chat/completions'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.deepseek.com/chat/completions#',
+      'https://api.deepseek.com/chat/completions'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.deepseek.com/v1/chat/completions/# ',
+      'https://api.deepseek.com/v1/chat/completions'
+    ],
+    [ENDPOINT_TYPE.OPENAI_RESPONSES, 'https://api.openai.com/v1/responses#', 'https://api.openai.com/v1/responses'],
+    [
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      'https://api.anthropic.com/v1/messages#',
+      'https://api.anthropic.com/v1/messages'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.example.com/custom#',
+      'https://api.example.com/custom/chat/completions'
+    ]
+  ])('does not duplicate the %s endpoint segment for %s', (primaryEndpoint, apiHost, expected) => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: deepseekProvider,
+      primaryEndpoint,
+      apiHost,
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe(expected)
+  })
+
+  it('does not duplicate /messages on anthropicHostPreview for a trailing-# full endpoint', () => {
+    const { anthropicHostPreview } = buildHostEndpointPreviews({
+      provider: deepseekProvider,
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      apiHost: 'https://api.deepseek.com',
+      anthropicApiHost: 'https://api.deepseek.com/anthropic/v1/messages#',
+      providerAnthropicHost: ''
+    })
+
+    expect(anthropicHostPreview).toBe('https://api.deepseek.com/anthropic/v1/messages')
+  })
+})

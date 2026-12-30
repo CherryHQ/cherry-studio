@@ -103,6 +103,20 @@ describe('useWebSearchProviderCheck', () => {
     expect(result.current.checking).toBe(false)
   })
 
+  it('points to the shared Exa key when the free ExaMCP quota runs out', async () => {
+    ipcRequestMock.mockRejectedValueOnce(new IpcError('WEB_SEARCH_EXA_MCP_KEY_REQUIRED', 'Set x-api-key'))
+    const { result } = renderHook(() =>
+      useWebSearchProviderCheck({ provider: { ...tavilyProvider, id: 'exa-mcp' }, capability: 'searchKeywords' })
+    )
+    await act(async () => {
+      await result.current.checkProvider()
+    })
+    expect(toast.error).toHaveBeenCalledWith({
+      title: 'Verification failed',
+      description: expect.stringContaining('Exa settings')
+    })
+  })
+
   it('shows a localized reason when Querit returns a malformed status', async () => {
     const i18n = getI18n()
     await i18n.changeLanguage('zh')

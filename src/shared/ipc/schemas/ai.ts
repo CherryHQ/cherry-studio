@@ -496,6 +496,7 @@ export const aiRequestSchemas = {
   'ai.provider.model.check': defineRoute({
     input: z.strictObject({
       ...aiRequestShape,
+      keyId: z.string().min(1).optional(),
       apiKeyOverride: z.string().optional(),
       timeout: z.number().optional()
     }),

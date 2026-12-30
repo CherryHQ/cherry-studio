@@ -49,7 +49,9 @@ import type { AgentTaskEventPartData, RuntimeStatusPartData } from '@shared/data
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import type { LocalLaunchTarget } from '../agentSession/localContext'
+import type { AttachedLocalSkillDescriptor } from '../mcp/servers/localAgentSkillsServer'
 import type { RuntimeForkInput, RuntimeForkResult } from './fork'
+import type { LocalAgentSkillMountResult } from './localAgentSkillMount'
 import type { RuntimeWorkspaceRelocation } from './workspaceRelocation'
 
 export interface UnavailableNativeContext {
@@ -168,7 +170,13 @@ export interface AgentRuntimeConnectInput {
 export interface LocalRuntimeConnectInput extends AgentRuntimeConnectInput {
   localTarget: LocalLaunchTarget
   systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+  allowSystemPromptFallback?: boolean
   additionalDirectories?: readonly string[]
+  attachedSkills?: readonly AttachedLocalSkillDescriptor[]
+  localSkillMount?: LocalAgentSkillMountResult
+  useSkillBridge?: boolean
+  profileSignature?: string
+  profileSignatureWithoutFact?: string
 }
 
 export interface AgentRuntimeUserInput {
@@ -515,6 +523,12 @@ export interface RuntimeCommandContext {
   branchHead?: string
 }
 
+export interface ValidateSessionOptions {
+  useAgentDefaultModel?: boolean
+  /** Explicitly retry a cached runtime-installation error (e.g. user-triggered retry). Defaults to false. */
+  retryRuntime?: boolean
+}
+
 export interface AgentSessionRuntimeDriver {
   readonly supportsShellTaskContinuation?: boolean
   readonly type: string
@@ -540,8 +554,9 @@ export interface AgentSessionRuntimeDriver {
    * served (e.g. workspace path missing, credentials absent). Hosts call
    * this before `connect()` instead of hard-coding driver-specific guards.
    * `useAgentDefaultModel` selects the Agent default for preflight.
+   * `retryRuntime` opts into retrying a cached runtime-installation error (defaults to false).
    */
-  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): void | Promise<void>
+  validateSession(session: AgentSessionEntity, opts?: ValidateSessionOptions): void | Promise<void>
   connect(input: AgentRuntimeConnectInput): Promise<AgentRuntimeConnection>
   /**
    * Notified when a session goes idle and its runtime is torn down. Lets a

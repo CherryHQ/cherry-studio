@@ -7,6 +7,7 @@ import { loggerService } from '@logger'
 import {
   buildLaunchOverlay,
   type OverlayFile,
+  type OverlayLink,
   reclaimLaunchOverlays,
   reconcileLaunchOverlay
 } from '@main/ai/runtime/cli/launchOverlay'
@@ -40,12 +41,16 @@ export class LocalAgentOverlayService extends BaseService {
     await Promise.allSettled([...this.live.keys()].map((dir) => this.release(dir)))
   }
 
-  /** A launch home sharing `realHome`'s entries plus `files`; without `realHome` it is a private directory. */
-  async create(realHome: string | undefined, files: readonly OverlayFile[]): Promise<LaunchOverlay> {
+  /** A launch home sharing `realHome`'s entries plus `files` and `links`; without `realHome` it is a private directory. */
+  async create(
+    realHome: string | undefined,
+    files: readonly OverlayFile[],
+    links: readonly OverlayLink[] = []
+  ): Promise<LaunchOverlay> {
     const dir = path.join(application.getPath('feature.agents.launch_overlays'), uuidv4())
     this.live.set(dir, undefined)
     try {
-      const home = await buildLaunchOverlay(dir, realHome, files)
+      const home = await buildLaunchOverlay(dir, realHome, files, links)
       return { home, dispose: () => this.release(dir) }
     } catch (error) {
       await this.release(dir)

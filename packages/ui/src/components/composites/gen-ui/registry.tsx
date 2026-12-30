@@ -46,6 +46,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { Chart } from '../chart'
 import { useGenUi } from './context'
+import { GenUiIcon } from './gen-ui-icon'
 import { genUiIcons } from './icons'
 import { GenUiImage } from './image'
 
@@ -343,9 +344,10 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       )
     },
     Icon: ({ props }) => {
-      const Glyph = genUiIcons[props.symbol ?? props.name]
       return (
-        <Glyph
+        <GenUiIcon
+          symbol={props.symbol}
+          fallback={genUiIcons[props.name]}
           aria-hidden
           size={ICON_SIZE[props.size]}
           className={cn(

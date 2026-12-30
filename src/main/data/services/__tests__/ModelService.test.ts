@@ -39,6 +39,7 @@ import {
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { createUniqueModelId, MODEL_CAPABILITY, ModelSchema, type RuntimeReasoning } from '@shared/data/types/model'
+import { isVisionModel } from '@shared/utils/model'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
@@ -3043,6 +3044,54 @@ describe('ModelService.reconcileForProvider', () => {
 
   beforeEach(() => {
     resolveModelMock.mockClear()
+  })
+
+  it('persists newly discovered Ollama vision alongside current settings and respects saved modality choices', () => {
+    dbh.db
+      .insert(userProviderTable)
+      .values([providerRow('ollama', 'Ollama'), providerRow('other', 'Other')])
+      .run()
+    const saved = modelRow('ollama', 'local:latest', {
+      name: 'My model',
+      contextWindow: 8192,
+      notes: 'My settings',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const optedOut = modelRow('ollama', 'text:latest')
+    const preset = modelRow('ollama', 'preset:latest', { presetModelId: 'preset' })
+    const other = modelRow('other', 'local:latest')
+    const missing = modelRow('ollama', 'missing:latest')
+    dbh.db.insert(userModelTable).values([saved, optedOut, preset, other, missing]).run()
+    modelService.update('ollama', optedOut.modelId, { inputModalities: [] })
+    expect(isVisionModel(modelService.getByKey('ollama', saved.modelId))).toBe(false)
+    const sync = () =>
+      modelService.reconcileForProvider('ollama', {
+        toAdd: [],
+        toRemove: [],
+        ollamaVisionIds: [saved.id, optedOut.id, preset.id, 'ollama::new:latest']
+      })
+    const expected = [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION]
+    expect(sync().find((model) => model.id === saved.id)?.capabilities).toEqual(expected)
+    sync()
+    const restored = modelService.getByKey('ollama', saved.modelId)
+    expect(isVisionModel(restored)).toBe(true)
+    expect(restored).toMatchObject({
+      name: 'My model',
+      contextWindow: 8192,
+      notes: 'My settings',
+      capabilities: expected
+    })
+    const rows = dbh.db.select().from(userModelTable).all()
+    expect(rows).toHaveLength(5)
+    for (const row of rows.filter((row) => row.id !== saved.id)) expect(row.capabilities, row.id).toEqual([])
+  })
+
+  it('ignores vision hints for non-Ollama providers', () => {
+    dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI')).run()
+    const model = modelRow('openai', 'local:latest')
+    dbh.db.insert(userModelTable).values(model).run()
+    modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [], ollamaVisionIds: [model.id] })
+    expect(modelService.getByKey('openai', model.modelId).capabilities).toEqual([])
   })
 
   it('only removes the requested non-default OpenRouter Decisions row', () => {

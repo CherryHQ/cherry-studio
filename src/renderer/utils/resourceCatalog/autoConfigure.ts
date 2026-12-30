@@ -1,5 +1,10 @@
 import * as z from 'zod'
 
+import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
+import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
+import type { LocalAgentBrowserControlMode } from '@shared/ai/localAgent'
+import type { AgentType } from '@shared/data/types/agent'
+import type { InstalledSkill } from '@shared/types/skill'
 import { toAvatarEmoji } from '@shared/utils/emoji'
 
 export type AutoConfigKind = 'assistant' | 'agent'
@@ -69,19 +74,48 @@ function formatCatalog(items: AutoConfigCatalogItem[]): string {
   return items.map((item) => `- ${item.id}: ${item.name}${item.description ? ` — ${item.description}` : ''}`).join('\n')
 }
 
+/** Excludes builtin skills whose backing tool surface is unavailable or disabled on the target Agent. */
+export function filterWizardSkillsForAgent<T extends Pick<InstalledSkill, 'source' | 'folderName'>>(
+  skills: readonly T[],
+  agentType: AgentType,
+  disabledTools: readonly string[] = [],
+  localRuntime?: { presetId?: string; browserControl?: LocalAgentBrowserControlMode } | null
+): T[] {
+  const supportsComputerUse = agentType !== 'local'
+  const supportsBrowser =
+    agentType !== 'local' ||
+    localRuntime == null ||
+    resolveEffectiveLocalRuntimeCapabilities(localRuntime).supportsBrowserMcp
+  const browserDisabled = !supportsBrowser || disabledTools.includes(BROWSER_TOOL_GROUP)
+  return skills.filter((skill) => {
+    if (skill.source !== 'builtin') return true
+    const folder = (skill.folderName ?? '').toLowerCase()
+    if (folder === 'cherry-computer' && !supportsComputerUse) return false
+    if (folder === 'cherry-browser' && browserDisabled) return false
+    return true
+  })
+}
+
 export function buildAutoConfigInput({
   kind,
+  agentType,
   purpose,
   name,
   catalogs
 }: {
   kind: AutoConfigKind
+  agentType?: AgentType
   purpose: string
   name?: string
   catalogs: AutoConfigCatalogs
 }): string {
   const sections = [
     `Kind: ${kind}`,
+    ...(kind === 'agent' && agentType === 'local'
+      ? [
+          'Runtime: local coding CLI (already provides native shell, file, code execution, and reasoning tools; only attach listed MCP servers or skills clearly required by the specific domain purpose)'
+        ]
+      : []),
     `Purpose: ${purpose.trim() || NONE}`,
     `Preferred name: ${name?.trim() || NONE}`,
     `Knowledge bases:\n${formatCatalog(catalogs.knowledgeBases)}`,

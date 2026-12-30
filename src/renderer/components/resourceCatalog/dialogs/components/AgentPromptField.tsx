@@ -218,7 +218,8 @@ export function AgentPromptField({
   const { t } = useTranslation()
   const [localSection, setLocalSection] = useState<string | null>(null)
   const section = onSectionChange ? (controlledSection ?? null) : localSection
-  const { preview, failed, retry } = useAgentPromptPreview(draft, value, section === null, visible)
+  const isLocal = draft.agentType === 'local'
+  const { preview, failed, retry } = useAgentPromptPreview(draft, value, section === null, !isLocal && visible)
   const setSection = onSectionChange ?? setLocalSection
   const instructions = value || preview?.builtinInstructions || ''
   const resolvedInstructions = useResolvedAgentInstructions(
@@ -269,12 +270,12 @@ export function AgentPromptField({
       </Button>
     )
 
-  if (section === 'instructions') {
+  if (section === 'instructions' || isLocal) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <InstructionsEditor
           label={
-            backButton(t(BLOCK_TITLES.instructions)) ?? (
+            (isLocal ? null : backButton(t(BLOCK_TITLES.instructions))) ?? (
               <span className="truncate text-muted-foreground text-xs">
                 {t('library.config.agent.prompt.instructions_caption')}
               </span>

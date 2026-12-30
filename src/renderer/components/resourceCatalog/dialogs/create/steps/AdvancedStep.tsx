@@ -8,8 +8,10 @@ import { AgentPromptField } from '@renderer/components/resourceCatalog/dialogs/c
 import { settingsPillClassName } from '@renderer/components/resourceCatalog/dialogs/components/EditDialogPages'
 import { ReplyLanguageSelect } from '@renderer/components/resourceCatalog/dialogs/components/ReplyLanguageSelect'
 import { type AgentCreateSettings, normalizeAgentLanguageInput } from '@shared/ai/agentForm'
+import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
 
 import type { ResourceCreateWizardFormValues } from '../types'
+import { SystemPromptStep } from './SystemPromptStep'
 
 type AdvancedStepProps = {
   form: UseFormReturn<ResourceCreateWizardFormValues>
@@ -23,6 +25,7 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
   const previewLanguage = replyLanguageDraft === '' ? '' : normalizeAgentLanguageInput(replyLanguageDraft)
   const [
     agentType,
+    localPresetId,
     modelId,
     name,
     prompt,
@@ -36,6 +39,7 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
     control: form.control,
     name: [
       'agentType',
+      'localPresetId',
       'modelId',
       'name',
       'prompt',
@@ -47,6 +51,8 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
       'languageCustom'
     ]
   })
+  const showEnvVars =
+    agentType !== 'local' || resolveEffectiveLocalRuntimeCapabilities({ presetId: localPresetId }).supportsTurnEnvVars
   const patch = (values: Partial<AgentCreateSettings>) => {
     for (const [key, value] of Object.entries(values)) {
       form.setValue(key as keyof AgentCreateSettings, value, { shouldDirty: true })
@@ -55,24 +61,28 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
 
   return (
     <div className="flex flex-col gap-5">
-      <AgentPromptField
-        value={prompt}
-        onChange={(value) => form.setValue('prompt', value, { shouldDirty: true })}
-        name={name}
-        modelId={modelId}
-        portalContainer={portalContainer}
-        onNativePromptEnabledChange={(enabled) => patch({ claudeCodeNativePromptEnabled: enabled })}
-        draft={{
-          agentType,
-          claudeCodeNativePromptEnabled,
-          skillIds,
-          disabledTools,
-          knowledgeBaseIds,
-          languageMode: previewLanguage === null ? languageMode : 'custom',
-          languageCustom: previewLanguage ?? languageCustom
-        }}
-        heading={<h3 className="-mb-2 font-medium text-foreground text-sm">{t('library.config.prompt.label')}</h3>}
-      />
+      {agentType === 'local' ? (
+        <SystemPromptStep form={form} portalContainer={portalContainer} fill={false} />
+      ) : (
+        <AgentPromptField
+          value={prompt}
+          onChange={(value) => form.setValue('prompt', value, { shouldDirty: true })}
+          name={name}
+          modelId={modelId}
+          portalContainer={portalContainer}
+          onNativePromptEnabledChange={(enabled) => patch({ claudeCodeNativePromptEnabled: enabled })}
+          draft={{
+            agentType,
+            claudeCodeNativePromptEnabled,
+            skillIds,
+            disabledTools,
+            knowledgeBaseIds,
+            languageMode: previewLanguage === null ? languageMode : 'custom',
+            languageCustom: previewLanguage ?? languageCustom
+          }}
+          heading={<h3 className="-mb-2 font-medium text-foreground text-sm">{t('library.config.prompt.label')}</h3>}
+        />
+      )}
       {/* Same row as the edit window: name left, compact select right, "Other language…" input below. */}
       <div className="grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-xl border border-border-subtle px-3 py-2.5 [&>input]:col-span-2 [&>input]:mt-2">
         <span className="text-foreground text-sm">{t('library.config.agent.field.language.label')}</span>
@@ -84,29 +94,31 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
           triggerClassName={cn(settingsPillClassName, 'w-auto')}
         />
       </div>
-      <FormField
-        control={form.control}
-        name="envVarsText"
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel className="gap-1.5">
-              {t('library.config.agent.field.env_vars.label')}
-              <span className="font-normal text-muted-foreground text-xs">
-                {t('library.config.agent.field.env_vars.help')}
-              </span>
-            </FormLabel>
-            <FormControl>
-              <Textarea.Input
-                value={field.value}
-                onValueChange={field.onChange}
-                placeholder={t('library.config.agent.field.env_vars.placeholder')}
-                rows={4}
-                className="min-h-24 font-mono text-xs md:text-xs"
-              />
-            </FormControl>
-          </FormItem>
-        )}
-      />
+      {showEnvVars ? (
+        <FormField
+          control={form.control}
+          name="envVarsText"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="gap-1.5">
+                {t('library.config.agent.field.env_vars.label')}
+                <span className="font-normal text-muted-foreground text-xs">
+                  {t('library.config.agent.field.env_vars.help')}
+                </span>
+              </FormLabel>
+              <FormControl>
+                <Textarea.Input
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  placeholder={t('library.config.agent.field.env_vars.placeholder')}
+                  rows={4}
+                  className="min-h-24 font-mono text-xs md:text-xs"
+                />
+              </FormControl>
+            </FormItem>
+          )}
+        />
+      ) : null}
     </div>
   )
 }

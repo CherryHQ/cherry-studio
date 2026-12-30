@@ -1,14 +1,16 @@
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { makeModel } from '@main/ai/__tests__/fixtures/model'
 import { makeProvider } from '@main/ai/__tests__/fixtures/provider'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
-const mocks = vi.hoisted(() => ({ resolveGatewayModelAddress: vi.fn(), tryRemoteAnthropicCount: vi.fn() }))
+const mocks = vi.hoisted(() => ({ resolveGatewayModelAddress: vi.fn(), providerToAiSdkConfig: vi.fn() }))
 
 vi.mock('../../utils/models', () => ({ resolveGatewayModelAddress: mocks.resolveGatewayModelAddress }))
-vi.mock('../remoteAnthropicCount', () => ({ tryRemoteAnthropicCount: mocks.tryRemoteAnthropicCount }))
+vi.mock('@main/ai/provider/config', () => ({ providerToAiSdkConfig: mocks.providerToAiSdkConfig }))
 vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }
 }))
@@ -48,9 +50,18 @@ const textModel = makeModel({ capabilities: [] })
 
 beforeEach(() => {
   vi.clearAllMocks()
-  // Remote unavailable by default → every test exercises the local estimator.
-  mocks.tryRemoteAnthropicCount.mockResolvedValue(undefined)
+  MockMainPreferenceServiceUtils.resetMocks()
+  // Missing credentials exercise the local estimator unless a test supplies a transport.
+  mocks.providerToAiSdkConfig.mockResolvedValue({ providerSettings: {} })
 })
+
+function enableRemoteCount() {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json({ input_tokens: 999 }))
+  mocks.providerToAiSdkConfig.mockResolvedValue({
+    providerSettings: { baseURL: 'https://api.invalid/v1', apiKey: 'test-key', fetch }
+  })
+  return fetch
+}
 
 describe('estimateAnthropicRequestTokens', () => {
   it('resolves an internal Work token-count request through the agent route', async () => {
@@ -60,6 +71,30 @@ describe('estimateAnthropicRequestTokens', () => {
 
     expect(mocks.resolveGatewayModelAddress).toHaveBeenCalledWith('p:m', true)
   })
+
+  it.each(['fail-open', 'fail-closed'] as const)(
+    'counts protected messages and system text locally in %s mode',
+    async (failureMode) => {
+      resolveTo(textModel)
+      const fetch = enableRemoteCount()
+      const request = {
+        ...body([{ role: 'user', content: 'private@example.com' }]),
+        system: 'Contact admin@example.com'
+      }
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.redaction.settings', {
+        ...DEFAULT_REDACTION_SETTINGS,
+        enabled: true,
+        failureMode
+      })
+
+      const count = await estimateAnthropicRequestTokens(request)
+      const longer = await estimateAnthropicRequestTokens({ ...request, system: request.system.repeat(30) })
+
+      expect(fetch).not.toHaveBeenCalled()
+      expect(count).toBeGreaterThan(0)
+      expect(longer).toBeGreaterThan(count)
+    }
+  )
 
   it('#17079: a base64 image nested in tool_result costs its image constant, not its base64 length', async () => {
     resolveTo(textModel)
@@ -149,16 +184,18 @@ describe('estimateAnthropicRequestTokens', () => {
   })
 
   it('remote count gets ONE conversion: historical tool_use names match the normalized def names', async () => {
-    resolveTo(textModel) // anthropic dialect → the remote path runs first
+    resolveTo(textModel)
+    const fetch = enableRemoteCount()
     const hugeName = 'bad name!'.repeat(2_000)
     const messages = [
       { role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: hugeName, input: {} }] },
       { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'ok' }] }
     ]
-    await estimateAnthropicRequestTokens(
+    const count = await estimateAnthropicRequestTokens(
       body(messages, [{ name: hugeName, description: 'd', input_schema: { type: 'object' } }])
     )
-    const request = mocks.tryRemoteAnthropicCount.mock.calls[0][0] as {
+    expect(count).toBe(999)
+    const request = JSON.parse(String(fetch.mock.calls[0][1]?.body)) as {
       messages: Array<{ content: Array<{ type: string; name?: string }> }>
       tools: Array<{ name: string }>
     }

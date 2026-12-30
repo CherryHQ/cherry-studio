@@ -1235,6 +1235,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         </div>
       </div>
       <ConfirmDialog
+        guardDismiss
         open={showConflict}
         onOpenChange={(open) => {
           setShowConflict(open)

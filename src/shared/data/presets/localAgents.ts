@@ -75,6 +75,8 @@ export type LocalAgentPreset = (LocalCliAgentPreset | CursorPreset) & {
   skillCommands: LocalAgentSkillCommands
   compactionSummary: CompactionSummaryCapability
   promptSuggestion: PromptSuggestionCapability
+  /** False when the harness explicitly rejects per-session MCP injection (e.g. OpenClaw). */
+  supportsSessionMcp?: boolean
   supportsSessionRestoreCheck?: boolean
   requiresActiveModelForSubscriptionUsage?: boolean
   modelPicker?: z.infer<typeof LocalRuntimeModelPickerCapabilitiesSchema>
@@ -151,7 +153,8 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     ...openClawCli,
     compactionSummary: 'if-reported',
     skillCommands: { source: 'unavailable', reason: 'Gateway ACP exposes no verified Skill command identity' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    supportsSessionMcp: false
   },
   {
     ...dshCli,

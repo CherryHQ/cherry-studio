@@ -73,6 +73,19 @@ beforeEach(() => {
 })
 
 describe('Model handler validation', () => {
+  it('passes discovered vision IDs through reconcile only for the requested provider', async () => {
+    const reconcile = modelHandlers['/providers/:providerId/models:reconcile'].POST
+    const params = { providerId: 'ollama' }
+    const body = { toAdd: [], toRemove: [], ollamaVisionIds: ['ollama::local:latest' as const] }
+    reconcileForProviderMock.mockReturnValueOnce([])
+    await reconcile({ params, body })
+    expect(reconcileForProviderMock).toHaveBeenCalledWith('ollama', body)
+    await expect(
+      reconcile({ params, body: { ...body, ollamaVisionIds: ['other::local:latest'] } })
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
+    expect(reconcileForProviderMock).toHaveBeenCalledTimes(1)
+  })
+
   it('distinguishes setting, omitting, and clearing positive model token limits', () => {
     expect(UpdateModelSchema.parse({ contextWindow: 128_000 })).toEqual({ contextWindow: 128_000 })
     expect(UpdateModelSchema.parse({})).not.toHaveProperty('contextWindow')
