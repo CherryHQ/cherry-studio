@@ -43,7 +43,12 @@ export function initProject(root: string, { name = 'alice.notes', worker, page }
     version: sample.version,
     private: true,
     type: 'module',
-    scripts: { build: 'cherry-plugin build', dev: 'cherry-plugin build --watch', typecheck: 'tsc --noEmit' },
+    scripts: {
+      build: 'cherry-plugin build',
+      dev: 'cherry-plugin build --watch',
+      typecheck: 'tsc --noEmit',
+      release: 'cherry-plugin release'
+    },
     devDependencies: {
       [tool.name]: tool.version,
       [sdk]: tool.dependencies[sdk],
