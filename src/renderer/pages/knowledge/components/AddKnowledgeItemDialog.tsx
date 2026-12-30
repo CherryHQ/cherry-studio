@@ -39,10 +39,16 @@ import type { NoteDraft, NoteItem, NoteSourceMode } from './addKnowledgeItemDial
 
 type ConflictResolution = 'rename' | 'replace'
 
+interface SubmitContext {
+  onOpenChange: (open: boolean) => void
+  submitKnowledgeItems: ReturnType<typeof useAddKnowledgeItems>['submit']
+}
+
 interface PendingConflictState {
   items: KnowledgeAddItemInput[]
   conflicts: KnowledgeAddItemConflict[]
   invalid?: KnowledgeUrlEntry[]
+  submitContext: SubmitContext
 }
 
 interface AddKnowledgeItemDialogProps {
@@ -161,16 +167,17 @@ function createAddKnowledgeItemDialogActions(depsRef: { current: AddKnowledgeIte
   const submitWithStrategy = async (
     items: KnowledgeAddItemInput[],
     conflictStrategy: 'detect' | ConflictResolution,
+    submitContext: SubmitContext,
     invalid?: KnowledgeUrlEntry[],
     session?: number
   ) => {
-    const { sessionRef, setPendingConflict, setUrlAcceptedCount, setUrlValue, submitKnowledgeItems } = depsRef.current
-    const result = await submitKnowledgeItems(items, conflictStrategy)
+    const { sessionRef, setPendingConflict, setUrlAcceptedCount, setUrlValue } = depsRef.current
+    const result = await submitContext.submitKnowledgeItems(items, conflictStrategy)
     if (session !== undefined && session !== sessionRef.current) {
       return
     }
     if (result.status === 'conflicts') {
-      setPendingConflict({ items, invalid, conflicts: result.conflicts })
+      setPendingConflict({ items, invalid, conflicts: result.conflicts, submitContext })
       return
     }
     if (invalid?.length) {
@@ -179,7 +186,7 @@ function createAddKnowledgeItemDialogActions(depsRef: { current: AddKnowledgeIte
       setUrlAcceptedCount(items.length)
       return
     }
-    handleOpenChange(false)
+    submitContext.onOpenChange(false)
   }
 
   const handleSubmit = () => {
@@ -187,18 +194,21 @@ function createAddKnowledgeItemDialogActions(depsRef: { current: AddKnowledgeIte
       activeSource,
       canSubmit,
       isResolvingSubmit,
+      onOpenChange,
       parsedUrls,
       pendingConflict,
       sessionRef,
       setIsResolvingSubmit,
       setSubmitErrorMessage,
       setUrlAcceptedCount,
+      submitKnowledgeItems,
       t
     } = depsRef.current
     if (!canSubmit || isResolvingSubmit || pendingConflict) {
       return
     }
 
+    const submitContext: SubmitContext = { onOpenChange, submitKnowledgeItems }
     const session = activeSource === 'url' ? sessionRef.current : undefined
     setSubmitErrorMessage('')
     setIsResolvingSubmit(true)
@@ -206,7 +216,7 @@ function createAddKnowledgeItemDialogActions(depsRef: { current: AddKnowledgeIte
     const invalid = activeSource === 'url' ? parsedUrls.invalid : undefined
     setUrlAcceptedCount(null)
     void buildPanelSubmitItems()
-      .then((items) => submitWithStrategy(items, 'detect', invalid, session))
+      .then((items) => submitWithStrategy(items, 'detect', submitContext, invalid, session))
       .catch((error) => {
         if (session !== undefined && session !== sessionRef.current) {
           return
@@ -223,7 +233,8 @@ function createAddKnowledgeItemDialogActions(depsRef: { current: AddKnowledgeIte
   const collectResolvedFileInputs = async <T,>(
     files: T[],
     resolveItem: (item: T) => Promise<KnowledgeFileItemData>,
-    describeItem: (item: T) => string | undefined
+    describeItem: (item: T) => string | undefined,
+    t: AddKnowledgeItemDialogActionsDeps['t']
   ): Promise<KnowledgeAddItemInput[]> => {
     const fileBatch = await resolveKnowledgeFileBatch(files, resolveItem, describeItem)
     const fileOutcome = selectKnowledgeFileBatchOutcome(fileBatch)
@@ -231,24 +242,24 @@ function createAddKnowledgeItemDialogActions(depsRef: { current: AddKnowledgeIte
       throw fileOutcome.fatal
     }
     if (fileOutcome.skipped.length > 0) {
-      toast.warning(
-        depsRef.current.t('chat.save.knowledge.error.file_partial_failed', { count: fileOutcome.skipped.length })
-      )
+      toast.warning(t('chat.save.knowledge.error.file_partial_failed', { count: fileOutcome.skipped.length }))
     }
     return fileOutcome.resolved.map((data) => ({ type: 'file' as const, data }))
   }
 
   // Collect file inputs from the OS picker (or page-level pending files, if any) and submit.
   // Returns null when the user cancels the picker so the caller can close the flow.
-  const collectFileInputs = async (): Promise<KnowledgeAddItemInput[] | null> => {
-    const { pendingAddFiles, t } = depsRef.current
+  const collectFileInputs = async (
+    pendingAddFiles: AddKnowledgeItemDialogActionsDeps['pendingAddFiles'],
+    t: AddKnowledgeItemDialogActionsDeps['t']
+  ): Promise<KnowledgeAddItemInput[] | null> => {
     if (pendingAddFiles?.length) {
       const supportedFiles = pendingAddFiles.filter((file) => isSupportedKnowledgeFile(file.name))
       const skippedCount = pendingAddFiles.length - supportedFiles.length
       if (skippedCount > 0) {
         toast.warning(t('knowledge.data_source.add_dialog.unsupported_files_skipped', { count: skippedCount }))
       }
-      return collectResolvedFileInputs(supportedFiles, resolveFileEntryDataFromFile, (file) => file.name)
+      return collectResolvedFileInputs(supportedFiles, resolveFileEntryDataFromFile, (file) => file.name, t)
     }
 
     const selected = await window.api.file.select({
@@ -265,7 +276,7 @@ function createAddKnowledgeItemDialogActions(depsRef: { current: AddKnowledgeIte
     if (skippedCount > 0) {
       toast.warning(t('knowledge.data_source.add_dialog.unsupported_files_skipped', { count: skippedCount }))
     }
-    return collectResolvedFileInputs(supportedFiles, resolveKnowledgeFileMetadataEntryData, describeFileMetadata)
+    return collectResolvedFileInputs(supportedFiles, resolveKnowledgeFileMetadataEntryData, describeFileMetadata, t)
   }
 
   const collectDirectoryInputs = async (): Promise<KnowledgeAddItemInput[] | null> => {
@@ -279,28 +290,37 @@ function createAddKnowledgeItemDialogActions(depsRef: { current: AddKnowledgeIte
   }
 
   const runDirectPick = async () => {
-    const { activeSource, pendingAddDirectoryPaths, pendingAddFiles, setIsResolvingSubmit, t } = depsRef.current
+    const {
+      activeSource,
+      onOpenChange,
+      pendingAddDirectoryPaths,
+      pendingAddFiles,
+      setIsResolvingSubmit,
+      submitKnowledgeItems,
+      t
+    } = depsRef.current
+    const submitContext: SubmitContext = { onOpenChange, submitKnowledgeItems }
     setIsResolvingSubmit(true)
     try {
       let items: KnowledgeAddItemInput[] | null
       if (pendingAddDirectoryPaths?.length) {
-        const fileInputs = pendingAddFiles?.length ? await collectFileInputs() : []
+        const fileInputs = pendingAddFiles?.length ? await collectFileInputs(pendingAddFiles, t) : []
         items = [
           ...(fileInputs ?? []),
           ...pendingAddDirectoryPaths.map((source) => ({ type: 'directory' as const, data: { source } }))
         ]
       } else {
-        items = activeSource === 'file' ? await collectFileInputs() : await collectDirectoryInputs()
+        items = activeSource === 'file' ? await collectFileInputs(pendingAddFiles, t) : await collectDirectoryInputs()
       }
       // Picker cancelled or nothing selectable — close the (panel-less) flow.
       if (!items || items.length === 0) {
-        handleOpenChange(false)
+        onOpenChange(false)
         return
       }
-      await submitWithStrategy(items, 'detect')
+      await submitWithStrategy(items, 'detect', submitContext)
     } catch (error) {
       toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.add_dialog.submit.error')))
-      handleOpenChange(false)
+      onOpenChange(false)
     } finally {
       setIsResolvingSubmit(false)
     }
@@ -321,9 +341,10 @@ function createAddKnowledgeItemDialogActions(depsRef: { current: AddKnowledgeIte
       return
     }
 
+    const { submitContext } = pendingConflict
     const session = activeSource === 'url' ? sessionRef.current : undefined
     setPendingResolution(resolution)
-    void submitWithStrategy(pendingConflict.items, resolution, pendingConflict.invalid, session)
+    void submitWithStrategy(pendingConflict.items, resolution, submitContext, pendingConflict.invalid, session)
       .catch((error) => {
         if (session !== undefined && session !== sessionRef.current) {
           return
@@ -333,7 +354,7 @@ function createAddKnowledgeItemDialogActions(depsRef: { current: AddKnowledgeIte
         // Direct-pick sources have no panel to fall back to, so report inline (toast) and close.
         if (directPick) {
           toast.error(message)
-          handleOpenChange(false)
+          submitContext.onOpenChange(false)
         } else {
           setSubmitErrorMessage(message)
         }

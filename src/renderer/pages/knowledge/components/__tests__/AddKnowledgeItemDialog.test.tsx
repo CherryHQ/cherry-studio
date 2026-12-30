@@ -1263,4 +1263,103 @@ describe('AddKnowledgeItemDialog', () => {
       expect(mockSubmitKnowledgeItems).toHaveBeenCalledTimes(1)
     })
   })
+
+  describe('originating knowledge base binding across async resolution', () => {
+    it('submits dropped files to the originating base when selectedBaseId switches while file.get_metadata is pending', async () => {
+      const submitBase1 = vi.fn().mockResolvedValue({ status: 'added' })
+      const submitBase2 = vi.fn().mockResolvedValue({ status: 'added' })
+      mockUseAddKnowledgeItems.mockImplementation((baseId: string) => ({
+        submit: baseId === 'base-2' ? submitBase2 : submitBase1,
+        isSubmitting: false,
+        error: undefined
+      }))
+
+      const pendingMetadata = Promise.withResolvers<{
+        kind: 'file'
+        type: 'document'
+        mime: string
+        size: number
+        createdAt: number
+        modifiedAt: number
+      }>()
+      vi.mocked(ipcApi.request).mockImplementationOnce(async () => pendingMetadata.promise)
+
+      const onOpenChangeBase1 = vi.fn()
+      const onOpenChangeBase2 = vi.fn()
+      setPendingAddFiles([createMockFile('report.pdf', 1024)])
+      const { rerender } = render(<AddKnowledgeItemDialog open onOpenChange={onOpenChangeBase1} />)
+
+      await waitFor(() =>
+        expect(ipcApi.request).toHaveBeenCalledWith('file.get_metadata', {
+          kind: 'path',
+          path: '/external/report.pdf'
+        })
+      )
+
+      mockUseKnowledgePage.mockReturnValue({ selectedBaseId: 'base-2', pendingAddSource: 'file' })
+      rerender(<AddKnowledgeItemDialog open={false} onOpenChange={onOpenChangeBase2} />)
+
+      await act(async () => {
+        pendingMetadata.resolve({
+          kind: 'file',
+          type: 'document',
+          mime: 'application/pdf',
+          size: 1024,
+          createdAt: 0,
+          modifiedAt: 0
+        })
+      })
+
+      await waitFor(() => {
+        expect(submitBase1).toHaveBeenCalledWith(
+          [{ type: 'file', data: { source: '/external/report.pdf', path: '/external/report.pdf' } }],
+          'detect'
+        )
+      })
+      expect(submitBase2).not.toHaveBeenCalled()
+      expect(onOpenChangeBase1).toHaveBeenCalledWith(false)
+      expect(onOpenChangeBase2).not.toHaveBeenCalled()
+    })
+
+    it('submits imported notes to the originating base when selectedBaseId switches while readNote is pending', async () => {
+      const submitBase1 = vi.fn().mockResolvedValue({ status: 'added' })
+      const submitBase2 = vi.fn().mockResolvedValue({ status: 'added' })
+      mockUseAddKnowledgeItems.mockImplementation((baseId: string) => ({
+        submit: baseId === 'base-2' ? submitBase2 : submitBase1,
+        isSubmitting: false,
+        error: undefined
+      }))
+
+      const pendingNote = Promise.withResolvers<string>()
+      mockReadNote.mockReturnValueOnce(pendingNote.promise)
+      mockProjectNotesTree.mockReturnValue([createNoteNode('Meeting notes', '/notes/Meeting notes.md')])
+      setPendingAddSource('note')
+
+      const onOpenChangeBase1 = vi.fn()
+      const onOpenChangeBase2 = vi.fn()
+      const { rerender } = render(<AddKnowledgeItemDialog open onOpenChange={onOpenChangeBase1} />)
+
+      fireEvent.click(screen.getByRole('checkbox', { name: /Meeting notes/ }))
+      fireEvent.click(screen.getByRole('button', { name: '添加' }))
+
+      await waitFor(() => expect(mockReadNote).toHaveBeenCalledWith('/notes/Meeting notes.md'))
+
+      mockUseKnowledgePage.mockReturnValue({ selectedBaseId: 'base-2', pendingAddSource: 'note' })
+      rerender(<AddKnowledgeItemDialog open={false} onOpenChange={onOpenChangeBase2} />)
+
+      await act(async () => {
+        pendingNote.resolve('# Meeting\n\nbody')
+      })
+
+      await waitFor(() => {
+        expect(submitBase1).toHaveBeenCalledWith(
+          [{ type: 'note', data: { source: 'Meeting notes', content: '# Meeting\n\nbody' } }],
+          'detect'
+        )
+      })
+      expect(submitBase2).not.toHaveBeenCalled()
+      expect(onOpenChangeBase1).toHaveBeenCalledWith(false)
+      expect(onOpenChangeBase2).not.toHaveBeenCalled()
+    })
+  })
 })
