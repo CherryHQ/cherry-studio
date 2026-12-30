@@ -47,7 +47,7 @@ function SessionDrawerBody({
   )
 
   return (
-    <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'px-5 pb-4' }}>
+    <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'px-3 pb-4' }}>
       {source.error || source.refreshError ? (
         <div role="alert" className="flex items-center justify-center gap-2 p-3 text-sm text-muted-foreground">
           {t('agent.session.get.error.failed')}
@@ -71,7 +71,7 @@ function SessionDrawerBody({
                 <Button
                   variant="ghost"
                   className={cn(
-                    'group w-full',
+                    'group w-full px-2',
                     RESOURCE_LIST_VISUAL_ROW_CLASS,
                     selected ? RESOURCE_LIST_SELECTED_ROW_CLASS : RESOURCE_LIST_INTERACTIVE_ROW_CLASS
                   )}
@@ -120,7 +120,7 @@ export function MinimalAgentSessionDrawer({
         '[-webkit-app-region:no-drag]',
         isWin && 'top-[calc(env(titlebar-area-height,0px)+0.75rem)]'
       )}
-      bodyClassName="flex min-h-0 flex-col space-y-0 px-0 pt-2 pb-0">
+      bodyClassName="flex min-h-0 flex-col space-y-0 p-0">
       {agent && (
         <SessionDrawerBody agentId={agent.id} source={source} activeSessionId={activeSessionId} onOpen={onOpen} />
       )}
