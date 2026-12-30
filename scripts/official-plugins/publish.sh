@@ -10,7 +10,7 @@ checkout="$work/distribution"
 cli=(node --import tsx scripts/official-plugins/release.ts)
 
 download() {
-  curl -q --proto '=https' --fail --silent --show-error --max-time 90 --retry 2 --retry-all-errors --max-filesize "$3" -o "$2" "$1"
+  curl -q --proto '=https' --fail --silent --show-error --max-time 90 --retry "${4:-2}" --retry-all-errors --retry-max-time 300 --max-filesize "$3" -o "$2" "$1"
 }
 
 schema_files=(extension.schema.json plugin.schema.json catalog.schema.json)
@@ -109,7 +109,8 @@ verify_npm() {
   local file=$1 metadata
   metadata=$("${cli[@]}" check "$file" "$GITHUB_SHA")
   mkdir "$work/readback"
-  download "$(jq -er .assetUrl <<<"$metadata")" "$work/readback/package.tgz" "$(jq -er .tarballLength <<<"$metadata")"
+  # npm can acknowledge publication before the tarball reaches its public mirrors.
+  download "$(jq -er .assetUrl <<<"$metadata")" "$work/readback/package.tgz" "$(jq -er .tarballLength <<<"$metadata")" 8
   cmp "$file" "$work/readback/package.tgz"
 }
 

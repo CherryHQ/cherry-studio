@@ -16,8 +16,14 @@ on:
       - "packages/remote-protocol/**"
       - "packages/remote-transport/**"
       - "packages/gen-ui-protocol/**"
+      - "packages/ui/package.json"
       - "packages/cherry-avatar/**"
   workflow_dispatch:
+    inputs:
+      ui_version:
+        description: "Publish only this exact @cherrystudio/ui alpha version. Leave blank for Changesets."
+        type: string
+        required: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -53,7 +59,7 @@ jobs:
       - name: Get pnpm store directory
         id: pnpm-cache
         shell: bash
-        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_OUTPUT
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
       - name: Cache pnpm dependencies
         uses: actions/cache@v6
@@ -71,6 +77,13 @@ jobs:
 
       - name: Build Packages
         run: pnpm packages:build
+
+      - name: Check UI package exports and release dependencies
+        env:
+          UI_VERSION: ${{ inputs.ui_version }}
+        run: |
+          pnpm --filter @cherrystudio/ui pack --out "$RUNNER_TEMP/ui.tgz" --json > "$RUNNER_TEMP/ui-pack.json"
+          node scripts/release/check-ui-package.mjs "$RUNNER_TEMP/ui.tgz" "$UI_VERSION"
 
       - name: Check Web Search Package
         run: |
@@ -104,7 +117,7 @@ jobs:
 
       - name: Create Release Pull Request or Publish to npm
         id: changesets
-        if: steps.release-head.outputs.current == 'true'
+        if: steps.release-head.outputs.current == 'true' && !inputs.ui_version
         uses: changesets/action@v2
         with:
           create-github-releases: false
@@ -119,12 +132,20 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+      - name: Publish checked UI alpha
+        if: steps.release-head.outputs.current == 'true' && github.event_name == 'workflow_dispatch' && inputs.ui_version != ''
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "$RUNNER_TEMP/ui.tgz" --ignore-scripts --access public --tag latest --registry=https://registry.npmjs.org
+
       - name: Publish Summary
         if: steps.changesets.outputs.published == 'true'
         run: |
-          echo "## Published Packages" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "The following packages were published:" >> $GITHUB_STEP_SUMMARY
-          echo "$PUBLISHED_PACKAGES" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## Published Packages"
+            echo ""
+            echo "The following packages were published:"
+            echo "$PUBLISHED_PACKAGES"
+          } >> "$GITHUB_STEP_SUMMARY"
         env:
           PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published-packages }}
