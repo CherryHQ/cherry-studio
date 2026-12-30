@@ -7,7 +7,7 @@ import type { Provider } from '@shared/data/types/provider'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { getProviderSetupErrorDetails, persistProviderModels, providerRequestSecrets } from '../providerModelSetup'
+import { getProviderSetupErrorDetails, persistProviderModels } from '../providerModelSetup'
 
 function makeModel(index: number): Model {
   return {
@@ -95,17 +95,5 @@ describe('getProviderSetupErrorDetails', () => {
 
     expect(diagnostic.message).toContain('Request rejected for')
     expect(diagnostic.message).not.toContain('sk-existing')
-  })
-})
-
-describe('providerRequestSecrets', () => {
-  it('leaves out header values too short to mask, so they cannot garble the error text', () => {
-    const secrets = providerRequestSecrets(['k1'], { Cookie: 'session=private-id; lang=en', 'X-Version': '2' })
-
-    expect(secrets).toContain('private-id')
-    // A short API key stays listed: it is always a secret, unlike a descriptive header value.
-    expect(secrets).toContain('k1')
-    expect(secrets).not.toContain('en')
-    expect(secrets).not.toContain('2')
   })
 })

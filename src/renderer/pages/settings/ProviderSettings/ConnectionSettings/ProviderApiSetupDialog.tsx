@@ -25,6 +25,7 @@ import { vaultMask, asMaskedEntry } from '@renderer/utils/vaultCredentials'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 import { matchesPreset } from '@shared/utils/provider'
+import { MIN_MASKABLE_SECRET_LENGTH, providerRequestSecrets } from '@shared/utils/redaction'
 import { providerApiKey } from '@shared/utils/vault'
 
 import { ProviderAvatar } from '../components/ProviderAvatar'
@@ -39,12 +40,7 @@ import {
 import { ProviderHelpLink, providerListClasses } from '../primitives/ProviderSettingsPrimitives'
 import DoubaoSetupGuide from '../ProviderSpecific/DoubaoSetupGuide'
 import { checkApi, getModelHealthCheckSkipReason } from '../utils/healthCheck'
-import {
-  getProviderSetupErrorDetails,
-  MIN_MASKABLE_SECRET_LENGTH,
-  persistProviderModels,
-  providerRequestSecrets
-} from '../utils/providerModelSetup'
+import { getProviderSetupErrorDetails, persistProviderModels } from '../utils/providerModelSetup'
 
 const VERIFICATION_STEP_FEEDBACK_DURATION_MS = 400
 

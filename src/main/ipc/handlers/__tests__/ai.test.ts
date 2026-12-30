@@ -1,3 +1,4 @@
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, RetryError } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -20,6 +21,7 @@ const {
   agentSessionService,
   fileEntryService,
   messageService,
+  providerService,
   createAgent,
   createBuiltinAssistantSession,
   createBuiltinSkillSession,
@@ -37,6 +39,7 @@ const {
   agentSessionService: { getById: vi.fn() },
   fileEntryService: { findById: vi.fn() },
   messageService: { getById: vi.fn() },
+  providerService: { getApiKeysForRuntime: vi.fn(), getByProviderIdForRuntime: vi.fn() },
   createAgent: vi.fn(),
   createBuiltinAssistantSession: vi.fn(),
   createBuiltinSkillSession: vi.fn(),
@@ -54,6 +57,7 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessag
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
 vi.mock('@data/services/MessageService', () => ({ messageService }))
+vi.mock('@data/services/ProviderService', () => ({ providerService }))
 vi.mock('@main/services/file', () => ({ openRequestPath }))
 vi.mock('@main/ai/agents/createAgent', () => ({ createAgent }))
 vi.mock('@main/ai/agents/createBuiltinAssistantSession', () => ({ createBuiltinAssistantSession }))
@@ -147,6 +151,8 @@ beforeEach(() => {
     cleanupPolicy: 'delete_when_unreferenced',
     ext: 'txt'
   })
+  providerService.getApiKeysForRuntime.mockReturnValue([])
+  providerService.getByProviderIdForRuntime.mockReturnValue({ settings: {} })
   windowManager.getWindow.mockReturnValue({ webContents: fakeWebContents })
   appGetMock.mockImplementation((name: string) => {
     switch (name) {
@@ -579,6 +585,27 @@ describe('aiHandlers', () => {
     expect(JSON.stringify(error)).not.toMatch(
       /url-secret|private user prompt|header-secret|response-secret|data-secret|cause-secret/
     )
+  })
+
+  // The renderer only holds masked copies of saved credentials, so an echo must be removed on this side.
+  it('masks saved keys, a typed key and custom header values a provider echoes from a model check', async () => {
+    const [savedKey, typedKey, headerToken] = ['gw7Qx9LmZ2vR4nT8', 'tp5Kd3HsW8bN1cY6', 'hv2Mf6JrX4zP9qL7']
+    providerService.getApiKeysForRuntime.mockReturnValue([{ id: 'key-1', key: savedKey, isEnabled: true }])
+    providerService.getByProviderIdForRuntime.mockReturnValue({
+      settings: { extraHeaders: { Authorization: `Bearer ${headerToken}` } }
+    })
+    aiService.checkModel.mockRejectedValue(new Error(`Rejected ${savedKey}, ${typedKey} and ${headerToken}`))
+
+    const error = await aiHandlers['ai.provider.model.check'](
+      { uniqueModelId: 'my-gateway::gpt-4o', apiKeyOverride: typedKey },
+      ctx
+    ).catch((e) => e)
+
+    expect(error.message).toBe('Rejected <redacted>, <redacted> and <redacted>')
+    const exposed = JSON.stringify([error.message, error.stack, error.data, mockMainLoggerService.error.mock.calls])
+    for (const secret of [savedKey, typedKey, headerToken]) expect(exposed).not.toContain(secret)
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith('ai.provider.model.check failed', expect.anything())
+    expect(providerService.getApiKeysForRuntime).toHaveBeenCalledWith('my-gateway')
   })
 
   it('normalizes a non-Error throw into an AI_REQUEST_FAILED IpcError', async () => {

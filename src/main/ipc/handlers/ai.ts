@@ -8,6 +8,7 @@ import { agentService } from '@data/services/AgentService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { providerService } from '@data/services/ProviderService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
 import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
@@ -38,11 +39,13 @@ import type { ProjectionNotification } from '@shared/ai/messageProjection'
 import { ErrorCode, isDataApiError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
+import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { providerRequestSecrets } from '@shared/utils/redaction'
 
 import { exposeAiError } from './exposeAiError'
 
@@ -66,6 +69,16 @@ function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
     return draft
 
   return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
+}
+
+function modelCheckSecrets(request: { uniqueModelId?: UniqueModelId; apiKeyOverride?: string }): string[] {
+  const typedKeys = request.apiKeyOverride ? [request.apiKeyOverride] : []
+  if (!request.uniqueModelId) return typedKeys
+  const { providerId } = parseUniqueModelId(request.uniqueModelId)
+  return providerRequestSecrets(
+    [...typedKeys, ...providerService.getApiKeysForRuntime(providerId).map((entry) => entry.key)],
+    providerService.getByProviderIdForRuntime(providerId).settings.extraHeaders
+  )
 }
 
 async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
@@ -265,7 +278,11 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.provider.model.list': (request) =>
     exposeAiError('ai.provider.model.list', () => application.get('AiService').listModels(request)),
   'ai.provider.model.check': (request) =>
-    exposeAiError('ai.provider.model.check', () => application.get('AiService').checkModel(request)),
+    exposeAiError(
+      'ai.provider.model.check',
+      () => application.get('AiService').checkModel(request),
+      () => modelCheckSecrets(request)
+    ),
 
   // ── Streaming chat — delegate to AiStreamManager, which owns the stream registry. ──
   'ai.stream.open': async (request, { senderId }) => {

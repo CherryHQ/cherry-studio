@@ -458,3 +458,40 @@ export function redactSecretLiterals<T>(value: T, secrets: readonly string[], re
   }
   return redact(value) as T
 }
+
+/** Shorter literals match ordinary text, so they cannot be masked reliably. */
+export const MIN_MASKABLE_SECRET_LENGTH = 4
+
+const AUTH_SCHEME_VALUE = /^\S+\s+(.+)$/s
+
+/**
+ * Every credential literal a provider request carries: the API keys plus the custom header values
+ * (`extraHeaders` may still hold non-string values migrated from v1). Cookie-style `a=b; c=d` values
+ * also yield their segments, and a `<scheme> <credential>` value yields the bare credential, which a
+ * gateway may echo without its scheme. Header values too short to mask reliably are left out, because
+ * most are descriptive and masking them would garble the message.
+ */
+export function providerRequestSecrets(apiKeys: Iterable<string>, extraHeaders: object | undefined): string[] {
+  const headerValues = Object.entries(extraHeaders ?? {}).flatMap(([name, headerValue]) => {
+    let value: string
+    try {
+      value = String(headerValue ?? '').trim()
+    } catch {
+      return []
+    }
+    const segments = value.split(';')
+    const segmentValues = segments.flatMap((segment) => {
+      const separator = segment.indexOf('=')
+      return separator === -1 ? [] : [segment.slice(separator + 1)]
+    })
+    const credential =
+      isSensitiveKey(name) || /^(?:Bearer|Basic|Token|Bot)\s/i.test(value)
+        ? AUTH_SCHEME_VALUE.exec(value)?.[1]
+        : undefined
+    return [value, ...(segments.length > 1 ? segments : []), ...segmentValues, ...(credential ? [credential] : [])]
+  })
+  return [
+    ...[...apiKeys].map((key) => key.trim()).filter(Boolean),
+    ...headerValues.map((value) => value.trim()).filter((value) => value.length >= MIN_MASKABLE_SECRET_LENGTH)
+  ]
+}

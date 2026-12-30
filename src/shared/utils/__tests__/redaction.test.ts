@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   isSensitiveKey,
   maskSecretTokens,
+  providerRequestSecrets,
   redactDeep,
   REDACTED,
   redactDiagnosticText,
@@ -711,5 +712,17 @@ describe.each([maskSecretTokens, redactSecretText])('%s serialized diagnostics',
     expect(redact("{proxy='http://alice:123'),x@proxy.example:8080'}")).toBe(
       "{proxy='http://<redacted>@proxy.example:8080'}"
     )
+  })
+})
+
+describe('providerRequestSecrets', () => {
+  it('leaves out header values too short to mask, so they cannot garble the error text', () => {
+    const secrets = providerRequestSecrets(['k1'], { Cookie: 'session=private-id; lang=en', 'X-Version': '2' })
+
+    expect(secrets).toContain('private-id')
+    // A short API key stays listed: it is always a secret, unlike a descriptive header value.
+    expect(secrets).toContain('k1')
+    expect(secrets).not.toContain('en')
+    expect(secrets).not.toContain('2')
   })
 })
