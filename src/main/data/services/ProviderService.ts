@@ -1261,7 +1261,8 @@ class ProviderService {
     const providerModelIds: string[] = []
     let affectedSessionIds: string[] = []
     const compressionChanges: CompressionModelChanges = { assistantIds: [] }
-    const deletedModelCount = application.get('DbService').withWriteTx((tx) => {
+    const preferences = application.get('PreferenceService')
+    const { deletedModelCount, redactionSettings } = application.get('DbService').withWriteTx((tx) => {
       const [provider] = tx
         .select(providerAvailabilityColumns)
         .from(userProviderTable)
@@ -1324,9 +1325,17 @@ class ProviderService {
       }
 
       application.get('VaultService').deleteSecretScopeTx(tx, 'providers', [providerId])
-      return models.length
+      return {
+        deletedModelCount: models.length,
+        redactionSettings: preferences.clearDeletedProviderExemptionsTx(tx, providerId)
+      }
     })
 
+    if (redactionSettings) {
+      void preferences
+        .syncCommittedValue('feature.redaction.settings', redactionSettings)
+        .catch(() => logger.warn('Failed to sync redaction exemptions after provider deletion'))
+    }
     if (deletedModelCount > 0) pinService.notifyPurged()
     notifyModelsDeleted(providerModelIds, affectedSessionIds, compressionChanges)
 

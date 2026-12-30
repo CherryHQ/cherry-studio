@@ -12,8 +12,10 @@ export interface CommandCheckInput {
   dialect: CommandDialect
   /** The directory the shell starts in, shown on the approval card. */
   cwd?: string
-  /** The session workspace that moves may stay in; defaults to `cwd`. */
+  /** The session workspace that moves and overwrites may stay in; defaults to `cwd`. */
   workspacePath?: string
+  /** The Agent's own data directory, whose files it may overwrite. */
+  agentDataPath?: string
   builtinRole?: string
   /** Lets the calls of the `cherry-file-tasks` script be told apart; without it each of them asks. */
   fileTasks?: FileTasksContext
@@ -41,33 +43,28 @@ const decisions = new Map<string, Promise<CommandPolicyDecision>>()
 
 /** Runtimes check one call several times (hook, permission callback, re-check after approval). */
 function evaluate(input: CommandCheckInput): Promise<CommandPolicyDecision> {
-  const { command, dialect, builtinRole, cwd, workspacePath, fileTasks } = input
+  const { command, dialect, builtinRole, cwd, workspacePath, agentDataPath, fileTasks } = input
   const key = JSON.stringify([
-    command,
-    dialect,
-    builtinRole ?? null,
-    cwd ?? null,
-    workspacePath ?? null,
-    fileTasks ?? null
+    ...[command, dialect, builtinRole ?? null],
+    ...[cwd ?? null, workspacePath ?? null, agentDataPath ?? null, fileTasks ?? null]
   ])
   const cached = decisions.get(key)
   if (cached) return cached
-  const pending = evaluateCommandPolicy({ command, dialect, builtinRole, cwd, workspacePath, fileTasks }).then(
-    async (decision) => {
-      // A configuration failure has no rule hit; let the next call retry loading the parser.
-      // A move is checked again each time, because a path may since lead elsewhere or a stored plan may change.
-      if (decision.dependsOnFiles || (decision.effect === 'deny' && decision.hits.length === 0)) decisions.delete(key)
-      if (
-        decision.effect !== 'allow' &&
-        decision.hits.length > 0 &&
-        decision.hits.every(({ ruleId }) => READ_ONLY_EXEMPT_RULES.has(ruleId)) &&
-        (await isReadOnlyCommand(command, dialect))
-      ) {
-        return { effect: 'allow' as const, revision: decision.revision, hits: [] }
-      }
-      return decision
+  const policyInput = { command, dialect, builtinRole, cwd, workspacePath, agentDataPath, fileTasks }
+  const pending = evaluateCommandPolicy(policyInput).then(async (decision) => {
+    // A configuration failure has no rule hit; let the next call retry loading the parser.
+    // Decisions about files are checked again each time: a path may lead elsewhere, a stored plan may change.
+    if (decision.dependsOnFiles || (decision.effect === 'deny' && decision.hits.length === 0)) decisions.delete(key)
+    if (
+      decision.effect !== 'allow' &&
+      decision.hits.length > 0 &&
+      decision.hits.every(({ ruleId }) => READ_ONLY_EXEMPT_RULES.has(ruleId)) &&
+      (await isReadOnlyCommand(command, dialect))
+    ) {
+      return { effect: 'allow' as const, revision: decision.revision, hits: [] }
     }
-  )
+    return decision
+  })
   decisions.set(key, pending)
   if (decisions.size > MAX_CACHED_DECISIONS) decisions.delete(decisions.keys().next().value!)
   return pending

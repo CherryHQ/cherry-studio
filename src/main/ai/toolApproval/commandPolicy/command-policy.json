@@ -159,6 +159,15 @@
       "reasonCode": "outside-workspace-move"
     },
     {
+      "id": "outside-workspace-overwrite",
+      "selector": {
+        "kind": "detector",
+        "name": "outside-workspace-overwrite"
+      },
+      "effect": "ask",
+      "reasonCode": "outside-workspace-overwrite"
+    },
+    {
       "id": "file-tasks",
       "selector": {
         "kind": "detector",

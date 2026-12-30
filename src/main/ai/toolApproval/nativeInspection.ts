@@ -18,6 +18,7 @@ export interface ShellInspectionInput {
   readonly args: unknown
   readonly cwd: string
   readonly workspacePath: string
+  readonly agentDataPath: string
   readonly builtinRole?: string
   readonly fileTasks?: FileTasksContext
   readonly permissionMode?: AgentPermissionMode
@@ -42,6 +43,7 @@ export async function inspectShellCommand(input: ShellInspectionInput): Promise<
       dialect: input.dialect,
       cwd: input.cwd,
       workspacePath: input.workspacePath,
+      agentDataPath: input.agentDataPath,
       builtinRole: input.builtinRole,
       fileTasks: input.fileTasks,
       permissionMode: input.permissionMode

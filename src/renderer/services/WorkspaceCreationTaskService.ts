@@ -1,14 +1,14 @@
 import { useSyncExternalStore } from 'react'
 
-import type {
-  AgentWorkspaceSourcePrepareContext,
-  AgentWorkspaceSourcePrepared,
-  AgentWorkspaceSourceProgress
-} from '@cherrystudio/plugin-sdk/ui/agent'
 import { loggerService } from '@logger'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { invalidateDataApiCache } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
+import type {
+  AgentWorkspaceSourcePrepareContext,
+  AgentWorkspaceSourcePrepared,
+  AgentWorkspaceSourceProgress
+} from '@renderer/utils/agentPluginSlots'
 import {
   type AgentWorkspaceEntity,
   parseWorkspaceIcon,

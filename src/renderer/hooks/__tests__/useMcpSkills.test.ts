@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { McpSkillEntry } from '@shared/types/mcpSkills'
+import type { McpSkillEntry } from '@cherrystudio/protocol/domain/mcp'
 
 import { useMcpSkills } from '../useMcpSkills'
 
@@ -68,6 +68,32 @@ describe('useMcpSkills', () => {
       { serverId: 'failed', skills: [], error: 'Offline' },
       { serverId: 'healthy', skills: [skill] }
     ])
+  })
+
+  it('drops the old session catalog immediately even when both sessions select the same server', async () => {
+    const { result, rerender } = renderHook(
+      (sessionId) => useMcpSkills(['healthy'], true, { owner: { agentId: 'agent', sessionId } }),
+      { initialProps: 'first' }
+    )
+    await act(async () => pending[0].resolve([skill]))
+    expect(result.current).toHaveLength(1)
+    rerender('second')
+    expect(result.current).toEqual([])
+    expect(cancelled).toContain(pending[0].requestId)
+    expect(pending[1]).toMatchObject({ owner: { agentId: 'agent', sessionId: 'second' } })
+    await act(async () => pending[1].resolve([]))
+    expect(result.current).toEqual([{ serverId: 'healthy', skills: [] }])
+  })
+
+  it('never offers a previous result when the same Agent reopens the picker after a change', async () => {
+    const { result, rerender } = renderHook((enabled) => useMcpSkills(['healthy'], enabled), { initialProps: true })
+    await act(async () => pending[0].resolve([skill]))
+    expect(result.current).toHaveLength(1)
+    rerender(false)
+    rerender(true)
+    expect(result.current).toEqual([])
+    await act(async () => pending[1].resolve([]))
+    expect(result.current).toEqual([{ serverId: 'healthy', skills: [] }])
   })
 
   it.each(['reopen', 'selection change'] as const)(

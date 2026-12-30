@@ -39,6 +39,10 @@ export interface CommandRedirection {
   pipelines?: string[]
   owner?: number
   ownerRange?: CommandRange
+  /** Where the redirected command starts; the shell opens the target before running it. */
+  opensAt?: number
+  /** Enclosing constructs of the redirected command. */
+  blocks?: CommandBlock[]
 }
 export interface CommandHeredoc {
   owner?: number
@@ -231,6 +235,53 @@ function decodeWord(node: Node, dialect: CommandDialect, source: number): Comman
   return { raw, value, quoted, range }
 }
 
+/**
+ * The command a redirection belongs to. The Bash grammar attaches `cd dir && ls > file` to the whole list,
+ * but the shell applies it to the last command only.
+ */
+function redirectedCommand(redirect: Node, blocks: CommandBlock[]): { opensAt: number; blocks: CommandBlock[] } {
+  const parent = redirect.parent?.type === 'heredoc_redirect' ? redirect.parent.parent : redirect.parent
+  if (parent?.type === 'command_elements') return { opensAt: parent.parent?.startIndex ?? parent.startIndex, blocks }
+  let target = parent?.type === 'redirected_statement' ? parent.childForFieldName('body') : parent
+  let opensAt = redirect.startIndex
+  while (target && target.type !== 'program') {
+    const { type, startIndex: start } = target
+    opensAt = start
+    const members = target.children.filter((child): child is Node => child !== null)
+    const last = children(target).at(-1)
+    if (type === 'redirected_statement') {
+      target = target.childForFieldName('body')
+      continue
+    }
+    if (!last || !['list', 'pipeline', 'negated_command'].includes(type)) break
+    const operator = members.findLast((child) => !child.isNamed && ['&&', '||'].includes(child.text))
+    if (type === 'list' && operator)
+      blocks = [...blocks, { type: operator.text, start: operator.startIndex, left: start }]
+    if (type === 'pipeline') blocks = [...blocks, { type, start: last.startIndex }]
+    if (type === 'negated_command') blocks = [...blocks, { type, start }]
+    target = last
+  }
+  return { opensAt, blocks }
+}
+
+/** The PowerShell grammar reads `>file`, without a space, as part of an argument. */
+function attachedRedirection(
+  node: Node,
+  source: number
+): { argument?: CommandWord; operator: string; target: CommandWord } | undefined {
+  const match = node.type === 'generic_token' && /^([^"'>]*?)([*1-6]?>>?)(?!&)([^>]+)$/.exec(node.text)
+  if (!match) return undefined
+  const [, argument, operator, file] = match
+  const range = { start: node.startIndex, end: node.endIndex, source }
+  const word = (raw: string): CommandWord => ({
+    raw,
+    ...(/[$`"']/.test(raw) ? {} : { value: raw }),
+    quoted: false,
+    range
+  })
+  return { ...(argument ? { argument: word(argument) } : {}), operator, target: word(file) }
+}
+
 function decodeAssignment(node: Node, dialect: CommandDialect, source: number): CommandWord {
   const word = decodeWord(node, dialect, source)
   const name = node.childForFieldName('name')
@@ -265,6 +316,31 @@ function decodePowerShellAssignmentValues(node: Node, source: number): CommandWo
     for (let index = next.length - 1; index >= 0; index--) pending.push(next[index])
   }
   return words
+}
+
+/** Variables that a PowerShell construct sets; only a plain string has a known value. */
+function powerShellVariables(node: Node, blocks: CommandBlock[], source: number): CommandVariable[] {
+  const loop = node.type === 'foreach_statement'
+  if (!loop && !['assignment_expression', 'script_parameter', 'function_parameter_declaration'].includes(node.type))
+    return []
+  const [target, , value] = node.children.filter((child): child is Node => child !== null)
+  const targets = loop
+    ? children(node)
+        .filter(({ type }) => type === 'variable')
+        .slice(0, 1)
+    : [target ?? node]
+  const [text] = value ? descendants(value, ({ type }) => type === 'string_literal') : []
+  const plain =
+    node.type === 'assignment_expression' && /^[^=]*[^+\-*/%?=]=/.test(node.text) && text?.text === value.text
+  return targets
+    .flatMap((part) => descendants(part, ({ type }) => type === 'variable'))
+    .map((variable) => ({
+      name: variable.text.replace(/[${}]/g, '').replace(/^(?:global|local|private|script):/i, ''),
+      ...(plain && variable.text === target?.text ? { values: [decodeWord(text, 'powershell', source)] } : {}),
+      loop,
+      blocks,
+      range: { start: node.startIndex, end: node.endIndex, source }
+    }))
 }
 
 // The PowerShell grammar reports the comma of `a,b` as a missing argument separator, which is valid input.
@@ -368,10 +444,26 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
             ? node.childrenForFieldName('argument').filter((child): child is Node => child !== null)
             : (elements?.namedChildren
                 .filter((child): child is Node => child !== null)
-                .filter((child) => child.type !== 'command_argument_sep')
+                .filter((child) => !['command_argument_sep', 'redirection'].includes(child.type))
                 .flatMap((child) => (child.type === 'array_literal_expression' ? children(child) : [child])) ?? [])
         if (name) {
-          const words = [name, ...arguments_].map((part) => decodeWord(part, dialect, source))
+          const words = [name, ...arguments_].flatMap((part) => {
+            const attached = dialect === 'powershell' ? attachedRedirection(part, source) : undefined
+            if (!attached) return [decodeWord(part, dialect, source)]
+            result.redirections.push({
+              raw: part.text,
+              range: range(part),
+              operator: attached.operator,
+              target: attached.target,
+              pipeline,
+              pipelines: [...pipelines],
+              owner: node.startIndex,
+              ownerRange: range(node),
+              opensAt: node.startIndex,
+              blocks
+            })
+            return attached.argument ? [attached.argument] : []
+          })
           if (dialect === 'bash' && RESERVED_WORDS.has(words[0].raw)) diagnostic('syntax-error', words[0].range)
           if (words[0].value === undefined) diagnostic('dynamic-executable', words[0].range)
           result.commands.push({
@@ -415,7 +507,9 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
           ownerNode =
             ownerNode.type === 'pipeline' ? (children(ownerNode).at(-1) ?? null) : ownerNode.childForFieldName('body')
         }
-        const destination = node.childForFieldName('destination') ?? children(node).at(-1)
+        const file = node.childForFieldName('destination') ?? children(node).at(-1)
+        // PowerShell keeps the space before the name in this node.
+        const destination = file?.type === 'redirected_file_name' ? children(file).at(-1) : file
         const rawOperator =
           node.children.filter((child): child is Node => child !== null).find((child) => !child.isNamed)?.text ??
           node.text.split(/\s/)[0]
@@ -437,7 +531,8 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
           pipelines: redirectPipelines,
           ...(ownerNode?.type === 'command' ? { owner: ownerNode.startIndex } : {}),
           ...(ownerNode ? { ownerRange: range(ownerNode) } : {}),
-          ...(destination ? { target: decodeWord(destination, dialect, source) } : {})
+          ...(destination ? { target: decodeWord(destination, dialect, source) } : {}),
+          ...redirectedCommand(node, blocks)
         })
       }
       if (node.type === 'heredoc_redirect') {
@@ -496,6 +591,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
             range: range(node)
           })
       }
+      if (dialect === 'powershell') result.variables?.push(...powerShellVariables(node, blocks, source))
       if (dialect === 'powershell' && node.type === 'assignment_expression') {
         result.hasPowerShellAssignment = true
         if (!node.hasError && (text.length <= MAX_INPUT || node.endIndex < MAX_INPUT)) {

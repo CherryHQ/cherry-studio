@@ -2,8 +2,10 @@
  * Finds a move or rename that could touch a file outside the workspace.
  *
  * Paths are judged by where they lead, not by how they are written. Whatever cannot be resolved
- * without running the command counts as outside, so the caller asks.
+ * without running the command counts as outside, so the caller asks. `outsideWorkspaceOverwrite.ts` follows
+ * the shell and its paths with the same functions.
  */
+import { existsSync } from 'node:fs'
 import { lstat, readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -16,6 +18,7 @@ import type {
   CommandBlock,
   CommandDialect,
   CommandRange,
+  CommandRedirection,
   CommandVariable,
   CommandWord
 } from './commandParser'
@@ -32,12 +35,16 @@ export interface MoveScope {
  * Stands for text only known at run time, such as a glob match. It holds no path separator, and where it
  * starts a name it is neither empty nor a dot segment.
  */
-const ANY = '\uE000'
+export const ANY = '\uE000'
+/** A name that `mktemp` has just made up, so nothing else has it. */
+const FRESH = '\uE001'
+/** A path that a command such as `find` lists, somewhere below the directory it follows. */
+export const LISTED = '\uE002'
 /** Every kind of text without a path separator. */
 const ANY_TEXT = ['', '.', '..', ANY]
 const MAX_VALUES = 1024
 const MAX_VARIABLE_DEPTH = 8
-const MAX_PATH_STEPS = 20_000
+export const MAX_PATH_STEPS = 20_000
 
 const MOVE_COMMANDS = new Set([
   ...['mv', 'gmv', 'move-item', 'rename-item', 'trash', 'trash-put'],
@@ -45,8 +52,13 @@ const MOVE_COMMANDS = new Set([
 ])
 const CHANGE_DIRECTORY = new Set(['cd', 'chdir', 'sl', 'set-location', 'pushd', 'push-location'])
 const RESTORE_DIRECTORY = new Set(['popd', 'pop-location'])
-const VARIABLE_WRITERS = new Set(['read', 'mapfile', 'readarray', 'getopts', 'unset', 'printf'])
+const VARIABLE_WRITERS = new Set([
+  ...['read', 'mapfile', 'readarray', 'getopts', 'unset', 'printf'],
+  ...['set-variable', 'sv', 'new-variable', 'nv', 'clear-variable', 'clv', 'remove-variable', 'rv']
+])
 const FILE_LISTERS = new Set(['find', 'fd', 'fdfind', 'ls', 'dir', 'gci', 'get-childitem', 'gi', 'get-item'])
+/** With an option, these print the names of the files that contain a text. */
+const TEXT_SEARCHES = new Set(['grep', 'egrep', 'fgrep', 'rg'])
 const LIST_FILTERS = new Set([
   ...['sort', 'head', 'tail', 'uniq', 'grep'],
   ...['?', 'where', 'where-object', 'sort-object', 'select', 'select-object']
@@ -62,11 +74,11 @@ const SUBSHELLS = new Set(['subshell', 'command_substitution', 'process_substitu
 const BRANCHES = new Set(['if_statement', 'case_statement', 'switch_statement', 'try_statement', 'trap_statement'])
 
 /** Undefined means the text cannot be known without running the command. */
-type Texts = string[] | undefined
+export type Texts = string[] | undefined
 /** A command or an assignment with its position in the script. */
 type Placed = { range: CommandRange; blocks?: readonly CommandBlock[] }
 
-const nameOf = ({ executable }: CommandSemantics) => executable.toLowerCase()
+export const nameOf = ({ executable }: CommandSemantics) => executable.toLowerCase()
 const isBlock = (types: ReadonlySet<string>) => (block: CommandBlock) => types.has(block.type)
 const isIn = (use: Placed, block: CommandBlock) =>
   use.blocks?.some(({ type, start }) => type === block.type && start === block.start) ?? false
@@ -122,7 +134,7 @@ export function movesFiles(command: CommandSemantics): boolean {
 }
 
 /** Convert shell path syntax to a host path; undefined when its location is ambiguous. */
-function toHostPath(text: string, dialect: CommandDialect): string | undefined {
+export function toHostPath(text: string, dialect: CommandDialect): string | undefined {
   if (!text || /^~(?=[\\/]|$)/.test(text) || /^[a-z][\w+.-]*:\/\//i.test(text)) return undefined
   if (dialect === 'powershell') {
     // Anything before a colon except a rooted drive is a drive-relative or provider path.
@@ -133,12 +145,27 @@ function toHostPath(text: string, dialect: CommandDialect): string | undefined {
   if (/^[a-z]:(?![\\/])/i.test(text)) return undefined
   const drive = /^\/([a-z])(?=\/|$)/i.exec(text)
   if (drive) return `${drive[1]}:\\${text.slice(3)}`
+  if (/^\/tmp(?=\/|$)/.test(text)) return application.getPath('sys.temp.shared') + text.slice(4)
   // Other rooted paths are Git Bash mounts.
   return /^\/(?!\/)/.test(text) ? undefined : text
 }
 
+/** What a command may do at the places its paths lead to. */
+export interface PathRule {
+  accepts: (location: string) => boolean | Promise<boolean>
+  /** Whether everything below `directory` is accepted, so that its plain files need no check of their own. */
+  acceptsAll: (directory: string) => boolean
+  /** Judge a link that ends the path by its own location, because the command replaces it. */
+  keepsLink?: boolean
+}
+
 /** Follow a host path component by component; `..` after a symlink is ambiguous and counts as outside. */
-async function staysInside(absolute: string, root: string, budget: { steps: number }): Promise<boolean> {
+export async function followPath(
+  absolute: string,
+  root: string | undefined,
+  budget: { steps: number },
+  { accepts, acceptsAll, keepsLink }: PathRule
+): Promise<boolean> {
   const walk = async (start: string, components: readonly string[], linked: boolean): Promise<boolean> => {
     let directory = start
     let followedLink = linked
@@ -149,6 +176,10 @@ async function staysInside(absolute: string, root: string, budget: { steps: numb
         if (followedLink) return false
         directory = path.dirname(directory)
         continue
+      }
+      if (component.includes(LISTED)) {
+        // The listed file itself can be a link, which writing would follow.
+        return acceptsAll(directory) && index === components.length - 1 && (keepsLink || component !== LISTED)
       }
       if (component.includes(ANY)) {
         const rest = components.slice(index + 1)
@@ -161,8 +192,8 @@ async function staysInside(absolute: string, root: string, budget: { steps: numb
         if (!entries) return false
         for (const entry of entries) {
           if (!matchesInOrder(entry.name.toLowerCase(), literals)) continue
-          const descends = entry.isDirectory() && rest.some((part) => part !== '')
-          if ((entry.isSymbolicLink() || descends) && !(await walk(directory, [entry.name, ...rest], followedLink)))
+          const visits = rest.some((part) => part !== '') ? entry.isDirectory() : !acceptsAll(directory)
+          if ((entry.isSymbolicLink() || visits) && !(await walk(directory, [entry.name, ...rest], followedLink)))
             return false
         }
         // The name may also be new, so keep following it as a missing entry.
@@ -175,15 +206,16 @@ async function staysInside(absolute: string, root: string, budget: { steps: numb
       )
       if (!entry) return false
       if (entry === 'missing' || !entry.isSymbolicLink()) continue
+      if (keepsLink && index === components.length - 1) continue
       const target = await realpath(directory).catch(() => undefined)
       if (!target) return false
       directory = target
       followedLink = true
     }
-    return isSameOrInside(directory, root)
+    return accepts(directory)
   }
   // The canonical root holds no symlinks, so paths written through it need no walk from the top.
-  const prefix = absolute.startsWith(root + path.sep) ? root : path.parse(absolute).root
+  const prefix = root && absolute.startsWith(root + path.sep) ? root : path.parse(absolute).root
   return walk(prefix, absolute.slice(prefix.length).split(isWin ? /[\\/]/ : '/'), false)
 }
 
@@ -263,15 +295,34 @@ function expandBash(raw: string, lookup: (name: string) => Texts): Texts {
   return results
 }
 
+const WORD = /("[^"()`]*"|'[^'()]*'|[^\s"'()`;|&<>-][^\s"'()`;|&<>]*)/.source
+const BASENAME = new RegExp(`^\\$\\(\\s*basename\\s+(?:--\\s+)?${WORD}(\\s+[^()\`;|&<>\\n]*)?\\)`)
+const DIRNAME = new RegExp(`^\\$\\(\\s*dirname\\s+(?:--\\s+)?${WORD}\\s*\\)`)
+const MKTEMP = new RegExp(`^\\$\\(\\s*mktemp(?:\\s+-[dqu]+)*(?:\\s+-t\\s+[\\w.-]+|\\s+${WORD})?\\s*\\)`)
+/** Commands that print a name without a separator that is neither empty nor a dot segment. */
+const GENERATED_NAMES = [
+  /^\$\(\s*(?:seq(?:\s+\d+){1,3}|whoami|hostname|uname(?:\s+-[smr])?|git\s+rev-parse(?:\s+--short)?\s+HEAD)\s*\)/,
+  // At least one field of the date prints a digit or letter.
+  /^\$\(\s*date(?:\s+-u)?\s+(["']?)\+(?=[^"')]*%[YmdHMSsjFT])(?:[\w.: +-]|%[YmdHMSsNjFTyuVab])*\1\s*\)/
+]
+
 /** Expand the `$…` or backtick expression at the start of `text`. */
 function expandBashExpression(
   text: string,
   lookup: (name: string) => Texts
 ): { values: string[]; length: number } | undefined {
-  const plain = /^\$(?:(\w+)|\{(\w+)\})/.exec(text)
+  const plain = /^\$(?:([a-z_]\w*|\d)|\{(\w+)\})/i.exec(text)
   if (plain) {
     const values = lookup(plain[1] ?? plain[2])
     return values && { values, length: plain[0].length }
+  }
+  // Process IDs, exit codes and argument counts are numbers.
+  const number = /^\$(?:[$!?#]|\{[$!?#]\})/.exec(text)
+  if (number) return { values: [ANY], length: number[0].length }
+  const fallback = /^\$\{(\w+):-([\w ./:@+-]*)\}/.exec(text)
+  if (fallback) {
+    const values = lookup(fallback[1])?.map((value) => value || fallback[2])
+    return values && { values, length: fallback[0].length }
   }
   const workingDirectory = /^(?:\$\(\s*pwd\s*\)|`\s*pwd\s*`)/.exec(text)
   if (workingDirectory) {
@@ -280,12 +331,31 @@ function expandBashExpression(
   }
   const arithmetic = /^\$\(\([^()`]*\)\)/.exec(text)
   if (arithmetic) return { values: [ANY], length: arithmetic[0].length }
-  const basename =
-    /^\$\(\s*basename\s+(?:--\s+)?("[^"()`]*"|'[^'()]*'|[^\s"'()`;|&<>-][^\s"'()`;|&<>]*)(\s+[^()`;|&<>\n]*)?\)/.exec(
-      text
-    )
+  const name = GENERATED_NAMES.find((pattern) => pattern.test(text))?.exec(text)
+  if (name) return { values: [ANY], length: name[0].length }
+  const temporary = MKTEMP.exec(text)
+  if (temporary) {
+    const template = temporary[1]
+      ? expandBash(temporary[1], lookup)
+      : lookup('TMPDIR')?.map((name) => (name || '/tmp') + '/')
+    return template && { values: template.map((value) => directoryName(value) + FRESH), length: temporary[0].length }
+  }
+  const parent = DIRNAME.exec(text)
+  if (parent) {
+    const values = expandBash(parent[1], lookup)
+    if (!values || values.some((value) => value.includes(LISTED))) return undefined
+    return { values: values.map((value) => path.posix.dirname(value)), length: parent[0].length }
+  }
+  const repository = /^\$\(\s*git\s+rev-parse\s+--show-toplevel\s*(?:2>\s*\/dev\/null\s*)?\)/.exec(text)
+  if (repository) {
+    const values = lookup('PWD')?.map(repositoryRoot)
+    return values && { values, length: repository[0].length }
+  }
+  const basename = BASENAME.exec(text)
   if (basename) {
-    const values = expandBash(basename[1], lookup)?.map((value) => path.posix.basename(value) || value.slice(0, 1))
+    const values = expandBash(basename[1], lookup)?.map(
+      (value) => path.posix.basename(value).replaceAll(LISTED, ANY) || value.slice(0, 1)
+    )
     const suffix = basename[2]?.trim() ?? ''
     if (!values || suffix.startsWith('-')) return undefined
     return { values: suffix ? [...values, ...ANY_TEXT] : values, length: basename[0].length }
@@ -296,18 +366,28 @@ function expandBashExpression(
   return { values: [...new Set(edits.flat())], length: edited[0].length }
 }
 
+/** The top of the Git work tree that holds `directory`; empty, as Git prints nothing, without one. */
+function repositoryRoot(directory: string): string {
+  for (let current = path.resolve(directory); ; current = path.dirname(current)) {
+    if (existsSync(path.join(current, '.git'))) return current
+    if (current === path.dirname(current)) return ''
+  }
+}
+
 const baseName = (value: string) => value.slice(value.lastIndexOf('/') + 1)
+const directoryName = (value: string) => value.slice(0, value.lastIndexOf('/') + 1)
 
 /** What `${name<operation>}` can produce from `value`; undefined when it could lead anywhere. */
 function editValue(value: string, operation: string): string[] | undefined {
   const base = baseName(value)
   const directory = value.slice(0, value.length - base.length)
-  if (operation === '##*/') return [base]
+  if (operation === '##*/') return [base.replaceAll(LISTED, ANY)]
   // Only removing a literal suffix is certain to leave the directory part alone.
   if (directory && !/^%[^*?[/$`]*$/.test(operation)) return undefined
   // These cannot turn an ordinary name into a dot segment, though a removed suffix may be all of it.
   if (base && !base.startsWith('.')) {
-    if (operation.startsWith('%')) return [directory, directory + ANY]
+    if (operation.startsWith('%')) return [directory, directory + (base.includes(LISTED) ? LISTED : ANY)]
+    if (base.includes(LISTED)) return undefined
     if (/^(?:\^\^?|,,?)$/.test(operation)) return [ANY]
     const replacement = /^\/[/#%]?[^/]+\/([\w .-]+)$/.exec(operation)?.[1]
     if (replacement && /[^.]/.test(replacement)) return [value, ANY + replacement + ANY]
@@ -324,26 +404,30 @@ function expandPowerShell({ raw, value }: CommandWord, lookup: (name: string) =>
   if (/^[@({[]/.test(raw) || !/^(?:"[^"]*"|'[^']*'|[^"']*)$/.test(raw)) return undefined
   let results = [value ?? raw.replace(/^"([\s\S]*)"$/, '$1')]
   if (value === undefined) {
-    if (/[`(]/.test(raw)) return undefined
+    // Outside quotes, `$name.x` and `$name[0]` read a part of the value.
+    if (/[`(]/.test(raw) || (!raw.startsWith('"') && /\$[\w:{}]+[.[]/.test(raw))) return undefined
     for (const [variable] of raw.matchAll(/\$(?:\{[\w:]+\}|(?:env:)?\w+)/gi)) {
-      const name = variable.replace(/[${}]/g, '').toLowerCase()
-      const values = ['home', 'env:home', 'env:userprofile'].includes(name)
-        ? lookup('HOME')
-        : name === 'pwd'
-          ? lookup('PWD')
-          : undefined
+      const values = lookup(variable.replace(/[${}]/g, '').toLowerCase())
       if (!values) return undefined
       results = results.flatMap((text) => values.map((replacement) => text.replace(variable, () => replacement)))
       if (results.length > MAX_VALUES) return undefined
     }
     if (results.some((text) => text.includes('$'))) return undefined
   } else if (raw === value && raw.includes(',')) return undefined
-  const home = lookup('HOME')
+  const home = lookup('home')
   if (results.some((text) => /^~(?=[\\/]|$)/.test(text))) {
     if (!home) return undefined
     results = results.flatMap((text) => home.map((directory) => text.replace(/^~(?=[\\/]|$)/, () => directory)))
   }
   return results.map((text) => text.replace(/[*?]|\[[^\]\\/]*\]/g, ANY))
+}
+
+/** The value of a variable that the script does not set. */
+function environmentVariable(name: string): Texts {
+  if (['HOME', 'home', 'env:home', 'env:userprofile'].includes(name)) return [application.getPath('sys.home')]
+  if (name === 'TMPDIR' || name === 'env:tmpdir') return [process.env.TMPDIR ?? '']
+  if (isWin && ['TEMP', 'TMP', 'env:temp', 'env:tmp'].includes(name)) return [application.getPath('sys.temp')]
+  return ['RANDOM', 'SECONDS', 'UID', 'PPID'].includes(name) ? [ANY] : undefined
 }
 
 interface ShellState {
@@ -381,30 +465,31 @@ function alwaysRunsBefore(earlier: Placed, use: Placed): boolean {
   return localBlocks(earlier).every((block) => !BRANCHES.has(block.type) && isIn(use, block))
 }
 
-/** The first command that could move or rename something outside the workspace. */
-export async function findOutsideWorkspaceMove(
-  allCommands: readonly CommandSemantics[],
-  analysis: CommandAnalysis,
-  { cwd, workspacePath = cwd }: MoveScope
-): Promise<CommandSemantics | undefined> {
-  // Nested shell code already asks through the inline-interpreter rule.
-  const commands = allCommands.filter(({ node }) => node.range.source === 0)
-  const firstMove = commands.find(movesFiles)
-  if (!firstMove) return undefined
-  const canonical = async (directory?: string) => directory && realpath(directory).catch(() => undefined)
-  const [root, start] = await Promise.all([canonical(workspacePath), canonical(cwd)])
-  if (!root || !start || commands.some(createsLink)) return firstMove
+/** A command, or the file that a redirection opens just before its command runs. */
+export interface ShellStep extends Placed {
+  command?: CommandSemantics
+  redirect?: CommandRedirection
+}
+export interface ShellPlace {
+  /** Directories the step may run in. */
+  directories: Texts
+  /** Texts a word can stand for where `use`, or else the step, is. */
+  expand: (word: CommandWord, use?: Placed) => Texts
+}
 
-  const source = analysis.sources[0].text
-  const { dialect } = firstMove.node
+/** Visit the steps of a script in order, following the shell's directory, until `visit` returns a result. */
+export async function followShell<T>(
+  commands: readonly CommandSemantics[],
+  analysis: CommandAnalysis,
+  initial: Texts,
+  visit: (step: ShellStep, place: ShellPlace) => Promise<T | undefined>
+): Promise<T | undefined> {
+  const { text: source, dialect = 'bash' } = analysis.sources[0]
   const variables = analysis.variables?.filter(({ range }) => range.source === 0) ?? []
   const directoryChanges = commands.filter((command) => CHANGE_DIRECTORY.has(nameOf(command)))
-  // The shell may know its directory by a name that goes through a symlink.
-  const initial = [...new Set([start, path.resolve(cwd!)])]
   const states = new Map<string, ShellState>([['', { directories: initial, succeeds: true, end: 0 }]])
   // These variables redirect `cd` itself.
   const redirectsChanges = /\b(?:CDPATH|OLDPWD)\b/.test(source)
-  const budget = { steps: MAX_PATH_STEPS }
   let visited: Texts = initial
   // Once files moved, a directory that exists now may be gone by the time `cd` runs.
   let relocated = false
@@ -419,26 +504,61 @@ export async function findOutsideWorkspaceMove(
   }
 
   const expand = (word: CommandWord, use: Placed, depth = 0): Texts => {
-    if (word.raw.includes(ANY) || depth > MAX_VARIABLE_DEPTH) return undefined
+    if (/[\uE000-\uE00F]/.test(word.raw) || depth > MAX_VARIABLE_DEPTH) return undefined
     const lookup = (name: string) => lookupVariable(name, use, depth)
+    const listed = substitutedList(word)
+    if (listed) return listedPaths(listed, (item, place) => expand(item, place, depth + 1))
     if (dialect === 'powershell') return expandPowerShell(word, lookup)
     // A static word needs expansion only for an unquoted leading tilde.
     return word.value !== undefined && !word.raw.startsWith('~') ? [word.value] : expandBash(word.raw, lookup)
   }
 
-  const lookupVariable = (name: string, use: Placed, depth: number): Texts => {
-    const bindings = variables.filter((variable) => variable.name === name)
-    if (
-      analysis.hasPowerShellAssignment ||
-      commands.some(
-        (command) => VARIABLE_WRITERS.has(nameOf(command)) && command.args.some(({ value }) => value === name)
-      )
+  /** The commands of a `$(…)` that is the whole word and lists files. */
+  const substitutedList = ({ raw, range }: CommandWord): CommandSemantics[] | undefined => {
+    if (!/^"?(?:\$\(|`)/.test(raw)) return undefined
+    const start = range.start + (raw.startsWith('"') ? 1 : 0)
+    const inside = commands.filter(({ node }) => contains(range, node.range))
+    const isPart = ({ node }: CommandSemantics) =>
+      node.blocks?.some(({ type, start: position }) => type === 'command_substitution' && position === start) &&
+      sharesPipeline(node, inside[0].node)
+    const rest = source.slice(inside.at(-1)?.node.range.end, range.end)
+    return inside.length && inside.every(isPart) && /^\s*(?:2>\s*\/dev\/null\s*)?[)`]"?$/.test(rest)
+      ? listingOf(inside)
+      : undefined
+  }
+
+  /** `find … | while read name`: the commands whose output fills the variable. */
+  const readList = (name: string, use: Placed): CommandSemantics[] | undefined => {
+    const [reader, ...others] = commands.filter(({ args }) => args.some(({ value }) => value === name))
+    if (!reader || others.length || nameOf(reader) !== 'read') return undefined
+    const loop = reader.node.blocks?.findLast(({ type }) => type === 'while_statement')
+    const names = reader.args.filter(
+      ({ value }, index) => value && !value.startsWith('-') && reader.args[index - 1]?.value !== '-d'
     )
-      return undefined
-    if (!bindings.length) {
-      if (name === 'HOME') return [application.getPath('sys.home')]
-      return name === 'PWD' ? visited : undefined
-    }
+    // Input from a file or here-document replaces the pipeline.
+    const redirected =
+      analysis.heredocs.length || analysis.redirections.some(({ operator }) => operator.startsWith('<'))
+    return loop && isIn(use, loop) && names.length === 1 && !redirected
+      ? listingOf(upstreamOf(reader, commands))
+      : undefined
+  }
+
+  const lookupVariable = (name: string, use: Placed, depth: number): Texts => {
+    // PowerShell variable names ignore case.
+    const isName = (other?: string) => (dialect === 'powershell' ? other?.toLowerCase() : other) === name
+    const bindings = variables.filter((variable) => isName(variable.name))
+    const isWritten = ({ args }: CommandSemantics, writer: boolean) =>
+      args.some(
+        ({ value }, index) =>
+          isName(value?.replace(/^\+/, '')) &&
+          // PowerShell's `-OutVariable name` and its relatives.
+          (writer ||
+            (dialect === 'powershell' && /^-(?:[a-z]*var[a-z]*|[a-z]{1,2}v)$/i.test(args[index - 1]?.value ?? '')))
+      )
+    const readFrom = !bindings.length && readList(name, use)
+    if (readFrom) return listedPaths(readFrom, (item, place) => expand(item, place, depth + 1))
+    if (commands.some((command) => isWritten(command, VARIABLE_WRITERS.has(nameOf(command))))) return undefined
+    if (!bindings.length) return ['PWD', 'pwd'].includes(name) ? visited : environmentVariable(name)
     const loop = bindings.filter((binding) => binding.loop && contains(binding.range, use.range)).at(-1)
     if (!loop && !bindings.some((binding) => isAlwaysSet(binding, use, source))) return undefined
     const reachable = loop ? bindings.filter((binding) => contains(loop.range, binding.range)) : bindings
@@ -455,73 +575,112 @@ export async function findOutsideWorkspaceMove(
     return [...new Set(values)]
   }
 
-  const reachesOutside = async (texts: Texts, directories: Texts): Promise<boolean> => {
-    for (const text of texts ?? ['']) {
-      const target = toHostPath(text, dialect)
-      if (!target) return true
-      const bases = path.isAbsolute(target)
-        ? ['']
-        : directories && (await Promise.all(directories.map(async (name) => (await physical(name)) + path.sep)))
-      if (!bases) return true
-      for (const base of bases) if (!(await staysInside(base + target, root, budget))) return true
-    }
-    return false
-  }
-
-  for (const command of commands) {
-    const { node } = command
-    const name = nameOf(command)
-    const executed = node.pipeline.includes(':exec:')
-    const subshells = node.blocks?.filter(isBlock(SUBSHELLS)) ?? []
+  const redirects = analysis.redirections.filter(({ range }) => range.source === 0)
+  const steps: ShellStep[] = [
+    ...redirects.map((redirect) => {
+      const start = redirect.opensAt ?? redirect.range.start
+      return { redirect, range: { start, end: start, source: 0 }, blocks: redirect.blocks }
+    }),
+    ...commands.map((command) => ({ command, range: command.node.range, blocks: command.node.blocks }))
+  ]
+  for (const step of steps.sort((left, right) => left.range.start - right.range.start)) {
+    const { command } = step
+    const subshells = step.blocks?.filter(isBlock(SUBSHELLS)) ?? []
     const state = stateOf(subshells)
     const { change } = state
-    const happened = change !== undefined && state.succeeds && alwaysRunsBefore(change, node)
+    const happened = change !== undefined && state.succeeds && alwaysRunsBefore(change, step)
     const tookEffect =
-      change !== undefined && (happened || isJoinedByAnd(change, node, source.slice(state.end, node.range.start)))
-    if (change && state.unchanged && !executed) {
+      change !== undefined && (happened || isJoinedByAnd(change, step, source.slice(state.end, step.range.start)))
+    if (change && state.unchanged && !command?.node.pipeline.includes(':exec:')) {
       if (!tookEffect) {
         state.directories = union(state.directories, state.unchanged === 'unknown' ? undefined : state.unchanged)
         state.unchanged = undefined
       } else if (happened && !localBlocks(change).length) state.unchanged = undefined
     }
 
-    const operands = moveOperands(command)
-    if (operands) {
-      const current = repeatsChange(node, directoryChanges) ? undefined : state.directories
-      const directories = gitDirectories(command, current, dialect)
-      const suppliers = fileSuppliers(command, commands)
-      if (!suppliers || changesOwnDirectory(command)) return command
-      for (const text of [
-        ...operandTexts(command, operands, (word) => expand(word, node)),
-        ...suppliers.flatMap((supplier) => operandTexts(supplier, supplier.args, (word) => expand(word, supplier.node)))
-      ])
-        if (await reachesOutside(text, directories)) return command
-    }
-    relocated ||= operands !== undefined || ['rm', 'rmdir', 'ri', 'del', 'remove-item'].includes(name)
+    const directories = repeatsChange(step, directoryChanges) ? undefined : state.directories
+    const result = await visit(step, { directories, expand: (word, use = step) => expand(word, use) })
+    if (result !== undefined) return result
+    if (!command) continue
+    const name = nameOf(command)
+    relocated ||= movesFiles(command) || ['rm', 'rmdir', 'ri', 'del', 'remove-item'].includes(name)
 
     if (CHANGE_DIRECTORY.has(name) || RESTORE_DIRECTORY.has(name)) {
-      const repeats = localBlocks(node).some((block) => LOOPS.has(block.type) || FUNCTIONS.has(block.type))
+      const repeats = localBlocks(step).some((block) => LOOPS.has(block.type) || FUNCTIONS.has(block.type))
       const next =
         repeats || redirectsChanges || (!tookEffect && command.args.some(({ value }) => value === '-'))
           ? undefined
-          : await changedDirectories(command, state.directories, visited, (word) => expand(word, node), dialect)
+          : await changedDirectories(command, state.directories, visited, (word) => expand(word, step), dialect)
       const previous = state.unchanged === 'unknown' ? undefined : union(state.directories, state.unchanged ?? [])
       state.unchanged = previous ?? 'unknown'
       state.succeeds = !relocated && (await allDirectories(next))
-      state.change = node
+      state.change = step
       state.directories = next
       visited = union(visited, next)
     }
     for (let depth = subshells.length; depth >= 0; depth--) {
       const enclosing = stateOf(subshells.slice(0, depth))
-      enclosing.end = Math.max(enclosing.end, node.range.end)
+      enclosing.end = Math.max(enclosing.end, step.range.end)
     }
   }
   return undefined
 }
 
+/** Whether every path that `texts` can name from `directories` passes; a path that is not known does not. */
+export async function everyPath(
+  texts: Texts,
+  directories: Texts,
+  dialect: CommandDialect,
+  passes: (absolute: string) => Promise<boolean>
+): Promise<boolean> {
+  for (const text of texts ?? ['']) {
+    const target = toHostPath(text, dialect)
+    if (!target) return false
+    const bases = path.isAbsolute(target)
+      ? ['']
+      : directories && (await Promise.all(directories.map(async (name) => (await physical(name)) + path.sep)))
+    if (!bases) return false
+    for (const base of bases) if (!(await passes(base + target))) return false
+  }
+  return true
+}
+
+/** The first command that could move or rename something outside the workspace. */
+export async function findOutsideWorkspaceMove(
+  allCommands: readonly CommandSemantics[],
+  analysis: CommandAnalysis,
+  { cwd, workspacePath = cwd }: MoveScope
+): Promise<CommandSemantics | undefined> {
+  // Nested shell code already asks through the inline-interpreter rule.
+  const commands = allCommands.filter(({ node }) => node.range.source === 0)
+  const firstMove = commands.find(movesFiles)
+  if (!firstMove) return undefined
+  const canonical = async (directory?: string) => directory && realpath(directory).catch(() => undefined)
+  const [root, start] = await Promise.all([canonical(workspacePath), canonical(cwd)])
+  if (!root || !start || commands.some(createsLink)) return firstMove
+  // The shell may know its directory by a name that goes through a symlink.
+  const initial = [...new Set([start, path.resolve(cwd!)])]
+  const { dialect } = firstMove.node
+  const budget = { steps: MAX_PATH_STEPS }
+  const isInside = (location: string) => isSameOrInside(location, root)
+  const staysInside = (absolute: string) =>
+    followPath(absolute, root, budget, { accepts: isInside, acceptsAll: isInside })
+
+  return followShell(commands, analysis, initial, async ({ command }, { directories: current, expand }) => {
+    const operands = command && moveOperands(command)
+    if (!operands) return undefined
+    const directories = gitDirectories(command, current, dialect)
+    const suppliers = fileSuppliers(command, commands)
+    if (!suppliers || changesOwnDirectory(command)) return command
+    const moved = operandTexts(command, operands, expand)
+    for (const text of [...moved, ...suppliers.flatMap((supplier) => suppliedFrom(supplier, expand))])
+      if (!(await everyPath(text, directories, dialect, staysInside))) return command
+    return undefined
+  })
+}
+
 /** `git -C` runs the move from another directory. */
-function gitDirectories(command: CommandSemantics, current: Texts, dialect: CommandDialect): Texts {
+export function gitDirectories(command: CommandSemantics, current: Texts, dialect: CommandDialect): Texts {
   const option = command.gitGlobalOptions.get('-C')
   if (typeof option !== 'string') return current
   const target = toHostPath(option, dialect)
@@ -561,37 +720,75 @@ function operandTexts(
   return texts
 }
 
-/** Commands whose output names the moved files; undefined when their source is unknown. */
-function fileSuppliers(
+/** Commands before `command` in its pipeline. */
+const upstreamOf = ({ node }: CommandSemantics, commands: readonly CommandSemantics[]) =>
+  commands.filter(
+    (other) =>
+      other.node.range.end <= node.range.start &&
+      !other.node.pipeline.includes(':exec:') &&
+      sharesPipeline(other.node, node)
+  )
+
+/** The commands of a pipeline that prints the paths of files; undefined when it can print anything else. */
+function listingOf([supplier, ...filters]: readonly CommandSemantics[]): CommandSemantics[] | undefined {
+  if (!supplier || !listsFiles(supplier) || !filters.every((other) => LIST_FILTERS.has(nameOf(other)))) return undefined
+  // These options follow links or print text of the caller's choosing.
+  const opaque = TEXT_SEARCHES.has(nameOf(supplier))
+    ? /^-(?:[a-zA-Z]*[LR]|-follow|-dereference)/
+    : /^-(?:L|H|-?follow|FollowSymlink|printf|files0-from)/i
+  return supplier.args.some(({ value }) => opaque.test(value ?? '')) ? undefined : [supplier]
+}
+
+/** Commands whose output names the files that `command` handles; undefined when their source is unknown. */
+export function fileSuppliers(
   command: CommandSemantics,
   commands: readonly CommandSemantics[]
 ): CommandSemantics[] | undefined {
   const { node } = command
   const parentPipeline = /^(.*):exec:\d+$/.exec(node.pipeline)?.[1]
-  let suppliers: CommandSemantics[] = []
-  if (parentPipeline !== undefined) {
-    suppliers = commands.filter((other) => other.node.id === node.id && other.node.pipeline === parentPipeline)
-  } else {
-    const upstream = commands.filter(
-      (other) =>
-        other.node.range.end <= node.range.start &&
-        !other.node.pipeline.includes(':exec:') &&
-        sharesPipeline(other.node, node)
-    )
-    const readsInput = command.wrappers.some(({ executable }) => executable === 'xargs')
-    if (!readsInput && !(node.dialect === 'powershell' && upstream.length)) return []
-    if (!upstream.slice(1).every((other) => LIST_FILTERS.has(nameOf(other)))) return undefined
-    suppliers = upstream.slice(0, 1)
-  }
-  const [supplier] = suppliers
-  if (!supplier || !FILE_LISTERS.has(nameOf(supplier))) return undefined
-  // These options follow links or print text of the caller's choosing.
-  const opaque = /^-(?:L|H|-?follow|FollowSymlink|printf|files0-from)/i
-  return supplier.args.some(({ value }) => opaque.test(value ?? '')) ? undefined : suppliers
+  if (parentPipeline !== undefined)
+    return listingOf(commands.filter((other) => other.node.id === node.id && other.node.pipeline === parentPipeline))
+  const upstream = upstreamOf(command, commands)
+  const readsInput = command.wrappers.some(({ executable }) => executable === 'xargs')
+  return readsInput || (node.dialect === 'powershell' && upstream.length) ? listingOf(upstream) : []
 }
 
-/** Whether a wrapper or Git option runs the move somewhere this analysis does not follow. */
-function changesOwnDirectory({ wrappers, args, gitGlobalOptions }: CommandSemantics): boolean {
+/** The paths that the commands print. */
+export function listedPaths(
+  suppliers: readonly CommandSemantics[],
+  expand: (word: CommandWord, use: Placed) => Texts
+): Texts {
+  const roots = suppliers.flatMap((supplier) => suppliedFrom(supplier, expand))
+  if (!roots.every((texts) => texts?.every((text) => !/\s/.test(text)))) return undefined
+  return [...new Set(roots.flatMap((texts) => texts!.map((text) => `${text}/${LISTED}`)))]
+}
+
+/** Whether the output of a command is a list of the files it found. */
+function listsFiles(command: CommandSemantics): boolean {
+  const { args, subcommands } = command
+  if (FILE_LISTERS.has(nameOf(command))) return true
+  if (nameOf(command) === 'git')
+    return subcommands[0] === 'ls-files' || (subcommands[0] === 'diff' && command.options.has('--name-only'))
+  return (
+    TEXT_SEARCHES.has(nameOf(command)) &&
+    args.some(({ value }) => /^(?:-[a-zA-Z]*l[a-zA-Z]*|--files(?:-with-matches)?)$/.test(value ?? ''))
+  )
+}
+
+/** Where the files that `supplier` lists can be; without a path of its own it lists the current directory. */
+function suppliedFrom(supplier: CommandSemantics, expand: (word: CommandWord, use: Placed) => Texts): Texts[] {
+  let words = supplier.args
+  const givesPattern = /^(?:-[a-zA-Z]*[ef]|--(?:regexp|file|files)(?:=|$))/
+  if (TEXT_SEARCHES.has(nameOf(supplier)) && !words.some(({ value }) => givesPattern.test(value ?? ''))) {
+    // The first operand is the pattern.
+    const pattern = words.findIndex(({ raw }) => !raw.startsWith('-'))
+    words = words.filter((_, index) => index !== pattern)
+  }
+  return [['.'], ...operandTexts(supplier, words, (word) => expand(word, supplier.node))]
+}
+
+/** Whether a wrapper or Git option runs the command somewhere this analysis does not follow. */
+export function changesOwnDirectory({ wrappers, args, gitGlobalOptions }: CommandSemantics): boolean {
   return (
     wrappers.some(({ args: options }) => options.some((option) => /^(?:-C|-D|--chdir)/.test(option))) ||
     gitGlobalOptions.has('--git-dir') ||
@@ -601,7 +798,7 @@ function changesOwnDirectory({ wrappers, args, gitGlobalOptions }: CommandSemant
 }
 
 /** A link made by the same invocation does not exist yet, so later paths cannot be followed through it. */
-function createsLink(command: CommandSemantics): boolean {
+export function createsLink(command: CommandSemantics): boolean {
   const name = nameOf(command)
   return (
     ['ln', 'gln', 'mklink'].includes(name) ||
@@ -613,6 +810,13 @@ function createsLink(command: CommandSemantics): boolean {
 function repeatsChange(node: Placed, changes: readonly CommandSemantics[]): boolean {
   if (node.blocks?.some(isBlock(FUNCTIONS))) return changes.length > 0
   return changes.some((change) => localBlocks(change.node).some((block) => LOOPS.has(block.type) && isIn(node, block)))
+}
+
+/** Whether both are in one loop or function, so that `later` can also run before `earlier`. */
+export function inRepeatedBlock(earlier: Placed, later: Placed): boolean {
+  return (earlier.blocks ?? []).some(
+    (block) => (LOOPS.has(block.type) || FUNCTIONS.has(block.type)) && isIn(later, block)
+  )
 }
 
 /** Whether an assignment certainly ran before `use`, in the same shell or one that inherits from it. */

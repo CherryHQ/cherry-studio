@@ -126,6 +126,24 @@ describe('ocrImageToText', () => {
     expect(secondHandler.prepare).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['system', ['en-us'], ['zh-cn']],
+    ['system', ['en-us', 'zh-cn'], ['zh-cn', 'en-us']],
+    ['tesseract', ['eng'], ['eng', 'chi_sim']]
+  ] as const)('refreshes %s text when languages change from %j to %j', async (id, first, next) => {
+    const config = { ...makeConfig(id), type: 'builtin' }
+    const execute = vi.fn().mockResolvedValueOnce({ text: '1 20' }).mockResolvedValue({ text: '南京仓库 120' })
+    getCapabilityHandlerMock.mockReturnValue(makeBackgroundHandler(execute))
+    resolveProcessorConfigByFeatureMock
+      .mockReturnValueOnce({ ...config, options: { langs: first } })
+      .mockReturnValue({ ...config, options: { langs: next } })
+
+    await expect(ocrImageToText(entryFile)).resolves.toBe('1 20')
+    await expect(ocrImageToText(entryFile)).resolves.toBe('南京仓库 120')
+    await expect(ocrImageToText(entryFile)).resolves.toBe('南京仓库 120')
+    expect(execute).toHaveBeenCalledTimes(2)
+  })
+
   it('re-runs OCR when the processor modelId or apiHost changes', async () => {
     const firstConfig = makeConfig('minicpm', { apiHost: 'http://localhost:8000', modelId: 'minicpm-v1' })
     const secondConfig = makeConfig('minicpm', { apiHost: 'http://localhost:8000', modelId: 'minicpm-v2' })

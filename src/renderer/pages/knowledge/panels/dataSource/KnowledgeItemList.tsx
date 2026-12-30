@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, LoaderCircle } from 'lucide-react'
 import type { UIEvent } from 'react'
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Checkbox, NormalTooltip } from '@cherrystudio/ui'
@@ -65,7 +65,7 @@ const KnowledgeItemList = ({
     ? deferredItems.findIndex((item) => item.id === focusedRow.dataset.knowledgeItemId)
     : -1
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!focusedRow) return
     const scroller = scrollElementRef.current ?? focusedRow.closest('[role="rowgroup"]')
     const isVisible = () => {

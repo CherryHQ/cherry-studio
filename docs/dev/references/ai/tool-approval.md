@@ -40,6 +40,8 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/command-policy.json
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
   - src/main/ai/toolApproval/commandPolicy/outsideWorkspaceMove.ts
+  - src/main/ai/toolApproval/commandPolicy/outsideWorkspaceOverwrite.ts
+  - src/main/ai/toolApproval/commandPolicy/overwriteTargets.ts
   - src/main/ai/toolApproval/commandPolicy/fileTasks.ts
   - src/main/ai/messages/shownFileTasksPlan.ts
   - src/main/ai/toolApproval/piToolGate.ts
@@ -230,8 +232,8 @@ commands included) and whether any part stayed unresolved; it makes no policy de
 `PowerShell` invocations in `plan` mode. The parser, semantic adapters, JSON document and the
 built-in role's destructive-operation detector are private to the directory; lint rejects
 deep imports. Decisions are cached per command, dialect, role and directories, because one call
-is checked by a hook, a permission callback and again after approval. A decision about a move
-or the `cherry-file-tasks` script depends on the file system and is never cached.
+is checked by a hook, a permission callback and again after approval. A decision about a move,
+an overwrite or the `cherry-file-tasks` script depends on the file system and is never cached.
 
 The bundled [`command-policy.json`](../../../../src/main/ai/toolApproval/commandPolicy/command-policy.json)
 is validated atomically. Unknown versions, fields, roles, detectors, invalid selectors,
@@ -279,6 +281,23 @@ Relative paths start from the directory the runtime reports for the shell, which
 the workspace root. The [decision note](../../../../.agents/notes/implemented/bug-fix/2026-12-29-outside-workspace-move-approval.md)
 records the trade-offs.
 
+The `outside-workspace-overwrite` rule asks before a command replaces the content of a file that
+already exists outside the workspace. It follows the shell and its paths with the same functions as
+the move rule and then looks at the real target. New files stay automatic. A directory target counts
+with the names the command puts there; when those names are unknown, any existing entry asks. The rule
+covers output redirections, `cp`, `install`, `rsync`, `ditto`, `scp`, `tee`, `sed -i`, `ln -f`, `curl`,
+`wget`, archive tools, `gzip -f` and its relatives, and the PowerShell cmdlets that write files. `dd`,
+`truncate` and `cp -f` ask through their own rules, wherever the file is. Forms that keep the existing
+content, such as `>>`, `tee -a` and `cp -n`, stay automatic.
+
+Two locations are exempt, by real path: the system temporary directory and the Agent's own data
+directory. Cherry Studio's own files are not, even when they lie in the temporary directory: its
+working files there (except the sandbox's per-session temporary directories), the profile and
+`~/.cherrystudio`. Native write and edit tools do not use this rule; outside the workspace and the
+Agent's data directory they already ask for new files too. The
+[decision note](../../../../.agents/notes/implemented/bug-fix/2026-12-29-outside-workspace-overwrite-approval.md)
+records the trade-offs.
+
 The `file-tasks` rule covers the script of the Assistant's `cherry-file-tasks` skill, because the text of
 such a call does not show that it moves files. In `auto`, `scan`, `plan`, `status` and `sheet` run
 without a card, and every `apply`, `undo` and unrecognized call asks. Recognition only withholds this
@@ -315,7 +334,7 @@ optional and not specific to this skill.
 
 This is a usability guard, not operating-system isolation or proof of safety. Unmatched
 programs, script files, aliases, Git hooks and ambient configuration can still have arbitrary
-side effects, including moving files. Shell filesystem access is not contained by this policy. SQLite protection,
+side effects, including moving or overwriting files. Shell filesystem access is not contained by this policy. SQLite protection,
 disabled tools, install and role-specific guards can independently tighten the outcome.
 
 ## Shell sandbox
@@ -453,13 +472,18 @@ check at the last host-controlled handoff still matters for SDK callbacks,
 changed settings and resumed calls. TypeScript and lint alone cannot establish
 that an external client dispatched the exact arguments or executed only once.
 
-### Claude Code, Chat and local browser calls
+### Claude Code, Chat and local MCP calls
 
 | Entry | Who decides and waits | Final check |
 |---|---|---|
 | Claude Code | `claudeGate.ts` connects the SDK hook and permission callback to the same source resolution and decision. Concurrent callbacks with the same ID, caller, input and ask rule share one pending reply. | `mcpApproval.ts` checks the live source, mode, input and cancellation after consent. Each mounted MCP server checks and consumes the matching per-call grant through `request.params._meta['claudecode/toolUseId']` (server, tool, arguments and live policy recheck) before any `tools/call` handler runs. |
 | AI SDK Chat | `chatGate.ts` projects the tool settings into SDK registration and binds built-in tool execution directly. Main binds the final assistant message's answered calls to the continuation context, skipping spent approval IDs. | A manual call must match the approved SDK request and response, including the approval ID, call ID, tool and input. Execution consumes the answer once and records the approval ID in an in-process spent set (bounded to the 10,000 most recent IDs) so re-binding an unfinalized message cannot re-execute it within the same process; across restarts, normal terminal persistence transitions the tool part from approval-responded to output-available or output-error (a mid-execution crash before terminal persistence is outside this single-use bound). Unlike agent-session approvals (which latch mid-wait revocations through `watchMcpRevocation`), Chat approvals resume through stateless persisted continuations and check live server/tool availability at continuation execution time—disabling and re-enabling a source before the user answers does not permanently revoke the pending card. Script calls cannot manufacture a response. |
 | Local browser lease | ACP, Local Claude, Codex and Cursor supply the live mode to the same leased HTTP endpoint. Its `js` and `reset` calls use the shared decision and the same pending-reply checks as Claude. | The browser controller checks the lease, live turn, Agent, browser switch and read-only constraints. Ending the turn aborts a pending request. |
+| ACP redaction lease | Cherry uses the App component's live tool permissions and the session mode. Each settings patch needs a separate decision in Cherry. | The controller checks the session owner, active turn and enabled tool again after approval. Ending the turn or closing the lease cancels the wait. |
+
+A local MCP approval message records the user's decision. On approval it
+shows a settled decision even if the client reports execution in a separate
+message. The decision alone does not establish that the operation succeeded.
 
 `ToolApprovalRegistry` correlates pending answers and cancellation. The session
 runtime presents stream requests and persists separate message requests. Chat
@@ -550,7 +574,7 @@ server settings.
 
 ### MCP approval contract
 
-[Official plugin tools](../plugin/README.md#mount-a-plugins-mcp-tools) require a mount on the calling Agent. Main checks the same live registration, mount, session workspace and tool switches before dispatch, including after approval. Removing and reselecting a server invalidates outstanding approvals. A plugin's own read-only annotation cannot grant automatic approval.
+[Official plugin tools](../plugin/README.md#mount-a-plugins-mcp-tools) require a mount on the calling Agent. Main rechecks the registration, mount, session, tool name, arguments and switches after approval and before dispatch. Only a request for roots needs a worktree. Skill reads and event watches retain the selected server’s identity across their own approval prompts. Removing and reselecting a server invalidates outstanding approvals. A plugin's own read-only annotation cannot grant automatic approval.
 
 Pi and [Claude Code subagents](https://code.claude.com/docs/en/sub-agents#available-tools) inherit their Agent's mounts and tool restrictions by default, just as they do for other MCP servers. Each call needs its own approval decision. In Claude Code, `PreToolUse` covers automatic approvals and `canUseTool` handles requests that need confirmation. The bridge consumes a matching, single-use grant before dispatch.
 
@@ -563,6 +587,12 @@ Once the session permits the call, an enabled tool follows this table.
 |---|---|---|
 | Automatic | Allow | Allow |
 | Manual | Ask, or deny without a responder | Allow |
+
+The App component marks `redaction_update` as requiring a fresh decision
+(`alwaysAsk`) in all modes, including Full Access. The automatic setting cannot
+override it. Plan permits only the two read operations, `redaction_status` and
+`redaction_overview`, subject to normal tool access. All three require an
+interactive turn and omit audit samples, raw values and rule text from results.
 
 Explicit SDK ask rules remain binding. A disabled tool, a missing grant or an
 interactive-only operation on a headless turn cannot be authorized by changing

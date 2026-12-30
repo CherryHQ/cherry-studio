@@ -18,6 +18,7 @@ export const COMMAND_DETECTORS = [
   'inline-interpreter',
   'git-executable-configuration',
   'outside-workspace-move',
+  'outside-workspace-overwrite',
   'file-tasks',
   'file-tasks-unseen-plan'
 ] as const

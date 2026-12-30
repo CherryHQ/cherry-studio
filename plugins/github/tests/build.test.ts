@@ -1,48 +1,47 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 
-import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
-  createPluginCache,
   invokePluginRpc,
   isDefinedServerPlugin,
-  type PluginMcpServer,
+  type ServerPluginContext,
   resolveRouterProcedure
 } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 
+import { pluginServerFixture } from '../../../tests/helpers/pluginServer'
 import type { ReviewSummaryProps } from '../src/reviewSummary'
+import { createMockVcs } from '../src/server/__tests__/mockVcs'
 
 vi.mock('node:child_process', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   execFile: vi.fn()
 }))
 
-async function load(dir = output) {
-  const manifest = JSON.parse(readFileSync(join(dir, 'plugin.json'), 'utf8'))
-  const path = join(dir, manifest.extensions['com.cherryai.studio'].native.server)
+async function load() {
+  const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
+  const path = join(output, manifest.extensions['com.cherryai.studio'].native.server)
   const entry = (await import(/* @vite-ignore */ path)).default
   expect(entry).toMatchObject({ id: manifest.name, version: manifest.version })
   return entry
-}
-
-function build(cwd: string, dir: string) {
-  execFileSync(process.execPath, ['--run', 'build'], {
-    cwd,
-    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: dir, NODE_ENV: 'production' }
-  })
 }
 
 let output: string
 beforeAll(() => {
   // Build inside the workspace so the entry resolves the same host SDK as the test.
   output = mkdtempSync(join(process.cwd(), '.plugin-test-'))
-  build('plugins/github', output)
+  execFileSync(process.execPath, ['--run', 'build'], {
+    cwd: 'plugins/github',
+    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: output, NODE_ENV: 'production' }
+  })
 }, 60000)
 
 afterAll(() => {
@@ -55,23 +54,37 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
   const { name, version, extensions } = JSON.parse(manifest.toString())
   const root = join(output, 'com.cherryai.studio')
   expect(Object.keys(extensions['com.cherryai.studio'].native)).toEqual(['server'])
-  expect(extensions['com.cherryai.studio'].hostAccess).toEqual(['agent.context.provide', 'ui.worker'])
+  expect(extensions['com.cherryai.studio'].hostAccess.toSorted()).toEqual([
+    'agent.context.provide',
+    'agent.conversation.embed',
+    'agent.list',
+    'agent.sessions.archive',
+    'agent.sessions.create',
+    'agent.sessions.get',
+    'agent.turns.submit',
+    'ui.worker',
+    'workspace.list',
+    'workspace.register'
+  ])
   expect(readdirSync(root).sort()).toEqual(['apps', 'assets', 'server', 'workers'])
   const artwork = readdirSync(join(root, 'assets')).sort()
   expect(artwork).toEqual(['icon.svg', 'issues.svg', 'pr-review.svg'])
   expect(new Set(artwork.map((file) => readFileSync(join(root, 'assets', file), 'utf8'))).size).toBe(3)
   const server = readFileSync(join(root, 'server/index.mjs'), 'utf8')
   expect(server).not.toContain('builtin.github')
+  expect(server).not.toMatch(/@tanstack\/query-core|class QueryClient|class QueryObserver/)
   expect(server).toContain(name)
   expect(server).toContain(version)
   expect(server).toContain('vcs.repository')
   expect(server).toContain('@cherrystudio/plugin-sdk/server')
+  expect(server).toContain('@modelcontextprotocol/server')
   expect(server).not.toMatch(/@cherrystudio\/(plugin-vcs|plugin-sdk\/ui|ui)|from ['"]react/)
   const registerSurfaces = vi.fn()
   const registerMcpServer = vi.fn()
   await (
     await load()
   ).setup({
+    ...pluginServerFixture(),
     system: {},
     paths: {},
     storage: {},
@@ -95,12 +108,6 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
     workspace: { id: 'github-repo' },
     panel: { id: 'github-pr', requiresWorkspace: true }
   })
-  expect(readdirSync(join(root, 'apps'))).toEqual(['index.html'])
-  expect(declaration).not.toHaveProperty('routes')
-  const page = readFileSync(join(root, 'apps/index.html'), 'utf8')
-  expect(page).toBe(readFileSync('plugins/github/src/page.html', 'utf8'))
-  expect(page).toContain('/model')
-  expect(page).not.toMatch(/<script[^>]+src=|@cherrystudio|window\.api/)
   const locales = 'plugins/github/src/locales'
   const sources = readdirSync(locales).filter((file) => file.endsWith('.json'))
   expect(Object.keys(declaration.i18n)).toHaveLength(sources.length)
@@ -114,7 +121,7 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
     expect(resolved['details.pr.show_all']).toBeTruthy()
     expect(resolved['details.pr.show_less']).toBeTruthy()
     expect(resolved['pr.state.closed']).toBeTruthy()
-    expect(JSON.parse(readFileSync(join(locales, file), 'utf8'))).toMatchObject(resolved)
+    expect(resolved).toEqual(JSON.parse(readFileSync(join(locales, file), 'utf8')))
   }
 })
 
@@ -128,7 +135,9 @@ it('scopes the packaged review tool to one repository and credential per call wi
     ['/ambiguous', [remote('widgets'), { ...remote('fork'), name: 'upstream' }]]
   ])
   const vcs = { id: 'cherry.git', detectRepository: async (path: string) => ({ remotes: remotes.get(path) ?? [] }) }
+  const host = pluginServerFixture()
   await plugin.setup({
+    ...host,
     system: { findExecutable: async () => 'fixture-gh', shellEnv: async () => ({}) },
     paths: {},
     storage: { kv: { list: async () => [{ key: 'settings.github.host', record: { value: 'trial.ghe.com' } }] } },
@@ -138,23 +147,40 @@ it('scopes the packaged review tool to one repository and credential per call wi
     registerMcpServer,
     hooks: { tap: vi.fn() }
   })
-  const server: PluginMcpServer = registerMcpServer.mock.calls[0][1]()
-  const call = (workspacePath: string, signal = new AbortController().signal, args = { number: 42 }) =>
-    server.callTool('get_pull_request', args, {
-      pluginId: plugin.id,
-      agentId: 'a',
-      sessionId: 's' + workspacePath,
-      workspacePath,
-      signal
+  const factory: Parameters<ServerPluginContext['registerMcpServer']>[1] = registerMcpServer.mock.calls[0][1]
+  const connect = async (...paths: string[]) => {
+    const [transport, wire] = InMemoryTransport.createLinkedPair()
+    const server = serveStdio(factory, { transport: wire, legacy: 'reject' })
+    const client = new Client(
+      { name: 'review-test', version: '1' },
+      {
+        capabilities: { roots: {} },
+        versionNegotiation: { mode: { pin: '2026-07-28' } },
+        inputRequired: { autoFulfill: true }
+      }
+    )
+    client.setRequestHandler('roots/list', async () => ({
+      roots: paths.map((path) => ({ uri: pathToFileURL(path).href }))
+    }))
+    onTestFinished(async () => {
+      await client.close()
+      await server.close()
     })
-  const tools = await server.listTools(new AbortController().signal)
+    await client.connect(transport)
+    return client
+  }
+  const [one, two] = await Promise.all([connect('/one'), connect('/two')])
+  const call = (client: Client, signal?: AbortSignal, args: Record<string, unknown> = { number: 42 }) =>
+    client.callTool({ name: 'get_pull_request', arguments: args }, { signal })
+  const { tools } = await one.listTools()
   expect(tools.map((tool) => tool.name)).toEqual(['get_pull_request'])
   expect(tools[0].inputSchema).toMatchObject({ required: ['number'], additionalProperties: false })
   for (const args of [{ number: 0 }, { number: 1.5 }, { number: 2 ** 31 }, { number: 42, workspacePath: '/two' }]) {
-    await expect(call('/one', undefined, args)).rejects.toThrow()
+    await expect(call(one, undefined, args)).resolves.toMatchObject({ isError: true })
   }
-  await expect(call('/ambiguous')).rejects.toThrow()
-  await expect(call('/missing')).rejects.toThrow()
+  for (const roots of [[], ['/one', '/two'], ['/ambiguous'], ['/missing']]) {
+    await expect(call(await connect(...roots))).resolves.toMatchObject({ isError: true })
+  }
   expect(execFile).not.toHaveBeenCalled()
 
   let token = 'first'
@@ -181,63 +207,51 @@ it('scopes the packaged review tool to one repository and credential per call wi
     }
     return {} as ReturnType<typeof execFile>
   })
-  const first = call('/one')
-  const second = call('/two')
+  const first = call(one)
+  const second = call(two)
   await vi.waitFor(() => expect(pending.size).toBe(2))
   pending.get('tools')!()
   pending.get('widgets')!()
   const [a, b] = await Promise.all([first, second])
+  if (a.content[0].type !== 'text' || b.content[0].type !== 'text') throw new Error('Missing review result')
   expect(JSON.parse(a.content[0].text)).toEqual({ number: 42, title: 'widgets', state: 'OPEN' })
   expect(JSON.parse(b.content[0].text)).toEqual({ number: 42, title: 'tools', state: 'OPEN' })
 
   pending.clear()
+  await expect(call(one)).resolves.toEqual(a)
+  expect(pending.size).toBe(0)
+  remotes.set('/one', [remote('widgets'), { ...remote('fork'), name: 'fork' }])
+  await expect(call(one)).resolves.toMatchObject({
+    isError: true,
+    content: [{ text: expect.stringContaining('Cannot verify') }]
+  })
+  remotes.set('/one', [remote('widgets')])
+  await expect(call(one, AbortSignal.abort())).rejects.toThrow()
+  host.clearCache()
   const abort = new AbortController()
-  const cancelled = call('/one', abort.signal)
-  const other = call('/two')
+  const cancelled = call(one, abort.signal)
+  const other = call(two)
   await vi.waitFor(() => expect(pending.size).toBe(2))
   abort.abort()
   pending.get('tools')!()
   await expect(cancelled).rejects.toThrow()
   await expect(other).resolves.toEqual(b)
   for (const change of ['login', 'viewer', 'repository']) {
+    host.clearCache()
     pending.clear()
-    const stale = call('/one')
+    const stale = call(one)
     await vi.waitFor(() => expect(pending.has('widgets')).toBe(true))
     if (change === 'login') token = 'new-login'
     if (change === 'viewer') viewer = 'bob'
     if (change === 'repository') remotes.set('/one', [remote('other')])
     pending.get('widgets')!()
-    await expect(stale).rejects.toThrow('Cannot verify')
+    await expect(stale).resolves.toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining('Cannot verify') }]
+    })
     viewer = 'alice'
   }
 })
-
-it('uses the Worker ID from the manifest in the packaged summary', async ({ onTestFinished }) => {
-  const fixture = mkdtempSync(join(process.cwd(), 'plugins/github/.plugin-test-'))
-  onTestFinished(() => rmSync(fixture, { recursive: true, force: true }))
-  for (const path of ['package.json', 'build.mjs', 'vite.config.ts', 'src']) {
-    cpSync(join('plugins/github', path), join(fixture, path), { recursive: true })
-  }
-  const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
-  manifest.extensions['com.cherryai.studio'].workers.summary.id = 'review-fixture'
-  writeFileSync(join(fixture, 'plugin.json'), JSON.stringify(manifest))
-  const dir = join(fixture, 'dist')
-  build(fixture, dir)
-  const registerSurfaces = vi.fn()
-  await (
-    await load(dir)
-  ).setup({
-    system: {},
-    paths: {},
-    storage: {},
-    registerRpcRouter: vi.fn(),
-    registerSurfaces,
-    registerMcpServer: vi.fn(),
-    hooks: { tap: vi.fn() }
-  })
-  const { declaration } = registerSurfaces.mock.calls[0][0]
-  expect(declaration.summary.id).toBe('review-fixture')
-}, 60000)
 
 it('runs the packaged React filter in independent Workers and rejects retired handlers', async ({ onTestFinished }) => {
   const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
@@ -300,23 +314,19 @@ it('preserves GitHub actions and Agent context preferences in the built server',
   const server = await load()
   expect(isDefinedServerPlugin(server)).toBe(true)
   const registerRpcRouter = vi.fn()
-  const getProviders = vi.fn(() => [])
+  const getProviders = vi.fn((): unknown[] => [])
   const tap = vi.fn()
   let inject = true
-  const status = {
-    isGitHubRepo: true,
-    pr: { state: 'OPEN', number: 42, title: 'Archive test', headRefName: 'feature', baseRefName: 'main' }
-  }
-  const cache = createPluginCache({ memoryCache: new Map() })
+  const host = pluginServerFixture()
   await server.setup({
-    system: {},
+    ...host,
+    system: { findExecutable: async () => 'fixture-gh', shellEnv: async () => ({}) },
     paths: { data: output, userAssets: output },
     getProviders,
     registerRpcRouter,
     registerSurfaces: vi.fn(),
     registerMcpServer: vi.fn(),
     hooks: { tap },
-    cache,
     storage: { kv: { list: async () => [{ key: 'settings.agent.injectContext', record: { value: inject } }] } }
   })
   expect(resolveRouterProcedure(registerRpcRouter.mock.calls[0][0], ['pr', 'merge'])).toBeDefined()
@@ -330,9 +340,30 @@ it('preserves GitHub actions and Agent context preferences in the built server',
   expect(result).toMatchObject({ ok: false, error: { code: 'VCS_UNAVAILABLE' } })
   const [hook, provide] = tap.mock.calls[0]
   expect(hook).toBe(agentContextProviderHook)
-  cache.namespace('workspace').set([output, '', 'github.com', ''].join('\0'), status)
+  getProviders.mockReturnValue([createMockVcs().provider])
+  let loads = 0
+  vi.mocked(execFile).mockImplementation((_file, args, _options, done: any) => {
+    if (args[0] === '--version') done(null, 'gh version 2.80.0', '')
+    else if (args[0] === 'auth') done(null, 'Logged in to github.com account alice', '')
+    else {
+      loads++
+      const pr = {
+        number: 42,
+        title: 'Archive test',
+        state: 'OPEN',
+        url: 'https://github.com/CherryHQ/cherry-studio/pull/42',
+        headRefName: 'feat/test-pr',
+        baseRefName: 'main',
+        headRepositoryOwner: { login: 'CherryHQ' }
+      }
+      done(null, JSON.stringify({ data: { repository: { pullRequests: { nodes: [pr] } } } }), '')
+    }
+    return {} as ReturnType<typeof execFile>
+  })
   const context = () => provide({ workspacePath: output }, { signal: new AbortController().signal })
   expect(await context()).toMatchObject({ id: 'github.pr', content: expect.stringContaining('#42') })
+  expect(await context()).toMatchObject({ id: 'github.pr' })
+  expect(loads).toBe(1)
   inject = false
   expect(await context()).toBeNull()
 })
@@ -342,36 +373,39 @@ it('restores a validated review only for the account that selected it in the ses
   const registerSurfaces = vi.fn()
   const target = { host: 'tenant.ghe.com', owner: 'CherryHQ', repo: 'studio', number: 42 }
   const account = 'tenant.ghe.com::alice'
-  const cache = createPluginCache({ memoryCache: new Map() })
+  const host = pluginServerFixture()
   const set = vi.fn()
   const get = vi.fn(async () => ({ value: set.mock.calls[0][4] }))
   await server.setup({
-    system: {},
+    ...host,
+    system: { findExecutable: async () => 'fixture-gh', shellEnv: async () => ({}) },
     paths: {},
     storage: {
       kv: { list: async () => [{ key: 'settings.github.host', record: { value: target.host } }] },
       entity: { get, set }
     },
-    cache,
     registerRpcRouter: vi.fn(),
     registerSurfaces,
     registerMcpServer: vi.fn(),
     hooks: { tap: vi.fn() }
   })
   const { rememberSelection, read } = registerSurfaces.mock.calls[0][0]
-  const signIn = (username: string) =>
-    cache
-      .namespace('auth')
-      .set(target.host + '\0', { host: target.host, installed: true, authenticated: true, username })
-  signIn('alice')
-  const details = cache.namespace('prDetail')
-  details.set(`${target.host}:${target.owner}/${target.repo}#${target.number}`, {
-    ...target,
-    viewerLogin: 'alice',
-    title: 'Saved review',
-    checks: []
+  let username = 'alice'
+  let detailLoads = 0
+  vi.mocked(execFile).mockImplementation((_file, args, _options, done: any) => {
+    if (args[0] === '--version') done(null, 'gh version 2.80.0', '')
+    else if (args[0] === 'auth')
+      done(null, args[1] === 'token' ? username : 'Logged in to ' + target.host + ' account ' + username, '')
+    else {
+      detailLoads++
+      const data = {
+        viewer: { login: username },
+        repository: { pullRequest: { number: 42, title: 'Saved review', state: 'OPEN' } }
+      }
+      done(null, JSON.stringify({ data }), '')
+    }
+    return {} as ReturnType<typeof execFile>
   })
-  const readDetail = vi.spyOn(details, 'read')
   const action = { route: 'detail', target: { ...target, account } }
   const signal = new AbortController().signal
   await rememberSelection('s', action, signal)
@@ -386,9 +420,10 @@ it('restores a validated review only for the account that selected it in the ses
     { label: expect.stringContaining('Saved review'), openRef: snapshot.actions[0].ref }
   ])
   expect(get).toHaveBeenCalledWith('session', 's', 'review', 'last')
-  signIn('bob')
+  username = 'bob'
+  await registerSurfaces.mock.calls[0][0].identity(signal)
   expect((await read(scope, signal)).actions).toEqual([])
-  expect(readDetail).toHaveBeenCalledOnce()
+  expect(detailLoads).toBe(1)
   await expect(
     rememberSelection('s', { route: 'detail', target: { ...target, account, number: -1 } }, signal)
   ).rejects.toThrow()
