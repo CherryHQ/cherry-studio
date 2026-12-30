@@ -175,7 +175,60 @@ export class AgentLifecycleService extends BaseService {
   }
 
   restoreAgent(agentId: string, launchSettings?: LocalAgentLaunchSettings) {
-    return this.runOperation('restore-agent:' + agentId, () => this.restoreAgentInternal(agentId, launchSettings))
+    return this.runOperation('restore-agent:' + agentId, () =>
+      this.agentLocks.runExclusive(agentId, () =>
+        this.withOperationLocks(agentSessionService.listIdsByAgent(agentId), async () => {
+          // Refuse before any archived workspace is unpacked; the write transaction checks again.
+          agentService.assertBuiltinRoleAvailableTx(application.get('DbService').getDb(), agentId)
+          const workspaces = agentSessionService
+            .listSystemWorkspaceSessions(agentSessionService.listIdsByAgent(agentId))
+            .filter((workspace) => workspace.deletedAt !== null && workspace.deletedAt === workspace.agentDeletedAt)
+          const archiveHold = this.acquireWorkspaceArchiveHold(workspaces)
+          try {
+            await this.settlePendingWorkspaceArchives(workspaces)
+            const retained = agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'] })
+            for (const id of [...retained, ...agentSessionService.listIdsTrashedWithAgent(agentId)])
+              await application.get('TerminalService').prepareReopenConversation(terminalConversationId.parse(id))
+            const { agent, scheduleIds, restoredSessionIds } = await application
+              .get('AgentWorkspaceStorageService')
+              .restoreWorkspaces(
+                workspaces,
+                () => {
+                  const settings = launchSettings && protectLocalAgentEnvironment(launchSettings, agentId)
+                  return application.get('DbService').withWriteTx((tx) => {
+                    const { agent, restoredSessionIds } = agentService.restoreAgentTx(tx, agentId, settings)
+                    const enabled = agent.type !== 'local' || agent.localRuntime?.enabled
+                    return {
+                      agent,
+                      restoredSessionIds,
+                      scheduleIds: agentTaskService.setOwnerStateTx(
+                        tx,
+                        agentId,
+                        enabled ? 'active' : 'trashed',
+                        Date.now()
+                      ).scheduleIds
+                    }
+                  })
+                },
+                this.quiesceWorkspace
+              )
+            // Cancel the queued packs only after activation committed (see
+            // restoreSession; issue #21645).
+            await this.cancelQueuedWorkspaceArchives(workspaces, 'Workspace restored before its archive ran')
+            for (const id of new Set([...retained, ...restoredSessionIds])) {
+              await application.get('TerminalService').reopenConversation(terminalConversationId.parse(id))
+            }
+            this.syncSchedules(scheduleIds)
+            application.get('ChannelManager').reconcileAgent(agentId)
+            agentSessionService.notifyReadModelChange(restoredSessionIds, 'membership')
+            agentService.notifyReadModelChange([agentId], 'membership')
+            return agent
+          } finally {
+            archiveHold?.dispose()
+          }
+        })
+      )
+    )
   }
 
   /**
@@ -211,7 +264,7 @@ export class AgentLifecycleService extends BaseService {
           if (sessionId) agentSessionService.notifyReadModelChange([sessionId], 'membership')
         } else if (found.outcome === 'restored') {
           try {
-            await this.restoreAgentInternal(found.agentId)
+            await this.restoreAgent(found.agentId)
           } catch (error) {
             // A restore from the Recycle Bin can win while this one waits for the Agent's lock.
             const lostRace =
@@ -223,61 +276,6 @@ export class AgentLifecycleService extends BaseService {
           }
         }
         return { agentId: found.agentId, outcome: found.outcome }
-      })
-    )
-  }
-
-  private restoreAgentInternal(agentId: string, launchSettings?: LocalAgentLaunchSettings) {
-    return this.agentLocks.runExclusive(agentId, () =>
-      this.withOperationLocks(agentSessionService.listIdsByAgent(agentId), async () => {
-        // Refuse before any archived workspace is unpacked; the write transaction checks again.
-        agentService.assertBuiltinRoleAvailableTx(application.get('DbService').getDb(), agentId)
-        const workspaces = agentSessionService
-          .listSystemWorkspaceSessions(agentSessionService.listIdsByAgent(agentId))
-          .filter((workspace) => workspace.deletedAt !== null && workspace.deletedAt === workspace.agentDeletedAt)
-        const archiveHold = this.acquireWorkspaceArchiveHold(workspaces)
-        try {
-          await this.settlePendingWorkspaceArchives(workspaces)
-          const retained = agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'] })
-          for (const id of [...retained, ...agentSessionService.listIdsTrashedWithAgent(agentId)])
-            await application.get('TerminalService').prepareReopenConversation(terminalConversationId.parse(id))
-          const { agent, scheduleIds, restoredSessionIds } = await application
-            .get('AgentWorkspaceStorageService')
-            .restoreWorkspaces(
-              workspaces,
-              () => {
-                const settings = launchSettings && protectLocalAgentEnvironment(launchSettings, agentId)
-                return application.get('DbService').withWriteTx((tx) => {
-                  const { agent, restoredSessionIds } = agentService.restoreAgentTx(tx, agentId, settings)
-                  const enabled = agent.type !== 'local' || agent.localRuntime?.enabled
-                  return {
-                    agent,
-                    restoredSessionIds,
-                    scheduleIds: agentTaskService.setOwnerStateTx(
-                      tx,
-                      agentId,
-                      enabled ? 'active' : 'trashed',
-                      Date.now()
-                    ).scheduleIds
-                  }
-                })
-              },
-              this.quiesceWorkspace
-            )
-          // Cancel the queued packs only after activation committed (see
-          // restoreSession; issue #21645).
-          await this.cancelQueuedWorkspaceArchives(workspaces, 'Workspace restored before its archive ran')
-          for (const id of new Set([...retained, ...restoredSessionIds])) {
-            await application.get('TerminalService').reopenConversation(terminalConversationId.parse(id))
-          }
-          this.syncSchedules(scheduleIds)
-          application.get('ChannelManager').reconcileAgent(agentId)
-          agentSessionService.notifyReadModelChange(restoredSessionIds, 'membership')
-          agentService.notifyReadModelChange([agentId], 'membership')
-          return agent
-        } finally {
-          archiveHold?.dispose()
-        }
       })
     )
   }
