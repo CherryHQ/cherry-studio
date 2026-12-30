@@ -20,6 +20,7 @@ const methods = [
   'thread/read',
   'thread/resume',
   'thread/unsubscribe',
+  'thread/unarchive',
   'thread/fork',
   'thread/name/set',
   'thread/compact/start',

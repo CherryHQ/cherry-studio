@@ -303,6 +303,8 @@ export interface CachedAcpCapabilities {
   images: boolean
   audio?: boolean
   resume: boolean
+  fork?: boolean
+  forkTurn?: boolean
   subscriptionUsage?: true
 }
 /** Doctor Agent analysis state; see `@shared/types/doctorAgent`. */

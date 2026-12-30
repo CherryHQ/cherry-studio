@@ -32,7 +32,18 @@ describe('ACP encapsulation and runtime architecture boundary invariants', () =>
 
   it('validates static runtime capabilities across all presets without legacy override or UI bags', () => {
     for (const preset of LOCAL_AGENT_PRESETS) {
-      expect(LocalRuntimeCapabilitiesSchema.parse(getLocalRuntimeCapabilities(preset.id))).toBeDefined()
+      const capabilities = LocalRuntimeCapabilitiesSchema.parse(getLocalRuntimeCapabilities(preset.id))
+      expect(capabilities).toBeDefined()
+      if (preset.retired || preset.protocol === 'cursor') {
+        expect(capabilities.fork).toBe('unavailable')
+        expect(capabilities.forkTurn).toBe('unavailable')
+      } else if (preset.protocol === 'claude' || preset.protocol === 'codex') {
+        expect(capabilities.fork).toBe('available')
+        expect(capabilities.forkTurn).toBe('available')
+      } else {
+        expect(capabilities.fork).toBe('if-advertised')
+        expect(capabilities.forkTurn).toBe('if-advertised')
+      }
       expect('runtimeCapabilities' in preset).toBe(false)
       expect('slashCommandUi' in preset).toBe(false)
     }

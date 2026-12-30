@@ -206,7 +206,7 @@ it('sends successive turns to the selected CLI in one SDK session with the local
     wire.send(result(sent.session_id!, sent.uuid!, { stop_reason: 'max_tokens' }))
     await expect.poll(() => events.filter((event) => event.type === 'turn-complete')).toHaveLength(wire.inputs.length)
   }
-  expect(events).toContainEqual({ type: 'turn-complete', finishReason: 'length' })
+  expect(events).toContainEqual(expect.objectContaining({ type: 'turn-complete', finishReason: 'length' }))
   expect(events).toContainEqual({ type: 'resume-token', token: options.sessionId })
   expect(connection.localSessionInfo.activeModel?.id).toBeTruthy()
   expect(spawn).toHaveBeenCalledTimes(1)

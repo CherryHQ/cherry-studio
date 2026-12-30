@@ -20,6 +20,7 @@ import type {
 } from '@cherrystudio/agent-runtime'
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 
+import type { AcpForkCapabilities } from './client'
 import type { AcpPermissionOption, AcpPermissionOptionDetails, AcpPermissionRequest } from './permissions'
 import type { AcpLaunch } from './profile'
 import type { AcpToolCallState } from './tools'
@@ -79,6 +80,8 @@ export interface AcpHarnessSession {
   readonly compact?: CompactThread
   observeUpdate?(update: SessionUpdate): void
   observeChildUpdate?(update: SessionUpdate, sessionId: string): void
+  resetTurnForkMeta?(): void
+  readTurnForkMeta?(): Record<string, unknown> | undefined
   cancelSubagent?(childSessionId: string): Promise<boolean>
   readonly promptMeta?: PromptRequest['_meta']
   readonly postSettleContinuation?: boolean | AcpPostSettleContinuationOptions
@@ -99,6 +102,13 @@ export interface AcpHarnessAdapter {
   /** A temporary rejection can be followed by a new prompt after the active turn settles. */
   readonly denialFollowUp?: boolean
   isMissingSessionError?(error: { readonly code?: unknown; readonly message: string }, sessionId: string): boolean
+  /** True when the harness advertises a vendor-specific turn-bounded fork extension in `forkCapabilities.meta`. */
+  supportsTurnFork?(forkCapabilities: AcpForkCapabilities): boolean
+  /** Return a rejection reason if vendor-specific fork `_meta` is unsupported by the negotiated capabilities. */
+  validateForkRequest?(
+    forkCapabilities: AcpForkCapabilities,
+    meta: Record<string, unknown> | null | undefined
+  ): string | undefined
   permissionQuestion?(request: AcpPermissionRequest): AcpPermissionQuestion | undefined
   describePermissionOption?(option: AcpPermissionOption): AcpPermissionOptionDetails
   /** Nonstandard tool fields must be mapped before the SDK strips unknown keys. */
@@ -127,6 +137,7 @@ export interface AcpHarnessAdapter {
     readonly agent: Pick<ClientConnection['agent'], 'request'>
     readonly agentInfo?: InitializeResponse['agentInfo']
     readonly agentCapabilities: InitializeResponse['agentCapabilities']
+    readonly forkCapabilities?: AcpForkCapabilities
     readonly initializeMetadata?: InitializeResponse['_meta']
     readonly sessionId: string
     readonly cwd?: string

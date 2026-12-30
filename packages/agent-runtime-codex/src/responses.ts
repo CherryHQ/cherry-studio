@@ -85,6 +85,7 @@ export const responses = {
   }),
   'thread/resume': thread,
   'thread/unsubscribe': z.object({ status: z.enum(['notLoaded', 'notSubscribed', 'unsubscribed']) }),
+  'thread/unarchive': thread,
   'thread/fork': thread,
   'thread/name/set': empty,
   'thread/compact/start': empty,

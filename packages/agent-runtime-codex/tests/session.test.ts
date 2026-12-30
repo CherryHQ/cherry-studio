@@ -435,7 +435,7 @@ it('owns a resumed turn when the response and its notifications share one stdout
     expect(events).toEqual([
       { type: 'native-start', threadId: 'original' },
       { type: 'text-finish', itemId: 'final', kind: 'agentMessage', phase: 'final_answer', text: 'Restored' },
-      { type: 'finished', reason: 'stop', error: undefined },
+      { type: 'finished', reason: 'stop', error: undefined, threadId: 'original', turnId: 'auto' },
       { type: 'native-finish' }
     ])
   } finally {

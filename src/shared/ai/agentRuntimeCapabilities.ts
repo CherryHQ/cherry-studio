@@ -1,4 +1,4 @@
-import type { RuntimeCommand } from '@cherrystudio/agent-runtime'
+import type { RuntimeCommand, RuntimeForkSupport } from '@cherrystudio/agent-runtime'
 import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/commands'
 import { piBuiltinCommands } from '@cherrystudio/agent-runtime-pi-durable/commands'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
@@ -36,6 +36,10 @@ export interface AgentRuntimeCapabilities {
   isModelCompatible: ((provider: Provider | undefined, model: Model) => boolean) | null
   /** providerMetadata.cherry.transport tag stamped by the runtime's stream adapter. */
   transport: string
+  /** Native session-head cloning capability (`available`, `if-advertised`, or `unavailable`). */
+  fork: RuntimeForkSupport
+  /** Native turn-bounded truncation capability for arbitrary historical forks and edit-and-resend. */
+  forkTurn: RuntimeForkSupport
 }
 
 const ALL_PERMISSION_MODES = [
@@ -75,7 +79,9 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     slashCommands: [],
     createDefaults: { permissionMode: 'default' },
     isModelCompatible: () => false,
-    transport: 'local-agent'
+    transport: 'local-agent',
+    fork: 'if-advertised',
+    forkTurn: 'if-advertised'
   },
   'claude-code': {
     labelKey: 'library.config.agent.field.runtime.option.claude_code',
@@ -92,7 +98,9 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     // Claude Code reaches non-native providers through the local API Gateway, so its picker must use
     // the same routability rule as the gateway model catalog.
     isModelCompatible: (_provider, model) => isGatewayRoutableModel(model),
-    transport: 'claude-agent'
+    transport: 'claude-agent',
+    fork: 'available',
+    forkTurn: 'available'
   },
   'pi-durable': {
     labelKey: 'library.config.agent.field.runtime.option.pi_durable',
@@ -116,7 +124,9 @@ export const AGENT_RUNTIME_CAPABILITIES = {
       !!provider &&
       isPiCompatibleModel(provider, model) &&
       !isManagedCherryAiDefaultModel(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId),
-    transport: 'pi-agent'
+    transport: 'pi-agent',
+    fork: 'available',
+    forkTurn: 'available'
   }
 } as const satisfies Record<AgentType, AgentRuntimeCapabilities>
 

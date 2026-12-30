@@ -41,6 +41,40 @@ function readSessionUpdateKind(params: unknown): string | undefined {
   return typeof update.sessionUpdate === 'string' ? update.sessionUpdate : undefined
 }
 
+export interface AcpForkCapabilities {
+  readonly supported: boolean
+  readonly additionalDirectories: boolean
+  readonly systemPrompt: boolean
+  readonly systemPromptOverride: boolean
+  /** Opaque `_meta` from `agentCapabilities.sessionCapabilities.fork._meta` for harness-specific extensions. */
+  readonly meta?: Record<string, unknown>
+}
+
+export interface AcpForkSessionOptions {
+  readonly additionalDirectories?: NewSessionRequest['additionalDirectories']
+  readonly systemPrompt?: NewSessionRequest['systemPrompt']
+  readonly cursorId?: string | null
+  readonly meta?: Record<string, unknown> | null
+}
+
+export type AcpForkSessionRequest = {
+  sessionId: string
+  cwd: string
+  mcpServers: NewSessionRequest['mcpServers']
+  additionalDirectories?: NewSessionRequest['additionalDirectories']
+  systemPrompt?: NewSessionRequest['systemPrompt']
+  cursorId?: string | null
+  _meta?: Record<string, unknown> | null
+}
+
+const forkSessionResponseSchema = z.looseObject({
+  sessionId: z.string().min(1),
+  configOptions: z.unknown().optional(),
+  modes: z.unknown().optional(),
+  models: z.unknown().optional(),
+  _meta: z.record(z.string(), z.unknown()).nullish()
+})
+
 const legacyModelsSchema = z.object({
   currentModelId: z.string(),
   availableModels: z.array(
@@ -56,7 +90,9 @@ const legacyModelsSchema = z.object({
 export interface AcpClientOptions {
   clientInfo: NonNullable<InitializeRequest['clientInfo']>
   authCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['auth']
-  sessionCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['session']
+  sessionCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['session'] & {
+    cursors?: Record<string, unknown>
+  }
   planCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['plan']
   subagentCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['subagents']
   /** Reject unsolicited host writes and terminal creation when the host advertises read-only access. */
@@ -163,41 +199,128 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
     )
   }
   const fields = harness?.toolFields
-  const readable =
-    orderedSessionUpdateMethod || fields
-      ? stream.readable.pipeThrough(
-          new TransformStream<WireMessage, WireMessage>({
-            transform(message, controller) {
-              if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
-                if (orderedSessionUpdateMethod && message.method === orderedSessionUpdateMethod) return
-                if (message.method === methods.client.session.update) {
-                  const updateKind = readSessionUpdateKind('params' in message ? message.params : undefined)
-                  if (
-                    fields &&
-                    (updateKind === 'tool_call' || updateKind === 'tool_call_update') &&
-                    'params' in message &&
-                    isPlainRecord(message.params) &&
-                    isPlainRecord(message.params.update)
-                  ) {
-                    const update = message.params.update
-                    if (fields.input && update.rawInput == null && fields.input in update)
-                      update.rawInput = update[fields.input]
-                    if (fields.output && update.rawOutput == null && fields.output in update)
-                      update.rawOutput = update[fields.output]
-                  }
-                  if (orderedSessionUpdateMethod && updateKind !== undefined && orderedSessionUpdates.has(updateKind)) {
-                    // Route non-standard session updates through SDK notification dispatch to preserve
-                    // wire order and isolate schema validation errors without a flush counter.
-                    controller.enqueue({ ...message, method: orderedSessionUpdateMethod })
-                    return
+  // Stable @agentclientprotocol/sdk strips unstable sessionCapabilities.fork and cursor_update; inspect raw wire frames.
+  const rawForkCaps: {
+    supported: boolean
+    additionalDirectories: boolean
+    systemPrompt: boolean
+    systemPromptOverride: boolean
+    meta?: Record<string, unknown>
+  } = {
+    supported: false,
+    additionalDirectories: false,
+    systemPrompt: false,
+    systemPromptOverride: false
+  }
+  type TrackedCursor = { anchorType?: string; anchorPosition?: string; forkable: boolean }
+  const cursorsBySession = new Map<string, Map<string, TrackedCursor>>()
+  const turnCursorIds = new Map<string, string[]>()
+  const readable = stream.readable.pipeThrough(
+    new TransformStream<WireMessage, WireMessage>({
+      transform(message, controller) {
+        if (
+          message &&
+          typeof message === 'object' &&
+          'result' in message &&
+          isPlainRecord(message.result) &&
+          isPlainRecord(message.result.agentCapabilities)
+        ) {
+          const caps = message.result.agentCapabilities
+          const sessionCaps = isPlainRecord(caps.sessionCapabilities)
+            ? caps.sessionCapabilities
+            : isPlainRecord(caps.session_capabilities)
+              ? caps.session_capabilities
+              : undefined
+          if (sessionCaps) {
+            if ('fork' in sessionCaps && sessionCaps.fork != null) {
+              rawForkCaps.supported = true
+              if (isPlainRecord(sessionCaps.fork) && isPlainRecord(sessionCaps.fork._meta)) {
+                rawForkCaps.meta = { ...sessionCaps.fork._meta }
+              }
+            }
+            if ('additionalDirectories' in sessionCaps && sessionCaps.additionalDirectories != null) {
+              rawForkCaps.additionalDirectories = true
+            }
+            if ('systemPrompt' in sessionCaps && sessionCaps.systemPrompt != null) {
+              rawForkCaps.systemPrompt = true
+              if (
+                isPlainRecord(sessionCaps.systemPrompt) &&
+                isPlainRecord(sessionCaps.systemPrompt.mode) &&
+                sessionCaps.systemPrompt.mode.override != null
+              ) {
+                rawForkCaps.systemPromptOverride = true
+              }
+            }
+          }
+        }
+        if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
+          if (orderedSessionUpdateMethod && message.method === orderedSessionUpdateMethod) return
+          if (message.method === methods.client.session.update) {
+            const updateKind = readSessionUpdateKind('params' in message ? message.params : undefined)
+            if (
+              updateKind === 'cursor_update' &&
+              'params' in message &&
+              isPlainRecord(message.params) &&
+              typeof message.params.sessionId === 'string' &&
+              isPlainRecord(message.params.update)
+            ) {
+              const sessionId = message.params.sessionId
+              const update = message.params.update
+              const cursorId =
+                typeof update.cursorId === 'string' && update.cursorId.length > 0 ? update.cursorId : undefined
+              if (cursorId) {
+                let sessionCursors = cursorsBySession.get(sessionId)
+                if (!sessionCursors) {
+                  sessionCursors = new Map()
+                  cursorsBySession.set(sessionId, sessionCursors)
+                }
+                const entry = sessionCursors.get(cursorId) ?? { forkable: false }
+                if (isPlainRecord(update.anchor)) {
+                  if (typeof update.anchor.type === 'string') entry.anchorType = update.anchor.type
+                  if (typeof update.anchor.position === 'string') entry.anchorPosition = update.anchor.position
+                }
+                if ('capabilities' in update) {
+                  if (update.capabilities === null) {
+                    entry.forkable = false
+                  } else if (isPlainRecord(update.capabilities)) {
+                    entry.forkable = 'fork' in update.capabilities && update.capabilities.fork != null
                   }
                 }
+                sessionCursors.set(cursorId, entry)
+                const turnIds = turnCursorIds.get(sessionId)
+                if (turnIds) {
+                  const existingIdx = turnIds.indexOf(cursorId)
+                  if (existingIdx >= 0) turnIds.splice(existingIdx, 1)
+                  turnIds.push(cursorId)
+                }
               }
-              controller.enqueue(message)
+              if (!orderedSessionUpdates.has('cursor_update')) return
             }
-          })
-        )
-      : stream.readable
+            if (
+              fields &&
+              (updateKind === 'tool_call' || updateKind === 'tool_call_update') &&
+              'params' in message &&
+              isPlainRecord(message.params) &&
+              isPlainRecord(message.params.update)
+            ) {
+              const update = message.params.update
+              if (fields.input && update.rawInput == null && fields.input in update)
+                update.rawInput = update[fields.input]
+              if (fields.output && update.rawOutput == null && fields.output in update)
+                update.rawOutput = update[fields.output]
+            }
+            if (orderedSessionUpdateMethod && updateKind !== undefined && orderedSessionUpdates.has(updateKind)) {
+              // Route non-standard session updates through SDK notification dispatch to preserve
+              // wire order and isolate schema validation errors without a flush counter.
+              controller.enqueue({ ...message, method: orderedSessionUpdateMethod })
+              return
+            }
+          }
+        }
+        controller.enqueue(message)
+      }
+    })
+  )
   const connection = app.connect({ readable, writable: stream.writable })
   const { agent } = connection
   const requestOptions = (signal?: AbortSignal) => (signal ? { cancellationSignal: signal } : undefined)
@@ -207,6 +330,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
     metadata?: PromptRequest['_meta'],
     signal?: AbortSignal
   ) {
+    turnCursorIds.set(sessionId, [])
     const usage = beginPromptUsage?.(sessionId)
     try {
       const promptMeta = usage?.metadata ? { ...metadata, ...usage.metadata } : metadata
@@ -254,6 +378,29 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       if (response.protocolVersion !== PROTOCOL_VERSION)
         throw new Error(`Unsupported ACP protocol version: ${response.protocolVersion}`)
       const capabilities = response.agentCapabilities
+      const forkCapabilities: AcpForkCapabilities = Object.freeze({
+        supported: rawForkCaps.supported,
+        additionalDirectories:
+          rawForkCaps.additionalDirectories || capabilities?.sessionCapabilities?.additionalDirectories != null,
+        systemPrompt: rawForkCaps.systemPrompt || capabilities?.sessionCapabilities?.systemPrompt != null,
+        systemPromptOverride:
+          rawForkCaps.systemPromptOverride || capabilities?.sessionCapabilities?.systemPrompt?.mode?.override != null,
+        ...(rawForkCaps.meta ? { meta: rawForkCaps.meta } : {})
+      })
+      function readForkCursor(sessionId: string): string | undefined {
+        const turnIds = turnCursorIds.get(sessionId)
+        const sessionCursors = cursorsBySession.get(sessionId)
+        if (!turnIds?.length || !sessionCursors) return undefined
+        for (let i = turnIds.length - 1; i >= 0; i--) {
+          const cursorId = turnIds[i]
+          const entry = sessionCursors.get(cursorId)
+          // Forking at a cursor keeps history before it; require a post-assistant anchor.
+          if (entry?.forkable && entry.anchorPosition === 'after' && entry.anchorType !== 'user_message') {
+            return cursorId
+          }
+        }
+        return undefined
+      }
       function bindSession(
         id: string,
         configuration: LoadSessionResponse,
@@ -285,6 +432,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
               },
               requestOptions(signal)
             ),
+          readForkCursor: () => readForkCursor(id),
           legacyModels: models.success
             ? {
                 ...models.data,
@@ -297,6 +445,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
               agent,
               agentInfo: response.agentInfo,
               agentCapabilities: capabilities,
+              forkCapabilities,
               initializeMetadata: response._meta,
               sessionId: id,
               cwd,
@@ -311,6 +460,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       }
       return {
         response,
+        forkCapabilities,
         readAccount: (read: AcpAccountReader, launch: Parameters<AcpAccountReader>[2]) => read(agent, response, launch),
         readModelCatalog: (read: AcpModelCatalogReader) => read(agent, response),
         readSubscriptionUsage: (read: AcpSubscriptionUsageReader, target: Parameters<AcpSubscriptionUsageReader>[2]) =>
@@ -348,6 +498,39 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
           ? async (config: ResumeSessionRequest, signal?: AbortSignal) => {
               const configuration = await agent.request(methods.agent.session.resume, config, requestOptions(signal))
               return { configuration, session: bindSession(config.sessionId, configuration, config.cwd) }
+            }
+          : undefined,
+        fork: forkCapabilities.supported
+          ? async (config: AcpForkSessionRequest, signal?: AbortSignal) => {
+              const validationError = harness?.validateForkRequest?.(forkCapabilities, config._meta)
+              if (validationError) throw RequestError.invalidParams(validationError)
+              const payload: AcpForkSessionRequest = {
+                sessionId: config.sessionId,
+                cwd: config.cwd,
+                mcpServers: config.mcpServers,
+                ...(config.additionalDirectories?.length &&
+                  forkCapabilities.additionalDirectories && {
+                    additionalDirectories: config.additionalDirectories
+                  }),
+                ...(config.systemPrompt &&
+                  forkCapabilities.systemPrompt &&
+                  (config.systemPrompt.mode !== 'override' || forkCapabilities.systemPromptOverride) && {
+                    systemPrompt: config.systemPrompt
+                  }),
+                ...(config.cursorId ? { cursorId: config.cursorId } : {}),
+                ...(config._meta ? { _meta: config._meta } : {})
+              }
+              const raw = await agent.request('session/fork', payload, requestOptions(signal))
+              const parsed = forkSessionResponseSchema.safeParse(raw)
+              if (!parsed.success) throw new Error('Agent returned an invalid ACP session/fork response')
+              const configuration = parsed.data as LoadSessionResponse & {
+                sessionId: string
+                _meta?: NewSessionResponse['_meta']
+              }
+              return {
+                configuration,
+                session: bindSession(configuration.sessionId, configuration, config.cwd, configuration._meta)
+              }
             }
           : undefined
       }

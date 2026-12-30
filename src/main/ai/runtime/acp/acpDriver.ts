@@ -3,6 +3,7 @@ import type { RuntimeAccountAccess } from '@cherrystudio/agent-runtime'
 import {
   acpSubscriptionUsageFailure,
   readNegotiatedAcpUsage,
+  type AcpForkSessionOptions,
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { spawnLocalAgentStdio, withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
@@ -16,9 +17,12 @@ import {
   type LocalAgentRuntime
 } from '@shared/ai/localAgent'
 
+import { AgentSessionForkError, type RuntimeForkInput, type RuntimeForkResult } from '../fork'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
+import { LocalAcpForkCheckpointSchema } from '../localFork'
 import type { LocalRuntimeConnectInput } from '../types'
 import {
+  hasCachedAcpForkUnsupported,
   hasCachedAcpLaunchBypassOnly,
   invalidateAcpCapabilities,
   invalidateAcpCapabilitiesByPreset,
@@ -120,6 +124,87 @@ export function invalidatePresetCapabilities(presetId: string) {
 export async function closeWarmPools() {
   const { closeAllAcpWarmResources } = await import('./AcpConnection')
   await closeAllAcpWarmResources()
+}
+
+export async function fork(
+  input: RuntimeForkInput,
+  config: LocalAgentConfiguration,
+  context?: { readonly systemPrompt?: string; readonly additionalDirectories?: readonly string[] }
+): Promise<RuntimeForkResult> {
+  const checkpoint = LocalAcpForkCheckpointSchema.safeParse(input.checkpoint)
+  if (!checkpoint.success) throw new AgentSessionForkError('unsupported_checkpoint')
+  const isTurnBounded = Boolean(checkpoint.data.cursorId || checkpoint.data.turnForkMeta)
+  if (!input.isContextHead && !isTurnBounded) throw new AgentSessionForkError('unsupported_checkpoint')
+  const checkpoints = input.checkpoints.map((item) => {
+    const parsed = LocalAcpForkCheckpointSchema.safeParse(item)
+    if (!parsed.success) throw new AgentSessionForkError('unsupported_checkpoint')
+    if (parsed.data.sessionId !== checkpoint.data.sessionId) throw new AgentSessionForkError('history_changed')
+    return parsed.data
+  })
+  const forkOptions: AcpForkSessionOptions = {
+    ...(context?.additionalDirectories?.length ? { additionalDirectories: [...context.additionalDirectories] } : {}),
+    ...(context?.systemPrompt?.trim()
+      ? { systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: context.systemPrompt }] } }
+      : {}),
+    ...(checkpoint.data.cursorId ? { cursorId: checkpoint.data.cursorId } : {}),
+    ...(checkpoint.data.turnForkMeta ? { meta: checkpoint.data.turnForkMeta } : {})
+  }
+  const hasForkOptions = Object.keys(forkOptions).length > 0
+  const signal = AbortSignal.any([input.signal, AbortSignal.timeout(30_000)])
+  const scopeKey = acpCoordinatorScopeKey(config)
+  try {
+    const { tryForkLiveAcpSession } = await import('./AcpConnection')
+    const liveForked = await tryForkLiveAcpSession(
+      checkpoint.data.sessionId,
+      input.targetCwd,
+      config.presetId,
+      hasForkOptions ? forkOptions : undefined,
+      signal
+    )
+    if (!liveForked && hasCachedAcpForkUnsupported(config)) {
+      throw new AgentSessionForkError('runtime_unsupported')
+    }
+    const forked =
+      liveForked ??
+      (await acpRuntimeCoordinator.withForegroundStartup(scopeKey, () =>
+        withManagement(
+          config,
+          (access) =>
+            access.forkSession(
+              input.targetCwd,
+              checkpoint.data.sessionId,
+              hasForkOptions ? forkOptions : undefined,
+              signal
+            ),
+          signal
+        )
+      ))
+    if (!forked.sessionId.trim() || forked.sessionId === checkpoint.data.sessionId) {
+      throw new AgentSessionForkError('history_corrupt')
+    }
+    return {
+      resumeToken: forked.sessionId,
+      checkpoints: checkpoints.map((item) =>
+        LocalAcpForkCheckpointSchema.parse({
+          runtime: item.runtime,
+          protocol: item.protocol,
+          sessionId: forked.sessionId,
+          ...(item.presetId ? { presetId: item.presetId } : {})
+        })
+      ),
+      publish: [],
+      strictContextTail: !isTurnBounded
+    }
+  } catch (error) {
+    if (input.signal.aborted) throw new AgentSessionForkError('cancelled')
+    if (error instanceof AgentSessionForkError) throw error
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+    const message = error instanceof Error ? error.message : String(error)
+    if (code === -32601) throw new AgentSessionForkError('runtime_unsupported', message)
+    if (code === -32002) throw new AgentSessionForkError('history_missing', message)
+    if (code === -32602) throw new AgentSessionForkError('unsupported_checkpoint', message)
+    throw new AgentSessionForkError('history_missing', message)
+  }
 }
 
 export function listModels(config: LocalAgentConfiguration) {

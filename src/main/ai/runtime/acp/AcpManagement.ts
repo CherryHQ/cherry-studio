@@ -4,11 +4,13 @@ import {
   advertisesAcpSubscriptionUsage,
   connectAcpManagementStdio,
   type AcpAccountReader,
+  type AcpForkSessionOptions,
   type AcpManagementAgent,
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { localCliPresetById, type LocalAgentConfiguration, type LocalAgentModelCatalog } from '@shared/ai/localAgent'
 
+import { AgentSessionForkError } from '../fork'
 import { acpError } from './acpError'
 import { acpModelSelection, resolveAcpLaunch, resolveAcpModelLaunch } from './acpLaunch'
 import { acpPreset } from './acpPresets'
@@ -19,8 +21,13 @@ const connectManagementStdio = (
   stdin: Parameters<typeof connectAcpManagementStdio>[0],
   stdout: Parameters<typeof connectAcpManagementStdio>[1],
   info: Parameters<typeof connectAcpManagementStdio>[2],
-  confirmLoginInBrowser?: Parameters<typeof connectAcpManagementStdio>[3]
-) => connectAcpManagementStdio(stdin, stdout, info, confirmLoginInBrowser, { authCapabilities: { terminal: true } })
+  confirmLoginInBrowser?: Parameters<typeof connectAcpManagementStdio>[3],
+  harness?: NonNullable<Parameters<typeof connectAcpManagementStdio>[4]>['harness']
+) =>
+  connectAcpManagementStdio(stdin, stdout, info, confirmLoginInBrowser, {
+    authCapabilities: { terminal: true },
+    ...(harness && { harness })
+  })
 
 export class AcpManagement {
   private readonly process = new AcpProcess()
@@ -30,7 +37,7 @@ export class AcpManagement {
   constructor(private readonly config: LocalAgentConfiguration) {}
 
   check(cwd: string) {
-    return this.run(cwd, resolveAcpLaunch, (agent) => acpProtocolInfo(agent.response))
+    return this.run(cwd, resolveAcpLaunch, (agent) => acpProtocolInfo(agent.response, agent.forkCapabilities))
   }
 
   resolveTerminalAuth(cwd: string, methodId: string) {
@@ -59,6 +66,20 @@ export class AcpManagement {
 
   logout(cwd: string) {
     return this.run(cwd, resolveAcpLaunch, (agent) => agent.logout())
+  }
+
+  forkSession(
+    cwd: string,
+    sessionId: string,
+    options?: AcpForkSessionOptions,
+    signal?: AbortSignal
+  ): Promise<{ sessionId: string }> {
+    return this.run(cwd, resolveAcpLaunch, async (agent) => {
+      if (!agent.forkSession) throw new AgentSessionForkError('runtime_unsupported')
+      const result = await agent.forkSession(cwd, sessionId, options, signal)
+      this.closeSession = result.closeSession
+      return { sessionId: result.sessionId }
+    })
   }
 
   listModels(cwd: string): Promise<LocalAgentModelCatalog> {
@@ -115,7 +136,11 @@ export class AcpManagement {
     try {
       const signal = this.controller.signal
       const launch = await resolveLaunch(this.config, signal)
-      const client = await this.process.open(this.config, launch, cwd, signal, connect)
+      const protocol = acpPreset(this.config.presetId)?.protocol
+      const staticHarness = typeof protocol === 'object' ? protocol : undefined
+      const client = await this.process.open(this.config, launch, cwd, signal, (stdin, stdout, info) =>
+        connect(stdin, stdout, info, undefined, staticHarness)
+      )
       return await operation(await client.initialize(), launch)
     } catch (error) {
       throw acpError(error, this.process.stderr)

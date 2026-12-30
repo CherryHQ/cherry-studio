@@ -1,4 +1,8 @@
-import { acpAuthMethods, type AcpInitializeResponse } from '@cherrystudio/agent-runtime-acp/v1'
+import {
+  acpAuthMethods,
+  type AcpForkCapabilities,
+  type AcpInitializeResponse
+} from '@cherrystudio/agent-runtime-acp/v1'
 import type { LocalAgentProtocolInfo } from '@shared/ai/localAgent'
 
 export function acpPublicAuthMethods(response: AcpInitializeResponse) {
@@ -11,7 +15,19 @@ export function acpPublicAuthMethods(response: AcpInitializeResponse) {
   }))
 }
 
-export function acpProtocolInfo(response: AcpInitializeResponse): LocalAgentProtocolInfo {
+export function acpProtocolInfo(
+  response: AcpInitializeResponse,
+  forkCapabilities?: AcpForkCapabilities
+): LocalAgentProtocolInfo {
+  const baseCapabilities: Record<string, unknown> = { ...response.agentCapabilities }
+  if (forkCapabilities) {
+    baseCapabilities.fork = {
+      supported: forkCapabilities.supported,
+      ...(forkCapabilities.additionalDirectories ? { additionalDirectories: true } : {}),
+      ...(forkCapabilities.systemPrompt ? { systemPrompt: true } : {}),
+      ...(forkCapabilities.meta ? { _meta: forkCapabilities.meta } : {})
+    }
+  }
   return {
     protocolVersion: response.protocolVersion,
     agent: response.agentInfo
@@ -21,7 +37,7 @@ export function acpProtocolInfo(response: AcpInitializeResponse): LocalAgentProt
           ...(response.agentInfo.title ? { title: response.agentInfo.title } : {})
         }
       : undefined,
-    capabilities: response.agentCapabilities ?? {},
+    capabilities: baseCapabilities,
     authMethods: acpPublicAuthMethods(response),
     verified: ['handshake']
   }

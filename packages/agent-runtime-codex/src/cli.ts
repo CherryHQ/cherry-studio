@@ -41,6 +41,7 @@ export const codexCli = {
   name: 'Codex',
   protocol: 'codex',
   subscriptionUsage: true,
+  forkCapabilities: { fork: 'available', forkTurn: 'available' },
   defaultMode: CODEX_PERMISSION_MODES,
   executable: 'codex',
   npmPackage: '@openai/codex',

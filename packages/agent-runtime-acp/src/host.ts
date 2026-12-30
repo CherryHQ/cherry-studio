@@ -4,7 +4,14 @@ import { ndJsonStream, RequestError } from '@agentclientprotocol/sdk'
 
 import type { BackendId, OperationResult, RuntimeCapabilities } from '@cherrystudio/agent-runtime'
 
-import { acpAuthMethods, acpEffortOption, acpModelCatalog, connectAcpClient, type AcpClientOptions } from './client'
+import {
+  acpAuthMethods,
+  acpEffortOption,
+  acpModelCatalog,
+  connectAcpClient,
+  type AcpClientOptions,
+  type AcpForkSessionOptions
+} from './client'
 import type { AcpModelCatalogReader } from './harness'
 import { unavailable } from './result'
 import { buildAcpRuntime } from './runtime'
@@ -57,7 +64,7 @@ export function connectAcpManagementStdio(
   stdout: Readable,
   clientInfo: AcpClientOptions['clientInfo'],
   confirmLoginInBrowser?: AcpClientOptions['confirmLoginInBrowser'],
-  options?: { authCapabilities?: AcpClientOptions['authCapabilities'] }
+  options?: { authCapabilities?: AcpClientOptions['authCapabilities']; harness?: AcpClientOptions['harness'] }
 ) {
   let optionsBySession: Map<string, AcpSessionConfiguration['configOptions']> | undefined
   const client = connectAcpClient(stdioStream(stdin, stdout), {
@@ -65,6 +72,7 @@ export function connectAcpManagementStdio(
     callbacks: {},
     confirmLoginInBrowser,
     ...(options?.authCapabilities && { authCapabilities: options.authCapabilities }),
+    ...(options?.harness && { harness: options.harness }),
     sessionCapabilities: { configOptions: { boolean: {} } },
     update({ sessionId, update }) {
       if (update.sessionUpdate === 'config_option_update') optionsBySession?.set(sessionId, update.configOptions)
@@ -77,6 +85,7 @@ export function connectAcpManagementStdio(
       const agent = await client.initialize()
       return {
         response: agent.response,
+        forkCapabilities: agent.forkCapabilities,
         readAccount: agent.readAccount,
         readSubscriptionUsage: agent.readSubscriptionUsage,
         async authenticate(methodId: string) {
@@ -90,6 +99,25 @@ export function connectAcpManagementStdio(
           await agent.logout()
           return { status: 'confirmed', value: undefined }
         },
+        forkSession: agent.fork
+          ? async (cwd: string, sessionId: string, options?: AcpForkSessionOptions, signal?: AbortSignal) => {
+              const { session, configuration } = await agent.fork!(
+                {
+                  sessionId,
+                  cwd,
+                  mcpServers: [],
+                  ...(options?.additionalDirectories?.length && {
+                    additionalDirectories: options.additionalDirectories
+                  }),
+                  ...(options?.systemPrompt && { systemPrompt: options.systemPrompt }),
+                  ...(options?.cursorId ? { cursorId: options.cursorId } : {}),
+                  ...(options?.meta ? { _meta: options.meta } : {})
+                },
+                signal
+              )
+              return { sessionId: session.id, configuration, closeSession: session.close }
+            }
+          : undefined,
         async readModels(cwd: string, discovery?: { read?: AcpModelCatalogReader; legacyModes?: 'effort' }) {
           const advertised = discovery?.read && (await agent.readModelCatalog(discovery.read))
           if (advertised) return { ...advertised, closeSession: undefined }

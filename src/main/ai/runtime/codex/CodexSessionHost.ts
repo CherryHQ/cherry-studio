@@ -40,6 +40,7 @@ import { desktopRuntimePool } from '../desktopRuntimePool'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { localContent } from '../localContent'
+import { LocalCodexForkCheckpointSchema } from '../localFork'
 import type { AgentRuntimeUserInput, AgentRuntimeInput, AgentRuntimeConnectInput, RuntimeSlashCommand } from '../types'
 import { resolveCodexLaunch } from './codexLaunch'
 import { codexProcessHost } from './processHost'
@@ -536,7 +537,17 @@ export class CodexSessionHost extends LocalConnection {
             slot.source
           )
         this.textItems.clear()
-        this.finish(event.error, event.reason)
+        const threadId = event.threadId ?? this.session?.id
+        const checkpoint =
+          !event.error && event.reason === 'stop' && threadId && event.turnId
+            ? LocalCodexForkCheckpointSchema.safeParse({
+                runtime: 'local',
+                protocol: 'codex',
+                threadId,
+                turnId: event.turnId
+              })
+            : undefined
+        this.finish(event.error, event.reason, true, checkpoint?.success ? { checkpoint: checkpoint.data } : undefined)
         this.publishBackgroundTasks()
         return
       case 'disconnected':

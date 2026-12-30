@@ -105,6 +105,7 @@ async function startHostSession() {
   if (!capturedHost) throw new Error('Expected CodexSession.launch host callbacks')
 
   return {
+    connection,
     host: capturedHost,
     options: capturedOptions,
     events,
@@ -523,6 +524,44 @@ describe('CodexSessionHost local-turn-usage correlation', () => {
         (event): event is Extract<AgentRuntimeEvent, { type: 'local-turn-usage' }> => event.type === 'local-turn-usage'
       )
       expect(usageEvent?.summary.correlation).toBe(expected)
+    } finally {
+      await session.cleanup()
+    }
+  })
+})
+
+describe('CodexSessionHost fork checkpoint emission', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('emits a validated local/codex forkAnchor on successful turn completion and omits it when cancelled', async () => {
+    const session = await startHostSession()
+    try {
+      session.host.emit({ type: 'finished', reason: 'stop', threadId: 'root-thread', turnId: 'turn-42' })
+      await vi.waitFor(() => expect(session.events.some((event) => event.type === 'turn-complete')).toBe(true))
+      const completed = session.events.find(
+        (event): event is Extract<AgentRuntimeEvent, { type: 'turn-complete' }> => event.type === 'turn-complete'
+      )
+      expect(completed?.forkAnchor).toEqual({
+        checkpoint: {
+          runtime: 'local',
+          protocol: 'codex',
+          threadId: 'root-thread',
+          turnId: 'turn-42'
+        }
+      })
+
+      await session.connection.send({
+        message: { id: 'user-msg-2', data: { parts: [{ type: 'text', text: 'cancel me' }] } }
+      } as AgentRuntimeUserInput)
+      session.host.emit({ type: 'finished', reason: 'cancelled', threadId: 'root-thread', turnId: 'turn-43' })
+      await vi.waitFor(() => expect(session.events.filter((event) => event.type === 'turn-complete')).toHaveLength(2))
+      const cancelled = session.events.filter(
+        (event): event is Extract<AgentRuntimeEvent, { type: 'turn-complete' }> => event.type === 'turn-complete'
+      )[1]
+      expect(cancelled?.status).toBe('paused')
+      expect(cancelled?.forkAnchor).toBeUndefined()
     } finally {
       await session.cleanup()
     }
