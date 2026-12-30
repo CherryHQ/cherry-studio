@@ -312,9 +312,13 @@ hands the connection to the CLI without touching the user's files:
 - Claude Code receives the model credential through SDK initialization in
   sessions and a private `--settings` file in terminals. For sessions, Cherry
   checks the selected executable with `--version` before sending credentials.
-  Browser MCP requires 2.1.326 or later and a Cherry model requires 2.1.327
-  or later. An older or unrecognized version stops the launch with the
-  minimum version shown. Sessions using neither feature skip this check.
+  Cherry models require 2.1.327 or later. Browser control, attached MCP
+  servers, the skills bridge and explicit knowledge base selections require
+  2.1.326 or later when delivered through MCP. An older or unrecognized
+  version stops these launches and shows the minimum version. Native sessions
+  and scheduled tasks that only receive automatic built-in MCP tools can
+  still start without those tools. Sessions without MCP or Cherry credentials
+  skip the version check.
 - Codex receives `-c` overrides that select a Cherry provider and read its key
   from the child environment.
 - OpenCode and Kilo receive generated configuration through

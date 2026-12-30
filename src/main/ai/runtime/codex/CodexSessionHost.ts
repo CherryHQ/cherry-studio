@@ -27,20 +27,38 @@ import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
-import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type { LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import { buildCherryProviderMetadata, type AgentTaskEventPartData } from '@shared/data/types/uiParts'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
+import type { LocalLaunchTarget } from '../../agentSession/localContext'
 import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
+import {
+  acquireLocalAgentCapabilityLeases,
+  type LocalAgentCapabilityLeases
+} from '../../mcp/localAgentCapabilityBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import type { AttachedLocalSkillDescriptor } from '../../mcp/servers/localAgentSkillsServer'
 import { CODEX_PROVIDER } from '../cli/launchBinding'
 import { desktopRuntimePool } from '../desktopRuntimePool'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
+import {
+  buildLocalAgentSkillPromptAppendix,
+  expandCustomLocalSkillPrompt,
+  type LocalAgentSkillMountResult,
+  mountedSkillsDirectory
+} from '../localAgentSkillMount'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { localContent } from '../localContent'
-import type { AgentRuntimeUserInput, AgentRuntimeInput, AgentRuntimeConnectInput, RuntimeSlashCommand } from '../types'
+import type {
+  AgentRuntimeUserInput,
+  AgentRuntimeInput,
+  AgentRuntimeConnectInput,
+  LocalRuntimeConnectInput,
+  RuntimeSlashCommand
+} from '../types'
 import { resolveCodexLaunch } from './codexLaunch'
 import { codexProcessHost } from './processHost'
 
@@ -197,7 +215,44 @@ export class CodexSessionHost extends LocalConnection {
   private releasePool?: () => Promise<void>
   private session?: CodexSession
   private browser?: LocalAgentBrowserLease
+  private capabilityLeases?: LocalAgentCapabilityLeases
   private modelBinding?: { dispose(): Promise<void> }
+  private skillOverlayLease?: { dispose(): Promise<void> }
+  private mountedSkillsDir?: string
+  private effectiveUseSkillBridge: boolean
+  private effectiveSystemPrompt: LocalRuntimeConnectInput['systemPrompt']
+  private readonly hostExtras: {
+    systemPrompt?: LocalRuntimeConnectInput['systemPrompt']
+    knowledgeBaseIds?: readonly string[]
+    attachedSkills?: readonly AttachedLocalSkillDescriptor[]
+    localSkillMount?: LocalAgentSkillMountResult
+    useSkillBridge?: boolean
+  }
+
+  constructor(
+    sessionId: string,
+    agentId: string,
+    config: LocalAgentRuntime,
+    target: LocalLaunchTarget,
+    headless = false,
+    extras: {
+      systemPrompt?: LocalRuntimeConnectInput['systemPrompt']
+      knowledgeBaseIds?: readonly string[]
+      attachedSkills?: readonly AttachedLocalSkillDescriptor[]
+      localSkillMount?: LocalAgentSkillMountResult
+      useSkillBridge?: boolean
+      profileSignature?: string
+      profileSignatureWithoutFact?: string
+    } = {}
+  ) {
+    super(sessionId, agentId, config, target, headless, {
+      profileSignature: extras.profileSignature,
+      profileSignatureWithoutFact: extras.profileSignatureWithoutFact
+    })
+    this.hostExtras = extras
+    this.effectiveUseSkillBridge = Boolean(extras.useSkillBridge)
+    this.effectiveSystemPrompt = extras.systemPrompt
+  }
 
   override get localSessionInfo(): LocalAgentSessionInfo {
     return this.session?.info ?? super.localSessionInfo
@@ -205,20 +260,42 @@ export class CodexSessionHost extends LocalConnection {
 
   private async launch(...[launch, options, host]: Parameters<typeof CodexSession.launch>) {
     const browser = this.browser
-    const mcp = browser && {
+    const capabilityList = this.capabilityLeases?.leases ?? []
+    const browserMcp = browser && {
       name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
       url: browser.url,
-      approvedTools: ['js', 'reset']
+      approvedTools: ['js', 'reset'] as const
     }
+    const developerPromptText =
+      typeof this.effectiveSystemPrompt === 'string' ? this.effectiveSystemPrompt : this.effectiveSystemPrompt?.text
+    const baseOptions = developerPromptText?.trim()
+      ? { ...options, developerInstructions: developerPromptText }
+      : options
     if (this.headless || this.modelBinding || this.config.executableOverride || launch.executableOverride) {
-      if (!browser || !mcp) return CodexSession.launch(launch, options, host)
-      return CodexSession.launch(
-        { ...launch, env: { ...launch.env, [browserTokenEnv]: browser.token } },
-        { ...options, mcp: { ...mcp, tokenEnv: browserTokenEnv } },
-        host
-      )
+      if (!browserMcp && capabilityList.length === 0) return CodexSession.launch(launch, baseOptions, host)
+      const env: Record<string, string> = { ...launch.env }
+      const mcps: Array<{ name: string; url: string; tokenEnv: string; approvedTools: readonly string[] }> = []
+      if (browser && browserMcp) {
+        env[browserTokenEnv] = browser.token
+        mcps.push({ ...browserMcp, tokenEnv: browserTokenEnv })
+      }
+      capabilityList.forEach((lease, index) => {
+        const tokenEnv = `CHERRY_CAP_MCP_TOKEN_${index}`
+        env[tokenEnv] = lease.token
+        mcps.push({ name: lease.name, url: lease.url, tokenEnv, approvedTools: [] })
+      })
+      return CodexSession.launch({ ...launch, env }, { ...baseOptions, mcps }, host)
     }
-    const threadMcp = browser && mcp ? { ...mcp, headers: browser.headers } : undefined
+    const threadMcps = [
+      ...(browser && browserMcp ? [{ ...browserMcp, headers: browser.headers }] : []),
+      ...capabilityList.map((lease) => ({
+        name: lease.name,
+        url: lease.url,
+        headers: lease.headers,
+        approvedTools: [] as const
+      }))
+    ]
+    const effectiveThreadMcps = threadMcps.length > 0 ? threadMcps : undefined
     const lease = await acquireCodex({ agentId: this.agentId, launch }, async (retire) => ({
       resource: {
         pool: CodexSession.launchPool(launch, { headless: false, placement: 'shared' }, codexProcessHost),
@@ -230,7 +307,7 @@ export class CodexSessionHost extends LocalConnection {
     this.releasePool = lease.release
     try {
       return await lease.resource.pool.open(
-        { ...options, threadMcp },
+        { ...baseOptions, threadMcps: effectiveThreadMcps },
         {
           ...host,
           emit: (event) => {
@@ -246,7 +323,7 @@ export class CodexSessionHost extends LocalConnection {
       await lease.release()
       if (error instanceof CodexThreadReloadRequired) {
         options.signal.throwIfAborted()
-        return CodexSession.launch(launch, { ...options, threadMcp }, host)
+        return CodexSession.launch(launch, { ...baseOptions, threadMcps: effectiveThreadMcps }, host)
       }
       throw error
     }
@@ -256,10 +333,26 @@ export class CodexSessionHost extends LocalConnection {
     this.branchHead = branchHead
     const signal = this.abort.signal
     try {
-      const { modelBinding, ...launch } = await resolveCodexLaunch(this.config, cwd, signal, 'chat', this.sessionId)
+      const { modelBinding, skillOverlayLease, skillMountFallback, ...launch } = await resolveCodexLaunch(
+        this.config,
+        cwd,
+        signal,
+        'chat',
+        this.sessionId,
+        this.hostExtras.localSkillMount
+      )
       this.modelBinding = modelBinding
+      this.skillOverlayLease = skillOverlayLease
+      this.mountedSkillsDir = mountedSkillsDirectory(this.hostExtras.localSkillMount, launch.env)
+      if (skillMountFallback && !this.effectiveUseSkillBridge && this.hostExtras.attachedSkills?.length) {
+        this.effectiveUseSkillBridge = true
+        const appendix = buildLocalAgentSkillPromptAppendix(this.hostExtras.attachedSkills)
+        const prevText =
+          typeof this.effectiveSystemPrompt === 'string' ? this.effectiveSystemPrompt : this.effectiveSystemPrompt?.text
+        this.effectiveSystemPrompt = prevText?.trim() ? `${prevText}\n\n${appendix}` : appendix
+      }
       signal.throwIfAborted()
-      const browser = await acquireLocalAgentBrowserLease({
+      this.browser = await acquireLocalAgentBrowserLease({
         sessionId: this.sessionId,
         agentId: this.agentId,
         config: this.config,
@@ -267,11 +360,18 @@ export class CodexSessionHost extends LocalConnection {
         signal,
         permissionMode: () => selectedPermissionMode(this.localSessionInfo.mode)
       })
-      if (signal.aborted) {
-        await browser?.dispose()
-        signal.throwIfAborted()
-      }
-      this.browser = browser
+      signal.throwIfAborted()
+      this.capabilityLeases = await acquireLocalAgentCapabilityLeases({
+        sessionId: this.sessionId,
+        agentId: this.agentId,
+        headless: this.headless,
+        signal,
+        selectedKnowledgeBaseIds: this.hostExtras.knowledgeBaseIds,
+        permissionMode: () => selectedPermissionMode(this.localSessionInfo.mode),
+        attachedSkills: this.hostExtras.attachedSkills,
+        includeSkillBridge: this.effectiveUseSkillBridge
+      })
+      signal.throwIfAborted()
       this.session = await this.launch(
         launch,
         {
@@ -1011,13 +1111,24 @@ export class CodexSessionHost extends LocalConnection {
     this.callbacks = callbacks
   }
 
+  private async buildUserContent(input: AgentRuntimeUserInput, allowImages: boolean) {
+    const message = await expandCustomLocalSkillPrompt(
+      input.message,
+      this.hostExtras.attachedSkills,
+      this.effectiveUseSkillBridge,
+      this.mountedSkillsDir
+    )
+    return localContent({ ...input, message }, allowImages)
+  }
+
   get threadInput(): AgentRuntimeInput | undefined {
     const session = this.session
     if (!session || !this.active || !this.contextId || this.headless) return
     return {
       steer: {
         whenIdle: 'reject',
-        submit: ({ inputId, ...input }) => session.steer(inputId, () => localContent(input, session.info.images))
+        submit: ({ inputId, ...input }) =>
+          session.steer(inputId, () => this.buildUserContent(input, session.info.images))
       }
     }
   }
@@ -1048,7 +1159,7 @@ export class CodexSessionHost extends LocalConnection {
   }
   async send(input: AgentRuntimeUserInput) {
     const session = this.connected
-    const content = await localContent(input, session.info.images)
+    const content = await this.buildUserContent(input, session.info.images)
     this.clearSubagentState()
     this.codexTools.clear()
     this.begin(input)
@@ -1090,8 +1201,12 @@ export class CodexSessionHost extends LocalConnection {
     this.codexTools.clear()
     void this.browser?.dispose().catch(() => {})
     this.browser = undefined
+    void this.capabilityLeases?.dispose().catch(() => {})
+    this.capabilityLeases = undefined
     void this.modelBinding?.dispose().catch(() => {})
     this.modelBinding = undefined
+    void this.skillOverlayLease?.dispose().catch(() => {})
+    this.skillOverlayLease = undefined
     super.dispose()
   }
 }
