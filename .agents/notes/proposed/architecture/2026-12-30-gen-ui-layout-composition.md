@@ -86,7 +86,7 @@ Keep `elements`, ordered `children` IDs, the [React adapter](../../../../package
 | --- | --- | --- |
 | Layout | `Box` groups children, `Row` arranges them horizontally, `Stack` and `Grid` compose tracks, `Spacer` consumes spare space and `Scroll` bounds overflow. | Use a zero-gap `Stack` for `Box` and a horizontal `Stack` for `Row`. A spacer is an empty growing box. Reuse `content` and `fill` tracks. A bounded vertical scroller keeps keyboard focus visible. |
 | Appearance | Gap, padding, margin, dimensions and limits, growth, shrinkage, basis, alignment, wrapping, surface, border, radius, text role, weight and tone. | Use optional finite tokens on applicable nodes. The host resolves them against the available space and theme. Exclude raw CSS, classes, arbitrary colors, negative offsets, overlap and visual reordering. |
-| Interaction | `Pressable` composes one action. `Popover` discloses content. `Menu` presents actions. Hover and focus use the host states. | Lower `Pressable` to an accessible `Button` with content-driven height. Give each overlay a labeled host trigger. Render its body outside the trigger. A menu takes labeled buttons. Escape dismisses either overlay and returns focus. |
+| Interaction | One `Button` activates the entire row. `Popover` discloses content. `Menu` presents actions. Hover and focus use the host states. | Size the button to its content and give it one focus target. Give each overlay a labeled host trigger. Render its body outside the trigger. A menu takes labeled buttons. Escape dismisses either overlay and returns focus. |
 | Content | Reuse `Text`, `Icon`, `Image`, `Badge`, `Input` and `Progress`. Allow `Text.lineClamp` to limit text to one, two or three lines. | Keep image policy, field state and value semantics. Single-line `truncate` retains its meaning. Reject a conflicting clamp. Clipping never shortens the accessible label or source text. |
 
 A parent sets `gap`, alignment and wrapping. Its children can opt into `grow`, `shrink`, `basis` and `alignSelf`. A grid reserves intrinsic space for `content` and lets `fill` shrink before the row overflows. The renderer applies min/max sizes within the host bounds. Resizing reflows the same tree without a new frame.
@@ -104,7 +104,7 @@ Derive the props for both SDK entry points from the [catalog](../../../../packag
 In this proposed Worker example, the reading supplies the action, stable leaf IDs and localized values for both the live row and its fallback. The author can move the metadata into another group without renaming a fact.
 
 ```tsx
-<ui.Pressable id={id} label={label} actionRef={openRef} variant="ghost" width="fill" align="start">
+<ui.Button id={id} label={label} actionRef={openRef} variant="ghost" width="fill" align="start">
   <ui.Grid columns={2} widths={['content', 'fill']} gap="sm">
     <ui.Icon id={iconId} name="code" symbol="pull-request" />
     <ui.Stack gap="xs">
@@ -115,7 +115,7 @@ In this proposed Worker example, the reading supplies the action, stable leaf ID
       </ui.Row>
     </ui.Stack>
   </ui.Grid>
-</ui.Pressable>
+</ui.Button>
 ```
 
 Extend [composition](../../implemented/architecture/2026-12-27-gen-ui-composition.md) recursively. Inside a button, allow passive `Stack` and `Grid` groups around `Text`, `Icon` and `Badge`. Reject any nested action, field, scroll area or overlay at any depth. Render one actual button with valid inline descendants styled for layout. Its full area responds to pointer, Enter and Space. Put an independent menu beside it.
@@ -128,13 +128,13 @@ For an [action in a live view](../../implemented/architecture/2026-12-27-gen-ui-
 - With Worker children, allow passive regrouping. In reading order, the leaf IDs, kinds and values must match the fallback action exactly once each. The host restores approved text, symbols and status tones. Only layout hints may differ. Reject missing, foreign, duplicated or altered facts. Inside an action, wrappers cannot clip content or set fixed heights. Only leaves already marked for truncation by the server may be shortened, within the approved limit. The renderer needs no knowledge of which text is the title.
 - Validate the projected tree and event table together before publishing. A local callback cannot acquire an `actionRef`. Main rechecks the binding on activation. A valid layout alone cannot authorize an action.
 
-For GitHub, derive the original title, number and localized check status separately from the existing reading. Keep selection targets on the server. Show a single compact row for one review, with no redundant filter or second copy of that review in the overview. Keep filtering and expansion available for longer lists. Preserve independent header actions, including creation when applicable, and leave badge counts and other plugins alone.
+For GitHub, derive the original title, number and localized check status separately from the existing reading. Keep selection targets on the server. Show a single compact row for one review, with no redundant filter or second copy of that review in the overview. Activating the row opens details in the right panel. The overview shows only the summary. Keep filtering and expansion available for longer lists. Preserve independent header actions, including creation when applicable, and leave badge counts and other plugins alone.
 
 ## Compatibility and migration
 
 1. Extend the [portable core](../../implemented/architecture/2026-12-14-gen-ui-protocol-core-module.md) additively. Keep existing fixtures untouched and add new ones. Preserve old defaults, scalar forms, chat validation and tolerant streaming and history reads. When a reader cannot render a button's contents, fall back to its full label. On malformed or partial input, never promote an inner action to replace the outer one. An unfinished action stays inert. Plain text and Markdown keep source order and existing control omissions.
 2. Update the host renderer, SDK authoring types, projection checks and their [author guidance](../../../../packages/plugin-sdk/README.md) together. Keep compact [read-only slots](../../../../src/shared/utils/pluginSurfaces.ts) restricted, with their text fallback. Model documents cannot supply plugin references, event tables or code. Publish no new vocabulary to writers ahead of reader support.
-3. Ship GitHub layouts requiring new nodes or props only to a compatible host via the existing [package compatibility check](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md). Declare the minimum supporting client in `engines.cherry` before emitting the new shapes. The static path must work on every eligible host. Subsequent rearrangements within that vocabulary can ship as plugin updates. No stored answer migration or parallel compatibility renderer is needed.
+3. Ship GitHub layouts requiring new nodes or props only to a compatible host via the existing [package compatibility check](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md). Keep `engines.cherry` at `>=2.2.12 <3` for the first release. The development host still uses that version number and the released `v2.2.12` lacks the Worker runtime for these slots. Raise the minimum before a future layout depends on a capability missing from a released host. The static path must work on every eligible host. Subsequent rearrangements within that vocabulary can ship as plugin updates. No stored answer migration or parallel compatibility renderer is needed.
 
 ## Acceptance criteria
 
