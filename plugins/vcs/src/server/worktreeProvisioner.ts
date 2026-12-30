@@ -684,6 +684,10 @@ export function createWorktreeProvisioner(deps: {
       }
     },
 
+    describeState(state) {
+      return { label: state.branch }
+    },
+
     async rollback({ path: worktreePath, state, directoryMissing }) {
       await assertInsideManagedRoot(worktreePath, state)
       if (directoryMissing) {

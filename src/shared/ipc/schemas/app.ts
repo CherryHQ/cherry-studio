@@ -11,6 +11,7 @@ import {
 import { USER_DATA_RELOCATION_VALIDATION_REASONS } from '../../types/userDataRelocation'
 import { isStableReleaseVersion } from '../../utils/releaseNotes'
 import { defineRoute } from '../define'
+import { WorkspaceEnvironmentReleaseRiskSchema } from './agent'
 
 const relocationInspectionSchema = z.discriminatedUnion('valid', [
   z.object({ valid: z.literal(true), targetEmpty: z.boolean() }),
@@ -65,6 +66,50 @@ const localStorageOverviewSchema = z.object({
       size: cacheCleanupSizeSchema
     })
   )
+})
+const localStorageEnvironmentStatusSchema = z.enum([
+  'in_use',
+  'safe',
+  'risky',
+  'missing',
+  'inaccessible',
+  'unavailable'
+])
+const localStorageManagedEnvironmentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  label: z.string().nullable(),
+  path: z.string(),
+  pluginId: z.string(),
+  workspaceName: z.string().nullable(),
+  workspacePath: z.string().nullable(),
+  pathStatus: z.enum(['exists', 'missing', 'inaccessible']),
+  sizeBytes: z.number().int().nonnegative().nullable(),
+  sizeCompleteness: localStorageCompletenessSchema,
+  claimedByWorkspace: z.boolean(),
+  boundSessions: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      trashed: z.boolean()
+    })
+  ),
+  status: localStorageEnvironmentStatusSchema,
+  risks: z.array(WorkspaceEnvironmentReleaseRiskSchema)
+})
+const localStorageOrphanDirectorySchema = z.object({
+  providerId: z.string().min(1),
+  pluginId: z.string(),
+  name: z.string(),
+  path: z.string(),
+  sizeBytes: z.number().int().nonnegative().nullable(),
+  sizeCompleteness: localStorageCompletenessSchema
+})
+const localStorageEnvironmentsSnapshotSchema = z.object({
+  completeness: localStorageCompletenessSchema,
+  environmentRoots: z.array(z.string()),
+  environments: z.array(localStorageManagedEnvironmentSchema),
+  orphanDirectories: z.array(localStorageOrphanDirectorySchema)
 })
 
 export const appRequestSchemas = {
@@ -131,6 +176,10 @@ export const appRequestSchemas = {
   'app.local_storage.inspect_overview': defineRoute({
     input: z.void(),
     output: localStorageOverviewSchema
+  }),
+  'app.local_storage.list_environments': defineRoute({
+    input: z.void(),
+    output: localStorageEnvironmentsSnapshotSchema
   }),
   'app.relaunch': defineRoute({ input: z.void(), output: z.void() }),
   // `resolve` expands a leading `~` to the home directory before resolving to an absolute path.
