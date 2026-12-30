@@ -93,6 +93,7 @@ publish_schemas() {
 
 publish_npm() {
   local file=$1 metadata url status tag
+  : "${PLUGIN_ID:?Expected an official plugin ID}"
   metadata=$("${cli[@]}" check "$file" "$GITHUB_SHA")
   url=$(jq -er .assetUrl <<<"$metadata")
   tag=$(jq -er .channel <<<"$metadata")

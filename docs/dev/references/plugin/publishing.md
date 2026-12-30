@@ -33,6 +33,25 @@ The npm and catalog jobs each check the public key against the [host pin](../../
 
 Declare required desktop and SDK ranges and `hostAccess` in `extensions.com.cherryai.studio`. The CLI and host validate these offline, including whether each range admits a version. The official extension accepts the canonical `schema-v1.<minor>.<patch>` tag URL. Keep optional metadata in sibling namespaces. Register actions and providers in `setup(ctx)`. Changing an action or page within existing APIs needs only a plugin release. A new host API or slot needs a supporting desktop and an appropriate minimum version.
 
+## Prepare the plugin page
+
+Official and community plugins use the same source layout. Keep the files beside `plugin.json`, whether the plugin has its own repository or lives in a workspace. See [GitHub](../../../../plugins/github/README.md) and its [release history](../../../../plugins/github/CHANGELOG.md).
+
+```text
+my-plugin/
+  plugin.json
+  README.md
+  README.zh.md
+  CHANGELOG.md
+  CHANGELOG.zh.md
+```
+
+Start each README with a plain `# Title` (up to 80 characters), a blank line and a short introduction (up to 280 characters). Include prerequisites and a first task below it. Link the two language editions. Use a maximum of 32 KiB per README and 256 KiB per changelog.
+
+Use `## 1.1.0` headings with the actual plugin versions, newest first. Give every version a paragraph or bullet list. Both histories must start at the manifest version and cover the same releases.
+
+Run `pnpm plugin:validate plugins/github` or `pnpm plugin:validate --community /path/to/my-plugin`. Passing a manifest file checks only the manifest. Pack the built output separately. The four Markdown files stay in source control. Official releases record `repository.directory` and the source commit so each version can link to its own documents. The official workflow checks both languages before building and again before npm publication.
+
 ## Rehearse locally
 
 Run these commands at the root of a clean checkout. The rehearsal selects a plugin by manifest ID and builds the production archive. It tests publication, retries and revocation with a local Git repository, temporary signing keys and simulated npm and HTTP endpoints. It neither changes the public repository nor authorizes installation.
