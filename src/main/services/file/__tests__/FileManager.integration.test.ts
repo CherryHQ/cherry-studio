@@ -383,6 +383,43 @@ describe('FileManager (integration)', () => {
     expect(electronMocks.shell.openPath).not.toHaveBeenCalled()
   })
 
+  it('INT-3i: showInFolder refuses an entry whose file is gone instead of calling shell.showItemInFolder', async () => {
+    const id = '019606a0-0000-7000-8000-00000000ff39' as FileEntryId
+    const now = Date.now()
+    await dbh.db.insert(fileEntryTable).values({
+      id,
+      origin: 'internal',
+      name: 'ghost-reveal',
+      ext: 'md',
+      size: 1,
+      externalPath: null,
+      deletedAt: null,
+      createdAt: now,
+      updatedAt: now
+    })
+
+    await expect(fm.showInFolder(id)).rejects.toMatchObject({
+      code: fileErrorCodes.OPEN_TARGET_UNAVAILABLE,
+      data: { reason: 'missing' }
+    })
+    expect(electronMocks.shell.showItemInFolder).not.toHaveBeenCalled()
+  })
+
+  it('INT-3j: showInFolder reveals an existing entry in the OS file manager', async () => {
+    const created = await fm.createInternalEntry({
+      source: 'bytes',
+      data: new Uint8Array([0x61]),
+      name: 'script',
+      ext: 'cmd',
+      cleanupPolicy: 'manual'
+    })
+
+    await fm.showInFolder(created.id)
+    expect(electronMocks.shell.showItemInFolder).toHaveBeenCalledExactlyOnceWith(
+      path.join(internalRoot, `${created.id}.cmd`)
+    )
+  })
+
   it('INT-4: write path round-trip — create internal, write, read, trash, restore, permanentDelete', async () => {
     const created = await fm.createInternalEntry({
       source: 'bytes',

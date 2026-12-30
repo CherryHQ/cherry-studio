@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -21,6 +21,10 @@ describe('internal/system/shell', () => {
     openPathSpy.mockReset()
     openPathSpy.mockResolvedValue('')
     showItemInFolderSpy.mockReset()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   it('open delegates to shell.openPath', async () => {
@@ -61,5 +65,17 @@ describe('internal/system/shell', () => {
   it('showInFolder delegates to shell.showItemInFolder', async () => {
     await showInFolder('/some/file.pdf' as AbsoluteFilePath)
     expect(showItemInFolderSpy).toHaveBeenCalledWith('/some/file.pdf')
+  })
+
+  it('showInFolder normalizes mixed separators on win32', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    await showInFolder('C:\\qa\\ws31188/references/control-doc.md' as AbsoluteFilePath)
+    expect(showItemInFolderSpy).toHaveBeenCalledExactlyOnceWith('C:\\qa\\ws31188\\references\\control-doc.md')
+  })
+
+  it('showInFolder preserves POSIX paths unchanged on non-Windows platforms', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    await showInFolder('/some/dir/file.pdf' as AbsoluteFilePath)
+    expect(showItemInFolderSpy).toHaveBeenCalledExactlyOnceWith('/some/dir/file.pdf')
   })
 })
