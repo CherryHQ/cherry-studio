@@ -1,10 +1,19 @@
 import { useNavigate } from '@tanstack/react-router'
-import { BadgeCheck, Download, ExternalLink, Puzzle } from 'lucide-react'
+import { BadgeCheck, Download, ExternalLink, Plug } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
-import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@cherrystudio/ui'
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  Skeleton
+} from '@cherrystudio/ui'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { OfficialPluginInstaller } from '@renderer/components/extensions/OfficialPluginInstaller'
 import { ipcApi } from '@renderer/ipc'
@@ -12,16 +21,21 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { formatFileSize } from '@renderer/utils/file'
 import type { OfficialPluginRelease } from '@shared/ipc/schemas/plugin'
 
-import { MarketplaceGrid, MarketplaceLoadState } from './MarketplaceComponents'
+import { MarketplaceEmpty, MarketplaceError, MarketplaceGrid, MarketplaceSkeleton } from './MarketplaceComponents'
 import { MarketplacePluginDetails } from './MarketplacePluginDetails'
 
 export function useMarketplacePlugins(enabled: boolean) {
   const { i18n } = useTranslation()
   const language = i18n.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+  const extensions = useOptionalExtensionsContext()
+  // The catalog includes install and update actions, which depend on local package versions.
+  const installed = extensions?.pluginsCatalog
+    .filter((plugin) => !plugin.builtin)
+    .map(({ id, version, official }) => [id, version, official?.digest, official?.pending?.version])
   return useSWR(
-    enabled ? ['plugin.official.list', language] : null,
+    enabled && extensions?.pluginsCatalogStatus !== 'loading' ? ['plugin.official.list', language, installed] : null,
     () => ipcApi.request('plugin.official.list', { language }),
-    { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false, dedupingInterval: 0 }
+    { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false, revalidateIfStale: false }
   )
 }
 
@@ -48,7 +62,7 @@ function PluginCard({ release, onDownload }: { release: OfficialPluginRelease; o
       />
     ) : (
       <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-background-subtle text-muted-foreground">
-        <Puzzle className="size-5" />
+        <Plug className="size-5" />
       </div>
     )
   const action = managed ? (
@@ -152,7 +166,7 @@ export function MarketplacePlugins({
   const extensions = useOptionalExtensionsContext()
   const [target, setTarget] = useState<OfficialPluginRelease>()
   const [installing, setInstalling] = useState(false)
-  const { data, error, isValidating, mutate } = catalog
+  const { data, error, mutate } = catalog
   const filter = query.trim().toLowerCase()
   const items = (data ?? [])
     .filter(({ pluginId, introduction, manifest }) => {
@@ -180,20 +194,37 @@ export function MarketplacePlugins({
   return (
     <>
       {error ? (
-        <div role="alert" className="my-3 flex items-center justify-between gap-3 text-sm text-destructive">
-          {t('extensions.install.official.unavailable')}
-          <Button variant="outline" size="sm" onClick={() => void mutate().catch(() => {})}>
-            {t('common.retry')}
-          </Button>
-        </div>
-      ) : !data || isValidating ? (
-        <MarketplaceLoadState loading empty={false} />
+        <MarketplaceError
+          message={t('extensions.install.official.unavailable')}
+          retry={() => mutate().catch(() => {})}
+        />
+      ) : !data ? (
+        <MarketplaceSkeleton count={4}>
+          <div className="space-y-4 rounded-xl border border-border-subtle p-4">
+            <div className="flex items-center gap-3">
+              <Skeleton className="size-10 rounded-lg" />
+              <div className="flex-1 space-y-2">
+                <Skeleton className="h-3 w-1/3" />
+                <Skeleton className="h-3 w-14" />
+              </div>
+              <Skeleton className="h-7 w-16" />
+            </div>
+            <div className="space-y-2">
+              <Skeleton className="h-3 w-full" />
+              <Skeleton className="h-3 w-2/3" />
+            </div>
+            <div className="flex h-7 items-center justify-between">
+              <Skeleton className="h-2.5 w-20" />
+              <Skeleton className="h-2.5 w-1/3" />
+            </div>
+          </div>
+        </MarketplaceSkeleton>
       ) : data.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
           {t('extensions.install.official.empty')}
         </p>
       ) : items.length === 0 ? (
-        <MarketplaceLoadState empty />
+        <MarketplaceEmpty />
       ) : (
         <MarketplaceGrid
           items={items}

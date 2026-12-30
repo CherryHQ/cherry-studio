@@ -60,6 +60,17 @@ function listPage(
   })
 }
 
+it.each(['issues', 'inbox'] as const)('distinguishes a pending %s list from an empty result', async (route) => {
+  const list = Promise.withResolvers<unknown>()
+  listPage(route, () => list.promise)
+  const empty = labels[route === 'issues' ? 'issues.empty' : 'inbox.empty']
+  const loading = await screen.findByRole('status', { name: labels['common.loading'] })
+  expect(screen.queryByText(empty)).toBeNull()
+  await act(async () => list.resolve({ items: [] }))
+  await screen.findByText(empty)
+  expect(loading.isConnected).toBe(false)
+})
+
 it.each([[], [item(31, title)]].map((items) => ({ items })))(
   'keeps a partial inbox distinct from an empty one (%#)',
   async ({ items }) => {

@@ -212,6 +212,30 @@ it('browses localized plugin guides on demand and filters them locally without d
   expect(request).toHaveBeenLastCalledWith('plugin.official.list', { language: 'zh' })
 })
 
+it('keeps the plugin catalog across category switches and while a manual refresh is pending', async () => {
+  const user = userEvent.setup()
+  const { request } = marketplaceState
+  const release = { pluginId: 'cherry.git', version: '1.0.0', tarballLength: 2048 }
+  await renderMarketplace()
+  const nav = within(await screen.findByRole('navigation'))
+  const plugins = nav.getByRole('button', { name: 'Plugins' })
+  const first = Promise.withResolvers<unknown>()
+  request.mockReturnValueOnce(first.promise)
+  await user.click(plugins)
+  expect(await screen.findByRole('status', { name: i18next.t('common.loading') })).toBeVisible()
+  await act(async () => first.resolve([release]))
+  expect(await screen.findByRole('article', { name: 'git' })).toBeVisible()
+  await user.click(nav.getByRole('button', { name: 'Skill' }))
+  await user.click(plugins)
+  expect(request.mock.calls.filter(([method]) => method === 'plugin.official.list')).toHaveLength(1)
+  const refresh = Promise.withResolvers<unknown>()
+  request.mockReturnValueOnce(refresh.promise)
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(screen.getByRole('article', { name: 'git' })).toHaveTextContent('1.0.0')
+  await act(async () => refresh.resolve([{ ...release, version: '1.1.0' }]))
+  expect(await screen.findByText(/1\.1\.0/)).toBeVisible()
+})
+
 it('defers both catalogs and keeps resource labels count-free while switching tabs', async () => {
   const user = userEvent.setup()
   MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')

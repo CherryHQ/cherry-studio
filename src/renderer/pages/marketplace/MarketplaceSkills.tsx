@@ -19,7 +19,8 @@ import {
   MarketplaceCard,
   MarketplaceCardAction,
   MarketplaceGrid,
-  MarketplaceLoadState,
+  MarketplaceEmpty,
+  MarketplaceError,
   MarketplaceVirtualSections
 } from './MarketplaceComponents'
 import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
@@ -122,7 +123,7 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
         </>
       }>
       {count > 0 && !complete ? (
-        <span className="text-foreground-tertiary text-xs">
+        <span className="text-xs text-foreground-tertiary">
           {t('marketplace.partial_install', {
             installed: count,
             total: skill.membersKnown ? skill.members.length : '—'
@@ -479,29 +480,20 @@ export function MarketplaceSkills({
   }
   const headerContent = (
     <>
-      {catalog.isLoading && !catalog.error ? (
+      {catalog.error ? (
+        <MarketplaceError retry={() => catalog.mutate().catch(() => {})} />
+      ) : !filtered.length && (catalog.isLoading || catalog.isValidating) ? (
         <MarketplaceSkeleton count={preview ? 6 : 12} />
-      ) : (
-        <MarketplaceLoadState
-          loading={catalog.isValidating && !filtered.length}
-          error={catalog.error}
-          empty={!filtered.length}
-          retry={() => catalog.mutate().catch(() => {})}
-        />
-      )}
+      ) : !filtered.length ? (
+        <MarketplaceEmpty />
+      ) : null}
       {installed.error ? (
-        <MarketplaceLoadState error={installed.error} empty={false} retry={() => installed.refresh().catch(() => {})} />
+        <MarketplaceError retry={() => installed.refresh().catch(() => {})} />
       ) : pluginsCatalogError ? (
-        <MarketplaceLoadState
-          error={pluginsCatalogError}
-          empty={false}
-          retry={() => {
-            void refreshPluginsCatalog?.()
-          }}
-        />
+        <MarketplaceError retry={() => refreshPluginsCatalog?.()} />
       ) : null}
       {skipped > 0 ? (
-        <p role="status" className="text-muted-foreground mb-3 text-xs">
+        <p role="status" className="mb-3 text-xs text-muted-foreground">
           {t('marketplace.subscription.skipped', { count: skipped })}
         </p>
       ) : null}
@@ -670,7 +662,7 @@ export function MarketplaceSkills({
                 </>
               )}
               {(failures[uninstallTarget.skill.id] ?? []).map((failure) => (
-                <p key={failure.path} role="alert" className="text-error break-words">
+                <p key={failure.path} role="alert" className="break-words text-error">
                   {failure.name}: {failure.error}
                 </p>
               ))}
