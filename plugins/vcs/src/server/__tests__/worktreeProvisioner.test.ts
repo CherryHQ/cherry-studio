@@ -55,7 +55,7 @@ const git = createGit({
 })
 const call = (signal = new AbortController().signal): CallContext => ({
   signal,
-  pluginId: 'builtin.vcs',
+  pluginId: 'cherry.git',
   generation: 1,
   requestId: 'r'
 })
@@ -128,6 +128,55 @@ describe('worktree provisioner', () => {
     expect(await provisioner().isApplicable({ parentPath: empty }, call())).toBe(false)
     sh(empty, 'init', '-b', 'main')
     expect(await provisioner().isApplicable({ parentPath: empty }, call())).toBe(false)
+  })
+
+  it('stays applicable when the cached Git executable disappears and a fallback is available', async () => {
+    const oldInstall = path.join(tmp, 'old install')
+    const gitInstall = path.dirname(path.dirname(gitPath))
+    const oldGit = path.join(oldInstall, path.relative(gitInstall, gitPath))
+    // Git for Windows launchers may resolve dependencies in sibling directories.
+    await symlink(gitInstall, oldInstall, process.platform === 'win32' ? 'junction' : 'dir')
+    const findExecutable = vi.fn(async () => (existsSync(oldGit) ? oldGit : gitPath))
+    const runner = createGit({ shellEnv: async () => cleanShellEnv, findExecutable })
+    const provider = createWorktreeProvisioner({ git: runner, worktreesRoot: root, logger })
+
+    await expect(provider.isApplicable({ parentPath: repo }, call())).resolves.toBe(true)
+    expect(findExecutable).toHaveBeenCalledTimes(1)
+    await rename(oldInstall, path.join(tmp, 'moved install'))
+    await expect(git.run(['rev-parse', '--is-inside-work-tree'], { cwd: repo })).resolves.toBe('true\n')
+
+    await expect(provider.isApplicable({ parentPath: repo }, call())).resolves.toBe(true)
+    expect(findExecutable).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the detected Git for a missing cwd or a nonzero Git exit', async () => {
+    const findExecutable = vi.fn(async () => gitPath)
+    const runner = createGit({ shellEnv: async () => cleanShellEnv, findExecutable })
+    const args = ['rev-parse', '--verify', 'HEAD']
+    await expect(runner.succeeds(args, { cwd: repo })).resolves.toBe(true)
+
+    const missingCwd = path.join(tmp, 'missing')
+    await expect(runner.run(args, { cwd: missingCwd })).rejects.toMatchObject({
+      cause: expect.objectContaining({ code: 'ENOENT' })
+    })
+    const nonRepo = path.join(tmp, 'non-repo')
+    await mkdir(nonRepo)
+    await expect(runner.succeeds(args, { cwd: nonRepo })).resolves.toBe(false)
+    await expect(runner.succeeds(args, { cwd: repo })).resolves.toBe(true)
+    expect(findExecutable).toHaveBeenCalledTimes(1)
+  })
+
+  it('honors a missing explicit Git override without rediscovering a fallback', async () => {
+    const findExecutable = vi.fn(async () => gitPath)
+    const missingGit = path.join(tmp, path.basename(gitPath))
+    const runner = createGit({ shellEnv: async () => cleanShellEnv, findExecutable }, process.platform, {
+      getExecutableOverride: async () => missingGit
+    })
+
+    await expect(runner.run(['rev-parse', '--show-toplevel'], { cwd: repo })).rejects.toMatchObject({
+      cause: expect.objectContaining({ code: 'ENOENT', path: missingGit })
+    })
+    expect(findExecutable).not.toHaveBeenCalled()
   })
 
   it('waits for a fork directory reservation before creating the branch or worktree', async () => {
