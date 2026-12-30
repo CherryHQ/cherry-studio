@@ -739,6 +739,7 @@
   "agent.toolPermission.subagent": "Subagent",
   "agent.toolPermission.title": "Approval required",
   "agent.toolPermission.variableWarning": "A variable in this command can't be checked before it runs",
+  "agent.toolPermission.viewCommand": "View command",
   "agent.toolPermission.waiting": "Waiting for tool permission decision...",
   "agent.toolPermission.workingDirectory": "Working directory",
   "agent.tools.builtin.Bash.description": "Executes shell commands in your environment",

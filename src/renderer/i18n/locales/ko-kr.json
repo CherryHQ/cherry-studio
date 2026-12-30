@@ -739,6 +739,7 @@
   "agent.toolPermission.subagent": "하위 에이전트",
   "agent.toolPermission.title": "승인 필요",
   "agent.toolPermission.variableWarning": "실행 전에 이 명령의 변수를 확인할 수 없습니다.",
+  "agent.toolPermission.viewCommand": "명령 보기",
   "agent.toolPermission.waiting": "도구 권한 결정을 기다리는 중...",
   "agent.toolPermission.workingDirectory": "작업 디렉터리",
   "agent.tools.builtin.Bash.description": "사용자 환경에서 셸 명령을 실행합니다",

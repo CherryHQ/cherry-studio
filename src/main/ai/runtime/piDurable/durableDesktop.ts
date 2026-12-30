@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import type { AgentChange, Extension } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
@@ -5,6 +7,7 @@ import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { getBuiltinAgentPluginDirectory } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { formatShellTaskCompletionNotice, type ShellClaimToken } from '@main/ai/agentSession/shellCompletion'
 import {
   declaredUpstreamBodyLimit,
@@ -16,6 +19,7 @@ import { terminalConversationId } from '@main/services/terminal/contracts'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId } from '@shared/data/types/model'
@@ -151,7 +155,21 @@ export async function prepareDurableDesktop(
       }
     }
   )
-  const shellEnv = mergePiShellExecutionEnv(env)
+  const assistantPlugins =
+    agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT
+      ? getBuiltinAgentPluginDirectory(BUILTIN_AGENT_ROLE.ASSISTANT)
+      : undefined
+  const shellEnv = {
+    ...mergePiShellExecutionEnv(env),
+    // Read by the script of the `cherry-file-tasks` skill.
+    ...(assistantPlugins
+      ? {
+          CHERRY_STUDIO_AGENT_DATA_DIR: agentDataPath,
+          CHERRY_STUDIO_DOWNLOADS_DIR: application.getPath('sys.downloads'),
+          CHERRY_STUDIO_USER_DATA_DIR: application.getPath('app.userdata')
+        }
+      : {})
+  }
   const terminalTools = new TerminalTools(input.sessionId, cwd, shellEnv)
   let sandbox: DurableSandbox | undefined
   try {
@@ -433,6 +451,15 @@ export async function prepareDurableDesktop(
           application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
         getPermissionMode: () => permissionMode,
         builtinRole: agent.configuration?.builtin_role,
+        ...(assistantPlugins
+          ? {
+              fileTasks: {
+                scriptPath: path.join(assistantPlugins, 'skills/cherry-file-tasks/scripts/file-tasks.mjs'),
+                agentDataPath,
+                searchPath: getPathFromEnvironment(shellEnv)
+              }
+            }
+          : {}),
         sandboxed: sandbox !== undefined,
         isDisabled,
         mcp: mcp.metadata,

@@ -739,6 +739,7 @@
   "agent.toolPermission.subagent": "Unteragent",
   "agent.toolPermission.title": "Genehmigung erforderlich",
   "agent.toolPermission.variableWarning": "Eine Variable in diesem Befehl kann vor der Ausführung nicht überprüft werden.",
+  "agent.toolPermission.viewCommand": "Befehl anzeigen",
   "agent.toolPermission.waiting": "Warten auf Entscheidung über Tool-Berechtigung...",
   "agent.toolPermission.workingDirectory": "Arbeitsverzeichnis",
   "agent.tools.builtin.Bash.description": "Führt Shell-Befehle in Ihrer Umgebung aus",

@@ -39,7 +39,7 @@ import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/
 import { CHERRY_MCP_SERVER, LEGACY_CHERRY_MCP_SERVER, matchesCherryServer } from '@shared/ai/tools/cherryToolIdentity'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { getKnowledgeItemDisplayTitle } from '@shared/data/types/knowledge'
-import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
+import type { CommandApprovalDetails, CommandApprovalSummary } from '@shared/data/types/uiParts'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
 import type { ComposerOverride } from '../ComposerContext'
@@ -482,6 +482,35 @@ function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }
           successFeedback="icon"
         />
       </div>
+    </div>
+  )
+}
+
+/** Says what the command does first; the command itself stays one click away. */
+function SummarizedCommand({
+  summary,
+  command,
+  cwd
+}: {
+  summary: CommandApprovalSummary
+  command: string
+  cwd?: string
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="mt-2 px-1" data-testid="command-approval-summary">
+      <p className="break-words text-foreground text-sm">{summary.text}</p>
+      <MessageDisclosure.Root className="mt-1">
+        <MessageDisclosure.Trigger className="text-xs">
+          {t('agent.toolPermission.viewCommand')}
+        </MessageDisclosure.Trigger>
+        <MessageDisclosure.Content>
+          {summary.path ? (
+            <p className="break-all font-mono text-[11px] text-muted-foreground">{summary.path}</p>
+          ) : null}
+          <ShellCommandPreview command={command} cwd={cwd} />
+        </MessageDisclosure.Content>
+      </MessageDisclosure.Root>
     </div>
   )
 }
@@ -1003,7 +1032,14 @@ export default function PermissionRequestComposer({
             }
           />
         )}
-        {shellPreview ? (
+        {shellPreview && request.commandPolicy?.summary ? (
+          <SummarizedCommand
+            key={request.approvalId}
+            summary={request.commandPolicy.summary}
+            command={shellPreview.command}
+            cwd={shellPreview.cwd}
+          />
+        ) : shellPreview ? (
           <ShellCommandPreview command={shellPreview.command} cwd={shellPreview.cwd} />
         ) : (
           <div className="mt-2 overflow-hidden rounded-lg bg-muted/40" data-testid="permission-preview">
@@ -1013,7 +1049,7 @@ export default function PermissionRequestComposer({
             />
           </div>
         )}
-        {request.commandPolicy ? (
+        {request.commandPolicy && !(shellPreview && request.commandPolicy.summary) ? (
           <CommandPolicySummary
             policy={request.commandPolicy}
             command={shellPreview?.command}

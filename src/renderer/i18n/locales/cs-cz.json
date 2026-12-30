@@ -739,6 +739,7 @@
   "agent.toolPermission.subagent": "Subagent",
   "agent.toolPermission.title": "Vyžadováno schválení",
   "agent.toolPermission.variableWarning": "Proměnnou v tomto příkazu nelze před spuštěním zkontrolovat.",
+  "agent.toolPermission.viewCommand": "Zobrazit příkaz",
   "agent.toolPermission.waiting": "Čeká se na rozhodnutí o oprávnění nástroje...",
   "agent.toolPermission.workingDirectory": "Pracovní adresář",
   "agent.tools.builtin.Bash.description": "Spouští příkazy shellu ve vašem prostředí",

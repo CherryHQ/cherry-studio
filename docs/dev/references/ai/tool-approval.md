@@ -40,6 +40,7 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/command-policy.json
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
   - src/main/ai/toolApproval/commandPolicy/outsideWorkspaceMove.ts
+  - src/main/ai/toolApproval/commandPolicy/fileTasks.ts
   - src/main/ai/toolApproval/piToolGate.ts
   - src/main/ai/runtime/piDurable/durableMcp.ts
   - packages/agent-runtime-pi-durable/src/behavior/harness.ts
@@ -229,7 +230,7 @@ commands included) and whether any part stayed unresolved; it makes no policy de
 built-in role's destructive-operation detector are private to the directory; lint rejects
 deep imports. Decisions are cached per command, dialect, role and directories, because one call
 is checked by a hook, a permission callback and again after approval. A decision about a move
-depends on the file system and is never cached.
+or the `cherry-file-tasks` script depends on the file system and is never cached.
 
 The bundled [`command-policy.json`](../../../../src/main/ai/toolApproval/commandPolicy/command-policy.json)
 is validated atomically. Unknown versions, fields, roles, detectors, invalid selectors,
@@ -276,6 +277,22 @@ uses this policy. Moves that stay inside the workspace and commands that only re
 Relative paths start from the directory the runtime reports for the shell, which can differ from
 the workspace root. The [decision note](../../../../.agents/notes/implemented/bug-fix/2026-12-29-outside-workspace-move-approval.md)
 records the trade-offs.
+
+The `file-tasks` rule covers the script of the Assistant's `cherry-file-tasks` skill, because the text
+of such a call does not show that it moves files. In `auto`, `scan`, `plan`, `status` and `sheet` run
+without a card, and every `apply`, `undo` and unrecognized call asks. Recognition only withholds this
+rule's own question, so `default` still asks for each command and Full Access still asks for none. A
+recognized call is one direct command with only literal words: a Bun that Cherry Studio manages, found
+first on the session's `PATH`; the installed script with unchanged contents; and no `bunfig.toml` in the
+working directory. The Pi Durable runtime passes these facts as `fileTasks`. Claude Code sessions and
+open terminals do not, so there each call asks. Reading the script file does not ask.
+
+A command names its plan by the digest of the stored plan, and both Main and the script check it. For
+`apply` and `undo`, Main reads that plan and adds a `summary` to the approval details: the action, the
+number of files and the folder, never text from the model. The card shows the summary first and keeps
+the command behind **View command**. The summary is part of the `context` fingerprint, so a plan that
+changes while the card is open invalidates the grant. Without a readable plan the card shows the command
+as before. `summary` is optional and not specific to this skill.
 
 This is a usability guard, not operating-system isolation or proof of safety. Unmatched
 programs, script files, aliases, Git hooks and ambient configuration can still have arbitrary

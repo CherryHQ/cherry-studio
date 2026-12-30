@@ -739,6 +739,7 @@
   "agent.toolPermission.subagent": "Tác nhân phụ",
   "agent.toolPermission.title": "Cần phê duyệt",
   "agent.toolPermission.variableWarning": "Không thể kiểm tra một biến trong lệnh này trước khi chạy.",
+  "agent.toolPermission.viewCommand": "Xem lệnh",
   "agent.toolPermission.waiting": "Đang chờ quyết định cấp quyền cho công cụ...",
   "agent.toolPermission.workingDirectory": "Thư mục làm việc",
   "agent.tools.builtin.Bash.description": "Thực thi các lệnh shell trong môi trường của bạn",

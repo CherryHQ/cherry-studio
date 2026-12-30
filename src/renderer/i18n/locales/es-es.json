@@ -739,6 +739,7 @@
   "agent.toolPermission.subagent": "Subagente",
   "agent.toolPermission.title": "Se requiere aprobación",
   "agent.toolPermission.variableWarning": "No se puede comprobar una variable de este comando antes de ejecutarlo.",
+  "agent.toolPermission.viewCommand": "Ver comando",
   "agent.toolPermission.waiting": "Esperando la decisión de permiso de la herramienta...",
   "agent.toolPermission.workingDirectory": "Directorio de trabajo",
   "agent.tools.builtin.Bash.description": "Ejecuta comandos de shell en tu entorno",

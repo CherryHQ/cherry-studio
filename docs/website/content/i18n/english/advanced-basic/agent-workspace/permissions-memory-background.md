@@ -23,6 +23,8 @@ Detected system or global package installs require approval and a live responder
 
 Moving, renaming or trashing files outside the working directory asks every time, however the path is written. When the location cannot be determined in advance, it asks as well. Moves within the working directory and commands that only read files are not affected.
 
+When Cherry Assistant tidies a folder or renames files in bulk from a plan, carrying it out and undoing it each ask every time, except in **Full Access**. The card first says how many files it will handle and in which folder. Select **View command** to see the full command.
+
 Subagents use their root conversation's current permission mode. Background tasks can still ask when a responder is available; without one, approval-bound commands are blocked. Mandatory built-in Agent denials remain effective in **Full Access**: permanent deletion, for example, cannot be overridden by clicking Allow.
 
 Auto approval reduces interruptions; it is not operating-system isolation or proof of safety. Unmatched programs, scripts, aliases, Git hooks and ambient configuration can still delete data or perform other actions. Shell access is not contained within the working directory.

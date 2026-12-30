@@ -66,6 +66,10 @@ function getPermissionTitle(part: PermissionToolPart, fallback: string): string 
   return getStringField(part.input, ['question', 'message', 'prompt', 'title', 'description', 'path']) ?? fallback
 }
 
+function isApprovalSummary(value: unknown): value is { text: string; path?: unknown } {
+  return !!value && typeof value === 'object' && 'text' in value && typeof value.text === 'string' && !!value.text
+}
+
 /** Return the FIFO head from the newest reply that has pending tool permissions. */
 function getCommandPolicy(part: PermissionToolPart): CommandApprovalDetails | undefined {
   for (const field of ['providerMetadata', 'callProviderMetadata', 'resultProviderMetadata'] as const) {
@@ -86,6 +90,14 @@ function getCommandPolicy(part: PermissionToolPart): CommandApprovalDetails | un
       ...(typeof policy.cwd === 'string' ? { cwd: policy.cwd } : {}),
       reason: policy.reason,
       revision: policy.revision,
+      ...(isApprovalSummary(policy.summary)
+        ? {
+            summary: {
+              text: policy.summary.text,
+              ...(typeof policy.summary.path === 'string' ? { path: policy.summary.path } : {})
+            }
+          }
+        : {}),
       rules: policy.rules.flatMap((rule) =>
         rule &&
         typeof rule === 'object' &&

@@ -739,6 +739,7 @@
   "agent.toolPermission.subagent": "子代理",
   "agent.toolPermission.title": "需要你的批准",
   "agent.toolPermission.variableWarning": "此命令中的变量在运行前无法检查。",
+  "agent.toolPermission.viewCommand": "查看命令",
   "agent.toolPermission.waiting": "等待工具权限决定...",
   "agent.toolPermission.workingDirectory": "工作目录",
   "agent.tools.builtin.Bash.description": "在你的环境中执行 Shell 命令",

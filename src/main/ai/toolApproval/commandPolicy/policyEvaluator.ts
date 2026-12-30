@@ -1,6 +1,7 @@
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
+import type { CommandApprovalSummary } from '@shared/data/types/uiParts'
 
 import { detectBuiltinDestructiveCommand } from './builtinDestructiveDetector'
 import bundledPolicy from './command-policy.json'
@@ -27,6 +28,7 @@ import {
   redirectionTargetsCommand,
   sharesPipeline
 } from './commandSemantics'
+import { type FileTasksContext, inspectFileTasksCall } from './fileTasks'
 import { findOutsideWorkspaceMove, movesFiles, type MoveScope } from './outsideWorkspaceMove'
 import { commandPolicySchema, type CommandPolicyRule, type CommandSelector } from './policySchema'
 
@@ -34,6 +36,8 @@ export interface CommandPolicyInput extends MoveScope {
   command: string
   dialect: CommandDialect
   builtinRole?: string
+  /** Present when this shell can run the script of the `cherry-file-tasks` skill. */
+  fileTasks?: FileTasksContext
 }
 export interface CommandPolicyHit {
   ruleId: string
@@ -46,6 +50,8 @@ export interface CommandPolicyDecision {
   revision: string
   hits: CommandPolicyHit[]
   reason?: string
+  /** What the invocation does, when Main can tell. */
+  summary?: CommandApprovalSummary
   /** The decision read the file system, so it holds only for this check. */
   dependsOnFiles?: boolean
 }
@@ -72,6 +78,7 @@ const ruleReasons = {
   'container-removal': () => t('command_approval.container-removal'),
   'disk-operation': () => t('command_approval.disk-operation'),
   'download-to-shell': () => t('command_approval.download-to-shell'),
+  'file-tasks': () => t('command_approval.file-tasks'),
   'find-deletion': () => t('command_approval.find-deletion'),
   'forced-overwrite': () => t('command_approval.forced-overwrite'),
   'git-discard-worktree': () => t('command_approval.git-discard-worktree'),
@@ -433,6 +440,13 @@ export async function evaluateCommandPolicy(
     }
     const commands = appendSource(analysis, input.command, input.dialect, 0)
     const outsideMove = await findOutsideWorkspaceMove(commands, analysis, input)
+    const fileTasks = rules.some(
+      (rule) =>
+        rule.selector.kind === 'detector' && rule.selector.name === 'file-tasks' && applies(rule, input.builtinRole)
+    )
+      ? await inspectFileTasksCall(input.command, commands, analysis, input.fileTasks, input.cwd)
+      : undefined
+    if (fileTasks?.kind === 'report') return { effect: 'allow', revision, hits: [], dependsOnFiles: true }
     for (const command of commands)
       if (hidesSelectedSubcommand(command, rules))
         analysis.diagnostics.push({ reason: 'incomplete-command', range: command.node.range })
@@ -462,7 +476,9 @@ export async function evaluateCommandPolicy(
           ? matchesCommandSelector(rule.selector, candidate)
           : rule.selector.name === 'outside-workspace-move'
             ? candidate === outsideMove
-            : matchesDetector(rule.selector.name, candidate, commands, analysis)
+            : rule.selector.name === 'file-tasks'
+              ? candidate === fileTasks?.command
+              : matchesDetector(rule.selector.name, candidate, commands, analysis)
       )
       if (!command && rule.selector.kind === 'detector' && rule.selector.name === 'home-path') {
         const redirect = analysis.redirections.find(
@@ -501,7 +517,8 @@ export async function evaluateCommandPolicy(
       effect,
       revision,
       hits: relevant.map(({ ruleId, reasonCode, evidence, range }) => ({ ruleId, reasonCode, evidence, range })),
-      ...(commands.some(movesFiles) ? { dependsOnFiles: true } : {}),
+      ...(fileTasks?.summary ? { summary: fileTasks.summary } : {}),
+      ...(fileTasks || commands.some(movesFiles) ? { dependsOnFiles: true } : {}),
       ...(effect !== 'allow'
         ? {
             reason: relevant.length

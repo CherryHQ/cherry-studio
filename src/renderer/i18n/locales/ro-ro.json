@@ -739,6 +739,7 @@
   "agent.toolPermission.subagent": "Subagent",
   "agent.toolPermission.title": "Este necesară aprobarea",
   "agent.toolPermission.variableWarning": "O variabilă din această comandă nu poate fi verificată înainte de executare.",
+  "agent.toolPermission.viewCommand": "Vezi comanda",
   "agent.toolPermission.waiting": "Se așteaptă decizia privind permisiunea instrumentului...",
   "agent.toolPermission.workingDirectory": "Director de lucru",
   "agent.tools.builtin.Bash.description": "Execută comenzi shell în mediul tău",

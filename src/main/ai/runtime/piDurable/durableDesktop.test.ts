@@ -19,11 +19,13 @@ import { fixtureGate, piMcpApproval } from '@test-helpers/piMcpApproval'
 import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { eq } from 'drizzle-orm'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
+import { agentTable } from '@data/db/schemas/agent'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { pluginTable } from '@data/db/schemas/plugin'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -85,6 +87,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, file) => {
       if (key === 'feature.agents.command_parser_assets') return getPath(key, file)
+      if (key === 'feature.agents.builtin') return path.resolve('resources/builtin-agents')
       if (key.startsWith('feature.agents.')) return path.join(root, key, file ?? '')
       if (key === 'feature.provider_registry.data') return path.resolve('packages/provider-registry/data', file ?? '')
       return getPath(key, file)
@@ -335,6 +338,42 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(desktop.childAgentConfig.tools).toMatchObject(removesRenderUi)
     } finally {
       await desktop.close()
+    }
+  })
+
+  // Catches the skill script starting without its folders, or another Agent being trusted to run it unasked.
+  it('gives only the Assistant what the file tasks script needs', async () => {
+    const open = (id: string, builtin_role?: 'assistant') => {
+      const agent = agentService.createAgentWithId(id, { type: 'pi-durable', name: id, model: MODEL })
+      // Only seeding may create a built-in role.
+      if (builtin_role)
+        dbh.db.update(agentTable).set({ configuration: { builtin_role } }).where(eq(agentTable.id, id)).run()
+      const workspace = agentWorkspaceService.findOrCreateByPath(root)
+      const session = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Session',
+        workspace: { type: 'user', workspaceId: workspace.id }
+      })
+      return prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
+    }
+    const print = 'printf "%s|%s" "$CHERRY_STUDIO_AGENT_DATA_DIR" "$CHERRY_STUDIO_DOWNLOADS_DIR"'
+    const assistant = await open('assistant', 'assistant')
+    const other = await open('other')
+    try {
+      const { agentDataPath, fileTasks } = assistant.approval
+      expect(fileTasks?.agentDataPath).toBe(agentDataPath)
+      expect(fs.existsSync(fileTasks!.scriptPath)).toBe(true)
+      const run = async (desktop: typeof assistant) => {
+        let output = ''
+        await desktop.environment.exec(print, { onOutput: (text) => (output += text) }, BACKGROUND_CONTEXT)
+        return output
+      }
+      expect(await run(assistant)).toBe(`${agentDataPath}|${application.getPath('sys.downloads')}`)
+      expect(other.approval.fileTasks).toBeUndefined()
+      expect(await run(other)).toBe('|')
+    } finally {
+      await assistant.close()
+      await other.close()
     }
   })
 
