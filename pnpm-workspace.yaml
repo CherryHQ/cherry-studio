@@ -113,8 +113,8 @@ overrides:
   "fetch-socks>undici": "7.30.5"
 
 patchedDependencies:
-  # Cancel thumb RAF on unmount before the debounced scroll end can run.
-  "@radix-ui/react-scroll-area@1.4.0": patches/@radix-ui__react-scroll-area@1.4.0.patch
+  # Keep maxScrollPos in a ref so streaming content growth does not rebind the wheel listener.
+  "@radix-ui/react-scroll-area@1.4.7": patches/@radix-ui__react-scroll-area@1.4.7.patch
   # Preserve the parsed diagram background in the single-SVG TeaVM renderer (issue #25658).
   "@plantuml/mcp-js@0.2.4": patches/@plantuml__mcp-js@0.2.4.patch
   "@larksuiteoapi/node-sdk@1.73.0": patches/@larksuiteoapi__node-sdk@1.73.0.patch
@@ -148,7 +148,7 @@ patchedDependencies:
   "@electron/notarize@2.5.0": patches/@electron__notarize@2.5.0.patch
   "@electron/osx-sign@1.3.3": patches/@electron__osx-sign@1.3.3.patch
   # Preserve Cherry's reasoning replay and gateway object transports.
-  "@earendil-works/pi-ai@1.7.0": patches/@earendil-works__pi-ai@1.7.0.patch
+  "@earendil-works/pi-ai@1.12.0": patches/@earendil-works__pi-ai@1.12.0.patch
   # #20329: preserve current animation targets when React Activity reconnects.
   # Remove when an upstream release includes the blocked-initial-animation remount fix.
   motion-dom@12.42.0: patches/motion-dom@12.42.0.patch
@@ -163,19 +163,16 @@ patchedDependencies:
   "@pierre/diffs@1.6.1": patches/@pierre__diffs@1.6.1.patch
   vfile-location@5.0.3: patches/vfile-location@5.0.3.patch
 
-  "@earendil-works/pi-agent-core@1.7.0": patches/@earendil-works__pi-agent-core@1.7.0.patch
+  "@earendil-works/pi-agent-core@1.12.0": patches/@earendil-works__pi-agent-core@1.12.0.patch
 
   # Carry native input correlation until an upstream release provides the same placement events.
-  "@earendil-works/pi-coding-agent@1.7.0": patches/@earendil-works__pi-coding-agent@1.7.0.patch
+  "@earendil-works/pi-coding-agent@1.12.0": patches/@earendil-works__pi-coding-agent@1.12.0.patch
 
   # Add schema-aware durable store retention/rebuild SQL; remove when upstream exposes a prune API.
-  "@earendil-works/pi-durable@1.7.0": patches/@earendil-works__pi-durable@1.7.0.patch
+  "@earendil-works/pi-durable@1.12.0": patches/@earendil-works__pi-durable@1.12.0.patch
   pi-acp@0.0.34: patches/pi-acp@0.0.34.patch
-  "@radix-ui/react-collapsible@1.1.12": patches/@radix-ui__react-collapsible@1.1.12.patch
-  "@radix-ui/react-presence@1.1.5": patches/@radix-ui__react-presence@1.1.5.patch
-  # Mount the tabbable edge focus guards only for modal popovers (radix-ui/primitives#4294).
-  # Remove when an upstream release includes radix-ui/primitives#4296 or an equivalent fix.
-  "@radix-ui/react-popover@1.1.19": patches/@radix-ui__react-popover@1.1.19.patch
+  "@radix-ui/react-collapsible@1.2.8": patches/@radix-ui__react-collapsible@1.2.8.patch
+  "@radix-ui/react-presence@1.1.17": patches/@radix-ui__react-presence@1.1.17.patch
   ai-retry@1.11.1: patches/ai-retry@1.11.1.patch
   # Ignore XML processing instructions when locating EPUB container and package roots.
   epub@2.1.1: patches/epub@2.1.1.patch
@@ -183,6 +180,9 @@ patchedDependencies:
   # Omit IP-literal SNI servername in ProxyAgent CONNECT handshakes (Node 26 enforces RFC 6066 / DEP0123).
   # Remove once an upstream undici 7.x release runs util.getServerName(proxyHostname) in proxy-agent.js.
   undici@7.30.5: patches/undici@7.30.5.patch
+  # Expose VirtualizerHandle.cancelScroll() so reading-mode transitions can stop an in-flight 150ms scrollToIndex retry loop without starting a new one.
+  # Remove when upstream virtua exposes a scroll cancellation API.
+  virtua@0.56.1: patches/virtua@0.56.1.patch
   # Drop task validators after terminal reads, pushed completion or abandoned waits.
   # Remove when the SDK handles those paths without releaseTaskOutputCheck.
   "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch
@@ -269,16 +269,16 @@ minimumReleaseAgeExclude:
   - electron@45.8.2
   - "@pierre/diffs@1.6.1"
   - "@pierre/theming@1.0.2"
-  - "@earendil-works/chord@1.7.0"
-  - "@earendil-works/pi-agent-core@1.7.0"
-  - "@earendil-works/pi-ai@1.7.0"
-  - "@earendil-works/pi-codemode@1.7.0"
-  - "@earendil-works/pi-coding-agent@1.7.0"
-  - "@earendil-works/pi-durable@1.7.0"
-  - "@earendil-works/pi-mcp@1.7.0"
-  - "@earendil-works/pi-schema@1.7.0"
-  - "@earendil-works/pi-telemetry@1.7.0"
-  - "@earendil-works/pi-tui@1.7.0"
+  - "@earendil-works/chord@1.12.0"
+  - "@earendil-works/pi-agent-core@1.12.0"
+  - "@earendil-works/pi-ai@1.12.0"
+  - "@earendil-works/pi-codemode@1.12.0"
+  - "@earendil-works/pi-coding-agent@1.12.0"
+  - "@earendil-works/pi-durable@1.12.0"
+  - "@earendil-works/pi-mcp@1.12.0"
+  - "@earendil-works/pi-schema@1.12.0"
+  - "@earendil-works/pi-telemetry@1.12.0"
+  - "@earendil-works/pi-tui@1.12.0"
   - "@cherrystudio/relay-client@0.1.0"
   - "@cherrystudio/relay-protocol@0.1.0"
   - "@cherryinternal/accounts-portal@0.3.1"
