@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "Xuất bản nhánh",
   "header.quick.pull": "Pull",
   "header.quick.push": "Push",
-  "header.quick.view_pr": "Xem PR",
   "header.status.conflicts": "Giải quyết xung đột trước khi commit hoặc pull",
   "header.status.dirty_count": "{{count}} thay đổi",
   "header.status.synced": "Đã đồng bộ",

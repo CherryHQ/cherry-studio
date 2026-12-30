@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "Опубликовать ветку",
   "header.quick.pull": "Pull",
   "header.quick.push": "Push",
-  "header.quick.view_pr": "Открыть PR",
   "header.status.conflicts": "Разрешите конфликты перед коммитом или pull",
   "header.status.dirty_count": "{{count}} изм.",
   "header.status.synced": "Актуально",
