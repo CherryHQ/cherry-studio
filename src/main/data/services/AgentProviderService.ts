@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
-import { and, asc, eq, inArray, ne, notExists, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne, notExists, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { agentTable as agents } from '@data/db/schemas/agent'
@@ -207,7 +207,7 @@ class AgentProviderService {
       )
     }
     if (isCustomLocal && !existing && selected) {
-      const providerActive = this.resolveProviderBaseActiveMap(tx, [selected.id], agentId).get(selected.id) ?? true
+      const providerActive = this.activeBaseProviderIds(tx, [selected.id]).has(selected.id)
       if (!providerActive) {
         throw DataApiErrorFactory.invalidOperation('create local agent', 'The selected local runtime is disabled')
       }
@@ -319,8 +319,7 @@ class AgentProviderService {
     if (existing && existing.provider.id !== resolvedProvider.id) this.pruneUnreferencedTx(tx)
 
     const effectiveEnabled = isCustomLocal
-      ? config.enabled &&
-        (this.resolveProviderBaseActiveMap(tx, [resolvedProvider.id]).get(resolvedProvider.id) ?? true)
+      ? config.enabled && this.activeBaseProviderIds(tx, [resolvedProvider.id]).has(resolvedProvider.id)
       : config.enabled
     return {
       runtime: bindingConfiguration(binding, resolvedProvider, effectiveEnabled),
@@ -356,45 +355,23 @@ class AgentProviderService {
     return row?.binding
   }
 
-  private resolveProviderBaseActiveMap(
-    tx: ReadDb,
-    providerIds: readonly string[],
-    excludeAgentId?: string
-  ): Map<string, boolean> {
-    const uniqueIds = [...new Set(providerIds)]
-    if (uniqueIds.length === 0) return new Map()
+  private activeBaseProviderIds(tx: ReadDb, providerIds: readonly string[]): Set<string> {
+    if (providerIds.length === 0) return new Set()
     const rows = tx
-      .select({
-        providerId: bindings.providerId,
-        agentId: bindings.agentId,
-        bindingEnabled: bindings.enabled,
-        deletedAt: agents.deletedAt,
-        configuration: agents.configuration
-      })
+      .select({ providerId: bindings.providerId, configuration: agents.configuration })
       .from(bindings)
       .innerJoin(agents, eq(agents.id, bindings.agentId))
       .where(
-        excludeAgentId
-          ? and(inArray(bindings.providerId, uniqueIds), ne(bindings.agentId, excludeAgentId))
-          : inArray(bindings.providerId, uniqueIds)
+        and(
+          inArray(bindings.providerId, [...new Set(providerIds)]),
+          eq(bindings.enabled, true),
+          isNull(agents.deletedAt)
+        )
       )
       .all()
 
-    const byProvider = new Map<string, { hasBase: boolean; anyBaseActive: boolean }>()
-    for (const row of rows) {
-      if (isCustomLocalConfiguration(row.configuration)) continue
-      const entry = byProvider.get(row.providerId) ?? { hasBase: false, anyBaseActive: false }
-      entry.hasBase = true
-      if (row.deletedAt === null && row.bindingEnabled) entry.anyBaseActive = true
-      byProvider.set(row.providerId, entry)
-    }
-
-    const result = new Map<string, boolean>()
-    for (const id of uniqueIds) {
-      const entry = byProvider.get(id)
-      result.set(id, entry?.hasBase ? entry.anyBaseActive : true)
-    }
-    return result
+    // A retained provider can outlive its last base through a profile or historical session.
+    return new Set(rows.filter((row) => !isCustomLocalConfiguration(row.configuration)).map((row) => row.providerId))
   }
 
   private bindingRows(tx: ReadDb, agentIds: string[]) {
@@ -407,15 +384,13 @@ class AgentProviderService {
       .where(inArray(bindings.agentId, agentIds))
       .all()
     if (!rows.length) return []
-    const baseActiveMap = this.resolveProviderBaseActiveMap(
+    const activeBases = this.activeBaseProviderIds(
       tx,
-      rows.map((row) => row.provider.id)
+      rows.filter((row) => isCustomLocalConfiguration(row.configuration)).map((row) => row.provider.id)
     )
     return rows.map((row) => {
       const isCustom = isCustomLocalConfiguration(row.configuration)
-      const effectiveEnabled = isCustom
-        ? row.binding.enabled && (baseActiveMap.get(row.provider.id) ?? true)
-        : row.binding.enabled
+      const effectiveEnabled = row.binding.enabled && (!isCustom || activeBases.has(row.provider.id))
       return {
         binding: row.binding,
         provider: row.provider,

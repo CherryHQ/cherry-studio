@@ -14,6 +14,8 @@ import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
+import { agentTaskService } from '@data/services/AgentTaskService'
+import { jobScheduleService } from '@data/services/JobScheduleService'
 import { createAgent } from '@main/ai/agents/createAgent'
 import { isBaseLocalAgent, isCustomLocalAgent, resolveBaseLocalRuntimeAgent } from '@shared/ai/localAgent'
 
@@ -237,6 +239,83 @@ describe('custom local agents on migrated SQLite', () => {
     // Restoring base restores custom1's effective enabled projection.
     agentService.restoreAgent(base.id)
     expect(agentService.getAgent(custom1.id)?.localRuntime?.enabled).toBe(true)
+  })
+
+  it('keeps profiles disabled after their last base is purged and rejects new bindings to the orphan provider', async () => {
+    const { base, custom1, providerId } = await seedBaseAndCustomPair()
+    agentService.deleteAgent(base.id)
+    agentService.deleteAgent(base.id, { permanent: true })
+
+    expect(agentService.getAgent(custom1.id)?.localRuntime).toMatchObject({ providerId, enabled: false })
+    await expect(
+      createAgent({
+        type: 'local',
+        name: 'No base',
+        model: null,
+        localRuntime: { providerId, presetId: 'codex', enabled: true },
+        configuration: { local_profile: true }
+      })
+    ).rejects.toThrow(/selected local runtime is disabled/)
+  })
+
+  function scheduleFor(agentId: string, name = 'Review') {
+    return jobScheduleService.create({
+      type: 'agent.task',
+      name,
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: { agentId, prompt: 'Review', timeoutMinutes: 2, workspace: { type: 'system' } },
+      catchUpPolicy: { kind: 'skip-missed' }
+    }).id
+  }
+
+  it('keeps schedules paused across startup reconciliation until the base is enabled again', async () => {
+    const { base, custom1 } = await seedBaseAndCustomPair()
+    const taskId = scheduleFor(custom1.id)
+    agentService.updateAgent(base.id, { localRuntime: { enabled: false } })
+    expect(jobScheduleService.getById(taskId)?.enabled).toBe(false)
+
+    database.db.transaction((tx) => agentTaskService.reconcileOwnerStatesTx(tx, Date.now()))
+    expect(jobScheduleService.getById(taskId)?.enabled).toBe(false)
+    expect(agentTaskService.getTaskOwnerStateTx(database.db, custom1.id)).toBe('disabled')
+
+    agentService.updateAgent(base.id, { localRuntime: { enabled: true } })
+    expect(jobScheduleService.getById(taskId)?.enabled).toBe(true)
+  })
+
+  it('resumes only automatically paused schedules when the same base is re-created', async () => {
+    const { base, custom1, providerId } = await seedBaseAndCustomPair()
+    const auto = scheduleFor(custom1.id)
+    const paused = scheduleFor(custom1.id, 'Paused')
+    jobScheduleService.update(paused, { enabled: false })
+    agentService.deleteAgent(base.id)
+    agentService.deleteAgent(base.id, { permanent: true })
+    expect(jobScheduleService.getById(auto)?.enabled).toBe(false)
+
+    await createAgent({
+      type: 'local',
+      name: 'Codex Base',
+      model: null,
+      localRuntime: {
+        presetId: 'codex',
+        enabled: true,
+        nativeModel: 'gpt-5.4',
+        browserControl: 'readonly',
+        args: [],
+        env: {}
+      }
+    })
+    expect(agentService.getAgent(custom1.id)?.localRuntime).toMatchObject({ providerId, enabled: true })
+    expect(jobScheduleService.getById(auto)?.enabled).toBe(true)
+    expect(jobScheduleService.getById(paused)?.enabled).toBe(false)
+  })
+
+  it('does not restart archived profile schedules when the base is re-enabled', async () => {
+    const { base, custom1 } = await seedBaseAndCustomPair()
+    const taskId = scheduleFor(custom1.id)
+    agentService.updateAgent(base.id, { localRuntime: { enabled: false } })
+    agentService.deleteAgent(custom1.id)
+    agentService.updateAgent(base.id, { localRuntime: { enabled: true } })
+    expect(jobScheduleService.getById(taskId)?.enabled).toBe(false)
   })
 
   it('evaluates partial projections safely without requiring full AgentEntity fields', async () => {

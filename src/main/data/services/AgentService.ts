@@ -484,9 +484,12 @@ export class AgentService {
           this.assertKnowledgeBasesExistTx(tx, knowledgeBaseIds)
           const result = this.createAgentTx(tx, id, insertData, 'first')
           if (!result) return null
-          const localRuntime =
+          const binding =
             req.localRuntime &&
-            agentProviderService.setBindingTx(tx, id, req.localRuntime, undefined, { isCustomLocal })
+            agentProviderService.setBindingWithCascadeTx(tx, id, req.localRuntime, undefined, { isCustomLocal })
+          // Recreating a purged preset can reconnect profiles that still reference its provider.
+          const cascadedAgentIds = binding?.cascadedAgentIds ?? []
+          const taskScheduleIds = this.syncLocalSchedulesTx(tx, cascadedAgentIds)
           // Insert junction rows for MCP associations
           if (mcps.length > 0) {
             tx.insert(agentMcpServerTable)
@@ -517,7 +520,7 @@ export class AgentService {
                 isActive: isQrLoginChannel(channel) ? false : channel.isActive
               }).id
           )
-          return { ...result, channelIds, localRuntime }
+          return { ...result, channelIds, localRuntime: binding?.runtime, cascadedAgentIds, taskScheduleIds }
         }),
       defaultHandlersFor('Agent', id)
     )
@@ -538,6 +541,15 @@ export class AgentService {
     }
     notifyDataApiDataChange(effects)
     this._onCatalogChanged.fire({ kind: 'membership', agentIds: [id] })
+    if (row.cascadedAgentIds.length > 0) {
+      this.notifyReadModelChange(row.cascadedAgentIds, 'projection')
+      this.notifyAgentUpdate(
+        agent,
+        { localRuntime: { enabled: row.localRuntime?.enabled } },
+        row.cascadedAgentIds,
+        row.taskScheduleIds
+      )
+    }
     return agent
   }
 
@@ -1170,19 +1182,8 @@ export class AgentService {
             getDataService('AgentGlobalSkillService').applyJoinUpdatesByAgentTx(tx, id, newSkillUpdates)
           }
           if (replaceAvatarImage) this.clearAvatarSlotTx(tx, id)
-          const now = Date.now()
           const taskScheduleIds =
-            changedLocalEnabled !== undefined
-              ? [id, ...cascadedLocalAgentIds].flatMap(
-                  (targetId) =>
-                    agentTaskService.setOwnerStateTx(
-                      tx,
-                      targetId,
-                      agentProviderService.isEnabledTx(tx, targetId) ? 'active' : 'trashed',
-                      now
-                    ).scheduleIds
-                )
-              : []
+            changedLocalEnabled !== undefined ? this.syncLocalSchedulesTx(tx, [id, ...cascadedLocalAgentIds]) : []
           return {
             taskScheduleIds,
             clearedLocalModelSessionIds,
@@ -1212,25 +1213,42 @@ export class AgentService {
     const updated = this.getAgent(id)
     if (updated) {
       this.notifyReadModelChange([id, ...cascadedLocalAgentIds], 'projection')
-      if (taskScheduleIds.length > 0) agentTaskService.notifyReadModelChange(taskScheduleIds, 'membership')
-      this._onAgentUpdated.fire({
-        agentId: id,
-        updates,
-        agent: updated,
-        ...(taskScheduleIds.length > 0 ? { taskScheduleIds } : {})
-      })
-      for (const siblingId of cascadedLocalAgentIds) {
-        const sibling = this.getAgent(siblingId)
-        if (sibling) {
-          this._onAgentUpdated.fire({
-            agentId: siblingId,
-            updates: { localRuntime: updates.localRuntime },
-            agent: sibling
-          })
-        }
-      }
+      this.notifyAgentUpdate(updated, updates, cascadedLocalAgentIds, taskScheduleIds)
     }
     return updated
+  }
+
+  private syncLocalSchedulesTx(tx: DbOrTx, agentIds: string[]): string[] {
+    const now = Date.now()
+    return agentIds.flatMap((id) => {
+      const active = agentTaskService.getTaskOwnerStateTx(tx, id) === 'active'
+      return agentTaskService.setOwnerStateTx(tx, id, active ? 'active' : 'trashed', now).scheduleIds
+    })
+  }
+
+  private notifyAgentUpdate(
+    updated: AgentEntity,
+    updates: UpdateAgentDto,
+    cascadedLocalAgentIds: string[],
+    taskScheduleIds: string[]
+  ): void {
+    if (taskScheduleIds.length > 0) agentTaskService.notifyReadModelChange(taskScheduleIds, 'membership')
+    this._onAgentUpdated.fire({
+      agentId: updated.id,
+      updates,
+      agent: updated,
+      ...(taskScheduleIds.length > 0 ? { taskScheduleIds } : {})
+    })
+    for (const siblingId of cascadedLocalAgentIds) {
+      const sibling = this.getAgent(siblingId)
+      if (sibling) {
+        this._onAgentUpdated.fire({
+          agentId: siblingId,
+          updates: { localRuntime: updates.localRuntime },
+          agent: sibling
+        })
+      }
+    }
   }
 
   updateAgentTx(tx: DbOrTx, id: string, updateData: Partial<AgentRow>): void {
@@ -1502,12 +1520,7 @@ export class AgentService {
       row.type === 'local' && row.configuration?.local_profile !== true && localProjection
         ? agentProviderService.listSiblingAgentIdsByProviderTx(database, localProjection.providerId, id)
         : []
-    const now = Date.now()
-    const cascadedScheduleIds = cascadedAgentIds.flatMap((siblingId) =>
-      agentProviderService.isEnabledTx(database, siblingId)
-        ? agentTaskService.setOwnerStateTx(database, siblingId, 'active', now).scheduleIds
-        : []
-    )
+    const cascadedScheduleIds = this.syncLocalSchedulesTx(database, cascadedAgentIds)
     const modelName = row.model
       ? (modelService.getNamesByUniqueIdsTx(database, [row.model]).get(row.model) ?? null)
       : null
