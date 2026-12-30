@@ -172,7 +172,10 @@ test('keeps Cherry Assistant as the sole built-in Agent across restart and handl
     expect(await listAgents(page)).toHaveLength(0)
 
     // AC6: Feedback entry prompts to add Cherry Assistant back; dismissing changes nothing, confirming continues.
-    await page.getByRole('button', { name: enUs['settings.about.feedback.button'], exact: true }).click()
+    await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/settings/about' }))
+    const feedbackButton = page.getByRole('button', { name: enUs['settings.about.feedback.button'], exact: true })
+    await expect(feedbackButton).toBeVisible()
+    await feedbackButton.click()
     await page.getByRole('button', { name: new RegExp(enUs['settings.about.feedback.agent.title']) }).click()
     const addBackDialog = page.getByRole('dialog', { name: enUs['agent.builtin.cherry_assistant.add_back.title'] })
     await expect(addBackDialog).toBeVisible()
@@ -180,7 +183,8 @@ test('keeps Cherry Assistant as the sole built-in Agent across restart and handl
     await expect(addBackDialog).toBeHidden()
     expect(await listAgents(page)).toHaveLength(0)
 
-    await page.getByRole('button', { name: enUs['settings.about.feedback.button'], exact: true }).click()
+    await expect(feedbackButton).toBeVisible()
+    await feedbackButton.click()
     await page.getByRole('button', { name: new RegExp(enUs['settings.about.feedback.agent.title']) }).click()
     await expect(addBackDialog).toBeVisible()
     await addBackDialog
