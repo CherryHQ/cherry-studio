@@ -58,6 +58,13 @@ export class ChannelManager extends BaseService {
 
   protected async onReady(): Promise<void> {
     this.registerDisposable(application.get('PowerService').onResume(() => this.handleSystemResume()))
+    this.registerDisposable(
+      application.get('CacheService').subscribeSharedChange('network.online', (online, previous) => {
+        if (online && previous === false) {
+          for (const runtime of this.runtimes.values()) runtime.retryNow()
+        }
+      })
+    )
     await this.start()
   }
 
@@ -217,7 +224,9 @@ export class ChannelManager extends BaseService {
   }
 
   private handleSystemResume(): void {
-    for (const runtime of this.runtimes.values()) runtime.adapter?.handleSystemResume()
+    for (const runtime of this.runtimes.values()) {
+      if (!runtime.adapter?.handleSystemResume()) runtime.retryNow()
+    }
   }
 
   private getOrCreateRuntime(channelId: string): ChannelRuntime {
