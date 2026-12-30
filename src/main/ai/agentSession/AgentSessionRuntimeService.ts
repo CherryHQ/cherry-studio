@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
 import { type Span, SpanStatusCode } from '@opentelemetry/api'
@@ -167,6 +166,7 @@ import {
   finishProviderExchangeAttempt
 } from '../observability'
 import { isAgentSessionWorkspaceError } from '../runtime/agentSessionWorkspace'
+import { localFilePath } from '../runtime/agentUserContent'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
 import {
   buildLocalIdleSessionView,
@@ -7446,7 +7446,9 @@ function extractMessageText(message: AgentSessionMessageEntity): string {
 function extractAttachmentPaths(message: AgentSessionMessageEntity | undefined): string[] {
   const paths: string[] = []
   for (const part of message?.data?.parts ?? []) {
-    if (part.type === 'file' && part.url.startsWith('file://')) paths.push(fileURLToPath(part.url))
+    if (part.type !== 'file') continue
+    const path = localFilePath(part)
+    if (path) paths.push(path)
   }
   return paths
 }

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
+import { application } from '@application'
 import { defangSystemReminderTags } from '@main/ai/untrustedContent'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
-import type { CherryMessagePart } from '@shared/data/types/message'
-import { isScheduledRunReportPart } from '@shared/data/types/uiParts'
+import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
+import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiParts'
 
 import { buildDeliveryTurnContextText } from '../agentSession/deliveryTurnContext'
 
@@ -27,7 +28,12 @@ export function withAgentContext(
 export function buildAgentUserContent(message: AgentSessionMessageEntity, context?: CherryMessagePart[]): string {
   message = withAgentContext(message, context)
   const text = extractAgentMessageText(message.data?.parts)
-  const content = appendAgentAttachmentPaths(text, extractAttachments(message))
+  const { attachments, unavailable } = extractAttachments(message)
+  let content = appendAgentAttachmentPaths(text, attachments)
+  if (unavailable.length) {
+    const note = `Unavailable attachments: ${unavailable.map((name) => JSON.stringify(name)).join(', ')}`
+    content = content ? `${content}\n\n${note}` : note
+  }
   return wrapAgentSessionDeliveryContent(message, content)
 }
 
@@ -96,13 +102,32 @@ export function extractAgentMessageText(parts: readonly CherryMessagePart[] | un
   return segments.join('\n')
 }
 
-/** Original names and absolute local paths of composer attachments. */
-function extractAttachments(message: AgentSessionMessageEntity): Array<{ filename?: string; path: string }> {
-  const attachments: Array<{ filename?: string; path: string }> = []
-  for (const part of message.data?.parts ?? []) {
-    // `parts` is a typed `CherryMessagePart[]`, so `type === 'file'` narrows to `FileUIPart`.
-    if (part.type !== 'file' || !part.url.startsWith('file://')) continue
-    attachments.push({ filename: part.filename, path: fileURLToPath(part.url) })
+/** Remote uploads use their staged copy. Managed file URLs can predate a profile move. */
+export function localFilePath(part: FileUIPart): string | undefined {
+  const meta = readCherryMeta(part)
+  if (meta?.remoteAttachment && part.url.startsWith('file://')) {
+    return fileURLToPath(part.url)
   }
-  return attachments
+  if (meta?.fileEntryId) {
+    try {
+      const physicalPath = application.get('FileManager').getPhysicalPath(meta.fileEntryId)
+      return typeof physicalPath === 'string' && physicalPath.length > 0 ? physicalPath : undefined
+    } catch {
+      return undefined
+    }
+  }
+  return part.url.startsWith('file://') ? fileURLToPath(part.url) : undefined
+}
+
+/** Original names and absolute local paths of composer attachments. */
+function extractAttachments(message: AgentSessionMessageEntity) {
+  const attachments: Array<{ filename?: string; path: string }> = []
+  const unavailable: string[] = []
+  for (const part of message.data?.parts ?? []) {
+    if (part.type !== 'file') continue
+    const path = localFilePath(part)
+    if (path) attachments.push({ filename: part.filename, path })
+    else if (readCherryMeta(part)?.fileEntryId) unavailable.push(part.filename || 'attachment')
+  }
+  return { attachments, unavailable }
 }
