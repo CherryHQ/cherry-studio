@@ -12,6 +12,10 @@ import type {
 } from '@shared/data/types/redaction'
 import type { InputFor } from '@shared/ipc/types'
 
+function requestUpdate(change: InputFor<'redaction.update_settings'>) {
+  return ipcApi.request('redaction.update_settings', change)
+}
+
 export function useRedactionSettings(loadEntries = true) {
   const { t } = useTranslation()
   const [preferences] = usePreference('feature.redaction.settings')
@@ -26,11 +30,9 @@ export function useRedactionSettings(loadEntries = true) {
   // Subscribe to committed preferences and send only the user's edit, never a stale window snapshot.
   const updateSettings = async (change: InputFor<'redaction.update_settings'>) => {
     try {
-      await ipcApi.request('redaction.update_settings', change)
-      return true
+      await requestUpdate(change)
     } catch {
       toast.error(t('common.save_failed'))
-      return false
     }
   }
 
@@ -39,14 +41,17 @@ export function useRedactionSettings(loadEntries = true) {
     setEnabled: (value: boolean) => updateSettings({ action: 'enabled', value }),
     setLayerEnabled: (layer: keyof RedactionSettings['layers'], enabled: boolean) =>
       updateSettings({ action: 'setLayer', layer, enabled }),
-    addCustomRule: (rule: Omit<RedactionCustomRule, 'id'>) => updateSettings({ action: 'addRule', rule }),
+    // The entry dialog handles rejected saves so it can keep the draft open for retry.
+    addCustomRule: (rule: Omit<RedactionCustomRule, 'id'>) => requestUpdate({ action: 'addRule', rule }),
+    addWhitelistItem: (value: string, note?: string) => requestUpdate({ action: 'addWhitelistItem', value, note }),
     toggleCustomRule: (id: string, enabled: boolean) => updateSettings({ action: 'toggleRule', id, enabled }),
     removeCustomRule: (id: string) => updateSettings({ action: 'removeRule', id }),
-    addWhitelistItem: (value: string, note?: string) => updateSettings({ action: 'addWhitelistItem', value, note }),
     removeWhitelistItem: (id: string) => updateSettings({ action: 'removeWhitelistItem', id }),
     setExemptLocalModels: (value: boolean) => updateSettings({ action: 'exemptLocalModels', value }),
-    toggleExemptProvider: (providerId: string, exempt: boolean) =>
+    setProviderExemption: (providerId: string, exempt: boolean) =>
       updateSettings({ action: 'setProviderExemption', providerId, exempt }),
+    setModelExemption: (modelId: string, exempt: boolean) =>
+      updateSettings({ action: 'setModelExemption', modelId, exempt }),
     setFailureMode: (value: RedactionFailureMode) => updateSettings({ action: 'failureMode', value }),
     setRetentionDays: (value: RedactionRetentionDays) => updateSettings({ action: 'retentionDays', value }),
     clearLogs: async () => (await ipcApi.request('redaction.clear_logs')).deletedCount

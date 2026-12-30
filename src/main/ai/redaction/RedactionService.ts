@@ -316,11 +316,14 @@ export class RedactionService {
       case 'setLayer':
         return save({ layers: { ...current.layers, [change.layer]: change.enabled } })
       case 'setProviderExemption':
-        return save({
-          exemptProviderIds: change.exempt
-            ? [...new Set([...current.exemptProviderIds, change.providerId])]
-            : current.exemptProviderIds.filter((id) => id !== change.providerId)
-        })
+      case 'setModelExemption': {
+        const isModel = change.action === 'setModelExemption'
+        const key = isModel ? 'exemptModelIds' : 'exemptProviderIds'
+        const id = isModel ? change.modelId : change.providerId
+        const ids = current[key]
+        if (ids.includes(id) === change.exempt) return
+        return save({ [key]: change.exempt ? [...ids, id] : ids.filter((item) => item !== id) })
+      }
     }
   }
 

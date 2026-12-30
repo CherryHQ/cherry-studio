@@ -121,6 +121,29 @@ describe('redaction commands', () => {
     })
   })
 
+  it('updates model exemptions individually and accepts unqualified IDs only for removing old entries', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue(key, {
+      ...DefaultPreferences.default[key],
+      exemptProviderIds: ['keep'],
+      exemptModelIds: ['legacy', 'first::shared']
+    })
+    await expect(update({ action: 'setModelExemption', modelId: 'shared', exempt: true })).rejects.toMatchObject({
+      code: IpcErrorCode.VALIDATION_FAILED
+    })
+
+    await Promise.all([
+      update({ action: 'setModelExemption', modelId: 'second::shared', exempt: true }),
+      update({ action: 'setModelExemption', modelId: 'legacy', exempt: false }, 'detached')
+    ])
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue(key)).toMatchObject({
+      exemptProviderIds: ['keep'],
+      exemptModelIds: ['first::shared', 'second::shared']
+    })
+
+    await update({ action: 'setModelExemption', modelId: 'first::shared', exempt: false })
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue(key).exemptModelIds).toEqual(['second::shared'])
+  })
+
   it('does not overwrite settings with defaults when reading the latest preference fails', async () => {
     const preferences = MockMainPreferenceServiceExport.preferenceService
     const failure = new Error('unavailable')
