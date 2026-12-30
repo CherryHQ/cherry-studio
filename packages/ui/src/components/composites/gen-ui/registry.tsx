@@ -19,10 +19,12 @@ import { Badge } from '@cherrystudio/ui/components/primitives/badge'
 import { Button } from '@cherrystudio/ui/components/primitives/button'
 import { Checkbox } from '@cherrystudio/ui/components/primitives/checkbox'
 import { ControlRow } from '@cherrystudio/ui/components/primitives/control-row'
+import { DropdownMenuItem } from '@cherrystudio/ui/components/primitives/dropdown-menu'
 import { Input } from '@cherrystudio/ui/components/primitives/input'
 import { Label } from '@cherrystudio/ui/components/primitives/label'
 import { Progress } from '@cherrystudio/ui/components/primitives/progress'
 import { RadioGroup, RadioGroupItem } from '@cherrystudio/ui/components/primitives/radio-group'
+import { ScrollArea } from '@cherrystudio/ui/components/primitives/scroll-area'
 import {
   Select,
   SelectContent,
@@ -49,6 +51,8 @@ import { useGenUi } from './context'
 import { GenUiIcon } from './gen-ui-icon'
 import { genUiIcons } from './icons'
 import { GenUiImage } from './image'
+import { boxClasses, itemClasses, SCROLL_LIMIT } from './layout'
+import { MenuContext, Overlay } from './overlay'
 
 const DEFAULT_MISSING_FIELD_HINT =
   'A field this button needs is missing from the form. Reply in the chat input instead.'
@@ -63,6 +67,8 @@ type Cell = string | number | null
  * keeps its state.
  */
 type RenderProps = { [K in GenUiComponentName]: GenUiNodeProps<K> } & {
+  Menu: { id: string }
+  Popover: { id: string }
   Grid: { placeholders: number[] }
   List: { ids: string[] }
   Tabs: { id: string; ids: string[]; labels: string[] }
@@ -111,6 +117,9 @@ function renderProps(node: GenUiNode, nodes: GenUiDocument['nodes']): Record<str
     case 'TableRow':
       // Row data is for the protocol's local projection only. Never expose arbitrary keys to json-render.
       return {}
+    case 'Popover':
+    case 'Menu':
+      return { ...node.props, id: node.id }
     case 'Button':
       return { ...node.props, id: node.id, composed: node.children.length > 0 }
     default:
@@ -173,8 +182,7 @@ function Cells({ columns, cells }: { columns: GenUiNodeProps<'Table'>['columns']
   )
 }
 
-const GAP = { none: 'gap-0', xs: 'gap-1', sm: 'gap-2', md: 'gap-3', lg: 'gap-5' } as const
-const ALIGN = { start: 'items-start', center: 'items-center', end: 'items-end', stretch: 'items-stretch' } as const
+const CLAMP = { 1: 'line-clamp-1', 2: 'line-clamp-2', 3: 'line-clamp-3' }
 const JUSTIFY = {
   start: 'justify-start',
   center: 'justify-center',
@@ -253,36 +261,59 @@ function FieldShell({ label, required, htmlFor, labelId, children }: FieldShellP
 
 export const { registry: genUiRegistry } = defineRegistry(catalog, {
   components: {
-    Stack: ({ props, children }) => (
-      <div
-        className={cn(
-          'flex min-w-0',
-          props.direction === 'horizontal' ? 'flex-row' : 'flex-col',
-          GAP[props.gap],
-          props.align && ALIGN[props.align],
-          props.justify && JUSTIFY[props.justify],
-          props.wrap && 'flex-wrap'
-        )}>
+    Stack: ({ props, children }) => {
+      const Tag = use(ButtonContentContext) ? 'span' : 'div'
+      return (
+        <Tag
+          className={cn(
+            'flex',
+            boxClasses(props),
+            props.direction === 'horizontal' ? 'flex-row' : 'flex-col',
+            props.justify && JUSTIFY[props.justify],
+            props.wrap && 'flex-wrap'
+          )}>
+          {children}
+        </Tag>
+      )
+    },
+    Grid: ({ props, children }) => {
+      const Tag = use(ButtonContentContext) ? 'span' : 'div'
+      return (
+        <Tag
+          className={cn('grid', COLUMNS[props.columns as keyof typeof COLUMNS], boxClasses(props))}
+          style={
+            props.widths?.length === props.columns
+              ? {
+                  gridTemplateColumns: props.widths
+                    .map((width) => (width === 'fill' ? 'minmax(0, 1fr)' : 'fit-content(100%)'))
+                    .join(' ')
+                }
+              : undefined
+          }>
+          {children}
+          {props.placeholders.map((cell) => (
+            <Skeleton key={cell} className="min-h-16 rounded-lg" />
+          ))}
+        </Tag>
+      )
+    },
+    Scroll: ({ props, children }) => (
+      <ScrollArea
+        className={SCROLL_LIMIT[props.maxHeight]}
+        viewportProps={{ className: 'overscroll-contain' }}
+        contentProps={{ className: 'flex min-w-0 flex-col gap-2 p-[3px]' }}>
         {children}
-      </div>
+      </ScrollArea>
     ),
-    Grid: ({ props, children }) => (
-      <div
-        className={cn('grid min-w-0', COLUMNS[props.columns as keyof typeof COLUMNS], GAP[props.gap])}
-        style={
-          props.widths?.length === props.columns
-            ? {
-                gridTemplateColumns: props.widths
-                  .map((width) => (width === 'fill' ? 'minmax(0, 1fr)' : 'fit-content(100%)'))
-                  .join(' ')
-              }
-            : undefined
-        }>
+    Popover: ({ props, children }) => (
+      <Overlay id={props.id} label={props.label}>
         {children}
-        {props.placeholders.map((cell) => (
-          <Skeleton key={cell} className="min-h-16 rounded-lg" />
-        ))}
-      </div>
+      </Overlay>
+    ),
+    Menu: ({ props, children }) => (
+      <Overlay id={props.id} label={props.label} menu>
+        {children}
+      </Overlay>
     ),
     Card: ({ props, children }) => (
       <section
@@ -330,14 +361,16 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const Tag = use(ButtonContentContext) ? 'span' : 'p'
       return (
         <Tag
-          title={props.truncate ? props.text : undefined}
+          title={props.truncate || props.lineClamp ? props.text : undefined}
           className={cn(
             props.truncate ? 'min-w-0 flex-1 truncate' : 'min-w-0 wrap-anywhere whitespace-pre-wrap',
             props.variant === 'label' && !props.truncate && 'max-w-full shrink-0',
             TEXT_VARIANT[props.variant],
             TEXT_TONE[props.tone],
             props.weight && WEIGHT[props.weight],
-            props.align && TEXT_ALIGN[props.align]
+            props.align && TEXT_ALIGN[props.align],
+            !props.truncate && props.lineClamp && CLAMP[props.lineClamp],
+            itemClasses(props)
           )}>
           {props.text}
         </Tag>
@@ -376,7 +409,11 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         </div>
       )
     },
-    Badge: ({ props }) => <Badge className={cn('w-fit', BADGE_TONE[props.tone])}>{props.label}</Badge>,
+    Badge: ({ props }) => (
+      <Badge className={cn('w-fit max-w-full wrap-anywhere whitespace-normal', BADGE_TONE[props.tone])}>
+        {props.label}
+      </Badge>
+    ),
     Progress: ({ props }) => (
       <div className="flex min-w-0 flex-col gap-1.5">
         {props.label && (
@@ -641,13 +678,32 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
           ? () => form.send?.(message)
           : undefined
       const showMissingFieldHint = !form.streaming && state?.missingField === true
+      const content = props.composed ? (
+        <ButtonContentContext value={true}>{children}</ButtonContentContext>
+      ) : (
+        props.label
+      )
+      const disabled = !form.interactive || !run
+      if (use(MenuContext))
+        return (
+          <DropdownMenuItem
+            aria-label={props.label}
+            textValue={props.label}
+            className="min-w-0 wrap-anywhere whitespace-normal"
+            disabled={disabled}
+            onSelect={run}>
+            {content}
+          </DropdownMenuItem>
+        )
       const button = (
         <Button
+          type="button"
           className={cn(
             'max-w-full min-w-0 wrap-anywhere whitespace-normal',
             props.width === 'fill' ? 'w-full' : 'w-fit',
             props.width !== 'content' && 'shrink',
             props.align === 'start' && 'justify-start text-start',
+            itemClasses(props),
             props.variant === 'ghost' &&
               props.size === 'sm' &&
               'min-h-6 px-0 py-1 hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover'
@@ -656,10 +712,10 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
           title={props.composed && props.align === 'start' ? props.label : undefined}
           size={props.size === 'sm' ? 'sm' : 'default'}
           variant={BUTTON_VARIANT[props.variant]}
-          disabled={!form.interactive || !run}
+          disabled={disabled}
           aria-describedby={showMissingFieldHint ? hintId : undefined}
           onClick={run ? () => run() : undefined}>
-          {props.composed ? <ButtonContentContext value={true}>{children}</ButtonContentContext> : props.label}
+          {content}
         </Button>
       )
       if (!showMissingFieldHint) return button
