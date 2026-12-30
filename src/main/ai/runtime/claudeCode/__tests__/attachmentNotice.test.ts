@@ -1,6 +1,7 @@
 import type { UIMessage } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as AgentSessionMessageTree from '@data/services/agentSessionMessageTree'
 import type { PrepareChatContext } from '@main/ai/messages/attachmentRouting'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 
@@ -25,7 +26,7 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
   agentSessionMessageService: { getLastRuntimeResumeToken: () => undefined }
 }))
 vi.mock('@data/services/agentSessionMessageTree', async (original) => ({
-  ...(await original<typeof import('@data/services/agentSessionMessageTree')>()),
+  ...(await original<typeof AgentSessionMessageTree>()),
   // No durable session row in this fixture: the driver reads the branch head
   // before connecting, and the notice behaviour under test does not need one.
   getAgentSessionHead: () => null
