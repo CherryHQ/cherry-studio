@@ -35,7 +35,7 @@ Enter the allowed Chat ID, Channel ID, or User ID. Leaving this field blank may 
 {% step %}
 ### 4. Select Permission Mode and Enable
 
-The default is [Inherit Agent Settings]. Use a stricter mode for public groups, multi-person groups, or untrusted sources. After enabling, send a test message with no side effects first.
+The default is [Inherit Agent Settings]. A new channel bound to Cherry Assistant defaults to [Ask Before Acting]. Use a stricter mode for public groups, multi-person groups, or untrusted sources. After enabling, send a test message with no side effects first.
 {% endstep %}
 {% endstepper %}
 
@@ -46,7 +46,7 @@ The default is [Inherit Agent Settings]. Use a stricter mode for public groups, 
 | Bound Agent | Must be selected | Prepare a dedicated Agent for the channel | Determines who processes messages | Group chats, bot DMs | Do not mix with high-privilege development Agents |
 | Workspace | Must be selected | Use a dedicated directory without personal data | Limits processable files | In-group collection, daily report delivery | Do not select the user's home directory |
 | Allowed Message Sources | Depends on platform fields | Initially allow only test accounts or test groups | Restricts who can trigger the Agent | Internal testing, team groups | Read field descriptions before leaving blank |
-| Permission Mode | [Inherit Agent Settings] | Use stricter approval for external entry points | Controls tool operations | Public groups, multi-person groups | [Full Access] is not recommended |
+| Permission Mode | [Inherit Agent Settings]; [Ask Before Acting] for a new channel bound to Cherry Assistant | Use stricter approval for external entry points | Controls tool operations | Public groups, multi-person groups | [Full Access] is not recommended |
 
 ## Use Case: Team On-Call Group
 
