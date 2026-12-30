@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 64758f0..d7bcaaf 100755
+index 64758f0..e2e6a4a 100755
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -720,6 +720,7 @@ function toToolCallLocations(args, cwd, line) {
@@ -476,7 +476,7 @@ index 64758f0..d7bcaaf 100755
          const headerLines = [
            `Compaction completed.${customInstructions ? " (custom instructions applied)" : ""}`,
            tokensBefore !== null ? `Tokens before: ${tokensBefore}` : null
-@@ -2494,9 +2757,94 @@ ${JSON.stringify(stats, null, 2)}`;
+@@ -2494,9 +2757,110 @@ ${JSON.stringify(stats, null, 2)}`;
          return { stopReason: "end_turn" };
        }
      }
@@ -511,12 +511,24 @@ index 64758f0..d7bcaaf 100755
 +    };
 +  }
 +  async readActiveLeafId(session, knownSessionFile) {
-+    try {
-+      const res = await session.proc.request({ type: "get_entries" });
-+      if (res?.success && typeof res.data?.leafId === "string" && res.data.leafId.length > 0) {
-+        return res.data.leafId;
++    const prevLeafId = typeof session.lastConfirmedLeafId === "string" && session.lastConfirmedLeafId.length > 0 ? session.lastConfirmedLeafId : null;
++    const readViaRpc = async (since) => {
++      try {
++        const res = await session.proc.request(since ? { type: "get_entries", since } : { type: "get_entries" });
++        if (res?.success && typeof res.data?.leafId === "string" && res.data.leafId.length > 0) {
++          return res.data.leafId;
++        }
++      } catch {
 +      }
-+    } catch {
++      return null;
++    };
++    const rpcLeafId = await readViaRpc(prevLeafId) ?? (prevLeafId ? await readViaRpc(null) : null);
++    if (rpcLeafId) {
++      session.lastConfirmedLeafId = rpcLeafId;
++      return rpcLeafId;
++    }
++    if (prevLeafId) {
++      session.lastConfirmedLeafId = null;
 +    }
 +    let sessionFile = knownSessionFile ?? this.store.get(session.sessionId)?.sessionFile ?? null;
 +    if (!sessionFile) {
@@ -529,7 +541,11 @@ index 64758f0..d7bcaaf 100755
 +      } catch {
 +      }
 +    }
-+    return readPiSessionLeafId(sessionFile);
++    const diskLeafId = readPiSessionLeafId(sessionFile);
++    if (diskLeafId) {
++      session.lastConfirmedLeafId = diskLeafId;
++    }
++    return diskLeafId;
 +  }
 +  async unstable_forkSession(params) {
 +    if (!isAbsolute3(params.cwd)) {
@@ -574,7 +590,7 @@ index 64758f0..d7bcaaf 100755
    }
    async cancel(params) {
      const session = this.sessions.maybeGet(params.sessionId);
-@@ -2820,6 +3168,7 @@ async function getModelState(proc, pre) {
+@@ -2820,6 +3184,7 @@ async function getModelState(proc, pre) {
      }
    })();
    const model = state?.model;
@@ -582,7 +598,7 @@ index 64758f0..d7bcaaf 100755
    if (model && typeof model === "object") {
      const provider = String(model.provider ?? "").trim();
      const id = String(model.id ?? "").trim();
-@@ -3076,7 +3425,34 @@ var output = new ReadableStream({
+@@ -3076,7 +3441,34 @@ var output = new ReadableStream({
      process.stdin.on("error", (err) => controller.error(err));
    }
  });

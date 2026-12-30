@@ -1464,7 +1464,15 @@ describe('local protocol processes', () => {
     )
     expect(finishes).toEqual(finishReason ? [finishReason] : [])
     expect(events.filter((event) => event.type === 'turn-complete')).toEqual([
-      { type: 'turn-complete', ...(reason === 'cancelled' ? { status: 'paused' } : { finishReason }) }
+      reason === 'cancelled'
+        ? { type: 'turn-complete', status: 'paused' }
+        : expect.objectContaining({
+            type: 'turn-complete',
+            finishReason,
+            forkAnchor: expect.objectContaining({
+              checkpoint: expect.objectContaining({ runtime: 'local', protocol: 'acp' })
+            })
+          })
     ])
     if (reason === 'refusal') {
       expect(events).toContainEqual({

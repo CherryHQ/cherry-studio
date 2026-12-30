@@ -5,6 +5,7 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
@@ -234,7 +235,8 @@ export function reserveLocalBranchTx(
   sessionId: string,
   agentId: string,
   anchorMessageId: string,
-  nativeSessionId?: string
+  nativeSessionId?: string,
+  expectedProviderId?: string
 ) {
   const root = ensureAgentSessionRootTx(tx, sessionId)
   const existing = resolveBranchOwnershipTx(tx, sessionId, anchorMessageId, 'local').branchContext?.row
@@ -243,6 +245,9 @@ export function reserveLocalBranchTx(
     (existing?.runtimeKind === 'local' ? existing.localProviderId : undefined)
   if (!providerId) return undefined
   if (nativeSessionId) {
+    if (!expectedProviderId || expectedProviderId !== providerId) {
+      throw new AgentSessionEditError('history_changed')
+    }
     return contexts.reserveBranchTx(tx, {
       sessionId,
       runtimeKind: 'local',

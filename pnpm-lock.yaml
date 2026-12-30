@@ -288,7 +288,7 @@ patchedDependencies:
   node-pty@1.1.0: 585e606b20b92e4790cb8d9b065b1c741ddd0809960346c7b1be45ee56100e7a
   ollama-ai-provider-v2@3.3.1: 961a418ade312a6f56ffd6ca8c82a261a8d5c7fec64663b0c07f972cc4242caa
   onnxruntime-node@1.25.1: 7a18bfdf39cbd83c60197c06e5f5c5b2b46d265d7483ed3d80ec3ad499d99cef
-  pi-acp@0.0.34: c94cb301f0d0b8a40df3a8fb8ad32ddb74a084835f9354cd87c4de0c07adb8a5
+  pi-acp@0.0.34: 0d4811f0426b24d88c13bc3079ad3b4f52973b71996707ea7aefea4193f05070
   ppu-paddle-ocr@6.0.0: 462a2a1d24fd9bdf645bed35f34c90d24b40389443b802018f77b85911f08096
   rtf.js@3.0.9: 82e4f72df148ddd2284cdc02177c38fb09fa4b12174e52fb83b3b922afd810fd
   sherpa-onnx-node@2.0.3: 380ddce2d05bd3d869bace1d0e0693123daab82f8a68dff93f2ced8eddc74df8
@@ -2418,7 +2418,7 @@ importers:
         version: 24.10.4
       pi-acp:
         specifier: 0.0.34
-        version: 0.0.34(patch_hash=c94cb301f0d0b8a40df3a8fb8ad32ddb74a084835f9354cd87c4de0c07adb8a5)
+        version: 0.0.34(patch_hash=0d4811f0426b24d88c13bc3079ad3b4f52973b71996707ea7aefea4193f05070)
       tsdown:
         specifier: 0.23.8
         version: 0.23.8(oxc-resolver@11.21.2)(tsrs@7.1.0)(tsx@4.21.0)(typescript@7.1.2)(unrun@0.2.27(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2))
@@ -31602,7 +31602,7 @@ snapshots:
 
   pend@1.2.0: {}
 
-  pi-acp@0.0.34(patch_hash=c94cb301f0d0b8a40df3a8fb8ad32ddb74a084835f9354cd87c4de0c07adb8a5):
+  pi-acp@0.0.34(patch_hash=0d4811f0426b24d88c13bc3079ad3b4f52973b71996707ea7aefea4193f05070):
     dependencies:
       '@agentclientprotocol/sdk': 0.26.0(zod@4.6.6)
       cross-spawn: 7.1.2

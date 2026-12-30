@@ -6,6 +6,7 @@ import path from 'node:path'
 import { application } from '@application'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
@@ -137,7 +138,8 @@ export class AgentSessionForkOperations {
       nativeSessionId: string,
       nativeContextId?: string,
       sourceBackendId?: string,
-      nativeEdit?: boolean
+      nativeEdit?: boolean,
+      nativeLocalProviderId?: string
     ) => T
   ): Promise<T> {
     if (this.edits.has(sessionId)) return Promise.reject(new AgentSessionEditError('busy'))
@@ -161,7 +163,8 @@ export class AgentSessionForkOperations {
       nativeSessionId: string,
       nativeContextId?: string,
       sourceBackendId?: string,
-      nativeEdit?: boolean
+      nativeEdit?: boolean,
+      nativeLocalProviderId?: string
     ) => T
   ): Promise<T> {
     const database = application.get('DbService')
@@ -180,6 +183,7 @@ export class AgentSessionForkOperations {
     )
     let nativeSessionId: string = randomUUID()
     let nativeEdit = false
+    let nativeLocalProviderId: string | undefined
     let editedDurableStoreId: string | null | undefined
     let nativeContextId: string | undefined
     let resources: AgentSessionForkResources | undefined
@@ -199,6 +203,14 @@ export class AgentSessionForkOperations {
             const group = groupNativeHistory(prefix, bindings, driver).find((group) => group.rows.at(-1)?.id === row.id)
             if (!group || group.context.runtimeKind !== driver?.type)
               throw new AgentSessionForkError('unsupported_checkpoint')
+            if (group.context.runtimeKind === 'local') {
+              const currentProviderId = database.withWriteTx((tx) =>
+                agent ? agentProviderService.getBindingTx(tx, agent.id)?.providerId : undefined
+              )
+              if (!currentProviderId || group.context.localProviderId !== currentProviderId)
+                throw new AgentSessionForkError('unsupported_checkpoint')
+              nativeLocalProviderId = currentProviderId
+            }
             const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
             if (group.context.runtimeKind === 'pi-durable') editedDurableStoreId = group.context.durableStoreId
             const groupBackendId = group.context.durableStoreId ?? group.context.id
@@ -248,6 +260,7 @@ export class AgentSessionForkOperations {
             }
             nativeSessionId = randomUUID()
             nativeEdit = false
+            nativeLocalProviderId = undefined
             nativeContextId = undefined
             editedDurableStoreId = undefined
             remappedGroupRowIds = undefined
@@ -263,6 +276,14 @@ export class AgentSessionForkOperations {
           JSON.stringify(bindings)
         )
           throw new AgentSessionEditError('history_changed')
+        if (nativeEdit && nativeLocalProviderId) {
+          const liveAgentId = agentSessionForkService.readSessionAgentIdTx(tx, sessionId)
+          const liveProviderId = liveAgentId
+            ? agentProviderService.getBindingTx(tx, liveAgentId)?.providerId
+            : undefined
+          if (liveAgentId !== source.session.agentId || liveProviderId !== nativeLocalProviderId)
+            throw new AgentSessionEditError('history_changed')
+        }
         // The first Claude binding can be anchored to the reply being deleted below.
         const sourceHead = agent?.type === 'claude-code' && prefix.length === 0 && getAgentSessionHead(tx, sessionId)
         const sourceBackendId = sourceHead
@@ -270,7 +291,7 @@ export class AgentSessionForkOperations {
               ?.row.id
           : undefined
         orphanedContexts = agentSessionMessageService.replaceEditBranchTx(tx, sessionId, source.plan)
-        const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId, nativeEdit)
+        const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId, nativeEdit, nativeLocalProviderId)
         if (resources) {
           const preferredKind = agent && isLiveRuntimeKind(agent.type) ? agent.type : undefined
           const targetContext = agentSessionContextService.resolveBranchContextTx(

@@ -305,7 +305,7 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
       sessionId,
       { messageId: turns[1].userId, version: snapshot.version },
       async () => {},
-      (tx, nativeSessionId, _nativeContextId, _sourceBackendId, nativeEdit) => {
+      (tx, nativeSessionId, _nativeContextId, _sourceBackendId, nativeEdit, nativeLocalProviderId) => {
         usedNativeEdit = Boolean(nativeEdit)
         const saved = agentSessionMessageService.saveMessagesTx(tx, {
           sessionId,
@@ -316,7 +316,8 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
           sessionId,
           agentId,
           saved[0].id,
-          nativeEdit ? nativeSessionId : undefined
+          nativeEdit ? nativeSessionId : undefined,
+          nativeEdit ? nativeLocalProviderId : undefined
         )
         if (reserved) agentSessionMessageService.stampMessageContextTx(tx, sessionId, [saved[0].id], reserved.id)
         return saved[0].id
@@ -382,7 +383,7 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
       sessionId,
       { messageId: turns[1].userId, version: editSnap.version },
       async () => {},
-      (tx, nativeSessionId, _nativeContextId, _sourceBackendId, nativeEdit) => {
+      (tx, nativeSessionId, _nativeContextId, _sourceBackendId, nativeEdit, nativeLocalProviderId) => {
         acpNativeEdit = Boolean(nativeEdit)
         const saved = agentSessionMessageService.saveMessagesTx(tx, {
           sessionId,
@@ -393,7 +394,8 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
           sessionId,
           agentId,
           saved[0].id,
-          nativeEdit ? nativeSessionId : undefined
+          nativeEdit ? nativeSessionId : undefined,
+          nativeEdit ? nativeLocalProviderId : undefined
         )
         if (reserved) agentSessionMessageService.stampMessageContextTx(tx, sessionId, [saved[0].id], reserved.id)
         return saved[0].id
@@ -401,6 +403,13 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
     )
     expect(acpNativeEdit).toBe(false)
     expect(acpForkSessionMock).not.toHaveBeenCalled()
+
+    // 2b. Forking the retained turn 1 after editing turn 2 must reject the diverged native context and rebuild.
+    const divergedChild = await new AgentSessionForkOperations().fork(sessionId, turns[0].assistantId)
+    expect(acpForkSessionMock).not.toHaveBeenCalled()
+    expect(
+      dbh.db.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.sessionId, divergedChild)).all()
+    ).toHaveLength(0)
 
     // 3. Busy source ACP session -> rebuild fallback without calling session/fork.
     const busySeed = seedLocalSession('antigravity-acp', 'agy-busy', [
@@ -613,7 +622,7 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
       cursorSeed.sessionId,
       { messageId: cursorSeed.turns[1].userId, version: snap.version },
       async () => {},
-      (tx, nativeSessionId, _nativeContextId, _sourceBackendId, nativeEdit) => {
+      (tx, nativeSessionId, _nativeContextId, _sourceBackendId, nativeEdit, nativeLocalProviderId) => {
         usedNativeEdit = Boolean(nativeEdit)
         const saved = agentSessionMessageService.saveMessagesTx(tx, {
           sessionId: cursorSeed.sessionId,
@@ -624,7 +633,8 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
           cursorSeed.sessionId,
           cursorSeed.agentId,
           saved[0].id,
-          nativeEdit ? nativeSessionId : undefined
+          nativeEdit ? nativeSessionId : undefined,
+          nativeEdit ? nativeLocalProviderId : undefined
         )
         if (reserved)
           agentSessionMessageService.stampMessageContextTx(tx, cursorSeed.sessionId, [saved[0].id], reserved.id)
@@ -706,5 +716,83 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
         .where(eq(agentSessionContextTable.sessionId, grokCachedChild))
         .all()
     ).toHaveLength(0)
+  })
+
+  it('prevents native edit tokens from crossing local provider boundaries when switching agents before edit', async () => {
+    const { sessionId, turns } = seedLocalSession('codex', 'codex-thread-before-switch', [
+      { runtime: 'local', protocol: 'codex', threadId: 'codex-thread-before-switch', turnId: 'turn-1' },
+      { runtime: 'local', protocol: 'codex', threadId: 'codex-thread-before-switch', turnId: 'turn-2' }
+    ])
+    // Switch the session's active agent to an OpenCode local agent (preserving existing Codex context history).
+    const openCodeAgentId = randomUUID()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: openCodeAgentId, type: 'local', name: 'Agent (opencode)', instructions: '', orderKey: 'a1' })
+      .run()
+    agentProviderService.setBindingTx(dbh.db, openCodeAgentId, {
+      enabled: true,
+      presetId: 'opencode',
+      executableOverride: '/usr/bin/fake-opencode',
+      args: []
+    })
+    const openCodeProviderId = agentProviderService.getBinding(openCodeAgentId)!.providerId
+    dbh.db.update(agentSessionTable).set({ agentId: openCodeAgentId }).where(eq(agentSessionTable.id, sessionId)).run()
+
+    const snapshot = agentSessionMessageService.readEditSnapshotTx(dbh.db, sessionId, turns[1].userId)
+    let usedNativeEdit = true
+    let receivedProviderId: string | undefined
+    await new AgentSessionForkOperations().edit(
+      sessionId,
+      { messageId: turns[1].userId, version: snapshot.version },
+      async () => {},
+      (tx, nativeSessionId, _nativeContextId, _sourceBackendId, nativeEdit, nativeLocalProviderId) => {
+        usedNativeEdit = Boolean(nativeEdit)
+        receivedProviderId = nativeLocalProviderId
+        const saved = agentSessionMessageService.saveMessagesTx(tx, {
+          sessionId,
+          messages: [
+            { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited after switch' }] } }
+          ]
+        })
+        const reserved =
+          nativeEdit && nativeLocalProviderId
+            ? reserveLocalBranchTx(tx, sessionId, openCodeAgentId, saved[0].id, nativeSessionId, nativeLocalProviderId)
+            : reserveLocalBranchTx(tx, sessionId, openCodeAgentId, saved[0].id)
+        if (reserved) agentSessionMessageService.stampMessageContextTx(tx, sessionId, [saved[0].id], reserved.id)
+        return saved[0].id
+      }
+    )
+
+    expect(usedNativeEdit).toBe(false)
+    expect(receivedProviderId).toBeUndefined()
+    expect(forkCodexThreadMock).not.toHaveBeenCalled()
+    const openCodeContexts = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, sessionId))
+      .all()
+      .filter((ctx) => ctx.localProviderId === openCodeProviderId)
+    expect(openCodeContexts).toHaveLength(1)
+    expect(openCodeContexts[0]).toMatchObject({
+      localProviderId: openCodeProviderId,
+      nativeThreadId: null,
+      status: 'pending',
+      handoffStatus: 'pending'
+    })
+    expect(openCodeContexts[0].handoffCutoffMessageId).toBeTruthy()
+
+    // Direct defensive check: reserveLocalBranchTx rejects foreign native tokens under mismatched providers.
+    expect(() =>
+      dbh.db.transaction((tx) =>
+        reserveLocalBranchTx(
+          tx,
+          sessionId,
+          openCodeAgentId,
+          turns[0].assistantId,
+          'codex-foreign-token',
+          'other-provider'
+        )
+      )
+    ).toThrow()
   })
 })

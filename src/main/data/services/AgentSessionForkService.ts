@@ -57,7 +57,8 @@ export class AgentSessionForkService {
         localProviderId: agentSessionContextTable.localProviderId,
         runtimeMeta: agentSessionContextTable.runtimeMeta,
         nativeThreadId: agentSessionContextTable.nativeThreadId,
-        status: agentSessionContextTable.status
+        status: agentSessionContextTable.status,
+        projectionState: agentSessionContextTable.projectionState
       })
       .from(agentSessionContextTable)
       .where(
@@ -113,13 +114,37 @@ export class AgentSessionForkService {
       .transaction((tx) => this.readTx(tx, sourceSessionId, messageId, excludedIds))
   }
 
-  /** True when no message in `sessionId` belonging to `contextId` exists outside `includedMessageIds`. */
+  readSessionAgentIdTx(tx: DbOrTx, sessionId: string): string | null {
+    return (
+      tx
+        .select({ agentId: agentSessionTable.agentId })
+        .from(agentSessionTable)
+        .where(eq(agentSessionTable.id, sessionId))
+        .get()?.agentId ?? null
+    )
+  }
+
+  /**
+   * True when `contextId` has not diverged from its native prefix and no surviving message in
+   * `sessionId` belonging to `contextId` exists outside `includedMessageIds`.
+   */
   isExclusiveContextTailTx(
     tx: DbOrTx,
     sessionId: string,
     contextId: string,
     includedMessageIds: readonly string[]
   ): boolean {
+    const context = tx
+      .select({
+        status: agentSessionContextTable.status,
+        projectionState: agentSessionContextTable.projectionState
+      })
+      .from(agentSessionContextTable)
+      .where(and(eq(agentSessionContextTable.id, contextId), eq(agentSessionContextTable.sessionId, sessionId)))
+      .get()
+    if (!context || context.status === 'reclaimable' || context.projectionState?.nativePrefixDiverged) {
+      return false
+    }
     const contextMatch = or(
       eq(agentSessionMessageTable.contextId, contextId),
       eq(agentSessionMessageTable.inputContextId, contextId)

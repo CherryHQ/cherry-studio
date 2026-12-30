@@ -73,22 +73,48 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (request.type === 'get_session_stats' && process.env.PI_FIXTURE_STATS_LOG) {
     appendFileSync(process.env.PI_FIXTURE_STATS_LOG, 'read\n')
   }
+  if (request.type === 'get_entries') {
+    if (process.env.PI_FIXTURE_ENTRIES_LOG) {
+      appendFileSync(process.env.PI_FIXTURE_ENTRIES_LOG, JSON.stringify({ since: request.since ?? null }) + '\n')
+    }
+    let sliced = entries
+    if (request.since !== undefined) {
+      const sinceIndex = entries.findIndex((entry) => entry.id === request.since)
+      if (sinceIndex === -1) {
+        emit({
+          type: 'response',
+          id: request.id,
+          command: request.type,
+          success: false,
+          error: `Entry not found: ${request.since}`
+        })
+        continue
+      }
+      sliced = entries.slice(sinceIndex + 1)
+    }
+    emit({
+      type: 'response',
+      id: request.id,
+      command: request.type,
+      success: true,
+      data: { entries: sliced, leafId: entries.length > 0 ? entries[entries.length - 1].id : null }
+    })
+    continue
+  }
   const data =
     request.type === 'get_state'
       ? { sessionId, sessionFile, model, thinkingLevel: 'off' }
-      : request.type === 'get_entries'
-        ? { entries, leafId: entries.length > 0 ? entries[entries.length - 1].id : null }
-        : request.type === 'get_messages'
-          ? { messages: entries.filter((e) => e.type === 'message').map((e) => e.message) }
-          : request.type === 'get_available_models'
-            ? { models: [model] }
-            : request.type === 'get_available_thinking_levels'
-              ? { levels: ['off'] }
-              : request.type === 'get_session_stats'
-                ? { contextUsage: { tokens: 7000, contextWindow: model.contextWindow } }
-                : request.type === 'compact'
-                  ? { summary: '## Retained Pi workspace', tokensBefore: 8100 }
-                  : {}
+      : request.type === 'get_messages'
+        ? { messages: entries.filter((e) => e.type === 'message').map((e) => e.message) }
+        : request.type === 'get_available_models'
+          ? { models: [model] }
+          : request.type === 'get_available_thinking_levels'
+            ? { levels: ['off'] }
+            : request.type === 'get_session_stats'
+              ? { contextUsage: { tokens: 7000, contextWindow: model.contextWindow } }
+              : request.type === 'compact'
+                ? { summary: '## Retained Pi workspace', tokensBefore: 8100 }
+                : {}
   emit({ type: 'response', id: request.id, command: request.type, success: true, data })
   if (request.type === 'abort') emit({ type: 'agent_settled' })
   if (request.type === 'prompt') {

@@ -250,7 +250,7 @@ it('forks a Codex thread at lastTurnId with cwd and excludeTurns, unarchiving if
   await f.reaped
 })
 
-it('omits excludeTurns when forking against an older Codex app-server', async () => {
+it('rejects turn-bounded fork (lastTurnId) against an older Codex app-server without sending thread/fork', async () => {
   const f = fixture()
   const forked = forkCodexThread(
     f.target,
@@ -259,9 +259,22 @@ it('omits excludeTurns when forking against an older Codex app-server', async ()
     new AbortController().signal
   )
   await f.peer.handshake('codex/0.140.0')
+  await expect(forked).rejects.toMatchObject({ code: -32602 })
+  await f.reaped
+})
+
+it('omits excludeTurns when performing an unbounded fork against an older Codex app-server', async () => {
+  const f = fixture()
+  const forked = forkCodexThread(
+    f.target,
+    f.host,
+    { threadId: 'thread-src', cwd: '/repo' },
+    new AbortController().signal
+  )
+  await f.peer.handshake('codex/0.140.0')
   const req = await f.peer.read()
   expect(req.method).toBe('thread/fork')
-  expect(req.params).toEqual({ threadId: 'thread-src', lastTurnId: 'turn-1', cwd: '/repo' })
+  expect(req.params).toEqual({ threadId: 'thread-src', cwd: '/repo' })
   f.peer.send({ id: req.id, result: { thread: { id: 'thread-child-old' } } })
   await expect(forked).resolves.toEqual({ threadId: 'thread-child-old' })
   await f.reaped

@@ -661,7 +661,8 @@ export class AgentSessionRuntimeService extends BaseService {
       nativeSessionId: string,
       nativeContextId?: string,
       sourceBackendId?: string,
-      nativeEdit?: boolean
+      nativeEdit?: boolean,
+      nativeLocalProviderId?: string
     ) => T
   ): Promise<T> {
     this.assertSessionEditable(sessionId)

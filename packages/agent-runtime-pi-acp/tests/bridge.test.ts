@@ -21,6 +21,7 @@ async function startBridge(compaction = false) {
   await writeFile(path.join(root, 'agent', 'settings.json'), JSON.stringify({ quietStartup: true }))
   const entry = process.env.PI_ADAPTER_TEST_ENTRY || createRequire(import.meta.url).resolve('pi-acp')
   const statsLog = path.join(root, 'stats.log')
+  const entriesLog = path.join(root, 'entries.log')
   const child = spawn(process.execPath, [entry], {
     env: {
       ...process.env,
@@ -28,11 +29,12 @@ async function startBridge(compaction = false) {
       PI_CODING_AGENT_DIR: path.join(root, 'agent'),
       PI_ACP_PI_COMMAND: fixture,
       PI_FIXTURE_STATS_LOG: statsLog,
+      PI_FIXTURE_ENTRIES_LOG: entriesLog,
       ...(compaction && { PI_ACP_COMPACTION_EVENTS: '1' })
     },
     stdio: ['pipe', 'pipe', 'pipe']
   })
-  return { root, statsLog, child }
+  return { root, statsLog, entriesLog, child }
 }
 
 // oxlint-disable-next-line native-platform/explicit-tags -- The bridge fixture launches a POSIX executable.
@@ -224,7 +226,7 @@ it.skipIf(process.platform === 'win32')(
 it.skipIf(process.platform === 'win32')(
   'emits standard ACP cursor_update per turn and supports head and turn-bounded session/fork across workspaces',
   async () => {
-    const { root, child } = await startBridge()
+    const { root, entriesLog, child } = await startBridge()
     const childCwd = path.join(root, 'worktree-child')
     await mkdir(childCwd, { recursive: true })
     const replayedAssistantTexts: string[] = []
@@ -285,6 +287,13 @@ it.skipIf(process.platform === 'win32')(
       expect(headFork.sessionId).toBeTruthy()
       expect(headFork.sessionId).not.toBe(sourceHandle.thread.id)
       expect(headFork.sessionId).not.toBe(historicalFork.sessionId)
+
+      // Subsequent cursor reads use incremental `since` instead of transferring the full transcript on every turn.
+      const entryReads = (await readFile(entriesLog, 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { since: string | null })
+      expect(entryReads).toEqual([{ since: null }, { since: turn1Cursor }, { since: turn2Cursor }])
 
       // Invalid cursorId rejects with -32602 instead of silently falling back to head.
       await expect(

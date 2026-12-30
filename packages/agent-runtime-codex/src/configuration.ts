@@ -180,11 +180,12 @@ export async function openThread(
     }
   }
   options.signal.throwIfAborted()
+  const supportsTurnFork = server.atLeast(145)
   const bindReply = (thread: ThreadResponse, configuredReviewer?: ThreadResponse['approvalsReviewer']) => {
     options.signal.throwIfAborted()
     if (headless && (thread.approvalPolicy !== 'never' || thread.sandbox?.type !== 'readOnly'))
       throw new Error('Codex could not establish a read-only scheduled task session')
-    bind(describeThread(params, models, headless, thread, configuredReviewer))
+    bind(describeThread(params, models, headless, thread, configuredReviewer, supportsTurnFork))
   }
   if (restore) {
     // Resume returns the previously applied reviewer. Read the workspace configuration independently.
@@ -192,7 +193,7 @@ export async function openThread(
       ? undefined
       : ((await server.request('config/read', { cwd })).config.approvals_reviewer ?? 'user')
     options.signal.throwIfAborted()
-    bind(describeThread(params, models, headless, { thread: { id: restore.threadId } }))
+    bind(describeThread(params, models, headless, { thread: { id: restore.threadId } }, undefined, supportsTurnFork))
     // A loaded thread keeps its old MCP client even when resume supplies new credentials.
     if (options.checkLoadedThread) {
       const { status } = await server
@@ -269,14 +270,15 @@ function describeThread(
   models: Awaited<ReturnType<CodexAppServerClient['listModels']>>,
   headless: boolean,
   thread: ThreadResponse,
-  configuredReviewer = thread.approvalsReviewer
+  configuredReviewer = thread.approvalsReviewer,
+  supportsTurnFork = true
 ) {
   const selected = models.find((m) => (m.model ?? m.id) === thread.model)
   const supportsReviewer = thread.approvalsReviewer != null
   const info = {
     resume: true,
     fork: true,
-    forkTurn: true,
+    forkTurn: supportsTurnFork,
     images: (selected?.inputModalities ?? ['text', 'image']).includes('image'),
     models: models.map((m) => ({ id: m.model ?? m.id, name: m.displayName })),
     activeModel: thread.model ? { id: thread.model } : undefined,

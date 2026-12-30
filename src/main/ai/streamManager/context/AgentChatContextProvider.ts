@@ -479,7 +479,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       const persisted = await runtime.editSession(
         validated.sessionId,
         req.editTarget,
-        (tx, nativeSessionId, nativeContextId, sourceBackendId, nativeEdit) => {
+        (tx, nativeSessionId, nativeContextId, sourceBackendId, nativeEdit, nativeLocalProviderId) => {
           validated.parentMessageId = getAgentSessionHead(tx, validated.sessionId)!
           const result = this.persistDispatchTx(
             tx,
@@ -511,15 +511,17 @@ export class AgentChatContextProvider implements ChatContextProvider {
               nativeContextId
             )
           else if (validated.agentType === 'local')
-            reserved = nativeEdit
-              ? reserveLocalBranchTx(
-                  tx,
-                  validated.sessionId,
-                  validated.agentId,
-                  validated.userMessageId,
-                  nativeSessionId
-                )
-              : reserveLocalBranchTx(tx, validated.sessionId, validated.agentId, validated.userMessageId)
+            reserved =
+              nativeEdit && nativeLocalProviderId
+                ? reserveLocalBranchTx(
+                    tx,
+                    validated.sessionId,
+                    validated.agentId,
+                    validated.userMessageId,
+                    nativeSessionId,
+                    nativeLocalProviderId
+                  )
+                : reserveLocalBranchTx(tx, validated.sessionId, validated.agentId, validated.userMessageId)
           if (reserved?.id) {
             agentSessionMessageService.stampMessageContextTx(
               tx,

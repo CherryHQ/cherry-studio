@@ -131,6 +131,12 @@ export function forkCodexThread(
   signal: AbortSignal
 ): Promise<{ threadId: string }> {
   return withManagementClient(target, host, signal, async (client) => {
+    if (options.lastTurnId && !client.atLeast(145)) {
+      throw new CodexRequestError(
+        'Codex app-server does not support turn-bounded thread/fork (lastTurnId requires >= 0.145.0)',
+        -32602
+      )
+    }
     const requestFork = () =>
       client.request('thread/fork', {
         threadId: options.threadId,
