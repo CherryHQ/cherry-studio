@@ -199,8 +199,10 @@ function isVisibleProcessPart(part: CherryMessagePart): boolean {
 export function isInlineLayoutPart(part: CherryMessagePart): boolean {
   if (isToolUIPart(part)) return !isProcessToolPart(part)
   if (isSubagentSessionMessagePart(part)) return false
+  // Attachment notices explain the whole reply payload, so they stay outside process history.
   return (
     part.type === 'data-agent-session-fork' ||
+    part.type === 'data-attachment-notice' ||
     (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data)) ||
     (part.type !== 'text' && isSubstantiveAnswerPart(part))
   )
