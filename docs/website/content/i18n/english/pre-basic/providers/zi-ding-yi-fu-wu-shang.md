@@ -142,6 +142,18 @@ Providers that need no key can be used even after you add keys. Some free tiers 
     *   **Endpoint settings → OpenAI:** `https://api.router.dog/v1`
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `gpt-6.2-sol`, `claude-sonnet-5.6`, or `deepseek-v4.1-flash`. See the full model list and prices at [https://router.dog/pricing](https://router.dog/pricing).
 
+## Using Nodecode as a Custom AI Service Provider
+
+[Nodecode](https://nodecode.ai/cyber) serves Cyber v1, an abliterated DeepSeek V4.1 Flash 1214 for security work, through OpenAI-compatible and Anthropic-compatible endpoints.
+
+1.  **Get an API Key:** Sign in at [nodecode.ai](https://nodecode.ai/account/keys), add credit, and create an API key.
+2.  **Add Nodecode in Cherry Studio:**
+    *   **Provider Name:** `Nodecode`
+    *   **API Key:** Paste your Nodecode API key.
+    *   **Endpoint settings → OpenAI:** `https://api.nodecode.ai/v1`
+    *   **Endpoint settings → Anthropic:** `https://api.nodecode.ai/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add `nodecode-cyber-v1` manually. See [Cyber v1](https://nodecode.ai/cyber) for the model and its prices, and the [Cherry Studio guide](https://nodecode.ai/docs/cyber-cherry-studio) for more detail.
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
