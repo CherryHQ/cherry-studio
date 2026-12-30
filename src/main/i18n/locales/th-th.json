@@ -179,6 +179,8 @@
   "command_approval.download-to-shell": "เรียกใช้โค้ดที่ดาวน์โหลด",
   "command_approval.file-tasks": "การเรียกใช้สคริปต์ของสกิลที่ย้ายและเปลี่ยนชื่อไฟล์",
   "command_approval.file-tasks-unseen-plan": "เรียกใช้ได้เฉพาะแผนล่าสุดที่ผู้ใช้เห็นแล้วและไม่มีการเปลี่ยนแปลงหลังจากนั้นเท่านั้น โปรดแสดงแผนปัจจุบันให้ผู้ใช้ดู จบการตอบ แล้วค่อยเรียกใช้หลังจากผู้ใช้ตกลง",
+  "command_approval.file_contents.any": "ขั้นตอนนี้อาจอ่านเนื้อหาของไฟล์ หากคุณอนุญาต ทุกอย่างที่อ่านจะถูกส่งไปยังโมเดล",
+  "command_approval.file_contents.read": "ต้องการอ่านเนื้อหาของ “{{name}}” หากคุณอนุญาต เนื้อหาจะถูกส่งไปยังโมเดล",
   "command_approval.file_tasks.downloads": "“ดาวน์โหลด”",
   "command_approval.file_tasks.file": "1 ไฟล์",
   "command_approval.file_tasks.files": "{{count}} ไฟล์",

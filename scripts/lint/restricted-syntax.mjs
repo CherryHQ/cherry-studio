@@ -25,6 +25,12 @@ const mcpEntries = {
     isReadOnlyCommand: ['ai/runtime/claudeCode/guardRules'],
     resolveInvocationCommands: ['ai/agents/builtin/assistantCommandSafety']
   },
+  contentRule: {
+    findContentQuestion: ['ai/runtime/piDurable/durableDesktop'],
+    ContentRuleCall: ['ai/runtime/piDurable/durableDesktop'],
+    isContentRuleOn: ['ai/runtime/piDurable/piConnectionSignature'],
+    isAttachedByUser: ['ai/mcp/servers/cherryDocumentTools']
+  },
   mcpApproval: {
     approveLocalAutomation: ['ai/mcp/servers/automationRepl'],
     approveLocalRedaction: ['ai/mcp/servers/redactionServer'],

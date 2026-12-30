@@ -56,6 +56,8 @@ interface DurablePromptOptions {
   disabledTools: ReadonlySet<string>
   knowledgeBaseScope: readonly string[]
   skillPaths: readonly string[]
+  /** Leaves out the instruction files and plugin context of the working directory. */
+  withoutWorkspaceText?: boolean
   mcpInstructions?: string
   /** Preview only; see `BuildAgentPromptOptions.instructionsSlot`. */
   instructionsSlot?: string
@@ -120,7 +122,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     {
       key: 'project_context',
       render() {
-        if (sealed) return undefined
+        if (sealed || options.withoutWorkspaceText) return undefined
         const files = pi.loadProjectContextFiles({ cwd, agentDir })
         if (!files.length) return undefined
         const entries = files.map((file) => ({
@@ -157,7 +159,10 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
       key: 'plugin_context',
       tag: false,
       // Skip system sandboxes like sealed Agents; keep '' on open user workspaces so absent↔present diffs patch only this slot.
-      render: async () => (sealed || isSystemWorkspace ? undefined : ((await collectAgentPluginContext(cwd)) ?? ''))
+      render: async () =>
+        sealed || isSystemWorkspace || options.withoutWorkspaceText
+          ? undefined
+          : ((await collectAgentPluginContext(cwd)) ?? '')
     },
     { key: 'current_date', render: () => describeCurrentDate() }
   ] satisfies PromptSection[]
@@ -180,7 +185,10 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     sections: resolvedSections,
     childSections: resolvedSections.filter((section) => CHILD_DESKTOP_SECTION_KEYS.has(section.key)),
     skillPaths,
-    instructions: [prompt.base.kind === 'custom' ? prompt.base.content : undefined, prompt.append]
+    instructions: [
+      prompt.base.kind === 'custom' && !options.withoutWorkspaceText ? prompt.base.content : undefined,
+      prompt.append
+    ]
       .filter(Boolean)
       .join('\n\n'),
     mcpGuidance: prompt.mcpInstructions,

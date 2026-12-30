@@ -34,6 +34,8 @@ export interface CommandCheck {
   evidence: Omit<CommandApprovalDetails, 'reason'>
   /** Equal for two checks only when policy revision, dialect, cwd, role, permission mode and summary match. */
   context: string
+  /** One direct call of the unchanged `cherry-file-tasks` script, whose output never holds file contents. */
+  isFileTasksCall?: true
 }
 
 const MAX_CACHED_DECISIONS = 128
@@ -76,6 +78,7 @@ export async function checkCommand(input: CommandCheckInput): Promise<CommandChe
   return {
     effect: decision.effect === 'ask' && input.permissionMode !== 'auto' ? 'allow' : decision.effect,
     ...(decision.reason ? { reason: decision.reason } : {}),
+    ...(decision.isFileTasksCall ? { isFileTasksCall: true } : {}),
     evidence: {
       ...(input.cwd ? { cwd: input.cwd } : {}),
       revision: decision.revision,

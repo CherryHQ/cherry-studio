@@ -111,6 +111,11 @@ model request — including idle and native queued follow-ups — and emits a
 single-section patch across absent-to-present and present-to-absent transitions
 without rewriting unrelated system sections, rebuilding `instructions`, or
 re-resolving connection-scoped prompt variables.
+
+While the [content rule of the new-user guide](./tool-approval.md#file-contents-during-the-new-user-guide)
+is on, the Assistant's prompt on Pi Durable leaves out workspace `system.md`, project instruction files,
+workspace skills and `plugin_context`.
+
 The Agent editor shows the workspace path as read-only. A preview opened from
 a conversation uses that session's workspace. The catalog uses the Agent's
 latest session or the system workspace.

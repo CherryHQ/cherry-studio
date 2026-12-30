@@ -21,8 +21,10 @@ import {
 } from '@main/ai/runtime/agentMcpServers'
 import { listPiSessionSkillSources, piRoleSkillPaths } from '@main/ai/skills/piSessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
+import { isContentRuleOn } from '@main/ai/toolApproval/contentRule'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -58,6 +60,8 @@ export interface PiConnectionSnapshot {
   compactionPercent?: number
   /** A task run session checks its final answer against the run result schema. */
   taskRunResult?: boolean
+  /** Leaves out what the prompt takes from files in the working directory, because no tool call asks for it. */
+  withoutWorkspaceText?: true
   /** External MCP server IDs whose catalog warm did not settle before startup proceeded. */
   pendingMcpServerIds?: ReadonlySet<string>
   /** Single-flighted per-server warm promises continuing in the background past the startup cap. */
@@ -126,7 +130,11 @@ export async function capturePiConnectionSnapshot(
       ? { ...catalogModel, contextWindow: resolveAgentContextWindow(catalogModel) }
       : catalogModel
   const linkedChannel = resolveLinkedNotifyChannel(sessionId, agent.id)
-  const { enabledSkills, workspaceSkillPaths } = await listPiSessionSkillSources(agent, session, linkedChannel !== null)
+  const skillSources = await listPiSessionSkillSources(agent, session, linkedChannel !== null)
+  const { enabledSkills } = skillSources
+  const withoutWorkspaceText =
+    agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT && isContentRuleOn(session.id) ? true : undefined
+  const workspaceSkillPaths = withoutWorkspaceText ? [] : skillSources.workspaceSkillPaths
   const mcpServerSnapshots = new Map<string, ReturnType<typeof mcpServerService.findByIdOrName>>()
   const mcpServers = (agent.mcps ?? []).map((idOrName) => {
     const server = mcpServerService.findByIdOrName(idOrName)
@@ -164,6 +172,7 @@ export async function capturePiConnectionSnapshot(
     },
     compactionPercent,
     taskRunResult,
+    withoutWorkspaceText,
     modelId,
     provider,
     model,
@@ -196,6 +205,7 @@ export async function capturePiConnectionSnapshot(
     agent,
     compactionPercent,
     taskRunResult,
+    withoutWorkspaceText,
     session,
     provider,
     model,

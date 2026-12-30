@@ -6,6 +6,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
 import {
+  isNewUserGuideOver,
   type NewUserGuideProgress,
   readNewUserGuideProgress,
   writeNewUserGuideProgressTx
@@ -139,6 +140,8 @@ export class NewUserGuideService extends BaseService {
       if (progress.step !== step || progress.phase === 'ended' || progress.phase === 'pending') return false
       if (choice === 'dismiss' || choice === 'leave') {
         if (choice === 'leave' && progress.phase !== 'working') return false
+        // This also ends the content rule, which has to hold until a run that is still going has settled.
+        if (progress.phase === 'working' && isRunning(sessionId)) return false
         writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended' })
         return true
       }
@@ -187,7 +190,8 @@ export class NewUserGuideService extends BaseService {
       if (outcomeOf(agentSessionMessageService.getSessionMessage(sessionId, replyId))?.kind === 'finished')
         dbService.withWriteTx((tx) => {
           const progress = readNewUserGuideProgress(tx)
-          if (progress?.phase === 'working') writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended' })
+          if (progress && !isNewUserGuideOver(progress))
+            writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended', isTaskSent: true })
         })
       this.notifyChanged(sessionId)
     } catch (error) {
@@ -204,8 +208,13 @@ export class NewUserGuideService extends BaseService {
   }
 }
 
+const isRunning = (sessionId: string) =>
+  application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'foreground' }).busy
+
 function canUseTools(agent: AgentEntity | undefined | null): boolean {
-  const model = agent?.model && modelService.findByIdTx(application.get('DbService').getDb(), agent.model)
+  // The preset lines promise what only the tool approval of this runtime keeps.
+  if (agent?.type !== 'pi-durable') return false
+  const model = agent.model && modelService.findByIdTx(application.get('DbService').getDb(), agent.model)
   if (!model || !model.isEnabled || !isFunctionCallingModel(model)) return false
   const provider = providerService.getByProviderId(model.providerId)
   return provider.isEnabled && isAgentModelSelectable(agent.type, model, provider)

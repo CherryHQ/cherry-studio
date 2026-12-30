@@ -44,7 +44,7 @@ export function findShownFileTasksPlan(sessionId: string): string | undefined {
 }
 
 /** Other sessions and background work also write messages in the user's place. */
-const isWrittenByUser = (message: AgentSessionMessageEntity) =>
+export const isWrittenByUser = (message: AgentSessionMessageEntity) =>
   message.role === 'user' && !message.delivery && !message.data.wakeupKind
 
 function planOf(part: CherryMessagePart): string | undefined {

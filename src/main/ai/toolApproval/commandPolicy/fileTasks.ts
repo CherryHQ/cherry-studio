@@ -299,13 +299,17 @@ const visibleName = (name: string) =>
 /** Line breaks and direction marks in a folder name must not rearrange the sentence around it. */
 const nameInSentence = (name: string) => name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')
 
+const shorten = (name: string) => {
+  const characters = [...name]
+  return characters.length > 60 ? `${characters.slice(0, 59).join('')}…` : name
+}
+
+/** A file name for a sentence on the approval card, with the marks that the plan shows for the same file. */
+export const displayFileName = (name: string) => shorten(visibleName(name))
+
 async function folderLabel(folder: string): Promise<string> {
   const downloads = application.getPath('sys.downloads')
   if (isSamePath(folder, await realpath(downloads).catch(() => downloads)))
     return t('command_approval.file_tasks.downloads')
-  const name = nameInSentence(path.basename(folder))
-  const characters = [...name]
-  return t('command_approval.file_tasks.folder', {
-    name: characters.length > 60 ? `${characters.slice(0, 59).join('')}…` : name
-  })
+  return t('command_approval.file_tasks.folder', { name: shorten(nameInSentence(path.basename(folder))) })
 }

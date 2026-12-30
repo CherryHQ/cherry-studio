@@ -10,7 +10,12 @@ const PAGE_SIZE = 20
 
 const resultSchema = z.discriminatedUnion('command', [
   z.object({ ok: z.literal(true), command: z.literal('plan'), plan: z.string(), task: z.enum(['tidy', 'rename']) }),
-  z.object({ ok: z.boolean(), command: z.literal('apply'), remaining: z.number().optional() }),
+  z.object({
+    ok: z.boolean(),
+    command: z.literal('apply'),
+    remaining: z.number().optional(),
+    list: z.string().optional()
+  }),
   z.object({ ok: z.literal(true), command: z.literal('sheet'), file: z.string() })
 ])
 type FileTasksResult = z.infer<typeof resultSchema>
@@ -22,16 +27,31 @@ type FileTasksResult = z.infer<typeof resultSchema>
 export type FileTasksOutcome = { kind: 'waiting'; task: 'tidy' | 'rename' } | { kind: 'finished' } | { kind: 'other' }
 
 export function readFileTasksOutcome(sessionId: string): FileTasksOutcome {
+  for (const message of assistantMessages(sessionId)) {
+    const outcome = outcomeOf(message)
+    if (outcome) return outcome
+  }
+  return { kind: 'other' }
+}
+
+/** Newest first, one page at a time. */
+function* assistantMessages(sessionId: string) {
   let cursor: string | undefined
   do {
     const page = agentSessionMessageService.listSessionMessages(sessionId, { cursor, limit: PAGE_SIZE })
-    for (const message of page.items) {
-      const outcome = message.role === 'assistant' ? outcomeOf(message) : undefined
-      if (outcome) return outcome
-    }
+    yield* page.items.filter(({ role }) => role === 'assistant')
     cursor = page.nextCursor
   } while (cursor)
-  return { kind: 'other' }
+}
+
+/** The lists of old and new places that finished runs of this conversation have written. */
+export function readFileTasksLists(sessionId: string): string[] {
+  return [...assistantMessages(sessionId)].flatMap(({ data }) =>
+    (data.parts ?? []).flatMap((part) => {
+      const result = resultOf(part)
+      return result?.command === 'apply' && result.list ? [result.list] : []
+    })
+  )
 }
 
 /** Undefined when the reply holds no result of the script. A run that failed or was stopped settles nothing. */

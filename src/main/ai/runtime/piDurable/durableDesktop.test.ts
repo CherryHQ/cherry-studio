@@ -25,6 +25,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import { agentTable } from '@data/db/schemas/agent'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
@@ -38,10 +40,13 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
+import { writeNewUserGuideProgressTx } from '@data/services/newUserGuideProgress'
 import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
+import { BaseService } from '@main/core/lifecycle'
 import { applyPluginMcpProjectionTx } from '@main/features/plugins/projection/mcpProjector'
 import { t } from '@main/i18n'
 import { HostedMcpServer } from '@main/services/plugins/HostedMcpServer'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
@@ -680,6 +685,84 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(desktop.childAgentConfig.cwd).toBe(workspaceDir)
     } finally {
       await desktop.close()
+    }
+  })
+
+  // Catches text of the working directory reaching the model without a tool call while the guide promised to ask first,
+  // and a warm connection that keeps leaving it out once the task is over (AC19, AC21).
+  it('leaves the files of the working directory out of the prompt while the content rule is on', async () => {
+    const workspaceDir = path.join(root, 'workspace')
+    const skillDir = path.join(workspaceDir, '.claude', 'skills', 'local')
+    fs.mkdirSync(skillDir, { recursive: true })
+    for (const name of ['AGENTS.md', 'system.md']) fs.writeFileSync(path.join(workspaceDir, name), `MARKER ${name}`)
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: local\ndescription: MARKER skill\n---\n')
+    BaseService.resetInstances()
+    const plugins = new PluginRegistryService()
+    await plugins.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.context',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, async () => ({ id: 'x', content: 'MARKER plugin' }))
+        }
+      })
+    )
+    MockApplicationUtils.setService('PluginRegistryService', plugins)
+    const agent = agentService.createAgentWithId('guide', { type: 'pi-durable', name: 'Guide', model: MODEL })
+    dbh.db
+      .update(agentTable)
+      .set({ configuration: { builtin_role: 'assistant' } })
+      .where(eq(agentTable.id, agent.id))
+      .run()
+    const workspace = agentWorkspaceService.findOrCreateByPath(workspaceDir)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const input = { sessionId: session.id, agentId: agent.id, modelId: MODEL } as const
+    const setPhase = (phase: 'working' | 'ended') =>
+      writeNewUserGuideProgressTx(dbh.db, {
+        phase,
+        sessionId: session.id,
+        menu: 'task',
+        promisedNoContents: true,
+        isTaskSent: true
+      })
+    const markersIn = async ({ registry, agentConfig }: Awaited<ReturnType<typeof prepareDurableDesktop>>) => {
+      const extensions = registry.snapshot().installed()
+      const contents = await Promise.all(
+        extensions
+          .filter(({ name }) => name.startsWith('cherry.desktop'))
+          .flatMap(({ sections }) => sections ?? [])
+          .map(async (section) => section.render({} as never, {} as never))
+      )
+      const text = [...contents.map((content) => JSON.stringify(content) ?? ''), agentConfig.instructions].join('\n')
+      return [...new Set(text.match(/MARKER [\w.]+/g))].sort()
+    }
+
+    setPhase('working')
+    const guided = await prepareDurableDesktop(input)
+    try {
+      expect(await markersIn(guided)).toEqual([])
+      const question = guided.approval.findContentQuestion!({
+        tool: 'read',
+        input: { path: 'AGENTS.md' },
+        isFileTasksCall: false
+      })
+      expect(await question).toContain('AGENTS.md')
+      expect((await guided.reconcile(input, false)).signature).toBe(guided.snapshot.signature)
+
+      setPhase('ended')
+      expect((await guided.reconcile(input, false)).signature).not.toBe(guided.snapshot.signature)
+    } finally {
+      await guided.close()
+    }
+    const normal = await prepareDurableDesktop(input)
+    try {
+      expect(await markersIn(normal)).toEqual(['MARKER AGENTS.md', 'MARKER plugin', 'MARKER skill', 'MARKER system.md'])
+    } finally {
+      await normal.close()
+      BaseService.resetInstances()
     }
   })
 

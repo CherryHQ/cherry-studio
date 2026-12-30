@@ -10,6 +10,7 @@ import { loggerService } from '@logger'
 import { resolveLocalFile, resolveWorkspaceFile } from '@main/ai/channels'
 import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
+import { isAttachedByUser } from '@main/ai/toolApproval/contentRule'
 import { isWinArm64 } from '@main/core/platform'
 import { t } from '@main/i18n'
 import type { FileAttachment } from '@main/utils/downloadAsBase64'
@@ -27,6 +28,8 @@ import {
   toMarkdownOutputSchema
 } from '@shared/ai/builtinTools'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+
+import { convertedAttachmentPrefix, convertedDocumentsDirectory } from './convertedDocuments'
 
 export interface CherryDocumentContext {
   agentDataPath: string
@@ -168,13 +171,13 @@ export function registerDocumentTools(
         if (!markdown) throw new Error('Document conversion produced no text')
         signal.throwIfAborted()
 
-        const outputDirectory = path.join(context.agentDataPath, 'tmp', 'to-markdown')
+        const outputDirectory = convertedDocumentsDirectory(context.agentDataPath)
         await mkdir(outputDirectory, { recursive: true })
         await cleanupStaleOutputs(outputDirectory).catch((error) => {
           logger.warn('Failed to clean stale document conversion outputs', error as Error)
         })
 
-        const outputPath = path.join(outputDirectory, `${randomUUID()}.md`)
+        const outputPath = path.join(outputDirectory, `${prefix}${randomUUID()}.md`)
         await writeFile(outputPath, markdown, { encoding: 'utf-8', flag: 'wx', signal })
         const output = toMarkdownOutputSchema.parse({ path: outputPath, chars: markdown.length })
         return { content: [{ type: 'text' as const, text: JSON.stringify(output) }] }
@@ -182,6 +185,7 @@ export function registerDocumentTools(
 
       const signal = ctx.mcpReq.signal
       const source = await resolveDocumentSource(context, sourcePath)
+      const prefix = (await isAttachedByUser(context, sourcePath)) ? convertedAttachmentPrefix(context.sessionId) : ''
       signal.throwIfAborted()
 
       const bytes = Buffer.from(source.data, 'base64')

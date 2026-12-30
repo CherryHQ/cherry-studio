@@ -55,6 +55,8 @@ export interface CommandPolicyDecision {
   summary?: CommandApprovalSummary
   /** The decision read the file system, so it holds only for this check. */
   dependsOnFiles?: boolean
+  /** One direct call of the unchanged `cherry-file-tasks` script, whose output never holds file contents. */
+  isFileTasksCall?: true
 }
 
 const logger = loggerService.withContext('CommandPolicy')
@@ -450,7 +452,8 @@ export async function evaluateCommandPolicy(
     )
       ? await inspectFileTasksCall(input.command, commands, analysis, input.fileTasks, input.cwd)
       : undefined
-    if (fileTasks?.kind === 'report') return { effect: 'allow', revision, hits: [], dependsOnFiles: true }
+    if (fileTasks?.kind === 'report')
+      return { effect: 'allow', revision, hits: [], dependsOnFiles: true, isFileTasksCall: true }
     for (const command of commands)
       if (hidesSelectedSubcommand(command, rules))
         analysis.diagnostics.push({ reason: 'incomplete-command', range: command.node.range })
@@ -529,6 +532,7 @@ export async function evaluateCommandPolicy(
       revision,
       hits: relevant.map(({ ruleId, reasonCode, evidence, range }) => ({ ruleId, reasonCode, evidence, range })),
       ...(fileTasks?.summary ? { summary: fileTasks.summary } : {}),
+      ...(fileTasks?.kind === 'change' ? { isFileTasksCall: true } : {}),
       ...(fileTasks || commands.some(movesFiles) || overwrite.readsFiles ? { dependsOnFiles: true } : {}),
       ...(effect !== 'allow'
         ? {

@@ -179,6 +179,8 @@
   "command_approval.download-to-shell": "다운로드한 코드 실행",
   "command_approval.file-tasks": "파일을 이동하거나 이름을 바꾸는 스킬 스크립트 실행",
   "command_approval.file-tasks-unseen-plan": "사용자가 이미 확인한 최신 계획만, 그 이후 변경되지 않은 경우에만 실행할 수 있습니다. 현재 계획을 사용자에게 보여 주고 답변을 마친 뒤, 동의를 받고 실행하세요.",
+  "command_approval.file_contents.any": "이 단계에서 파일 내용을 읽을 수 있습니다. 허용하면 읽은 내용이 모델로 전송됩니다.",
+  "command_approval.file_contents.read": "‘{{name}}’의 내용을 읽으려고 합니다. 허용하면 내용이 모델로 전송됩니다.",
   "command_approval.file_tasks.downloads": "‘다운로드’",
   "command_approval.file_tasks.file": "파일 1개",
   "command_approval.file_tasks.files": "파일 {{count}}개",

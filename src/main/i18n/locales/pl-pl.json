@@ -179,6 +179,8 @@
   "command_approval.download-to-shell": "Uruchamianie pobranego kodu",
   "command_approval.file-tasks": "Uruchamianie skryptu umiejętności, który przenosi pliki i zmienia ich nazwy",
   "command_approval.file-tasks-unseen-plan": "Można wykonać tylko najnowszy plan, który użytkownik już widział, i tylko jeśli od tego czasu się nie zmienił. Pokaż użytkownikowi bieżący plan, zakończ odpowiedź i wykonaj go po uzyskaniu zgody.",
+  "command_approval.file_contents.any": "Ten krok może odczytać zawartość plików. Jeśli na to zezwolisz, wszystko, co odczyta, trafi do modelu.",
+  "command_approval.file_contents.read": "Chce odczytać zawartość pliku „{{name}}”. Jeśli na to zezwolisz, zawartość trafi do modelu.",
   "command_approval.file_tasks.downloads": "„Pobrane”",
   "command_approval.file_tasks.file": "1 plik",
   "command_approval.file_tasks.files": "pliki ({{count}})",

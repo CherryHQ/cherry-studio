@@ -26,8 +26,26 @@ const progressSchema = z.object({
 })
 export type NewUserGuideProgress = z.infer<typeof progressSchema>
 
+const readRow = (db: DbOrTx) =>
+  db.select({ value: appStateTable.value }).from(appStateTable).where(eq(appStateTable.key, KEY)).get()
+
+/** Nothing of the guide is left to come: its task is over, or its conversation is gone. */
+export const isNewUserGuideOver = (progress: NewUserGuideProgress) => progress.phase === 'ended' && progress.isTaskSent
+
+/**
+ * Whether the user was told in this conversation that file contents are not sent without asking, and the task
+ * that the line belongs to is not over. A record that cannot be understood may hold that promise, so it counts.
+ */
+export function isPromisedNoContents(db: DbOrTx, sessionId: string): boolean {
+  const row = readRow(db)
+  if (!row) return false
+  const progress = progressSchema.safeParse(row.value).data
+  if (!progress) return true
+  return progress.sessionId === sessionId && progress.promisedNoContents && !isNewUserGuideOver(progress)
+}
+
 export function readNewUserGuideProgress(db: DbOrTx): NewUserGuideProgress | undefined {
-  const row = db.select({ value: appStateTable.value }).from(appStateTable).where(eq(appStateTable.key, KEY)).get()
+  const row = readRow(db)
   if (!row) return undefined
   const result = progressSchema.safeParse(row.value)
   if (!result.success) logger.warn('Invalid new-user guide progress', { error: result.error.message })
@@ -66,6 +84,6 @@ export function acceptNewUserGuideSendTx(tx: DbOrTx, sessionId: string): void {
 export function endNewUserGuideTx(tx: DbOrTx, sessionIds: readonly string[]): void {
   const progress = readNewUserGuideProgress(tx)
   if (!progress || !sessionIds.includes(progress.sessionId)) return
-  if (progress.phase === 'ended' && progress.isTaskSent) return
+  if (isNewUserGuideOver(progress)) return
   writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended', isTaskSent: true })
 }

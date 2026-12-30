@@ -459,6 +459,38 @@ describe('PermissionRequestComposer', () => {
     )
   })
 
+  // Catch a user allowing a read, or a tool with unknown reads, without being told that the contents leave the computer.
+  it.each([
+    ['a file read', makeToolCall({ id: 'read-1', name: 'Read', input: { path: '/home/me/report.pdf' } })],
+    [
+      'an MCP tool',
+      makeToolCall({
+        id: 'mcp-1',
+        name: 'mcp__files__to_markdown',
+        input: { path: '/home/me/report.pdf' },
+        mcp: { serverId: 'files', serverName: 'files', toolName: 'to_markdown' }
+      })
+    ]
+  ])('says what allowing means for %s, once and above the preview', async (_case, toolCall) => {
+    const user = userEvent.setup()
+    const onRespond = vi.fn()
+    const text = "Wants to read what's inside report.pdf. If you allow it, the contents go to the model."
+    const request = makeRequest({
+      title: 'Read',
+      toolCall,
+      commandPolicy: { revision: 'file-contents', reason: text, summary: { text }, rules: [] }
+    })
+    render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
+
+    expect(screen.getAllByText(text)).toHaveLength(1)
+    expect(screen.getByText(text).compareDocumentPosition(screen.getByTestId('permission-preview'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
+    expect(screen.getAllByRole('button', { name: /Allow/ })).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: /Allow this invocation/ }))
+    expect(onRespond).toHaveBeenCalledWith({ match: request.match, approved: true })
+  })
+
   // Catch approvals persisted before rule labels existed rendering empty tags.
   it('falls back to the matched segment for rules persisted without a label', () => {
     render(

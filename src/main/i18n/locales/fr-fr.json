@@ -179,6 +179,8 @@
   "command_approval.download-to-shell": "Exécution de code téléchargé",
   "command_approval.file-tasks": "Exécution du script de compétence qui déplace et renomme des fichiers",
   "command_approval.file-tasks-unseen-plan": "Seul le dernier plan que l'utilisateur a déjà vu peut être exécuté, à condition qu'il n'ait pas changé depuis. Montrez le plan actuel à l'utilisateur, terminez la réponse, puis exécutez-le après son accord.",
+  "command_approval.file_contents.any": "Cette étape peut lire le contenu de fichiers. Si vous l’autorisez, tout ce qu’elle lit est envoyé au modèle.",
+  "command_approval.file_contents.read": "Souhaite lire le contenu de « {{name}} ». Si vous l’autorisez, ce contenu est envoyé au modèle.",
   "command_approval.file_tasks.downloads": "« Téléchargements »",
   "command_approval.file_tasks.file": "1 fichier",
   "command_approval.file_tasks.files": "{{count}} fichiers",

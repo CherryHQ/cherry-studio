@@ -10,7 +10,11 @@ import type { CallRef, DurableThreadHost } from '@cherrystudio/agent-runtime-pi-
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { hostedApproval } from '@main/ai/mcp/hostedMount'
-import { commandContextChangedReason, type FileTasksContext } from '@main/ai/toolApproval/commandPolicy'
+import {
+  type CommandCheck,
+  commandContextChangedReason,
+  type FileTasksContext
+} from '@main/ai/toolApproval/commandPolicy'
 import {
   isAllowedInReadonlyEventTurn,
   READONLY_EVENT_TURN_BLOCK_REASON
@@ -29,6 +33,7 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import { PI_TRANSPORT } from '../runtime/piDurable/PiMessageMetadata'
 import type { AgentRuntimeEvent } from '../runtime/types'
+import type { ContentRuleCall } from './contentRule'
 import { liveExternalToolAccess, sessionToolAccess, unavailableMcpTool, watchMcpRevocation } from './mcpAccess'
 import { authorizeNativeTool, type NativeToolCategory, type NativeToolFacts } from './nativeDecision'
 import { inspectShellCommand } from './nativeInspection'
@@ -58,6 +63,8 @@ export interface PiApprovalContext {
   mountedServers?: ReadonlySet<string>
   /** Contained `bash` calls run in the connection's shell sandbox. */
   sandboxed?: boolean
+  /** What to ask, in every permission mode, before a call that may give file contents to the model. */
+  findContentQuestion?(call: ContentRuleCall): Promise<string | undefined>
 }
 
 const BEHAVIOR_META_TOOLS = new Set([
@@ -78,7 +85,8 @@ async function inspectCall(
   fromSubagent: boolean,
   mode: AgentPermissionMode,
   interaction: ReturnType<PiApprovalContext['getInteractionState']>,
-  planning: boolean
+  planning: boolean,
+  mcp: ContentRuleCall['mcp']
 ) {
   const permissionClass = PI_BUILTIN_TOOLS.find((tool) => tool.name === name)?.permissionClass
   const category: NativeToolCategory = BEHAVIOR_META_TOOLS.has(name)
@@ -201,6 +209,11 @@ async function inspectCall(
     }))
   const contained =
     !readonlyEventTurn && name === 'bash' && runsInSandbox({ toolName: 'Bash', input, sandboxed: ctx.sandboxed })
+  const isFileTasksCall = commandPolicy?.isFileTasksCall === true
+  const contentQuestion = block
+    ? undefined
+    : await ctx.findContentQuestion?.({ tool: name, input, mcp, isFileTasksCall })
+  const ownReason = guard?.reason ?? (globalInstall ? t('command_approval.dependency_install') : undefined)
   const facts: NativeToolFacts = {
     category: effectiveCategory,
     hardBlock: block,
@@ -209,22 +222,32 @@ async function inspectCall(
     readOnlyShell: shell?.readOnly ?? false,
     hasShellCommand: effectiveCategory !== 'shell' || Boolean(command),
     globalInstall: Boolean(globalInstall),
-    explicitAsk: requiresConsent
+    explicitAsk: requiresConsent,
+    alwaysAsk: contentQuestion !== undefined
   }
   return {
     block,
     facts,
-    command: commandPolicy && {
-      context: commandPolicy.context,
-      details: {
-        ...commandPolicy.evidence,
-        reason:
-          guard?.reason ??
-          commandPolicy.reason ??
-          (globalInstall ? t('command_approval.dependency_install') : t('command_approval.permission_required'))
-      }
-    }
+    commandContext: commandPolicy?.context,
+    details:
+      contentQuestion !== undefined
+        ? contentQuestionDetails(contentQuestion, commandPolicy?.evidence, ownReason)
+        : commandPolicy && {
+            ...commandPolicy.evidence,
+            reason: ownReason ?? commandPolicy.reason ?? t('command_approval.permission_required')
+          }
   } as const
+}
+
+/** Shows the question alone when it is the only thing to say, and next to the command when a rule warns about it too. */
+function contentQuestionDetails(
+  question: string,
+  evidence: CommandCheck['evidence'] = { revision: 'file-contents', rules: [] },
+  ownReason?: string
+) {
+  if (ownReason === undefined && !evidence.rules.length)
+    return { ...evidence, reason: question, summary: { text: question } }
+  return { ...evidence, reason: ownReason === undefined ? question : `${question} ${ownReason}` }
 }
 
 const changed = (reason = 'The tool approval context changed. Retry the call.') => ({ kind: 'block' as const, reason })
@@ -343,6 +366,7 @@ export function createPiInteractionPorts(
     const input = recordSchema.parse(call.args)
     const target = ctx.mcp?.get(call.tool)
     const external = target && ctx.servers?.get(target.serverName)?.id === target.serverId
+    const mcpCall = target && { name: target.name, ...(external ? {} : { cherryServer: target.serverId }) }
     const fromSubagent = call.thread !== root()
     const mount = hostedApproval(external ? target : undefined, ctx.sessionId, call.tool, input)
     const modeNow = () => ctx.getPermissionMode() ?? 'default'
@@ -373,11 +397,11 @@ export function createPiInteractionPorts(
           return { decision: revoked, mode, signature: 'declined' }
         }
         const active = await readPlan()
-        const guard = await inspectCall(ctx, call.tool, args, fromSubagent, mode, interaction, active)
+        const guard = await inspectCall(ctx, call.tool, args, fromSubagent, mode, interaction, active, mcpCall)
         call.signal.throwIfAborted()
         if (mode !== modeNow() || !isDeepStrictEqual(interaction, ctx.getInteractionState())) continue
         if (!isDeepStrictEqual(call.args, input) || ctx.mcp?.get(call.tool) !== target)
-          revoked = changed(guard.command && commandContextChangedReason())
+          revoked = changed(guard.commandContext && commandContextChangedReason())
         const mcp = access(mode, interaction)
         const signature = JSON.stringify([mode, interaction, active, guard, mcp])
         if (revoked) return { decision: revoked, mode, signature }
@@ -385,15 +409,16 @@ export function createPiInteractionPorts(
           const decision = guard.block
             ? changed(guard.block)
             : mcp
-              ? authorizeTool(mcp, mode, interaction, { planning: active, explicitAsk: guard.facts.explicitAsk })
-              : authorizeNativeTool(guard.facts, mode, interaction, {
+              ? authorizeTool(mcp, mode, interaction, {
                   planning: active,
-                  details: guard.command?.details
+                  explicitAsk: guard.facts.explicitAsk || guard.facts.alwaysAsk,
+                  details: guard.details
                 })
+              : authorizeNativeTool(guard.facts, mode, interaction, { planning: active, details: guard.details })
           previous = { signature, decision }
           if (decision.kind === 'block') revoked = decision
         }
-        return { decision: previous.decision, mode, command: guard.command?.context, signature }
+        return { decision: previous.decision, mode, command: guard.commandContext, signature }
       }
       revoked = changed()
       return undefined

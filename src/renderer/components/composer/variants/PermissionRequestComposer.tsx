@@ -1041,7 +1041,12 @@ export default function PermissionRequestComposer({
             </>
           ) : null}
         </div>
-        {request.commandPolicy ? null : (
+        {request.commandPolicy?.summary && !shellPreview ? (
+          <p className="mt-2 px-1 text-sm break-words text-foreground" data-testid="permission-question">
+            {request.commandPolicy.summary.text}
+          </p>
+        ) : null}
+        {request.commandPolicy && shellPreview ? null : (
           <PermissionRiskSummary
             toolName={request.toolCall.identity.displayName}
             args={
@@ -1071,7 +1076,7 @@ export default function PermissionRequestComposer({
             />
           </div>
         )}
-        {request.commandPolicy && !(shellPreview && request.commandPolicy.summary) ? (
+        {request.commandPolicy && !request.commandPolicy.summary ? (
           <CommandPolicySummary
             policy={request.commandPolicy}
             command={shellPreview?.command}

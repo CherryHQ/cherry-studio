@@ -16,6 +16,7 @@ import { acceptNewUserGuideSendTx, readNewUserGuideProgress } from '@data/servic
 import type { AgentSessionTurnTerminalEvent } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { previewSessionTransition, resolveTurnHandover } from '@main/ai/agentSession/sessionTransition'
+import { isContentRuleOn } from '@main/ai/toolApproval/contentRule'
 import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import type { NewUserGuideStepChoice } from '@shared/ai/newUserGuide'
@@ -54,6 +55,7 @@ describe('NewUserGuideService', () => {
   const dbh = setupTestDatabase()
   let service: NewUserGuideService
   let sessionId: string
+  let isRunning: boolean
   let finishTurn: (event: Pick<AgentSessionTurnTerminalEvent, 'sessionId' | 'assistantMessageId'>) => void
 
   beforeEach(async () => {
@@ -62,7 +64,9 @@ describe('NewUserGuideService', () => {
     MockApplicationUtils.setService('AiStreamManager', {
       withDispatchLock: (_topicId: string, run: () => Promise<unknown>) => run()
     })
+    isRunning = false
     MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      getSessionBusyState: () => ({ busy: isRunning }),
       onTurnTerminal: (listener: (event: unknown) => void) => {
         finishTurn = (event) => listener({ ...event, boundary: 'turn' })
         return { dispose: vi.fn() }
@@ -144,6 +148,13 @@ describe('NewUserGuideService', () => {
 
     it('stays away when the assigned model cannot call tools', () => {
       assignModel(PLAIN_MODEL)
+      service.prepare()
+      expect(service.getView(sessionId)).toBeNull()
+    })
+
+    // The promise about file contents is kept by the approval gate of the built-in runtime only.
+    it('stays away from an Agent that runs on another runtime', () => {
+      dbh.db.update(agentTable).set({ type: 'claude-code' }).run()
       service.prepare()
       expect(service.getView(sessionId)).toBeNull()
     })
@@ -362,6 +373,96 @@ describe('NewUserGuideService', () => {
       agentSessionMessageService.updateSessionMessage(sessionId, line.id, { data: { parts: [text('Changed')] } })
       expect(agentSessionMessageService.getSessionMessage(sessionId, line.id).data.guideLine).toBe(true)
       expect(agentSessionMessageService.hasSessionMessages(sessionId)).toBe(false)
+    })
+  })
+
+  describe('the content rule (AC19)', () => {
+    const accept = () => application.get('DbService').withWriteTx((tx) => acceptNewUserGuideSendTx(tx, sessionId))
+    const sheet = shell('sheet --id 1', { ok: true, command: 'sheet', file: '/tmp/Invoices.xlsx' })
+
+    // Each path ends with a send, which may carry any text: rewritten, without the chip, or a kept old draft.
+    it.each<[string, NewUserGuideStepChoice[]]>([
+      ['tidy', ['tidy']],
+      ['rename', ['rename']],
+      ['tidy, then invoices', ['tidy', 'something_else', 'invoices']],
+      ['tidy, then ×', ['tidy', 'dismiss']],
+      ['tidy, then a look around', ['tidy', 'something_else', 'look_around']]
+    ])('is on before the first model request after %s', async (_path, choices) => {
+      await start()
+      for (const choice of choices) await choose(choice)
+      // Work can also start without a send, for example a goal.
+      expect(isContentRuleOn(sessionId)).toBe(true)
+      accept()
+      expect(isContentRuleOn(sessionId)).toBe(true)
+      expect(isContentRuleOn('another-session')).toBe(false)
+    })
+
+    it.each<[string, NewUserGuideStepChoice[]]>([
+      ['only invoices were picked', ['invoices']],
+      ['no task was picked', ['look_around']],
+      ['the guide was closed at once', ['dismiss']]
+    ])('stays off when %s', async (_path, choices) => {
+      await start()
+      for (const choice of choices) await choose(choice)
+      accept()
+      expect(isContentRuleOn(sessionId)).toBe(false)
+    })
+
+    it('outlasts everything that does not finish the task', async () => {
+      await start()
+      await choose('tidy')
+      send([plan('tidy'), text('This is')], 'error')
+      expect(isContentRuleOn(sessionId)).toBe(true)
+      send([plan('tidy'), text('This is')], 'paused')
+      expect(isContentRuleOn(sessionId)).toBe(true)
+      send([plan('tidy'), text('This is the plan.')])
+      expect(isContentRuleOn(sessionId)).toBe(true)
+      send([shell('apply --plan 1', { ok: false, command: 'apply', error: 'in_use' }), text('It stopped.')])
+      expect(isContentRuleOn(sessionId)).toBe(true)
+      send([applied(500), text('500 are left. Go on?')])
+      expect(isContentRuleOn(sessionId)).toBe(true)
+
+      BaseService.resetInstances()
+      new NewUserGuideService().prepare()
+      expect(isContentRuleOn(sessionId)).toBe(true)
+    })
+
+    it.each([
+      ['the last round was applied', applied()],
+      ['the invoice sheet was delivered', sheet]
+    ])('ends once the run settled in which %s', async (_case, part) => {
+      await start()
+      await choose('tidy')
+      accept()
+      const reply = agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'assistant', status: 'success', data: { parts: [part, text('Done.')] } }
+      })
+      expect(isContentRuleOn(sessionId)).toBe(true)
+      finishTurn({ sessionId, assistantMessageId: reply.id })
+      expect(isContentRuleOn(sessionId)).toBe(false)
+    })
+
+    it.each(['leave', 'dismiss'] as const)('ends on %s after a run, but not while one is going', async (choice) => {
+      await start()
+      await choose('tidy')
+      send([plan('tidy'), text('This is the plan.')])
+      isRunning = true
+      expect(await choose(choice)).toBe(false)
+      expect(isContentRuleOn(sessionId)).toBe(true)
+      isRunning = false
+      expect(await choose(choice)).toBe(true)
+      expect(isContentRuleOn(sessionId)).toBe(false)
+      accept()
+      expect(isContentRuleOn(sessionId)).toBe(false)
+    })
+
+    it('ends with the conversation', async () => {
+      await start()
+      await choose('tidy')
+      accept()
+      agentSessionService.delete(sessionId)
+      expect(isContentRuleOn(sessionId)).toBe(false)
     })
   })
 
