@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { isAlive } from '../../../../scripts/e2e/regression/process'
@@ -28,7 +29,28 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
   const dialog = () => page.getByRole('dialog')
   const mentionSwitch = () => dialog().getByRole('switch', { name: mentionLabel, exact: true })
   const appId = () => dialog().getByPlaceholder('输入你的飞书应用 ID', { exact: true })
-  const appSecret = () => dialog().getByPlaceholder('输入你的飞书应用密钥', { exact: true })
+  const appSecret = () => dialog().getByLabel('应用密钥', { exact: true })
+  const maskedSecret = (value: string) => MASKED_VAULT_SECRET + value.slice(-4)
+  const storedSecret = (value: string) =>
+    app.record.mode === 'branch'
+      ? maskedSecret(value)
+      : expect.stringMatching(new RegExp(`^(?:${value}|${maskedSecret(value)})$`))
+  const expectAppSecret = async (value: string) => {
+    const field = appSecret().locator('..')
+    const reveal = field.getByRole('button', { name: '查看凭据', exact: true })
+    if (app.record.mode === 'tag' && (await reveal.count()) === 0) {
+      await expect(appSecret()).toHaveValue(value)
+      return
+    }
+    await expect(appSecret()).toHaveAttribute('placeholder', maskedSecret(value))
+    await expect(appSecret()).toHaveValue('')
+    await reveal.click()
+    const revealed = field.locator('input[readonly]')
+    await expect(revealed).toBeVisible()
+    await expect(revealed).toHaveValue(value)
+    await field.getByRole('button', { name: '隐藏凭据', exact: true }).click()
+    await expect(revealed).toHaveCount(0)
+  }
   const chatIds = () => dialog().getByPlaceholder('oc_xxxxx，oc_yyyyy', { exact: true })
   const domain = () =>
     dialog()
@@ -179,28 +201,31 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
     await reopen(feishu)
     await expect(mentionSwitch()).toBeChecked()
 
+    const savedSecret = 'mp151-app_secret-switch-second'
     for (const field of ['app_id', 'app_secret'] as const) {
       const input = field === 'app_id' ? appId : appSecret
+      const expectedValue = field === 'app_id' ? (value: string) => value : storedSecret
+      const expectInput = field === 'app_id' ? (value: string) => expect(appId()).toHaveValue(value) : expectAppSecret
       const first = `mp151-${field}-field-first`
       await input().fill(first)
       await input().blur()
       await mentionSwitch().uncheck()
-      await expect.poll(() => readConfig(feishu)).toMatchObject({ [field]: first, mention_only: false })
+      await expect.poll(() => readConfig(feishu)).toMatchObject({ [field]: expectedValue(first), mention_only: false })
       await reopen(feishu)
-      await expect(input()).toHaveValue(first)
+      await expectInput(first)
       await expect(mentionSwitch()).not.toBeChecked()
 
-      const second = `mp151-${field}-switch-first`
+      const second = field === 'app_id' ? 'mp151-app_id-switch-first' : savedSecret
       await mentionSwitch().check()
       await input().fill(second)
       await input().blur()
-      await expect.poll(() => readConfig(feishu)).toMatchObject({ [field]: second, mention_only: true })
+      await expect.poll(() => readConfig(feishu)).toMatchObject({ [field]: expectedValue(second), mention_only: true })
       await reopen(feishu)
-      await expect(input()).toHaveValue(second)
+      await expectInput(second)
       await expect(mentionSwitch()).toBeChecked()
     }
     await expect(appId()).toHaveValue('mp151-app_id-switch-first')
-    await expect(appSecret()).toHaveValue('mp151-app_secret-switch-first')
+    await expectAppSecret(savedSecret)
 
     for (const label of ['飞书（国际版）', '飞书（中国）']) {
       await chatIds().fill('oc_mp151_a, oc_mp151_b')
@@ -218,12 +243,13 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
             allowed_chat_ids: ['oc_mp151_a', 'oc_mp151_b'],
             domain: label === '飞书（中国）' ? 'feishu' : 'lark',
             app_id: 'mp151-app_id-switch-first',
-            app_secret: 'mp151-app_secret-switch-first'
+            app_secret: storedSecret(savedSecret)
           })
         await reopen(feishu)
         await expect(mentionSwitch()).toBeChecked({ checked })
         await expect(chatIds()).toHaveValue('oc_mp151_a, oc_mp151_b')
         await expect(domain()).toHaveText(label)
+        await expectAppSecret(savedSecret)
       }
     }
     await screenshot('MP-151 independent credentials chat IDs and domain')

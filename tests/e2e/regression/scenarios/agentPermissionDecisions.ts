@@ -4,6 +4,8 @@ import { basename, join } from 'node:path'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
+import { canonicalizeFilePath } from '@shared/utils/file/canonicalize'
+
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { createAgent, selectAgentWorkspace } from '../helpers/agents'
@@ -96,8 +98,14 @@ export async function agentPermissionDecisions(app: RegressionApp, page: Page, t
     await expect(allowedReply.getByText('Denied', { exact: true })).toHaveCount(0)
     const fileLink = allowedHistory.getByRole('link', { name: basename(output), exact: true })
     await expect(fileLink).toBeVisible()
-    await fileLink.hover()
-    await expect(page.getByRole('tooltip')).toHaveText(output)
+    await fileLink.click()
+    const filePreview = view.getByTestId('artifact-file-preview-overlay')
+    await expect(filePreview).toBeVisible()
+    await expect(filePreview.getByRole('navigation', { name: 'breadcrumb', exact: true })).toHaveAttribute(
+      'title',
+      canonicalizeFilePath(output)
+    )
+    await expect(filePreview).toContainText(content)
     await screenshot('MP-51 allowed tool and verified file')
   } finally {
     if (await pause.isVisible().catch(() => false)) await pause.click()

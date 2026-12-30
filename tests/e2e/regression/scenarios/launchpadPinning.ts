@@ -46,10 +46,13 @@ export async function launchpadPinning(app: RegressionApp, page: Page, testInfo:
   expect(builtin.presetMiniAppId).toBe('deepseek')
   const sidebarButton = () =>
     page.locator('[data-ui~="app.sidebar"]').getByRole('button', { name: 'DeepSeek', exact: true }).last()
-  // Built-in apps use native buttons and pinned mini apps use role="button" in the same grid.
   const appTile = (name: string) =>
     launchpadApps(page).getByRole('button', { name, exact: true }).and(page.locator('button'))
-  const miniAppTiles = () => launchpadApps(page).locator('div[role="button"][aria-label]')
+  const miniAppTiles = () =>
+    page
+      .getByRole('region', { name: 'MiniApps', exact: true })
+      .or(launchpadApps(page))
+      .locator('div[role="button"][aria-label]')
   const tile = () => miniAppTiles().and(page.getByRole('button', { name: 'DeepSeek', exact: true }))
   const isPinned = () =>
     page.evaluate(async () =>

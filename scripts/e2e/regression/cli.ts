@@ -171,13 +171,33 @@ async function launchCommand(): Promise<void> {
       command: process.execPath
     })
   }
-  await launchApp(paths, {
-    mode: run.metadata.mode,
-    platform: run.metadata.platform,
-    profile: 'authenticated',
-    runKey,
-    targetRoot
-  })
+  const profile = 'authenticated'
+  try {
+    await launchApp(paths, {
+      mode: run.metadata.mode,
+      platform: run.metadata.platform,
+      profile,
+      runKey,
+      targetRoot
+    })
+  } catch (error) {
+    if (run.metadata.mode === 'branch' && run.metadata.platform === 'macos') {
+      const directory = join(paths.profiles, profile, 'logs')
+      try {
+        const entries = readdirSync(directory, { withFileTypes: true })
+        const logs = entries
+          .filter((entry) => entry.isFile() && /^app\.\d{4}-\d{2}-\d{2}\.log$/.test(entry.name))
+          .map((entry) => readFileSync(join(directory, entry.name), 'utf8'))
+          .join('\n')
+        // Finalize redacts the run-owned bootstrap log before uploading the report.
+        writeFileSync(join(paths.logs, 'app-startup.log'), logs.split('\n').slice(-100).join('\n'), { mode: 0o600 })
+      } catch (logError) {
+        const reason = logError instanceof Error ? logError.name : 'Unknown error'
+        process.stderr.write(`Cannot collect macOS application startup log (${reason})\n`)
+      }
+    }
+    throw error
+  }
 }
 
 async function finalizeCommand(): Promise<void> {
