@@ -578,10 +578,10 @@ function isDashScopeModerationEvidence(
   evidence: ContentClassificationEvidence,
   suppressUnparsedStandaloneCode: boolean
 ): boolean {
-  if (/\binput text data may contain inappropriate content\b/.test(evidence.prose)) {
+  if (/\binput (?:text )?data may contain inappropriate content\b/.test(evidence.prose)) {
     return true
   }
-  if (evidence.structuredCodes.includes('data_inspection_failed')) {
+  if (evidence.structuredCodes.some((code) => code === 'data_inspection_failed' || code === 'datainspectionfailed')) {
     return true
   }
   // Only structured validation codes suppress standalone embedded data_inspection_failed text.

@@ -379,6 +379,37 @@ describe('DashScope moderation wording', () => {
   })
 })
 
+describe('native DashScope moderation errors (#27756)', () => {
+  const sentence =
+    'Input data may contain inappropriate content. For details, see: https://help.aliyun.com/zh/model-studio/error-code#inappropriate-content'
+  const nativeBody = JSON.stringify({ code: 'DataInspectionFailed', message: sentence, request_id: 'redacted' })
+
+  it.each([
+    nativeBody,
+    sentence,
+    JSON.stringify({ code: 'DataInspectionFailed', message: 'Request declined.' }),
+    `400: ${JSON.stringify({ message: nativeBody })}`
+  ])('diagnoses native moderation without requiring the compatible API wording: %s', (text) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe('content')
+  })
+
+  it.each([
+    'Unknown field DataInspectionFailed',
+    JSON.stringify({
+      code: 'InvalidParameter',
+      message: 'Invalid parameter: response_format',
+      input: 'DataInspectionFailed'
+    }),
+    JSON.stringify({ code: 'InvalidParameter', message: `Invalid parameter value: "${sentence}"` }),
+    JSON.stringify({
+      code: 'InvalidParameter',
+      message: 'Invalid parameter: response_format\nReceived:\nDataInspectionFailed'
+    })
+  ])('keeps validation echoes of native moderation as bad requests: %s', (text) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
+  })
+})
+
 describe('classifyErrorCategory content-filter rejection wording', () => {
   const report = 'This request was blocked by our content filtering policy. Please revise your message.'
   const safetySettingsRejection =
