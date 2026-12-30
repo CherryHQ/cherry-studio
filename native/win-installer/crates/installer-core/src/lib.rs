@@ -1,6 +1,7 @@
 pub mod bundle;
 pub mod error;
 pub mod manifest;
+pub mod portable;
 pub mod staging;
 pub mod state;
 pub mod switch;
@@ -28,6 +29,12 @@ pub const ENV_LAUNCHER_EXE: &str = "CHERRY_LAUNCHER_EXE";
 pub const ENV_INSTALL_DIR: &str = "CHERRY_INSTALL_DIR";
 pub const ENV_UPDATER_PUBLIC_KEY: &str = "CHERRY_WIN_UPDATER_PUBLIC_KEY";
 pub const ENV_STATE_FILE: &str = "CHERRY_WIN_STATE_FILE";
+
+/// Standard Electron Portable environment variables injected when `cherry-launcher` runs
+/// as a self-extracting Rust Portable executable.
+pub const ENV_PORTABLE_DIR: &str = "PORTABLE_EXECUTABLE_DIR";
+pub const ENV_PORTABLE_FILE: &str = "PORTABLE_EXECUTABLE_FILE";
+pub const ENV_PORTABLE_APP_FILENAME: &str = "PORTABLE_EXECUTABLE_APP_FILENAME";
 
 pub const STATE_FILE_NAME: &str = "state.json";
 pub const VERSIONS_DIR_NAME: &str = "versions";

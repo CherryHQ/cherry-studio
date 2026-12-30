@@ -5,11 +5,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
+use installer_core::bundle::open_embedded_payload;
+use installer_core::portable::{prepare_portable_runtime, resolve_portable_runtime_root};
 use installer_core::staging::installed_version_dir;
 use installer_core::state::{CrashDecision, InstallState};
 use installer_core::switch::{gc_stale_versions, is_activation_locked};
 use installer_core::{
-    ENV_INSTALL_DIR, ENV_LAUNCHER_EXE, ENV_STATE_FILE, ENV_UPDATER_PUBLIC_KEY, LAUNCHER_EXE_NAME,
+    APP_NAME, ENV_INSTALL_DIR, ENV_LAUNCHER_EXE, ENV_PORTABLE_APP_FILENAME, ENV_PORTABLE_DIR,
+    ENV_PORTABLE_FILE, ENV_STATE_FILE, ENV_UPDATER_PUBLIC_KEY, LAUNCHER_EXE_NAME,
 };
 
 /// Trusted release verification public key baked into the launcher stub at CI build time
@@ -65,7 +68,84 @@ fn record_and_persist_crash(install_root: &Path, state: &mut InstallState) -> Cr
     decision
 }
 
+fn resolve_trusted_public_key() -> Option<String> {
+    env::var(ENV_UPDATER_PUBLIC_KEY)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            BUILTIN_PUBLIC_KEY_B64
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(ToOwned::to_owned)
+        })
+}
+
+fn build_portable_command(
+    runtime_dir: &Path,
+    portable_exe: &Path,
+    portable_dir: &Path,
+    args: &[String],
+) -> Command {
+    let target_exe = runtime_dir.join(LAUNCHER_EXE_NAME);
+    let mut cmd = Command::new(&target_exe);
+    cmd.args(args)
+        .current_dir(portable_dir)
+        .env(ENV_PORTABLE_DIR, portable_dir)
+        .env(ENV_PORTABLE_FILE, portable_exe)
+        .env(ENV_PORTABLE_APP_FILENAME, APP_NAME)
+        .env_remove(ENV_INSTALL_DIR)
+        .env_remove(ENV_LAUNCHER_EXE)
+        .env_remove(ENV_STATE_FILE);
+    cmd
+}
+
+fn run_portable_mode(
+    current_exe: &Path,
+    embedded: installer_core::bundle::EmbeddedOfflinePayload,
+    forwarded_args: &[String],
+) -> ExitCode {
+    let Some(portable_dir) = current_exe.parent() else {
+        return ExitCode::from(1);
+    };
+    let Some(public_key_b64) = resolve_trusted_public_key() else {
+        return ExitCode::from(5);
+    };
+    let runtime_root = resolve_portable_runtime_root(portable_dir);
+    let report = match prepare_portable_runtime(
+        &runtime_root,
+        &embedded.manifest,
+        &public_key_b64,
+        &embedded.bundle,
+    ) {
+        Ok(r) => r,
+        Err(_) => return ExitCode::from(6),
+    };
+
+    let mut cmd = build_portable_command(
+        &report.runtime_dir,
+        current_exe,
+        portable_dir,
+        forwarded_args,
+    );
+    match cmd.spawn() {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::from(7),
+    }
+}
+
 fn main() -> ExitCode {
+    let forwarded_args: Vec<String> = env::args().skip(1).collect();
+
+    // Dual-mode entry: when built as a self-extracting Rust Portable executable (embedded
+    // `.csbundle` trailer appended via `cherry-packager build-setup`), run in Portable mode
+    // with persistent content-addressed caching and standard `PORTABLE_EXECUTABLE_*` env vars.
+    if let Ok(current_exe) = env::current_exe()
+        && let Ok(Some(embedded)) = open_embedded_payload(&current_exe)
+    {
+        return run_portable_mode(&current_exe, embedded, &forwarded_args);
+    }
+
     let Some(install_root) = resolve_install_root() else {
         return ExitCode::from(1);
     };
@@ -79,8 +159,6 @@ fn main() -> ExitCode {
         Ok(s) => s,
         Err(_) => return ExitCode::from(2),
     };
-
-    let forwarded_args: Vec<String> = env::args().skip(1).collect();
 
     loop {
         let active_version = state.active_version.clone();
@@ -188,5 +266,34 @@ mod tests {
 
         assert!(!is_activation_locked(dir.path()));
         assert!(started.elapsed() >= Duration::from_millis(150));
+    }
+
+    #[test]
+    fn portable_command_injects_portable_env_and_clears_installed_launcher_env() {
+        let runtime_dir = PathBuf::from("/tmp/portable/.cherry-studio-runtime/2.3.0-abcdef123456");
+        let portable_dir = PathBuf::from("/tmp/portable");
+        let portable_exe = portable_dir.join("Cherry-Studio-2.3.0-win-x64-portable.exe");
+        let args = vec!["--flag".to_string()];
+
+        let cmd = build_portable_command(&runtime_dir, &portable_exe, &portable_dir, &args);
+        assert_eq!(cmd.get_program(), runtime_dir.join(LAUNCHER_EXE_NAME));
+        assert_eq!(cmd.get_current_dir(), Some(portable_dir.as_path()));
+
+        let envs: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new(ENV_PORTABLE_DIR)),
+            Some(&Some(portable_dir.as_os_str()))
+        );
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new(ENV_PORTABLE_FILE)),
+            Some(&Some(portable_exe.as_os_str()))
+        );
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new(ENV_PORTABLE_APP_FILENAME)),
+            Some(&Some(std::ffi::OsStr::new(APP_NAME)))
+        );
+        assert_eq!(envs.get(std::ffi::OsStr::new(ENV_INSTALL_DIR)), Some(&None));
+        assert_eq!(envs.get(std::ffi::OsStr::new(ENV_LAUNCHER_EXE)), Some(&None));
+        assert_eq!(envs.get(std::ffi::OsStr::new(ENV_STATE_FILE)), Some(&None));
     }
 }
