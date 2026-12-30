@@ -160,8 +160,7 @@ export type DeleteModelsQuery = z.input<typeof DeleteModelsQuerySchema>
 /**
  * `POST /providers/:providerId/models:reconcile` body.
  *
- * Pull-reconcile produces a (toAdd, toRemove) diff from the upstream provider
- * model list relative to the local snapshot; both sides must be applied as
+ * Apply additions, removals and optional Ollama vision discoveries in
  * one atomic step so the user never observes a half-applied diff. The cap is
  * `MODELS_RECONCILE_MAX_ITEMS` — the service
  * chunks per-INSERT inside the transaction to stay under SQLite's
@@ -169,7 +168,9 @@ export type DeleteModelsQuery = z.input<typeof DeleteModelsQuerySchema>
  */
 export const ReconcileProviderModelsSchema = z.strictObject({
   toAdd: z.array(CreateModelSchema).max(MODELS_RECONCILE_MAX_ITEMS),
-  toRemove: z.array(UniqueModelIdSchema).max(MODELS_RECONCILE_MAX_ITEMS)
+  toRemove: z.array(UniqueModelIdSchema).max(MODELS_RECONCILE_MAX_ITEMS),
+  /** Custom Ollama tags reporting vision. Only the stored row can distinguish an explicit opt-out. */
+  ollamaVisionIds: z.array(UniqueModelIdSchema).max(MODELS_RECONCILE_MAX_ITEMS).optional()
 })
 export type ReconcileProviderModelsDto = z.infer<typeof ReconcileProviderModelsSchema>
 
@@ -252,8 +253,8 @@ export type ModelSchemas = {
   }
 
   /**
-   * Apply a provider's pull-reconcile diff atomically: removals + additions in
-   * one transaction, response is the resulting full model list for the
+   * Apply a provider's pull-reconcile diff in one transaction.
+   * The response is the resulting full model list for the
    * provider. Returns 200 OK (not 201) because the response represents the
    * resulting collection state, not a newly-created single resource.
    * @example POST /providers/openai/models:reconcile { toAdd: [...], toRemove: ["openai::gpt-3.5-turbo"] }

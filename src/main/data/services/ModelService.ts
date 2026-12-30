@@ -69,7 +69,7 @@ import type {
 } from '@shared/data/types/model'
 import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
 import { getRawModelId, projectModelParameterSupport } from '@shared/utils/model'
-import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
+import { isOllamaProvider, isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('DataApi:ModelService')
 const SQLITE_INARRAY_CHUNK = 500
@@ -260,6 +260,7 @@ export interface CreateModelInput {
 interface ProviderModelReconcilePayload {
   toAdd: CreateModelInput[]
   toRemove: string[]
+  ollamaVisionIds?: string[]
 }
 
 interface ProviderModelReconcileResult {
@@ -1282,17 +1283,20 @@ class ModelService {
   }
 
   /**
-   * Apply a pull-reconcile diff atomically: remove the listed rows and insert
-   * the new ones inside one transaction, then return the full model list for
-   * the provider so the caller revalidates with the post-reconcile state.
+   * Apply removals, additions and confirmed Ollama vision support in one
+   * transaction, then return the provider's current model list.
    *
    * Removals are scoped by `providerId` so a caller cannot delete rows owned
    * by a different provider even if it passes a `UniqueModelId` that mentions
    * one. Pins for removed models are purged in the same transaction.
    */
-  reconcileForProvider(providerId: string, payload: { toAdd: CreateModelInput[]; toRemove: string[] }): Model[] {
+  reconcileForProvider(providerId: string, payload: ProviderModelReconcilePayload): Model[] {
     providerService.assertAvailable(providerId)
-    if (payload.toAdd.length === 0 && payload.toRemove.length === 0) {
+    const ollamaVisionIds =
+      payload.ollamaVisionIds?.length && isOllamaProvider(providerService.getByProviderId(providerId))
+        ? payload.ollamaVisionIds
+        : undefined
+    if (payload.toAdd.length === 0 && payload.toRemove.length === 0 && !ollamaVisionIds) {
       return this.list({ providerId })
     }
 
@@ -1301,6 +1305,7 @@ class ModelService {
     const toRemove = removalFilter.toRemove
     const result = this.applyProviderModelReconcile(providerId, {
       toAdd: payload.toAdd,
+      ollamaVisionIds,
       toRemove
     })
     const actuallyDeleted = result.deletedIds.length
@@ -1379,12 +1384,28 @@ class ModelService {
             })
           }
 
-          return tx
+          const models = tx
             .select()
             .from(userModelTable)
             .where(eq(userModelTable.providerId, providerId))
             .orderBy(asc(userModelTable.orderKey))
             .all()
+
+          if (payload.ollamaVisionIds?.length) {
+            const visionIds = new Set(payload.ollamaVisionIds)
+            const vision = MODEL_CAPABILITY.IMAGE_RECOGNITION
+            for (const row of models) {
+              if (!visionIds.has(row.id) || row.presetModelId || hasExplicitInputModalities(row)) continue
+              if (!row.capabilities || row.capabilities.includes(vision)) continue
+
+              row.capabilities = [...row.capabilities, vision]
+              tx.update(userModelTable)
+                .set({ capabilities: row.capabilities })
+                .where(eq(userModelTable.id, row.id))
+                .run()
+            }
+          }
+          return models
         }),
       createModelsSqliteHandlers(values)
     )

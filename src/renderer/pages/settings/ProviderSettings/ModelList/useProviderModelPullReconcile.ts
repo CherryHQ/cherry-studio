@@ -15,7 +15,7 @@ import { enableProviderWhenModelsAvailable } from '@renderer/pages/settings/Prov
 import { toast } from '@renderer/services/toast'
 import { serializeHealthCheckError } from '@renderer/utils/error'
 import { classifyError } from '@renderer/utils/errorClassifier'
-import { MODELS_BATCH_MAX_ITEMS, MODELS_BULK_UPDATE_MAX_ITEMS } from '@shared/data/api/schemas/models'
+import { MODELS_BATCH_MAX_ITEMS, MODELS_RECONCILE_MAX_ITEMS } from '@shared/data/api/schemas/models'
 import { MODEL_CAPABILITY, type Model, type UniqueModelId } from '@shared/data/types/model'
 import { getRawModelId } from '@shared/utils/model'
 import { isOllamaProvider, isSupportedOpenRouterChatModel } from '@shared/utils/provider'
@@ -84,7 +84,7 @@ export function useProviderModelPullReconcile(providerId: string) {
   const [translateModelId] = usePreference('feature.translate.model_id')
   const { provider, enableProvider } = useProvider(providerId)
   const { models } = useModels({ providerId })
-  const { createModels, deleteModels, updateModels, isCreating, isDeleting, isBulkDeleting } = useModelMutations()
+  const { createModels, deleteModels, isCreating, isDeleting, isBulkDeleting } = useModelMutations()
   const { trigger: reconcileModels, isLoading: isReconciling } = useMutation(
     'POST',
     '/providers/:providerId/models:reconcile',
@@ -140,11 +140,12 @@ export function useProviderModelPullReconcile(providerId: string) {
             .filter((model) => !model.presetModelId && model.capabilities.includes(vision))
             .map((model) => model.id)
         )
-        const updates = models
+        // Only send IDs. The stored capabilities and explicit input choices can change during discovery.
+        const candidates = models
           .filter((model) => !model.presetModelId && visionIds.has(model.id) && !model.capabilities.includes(vision))
-          .map((model) => ({ uniqueModelId: model.id, patch: { capabilities: [...model.capabilities, vision] } }))
-        for (const batch of chunkArray(updates, MODELS_BULK_UPDATE_MAX_ITEMS)) {
-          await updateModels(batch)
+          .map((model) => model.id)
+        for (const ollamaVisionIds of chunkArray(candidates, MODELS_RECONCILE_MAX_ITEMS)) {
+          await reconcileModels({ params: { providerId }, body: { toAdd: [], toRemove: [], ollamaVisionIds } })
           if (!isLatestLoad()) return null
         }
       }
@@ -173,7 +174,7 @@ export function useProviderModelPullReconcile(providerId: string) {
     } finally {
       if (isLatestLoad()) setIsLoadingModels(false)
     }
-  }, [models, provider, providerId, t, updateModels])
+  }, [models, provider, providerId, reconcileModels, t])
 
   const openPullReconcile = useCallback(() => {
     setPullReconcileDrawerOpen(true)
@@ -181,6 +182,8 @@ export function useProviderModelPullReconcile(providerId: string) {
   }, [loadModels])
 
   const closePullReconcile = useCallback(() => {
+    ++loadModelsSequenceRef.current
+    setIsLoadingModels(false)
     setPullReconcileDrawerOpen(false)
   }, [])
 

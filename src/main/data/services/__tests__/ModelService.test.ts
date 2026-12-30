@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
+import { modelHandlers } from '@data/api/handlers/models'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -21,7 +22,9 @@ import { LocalModelSeeder } from '@data/db/seeding/seeders/LocalModelSeeder'
 import { modelService, UPDATE_MODEL_FIELD_MAP } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import type * as ProviderRegistryServiceModule from '@data/services/ProviderRegistryService'
+import { providerService } from '@data/services/ProviderService'
 import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/services/utils/orderKey'
+import { resolveNativeFileSupport } from '@main/ai/runtime/aiSdk/params/nativeFileSupport'
 import {
   encodeReasoningInvocation,
   resolveReasoningInvocation,
@@ -3025,6 +3028,36 @@ describe('ModelService.reconcileForProvider', () => {
 
   beforeEach(() => {
     resolveModelMock.mockClear()
+  })
+
+  it('routes images after Ollama rediscovery and respects a subsequent Vision opt-out on reload', async () => {
+    const providerId = 'ollama'
+    const modelId = 'local:latest'
+    dbh.db.insert(userProviderTable).values(providerRow(providerId, 'Ollama')).run()
+    const [tag] = modelService.create([{ dto: { providerId, modelId } }])
+    const provider = providerService.getByProviderId(providerId)
+    const reload = () => modelService.getByKey(providerId, modelId)
+    const acceptsImages = () =>
+      resolveNativeFileSupport(provider, reload(), { aiSdkProviderId: 'ollama', runtimeProviderId: 'ollama' }).image
+    const sync = () =>
+      modelHandlers['/providers/:providerId/models:reconcile'].POST({
+        params: { providerId },
+        body: { toAdd: [], toRemove: [], ollamaVisionIds: [tag.id] }
+      })
+
+    expect(acceptsImages()).toBe(false)
+    // A capability edit can land while the drawer is waiting for Ollama.
+    const tools = MODEL_CAPABILITY.FUNCTION_CALL
+    modelService.update(providerId, modelId, { capabilities: [tools] })
+    await sync()
+    await sync()
+    expect(acceptsImages()).toBe(true)
+    expect(reload().capabilities).toEqual([tools, MODEL_CAPABILITY.IMAGE_RECOGNITION])
+
+    modelService.update(providerId, modelId, { capabilities: [tools], inputModalities: [] })
+    await sync()
+    expect(acceptsImages()).toBe(false)
+    expect(reload().capabilities).toEqual([tools])
   })
 
   it('only removes the requested non-default OpenRouter Decisions row', () => {
