@@ -6,6 +6,7 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { resolveSessionAgentSettings } from '@data/services/paSettings'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { type BuiltinMcpContext, resolveBuiltinMcpExposure } from '@main/ai/agents/builtin/builtinMcpContext'
@@ -235,11 +236,13 @@ export function buildAgentMcpServers(
           createKnowledgeServer({
             getKnowledgeAccess: () => {
               const liveAgent = agentService.getAgent(agent.id)
+              const effectiveAgent = liveAgent ? resolveSessionAgentSettings(session.id, liveAgent).agent : null
+              const baseIds = effectiveAgent
+                ? resolveKnowledgeBaseScope(effectiveAgent.knowledgeBaseIds, selectedKnowledgeBaseIds)
+                : []
               return {
-                allKnowledgeBases: resolveAgentCapabilities(liveAgent).allKnowledgeBases,
-                baseIds: liveAgent
-                  ? resolveKnowledgeBaseScope(liveAgent.knowledgeBaseIds, selectedKnowledgeBaseIds)
-                  : []
+                allKnowledgeBases: baseIds.length === 0 && resolveAgentCapabilities(effectiveAgent).allKnowledgeBases,
+                baseIds
               }
             },
             allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.KNOWLEDGE),

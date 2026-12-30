@@ -364,7 +364,8 @@ export function coordinatorAccess(
       'mcp__workspace__send_to_user',
       'mcp__workspace__cancel_work',
       'mcp__workspace__steer_work',
-      'mcp__workspace__mcp_events'
+      'mcp__workspace__mcp_events',
+      'mcp__workspace__project'
     ]
     return internal.includes(name) ? { enabled: true, approval: 'auto' } : unavailableMcpTool
   }

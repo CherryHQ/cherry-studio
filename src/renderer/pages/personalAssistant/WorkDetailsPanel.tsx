@@ -44,7 +44,10 @@ function formatBriefTimestamp(createdAt: number): string {
 
 export type SidebarTab = 'work' | 'plans'
 
-type QuestionRow = Pick<PersonalAssistantApproval, 'approvalId' | 'source'> & { title: string }
+type QuestionRow = Pick<PersonalAssistantApproval, 'approvalId' | 'source'> & {
+  title: string
+  workspaceId?: string
+}
 
 export function groupSidebarWork(
   works: readonly WorkCardData[],
@@ -52,11 +55,16 @@ export function groupSidebarWork(
   timeline: readonly PersonalAssistantApproval[]
 ) {
   // Questions have individual cards. Tool approvals share their work's details panel.
+  const workspaceByWorkRef = new Map<string, string>()
+  for (const work of works) {
+    if (work.workspaceId) workspaceByWorkRef.set(work.workRef, work.workspaceId)
+  }
   const awaiting: (QuestionRow | WorkCardData)[] = []
   const questioned = new Set<string>()
   for (const { approvalId, preview, source } of timeline) {
     if (preview.kind !== 'question') continue
-    awaiting.push({ approvalId, title: preview.questions[0].question, source })
+    const workspaceId = source?.workRef ? workspaceByWorkRef.get(source.workRef) : undefined
+    awaiting.push({ approvalId, title: preview.questions[0].question, source, workspaceId })
     if (source?.workRef) questioned.add(source.workRef)
   }
   const running: WorkCardData[] = []
@@ -96,6 +104,7 @@ type Details = {
   onRequestRebase?: (work: WorkCardData, conflictFiles: string[]) => void
   onRequestCreatePr?: (work: WorkCardData, prompt: string) => void
   onWorktreeReleased?: () => void
+  onCreateAmbientWatch?: (workspaceId?: string) => void
 }
 
 type Scope = Details & {
@@ -146,14 +155,31 @@ function WorkDetails({ active, scope }: RightPanelComponentProps<Scope>) {
     onRequestRebase,
     onRequestCreatePr,
     onWorktreeReleased,
+    onCreateAmbientWatch,
     diffActive,
     diffTargetRequest,
     onOpenDiff,
     onCloseDiff
   } = scope
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>('all')
+  if (selectedWorkspaceId !== 'all' && !workspaceLabels.has(selectedWorkspaceId)) {
+    setSelectedWorkspaceId('all')
+  }
+  const activeWorkspaceId =
+    selectedWorkspaceId !== 'all' && workspaceLabels.has(selectedWorkspaceId) ? selectedWorkspaceId : 'all'
   const hasPendingApprovals = Boolean(pendingApprovals?.length)
   const available = work ? work.blocker !== 'unavailable' : false
   const showPlans = schedulingEnabled === true && tab === 'plans'
+  const filteredGroups = useMemo(() => {
+    if (activeWorkspaceId === 'all') return groups
+    const matchesItem = (item: QuestionRow | WorkCardData) => item.workspaceId === activeWorkspaceId
+    return {
+      awaiting: groups.awaiting.filter(matchesItem),
+      running: groups.running.filter(matchesItem),
+      recent: groups.recent.filter(matchesItem)
+    }
+  }, [activeWorkspaceId, groups])
+  const projectFilterEntries = useMemo(() => [...workspaceLabels.entries()], [workspaceLabels])
   const activeWorktree = work?.worktree && work.worktree.releasedAt === null ? work.worktree : null
   const worktreeSessionId = activeWorktree?.sessionId
   const worktreePath = activeWorktree?.path
@@ -207,11 +233,29 @@ function WorkDetails({ active, scope }: RightPanelComponentProps<Scope>) {
   }
 
   const count = groups.awaiting.length + groups.running.length + groups.recent.length
+  const filteredCount = filteredGroups.awaiting.length + filteredGroups.running.length + filteredGroups.recent.length
   const workGroups = [
-    { key: 'awaiting', label: t('personal_assistant.work.group.awaiting'), items: groups.awaiting, awaiting: true },
-    { key: 'running', label: t('personal_assistant.work.group.running'), items: groups.running, awaiting: false },
-    { key: 'recent', label: t('personal_assistant.work.group.recent'), items: groups.recent, awaiting: false }
+    {
+      key: 'awaiting',
+      label: t('personal_assistant.work.group.awaiting'),
+      items: filteredGroups.awaiting,
+      awaiting: true
+    },
+    {
+      key: 'running',
+      label: t('personal_assistant.work.group.running'),
+      items: filteredGroups.running,
+      awaiting: false
+    },
+    {
+      key: 'recent',
+      label: t('personal_assistant.work.group.recent'),
+      items: filteredGroups.recent,
+      awaiting: false
+    }
   ].filter((group) => group.items.length > 0)
+  const showProjectFilter =
+    workspaceLabels.size > 0 && (showPlans || (!briefEntry?.briefItems?.length && workRef === undefined))
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -293,8 +337,54 @@ function WorkDetails({ active, scope }: RightPanelComponentProps<Scope>) {
         </div>
       </div>
 
+      {showProjectFilter ? (
+        <div
+          role="group"
+          aria-label={t('personal_assistant.work.filter_projects_label')}
+          className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border-subtle px-3.5 py-2">
+          <button
+            type="button"
+            aria-pressed={activeWorkspaceId === 'all'}
+            onClick={() => setSelectedWorkspaceId('all')}
+            className={cn(
+              'inline-flex h-6 shrink-0 items-center rounded-full border px-2.5 text-xs transition-colors',
+              activeWorkspaceId === 'all'
+                ? 'border-border-selected bg-muted font-medium text-foreground'
+                : 'border-border-subtle bg-background text-muted-foreground hover:border-border hover:text-foreground'
+            )}>
+            {t('personal_assistant.work.filter_all_projects')}
+          </button>
+          {projectFilterEntries.map(([id, label]) => {
+            const isActive = activeWorkspaceId === id
+            return (
+              <button
+                key={id}
+                type="button"
+                title={label}
+                aria-pressed={isActive}
+                onClick={() => setSelectedWorkspaceId(id)}
+                className={cn(
+                  'inline-flex h-6 shrink-0 items-center rounded-full border px-2.5 text-xs transition-colors',
+                  isActive
+                    ? 'border-border-selected bg-muted font-medium text-foreground'
+                    : 'border-border-subtle bg-background text-muted-foreground hover:border-border hover:text-foreground'
+                )}>
+                <span className="max-w-36 truncate">{label}</span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+
       {showPlans ? (
-        <PlansPanel />
+        <PlansPanel
+          workspaceId={activeWorkspaceId === 'all' ? undefined : activeWorkspaceId}
+          onCreateAmbientWatch={
+            onCreateAmbientWatch
+              ? () => onCreateAmbientWatch(activeWorkspaceId === 'all' ? undefined : activeWorkspaceId)
+              : undefined
+          }
+        />
       ) : briefEntry?.briefItems?.length ? (
         <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-4' }}>
           <div className="flex flex-col gap-4">
@@ -466,7 +556,7 @@ function WorkDetails({ active, scope }: RightPanelComponentProps<Scope>) {
         )
       ) : (
         <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-3.5' }}>
-          {count === 0 ? (
+          {filteredCount === 0 ? (
             <p className="py-8 text-center text-xs text-muted-foreground">{t('personal_assistant.work.empty')}</p>
           ) : (
             <div className="flex flex-col gap-4">

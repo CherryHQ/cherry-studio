@@ -86,7 +86,7 @@ const fixtureWork = (workRef: string, workspaceId: string): WorkCardData => ({
 
 async function openPage({ work = [] }: { work?: WorkCardData[] } = {}) {
   const reads: Record<string, unknown> = {
-    '/pa/settings': { mcps: [], skills: [], disabledTools: [], permissionMode: 'auto' },
+    '/pa/settings': { mcps: [], knowledgeBaseIds: [], skills: [], disabledTools: [], permissionMode: 'auto' },
     '/pa/conversation': {
       entries: [
         { id: 'old-message', kind: 'input', text: 'Original global conversation', attachments: [], createdAt: 300 }

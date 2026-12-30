@@ -1,5 +1,5 @@
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { Check, CornerDownLeft, Loader2, PanelRight, Settings2, X } from 'lucide-react'
+import { Check, CornerDownLeft, Folder, GitBranch, Loader2, PanelRight, Settings2, Sparkles, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -19,7 +19,13 @@ import { toast } from '@renderer/services/toast'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { cn } from '@renderer/utils/style'
 import { isDataApiNotFoundError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
-import type { AssistantEntry, PersonalAssistantBinding, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type {
+  AssistantEntry,
+  PaCatchUpDigest,
+  PersonalAssistantBinding,
+  ProjectScope,
+  WorkCardData
+} from '@shared/data/api/schemas/personalAssistant'
 import { isUniqueModelId } from '@shared/data/types/model'
 import type { PersonalAssistantApproval } from '@shared/ipc/schemas/ai'
 
@@ -50,6 +56,9 @@ const EMPTY_SUGGESTIONS = [
 
 const CONVERSATION_PAGE_SIZE = 50
 const ONBOARDING_DISMISSED_KEY = 'pa.onboarding.projects.dismissed'
+const CATCH_UP_LAST_SEEN_KEY = 'pa.catch_up.last_seen_at'
+const CATCH_UP_ABSENCE_MS = 30 * 60 * 1000
+const RECON_DISMISSED_PREFIX = 'pa.onboarding.recon.dismissed.'
 
 function readOnboardingDismissed(): boolean {
   try {
@@ -65,6 +74,219 @@ function writeOnboardingDismissed() {
   } catch {
     // Ignore storage access failures in restricted environments.
   }
+}
+
+function readInitialLastSeenAt(): { previousLastSeenAt: number; awayLongEnough: boolean } {
+  const now = Date.now()
+  try {
+    const raw = window.localStorage.getItem(CATCH_UP_LAST_SEEN_KEY)
+    const parsed = raw ? Number(raw) : NaN
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return { previousLastSeenAt: parsed, awayLongEnough: now - parsed >= CATCH_UP_ABSENCE_MS }
+    }
+    window.localStorage.setItem(CATCH_UP_LAST_SEEN_KEY, String(now))
+  } catch {
+    // Ignore storage access failures in restricted environments.
+  }
+  return { previousLastSeenAt: now, awayLongEnough: false }
+}
+
+function writeLastSeenAt(timestamp = Date.now()) {
+  try {
+    window.localStorage.setItem(CATCH_UP_LAST_SEEN_KEY, String(timestamp))
+  } catch {
+    // Ignore storage access failures in restricted environments.
+  }
+}
+
+function readReconDismissed(workspaceId: string): boolean {
+  try {
+    return window.localStorage.getItem(`${RECON_DISMISSED_PREFIX}${workspaceId}`) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function writeReconDismissed(workspaceId: string) {
+  try {
+    window.localStorage.setItem(`${RECON_DISMISSED_PREFIX}${workspaceId}`, 'true')
+  } catch {
+    // Ignore storage access failures in restricted environments.
+  }
+}
+
+function CatchUpBanner({
+  digest,
+  canSend,
+  sending,
+  onOpenWorkbench,
+  onCatchUp,
+  onDismiss
+}: {
+  digest: PaCatchUpDigest
+  canSend: boolean
+  sending: boolean
+  onOpenWorkbench: () => void
+  onCatchUp: () => void
+  onDismiss: () => void
+}) {
+  const { t } = useTranslation()
+  if (digest.totalItems === 0) return null
+
+  const parts: string[] = []
+  if (digest.unmergedWorktrees.length > 0) {
+    parts.push(t('personal_assistant.catch_up.unmerged_worktrees', { count: digest.unmergedWorktrees.length }))
+  }
+  if (digest.stalledWorks.length > 0) {
+    parts.push(t('personal_assistant.catch_up.stalled_works', { count: digest.stalledWorks.length }))
+  }
+  if (digest.projectUpdates.length > 0) {
+    parts.push(t('personal_assistant.catch_up.project_updates', { count: digest.projectUpdates.length }))
+  }
+  const summary =
+    parts.length > 0 ? parts.join(' · ') : t('personal_assistant.catch_up.total_items', { count: digest.totalItems })
+
+  return (
+    <section aria-label={t('personal_assistant.catch_up.title')} className="shrink-0 px-4 pt-14 pb-1">
+      <div className="mx-auto flex w-full max-w-2xl flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-card px-3.5 py-2 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <Sparkles aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 truncate text-foreground">{summary}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button type="button" variant="ghost" size="sm" onClick={onOpenWorkbench} className="h-6 px-2 text-xs">
+            {t('personal_assistant.catch_up.open_workbench')}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!canSend || sending}
+            loading={sending}
+            onClick={onCatchUp}
+            className="h-6 px-2.5 text-xs">
+            {t('personal_assistant.catch_up.action')}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('personal_assistant.catch_up.dismiss')}
+            onClick={onDismiss}
+            className="size-6 shrink-0 text-muted-foreground hover:text-foreground">
+            <X aria-hidden className="size-3.5" />
+          </Button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function ProjectOnboardingReconCard({
+  project,
+  onSelectPrompt,
+  onDismiss
+}: {
+  project: ProjectScope
+  onSelectPrompt: (workspaceId: string, prompt: string) => void
+  onDismiss: (workspaceId: string) => void
+}) {
+  const { t } = useTranslation()
+  const { data: recon } = useQuery('/pa/projects/:workspaceId/recon', {
+    params: { workspaceId: project.workspaceId },
+    swrOptions: { revalidateOnMount: true }
+  })
+  if (!recon) return null
+
+  const metaParts: string[] = []
+  if (recon.stack.length > 0) metaParts.push(recon.stack.slice(0, 3).join(', '))
+  if (recon.dirtyFileCount > 0) {
+    metaParts.push(t('personal_assistant.onboarding.recon_dirty_files', { count: recon.dirtyFileCount }))
+  }
+  if (recon.openTodos.length > 0) {
+    metaParts.push(t('personal_assistant.onboarding.recon_open_todos', { count: recon.openTodos.length }))
+  }
+
+  const chips = [
+    {
+      id: 'summarize',
+      label: t('personal_assistant.onboarding.recon_chip_summarize'),
+      prompt: t('personal_assistant.onboarding.recon_prompt_summarize', {
+        name: recon.name,
+        interpolation: { escapeValue: false }
+      })
+    },
+    ...(recon.dirtyFileCount > 0
+      ? [
+          {
+            id: 'review-dirty',
+            label: t('personal_assistant.onboarding.recon_chip_review_dirty'),
+            prompt: t('personal_assistant.onboarding.recon_prompt_review_dirty', {
+              name: recon.name,
+              count: recon.dirtyFileCount,
+              interpolation: { escapeValue: false }
+            })
+          }
+        ]
+      : []),
+    {
+      id: 'watch',
+      label: t('personal_assistant.onboarding.recon_chip_watch'),
+      prompt: t('personal_assistant.onboarding.recon_prompt_watch', {
+        name: recon.name,
+        interpolation: { escapeValue: false }
+      })
+    }
+  ]
+
+  return (
+    <section
+      aria-label={t('personal_assistant.onboarding.recon_title', {
+        name: recon.name,
+        interpolation: { escapeValue: false }
+      })}
+      className="pointer-events-auto mx-auto mb-2.5 w-full max-w-2xl px-4">
+      <div className="rounded-2xl border border-border-subtle bg-card px-3.5 py-3 text-left">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+                <Folder aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{recon.name}</span>
+              </span>
+              {recon.isGitRepo && recon.branch ? (
+                <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
+                  <GitBranch aria-hidden className="size-3 shrink-0" />
+                  <span className="max-w-36 truncate">{recon.branch}</span>
+                </span>
+              ) : null}
+            </div>
+            {metaParts.length > 0 ? <p className="text-xs text-muted-foreground">{metaParts.join(' · ')}</p> : null}
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('personal_assistant.onboarding.recon_dismiss')}
+            onClick={() => onDismiss(project.workspaceId)}
+            className="size-6 shrink-0 text-muted-foreground hover:text-foreground">
+            <X aria-hidden className="size-3.5" />
+          </Button>
+        </div>
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {chips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => onSelectPrompt(project.workspaceId, chip.prompt)}
+              className="rounded-full border border-border-subtle bg-background px-2.5 py-1 text-xs text-foreground transition-colors hover:bg-muted/60">
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
 }
 
 function disambiguateWorkspaceLabel(
@@ -233,8 +455,41 @@ export function CoordinatorConversation({
   const needsWorkspaces = hasWorkspaces || empty
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces', { enabled: needsWorkspaces })
   useDataChange(needsWorkspaces ? '/agent-workspaces' : [], () => void refetchWorkspaces())
-  const { data: scopes, refetch: refetchScopes } = useQuery('/pa/scopes', { enabled: empty })
-  useDataChange(empty ? '/pa/scopes' : [], () => void refetchScopes())
+  const { data: scopes, refetch: refetchScopes } = useQuery('/pa/scopes', {
+    swrOptions: { revalidateOnMount: true, keepPreviousData: true }
+  })
+  useDataChange('/pa/scopes', () => void refetchScopes())
+  const [{ previousLastSeenAt, awayLongEnough }] = useState(readInitialLastSeenAt)
+  const [catchUpDismissed, setCatchUpDismissed] = useState(false)
+  const [catchUpSending, setCatchUpSending] = useState(false)
+  useEffect(() => {
+    return () => {
+      writeLastSeenAt()
+    }
+  }, [])
+  const { data: catchUp, refetch: refetchCatchUp } = useQuery('/pa/catch-up', {
+    query: previousLastSeenAt ? { since: previousLastSeenAt } : undefined,
+    swrOptions: { revalidateOnMount: true, keepPreviousData: true }
+  })
+  useDataChange(['/pa/works', '/pa/scopes'], () => void refetchCatchUp())
+  const showCatchUpBanner = Boolean(
+    !catchUpDismissed && catchUp && catchUp.totalItems > 0 && (awayLongEnough || catchUp.unmergedWorktrees.length > 0)
+  )
+  const [dismissedReconIds, setDismissedReconIds] = useState<ReadonlySet<string>>(() => new Set())
+  const workWorkspaceIds = useMemo(
+    () => new Set(allWork.map((work) => work.workspaceId).filter((id): id is string => Boolean(id))),
+    [allWork]
+  )
+  const onboardingProject = useMemo(() => {
+    if (!scopes?.length) return undefined
+    return scopes.find(
+      (scope) =>
+        scope.state === 'active' &&
+        !workWorkspaceIds.has(scope.workspaceId) &&
+        !dismissedReconIds.has(scope.workspaceId) &&
+        !readReconDismissed(scope.workspaceId)
+    )
+  }, [dismissedReconIds, scopes, workWorkspaceIds])
   const userWorkspaces = useMemo(
     () => (workspaces ?? []).filter((workspace) => workspace.type !== 'system'),
     [workspaces]
@@ -399,6 +654,53 @@ export function CoordinatorConversation({
   const handleSkipProjectOnboarding = () => {
     setDismissedOnboarding(true)
     writeOnboardingDismissed()
+  }
+  const handleDismissRecon = (workspaceId: string) => {
+    writeReconDismissed(workspaceId)
+    setDismissedReconIds((prev) => {
+      if (prev.has(workspaceId)) return prev
+      const next = new Set(prev)
+      next.add(workspaceId)
+      return next
+    })
+  }
+  const handleDismissCatchUp = () => {
+    setCatchUpDismissed(true)
+    writeLastSeenAt()
+  }
+  const isProcessing = mergedEntries.some((entry) => entry.kind === 'input' && entry.state === 'processing')
+  const handleCatchUpSubmit = async () => {
+    if (catchUpSending || continuationPending || !modelId || blocked) return
+    setCatchUpSending(true)
+    try {
+      const ok = await submit([{ type: 'text', text: t('personal_assistant.catch_up.prompt') }])
+      if (ok) {
+        setCatchUpDismissed(true)
+        writeLastSeenAt()
+      }
+    } finally {
+      setCatchUpSending(false)
+    }
+  }
+  const handleSelectReconPrompt = (workspaceId: string, prompt: string) => {
+    handleDismissRecon(workspaceId)
+    if (!continuationPending && modelId && !blocked && !isProcessing) {
+      void submit([{ type: 'text', text: prompt }]).then((ok) => {
+        if (!ok) setPrefill({ id: ++prefillSeq.current, text: prompt })
+      })
+      return
+    }
+    setPrefill({ id: ++prefillSeq.current, text: prompt })
+  }
+  const handleCreateAmbientWatch = (workspaceId?: string) => {
+    const projectName = workspaceId ? workspaceLabels.get(workspaceId) : undefined
+    const prompt = projectName
+      ? t('personal_assistant.plan.ambient_watch.project_prompt', {
+          name: projectName,
+          interpolation: { escapeValue: false }
+        })
+      : t('personal_assistant.plan.ambient_watch.prompt')
+    setPrefill({ id: ++prefillSeq.current, text: prompt })
   }
   const handleEnableSelectedProjects = async () => {
     if (enablingProjects || selectedWorkspaceIds.length === 0) return
@@ -612,6 +914,13 @@ export function CoordinatorConversation({
           <p className="mt-2 text-sm text-muted-foreground">{t('personal_assistant.welcome_hint')}</p>
         </div>
       ) : null}
+      {onboardingProject ? (
+        <ProjectOnboardingReconCard
+          project={onboardingProject}
+          onSelectPrompt={handleSelectReconPrompt}
+          onDismiss={handleDismissRecon}
+        />
+      ) : null}
       <PersonalAssistantComposer
         onSubmit={submit}
         agent={agent}
@@ -789,6 +1098,7 @@ export function CoordinatorConversation({
         onRequestRebase={handleRequestRebase}
         onRequestCreatePr={handleRequestCreatePr}
         onWorktreeReleased={handleWorktreeReleased}
+        onCreateAmbientWatch={handleCreateAmbientWatch}
         onBackToList={clearPreview}
         onContinue={(item) => {
           closeSidebar()
@@ -797,6 +1107,16 @@ export function CoordinatorConversation({
         onClose={closeSidebar}>
         <ChatLayoutModeProvider>
           <div className="flex min-h-0 flex-1 flex-col [--chat-narrow-width:42rem]">
+            {showCatchUpBanner && catchUp ? (
+              <CatchUpBanner
+                digest={catchUp}
+                canSend={Boolean(modelId && !continuationPending && !blocked)}
+                sending={catchUpSending}
+                onOpenWorkbench={() => openSidebar('work')}
+                onCatchUp={() => void handleCatchUpSubmit()}
+                onDismiss={handleDismissCatchUp}
+              />
+            ) : null}
             <ConversationStageCenter placement="docked" main={main} composer={composer} />
           </div>
         </ChatLayoutModeProvider>

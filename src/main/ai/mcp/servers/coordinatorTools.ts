@@ -5,6 +5,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { MAX_WORK_ITEMS } from '@data/services/assistantAssignments'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import {
@@ -44,6 +45,7 @@ import {
   listCoordinatorPlanRuns,
   listCoordinatorPlans
 } from '@main/ai/agentSession/coordinatorPlans'
+import { createManagedProject } from '@main/ai/agentSession/coordinatorProjects'
 import { declareUserText, requestPlanDelivery } from '@main/ai/agentSession/coordinatorPublication'
 import {
   AssignmentChoiceRequired,
@@ -52,11 +54,14 @@ import {
   replyToParent
 } from '@main/ai/agentSession/coordinatorReply'
 import { assertCoordinatorTurn, type TrustedTurn } from '@main/ai/agentSession/paAccess'
+import { inspectProjectOnboarding } from '@main/ai/agentSession/projectOnboardingRecon'
 import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachments'
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
-import { DataApiErrorFactory, isDataApiNotFoundError } from '@shared/data/api/errors'
+import { DataApiErrorFactory, ErrorCode, isDataApiError, isDataApiNotFoundError } from '@shared/data/api/errors'
+import { AGENT_WORKSPACE_TYPE, AgentWorkspaceNameSchema } from '@shared/data/api/schemas/agentWorkspaces'
 import { CronTriggerSchema, IntervalTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
+import { ProjectPolicyOverrideSchema } from '@shared/data/api/schemas/personalAssistant'
 
 import { createCoordinatorHistoryTools, HistoryInputCorrection } from './coordinatorHistoryTools'
 import { CRON_ACTIONS } from './schedules'
@@ -651,10 +656,202 @@ function createCoordinatorMcpEvents() {
   )
 }
 
+const projectListSchema = z.strictObject({
+  action: z.literal('list'),
+  input_id
+})
+const projectEnableSchema = z.strictObject({
+  action: z.literal('enable'),
+  input_id,
+  workspace_id: id.describe('Workspace ID to enable as a Personal Assistant project.'),
+  instructions: z.string().optional().describe('Optional initial project instructions.'),
+  policy_override: ProjectPolicyOverrideSchema.nullable().optional()
+})
+const projectCreateManagedSchema = z.strictObject({
+  action: z.literal('create_managed'),
+  input_id,
+  name: AgentWorkspaceNameSchema.describe('Display name for the new managed project workspace.'),
+  instructions: z.string().optional().describe('Optional initial project instructions.'),
+  policy_override: ProjectPolicyOverrideSchema.nullable().optional()
+})
+const projectUpdateSchema = z
+  .strictObject({
+    action: z.literal('update'),
+    input_id,
+    workspace_id: id,
+    expected_revision: z.int().nonnegative().describe('Latest project revision observed from project(action="list").'),
+    name: AgentWorkspaceNameSchema.optional(),
+    instructions: z.string().optional(),
+    policy_override: ProjectPolicyOverrideSchema.nullable().optional()
+  })
+  .refine(
+    ({ name, instructions, policy_override }) =>
+      name !== undefined || instructions !== undefined || policy_override !== undefined
+  )
+const projectLifecycleSchema = z.strictObject({
+  action: z.enum(['pause', 'resume', 'archive']),
+  input_id,
+  workspace_id: id,
+  expected_revision: z.int().positive().describe('Latest project revision observed from project(action="list").'),
+  name: AgentWorkspaceNameSchema.optional(),
+  instructions: z.string().optional(),
+  policy_override: ProjectPolicyOverrideSchema.nullable().optional()
+})
+const projectResolveProposalSchema = z.strictObject({
+  action: z.literal('resolve_proposal'),
+  input_id,
+  workspace_id: id,
+  proposal_id: id,
+  decision: z.enum(['accept', 'dismiss']),
+  rule_text: z.string().trim().min(1).max(500).optional(),
+  expected_revision: z.int().positive().optional()
+})
+const projectCommandSchema = z.discriminatedUnion('action', [
+  projectListSchema,
+  projectEnableSchema,
+  projectCreateManagedSchema,
+  projectUpdateSchema,
+  projectLifecycleSchema,
+  projectResolveProposalSchema
+])
+const projectParameters = z.strictObject({
+  action: z.enum(['list', 'enable', 'create_managed', 'update', 'pause', 'resume', 'archive', 'resolve_proposal']),
+  input_id,
+  workspace_id: id.optional(),
+  name: AgentWorkspaceNameSchema.optional(),
+  instructions: z.string().optional(),
+  policy_override: ProjectPolicyOverrideSchema.nullable().optional(),
+  expected_revision: z.int().nonnegative().optional(),
+  proposal_id: id.optional(),
+  decision: z.enum(['accept', 'dismiss']).optional(),
+  rule_text: z.string().trim().min(1).max(500).optional()
+})
+
+function assertGlobalInteractiveProjectTurn(origin: TrustedTurn) {
+  const binding = personalAssistantService.getCoordinatorBinding(origin.sessionId)
+  if (!binding || binding.workspaceId) {
+    throw new DispatchInputCorrection('Only the global Personal Assistant can manage projects.')
+  }
+  try {
+    assertCoordinatorTurn(origin, { interactiveOnly: true })
+  } catch (error) {
+    if (isDataApiError(error)) {
+      throw new DispatchInputCorrection(
+        'Project management actions require an interactive user turn in the global Personal Assistant.'
+      )
+    }
+    throw error
+  }
+}
+
+function mapProjectMutationError(error: unknown): never {
+  if (isDataApiError(error)) {
+    if (error.code === ErrorCode.CONFLICT) {
+      throw new DispatchInputCorrection(
+        'The project revision is outdated. Call project with action="list" to check the latest revision before retrying.'
+      )
+    }
+    if (error.code === ErrorCode.NOT_FOUND) {
+      throw new DispatchInputCorrection(
+        'The requested workspace or proposal was not found. Call project with action="list" to check current items.'
+      )
+    }
+  }
+  throw error
+}
+
+function createCoordinatorProjectTool() {
+  return tool(
+    'project',
+    'Inspect or manage Personal Assistant projects. Use action="list" to inspect projects and available workspaces; on interactive Global PA turns, use enable (returns project and onboarding recon), create_managed, update, pause, resume, archive, or resolve_proposal.',
+    projectCommandSchema,
+    async (origin, input) => {
+      if (input.action === 'list') {
+        assertCoordinatorTurn(origin)
+        const binding = personalAssistantService.getCoordinatorBinding(origin.sessionId)
+        if (!binding) throw new DispatchInputCorrection('Unavailable in this scope.')
+        const projects = personalAssistantService.listProjects()
+        if (binding.workspaceId) {
+          return { projects: projects.filter((project) => project.workspaceId === binding.workspaceId) }
+        }
+        const enabledIds = new Set(projects.map((project) => project.workspaceId))
+        const availableWorkspaces = agentWorkspaceService
+          .list()
+          .filter((workspace) => workspace.type === AGENT_WORKSPACE_TYPE.USER && !enabledIds.has(workspace.id))
+          .map(({ id: workspaceId, name, path }) => ({ workspaceId, name, path }))
+        return { projects, availableWorkspaces }
+      }
+
+      assertGlobalInteractiveProjectTurn(origin)
+      try {
+        switch (input.action) {
+          case 'enable': {
+            let project = personalAssistantService.enableProject({ workspaceId: input.workspace_id })
+            if (input.instructions !== undefined || input.policy_override !== undefined) {
+              project = personalAssistantService.updateProject(input.workspace_id, {
+                expectedRevision: project.revision,
+                ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+                ...(input.policy_override !== undefined ? { policyOverride: input.policy_override } : {})
+              })
+            }
+            const recon = await inspectProjectOnboarding(input.workspace_id)
+            return { project, recon }
+          }
+          case 'create_managed': {
+            let project = createManagedProject({ name: input.name, operationKey: uuidv7() })
+            if (input.instructions !== undefined || input.policy_override !== undefined) {
+              project = personalAssistantService.updateProject(project.workspaceId, {
+                expectedRevision: project.revision,
+                ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+                ...(input.policy_override !== undefined ? { policyOverride: input.policy_override } : {})
+              })
+            }
+            return { project }
+          }
+          case 'update': {
+            const project = personalAssistantService.updateProject(input.workspace_id, {
+              expectedRevision: input.expected_revision,
+              ...(input.name !== undefined ? { name: input.name } : {}),
+              ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+              ...(input.policy_override !== undefined ? { policyOverride: input.policy_override } : {})
+            })
+            return { project }
+          }
+          case 'pause':
+          case 'resume':
+          case 'archive': {
+            const state = input.action === 'pause' ? 'paused' : input.action === 'resume' ? 'active' : 'archived'
+            const project = personalAssistantService.updateProject(input.workspace_id, {
+              expectedRevision: input.expected_revision,
+              state,
+              ...(input.name !== undefined ? { name: input.name } : {}),
+              ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+              ...(input.policy_override !== undefined ? { policyOverride: input.policy_override } : {})
+            })
+            return { project }
+          }
+          case 'resolve_proposal': {
+            const project = personalAssistantService.resolveProjectProposal(input.workspace_id, input.proposal_id, {
+              action: input.decision,
+              ...(input.rule_text !== undefined ? { ruleText: input.rule_text } : {}),
+              ...(input.expected_revision !== undefined ? { expectedRevision: input.expected_revision } : {})
+            })
+            return { project }
+          }
+        }
+      } catch (error) {
+        mapProjectMutationError(error)
+      }
+    },
+    projectParameters
+  )
+}
+
 export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
   return [
     createCoordinatorCron(projectRoot),
     createCoordinatorMcpEvents(),
+    createCoordinatorProjectTool(),
     ...createCoordinatorHistoryTools(tool),
     tool(
       'list_work',

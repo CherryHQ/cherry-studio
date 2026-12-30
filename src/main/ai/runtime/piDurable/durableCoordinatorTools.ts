@@ -130,6 +130,11 @@ export function createDurableCoordinatorTools(
       if (binding.workspaceId !== undefined) return action === 'runs'
       return approval.getInteractionState().currentTurn === 'interactive'
     }
+    if (name === 'project') {
+      if (!binding || origin.scheduledRun) return false
+      if (action === 'list') return true
+      return !binding.workspaceId && approval.getInteractionState().currentTurn === 'interactive'
+    }
     if (name === 'session_search' || name === 'session_read' || name === 'cancel_work')
       return (
         !!binding &&

@@ -1449,7 +1449,7 @@ it('opens Shared Assistant Settings and mounts AgentChannels bound to the PA age
   const user = userEvent.setup()
   await openPage({
     extraReads: {
-      '/pa/settings': { mcps: [], disabledTools: [], permissionMode: 'auto', skills: [] },
+      '/pa/settings': { mcps: [], knowledgeBaseIds: [], disabledTools: [], permissionMode: 'auto', skills: [] },
       '/mcp-servers': [],
       '/agent-channels': [
         {

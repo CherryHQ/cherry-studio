@@ -26,6 +26,7 @@ import {
 import { AgentChannels } from '@renderer/components/channel/AgentChannels'
 import { PermissionModeSelect } from '@renderer/components/PermissionModeOption'
 import { BuiltinToolsField } from '@renderer/components/resourceCatalog/dialogs/components/BuiltinToolsField'
+import { KnowledgeCapabilityList } from '@renderer/components/resourceCatalog/dialogs/components/KnowledgeCapabilityList'
 import { McpCapabilityList } from '@renderer/components/resourceCatalog/dialogs/components/McpCapabilityList'
 import { AgentMemoryPanel, type AgentMemoryPanelHandle } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { SkillCatalogPicker } from '@renderer/components/resourceCatalog/dialogs/skill'
@@ -57,6 +58,7 @@ import { useSharedAssistantSettings } from './usePaComposerSettings'
 type ChoiceChanges = Record<string, boolean>
 type Draft = {
   mcps?: ChoiceChanges
+  knowledgeBaseIds?: ChoiceChanges
   disabledTools?: ChoiceChanges
   skills?: ChoiceChanges
   permissionMode?: PaPermissionMode
@@ -535,6 +537,8 @@ export function SharedAssistantSettings({
     )
 
   const mcps = applyChoices(data.mcps, draft.mcps)
+  const baseKnowledgeBaseIds = data.knowledgeBaseIds ?? []
+  const knowledgeBaseIds = applyChoices(baseKnowledgeBaseIds, draft.knowledgeBaseIds)
   const disabledTools = applyChoices(data.disabledTools, draft.disabledTools)
   const baseSkills = enabledSkillIds(data)
   const skills = applyChoices(baseSkills, draft.skills)
@@ -549,17 +553,24 @@ export function SharedAssistantSettings({
   }))
   const patch: UpdatePaSettings = {
     ...(Object.keys(choiceChanges(data.mcps, mcps)).length > 0 && { mcps }),
+    ...(Object.keys(choiceChanges(baseKnowledgeBaseIds, knowledgeBaseIds)).length > 0 && { knowledgeBaseIds }),
     ...(Object.keys(choiceChanges(data.disabledTools, disabledTools)).length > 0 && { disabledTools }),
     ...(skillUpdates.length > 0 && { skillUpdates }),
     ...(permissionMode !== data.permissionMode && { permissionMode }),
     ...(quietHoursChanged && quietHoursValid && { quietHours })
   }
-  const updateSelection = (field: 'mcps' | 'disabledTools' | 'skills', ids: string[]) => {
+  const updateSelection = (field: 'mcps' | 'knowledgeBaseIds' | 'disabledTools' | 'skills', ids: string[]) => {
     const latest = dataRef.current
     if (!latest) return
+    const base =
+      field === 'skills'
+        ? enabledSkillIds(latest)
+        : field === 'knowledgeBaseIds'
+          ? (latest.knowledgeBaseIds ?? [])
+          : latest[field]
     setDraft((current) => ({
       ...current,
-      [field]: choiceChanges(field === 'skills' ? enabledSkillIds(latest) : latest[field], ids)
+      [field]: choiceChanges(base, ids)
     }))
   }
   const updateQuietHours = (changes: Partial<PaQuietHours>) => {
@@ -580,6 +591,7 @@ export function SharedAssistantSettings({
         // An installation can finish during the request. Keep edits made after Save was clicked.
         setDraft((current) => ({
           mcps: unsavedChoices(current.mcps, submitted.mcps),
+          knowledgeBaseIds: unsavedChoices(current.knowledgeBaseIds, submitted.knowledgeBaseIds),
           disabledTools: unsavedChoices(current.disabledTools, submitted.disabledTools),
           skills: unsavedChoices(current.skills, submitted.skills),
           permissionMode: current.permissionMode === submitted.permissionMode ? undefined : current.permissionMode,
@@ -629,6 +641,7 @@ export function SharedAssistantSettings({
           }}>
           <TabsList aria-label={t('personal_assistant.shared_settings.title')} className="shrink-0 flex-wrap">
             <TabsTrigger value="mcp">{t('library.config.dialogs.edit.page.mcp')}</TabsTrigger>
+            <TabsTrigger value="knowledge">{t('title.knowledge')}</TabsTrigger>
             <TabsTrigger value="skills">{t('library.config.agent.section.tools.tab.skills')}</TabsTrigger>
             <TabsTrigger value="tools">{t('library.config.agent.section.tools.tab.tools')}</TabsTrigger>
             {agentId ? (
@@ -653,6 +666,17 @@ export function SharedAssistantSettings({
                 disabled={busy || isRefreshing}
               />
             </TabsContent>
+            <TabsContent value="knowledge" className="mt-0 min-w-0 space-y-3">
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('personal_assistant.shared_settings.knowledge_hint')}
+              </p>
+              <KnowledgeCapabilityList
+                selectedIds={knowledgeBaseIds}
+                onSelectedIdsChange={(ids) => updateSelection('knowledgeBaseIds', ids)}
+                portalContainer={portalContainer}
+                disabled={busy || isRefreshing}
+              />
+            </TabsContent>
             <TabsContent value="skills" className="mt-0 min-w-0">
               <SkillCatalogPicker
                 mode="edit"
@@ -670,7 +694,7 @@ export function SharedAssistantSettings({
                 agentType="pi-durable"
                 disabledTools={disabledTools}
                 onDisabledToolsChange={(ids) => updateSelection('disabledTools', ids)}
-                hasKnowledgeScope={false}
+                hasKnowledgeScope={true}
               />
             </TabsContent>
             {agentId ? (
