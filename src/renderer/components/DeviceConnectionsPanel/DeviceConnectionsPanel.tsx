@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Trash2, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -89,7 +89,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
   const viewportRef = useRef<HTMLDivElement>(null)
   const pairingHeadingRef = useRef<HTMLDivElement>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const viewport = viewportRef.current
     if (!resetScrollOnPairing || step !== 'connect' || !viewport) return
 

@@ -178,6 +178,7 @@ function createActionContext(overrides: Partial<MessageMenuBarActionContext> = {
     isAssistantMessage: true,
     isLastMessage: false,
     isProcessing: false,
+    isRegenerating: false,
     isTranslating: false,
     hasTranslationBlocks: false,
     isUserMessage: false,

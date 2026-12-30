@@ -331,6 +331,19 @@ describe('/v1/mcps', () => {
     expect(mockList).toHaveBeenCalledWith({ isActive: true })
   })
 
+  it('keeps hosted plugin catalogs and both proxy transports private to mounted Agents', async () => {
+    const hosted = { ...ACTIVE_SERVER, id: 'hosted', type: 'inMemory', installSource: 'plugin', sourcePluginId: 'docs' }
+    mockList.mockReturnValue({ items: [hosted, ACTIVE_SERVER], total: 2, page: 1 })
+    mockFindByIdOrName.mockReturnValue(hosted)
+    expect(await (await get(app, '/v1/mcps')).json()).toMatchObject({ servers: [{ id: ACTIVE_SERVER.id }] })
+    expect((await get(app, '/v1/mcps/hosted')).status).toBe(404)
+    expect((await rpc(app, '/v1/mcps/hosted/mcp', INITIALIZE)).status).toBe(404)
+    expect((await rpc(app, '/v1/mcps/hosted/mcp', { jsonrpc: '2.0', id: 1, method: 'server/discover' })).status).toBe(
+      404
+    )
+    expect(mockWarmToolsCache).not.toHaveBeenCalled()
+  })
+
   it('GET /v1/mcps requires credentials', async () => {
     const res = await get(app, '/v1/mcps', {})
     expect(res.status).toBe(401)

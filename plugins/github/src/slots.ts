@@ -1,4 +1,5 @@
-/** The server declaration and the optional Worker build must agree on slot identity. */
+import manifest from '../plugin.json' with { type: 'json' }
+
 export const githubSlots = {
   setup: { titleKey: 'settings.status.title' },
   settings: { titleKey: 'plugin.title', descriptionKey: 'plugin.description' },
@@ -17,7 +18,7 @@ export const githubSlots = {
     labelKey: 'header.menu.aria_label'
   },
   summary: {
-    id: 'github-pr-summary',
+    id: manifest.extensions['com.cherryai.studio'].workers.summary.id,
     labelKey: 'details.pr.list_title'
   },
   badge: {

@@ -89,7 +89,7 @@ const anthropicAdaptiveWire = {
 
 const anthropicAlwaysOnWire = {
   ...anthropicAdaptiveWire,
-  default: anthropicAdaptiveWire.auto
+  default: anthropicAdaptiveWire.effort
 }
 
 const genericEffort = (summaryTarget?: ReasoningWireTarget): ReasoningWireProfile => {

@@ -3,11 +3,11 @@ import { mockPreferenceService } from '@test-mocks/renderer/PreferenceService'
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { SidebarIcon } from '@renderer/components/app/sidebarIcons'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { preferenceService } from '@renderer/data/PreferenceService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { appLaunchpadPageSlot, defineUiPlugin } from '@renderer/utils/pluginUi'
 // @vitest-environment jsdom
 import type { SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { CodeCli } from '@shared/types/codeCli'
@@ -73,7 +73,7 @@ describe('core sidebar shortcut providers', () => {
     expect(icon).toHaveAttribute('viewBox', '0 0 640 640')
   })
 
-  it('resolves the phone remote shortcut label and active route', async () => {
+  it('resolves the Mobile shortcut label and active route', async () => {
     const app = provider('core.app')
     const target = createSidebarShortcutTarget('core.app', 'phone_remote')
     expect(app.validate(target)).toBe(true)
@@ -82,7 +82,7 @@ describe('core sidebar shortcut providers', () => {
     expect(app.isActive?.(target, { url: '/app/phone-remote' })).toBe(true)
   })
 
-  it('fills the active phone remote glyph without closing its open screen outline', () => {
+  it('fills the active Mobile glyph without closing its open screen outline', () => {
     const { container } = render(<SidebarIcon icon="phone_remote" active size={16} />)
     const icon = container.querySelector('svg')!
     expect(icon).toHaveAttribute('stroke', 'none')

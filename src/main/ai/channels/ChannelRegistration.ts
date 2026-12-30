@@ -50,8 +50,9 @@ export class ChannelRegistration {
     channelId: string,
     requestId: string
   ): Promise<OutputFor<'channel.registration.begin'>> {
+    application.getExisting('VaultService')?.assertWritable()
     const window = owner ? application.get('WindowManager').getWindow(owner) : undefined
-    const channel = agentChannelService.getChannel(channelId)
+    const channel = agentChannelService.getChannelWithSecrets(channelId)
     if (
       !owner ||
       !window ||
@@ -196,7 +197,7 @@ export class ChannelRegistration {
         return { status }
       }
       if (!credentials) throw new Error('Registration credentials missing')
-      const channel = agentChannelService.getChannel(session.channelId)
+      const channel = agentChannelService.getChannelWithSecrets(session.channelId)
       if (
         !channel ||
         channel.isActive ||

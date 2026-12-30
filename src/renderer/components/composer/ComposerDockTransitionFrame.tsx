@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import {
   ChatBottomOverlayInsetProvider,
@@ -82,7 +82,7 @@ export default function ComposerDockTransitionFrame({
     return () => setQuickPanelFill(false)
   }, [placement, setQuickPanelFill])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const node = composerRef.current
     if (!node) return
     let observer: ResizeObserver | null = null
@@ -260,7 +260,9 @@ export default function ComposerDockTransitionFrame({
           'pointer-events-none absolute inset-x-0 w-full',
           composerElevated ? 'z-50' : 'z-10',
           isDocked
-            ? 'bottom-0'
+            ? minimalHome
+              ? 'bottom-2'
+              : 'bottom-0'
             : "top-0 bottom-0 flex flex-col before:min-h-0 before:flex-1 before:content-[''] after:min-h-0 after:flex-1 after:basis-[12vh] after:content-['']"
         )}>
         <div className="w-full shrink-0">

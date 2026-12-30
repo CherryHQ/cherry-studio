@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local smoke package only. Native dependencies and shared resources stay in the checkout.
 set -euo pipefail
-[[ $# == 0 || ( $# == 1 && ( "$1" == --verify || "$1" == --static ) ) ]] || { echo 'Usage: bash scripts/official-plugins/trial.sh [--verify|--static]' >&2; exit 1; }
+[[ $# == 0 || ( $# == 1 && ( "$1" == --verify || "$1" == --updates || "$1" == --static ) ) ]] || { echo 'Usage: bash scripts/official-plugins/trial.sh [--verify|--updates|--static]' >&2; exit 1; }
 [[ $(uname -sm) == 'Darwin arm64' ]] || { echo 'Requires macOS arm64' >&2; exit 1; }
 [[ -d out/utility-process && -d out/pi-acp ]] || { echo 'Run pnpm build:utility-process first' >&2; exit 1; }
 unset ELECTRON_RUN_AS_NODE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
@@ -86,31 +86,14 @@ app.setAppLogsPath(path.join(home, 'logs'))
 console.log('Packaged trial', app.getVersion(), home)
 require('./out/main/main.js')
 JS
-build=build:live
-if [[ ${1:-} == --static ]]; then build=build; fi
-(cd plugins/github && test -f package.json && CHERRY_PLUGIN_OUT_DIR="$run/build" node --run "$build") > "$run/build.log"
+(cd plugins/github && test -f package.json && CHERRY_PLUGIN_OUT_DIR="$run/build" node --run build) > "$run/build.log"
 cp "$run/build/plugin.json" "$resources/trial/plugin.json"
 (cd plugins/vcs && CHERRY_PLUGIN_OUT_DIR="$run/git" node --run build) >> "$run/build.log"
 mkdir "$resources/trial/git"
 cp "$run/git/plugin.json" "$resources/trial/git/plugin.json"
 GITHUB_SHA="$(git rev-parse HEAD)" node --import tsx scripts/official-plugins/cli.ts pack "$run/git" "$resources/trial/git" >> "$run/build.log"
 GITHUB_SHA="$(git rev-parse HEAD)" node --import tsx scripts/official-plugins/cli.ts pack "$run/build" "$resources/trial" >> "$run/build.log"
-node - "$resources/trial" "$(git rev-parse HEAD)" <<'JS'
-const {createHash,generateKeyPairSync}=require('node:crypto')
-const {readFileSync,writeFileSync}=require('node:fs')
-const {execFileSync}=require('node:child_process')
-const [folder,sha]=process.argv.slice(2)
-const archive=folder+'/package.tgz'
-writeFileSync(folder+'/approved-digest',createHash('sha512').update(readFileSync(archive)).digest('hex'))
-const {publicKey,privateKey}=generateKeyPairSync('ed25519')
-const pem=publicKey.export({format:'pem',type:'spki'})
-writeFileSync(folder+'/catalog.pub',pem)
-const cli=['--import','tsx','scripts/official-plugins/release.ts']
-const env={...process.env,PLUGIN_CATALOG_PUBLIC_KEY:pem,PLUGIN_SIGNING_KEY:privateKey.export({format:'pem',type:'pkcs8'})}
-const first=folder+'/github.json'
-execFileSync(process.execPath,[...cli,'append','-',first,archive,sha],{env})
-execFileSync(process.execPath,[...cli,'append',first,folder+'/catalog.json',folder+'/git/package.tgz',sha],{env})
-JS
+node scripts/official-plugins/trialCatalog.mjs "$run" "${1:-}"
 cat > "$run/start" <<'SH'
 #!/usr/bin/env bash
 set -eu
@@ -121,8 +104,8 @@ exec env -i HOME="$run/profile" SHELL=/bin/zsh ZDOTDIR="$run/profile" PATH="$run
   --user-data-dir="$run/profile" --remote-debugging-address=127.0.0.1 "$@"
 SH
 chmod +x "$run/start"
-if [[ ${1:-} == --verify ]]; then
-  node --import tsx scripts/official-plugins/trialCheck.mjs "$run"
+if [[ ${1:-} == --verify || ${1:-} == --updates ]]; then
+  node --import tsx scripts/official-plugins/trialCheck.mjs "$run" "$1"
   echo "Trial passed. Screenshots in $run/captures"
   exit 0
 fi

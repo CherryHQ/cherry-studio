@@ -276,7 +276,7 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
   // never navigation, so meta-refresh is stripped before the frame sees the bytes.
   const staticHtml = useMemo(() => stripMetaRefresh(html), [html])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     contentMemoryRef.current = null
     const viewport = viewportRef.current
     const iframe = iframeRef.current

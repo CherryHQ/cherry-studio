@@ -2141,6 +2141,7 @@ it('retargets block find on a plain click, removes its metadata rows and keeps k
   })
   await waitFor(() => expect(searches.at(-1)?.scope).toEqual({ kind: 'block', blockId: first.id }))
   retired = true
+  announceChange()
   await waitFor(() => expect(scope).toHaveAttribute('aria-description', t('terminal.blocks.unavailable')))
   expect(screen.queryByText(t('terminal.blocks.search_target', { command: latest.command }))).not.toBeInTheDocument()
   expect(searches.at(-1)?.scope).toEqual({ kind: 'block', blockId: first.id })

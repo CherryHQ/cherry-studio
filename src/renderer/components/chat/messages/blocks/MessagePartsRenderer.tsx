@@ -125,6 +125,7 @@ import {
   getPartHistoryKind,
   isEllipsisOnlyTextPart,
   isHiddenPart,
+  isInlineResultToolPart,
   isProcessDetailPart,
   isReasoningMessagePart,
   isResultPart,
@@ -451,7 +452,7 @@ function groupPartEntries(entries: readonly PartEntry[], groupTools = true): Gro
         acc.push([entry])
       }
     } else if (groupTools && isToolUIPart(part)) {
-      if (isAskUserQuestionToolName(getCanonicalToolName(part))) {
+      if (isAskUserQuestionPart(part) || isInlineResultToolPart(part)) {
         acc.push(entry)
         return acc
       }
@@ -1893,22 +1894,53 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     () => (hideProcessDetails ? 'preparing' : (liveLayout?.status ?? getProcessingPlaceholderStatus(partEntries))),
     [hideProcessDetails, liveLayout?.status, partEntries]
   )
-  const promptProgress = useMemo(() => {
-    if (liveLayout) return undefined
+  const reader = React.use(ProjectionPartContext)
+  const runtimeStatusEntry = useMemo(() => {
+    for (let i = partEntries.length - 1; i >= 0; i--) {
+      if (partEntries[i].part.type === 'data-runtime-status') return partEntries[i]
+    }
+    return undefined
+  }, [partEntries])
+  const runtimeStatusPartId = liveLayout ? runtimeStatusEntry?.partId : undefined
+  const liveRuntimeStatusPart = React.useSyncExternalStore(
+    useCallback(
+      (listener) => (runtimeStatusPartId && reader ? reader.subscribe(runtimeStatusPartId, listener) : () => {}),
+      [reader, runtimeStatusPartId]
+    ),
+    useCallback(
+      () => (runtimeStatusPartId && reader ? reader.read(runtimeStatusPartId) : runtimeStatusEntry?.part),
+      [reader, runtimeStatusEntry?.part, runtimeStatusPartId]
+    )
+  )
+  const { promptProgress, runtimeStatus } = useMemo(() => {
+    const hasSemanticOutput = liveLayout
+      ? Boolean(liveLayout.visible)
+      : messageParts.some((part) => {
+          if (part.type === 'text' || part.type === 'reasoning') return Boolean(part.text?.trim())
+          return (
+            part.type === 'file' ||
+            part.type === 'data-video' ||
+            part.type.startsWith('tool-') ||
+            part.type === 'dynamic-tool'
+          )
+        })
+    const runtimeStatusPart = liveLayout
+      ? liveRuntimeStatusPart
+      : messageParts.findLast((part) => part.type === 'data-runtime-status')
+    const resolvedRuntimeStatus =
+      !hasSemanticOutput && runtimeStatusPart?.type === 'data-runtime-status'
+        ? (runtimeStatusPart.data ?? undefined)
+        : undefined
+    if (liveLayout) return { promptProgress: undefined, runtimeStatus: resolvedRuntimeStatus }
     const progressPart = messageParts.findLast((part) => part.type === 'data-prompt-progress')
-    const hasSemanticOutput = messageParts.some((part) => {
-      if (part.type === 'text' || part.type === 'reasoning') return Boolean(part.text?.trim())
-      return (
-        part.type === 'file' ||
-        part.type === 'data-video' ||
-        part.type.startsWith('tool-') ||
-        part.type === 'dynamic-tool'
-      )
-    })
-    return !hasSemanticOutput && progressPart?.type === 'data-prompt-progress'
-      ? (progressPart.data ?? undefined)
-      : undefined
-  }, [liveLayout, messageParts])
+    return {
+      promptProgress:
+        !hasSemanticOutput && progressPart?.type === 'data-prompt-progress'
+          ? (progressPart.data ?? undefined)
+          : undefined,
+      runtimeStatus: resolvedRuntimeStatus
+    }
+  }, [liveLayout, liveRuntimeStatusPart, messageParts])
   const nextReportArtifactToolResponses = useMemo(
     () => getReportArtifactToolViews(partEntries, message.id),
     [partEntries, message.id]
@@ -2126,6 +2158,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
           createdAt={message.createdAt}
           status={placeholderStatus}
           progress={promptProgress}
+          runtimeStatus={runtimeStatus}
         />
       )}
     </AnimatedBlockWrapper>
@@ -2554,7 +2587,9 @@ function useAddressedMessageParts(
             part.type === 'reasoning' || isToolUIPart(part) || isCommentaryTextPart(part) ? 'process' : undefined
           return { layout: source ? { side: single(partId, entry) } : EMPTY_LAYOUT, first: process, last: process }
         }
-        if (part.type === 'data-retry') return { layout: { side: single(partId, entry) } }
+        if (part.type === 'data-retry' || part.type === 'data-runtime-status') {
+          return { layout: { side: single(partId, entry) } }
+        }
         if (isHiddenPart(part))
           return {
             layout: source || part.type === 'data-agent-task-event' ? { side: single(partId, entry) } : EMPTY_LAYOUT

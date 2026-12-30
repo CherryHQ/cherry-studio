@@ -315,6 +315,11 @@ describe('Agent create and configure tools', () => {
     })
 
     it.each([
+      [
+        'internal tool',
+        { disabledTools: ['mcp__workspace__session_list'] },
+        'Unknown built-in tool ID: mcp__workspace__session_list'
+      ],
       ['skill', { skillIds: ['missing-skill'] }, 'Unknown skill ID: missing-skill'],
       ['knowledge base', { knowledgeBaseIds: ['missing-kb'] }, 'Unknown knowledge base ID: missing-kb'],
       ['MCP server', { mcpServerIds: ['missing-mcp'] }, 'Unknown MCP server ID: missing-mcp'],

@@ -5,7 +5,7 @@ import i18n from 'i18next'
 import type { PropsWithChildren } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useOptionalPluginUiHostBridge } from '@cherrystudio/plugin-sdk/host'
+import { useOptionalPluginUiHostBridge } from '@renderer/hooks/plugins/pluginScope'
 
 import SubWindowApp from '../SubWindowApp'
 

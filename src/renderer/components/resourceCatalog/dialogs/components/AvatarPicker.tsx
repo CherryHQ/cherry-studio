@@ -283,7 +283,7 @@ export function AvatarPicker({
             aria-label={ariaLabel}
             disabled={disabled || pending}
             className={cn(
-              'group relative min-h-0 overflow-hidden rounded-lg p-0 text-foreground shadow-none transition-all hover:bg-transparent hover:text-foreground focus-visible:bg-transparent',
+              'group relative min-h-0 overflow-hidden rounded-lg p-0 text-foreground shadow-none transition-[color,background-color,box-shadow] hover:bg-transparent hover:text-foreground focus-visible:bg-transparent',
               size === 'lg' ? 'size-21 rounded-[28%]' : size === 'sm' ? 'size-9' : 'size-8',
               dragging && 'ring-2 ring-primary ring-offset-2 ring-offset-background'
             )}>
@@ -432,7 +432,7 @@ export function AvatarPicker({
                         aria-pressed={selected}
                         onClick={() => onPresetSelect(outfitId, false, resolvedColor)}
                         className={cn(
-                          'group relative flex size-[68px] cursor-pointer items-center justify-center rounded-xl transition-all hover:bg-muted/70',
+                          'group relative flex size-[68px] cursor-pointer items-center justify-center rounded-xl transition-colors hover:bg-muted/70',
                           selected ? 'bg-muted' : 'bg-transparent'
                         )}>
                         <CherryIpAvatar
