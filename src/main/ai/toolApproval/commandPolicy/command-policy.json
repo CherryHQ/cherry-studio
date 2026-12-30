@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "2026-11-13.1",
+  "revision": "2026-12-29.1",
   "auto": {
     "defaultDecision": "allow",
     "incompleteAnalysisDecision": "ask"
@@ -148,6 +148,15 @@
       },
       "effect": "ask",
       "reasonCode": "home-path"
+    },
+    {
+      "id": "outside-workspace-move",
+      "selector": {
+        "kind": "detector",
+        "name": "outside-workspace-move"
+      },
+      "effect": "ask",
+      "reasonCode": "outside-workspace-move"
     },
     {
       "id": "privilege-escalation",
