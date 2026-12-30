@@ -9,8 +9,9 @@ import { McpServer as SdkServer, Server } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { callKeyOf } from '@test-helpers/piTestSupport'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import JSZip from 'jszip'
-import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
@@ -1453,11 +1454,8 @@ describe('PluginManagerService (SQLite integration)', () => {
     )
     const delivery = deliveryHarness()
     const tasks = new McpTaskService()
-    hostedServices.set('McpTaskService', tasks)
-    const existing = application.getExisting.bind(application)
-    vi.spyOn(application, 'getExisting').mockImplementation((name) =>
-      name === 'McpTaskService' ? tasks : existing(name)
-    )
+    MockApplicationUtils.setService('McpTaskService', tasks)
+    onTestFinished(() => MockApplicationUtils.clearService('McpTaskService'))
     await tasks._doInit()
     tasks.setFastPathMsForTesting(0)
     agentService.updateAgent(a, { mcps: [server.id] })
