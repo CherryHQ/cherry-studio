@@ -10,13 +10,22 @@ permissions:
 
 jobs:
   candidate:
-    name: Locale replay (Local storage B, candidate)
+    name: Locale replay (${{ matrix.sample.label }}, candidate)
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        sample:
+          - label: Local storage B
+            sha: 8f45fbf5002a2cdd616dd9b078b0a3f7c8ae380f
+          - label: Agent UI
+            sha: 4b187d524c73f588e09d6de3d20a8e00cd62fea3
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 8f45fbf5002a2cdd616dd9b078b0a3f7c8ae380f
+          ref: ${{ matrix.sample.sha }}
           fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/setup-validation
@@ -27,11 +36,11 @@ jobs:
             sudo apt-get install -y -qq zsh
           fi
       - name: Run one related-test pass without locale fan-out
-        timeout-minutes: 4
+        timeout-minutes: 5
         run: |
           node --input-type=module <<'JS'
           import { execFileSync, spawnSync } from 'node:child_process'
-          import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+          import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
           import { join, relative } from 'node:path'
 
           const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).split('\0').filter(Boolean)
@@ -58,8 +67,23 @@ jobs:
           const sources = [...new Set([...code, ...required])]
           const report = join(process.env.RUNNER_TEMP, 'locale-replay.json')
           console.log(`Starting Vitest: ${code.length} non-locale diff paths and ${required.size} explicit test inputs`)
+          const timingReporter = join(process.env.RUNNER_TEMP, 'locale-timing.mjs')
+          writeFileSync(timingReporter, `
+            export default class LocaleTimingReporter {
+              onInit() {
+                console.log('Replay startup: ' + (Date.now() - Number(process.env.REPLAY_START_MS)) + ' ms')
+              }
+              onTestRunStart(specs) {
+                const elapsed = Date.now() - Number(process.env.REPLAY_START_MS)
+                console.log('Replay startup + selection: ' + elapsed + ' ms; selected specs: ' + specs.length)
+              }
+            }
+          `)
           const start = performance.now()
-          const result = spawnSync('pnpm', ['exec', 'vitest', 'related', '--run', '--maxWorkers=3', '--silent=passed-only', '--reporter=default', '--reporter=json', `--outputFile.json=${report}`, ...sources], { stdio: 'inherit' })
+          const result = spawnSync('pnpm', ['exec', 'vitest', 'related', '--run', '--maxWorkers=3', '--silent=passed-only', '--reporter=default', '--reporter=json', `--reporter=${timingReporter}`, `--outputFile.json=${report}`, ...sources], {
+            stdio: 'inherit',
+            env: { ...process.env, REPLAY_START_MS: String(Date.now()) }
+          })
           if (result.error) throw result.error
           if (result.status !== 0) process.exit(result.status ?? 1)
           const results = JSON.parse(readFileSync(report, 'utf8'))
