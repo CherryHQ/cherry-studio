@@ -11,14 +11,28 @@ export function groupLocalAgentModels(
     ungroupedLabel,
     followCliLabel,
     value,
-    search
-  }: { officialLabel: string; ungroupedLabel: string; followCliLabel?: string; value?: string; search: string }
+    search,
+    modelVisibilityFilter
+  }: {
+    officialLabel: string
+    ungroupedLabel: string
+    followCliLabel?: string
+    value?: string
+    search: string
+    /** Display-only row filter; a hidden selected value must not reappear as a synthetic row. */
+    modelVisibilityFilter?: (model: LocalAgentModelOption) => boolean
+  }
 ) {
   const official: ModelGroup = { key: 'native', label: officialLabel, entries: [] }
   const providers = new Map<string, ModelGroup>()
   const query = search.trim()
+  const visibleModels = modelVisibilityFilter ? models.filter(modelVisibilityFilter) : models
   const options =
-    value && !models.some((model) => model.id === value) ? [{ id: value, name: value }, ...models] : models
+    value &&
+    (!modelVisibilityFilter || modelVisibilityFilter({ id: value, name: value })) &&
+    !visibleModels.some((model) => model.id === value)
+      ? [{ id: value, name: value }, ...visibleModels]
+      : visibleModels
   for (const model of followCliLabel ? [undefined, ...options] : options) {
     const gateway = model?.source === 'gateway'
     const groupLabel = gateway ? (model.group ?? ungroupedLabel) : officialLabel

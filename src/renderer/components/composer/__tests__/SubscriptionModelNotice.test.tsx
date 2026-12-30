@@ -1,3 +1,4 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -80,6 +81,7 @@ const freeCherryModel = model('cherryai', 'free-qwen')
 
 beforeEach(() => {
   vi.clearAllMocks()
+  MockUseCacheUtils.resetMocks()
   plans.isPlansReady = true
   plans.activePaid = {
     id: 'pro',
@@ -144,7 +146,12 @@ describe('SubscriptionModelNotice', () => {
     ['there is no paid plan', () => (plans.activePaid = undefined), {}],
     ['the plans are not fresh', () => (plans.isPlansReady = false), {}],
     ['the latest reply has no qualifying failure', () => undefined, { providerFailed: false }],
-    ['the composer already uses a subscription model', () => undefined, { currentModel: subscriptionModel }]
+    ['the composer already uses a subscription model', () => undefined, { currentModel: subscriptionModel }],
+    [
+      'the user has hidden CherryAI models in selectors',
+      () => MockUseCacheUtils.setPersistCacheValue('ui.model_selector.cherryai_hidden', true),
+      {}
+    ]
   ])('stays hidden when %s', (_case, arrange, props) => {
     arrange()
     renderNotice(props)

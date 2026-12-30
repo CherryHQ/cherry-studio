@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Switch } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { useCherryAIModelVisibilityFilter } from '@renderer/components/cherryCloud/useCherryCloudModelSelectorData'
 import { type ModelSelectorFilter, ModelSelector } from '@renderer/components/ModelSelector'
 import { PermissionModeSelect } from '@renderer/components/PermissionModeOption'
 import { DialogModelTrigger } from '@renderer/components/resourceCatalog/dialogs/components/DialogFormFields'
@@ -197,11 +198,15 @@ function ModelPill({
   onSelect?: (model: Model) => void
 }) {
   const { t } = useTranslation()
+  // The shared CherryAI visibility rule hides built-in subscription / trial rows here
+  // too; each picker's own compatibility filter is retained via `filter`.
+  const cherryAIVisibilityFilter = useCherryAIModelVisibilityFilter()
   return (
     <ModelSelector
       multiple={false}
       value={model}
       filter={filter}
+      visibilityFilter={cherryAIVisibilityFilter}
       includeAgentOnlyModels={includeAgentOnlyModels}
       align="end"
       onSelect={(next) => {

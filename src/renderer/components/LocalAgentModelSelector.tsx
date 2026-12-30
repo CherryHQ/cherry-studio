@@ -13,6 +13,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { PortalContainerProvider, Selector, useSelectorLayout } from '@cherrystudio/ui'
+import { useCherryAILocalAgentModelVisibilityFilter } from '@renderer/components/cherryCloud/useCherryCloudModelSelectorData'
 import { groupLocalAgentModels } from '@renderer/components/localAgent/groupLocalAgentModels'
 import { LocalAgentModelAvatar } from '@renderer/components/localAgent/LocalAgentModelAvatar'
 import {
@@ -86,6 +87,7 @@ export function LocalAgentModelSelector({
   onSelect
 }: LocalAgentModelSelectorProps) {
   const { t } = useTranslation()
+  const modelVisibilityFilter = useCherryAILocalAgentModelVisibilityFilter()
   const classifiedError = error ? classifyLocalAgentError(error) : undefined
   const regionRestricted = classifiedError?.kind === 'region'
   const authenticationRequired = regionRestricted || classifiedError?.kind === 'authentication'
@@ -99,9 +101,14 @@ export function LocalAgentModelSelector({
     () => Object.fromEntries(MODEL_SELECTOR_TAGS.map((tag) => [tag, false])) as Record<ModelSelectorTag, boolean>
   )
   const listboxId = useId()
+  // Tags come from visible rows only, matching the conversation selector: a capability
+  // carried solely by a hidden CherryAI model must not stay selectable and empty the list.
   const availableTags = useMemo(
-    () => MODEL_SELECTOR_TAGS.filter((tag) => models.some((model) => model.tags?.includes(tag))),
-    [models]
+    () =>
+      MODEL_SELECTOR_TAGS.filter((tag) =>
+        models.some((model) => modelVisibilityFilter(model) && model.tags?.includes(tag))
+      ),
+    [models, modelVisibilityFilter]
   )
   const selectedTags = useMemo(() => availableTags.filter((tag) => tagSelection[tag]), [availableTags, tagSelection])
   const resetFocus = () => {
@@ -127,7 +134,8 @@ export function LocalAgentModelSelector({
       ungroupedLabel: t('models.group.ungrouped'),
       followCliLabel,
       search: searchText,
-      value
+      value,
+      modelVisibilityFilter
     })
     for (const { key, label, entries } of groups) {
       const visible = selectedTags.length
@@ -148,7 +156,18 @@ export function LocalAgentModelSelector({
       }
     }
     return { rows, items, optionIndexes }
-  }, [disabled, followCliLabel, models, open, searchText, selectedTags, sourceRestrictions, t, value])
+  }, [
+    disabled,
+    followCliLabel,
+    modelVisibilityFilter,
+    models,
+    open,
+    searchText,
+    selectedTags,
+    sourceRestrictions,
+    t,
+    value
+  ])
   const selectedKey = value ? `model:${value}` : 'follow-cli'
   const activeKey = items.some(({ key }) => key === focusedKey)
     ? focusedKey
