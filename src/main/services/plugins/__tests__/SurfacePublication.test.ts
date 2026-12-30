@@ -518,3 +518,28 @@ it('admits a subset of owner-provided version controls and rejects ambiguous or 
   ])
     expect(surfaceDeclaration.safeParse(invalid).success).toBe(false)
 })
+
+it('keeps compact badges single-line and binds a composed row only to its current revision', async () => {
+  const { publication, read } = fixture()
+  const data = snapshot(42)
+  const title = { type: 'Text' as const, id: 'title', props: { text: 'Report', lineClamp: 2 as const } }
+  read.mockResolvedValueOnce({
+    ...data,
+    badge: { label: 'Ready', tone: 'success', content: { elements: [title] } },
+    summary: {
+      elements: [
+        { type: 'Button', id: 'row-42', children: ['row'], props: { label: 'Report ready', actionRef: 'pr-42' } },
+        { type: 'Grid', id: 'row', props: { columns: 1 }, children: ['title'] },
+        title
+      ]
+    }
+  })
+  const first = await publication.read(windowA, scope, signal)
+  expect(first.badge).toEqual({ label: 'Ready', tone: 'success' })
+  await expect(publication.resolve(windowA, first.revision, 'pr-42', signal)).resolves.toMatchObject({
+    target: { number: 42 }
+  })
+  await publication.read(windowA, scope, signal)
+  await expect(publication.resolve(windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
+  publication.dispose()
+})

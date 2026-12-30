@@ -8,7 +8,7 @@ interface Children {
 
 export interface Widget extends Children {
   type: string
-  props: { id: string; children?: unknown; onClick?: () => void }
+  props: { id?: string; children?: unknown; onClick?: () => void }
 }
 
 function remove(parent: Children, child: Widget) {

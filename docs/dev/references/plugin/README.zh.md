@@ -113,7 +113,7 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 ### 可交互的插件插槽
 
-如需本地筛选，文档应与 `viewProps.summary` 或 `viewProps.header` 一起返回。[GitHub 构建配置](../../../../plugins/github/vite.config.ts)把 TSX、React、匹配的 `react-reconciler` 和 [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) 打包在一起。局部 `onClick` 只影响当前挂载实例。宿主按文档绘制业务按钮，要求 ID、标签和 `actionRef` 与文档一致。
+如需本地筛选，文档应与 `viewProps.summary` 或 `viewProps.header` 一起返回。[GitHub 构建配置](../../../../plugins/github/vite.config.ts)把 TSX、React、匹配的 `react-reconciler` 和 [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) 打包在一起。局部 `onClick` 只影响当前挂载实例。业务按钮的 ID、标签和 `actionRef` 必须与服务端文档一致。省略子节点即可复用[服务端布局](../../../../packages/plugin-sdk/README.md#author-a-genui-document)。重新分组时，必须保留所有内容及其顺序。
 
 `pnpm plugin:schemas <directory>` 生成的契约同时适用于静态包和交互包。所有官方包都要声明 `native.server`。使用 Worker 时，还要在 `hostAccess` 中请求 `ui.worker`，将 `workers.protocol` 设为 `1`，并为各贡献 ID 声明独立模块，路径为 `./com.cherryai.studio/workers/summary.mjs` 或 `./com.cherryai.studio/workers/header.mjs`。
 
