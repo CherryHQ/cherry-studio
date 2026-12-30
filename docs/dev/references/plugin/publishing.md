@@ -8,6 +8,7 @@ sources:
   - scripts/official-plugins/release.ts
   - scripts/official-plugins/reproduce.ts
   - src/main/features/plugins/package/official/distribution.json
+  - src/main/features/plugins/package/official/runtime.ts
   - src/main/features/plugins/package/official/trust.ts
   - src/main/features/plugins/package/official/OfficialActivation.ts
   - src/main/features/plugins/package/official/OfficialInstaller.ts
@@ -33,6 +34,8 @@ The npm and catalog jobs each check the public key against the [host pin](../../
 ## Check compatibility
 
 Declare required desktop and SDK ranges and `hostAccess` in `extensions.com.cherryai.studio`. The CLI and host validate these offline, including whether each range admits a version. The official extension accepts the canonical `schema-v1.<minor>.<patch>` tag URL. Keep optional metadata in sibling namespaces. Register actions and providers in `setup(ctx)`. Changing an action or page within existing APIs needs only a plugin release. A new host API or slot needs a supporting desktop and an appropriate minimum version.
+
+For official plugins, [Preview builds](../../../../.github/workflows/preview-release.yml) use the base desktop version to check `engines.cherry` during discovery, download and installation. For example, `2.2.12-preview-72357f3` checks as `2.2.12`. Other prerelease versions keep their full version string.
 
 ## Prepare the plugin page
 

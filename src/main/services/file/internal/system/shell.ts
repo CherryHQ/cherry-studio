@@ -6,6 +6,8 @@
  * message on failure, so we treat any non-empty return as a failure.
  */
 
+import path from 'node:path'
+
 import { shell } from 'electron'
 
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -18,5 +20,6 @@ export async function open(target: AbsoluteFilePath): Promise<void> {
 }
 
 export async function showInFolder(target: AbsoluteFilePath): Promise<void> {
-  shell.showItemInFolder(target)
+  const resolvedTarget = process.platform === 'win32' ? path.win32.normalize(target) : target
+  shell.showItemInFolder(resolvedTarget)
 }
