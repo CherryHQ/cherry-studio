@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import type { MessageListItem } from '../../types'
+import { createStableAnchorMessagesCache, stableAnchorMessages } from '../../utils/stableAnchorMessages'
 import MessageAnchorLine from '../MessageAnchorLine'
 
 const partsMap: Record<string, CherryMessagePart[]> = {}
@@ -430,6 +431,34 @@ describe('MessageAnchorLine', () => {
       expect(queryByText('Off-path sibling reply')).not.toBeInTheDocument()
     })
 
+    // Catches the rail previewing a task run's report text, which the transcript replaces with its marker.
+    it('previews a report turn by its marker and the relay reply', () => {
+      restoreGeometry = installRailGeometry({ scrollHeight: RAIL_VIEWPORT_PX, clientHeight: RAIL_VIEWPORT_PX }).restore
+      const animationFrame = installDeferredAnimationFrame()
+      const scheduledRunReport = {
+        taskId: 'task-1',
+        taskName: 'Digest',
+        runId: 'run-1',
+        firedAt: '2026-12-14T08:00:00.000Z'
+      }
+      partsMap['user-2'] = [
+        { type: 'data-scheduled-run-report', data: { ...scheduledRunReport, report: 'Raw report for the Agent' } }
+      ]
+      partsMap['assistant-2'] = [textPart('Relayed summary')]
+      const withReport = stableAnchorMessages(
+        messages.map((message) => (message.id === 'user-2' ? { ...message, scheduledRunReport } : message)),
+        createStableAnchorMessagesCache()
+      )
+      const { container, getByText, queryByText } = renderRail({ messages: withReport })
+
+      fireEvent.mouseMove(container.firstElementChild as HTMLElement, { clientY: tickCenterOf5(1) })
+      animationFrame.flushNext()
+
+      expect(getByText('agent.session_delivery.scheduled_run.label Digest')).toBeInTheDocument()
+      expect(getByText('Relayed summary')).toBeInTheDocument()
+      expect(queryByText('Raw report for the Agent')).not.toBeInTheDocument()
+    })
+
     it('falls back to the first assistant when no member carries the branch flag', () => {
       restoreGeometry = installRailGeometry({ scrollHeight: RAIL_VIEWPORT_PX, clientHeight: RAIL_VIEWPORT_PX }).restore
       const animationFrame = installDeferredAnimationFrame()
@@ -706,6 +735,37 @@ describe('MessageAnchorLine', () => {
       animationFrame.flushNext()
 
       expect(strip.scrollTop).toBe(40)
+    })
+
+    it('skips strip scrollHeight reads on mount and append while turns fit inside the rail viewport', () => {
+      restoreGeometry = installRailGeometry({ scrollHeight: 50, clientHeight: RAIL_VIEWPORT_PX }).restore
+      const readScrollHeight = vi.fn(() => 50)
+      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+        configurable: true,
+        get: readScrollHeight
+      })
+
+      const initial = makeTurnMessages(5)
+      const { rerender } = renderRail({ messages: initial })
+      expect(readScrollHeight).not.toHaveBeenCalled()
+
+      rerender(rail({ messages: makeTurnMessages(8) }))
+      expect(readScrollHeight).not.toHaveBeenCalled()
+    })
+
+    it('measures an overflowing strip scrollHeight once on initial mount instead of twice', () => {
+      restoreGeometry = installRailGeometry({ scrollHeight: 400, clientHeight: RAIL_VIEWPORT_PX }).restore
+      const readScrollHeight = vi.fn(() => 400)
+      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+        configurable: true,
+        get: readScrollHeight
+      })
+
+      const { container } = renderRail({ messages: makeTurnMessages(40) })
+      const strip = container.querySelector<HTMLElement>('.overflow-y-auto')!
+
+      expect(strip.scrollTop).toBe(400 - RAIL_VIEWPORT_PX)
+      expect(readScrollHeight).toHaveBeenCalledTimes(1)
     })
   })
 })

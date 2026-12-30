@@ -372,7 +372,7 @@ describe('local agents on migrated SQLite', () => {
       agentId: agent.id,
       workspace: { type: 'system' }
     })
-    expect(() => agentService.updateAgent(agent.id, { configuration: { heartbeat_enabled: true } })).toThrow(
+    expect(() => agentService.updateAgent(agent.id, { configuration: { scheduler_enabled: true } })).toThrow(
       'own their model'
     )
     expect(() => agentSessionService.setWorkspace(session.id, { type: 'system' })).not.toThrow()

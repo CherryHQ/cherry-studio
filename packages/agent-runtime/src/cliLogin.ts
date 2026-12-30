@@ -11,6 +11,14 @@ const URL_PATTERN = /https?:\/\/[^\s"'<>)\]]+/
 const LABELED_DEVICE_CODE_PATTERN =
   /(?:verification\s+code|one-time\s+code|enter(?:\s+the)?\s+code|code)\s*[:：]\s*([A-Z0-9]{4,}(?:-[A-Z0-9]{3,})+|[A-Z0-9]{6,10})/i
 const HYPHENATED_DEVICE_CODE_PATTERN = /\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/
+const OUTPUT_TAIL_CHARS = 4000
+
+function keepOutputTail(text: string): string {
+  const start = Math.max(0, text.length - OUTPUT_TAIL_CHARS)
+  const first = text.charCodeAt(start)
+  // A low surrogate at the cut starts mid-pair; drop it so the cached tail stays well-formed UTF-16.
+  return text.slice(start + (start > 0 && first >= 0xdc00 && first <= 0xdfff ? 1 : 0))
+}
 
 export function extractAuthPrompt(rawText: string): CliAuthPrompt {
   const clean = stripVTControlCharacters(rawText)
@@ -46,7 +54,7 @@ export async function runCliLogin(
   let previous: CliAuthPrompt = {}
   const onOutput = (chunk: string) => {
     if (signal.aborted) return
-    recentOutput = (recentOutput + chunk).slice(-4000)
+    recentOutput = keepOutputTail(recentOutput + chunk)
     const next = extractAuthPrompt(recentOutput)
     const prompt = { url: next.url ?? previous.url, code: next.code ?? previous.code }
     if (prompt.url !== previous.url || prompt.code !== previous.code) {

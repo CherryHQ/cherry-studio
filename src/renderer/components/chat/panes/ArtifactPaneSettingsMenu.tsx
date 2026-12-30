@@ -50,6 +50,72 @@ export function useFilePaneSettings() {
   return useMultiplePreferences(FILE_PANE_SETTING_KEYS)
 }
 
+export function ArtifactPaneSettingsMenuItems({ wordWrapUnavailable = false }: { wordWrapUnavailable?: boolean }) {
+  const { t } = useTranslation()
+  const [settings, setSettings] = useFilePaneSettings()
+
+  return (
+    <>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger inset>{t('agent.preview_pane.settings.tree_position')}</DropdownMenuSubTrigger>
+        <DropdownMenuPortal>
+          <DropdownMenuSubContent>
+            <DropdownMenuRadioGroup
+              value={settings.treePosition}
+              onValueChange={(value) => void setSettings({ treePosition: value === 'right' ? 'right' : 'left' })}>
+              <DropdownMenuRadioItem value="left">{t('agent.preview_pane.settings.tree_left')}</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="right">{t('agent.preview_pane.settings.tree_right')}</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuPortal>
+      </DropdownMenuSub>
+      {TOGGLE_GROUPS.map((group, index) => (
+        <Fragment key={index}>
+          <DropdownMenuSeparator />
+          {group.map(({ key, label }) => {
+            const unavailable = key === 'wordWrap' && wordWrapUnavailable
+            return (
+              <DropdownMenuCheckboxItem
+                key={key}
+                checked={unavailable ? false : settings[key]}
+                disabled={unavailable}
+                onCheckedChange={(checked) => void setSettings({ [key]: checked === true })}
+                // Keep the menu open so several options can be flipped in a row.
+                onSelect={(event) => event.preventDefault()}>
+                <span className="flex flex-col">
+                  {t(label)}
+                  {unavailable ? (
+                    <span className="text-xs text-muted-foreground">
+                      {t('agent.preview_pane.settings.word_wrap_unavailable')}
+                    </span>
+                  ) : null}
+                </span>
+              </DropdownMenuCheckboxItem>
+            )
+          })}
+        </Fragment>
+      ))}
+      <DropdownMenuSeparator />
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger inset>{t('agent.preview_pane.settings.tab_size')}</DropdownMenuSubTrigger>
+        <DropdownMenuPortal>
+          <DropdownMenuSubContent>
+            <DropdownMenuRadioGroup
+              value={String(settings.tabSize)}
+              onValueChange={(value) => void setSettings({ tabSize: Number(value) })}>
+              {TAB_SIZES.map((size) => (
+                <DropdownMenuRadioItem key={size} value={String(size)}>
+                  {size}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuPortal>
+      </DropdownMenuSub>
+    </>
+  )
+}
+
 export function ArtifactPaneSettingsMenu({
   buttonClassName,
   wordWrapUnavailable = false
@@ -59,7 +125,6 @@ export function ArtifactPaneSettingsMenu({
   wordWrapUnavailable?: boolean
 }) {
   const { t } = useTranslation()
-  const [settings, setSettings] = useFilePaneSettings()
 
   return (
     <DropdownMenu>
@@ -76,64 +141,7 @@ export function ArtifactPaneSettingsMenu({
         </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger inset>{t('agent.preview_pane.settings.tree_position')}</DropdownMenuSubTrigger>
-          <DropdownMenuPortal>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup
-                value={settings.treePosition}
-                onValueChange={(value) => void setSettings({ treePosition: value === 'right' ? 'right' : 'left' })}>
-                <DropdownMenuRadioItem value="left">{t('agent.preview_pane.settings.tree_left')}</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="right">
-                  {t('agent.preview_pane.settings.tree_right')}
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuPortal>
-        </DropdownMenuSub>
-        {TOGGLE_GROUPS.map((group, index) => (
-          <Fragment key={index}>
-            <DropdownMenuSeparator />
-            {group.map(({ key, label }) => {
-              const unavailable = key === 'wordWrap' && wordWrapUnavailable
-              return (
-                <DropdownMenuCheckboxItem
-                  key={key}
-                  checked={unavailable ? false : settings[key]}
-                  disabled={unavailable}
-                  onCheckedChange={(checked) => void setSettings({ [key]: checked === true })}
-                  // Keep the menu open so several options can be flipped in a row.
-                  onSelect={(event) => event.preventDefault()}>
-                  <span className="flex flex-col">
-                    {t(label)}
-                    {unavailable ? (
-                      <span className="text-xs text-muted-foreground">
-                        {t('agent.preview_pane.settings.word_wrap_unavailable')}
-                      </span>
-                    ) : null}
-                  </span>
-                </DropdownMenuCheckboxItem>
-              )
-            })}
-          </Fragment>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger inset>{t('agent.preview_pane.settings.tab_size')}</DropdownMenuSubTrigger>
-          <DropdownMenuPortal>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup
-                value={String(settings.tabSize)}
-                onValueChange={(value) => void setSettings({ tabSize: Number(value) })}>
-                {TAB_SIZES.map((size) => (
-                  <DropdownMenuRadioItem key={size} value={String(size)}>
-                    {size}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuPortal>
-        </DropdownMenuSub>
+        <ArtifactPaneSettingsMenuItems wordWrapUnavailable={wordWrapUnavailable} />
       </DropdownMenuContent>
     </DropdownMenu>
   )

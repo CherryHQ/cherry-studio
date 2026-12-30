@@ -21,12 +21,18 @@ import {
   findLocalDefaultNonPlanOption,
   isUnifiedLocalPermissionMode,
   localAgentConfigOptions,
+  localAgentModeOptions,
   resolveUnifiedLocalPermissionModes
 } from '@renderer/utils/agent/localAgentLabels'
 import { getErrorMessage } from '@renderer/utils/error'
 import { isAgentFullAccessMode } from '@shared/ai/agentPermissionMode'
 
-type PermissionMenuCard = PermissionModeCard & { value: string; nativeName?: string; nativeDescription?: string }
+type PermissionMenuCard = PermissionModeCard & {
+  value: string
+  nativeName?: string
+  nativeDescription?: string
+  searchAliases?: string[]
+}
 
 type PermissionModeContext = ToolRenderContext<readonly [], readonly []>
 type LocalConfigChange = { id: string; currentValue: string | boolean; value: string | boolean }
@@ -43,8 +49,8 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   const presetId = localPermission?.providerId ? localPermission.presetId : agent?.localRuntime?.presetId
 
   const unifiedLocalMode = useMemo(
-    () => (isLocal ? resolveUnifiedLocalPermissionModes(localPermission?.mode, t) : undefined),
-    [isLocal, localPermission?.mode, t]
+    () => (isLocal ? resolveUnifiedLocalPermissionModes(localPermission?.mode, t, presetId) : undefined),
+    [isLocal, localPermission?.mode, t, presetId]
   )
 
   const savedMode = agent?.configuration?.permission_mode
@@ -58,7 +64,8 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
     if (!isLocal) return getPermissionModeCards(agent?.type).map((card) => ({ ...card, value: card.mode }))
     if (!unifiedLocalMode) return []
     const canonicalByMode = new Map(getPermissionModeCards(undefined).map((card) => [card.mode, card]))
-    return unifiedLocalMode.options.flatMap<PermissionMenuCard>(({ canonicalMode, value, name, description }) => {
+    return unifiedLocalMode.options.flatMap<PermissionMenuCard>((option) => {
+      const { canonicalMode, value, name, description, searchAliases } = option
       const card = canonicalByMode.get(canonicalMode)
       if (!card) return []
       if (localHost && card.mode === 'bypassPermissions') {
@@ -72,7 +79,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
           }
         ]
       }
-      return [{ ...card, value, nativeName: name, nativeDescription: description }]
+      return [{ ...card, value, nativeName: name, nativeDescription: description, searchAliases }]
     })
   }, [agent?.type, isLocal, localHost, unifiedLocalMode])
   const planCard = permissionModeCards.find((card) => card.mode === 'plan')
@@ -135,9 +142,14 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   }, [localPermission?.options])
 
   const modeCard = permissionModeCards.find((card) => card.value === currentValue)
-  const workflowName = localPermission?.mode?.options.find(
-    ({ value, workflowOnly }) => value === currentValue && workflowOnly
-  )?.name
+  // Several native policies can share one selectable permission. Keep the actual policy in the tooltip.
+  const localMode = localPermission?.mode
+  const currentOptionName =
+    !modeCard && localMode
+      ? localAgentModeOptions(localMode, t, presetId).find(
+          ({ value, workflowOnly }) => value === currentValue && (workflowOnly || localMode.nativePermissionNames)
+        )?.name
+      : undefined
   const connectionStatus = localPermission?.unavailable
     ? t(localPermission.connecting ? 'common.loading' : 'local_agents.configuration_read_only')
     : undefined
@@ -145,7 +157,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
     ? t('common.loading')
     : modeCard
       ? (modeCard.nativeName ?? t(modeCard.titleKey, modeCard.titleFallback))
-      : (connectionStatus ?? workflowName ?? '')
+      : (connectionStatus ?? currentOptionName ?? '')
   const launcherLabel = t('agent.settings.permissionMode.title', 'Permission Mode')
   const launcherTooltip = tooltipTitle ? `${launcherLabel} · ${tooltipTitle}` : launcherLabel
   const disabledReason = isDisabled
@@ -194,6 +206,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
           id: `local-option:${option.id}:${item.value}`,
           kind: 'command' as const,
           label: item.name,
+          searchAliases: 'searchAliases' in item ? item.searchAliases : undefined,
           description: 'description' in item ? (item.description ?? undefined) : undefined,
           icon: null,
           active: item.value === option.currentValue,
@@ -226,6 +239,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
             // label/description are React nodes, which yield no searchable text — provide it explicitly.
             searchAliases: getQuickPanelSearchAliases(t, card.titleKey, [
               card.nativeName ?? t(card.titleKey, card.titleFallback),
+              ...(card.searchAliases ?? []),
               description ?? ''
             ]),
             description: description && (

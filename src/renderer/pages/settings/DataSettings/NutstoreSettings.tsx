@@ -7,6 +7,7 @@ import { type FileStat } from 'webdav'
 
 import { Button, Input, RowFlex, WarnTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import {
   SettingDivider,
   SettingGroup,
@@ -35,7 +36,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 
-import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
+import { BackupIntervalRow, BackupRetentionRow, BackupSyncStartRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsFirstGroupClassName,
   dataSettingsActionsClassName,
@@ -56,10 +57,10 @@ const NutstoreSettings: FC = () => {
   const [nutstorePath, setNutstorePath] = usePreference('data.backup.nutstore.path')
   const [nutstoreSkipBackupFile, setNutstoreSkipBackupFile] = usePreference('data.backup.nutstore.skip_backup_file')
   const [nutstoreSyncInterval, setNutstoreSyncInterval] = usePreference('data.backup.nutstore.sync_interval')
+  const [nutstoreSyncStart, setNutstoreSyncStart] = usePreference('data.backup.nutstore.sync_start')
   const [nutstoreToken, setNutstoreToken] = usePreference('data.backup.nutstore.token')
 
   const [nutstoreUsername, setNutstoreUsername] = useState<string | undefined>(undefined)
-  const [nutstorePass, setNutstorePass] = useState<string | undefined>(undefined)
   // const [storagePath, setStoragePath] = useState<string | undefined>(nutstorePath)
   const [checkConnectionLoading, setCheckConnectionLoading] = useState(false)
   const [nsConnected, setNsConnected] = useState<boolean>(false)
@@ -80,17 +81,16 @@ const NutstoreSettings: FC = () => {
       return
     }
 
-    void setNutstoreToken(nutstoreToken)
+    await setNutstoreToken(nutstoreToken).catch(() => toast.error(t('settings.vault.operationFailed')))
   }, [nutstoreSsoHandler, setNutstoreToken, t])
 
   useEffect(() => {
     async function decryptTokenEffect() {
       if (nutstoreToken) {
-        const decrypted = await ipcApi.request('nutstore.decrypt_token', nutstoreToken)
+        const decrypted = await ipcApi.request('nutstore.decrypt_token')
 
         if (decrypted) {
           setNutstoreUsername(decrypted.username)
-          setNutstorePass(decrypted.access_token)
           if (!nutstorePath) {
             void setNutstorePath('/cherry-studio')
             // setStoragePath('/cherry-studio')
@@ -98,7 +98,7 @@ const NutstoreSettings: FC = () => {
         }
       }
     }
-    void decryptTokenEffect()
+    void decryptTokenEffect().catch(() => setNutstoreUsername(''))
   }, [nutstoreToken, setNutstorePath, nutstorePath])
 
   const handleLayout = useCallback(async () => {
@@ -108,12 +108,21 @@ const NutstoreSettings: FC = () => {
       content: t('settings.data.nutstore.logout.content')
     })
     if (confirmedLogout) {
-      void setNutstoreToken('')
-      void setNutstorePath('')
-      await setNutstoreAutoSync(false)
-      setNutstoreUsername('')
+      try {
+        await preferenceService.setMultiple(
+          {
+            'data.backup.nutstore.token': null as unknown as string,
+            'data.backup.nutstore.path': '',
+            'data.backup.nutstore.auto_sync': false
+          },
+          { optimistic: false }
+        )
+        setNutstoreUsername('')
+      } catch {
+        toast.error(t('settings.vault.operationFailed'))
+      }
     }
-  }, [setNutstorePath, setNutstoreToken, setNutstoreAutoSync, t])
+  }, [t])
 
   const handleCheckConnection = async () => {
     if (!nutstoreToken) return
@@ -162,17 +171,9 @@ const NutstoreSettings: FC = () => {
       return
     }
 
-    const result = await ipcApi.request('nutstore.decrypt_token', nutstoreToken)
-
-    if (!result) {
-      return
-    }
-
     const targetPath = await NutstorePathPopup.show({
       ls: async (target: string) => {
-        const { username, access_token } = result
-        const token = window.btoa(`${username}:${access_token}`)
-        const items = await ipcApi.request('nutstore.get_directory_contents', { token, path: target })
+        const items = await ipcApi.request('nutstore.get_directory_contents', { path: target })
         return items.map(fileStatToStatModel)
       },
       mkdirs: async (path) => {
@@ -324,6 +325,12 @@ const NutstoreSettings: FC = () => {
           onChange={onSyncIntervalChange}
           disabled={!isLogin}
         />
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <BackupSyncStartRow
+          value={nutstoreSyncStart}
+          onChange={(value) => void setNutstoreSyncStart(value)}
+          disabled={!isLogin || nutstoreSyncInterval === 0}
+        />
         {isLogin && nutstoreAutoSync && nutstoreSyncInterval > 0 && (
           <>
             <SettingDivider className={settingsFlatDividerClassName} />
@@ -366,7 +373,6 @@ const NutstoreSettings: FC = () => {
         webdavConfig={{
           webdavHost: NUTSTORE_HOST,
           webdavUser: nutstoreUsername,
-          webdavPass: nutstorePass,
           webdavPath: nutstorePath
         }}
         restoreMethod={restoreFromNutstore}

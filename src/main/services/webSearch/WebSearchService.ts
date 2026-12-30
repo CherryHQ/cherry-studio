@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { TraceMethod } from '@main/ai/observability'
 import { isAbortError } from '@main/utils/error'
@@ -49,6 +50,15 @@ type PreparedWebSearchContext = {
 }
 
 export class WebSearchService {
+  async syncDeepSeekKeys() {
+    const apiKeys = providerService.getApiKeysForRuntime('deepseek', { enabled: true }).map((entry) => entry.key)
+    if (!apiKeys.length) throw new Error('No enabled DeepSeek key')
+    const prefs = application.get('PreferenceService')
+    const name = 'chat.web_search.provider_overrides'
+    const overrides = prefs.get(name)
+    await prefs.set(name, { ...overrides, deepseek: { ...overrides.deepseek, apiKeys } })
+  }
+
   // Singleton-scoped state preserves API key rotation across calls.
   private readonly apiKeyRotationState = new ApiKeyRotationState()
 

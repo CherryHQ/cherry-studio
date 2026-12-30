@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { app, session } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -11,6 +12,7 @@ import type * as ProcessRunner from '@main/utils/processRunner'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { LocalAgentWebUiService } from '../LocalAgentWebUiService'
+import { ProcessManager } from '../process'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -56,8 +58,8 @@ vi.mock('@main/utils/processRunner', async (importOriginal) => {
           res.end('<html>Agent Web UI</html>');
         }).listen(port, '127.0.0.1', () => {
           if (args.includes('web')) {
-            process.stdout.write('Kimi server: http://127.0.0.1:' + port + '/#token=');
-            setTimeout(() => process.stdout.write(token + '\\n'), 20);
+            process.stdout.write('Kimi server: http://127.0.0.1:' + port + '/#token=' + token.slice(0, 8));
+            setTimeout(() => process.stdout.write(token.slice(8) + ' (local)\\n'), 20);
           }
         });
       `,
@@ -69,11 +71,14 @@ vi.mock('@main/utils/processRunner', async (importOriginal) => {
   }
 })
 
+let manager: ProcessManager
 let home: string
 let service: LocalAgentWebUiService
 const config = { enabled: true, args: [], env: {} }
 beforeEach(async () => {
   BaseService.resetInstances()
+  manager = new ProcessManager()
+  MockApplicationUtils.setService('ProcessManager', manager)
   home = await mkdtemp(path.join(tmpdir(), 'agent-web-'))
   vi.mocked(application.getPath).mockReturnValue(home)
   service = new LocalAgentWebUiService()
@@ -82,6 +87,8 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await service._doStop()
+  await manager._doStop()
+  MockApplicationUtils.resetServices()
   await rm(home, { recursive: true, force: true })
 })
 
@@ -227,4 +234,15 @@ it('starts servers again after a lifecycle restart', async () => {
 
 it('rejects a preset without a supported Web UI', async () => {
   await expect(service.start({ ...config, presetId: 'claude' })).rejects.toThrow('Unsupported Web UI agent')
+})
+
+it('retires all remaining Web UI ports and credentials on manager shutdown', async () => {
+  const [kimi, opencode] = await Promise.all(
+    ['kimi', 'opencode'].map((presetId) => service.start({ ...config, presetId }))
+  )
+  await manager._doStop()
+  await expect(fetch(kimi.url!)).rejects.toThrow()
+  await expect(fetch(opencode.url!)).rejects.toThrow()
+  expect(webviewCredentials(opencode.url!)).toBeUndefined()
+  await expect(service.openUrl('kimi')).rejects.toThrow('Web UI is not running')
 })

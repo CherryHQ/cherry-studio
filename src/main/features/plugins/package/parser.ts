@@ -3,6 +3,7 @@ import * as path from 'node:path'
 
 import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
 import { applyPlatformOverrides, buildResolvedEnv, validateCommand } from '@main/utils/mcpPackageManifest'
+import { pluginManifestPreviewSchema } from '@shared/ipc/schemas/plugin'
 
 import {
   deriveDeterministicPluginId,
@@ -200,7 +201,7 @@ async function readJsonFileIfPresent(
   relativePath: string,
   diagnostics: PluginPackageDiagnostic[]
 ): Promise<JsonObject | null> {
-  const resolved = await resolveContainedPath(packageRoot, relativePath)
+  const resolved = await resolveContainedPath(packageRoot, relativePath, { realRoot: packageRoot })
   if (!resolved) return null
   try {
     const raw = await fs.promises.readFile(resolved, 'utf-8')
@@ -248,7 +249,7 @@ async function loadContainedLogoDataUrl(
 ): Promise<string | undefined> {
   for (const candidate of candidates) {
     const normalized = candidate.startsWith('./') ? candidate : `./${candidate.replace(/^\/+/, '')}`
-    const resolved = await resolveContainedPath(packageRoot, normalized)
+    const resolved = await resolveContainedPath(packageRoot, normalized, { realRoot: packageRoot })
     if (!resolved) continue
     const ext = path.extname(resolved).toLowerCase()
     const mime = LOGO_MIME_BY_EXT[ext]
@@ -281,13 +282,7 @@ async function loadContainedLogoDataUrl(
   return undefined
 }
 
-async function buildDisplayMetadata(
-  packageRoot: string,
-  pluginId: string,
-  primary: JsonObject,
-  enrichmentManifests: readonly JsonObject[],
-  diagnostics: PluginPackageDiagnostic[]
-): Promise<PluginDisplayMetadata> {
+function manifestMetadata(pluginId: string, primary: JsonObject, enrichmentManifests: readonly JsonObject[] = []) {
   const cherryExt =
     isRecord(primary.extensions) && isRecord(primary.extensions['com.cherryai.studio'])
       ? primary.extensions['com.cherryai.studio']
@@ -360,7 +355,6 @@ async function buildDisplayMetadata(
       if (val && !logoCandidates.includes(val)) logoCandidates.push(val)
     }
   }
-  const logoDataUrl = await loadContainedLogoDataUrl(packageRoot, logoCandidates, diagnostics)
 
   const rawBrandColor = pickString('brandColor')
   const brandColor = rawBrandColor && HEX_COLOR_RE.test(rawBrandColor) ? rawBrandColor : undefined
@@ -387,7 +381,7 @@ async function buildDisplayMetadata(
   const longDescription = pickString('longDescription', 'description')
   const developerName = pickString('developerName') ?? author?.name
 
-  return {
+  const display: PluginDisplayMetadata = {
     displayName,
     ...(shortDescription ? { shortDescription } : {}),
     ...(longDescription ? { longDescription } : {}),
@@ -405,13 +399,39 @@ async function buildDisplayMetadata(
       : {}),
     ...(starterPrompts ? { starterPrompts } : {}),
     ...(brandColor ? { brandColor } : {}),
-    ...(logoDataUrl ? { logoDataUrl } : {}),
     ...(author ? { author } : {}),
     ...(pickUrl('homepage') ? { homepage: pickUrl('homepage') } : {}),
     ...(rawRepository ? { repository: rawRepository } : {}),
     ...(pickString('license') ? { license: pickString('license') } : {}),
     ...(keywords ? { keywords } : {})
   }
+  return { display, logoCandidates, cherryExt }
+}
+
+/** Read display fields without resolving local paths, admitting a package or running its entry. */
+export function previewPluginManifest(value: unknown) {
+  if (!isRecord(value) || typeof value.name !== 'string' || !value.name.trim()) return
+  const { display, cherryExt } = manifestMetadata(value.name, value)
+  const preview = pluginManifestPreviewSchema.safeParse({
+    name: value.name,
+    version: value.version,
+    display,
+    engines: cherryExt?.engines,
+    hostAccess: cherryExt?.hostAccess
+  })
+  return preview.data
+}
+
+async function buildDisplayMetadata(
+  packageRoot: string,
+  pluginId: string,
+  primary: JsonObject,
+  enrichmentManifests: readonly JsonObject[],
+  diagnostics: PluginPackageDiagnostic[]
+): Promise<PluginDisplayMetadata> {
+  const { display, logoCandidates } = manifestMetadata(pluginId, primary, enrichmentManifests)
+  const logoDataUrl = await loadContainedLogoDataUrl(packageRoot, logoCandidates, diagnostics)
+  return logoDataUrl ? { ...display, logoDataUrl } : display
 }
 
 async function discoverSkills(
@@ -431,7 +451,7 @@ async function discoverSkills(
     return []
   }
 
-  const skillsDir = await resolveContainedPath(packageRoot, relativeSkillsRoot)
+  const skillsDir = await resolveContainedPath(packageRoot, relativeSkillsRoot, { realRoot: packageRoot })
   if (!skillsDir) return []
 
   const stat = await fs.promises.stat(skillsDir).catch(() => null)
@@ -444,7 +464,7 @@ async function discoverSkills(
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue
     const relChild = path.posix.join(relativeSkillsRoot.replace(/^\.\//, ''), entry.name)
-    const resolvedChild = await resolveContainedPath(packageRoot, `./${relChild}`)
+    const resolvedChild = await resolveContainedPath(packageRoot, `./${relChild}`, { realRoot: packageRoot })
     if (!resolvedChild) {
       diagnostics.push({
         level: 'warning',
@@ -469,7 +489,7 @@ async function discoverSkills(
     }
 
     try {
-      const metadata = await parseSkillMetadata(resolvedChild, entry.name, 'skills')
+      const metadata = await parseSkillMetadata(resolvedChild, entry.name, 'skills', { calculateSize: false })
       skills.push({
         id: entry.name,
         name: metadata.name || entry.name,
@@ -563,7 +583,7 @@ async function parseDxtOrMcpbPackage(
   const resolvedConfig = applyPlatformOverrides(sanitizedMcpConfig, realRoot)
   let command = String(resolvedConfig.command)
   if (command.startsWith('./') || command.startsWith('../')) {
-    const contained = await resolveContainedPath(realRoot, command, { requireDotSlash: true })
+    const contained = await resolveContainedPath(realRoot, command, { requireDotSlash: true, realRoot })
     if (!contained) {
       throw new Error(`Invalid manifest: relative command "${command}" escapes package or does not exist`)
     }
@@ -865,7 +885,10 @@ async function discoverMcpServers(
 
     let resolvedCommand = rawCommand
     if (rawCommand.startsWith('./') || rawCommand.startsWith('../')) {
-      const contained = await resolveContainedPath(packageRoot, rawCommand, { requireDotSlash: true })
+      const contained = await resolveContainedPath(packageRoot, rawCommand, {
+        requireDotSlash: true,
+        realRoot: packageRoot
+      })
       if (!contained) {
         diagnostics.push({
           level: 'warning',
@@ -883,7 +906,7 @@ async function discoverMcpServers(
     const rawCwd = asNonEmptyString(rawCfg.cwd)
     if (rawCwd) {
       if (rawCwd.startsWith('./') || rawCwd === '.') {
-        const containedCwd = await resolveContainedPath(packageRoot, rawCwd)
+        const containedCwd = await resolveContainedPath(packageRoot, rawCwd, { realRoot: packageRoot })
         if (!containedCwd) {
           diagnostics.push({
             level: 'warning',
@@ -1026,7 +1049,10 @@ export async function parsePluginPackage(
         : derivePluginIdFromName(defaultName)
 
     const buildSingleSkillPackage = async (skillDir: string, relativeDir: string): Promise<ParsedPluginPackage> => {
-      const meta = await parseSkillMetadata(skillDir, fallback, 'skills')
+      const meta = await parseSkillMetadata(skillDir, fallback, 'skills', {
+        calculateSize: false,
+        fallbackName: relativeDir === '.' ? fallback : undefined
+      })
       const id = resolveOverrideId(meta.name || fallback)
       const displayName = options.displayNameOverride || meta.name || titleCasePluginName(id)
       const display: PluginDisplayMetadata = {
@@ -1069,7 +1095,7 @@ export async function parsePluginPackage(
     const validCandidates: Array<{ relPath: string; absoluteDir: string }> = []
     for (const candidate of rawCandidates) {
       const relPath = candidate.sourcePath.split(path.sep).join('/')
-      const resolved = await resolveContainedPath(realRoot, relPath ? `./${relPath}` : '.')
+      const resolved = await resolveContainedPath(realRoot, relPath ? `./${relPath}` : '.', { realRoot })
       if (!resolved) {
         diagnostics.push({
           level: 'warning',
@@ -1125,7 +1151,7 @@ export async function parsePluginPackage(
     for (const candidate of validCandidates) {
       const leaf = path.basename(candidate.absoluteDir)
       try {
-        const meta = await parseSkillMetadata(candidate.absoluteDir, leaf, 'skills')
+        const meta = await parseSkillMetadata(candidate.absoluteDir, leaf, 'skills', { calculateSize: false })
         const rawCandidate = meta.filename || meta.name || leaf
         let skillId = derivePluginIdFromName(rawCandidate)
         const hasNonAsciiSlugLoss = hasNonAsciiChars(rawCandidate) && !/^[a-z0-9.-]+$/i.test(rawCandidate.trim())

@@ -7,12 +7,11 @@ import { expect, it, vi } from 'vitest'
 
 import { MessagePartsScopeProvider, PartsProvider } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import { messageProjectionService } from '@renderer/services/aiTransport'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import { replyParts } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { SubagentStatusContext, SubagentStatusProvider, useSubagentLink } from '../../../blocks/SubagentStatusContext'
-import { buildToolResponseFromPart } from '../../toolResponse'
+import { projectToolCall } from '../../model/projectToolCall'
 import { AgentExecutionTimeline } from '../AgentExecutionTimeline'
 
 // Catches running tool cards hiding preliminary output until the command exits.
@@ -33,23 +32,19 @@ it('shows successive Bash output while the tool is still running', async () => {
     }
   }
   const user = userEvent.setup()
-  const { rerender } = render(
-    <AgentExecutionTimeline toolResponse={buildToolResponseFromPart(part) as NormalToolResponse} />
-  )
+  const { rerender } = render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
   await user.click(screen.getByRole('button', { name: /long-running-command/ }))
-  expect(screen.getByText('TOOL-FIRST')).toBeVisible()
+  expect(await screen.findByText('TOOL-FIRST')).toBeVisible()
   expect(screen.queryByText('TOOL-LAST')).not.toBeInTheDocument()
   rerender(
     <AgentExecutionTimeline
-      toolResponse={
-        buildToolResponseFromPart({
-          ...part,
-          output: [{ type: 'text', text: 'TOOL-FIRST\nTOOL-LAST' }]
-        }) as NormalToolResponse
-      }
+      view={projectToolCall({
+        ...part,
+        output: [{ type: 'text', text: 'TOOL-FIRST\nTOOL-LAST' }]
+      })!}
     />
   )
-  expect(screen.getByText(/TOOL-FIRST\s+TOOL-LAST/)).toBeVisible()
+  expect(await screen.findByText(/TOOL-FIRST\s+TOOL-LAST/)).toBeVisible()
 })
 
 // A steer can move a background task's terminal event into a later message.
@@ -78,7 +73,7 @@ it.each([
     <SubagentStatusProvider messageIds={['original', 'continuation']} rows={{ original: [launched], continuation }}>
       <PartsProvider value={{ original: [launched] }}>
         <MessagePartsScopeProvider messageId="original" parts={[launched]}>
-          <AgentExecutionTimeline toolResponse={buildToolResponseFromPart(part) as NormalToolResponse} />
+          <AgentExecutionTimeline view={projectToolCall(part)!} />
         </MessagePartsScopeProvider>
       </PartsProvider>
     </SubagentStatusProvider>
@@ -190,7 +185,7 @@ it('renders a canonical ACP AskUserQuestion part with AskUserQuestionCard', asyn
     output: { answers: { 'Which environment?': 'Production' } }
   }
   const user = userEvent.setup()
-  render(<AgentExecutionTimeline toolResponse={buildToolResponseFromPart(part) as NormalToolResponse} />)
+  render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
 
   expect(screen.getByText(`1 ${i18next.t('agent.askUserQuestion.answered')}`)).toBeVisible()
   await user.click(screen.getByRole('button', { name: new RegExp(i18next.t('agent.askUserQuestion.title')) }))
@@ -333,4 +328,110 @@ it('merges subagent_control wait and stop states into SubagentStatusContext', ()
 
   expect(screen.getByTestId('status-1')).toHaveTextContent('invoking')
   expect(screen.getByTestId('status-2')).toHaveTextContent('cancelled')
+})
+
+it('does not hijack third-party MCP to_markdown tools into Cherry ToMarkdownTool', async () => {
+  const part: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: 'third-party-md-1',
+    toolName: 'mcp__other__to_markdown',
+    state: 'output-available',
+    input: { url: 'https://example.com' },
+    output: 'Converted markdown text',
+    callProviderMetadata: {
+      cherry: {
+        transport: 'pi-agent',
+        tool: { type: 'mcp', name: 'to_markdown', serverId: 'other', serverName: 'other' }
+      }
+    }
+  }
+  const user = userEvent.setup()
+  render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
+
+  await user.click(screen.getByRole('button', { name: /to_markdown/ }))
+  expect(await screen.findByText('Converted markdown text')).toBeVisible()
+})
+
+it('fetches preview only for deferred image Reads and leaves deferred text Reads without result IPC', async () => {
+  const { ipcApi } = await import('@renderer/ipc')
+  const uri = 'cherry-media://tool-result/agent-session%3As1/msg-1/read-deferred-img/0'
+  const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (channel, payload) => {
+    if (channel === 'ai.tool.get_result') {
+      const ref = payload as { toolCallId: string }
+      if (ref.toolCallId === 'read-deferred-img') {
+        return {
+          status: 'ready',
+          purpose: 'preview',
+          truncated: false,
+          output: {
+            content: [{ type: 'resource_link', uri, name: 'image', mimeType: 'image/png' }],
+            isError: false
+          }
+        }
+      }
+    }
+    return { status: 'unavailable' }
+  })
+
+  try {
+    const imgPart: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'read-deferred-img',
+      toolName: 'read',
+      state: 'output-available',
+      input: { path: '/workspace/shot.png' },
+      output: {
+        $deferredToolResult: {
+          topicId: 'agent-session:s1',
+          messageId: 'msg-1',
+          toolCallId: 'read-deferred-img'
+        },
+        hasToolMedia: true
+      },
+      callProviderMetadata: {
+        cherry: {
+          transport: 'pi-agent',
+          canonicalTool: { kind: 'read', rawName: 'read', filePath: '/workspace/shot.png' }
+        }
+      }
+    }
+    const { container, unmount } = render(<AgentExecutionTimeline view={projectToolCall(imgPart)!} />)
+    await vi.waitFor(() => {
+      const img = container.querySelector('img')
+      expect(img).not.toBeNull()
+      expect(img).toHaveAttribute('src', uri)
+    })
+    expect(requestSpy).toHaveBeenCalledWith(
+      'ai.tool.get_result',
+      expect.objectContaining({ toolCallId: 'read-deferred-img', purpose: 'preview' })
+    )
+    unmount()
+
+    requestSpy.mockClear()
+    const textPart: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'read-deferred-txt',
+      toolName: 'read',
+      state: 'output-available',
+      input: { path: '/workspace/notes.ts' },
+      output: {
+        $deferredToolResult: {
+          topicId: 'agent-session:s1',
+          messageId: 'msg-1',
+          toolCallId: 'read-deferred-txt'
+        }
+      },
+      callProviderMetadata: {
+        cherry: {
+          transport: 'pi-agent',
+          canonicalTool: { kind: 'read', rawName: 'read', filePath: '/workspace/notes.ts' }
+        }
+      }
+    }
+    const textRender = render(<AgentExecutionTimeline view={projectToolCall(textPart)!} />)
+    expect(textRender.container.querySelector('img')).toBeNull()
+    expect(requestSpy).not.toHaveBeenCalled()
+  } finally {
+    requestSpy.mockRestore()
+  }
 })

@@ -1,5 +1,4 @@
 import type {
-  MessageMenuBarActionContext,
   MessageMenuBarResolvedAction,
   MessageMenuBarResolvedToolbarAction,
   MessageMenuBarToolbarRenderContext,
@@ -9,10 +8,10 @@ import { renderDefaultToolbarAction } from './MessageMenuBarToolbarRenderers'
 
 interface MessageMenuBarToolbarActionProps {
   action: MessageMenuBarResolvedToolbarAction
-  actionContext: MessageMenuBarActionContext
+  actionContext: MessageMenuBarToolbarRenderContext['actionContext']
   executeAction: (action: MessageMenuBarResolvedAction) => void | Promise<void>
   hasMenuActions: boolean
-  getMenuActions: () => MessageMenuBarResolvedAction[]
+  menu?: MessageMenuBarToolbarRenderContext['menu']
   onMenuOpenChange?: (open: boolean) => void
   softHoverBg: boolean
   hasTranslationItems: boolean
@@ -24,7 +23,7 @@ export function MessageMenuBarToolbarAction({
   actionContext,
   executeAction,
   hasMenuActions,
-  getMenuActions,
+  menu,
   onMenuOpenChange,
   softHoverBg,
   hasTranslationItems,
@@ -36,7 +35,7 @@ export function MessageMenuBarToolbarAction({
     actionContext,
     executeAction,
     hasMenuActions,
-    getMenuActions,
+    menu,
     onMenuOpenChange,
     softHoverBg,
     hasTranslationItems,

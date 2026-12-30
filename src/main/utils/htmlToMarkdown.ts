@@ -11,6 +11,11 @@ const GRID_CELLS_PER_CELL = 8
 const MIN_GRID_CELLS = 64
 const MAX_GRID_CELLS = 40_000
 
+/** Fetch and Browser convert full pages, where inline scripts and styles can crowd out the text. */
+export function applyPageRules(turndown: TurndownService): TurndownService {
+  return applyTableRules(turndown.remove(['script', 'style']))
+}
+
 /**
  * Give a Turndown service the table rules it does not ship with.
  *

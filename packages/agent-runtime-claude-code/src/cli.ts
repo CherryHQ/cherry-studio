@@ -1,4 +1,9 @@
-import type { CliPreset, JsonModelProfile, PermissionModeCatalog } from '@cherrystudio/agent-runtime/cli'
+import type {
+  CliPreset,
+  CliSelfUpgrade,
+  JsonModelProfile,
+  PermissionModeCatalog
+} from '@cherrystudio/agent-runtime/cli'
 
 export const CLAUDE_PERMISSION_MODES = {
   id: 'claude-mode',
@@ -123,3 +128,43 @@ export function scheduledClaudeEnvironment(
       : {}
   return mergeProvider(mergeProvider(base, provider), merge(overrides))
 }
+
+function normalizeUpgradePath(value: string, platform: NodeJS.Platform): string {
+  const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '')
+  return platform === 'win32' ? normalized.toLowerCase() : normalized
+}
+
+function isWithinPath(candidate: string, root: string): boolean {
+  return candidate === root || candidate.startsWith(`${root}/`)
+}
+
+const EXTERNAL_PACKAGE_MANAGER_PATH = /\/(?:node_modules|caskroom|cellar|homebrew)\//i
+
+export const claudeSelfUpgrade = {
+  executable: claudeCli.executable,
+  matchesInstallation({ executablePath, realPath, homeDir, env, platform }) {
+    const exec = normalizeUpgradePath(executablePath, platform)
+    const real = normalizeUpgradePath(realPath, platform)
+    const home = normalizeUpgradePath(homeDir, platform)
+    if (EXTERNAL_PACKAGE_MANAGER_PATH.test(exec) || EXTERNAL_PACKAGE_MANAGER_PATH.test(real)) return false
+    if (platform === 'win32') {
+      const localAppData = normalizeUpgradePath(env.LOCALAPPDATA || `${homeDir}/AppData/Local`, platform)
+      const localBin = `${home}/.local/bin/claude.exe`
+      return (
+        exec === localBin ||
+        real === localBin ||
+        isWithinPath(real, `${localAppData}/claude/versions`) ||
+        isWithinPath(real, `${home}/.local/share/claude/versions`)
+      )
+    }
+    const xdgDataHome = normalizeUpgradePath(env.XDG_DATA_HOME || `${homeDir}/.local/share`, platform)
+    return (
+      isWithinPath(real, `${xdgDataHome}/claude/versions`) ||
+      (exec === `${home}/.local/bin/claude` && isWithinPath(real, `${home}/.local`))
+    )
+  },
+  probe: ['install', '--help'],
+  accepts: (helpOutput) => /\binstall\b/i.test(helpOutput),
+  args: (targetVersion) => (targetVersion ? ['install', targetVersion] : ['update']),
+  fallbackArgs: ['update']
+} satisfies CliSelfUpgrade

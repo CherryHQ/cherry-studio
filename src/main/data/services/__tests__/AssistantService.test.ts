@@ -1348,6 +1348,57 @@ describe('AssistantDataService', () => {
     })
   })
 
+  describe('moveActiveToModel', () => {
+    const source = createUniqueModelId('openai', 'gpt-4')
+    const target = createUniqueModelId('openai', 'custom-low-reasoner')
+
+    beforeEach(async () => {
+      await seedAssistantRow([
+        { id: 'ast-plain', modelId: source },
+        { id: 'ast-high', modelId: source, settings: { ...DEFAULT_ASSISTANT_SETTINGS, reasoning_effort: 'high' } },
+        { id: 'ast-deleted', modelId: source, deletedAt: Date.now() },
+        { id: 'ast-other', modelId: createUniqueModelId('anthropic', 'claude-3') }
+      ])
+      notifyDataApiDataChangeMock.mockClear()
+    })
+
+    it('moves only the active assistants on a source model, fits their reasoning effort and notifies once', async () => {
+      await dbh.db.insert(userModelTable).values({
+        id: target,
+        providerId: 'openai',
+        modelId: 'custom-low-reasoner',
+        name: 'Custom low reasoner',
+        capabilities: ['reasoning'],
+        reasoning: { controls: [{ kind: 'effort', values: ['low'] }] },
+        supportsStreaming: true,
+        orderKey: 'z1'
+      })
+
+      expect(assistantDataService.moveActiveToModel([source], target).sort()).toEqual(['ast-high', 'ast-plain'])
+
+      const rows = await dbh.db.select().from(assistantTable)
+      expect(Object.fromEntries(rows.map((row) => [row.id, row.modelId]))).toEqual({
+        'ast-plain': target,
+        'ast-high': target,
+        'ast-deleted': source,
+        'ast-other': createUniqueModelId('anthropic', 'claude-3')
+      })
+      expect(assistantDataService.getById('ast-high').settings.reasoning_effort).toBe('low')
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+        { endpoint: '/assistants', kind: 'projection', entityIds: expect.arrayContaining(['ast-plain', 'ast-high']) },
+        { endpoint: '/assistants/:id', entityIds: expect.arrayContaining(['ast-plain', 'ast-high']) }
+      ])
+    })
+
+    it('rejects a target that is not a registered model and moves nothing', async () => {
+      expect(() => assistantDataService.moveActiveToModel([source], target)).toThrow(/not registered/)
+
+      const rows = await dbh.db.select().from(assistantTable)
+      expect(rows.filter((row) => row.modelId === target)).toHaveLength(0)
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+    })
+  })
+
   describe('delete', () => {
     it('should soft-delete by setting deletedAt timestamp', async () => {
       await seedAssistantRow({ id: 'ast-1', name: 'test' })

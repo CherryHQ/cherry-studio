@@ -3,8 +3,9 @@ import type { MessageExportView } from '@renderer/types/messageExport'
 import { buildCitationPartsRegistry, getPriorCitationParts } from '@renderer/utils/message/citations'
 import type { ComposerRichClipboardContent } from '@renderer/utils/message/composerClipboard'
 import { createComposerRichClipboardContentFromPartGroups } from '@renderer/utils/message/composerClipboard'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
+import { getAnswerPartsForCopy, getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { isNonExportablePartsOnly } from '@shared/data/types/uiParts'
 
 import type { MessageListItem } from '../types'
 import { createMessageExportView } from './messageListItem'
@@ -37,12 +38,17 @@ export function createSelectedMessageExportViews(
   return getOrderedSelectedMessageIds(messageIds, orderedMessages)
     .map((messageId) => {
       const message = messageById.get(messageId)
-      if (!message) return null
-      return createMessageExportView(
-        message,
-        messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? []),
-        getPriorCitationParts(citationRegistry, messageId)
-      )
+      if (
+        !message ||
+        message.isContextBoundary ||
+        message.presentation === 'marker' ||
+        message.presentation === 'interrupted'
+      ) {
+        return null
+      }
+      const parts = messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? [])
+      if (isNonExportablePartsOnly(parts)) return null
+      return createMessageExportView(message, parts, getPriorCitationParts(citationRegistry, messageId))
     })
     .filter((message): message is MessageExportView => message !== null)
 }
@@ -54,7 +60,9 @@ export function getSelectedMessagesPlainText(
 ): string {
   return getOrderedSelectedMessageIds(messageIds, orderedMessages)
     .map((messageId) =>
-      getComposerTextFromParts(messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? []))
+      getComposerTextFromParts(
+        getAnswerPartsForCopy(messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? []))
+      )
     )
     .filter(Boolean)
     .join('\n\n---\n\n')
@@ -66,7 +74,7 @@ export function getSelectedMessagesRichClipboardContent(
   partsByMessageId: MessagePartRows
 ): ComposerRichClipboardContent | null {
   const partGroups = getOrderedSelectedMessageIds(messageIds, orderedMessages).map((messageId) =>
-    messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? [])
+    getAnswerPartsForCopy(messageProjectionService.readParts(messagePartsAt(partsByMessageId, messageId) ?? []))
   )
 
   return createComposerRichClipboardContentFromPartGroups(partGroups, '\n\n---\n\n')

@@ -51,5 +51,16 @@ export interface LineCommentReference {
   comment: string
 }
 
+/**
+ * A comment on an excerpt of a diff snippet whose source file line coordinates are unknown.
+ * Carries the verbatim excerpt without fabricating `:line` coordinates.
+ */
+export interface ExcerptCommentReference {
+  path: AbsoluteFilePath
+  kind: 'excerpt'
+  excerpt: string
+  comment: string
+}
+
 /** Anything the file pane hands to the composer as a reference chip. */
-export type ComposerFileReference = SelectionReference | LineCommentReference
+export type ComposerFileReference = SelectionReference | LineCommentReference | ExcerptCommentReference

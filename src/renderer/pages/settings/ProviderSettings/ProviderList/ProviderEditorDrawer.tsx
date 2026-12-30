@@ -509,14 +509,18 @@ export default function ProviderEditorDrawer({
   })()
 
   const footerActions = (
-    <div className="flex items-center justify-end gap-2">
+    <DialogFooter>
       <Button variant="outline" onClick={onClose}>
         {t('common.cancel')}
       </Button>
-      <Button disabled={!submittable || isSubmitting} loading={isSubmitting} onClick={() => void handleSubmit()}>
+      <Button
+        variant="emphasis"
+        disabled={!submittable || isSubmitting}
+        loading={isSubmitting}
+        onClick={() => void handleSubmit()}>
         {submitLabel}
       </Button>
-    </div>
+    </DialogFooter>
   )
 
   const avatarSection = (
@@ -569,7 +573,7 @@ export default function ProviderEditorDrawer({
     ) : undefined
 
   const formContent = (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       {avatarSection}
       {nameField}
 
@@ -675,16 +679,16 @@ export default function ProviderEditorDrawer({
         size="lg"
         data-testid="provider-editor-dialog"
         className="grid max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
-        <DialogHeader className="px-6 pt-6 pb-4">
-          <DialogTitle className="text-base leading-5">{title}</DialogTitle>
+        <DialogHeader className="px-5 pt-5 pr-12 pb-3">
+          <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <ScrollArea
-          contentProps={{ className: 'px-6 py-2' }}
+          contentProps={{ className: 'px-5 py-2' }}
           viewportProps={{ 'data-testid': 'provider-editor-scrollbar' }}
           className="min-h-0">
           {formContent}
         </ScrollArea>
-        <DialogFooter className="mt-4 border-t border-border px-6 py-4">{footerActions}</DialogFooter>
+        <div className="mt-2 border-t border-border-subtle px-5 py-3.5">{footerActions}</div>
       </DialogContent>
     </Dialog>
   )
@@ -799,7 +803,7 @@ function CustomProviderEndpointFields({
         {t('settings.provider.create_custom.endpoint_fields.label')}
       </h3>
 
-      <div className="flex flex-col gap-5">{primaryEndpoints.map(renderEndpointControl)}</div>
+      <div className="flex flex-col gap-4">{primaryEndpoints.map(renderEndpointControl)}</div>
 
       <Accordion
         type="single"
@@ -819,7 +823,7 @@ function CustomProviderEndpointFields({
               )}
             </span>
           </AccordionTrigger>
-          <AccordionContent className="flex flex-col gap-5 pt-3 pb-0 text-foreground">
+          <AccordionContent className="flex flex-col gap-4 pt-3 pb-0 text-foreground">
             {additionalEndpoints.map(renderEndpointControl)}
             {additionalContent && (
               <>
@@ -939,9 +943,9 @@ function AvatarSection({
 }: AvatarSectionProps) {
   const { t } = useTranslation()
   return (
-    <div className="flex flex-col items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3">
       <div
-        className="flex h-19 w-19 items-center justify-center overflow-hidden rounded-full border border-border bg-muted/50"
+        className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-muted/50"
         style={
           avatarBackgroundColor && avatarForegroundColor
             ? { backgroundColor: avatarBackgroundColor, color: avatarForegroundColor }
@@ -951,23 +955,30 @@ function AvatarSection({
           providerId={editingProviderId ?? 'provider-editor-preview'}
           providerName={name || 'Provider'}
           logo={logo ?? undefined}
-          size={76}
+          size={48}
         />
       </div>
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        <Button variant="outline" onClick={() => uploadInputRef.current?.click()}>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" onClick={() => uploadInputRef.current?.click()}>
           <ImagePlus size={16} />
           {t('settings.general.image_upload')}
         </Button>
         <Popover open={logoPickerOpen} onOpenChange={onLogoPickerOpenChange}>
           <PopoverTrigger asChild>
-            <Button variant="outline">{t('settings.general.avatar.builtin')}</Button>
+            <Button variant="outline" size="sm">
+              {t('settings.general.avatar.builtin')}
+            </Button>
           </PopoverTrigger>
           <PopoverContent align="center" sideOffset={8} className="w-auto">
             <ProviderLogoPicker onProviderClick={onPick} />
           </PopoverContent>
         </Popover>
-        <Button variant="outline" disabled={!logo && !initialLogo} onClick={onReset}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground"
+          disabled={!logo && !initialLogo}
+          onClick={onReset}>
           <RotateCcw size={16} />
           {t('settings.general.avatar.reset')}
         </Button>

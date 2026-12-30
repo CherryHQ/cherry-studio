@@ -41,7 +41,7 @@ interface UseSessionGroupStructureOptions {
 function getSectionOrderRank(sectionId: string | undefined): number {
   if (sectionId === SESSION_PINNED_SECTION_ID) return 0
   if (sectionId === SESSION_CUSTOM_SECTION_ID) return 1
-  return 2
+  return sectionId === SESSION_NO_PROJECT_SECTION_ID ? 3 : 2
 }
 
 export function useSessionGroupStructure({
@@ -76,7 +76,7 @@ export function useSessionGroupStructure({
     [displayMode, pinnedGroupIds, t]
   )
   const sessionSectionBy = useMemo(() => {
-    if (displayMode === 'time') return undefined
+    if (displayMode === 'time' || displayMode === 'status') return undefined
     return (session: SessionListItem) => getSessionGroupSection(sessionGroupBy(session)?.id ?? '')
   }, [displayMode, getSessionGroupSection, sessionGroupBy])
 
@@ -84,7 +84,7 @@ export function useSessionGroupStructure({
     const includeEmptyCustomGroups = !isRightPanel || filteredGroupedSessions.length > 0
     const visibleCustomGroups = includeEmptyCustomGroups ? customGroups : []
     const groupSeeds: ResourceListGroupSeed[] = []
-    if (displayMode === 'time') {
+    if (displayMode === 'time' || displayMode === 'status') {
       if (hasPinnedSessions) {
         groupSeeds.push({ id: SESSION_PINNED_GROUP_ID, label: t('selector.common.pinned_title') })
       }
@@ -133,5 +133,15 @@ export function useSessionGroupStructure({
     workspaceRowsForDisplay
   ])
 
-  return { sessionGroupSeeds, sessionSectionBy }
+  const sessionSectionSeeds = useMemo(() => {
+    if (displayMode !== 'workdir' || isRightPanel) return undefined
+    const sections = new Map<string, ResourceListSection>()
+    for (const group of sessionGroupSeeds) {
+      if (group.section) sections.set(group.section.id, group.section)
+    }
+    sections.set(SESSION_WORKDIR_SECTION_ID, getSessionGroupSection(''))
+    return [...sections.values()].sort((a, b) => getSectionOrderRank(a.id) - getSectionOrderRank(b.id))
+  }, [displayMode, getSessionGroupSection, isRightPanel, sessionGroupSeeds])
+
+  return { sessionGroupSeeds, sessionSectionBy, sessionSectionSeeds }
 }

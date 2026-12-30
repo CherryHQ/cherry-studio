@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button, Dialog, DialogContent, Dropzone, DropzoneEmptyState, ScrollArea } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useSkillInstall } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -340,9 +341,9 @@ function ImportResultList({ items }: { items: ImportItem[] }) {
             <div key={item.id} className="flex min-w-0 items-start gap-2 px-3 py-2 text-xs">
               <ImportItemStatusIcon status={item.status} />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-foreground" title={displayName}>
-                  {displayName}
-                </div>
+                <OverflowTitle title={displayName}>
+                  <div className="truncate text-foreground">{displayName}</div>
+                </OverflowTitle>
                 {item.status !== 'success' ? (
                   <div
                     className="mt-0.5 min-w-0 [overflow-wrap:anywhere] break-words whitespace-normal text-foreground-tertiary"

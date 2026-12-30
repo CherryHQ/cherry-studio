@@ -11,7 +11,7 @@ Cherry Studio 此前通过分散在 `binaryEnv.ts`、`shellEnv.ts` 和 `piShell.
 1. 用户自配置 `PATH` 与 `%LOCALAPPDATA%\Microsoft\WindowsApps` 之间缺少独立层级。把 Cherry 托管工具放进 `override`（前缀）会抢占用户自己安装的 `pwsh.exe` 或工具链；放到 `fallback`（后缀）则会排在 Microsoft Store 占位别名（`WindowsApps\pwsh.exe`）*之后*，导致拉起应用商店弹窗而非可用 Shell。
 2. 未安装真实 PowerShell 7 的 Windows 设备只能回退到旧版 `powershell.exe`（Windows 10/11 为 5.1，干净的 Windows 7 SP1 仅为 2.0），在 UTF-8 输出编码、`&&`/`||` 链式执行、stderr 退出码和现代 cmdlet 上表现不一致或直接报错。
 
-本架构延续[在 Windows 上暴露原生 PowerShell 工具](../../implemented/bug-fix/2026-11-10-pi-windows-powershell.md)，不改变其仅限 Windows 暴露工具、环境变量保留以及命令审批语义。
+本架构延续[在 Windows 上暴露原生 PowerShell 工具](../../archived/bug-fix/2026-11-10-pi-windows-powershell.md)，不改变其仅限 Windows 暴露工具、环境变量保留以及命令审批语义。
 
 ## 决策
 

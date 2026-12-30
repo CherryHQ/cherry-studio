@@ -17,7 +17,12 @@ vi.mock('@main/utils/asar', () => ({
   toAsarUnpackedPath: mocks.toAsarUnpackedPath
 }))
 
-import { BUILTIN_AGENT_PLUGIN_NAME, loadBuiltinAgentDefaults } from '../builtinAgentDefinition'
+import {
+  BUILTIN_AGENT_PLUGIN_NAME,
+  getBuiltinAgentPluginTemplateDirectory,
+  getBuiltinAgentTemplateDirectory,
+  loadBuiltinAgentDefaults
+} from '../builtinAgentDefinition'
 import {
   getBuiltinAgentPluginDirectory,
   loadBuiltinAgentDefinition,
@@ -226,6 +231,15 @@ describe('BuiltinAgentProvisioner', () => {
   it('returns undefined for unknown builtin roles', async () => {
     expect(await provisionBuiltinAgent(agentDataPath, 'skill-creator')).toBeUndefined()
     expect(fs.existsSync(path.join(agentDataPath, '.claude'))).toBe(false)
+  })
+
+  it('treats Object.prototype keys as unknown builtin roles', async () => {
+    for (const role of ['constructor', 'toString', '__proto__']) {
+      expect(getBuiltinAgentTemplateDirectory(role)).toBeUndefined()
+      expect(getBuiltinAgentPluginTemplateDirectory(role)).toBeUndefined()
+      expect(loadBuiltinAgentDefinition(role)).toBeUndefined()
+      expect(await provisionBuiltinAgent(agentDataPath, role)).toBeUndefined()
+    }
   })
 
   it('returns undefined when the template directory is missing', async () => {

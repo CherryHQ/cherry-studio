@@ -129,7 +129,9 @@ export default function EpubFilePreview({
   }
   return (
     <FilePreviewLayout.Frame>
-      <div className="border-b px-4 py-2 text-sm text-muted-foreground">{t('file_preview.epub.text_only')}</div>
+      <div className="border-b-[0.5px] border-border px-4 py-2 text-sm text-muted-foreground">
+        {t('file_preview.epub.text_only')}
+      </div>
       <FilePreviewLayout.Content>
         {state.status === 'loading' ? (
           <div role="status">{t('file_preview.loading')}</div>
@@ -137,7 +139,9 @@ export default function EpubFilePreview({
           errorView(state.reason)
         ) : (
           <div className="flex min-h-full">
-            <nav aria-label={t('file_preview.epub.chapters')} className="w-48 shrink-0 border-r p-2">
+            <nav
+              aria-label={t('file_preview.epub.chapters')}
+              className="w-48 shrink-0 border-r-[0.5px] border-border p-2">
               {state.book.chapters.map((item, index) => (
                 <Button
                   key={item.id}

@@ -835,6 +835,84 @@ describe('OpenAiResponsesMessageConverter.extractStreamOptions', () => {
       topP: 0.8
     })
   })
+
+  it.each(['auto', 'none', 'required'] as const)('forwards string tool_choice mode %s', (mode) => {
+    expect(converter.extractStreamOptions(params({ tool_choice: mode })).toolChoice).toBe(mode)
+  })
+
+  it('forwards forced function tool_choice and ignores blank function names', () => {
+    expect(
+      converter.extractStreamOptions(params({ tool_choice: { type: 'function', name: 'lookup' } })).toolChoice
+    ).toEqual({ type: 'tool', toolName: 'lookup' })
+    expect(
+      converter.extractStreamOptions(params({ tool_choice: { type: 'function', name: '   ' } })).toolChoice
+    ).toBeUndefined()
+  })
+
+  it('resolves namespaced forced function tool_choice even before toAiSdkTools runs', () => {
+    const freshConverter = new OpenAiResponsesMessageConverter()
+    const request = params({
+      tools: [
+        { type: 'function', name: 'mcp__automation__js', parameters: null, strict: null },
+        {
+          type: 'namespace',
+          name: 'mcp__automation',
+          tools: [{ type: 'function', name: 'js', parameters: { type: 'object' } }]
+        } as never
+      ],
+      tool_choice: { type: 'function', name: 'js', namespace: 'mcp__automation' } as never
+    })
+
+    expect(freshConverter.extractStreamOptions(request).toolChoice).toEqual({
+      type: 'tool',
+      toolName: 'mcp__automation__js__2'
+    })
+  })
+
+  it('forwards allowed_tools mode and restricts activeTools to non-blank function entries', () => {
+    const freshConverter = new OpenAiResponsesMessageConverter()
+    const request = params({
+      tools: [
+        { type: 'function', name: 'lookup', parameters: null, strict: null },
+        { type: 'function', name: 'mcp__automation__js', parameters: null, strict: null },
+        {
+          type: 'namespace',
+          name: 'mcp__automation',
+          tools: [{ type: 'function', name: 'js', parameters: { type: 'object' } }]
+        } as never
+      ],
+      tool_choice: {
+        type: 'allowed_tools',
+        mode: 'required',
+        tools: [
+          { type: 'function', name: 'lookup' },
+          { type: 'function', name: 'js', namespace: 'mcp__automation' },
+          { type: 'function', name: 'lookup' },
+          { type: 'function', name: '   ' },
+          { type: 'web_search_preview' }
+        ]
+      }
+    })
+
+    expect(freshConverter.extractStreamOptions(request)).toMatchObject({
+      toolChoice: 'required',
+      activeTools: ['lookup', 'mcp__automation__js__2']
+    })
+  })
+
+  it('ignores allowed_tools when it contains no client function tools', () => {
+    const options = converter.extractStreamOptions(
+      params({
+        tool_choice: {
+          type: 'allowed_tools',
+          mode: 'required',
+          tools: [{ type: 'web_search_preview' }]
+        }
+      })
+    )
+    expect(options.toolChoice).toBeUndefined()
+    expect(options.activeTools).toBeUndefined()
+  })
 })
 
 describe('OpenAiResponsesMessageConverter.toAiSdkTools blank names', () => {
@@ -1015,6 +1093,56 @@ describe('OpenAiResponsesMessageConverter.toAiSdkTools blank names', () => {
     expect(converter.resolveClientToolCall('mcp__automation__reset')).toEqual({
       name: 'reset',
       namespace: 'mcp__automation'
+    })
+  })
+
+  it('forwards tool_choice, parallel_tool_calls, and reasoning.summary in stream and provider options', () => {
+    const converter = new OpenAiResponsesMessageConverter()
+    expect(
+      converter.extractStreamOptions({
+        model: 'openai:gpt-5.6',
+        input: 'hi',
+        tool_choice: { type: 'function', name: 'search_docs' }
+      }).toolChoice
+    ).toEqual({ type: 'tool', toolName: 'search_docs' })
+
+    expect(
+      converter.extractStreamOptions({
+        model: 'openai:gpt-5.6',
+        input: 'hi',
+        tool_choice: 'required'
+      }).toolChoice
+    ).toBe('required')
+
+    const provider = {
+      id: 'openai',
+      name: 'OpenAI',
+      apiKeys: [],
+      authType: 'api-key',
+      reportsActualCost: false,
+      settings: {},
+      isEnabled: true
+    } as Parameters<OpenAiResponsesMessageConverter['extractProviderOptions']>[0]
+    const model = {
+      id: 'openai::gpt-5.6',
+      providerId: 'openai',
+      apiModelId: 'gpt-5.6',
+      name: 'gpt-5.6',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as Parameters<OpenAiResponsesMessageConverter['extractProviderOptions']>[1]
+
+    expect(
+      converter.extractProviderOptions(provider, model, {
+        model: 'openai:gpt-5.6',
+        input: 'hi',
+        reasoning: { summary: 'detailed' },
+        parallel_tool_calls: false
+      })
+    ).toMatchObject({
+      openai: { reasoningSummary: 'detailed', parallelToolCalls: false }
     })
   })
 })

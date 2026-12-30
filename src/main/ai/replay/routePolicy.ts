@@ -4,6 +4,7 @@ import type { LanguageModelV3Message, LanguageModelV3Prompt } from '@ai-sdk/prov
 
 import { resolveAihubmixChatRoute, resolveDmxapiChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import { isDeepSeekModel } from '@shared/utils/model'
 
 import type { SdkConfig } from '../provider/sdkConfig'
@@ -19,10 +20,14 @@ export function getReplayEndpoint(
   return endpoint
 }
 
-export function needsPlainToolReasoning(endpoint: EndpointType | undefined, model: Model) {
+export function needsPlainToolReasoning(
+  endpoint: EndpointType | undefined,
+  model: Model,
+  provider?: Pick<Provider, 'id' | 'presetProviderId'>
+) {
   return (
     (endpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) &&
-    isDeepSeekModel(model)
+    isDeepSeekModel(model, provider)
   )
 }
 

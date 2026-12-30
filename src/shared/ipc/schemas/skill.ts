@@ -4,6 +4,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import {
   type InstalledSkill,
   type LocalSkill,
+  RepositorySkillRegistrySchema,
   type SkillCatalogEntry,
   SkillRemoteUpdateCheckSchema,
   type SkillResult,
@@ -64,8 +65,16 @@ export const skillRequestSchemas = {
     input: z.object({ id: z.string().min(1) }),
     output: z.custom<MarketplaceSkillDetail>()
   }),
+  'skill.marketplace.scan_repo': defineRoute({
+    input: z.object({ repository: z.string(), registry: RepositorySkillRegistrySchema }),
+    output: z.array(z.object({ name: z.string(), description: z.string().optional(), installSource: z.string() }))
+  }),
+  'skill.marketplace.install_repo': defineRoute({
+    input: z.object({ installSources: z.array(z.string()).min(1) }),
+    output: z.array(z.object({ installSource: z.string(), error: z.string() }))
+  }),
   'skill.marketplace.install': defineRoute({
-    input: z.object({ id: z.string().min(1) }),
+    input: z.object({ id: z.string().min(1), memberPaths: z.array(z.string().min(1)).nonempty().optional() }),
     output: z.custom<MarketplaceInstallResult>()
   }),
   'skill.install': defineRoute({
@@ -87,6 +96,10 @@ export const skillRequestSchemas = {
   'skill.install_from_directory': defineRoute({
     input: z.object({ directoryPath: z.string() }),
     output: z.custom<SkillResult<InstalledSkill>>()
+  }),
+  'skill.list_for_agent': defineRoute({
+    input: z.strictObject({ agentId: z.string().min(1), search: z.string().trim().min(1).optional() }),
+    output: z.custom<InstalledSkill[]>()
   }),
   'skill.list_catalog': defineRoute({
     input: z.object({ search: z.string().trim().min(1).optional() }),

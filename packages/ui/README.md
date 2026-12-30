@@ -31,6 +31,12 @@ npm install motion react react-dom tailwindcss
 > `@cherrystudio/ui/styles/tokens.css`
 > `@cherrystudio/ui/styles/theme.css`
 >
+### Packaged WebViews
+
+Import `@cherrystudio/ui/styles/typography.css` in the [page entry](../../plugins/github/src/ui/GitHubApp.tsx) to bundle the desktop fonts. Import `@cherrystudio/ui/styles/tailwind.css` in the [page stylesheet](../../plugins/github/src/ui/page.css) to include the theme and utility classes used by the distributed components. Scan only the page’s own sources. The UI package declares its own Tailwind sources.
+
+For an annotated single-file patch, import `PatchDiff` from `@cherrystudio/ui/diff` and pass the page’s light or dark mode. This entry keeps the diff library out of the main UI entry.
+
 ### Two Integration Modes
 
 #### Mode 1: Full Theme Contract ✨
@@ -214,7 +220,7 @@ synchronous document sessions, and a bounded asynchronous snapshot executor. It 
 React nor application services; metadata access does not initialize WASM. Import this subpath
 instead of the component entry in workers and editor adapters.
 
-`createCodeHighlightPlugin({ execute, themes })` connects Streamdown to a snapshot executor.
+`createCodeHighlightPlugin({ execute, themes })` connects the Markdown renderer to a snapshot executor.
 Standalone Markdown defaults to a shared local executor and GitHub light/dark themes. The app
 injects its renderer worker executor and viewer theme preferences. Adopted message editors use the same selected code palette; generic CodeMirror editors and standalone UI consumers retain their own themes.
 
@@ -234,7 +240,7 @@ compiled from Rust to WASM). `renderMermaidSvg(source, { theme, diagramId })` lo
 per realm on first use and measures labels with an `OffscreenCanvas`, so it runs on the page or in a
 Web Worker; the app runs it in a worker. A worker must load the theme's `fontFaces` first, which
 `renderMermaidSvg` does. It applies shared Cherry Studio colours through Mermaid's site configuration.
-The Markdown `withMermaid()` preset uses the same renderer for Streamdown.
+The Markdown `withMermaid()` preset uses the same renderer.
 
 ### Charts
 
@@ -245,9 +251,14 @@ component entry never loads ECharts; consumers usually load it lazily.
 ### Generative UI
 
 `@cherrystudio/ui/gen-ui` renders a `render_ui` tool input as Cherry Studio components through
-json-render. `@cherrystudio/gen-ui-protocol` owns the catalog and reads the input leniently, so this
-entry only maps protocol elements to components and holds form values. Callers supply whether
-controls accept input, where a Button's message goes, and an optional draft. The Gen UI section of Storybook documents each catalog component, with controls
+json-render. `@cherrystudio/gen-ui-protocol` owns the catalog and reads the input into a document with
+every platform-neutral decision made, so this entry maps node types to components, adds the Tab labels and
+column-ordered Table cells json-render needs, the placeholders of a Grid row still being written, and holds
+form values. Callers supply the tool arguments, as text while they stream, whether controls accept input,
+where a Button's message goes, and an optional draft. While `streaming` is set, text is read as far as it has
+arrived and placeholders hold space for what is still to come. For pictures, callers can also turn a local
+file path into a loadable address and replace the plain `img` with their own component; without a path
+resolver, a local picture shows its alt text. The Gen UI section of Storybook documents each catalog component, with controls
 generated from the protocol schema.
 
 ### Icon Generation
@@ -382,6 +393,13 @@ A button component with multiple variants and sizes.
 - `asChild`: render through Radix `Slot`
 - all standard React button props
 
+#### Icon sizes
+
+`Button` gives direct SVG children a default `size-4` unless their class contains `size-`.
+The `icon-navbar` variant forces direct SVG children to 18px. With `asChild`, the slotted element becomes the button root.
+Nested icons keep their own dimensions. Give a wrapped Lucide icon a `size` prop, a `size-*` class, or a size on
+the wrapper's SVG selector. A size on the wrapper alone does not resize its SVG.
+
 #### Icon colors
 
 [`Button`](./src/components/primitives/button.tsx) makes Lucide descendants without `lucide-custom` inherit the
@@ -472,5 +490,10 @@ content inset. Internal scrollbar track spacing is part of the primitive and rem
 An ancestor with padding still insets the whole scroll region. For edge-aligned nested lists,
 keep the group full width, pad its heading and content separately, and reserve a separate lane
 for the outer scrollbar when both tracks can be visible. Preserve native scroll chaining.
-The `cherry-scroll-area/no-container-padding` Oxlint rule checks explicit consumer padding;
-it cannot decide whether an ancestor's inset is intentional or verify rendered geometry.
+Use `orientation="none"` (or narrow `orientation` to the active scroll axis) when temporarily
+disabling scrolling on a `ScrollArea`; overriding `overflow-hidden`/`overflow-y-hidden` on
+`viewportProps` or hiding `[data-slot="scroll-area-scrollbar"]` via CSS leaves Radix scrollbars
+and viewport scrollability out of sync.
+The `cherry-scroll-area/no-container-padding` and `cherry-scroll-area/no-viewport-overflow-hide`
+Oxlint rules check these consumer contracts; they cannot decide whether an ancestor's inset is
+intentional or verify rendered geometry.
