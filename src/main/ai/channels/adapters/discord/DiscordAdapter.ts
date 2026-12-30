@@ -570,7 +570,7 @@ class DiscordAdapter extends ChannelAdapter {
     if (!this.isAllowed(chatId, msg.channel_id)) return
 
     const { text, imageUrls, fileAttachments } = this.parseMessageContent(msg)
-    if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
+    if (!text && !msg.attachments?.length) return
 
     using delivery = this.reserveInbound(chatId)
     if (isSlashCommand(text)) {
@@ -606,6 +606,16 @@ class DiscordAdapter extends ChannelAdapter {
 
       if (delivery.previous) await delivery.previous
       if (this.shouldStop) return
+
+      const hasContent = !!(text || images || files)
+      if ((images?.length ?? 0) + (files?.length ?? 0) < (msg.attachments?.length ?? 0)) {
+        const notice = hasContent ? t('common.channel_attachment_dropped') : t('common.channel_message_dropped')
+        this.sendMessage(chatId, notice).catch((error) => {
+          this.log.warn('Failed to send Discord attachment notice', { chatId, error: String(error) })
+        })
+      }
+      if (!hasContent) return
+
       this.emit('message', {
         chatId,
         userId: msg.author.id,

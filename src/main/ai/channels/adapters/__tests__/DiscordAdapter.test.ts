@@ -149,6 +149,43 @@ describe('DiscordAdapter gateway handshake', () => {
     expect(unexpectedFetches).toEqual([])
   })
 
+  it('skips empty turns and keeps usable content when Discord attachments fail', async () => {
+    const adapter = createAdapter()
+    const onMessage = vi.fn()
+    adapter.on('message', onMessage)
+    const send = vi.spyOn(adapter, 'sendMessage').mockResolvedValue(undefined)
+    try {
+      await adapter.connect()
+      const socket = sockets[0]
+      socket.open()
+      ready(socket)
+      const image = { filename: 'photo.png', content_type: 'image/png', url: 'https://cdn.example/photo.png', size: 68 }
+      const file = { filename: 'plan.txt', url: 'https://cdn.example/plan.txt', size: 4 }
+      const message = { channel_id: 'a', author: { id: 'alice' }, content: '', attachments: [image, file] }
+      mockNetFetch
+        .mockResolvedValueOnce(new Response(null, { status: 403 }))
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      socket.receive({ op: 0, t: 'MESSAGE_CREATE', d: message })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onMessage).not.toHaveBeenCalled()
+      expect(send).toHaveBeenCalledWith('dm:a', t('common.channel_message_dropped'))
+
+      send.mockRejectedValueOnce(new Error('offline'))
+      mockNetFetch
+        .mockResolvedValueOnce(new Response(null, { status: 403 }))
+        .mockResolvedValueOnce(new Response('plan'))
+      socket.receive({ op: 0, t: 'MESSAGE_CREATE', d: { ...message, content: 'Review', guild_id: 'g' } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(send).toHaveBeenLastCalledWith('channel:a', t('common.channel_attachment_dropped'))
+      expect(onMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ text: 'Review', files: [expect.objectContaining({ filename: 'plan.txt' })] })
+      )
+    } finally {
+      await adapter.disconnect()
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps inbound order while a slash command acknowledgement is pending', async () => {
     const adapter = createAdapter()
     try {
