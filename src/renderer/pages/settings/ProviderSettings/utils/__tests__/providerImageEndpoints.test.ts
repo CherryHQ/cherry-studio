@@ -13,7 +13,8 @@ describe('provider image endpoint drafts', () => {
     expect(
       mergeProviderImageEndpointDraft(undefined, {
         imageGenerationBaseUrl: ' https://generate.example.com ',
-        imageEditBaseUrl: ' https://edit.example.com '
+        imageEditBaseUrl: ' https://edit.example.com ',
+        imageEditDialect: 'openai-multipart'
       })
     ).toEqual({
       [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://generate.example.com' },
@@ -29,7 +30,8 @@ describe('provider image endpoint drafts', () => {
     expect(
       mergeProviderImageEndpointDraft(existing, {
         imageGenerationBaseUrl: '',
-        imageEditBaseUrl: ''
+        imageEditBaseUrl: '',
+        imageEditDialect: 'openai-multipart'
       })
     ).toEqual(existing)
   })
@@ -45,7 +47,8 @@ describe('provider image endpoint drafts', () => {
 
     expect(draft).toEqual({
       imageGenerationBaseUrl: 'https://generate.example.com',
-      imageEditBaseUrl: ''
+      imageEditBaseUrl: '',
+      imageEditDialect: 'openai-multipart'
     })
     expect(mergeProviderImageEndpointDraft(existing, draft)).toEqual(existing)
   })
@@ -59,7 +62,43 @@ describe('provider image endpoint drafts', () => {
     expect(
       mergeProviderImageEndpointDraft(existing, {
         imageGenerationBaseUrl: '',
-        imageEditBaseUrl: 'https://edit.example.com'
+        imageEditBaseUrl: 'https://edit.example.com',
+        imageEditDialect: 'openai-multipart'
+      })
+    ).toEqual({
+      [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: 'https://edit.example.com' }
+    })
+  })
+
+  it('stores the JSON images dialect as an endpoint dialect override', () => {
+    expect(
+      mergeProviderImageEndpointDraft(undefined, {
+        imageGenerationBaseUrl: '',
+        imageEditBaseUrl: '',
+        imageEditDialect: 'json-images'
+      })
+    ).toEqual({
+      [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { dialect: { imageEditDialect: 'json-images' } }
+    })
+
+    const draft = readProviderImageEndpointDraft({
+      [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { dialect: { imageEditDialect: 'json-images' } }
+    })
+    expect(draft.imageEditDialect).toBe('json-images')
+  })
+
+  it('drops the dialect override when reset to multipart', () => {
+    const existing = {
+      [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: {
+        baseUrl: 'https://edit.example.com',
+        dialect: { imageEditDialect: 'json-images' as const }
+      }
+    }
+    expect(
+      mergeProviderImageEndpointDraft(existing, {
+        imageGenerationBaseUrl: '',
+        imageEditBaseUrl: 'https://edit.example.com',
+        imageEditDialect: 'openai-multipart'
       })
     ).toEqual({
       [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: 'https://edit.example.com' }
@@ -70,7 +109,8 @@ describe('provider image endpoint drafts', () => {
     expect(
       findInvalidProviderImageEndpointDraft({
         imageGenerationBaseUrl: 'https://example .com/v1',
-        imageEditBaseUrl: ''
+        imageEditBaseUrl: '',
+        imageEditDialect: 'openai-multipart'
       })
     ).toBe('imageGenerationBaseUrl')
   })
@@ -79,13 +119,15 @@ describe('provider image endpoint drafts', () => {
     expect(
       findInvalidProviderImageEndpointDraft({
         imageGenerationBaseUrl: 'not-a-url',
-        imageEditBaseUrl: ''
+        imageEditBaseUrl: '',
+        imageEditDialect: 'openai-multipart'
       })
     ).toBe('imageGenerationBaseUrl')
     expect(
       findInvalidProviderImageEndpointDraft({
         imageGenerationBaseUrl: '',
-        imageEditBaseUrl: 'ftp://edit.example.com'
+        imageEditBaseUrl: 'ftp://edit.example.com',
+        imageEditDialect: 'openai-multipart'
       })
     ).toBe('imageEditBaseUrl')
   })

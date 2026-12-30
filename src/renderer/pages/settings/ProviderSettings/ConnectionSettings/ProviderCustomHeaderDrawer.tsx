@@ -28,6 +28,7 @@ import { cn } from '@renderer/utils/style'
 import { isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { EndpointConfig } from '@shared/data/types/provider'
+import { supportsJsonImageEditDialect } from '@shared/utils/provider'
 import { getProviderHostTopology } from '@shared/utils/providerTopology'
 import { providerHeader } from '@shared/utils/vault'
 
@@ -221,6 +222,7 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
 
   const topology = getProviderHostTopology(provider)
   const primaryEndpoint = topology.primaryEndpoint
+  const imageEditDialectSupported = provider ? supportsJsonImageEditDialect(provider) : true
   const endpointTypes = useMemo(() => resolveEndpointTypes(provider, primaryEndpoint), [provider, primaryEndpoint])
 
   const sourceHeaders = useMemo<Record<string, string>>(
@@ -503,6 +505,7 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
         <ProviderImageEndpointFields
           value={imageEndpointDraft}
           invalidField={invalidImageEndpointField}
+          imageEditDialectSupported={imageEditDialectSupported}
           onChange={(value) => {
             setImageEndpointDraft(value)
             setInvalidImageEndpointField(null)

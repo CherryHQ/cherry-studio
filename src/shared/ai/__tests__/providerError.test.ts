@@ -220,6 +220,49 @@ describe('getSafeProviderErrorMessage', () => {
     )
   })
 
+  it('preserves guidance appended to the provider message while keeping code classification', () => {
+    const hint = 'try the JSON images dialect in the provider image endpoint settings'
+    const error = new APICallError({
+      message: `invalid arguments (${hint})`,
+      url: 'https://token.sensenova.cn/v1/images/edits',
+      requestBodyValues: { model: 'sensenova-u1.5-fast' },
+      statusCode: 400,
+      responseBody: JSON.stringify({ error: { message: 'invalid arguments', code: '3' } })
+    })
+    expect(getSafeProviderErrorMessage(error)).toBe(`invalid arguments (${hint})`)
+
+    const serialized = serializeNestedProviderError(error) as unknown as Record<string, unknown>
+    expect(serialized.message).toBe(`invalid arguments (${hint})`)
+    expect(serialized.statusCode).toBe(400)
+
+    // Code-based classification still reads the structured body, not the hint text.
+    const rateLimited = new APICallError({
+      message: `slow down (${hint})`,
+      url: 'https://provider.example.com/v1/images/edits',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({ error: { message: 'slow down', code: 'rate_limit_exceeded' } })
+    })
+    const serializedRate = serializeNestedProviderError(rateLimited) as unknown as Record<string, unknown>
+    expect(serializedRate.message).toBe(`slow down (${hint})`)
+    expect(serializedRate.providerErrorCategory).toBe('rate_limit')
+  })
+
+  it('strips a data URL echoed inside the provider message', () => {
+    const echoed = "Unknown parameter: 'response_format' data:image/png;base64,QUJDREVGRw=="
+    const fromMessage = getSafeProviderErrorMessage({ message: echoed })
+    expect(fromMessage).not.toContain('data:image')
+    expect(fromMessage).not.toContain('QUJDREVGRw')
+    expect(fromMessage).toContain("Unknown parameter: 'response_format'")
+
+    const fromBody = getSafeProviderErrorMessage({
+      responseBody: JSON.stringify({ error: { message: echoed } })
+    })
+    expect(fromBody).not.toContain('data:image')
+    expect(fromBody).not.toContain('QUJDREVGRw')
+    expect(fromBody).toContain("Unknown parameter: 'response_format'")
+  })
+
   it.each(PROVIDER_TEXT_FIELDS)('keeps JSON primitive payload text in %s', (_field, payloadFor) => {
     for (const value of ['"quoted provider message"', '400', 'true']) {
       expect(getSafeProviderErrorMessage({ responseBody: JSON.stringify(payloadFor(value)) })).toBe(value)

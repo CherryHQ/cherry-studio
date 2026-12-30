@@ -2,11 +2,12 @@ import { isEmpty, trim } from 'es-toolkit/compat'
 
 import { validateApiHost } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
-import type { EndpointConfig } from '@shared/data/types/provider'
+import type { EndpointConfig, ImageEditDialect } from '@shared/data/types/provider'
 
 export interface ProviderImageEndpointDraft {
   imageGenerationBaseUrl: string
   imageEditBaseUrl: string
+  imageEditDialect: ImageEditDialect
 }
 
 export type ProviderImageEndpointDraftField = 'imageGenerationBaseUrl' | 'imageEditBaseUrl'
@@ -36,10 +37,42 @@ export function readProviderImageEndpointDraft(
 ): ProviderImageEndpointDraft {
   const imageGenerationBaseUrl = trim(endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.baseUrl ?? '')
   const imageEditBaseUrl = trim(endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.baseUrl ?? '')
+  const imageEditDialect =
+    endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.dialect?.imageEditDialect ?? 'openai-multipart'
 
   return {
     imageGenerationBaseUrl,
-    imageEditBaseUrl
+    imageEditBaseUrl,
+    imageEditDialect
+  }
+}
+
+function setImageEditDialect(
+  endpointConfigs: Partial<Record<EndpointType, EndpointConfig>>,
+  dialect: ImageEditDialect
+) {
+  const type = ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+  if (dialect === 'openai-multipart') {
+    const remaining = { ...endpointConfigs[type] }
+    if (!remaining) return
+    const remainingDialect = { ...remaining.dialect }
+    delete remainingDialect.imageEditDialect
+    if (isEmpty(remainingDialect)) {
+      delete remaining.dialect
+    } else {
+      remaining.dialect = remainingDialect
+    }
+    if (isEmpty(remaining)) {
+      delete endpointConfigs[type]
+    } else {
+      endpointConfigs[type] = remaining
+    }
+    return
+  }
+
+  endpointConfigs[type] = {
+    ...endpointConfigs[type],
+    dialect: { ...endpointConfigs[type]?.dialect, imageEditDialect: dialect }
   }
 }
 
@@ -51,6 +84,7 @@ export function mergeProviderImageEndpointDraft(
 
   setEndpointBaseUrl(endpointConfigs, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, trim(draft.imageGenerationBaseUrl))
   setEndpointBaseUrl(endpointConfigs, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, trim(draft.imageEditBaseUrl))
+  setImageEditDialect(endpointConfigs, draft.imageEditDialect)
 
   return endpointConfigs
 }
