@@ -117,7 +117,7 @@ outcome:
    the Sessions archived with it. If that restore fails, the archive stays as it was and no
    replacement is created.
 3. `created`: a new one is created from the packaged defaults. `createSession: true` adds an
-   empty Session for callers that do not start one themselves.
+   empty Session for callers that do not start one themselves, such as the marketplace.
 
 Every restore of a built-in Agent checks for an active Agent with the same role, before
 unpacking any archived workspace and again in the write transaction. The refusal is
