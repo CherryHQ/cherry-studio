@@ -30,7 +30,11 @@ import {
   npmPackage,
   validateFiles
 } from '../../src/main/features/plugins/package/official/archive'
-import { linkOfficialEntries } from '../../src/main/features/plugins/package/official/link'
+import { linkOfficialServer } from '../../src/main/features/plugins/package/official/link'
+import {
+  parseOfficialManifest,
+  parseCommunityManifest
+} from '../../src/main/features/plugins/package/official/manifest'
 
 export function npmMetadata(target: { pluginId: string; version: string }, sourceSha?: string) {
   return {
@@ -43,11 +47,11 @@ export function npmMetadata(target: { pluginId: string; version: string }, sourc
 
 export function inspectReleaseArchive(bytes: Uint8Array, integrity?: string) {
   const archive = readOfficialArchive(bytes, { integrity })
-  linkOfficialEntries(archive.manifest, archive.files)
+  linkOfficialServer(archive)
   return withInventory(archive)
 }
 
-function withInventory(archive: ReturnType<typeof readOfficialArchive>) {
+function withInventory<T extends ReturnType<typeof readOfficialArchive | typeof readCommunityArchive>>(archive: T) {
   const inventory = Object.keys(archive.files)
     .sort()
     .map((path) => {
@@ -70,7 +74,8 @@ function inspectPackage(bytes: Uint8Array, channel: PackageChannel, integrity?: 
 }
 
 async function pack(files: Map<string, Buffer>, channel: PackageChannel) {
-  const manifest = validateFiles(files, undefined, channel)
+  const manifest =
+    channel === 'community' ? validateFiles(files, parseCommunityManifest) : validateFiles(files, parseOfficialManifest)
   const metadata =
     channel === 'community'
       ? { name: communityPackage(manifest.pluginId), version: manifest.version }
@@ -124,7 +129,7 @@ export function readRegularFile(path: string, limit: number) {
 /** Read a completed, local build tree. Downloaded packages go directly to the byte verifier. */
 export async function packageDirectory(root: string, output: string, channel: PackageChannel = 'official') {
   const files = new Map<string, Buffer>()
-  const guard = entryGuard()
+  const guard = entryGuard(channel)
   let remaining = maxArchiveBytes
   function visit(dir: string, prefix: string, depth: number) {
     if (depth > 2 || !lstatSync(dir).isDirectory()) throw new Error('Expected a package directory without links')
