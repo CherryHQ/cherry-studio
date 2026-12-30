@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-30-pa-proactive-projects-and-sources.md
-2026-12-30-pa-proactive-projects-and-sources.md: 9b18f2e2e6e28a41f21c0a4761d1f8887a1d3bbd
-2026-12-30-pa-proactive-projects-and-sources.zh.md: 6e1a8ab06c51aa9d70f88e6b7bea62322ae527e0
+2026-12-30-pa-proactive-projects-and-sources.md: 2179d12b2b8ec885e8dfc18ed4a4846f25f0e20f
+2026-12-30-pa-proactive-projects-and-sources.zh.md: 1076811863a3126a357ec5c52466844320978ff2
