@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import type { PreferenceSchemas } from '../preferenceSchemas'
 import { DefaultPreferences } from '../preferenceSchemas'
@@ -33,13 +33,15 @@ describe('message chrome display preferences', () => {
   })
 
   it('types the background choices as nullable booleans so null means follow the message style', () => {
-    const explicit: PreferenceSchemas['default']['chat.message.chrome.background.user'] = true
-    const removed: PreferenceSchemas['default']['chat.message.chrome.background.assistant'] = false
-    const inherited: PreferenceSchemas['default']['chat.message.chrome.background.user'] = null
+    // The type is the contract here: a generator that stopped emitting `boolean | null` for these
+    // keys would silently accept a style name and break the override semantics the UI relies on.
+    expectTypeOf<PreferenceSchemas['default']['chat.message.chrome.background.user']>().toEqualTypeOf<boolean | null>()
+    expectTypeOf<PreferenceSchemas['default']['chat.message.chrome.background.assistant']>().toEqualTypeOf<
+      boolean | null
+    >()
 
     expect(getDefaultValue('chat.message.chrome.background.user')).toBeNull()
     expect(getDefaultValue('chat.message.chrome.background.assistant')).toBeNull()
-    expect([explicit, removed, inherited]).toEqual([true, false, null])
   })
 
   it('serves defaults through getDefaultValue like every other preference', () => {

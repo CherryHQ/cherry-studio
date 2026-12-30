@@ -336,6 +336,55 @@
       "description": "Show the avatar, name, model and time above assistant messages (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "chat.message.chrome.avatar.assistant",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the avatar on assistant messages"
+    },
+    {
+      "targetKey": "chat.message.chrome.avatar.user",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the avatar on user messages"
+    },
+    {
+      "targetKey": "chat.message.chrome.background.assistant",
+      "type": "boolean",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Assistant message background fill: null follows the message style, true forces fill, false removes it"
+    },
+    {
+      "targetKey": "chat.message.chrome.background.user",
+      "type": "boolean",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "User message background fill: null follows the message style, true forces fill, false removes it"
+    },
+    {
+      "targetKey": "chat.message.chrome.provider_name",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Show an optional provider label on assistant messages"
+    },
+    {
+      "targetKey": "chat.message.chrome.timestamp.assistant",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the timestamp on assistant messages"
+    },
+    {
+      "targetKey": "chat.message.chrome.timestamp.user",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the timestamp on user messages"
+    },
+    {
       "targetKey": "chat.web_search.default_search_keywords_provider",
       "type": "PreferenceTypes.WebSearchProviderId",
       "defaultValue": "exa-mcp",
@@ -2038,54 +2087,7 @@
         "failureMode": "fail-open"
       },
       "status": "classified",
-      "description": "Configuration for local privacy redaction layers, custom rules, whitelist, exemptions, retention, and failure degradation mode",
-      "targetKey": "chat.message.chrome.avatar.assistant",
-      "type": "boolean",
-      "defaultValue": true,
-      "status": "classified",
-      "description": "Show the avatar on assistant messages"
-    },
-    {
-      "targetKey": "chat.message.chrome.avatar.user",
-      "type": "boolean",
-      "defaultValue": true,
-      "status": "classified",
-      "description": "Show the avatar on user messages"
-    },
-    {
-      "targetKey": "chat.message.chrome.background.assistant",
-      "type": "boolean",
-      "defaultValue": null,
-      "status": "classified",
-      "description": "Assistant message background fill: null follows the message style, true forces fill, false removes it"
-    },
-    {
-      "targetKey": "chat.message.chrome.background.user",
-      "type": "boolean",
-      "defaultValue": null,
-      "status": "classified",
-      "description": "User message background fill: null follows the message style, true forces fill, false removes it"
-    },
-    {
-      "targetKey": "chat.message.chrome.provider_name",
-      "type": "boolean",
-      "defaultValue": false,
-      "status": "classified",
-      "description": "Show an optional provider label on assistant messages"
-    },
-    {
-      "targetKey": "chat.message.chrome.timestamp.assistant",
-      "type": "boolean",
-      "defaultValue": true,
-      "status": "classified",
-      "description": "Show the timestamp on assistant messages"
-    },
-    {
-      "targetKey": "chat.message.chrome.timestamp.user",
-      "type": "boolean",
-      "defaultValue": true,
-      "status": "classified",
-      "description": "Show the timestamp on user messages"
+      "description": "Configuration for local privacy redaction layers, custom rules, whitelist, exemptions, retention, and failure degradation mode"
     }
   ]
 }
