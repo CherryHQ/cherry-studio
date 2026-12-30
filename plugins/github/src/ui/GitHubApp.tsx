@@ -1,3 +1,5 @@
+import '@cherrystudio/ui/styles/typography.css'
+import './page.css'
 import { RefreshCw } from 'lucide-react'
 
 import { Button, Center, Skeleton, ToastViewport } from '@cherrystudio/ui'
@@ -8,7 +10,7 @@ import { GitHubPrInboxPage } from './GitHubPrInboxPage'
 import { GitHubPrRightPanel } from './GitHubPrRightPanel'
 import { GitHubPage } from './pageApi'
 
-export function GitHubApp() {
+export default function GitHubApp() {
   return (
     <GitHubPage
       pending={<Skeleton role="status" className="m-4 h-16 rounded-lg" />}

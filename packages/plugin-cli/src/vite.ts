@@ -59,10 +59,13 @@ export function cherryPlugin(): Plugin {
   }
 }
 
+type PageEntry = string | { react: string }
+
 export interface PluginEntries {
   server: string
   workers?: Readonly<Record<string, string>>
-  page?: string
+  /** A standalone script, or a module whose default export is a React component. */
+  page?: PageEntry
 }
 
 /** Server imports are linked by the host. A Worker or WebView must bring its own dependencies. */
@@ -116,8 +119,10 @@ export function definePluginConfig({ server, workers = {}, page }: PluginEntries
   }
 }
 
-async function buildBrowserEntry(root: string, entry: string, kind: 'worker' | 'page') {
+async function buildBrowserEntry(root: string, entry: PageEntry, kind: 'worker' | 'page') {
   const page = kind === 'page'
+  const react = typeof entry !== 'string'
+  const input = react ? 'virtual:cherry-react-page' : resolve(root, entry)
   const result = await build({
     root,
     configFile: false,
@@ -129,25 +134,35 @@ async function buildBrowserEntry(root: string, entry: string, kind: 'worker' | '
         name: 'cherry-browser-imports',
         enforce: 'pre',
         resolveId(id, importer) {
-          if (!importer || importer.includes('/node_modules/')) return
+          if (react && id === input) return '\0' + input
+          if (!importer || importer.includes('/node_modules/')) return null
           if (
             isBuiltin(id) ||
             id.startsWith('node:') ||
             /^@cherrystudio\/plugin-sdk\/(?:server|build)(?:\/|$)/.test(id)
           )
             this.error('Unsupported ' + kind + ' import: ' + id)
+          return null
+        },
+        load(id) {
+          if (!react || id !== '\0' + input) return
+          return `import { createElement } from 'react'
+            import { mountPage } from '@cherrystudio/plugin-sdk/page/react'
+            import App from ${JSON.stringify(normalizePath(resolve(root, entry.react)))}
+            mountPage(createElement(App))`
         }
       },
       page && (await import('@tailwindcss/vite')).default()
     ],
     resolve: { dedupe: ['react', 'react-dom'] },
+    oxc: { jsx: { development: false } },
     define: { 'process.env.NODE_ENV': '"production"' },
     build: {
       write: false,
       target: 'es2022',
       cssCodeSplit: false,
       assetsInlineLimit: () => true,
-      rolldownOptions: { input: resolve(root, entry), output: { format: 'es', codeSplitting: false } }
+      rolldownOptions: { input, output: { format: 'es', codeSplitting: false } }
     }
   })
   if (!('output' in result)) throw new Error('Expected a single browser bundle')

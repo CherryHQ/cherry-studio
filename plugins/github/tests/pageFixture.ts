@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { afterEach, vi } from 'vitest'
 
 import labels from '../src/locales/en-us.json'
-import { GitHubApp } from '../src/ui/GitHubApp'
+import GitHubApp from '../src/ui/GitHubApp'
 
 afterEach(() => {
   cleanup()
