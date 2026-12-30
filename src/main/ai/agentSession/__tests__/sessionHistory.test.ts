@@ -25,7 +25,12 @@ import type { Provider } from '@shared/data/types/provider'
 import { createContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '../nativeSubmission'
-import { DEFAULT_HANDOFF_MAX_TOKENS, readSessionHistory, resolveHandoffTokenBudget } from '../sessionHistory'
+import {
+  DEFAULT_HANDOFF_MAX_TOKENS,
+  readSessionHistory,
+  readSessionHistoryWithManifest,
+  resolveHandoffTokenBudget
+} from '../sessionHistory'
 
 const dbh = setupTestDatabase()
 let head: string
@@ -764,7 +769,7 @@ it('caps handoff budget by target model context window and delta native headroom
     contextWindow: 16_000
   } as unknown as Model
 
-  // Full mode caps at 25% of a 16K window (4,000) instead of the 16,000 default.
+  // Full mode caps at 25% of a 16K window (4,000) after deducting fallback static overhead & work reserve.
   expect(
     resolveHandoffTokenBudget(false, {
       maxTokens: DEFAULT_HANDOFF_MAX_TOKENS,
@@ -772,7 +777,17 @@ it('caps handoff budget by target model context window and delta native headroom
     })
   ).toBe(4_000)
 
-  // Delta mode with 14,500 / 20,000 already used tightens budget so native thread stays below auto-compact threshold.
+  // Delta mode with ample headroom caps at 50% of remaining delta headroom below work reserve.
+  expect(
+    resolveHandoffTokenBudget(true, {
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS,
+      nativeUsage: { usedTokens: 6_000, contextWindow: 20_000 }
+    })
+  ).toBe(2_500)
+
+  // Delta mode with tight headroom recommends rollover-fresh, but when a delta caller stays on the
+  // existing thread (isDelta=true), resolveHandoffTokenBudget returns existingThreadBudget (512 floor)
+  // rather than the larger freshBudget (5,000) so an unrolled-over thread is never overflowed.
   expect(
     resolveHandoffTokenBudget(true, {
       maxTokens: DEFAULT_HANDOFF_MAX_TOKENS,
@@ -780,21 +795,13 @@ it('caps handoff budget by target model context window and delta native headroom
     })
   ).toBe(512)
 
-  // Delta mode when already at 92% of window stays strictly below 95% to prevent hard overflow.
+  // Caller-provided resolvedBudgetTokens bypasses fallback budget computation verbatim.
   expect(
     resolveHandoffTokenBudget(true, {
-      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS,
-      nativeUsage: { usedTokens: 18_400, contextWindow: 20_000 }
+      resolvedBudgetTokens: 3_210,
+      nativeUsage: { usedTokens: 14_500, contextWindow: 20_000 }
     })
-  ).toBe(600)
-
-  // Delta mode at >=95% occupancy retains the 512-token floor so pending deltas are never silently dropped before auto-compact.
-  expect(
-    resolveHandoffTokenBudget(true, {
-      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS,
-      nativeUsage: { usedTokens: 19_400, contextWindow: 20_000 }
-    })
-  ).toBe(512)
+  ).toBe(3_210)
 })
 
 it('preserves the final answer conclusion instead of a preamble-only result when a multipart reply exceeds a tight delta budget', async () => {
@@ -1094,4 +1101,82 @@ it('respects data-clear over prior compactions and folds delta slices that conta
   const postClearText = postClear?.[0].type === 'text' ? postClear[0].text : ''
   expect(postClearText).toContain('Brand new topic after clear')
   expect(postClearText).not.toContain('DELTA_COMPACT_SUMMARY')
+})
+
+it('returns structured omissionManifest only when turns are trimmed, including across lazy hydration (AC3)', async () => {
+  // Start a clean segment after beforeEach seed rows so saved[0] is the segment's first user message.
+  messages.saveMessage({
+    sessionId: 'session',
+    message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+  })
+  const saved: Array<{ id: string }> = []
+  saved.push(save('user', [{ type: 'text', text: 'Initial goal: migrate payment gateway.' }]))
+  for (let i = 1; i <= 30; i += 1) {
+    saved.push(
+      save(i % 2 === 1 ? 'assistant' : 'user', [{ type: 'text', text: `Turn ${i}: ${`payload_${i} `.repeat(45)}` }])
+    )
+  }
+  const current = save('user', [{ type: 'text', text: 'Final question' }])
+
+  // Full budget: no turns omitted -> omissionManifest is undefined.
+  const full = await readSessionHistoryWithManifest('session', current.id, undefined, false, {
+    resolvedBudgetTokens: 200_000,
+    allowRemoteCount: false
+  })
+  expect(full?.parts).toBeDefined()
+  expect(full?.omissionManifest).toBeUndefined()
+
+  // Tight budget across >24 turns (exercises lazy hydration + middle omission).
+  const trimmed = await readSessionHistoryWithManifest('session', current.id, undefined, false, {
+    resolvedBudgetTokens: 500,
+    allowRemoteCount: false
+  })
+  expect(trimmed).toBeDefined()
+  expect(trimmed!.parts[0].type).toBe('text')
+  expect((trimmed!.parts[0] as { text: string }).text).toContain(
+    '[Earlier turns omitted due to handoff context budget]'
+  )
+  expect(trimmed?.omissionManifest).toBeDefined()
+  expect(trimmed!.omissionManifest!.omittedTurnCount).toBeGreaterThan(15)
+  // First user message (saved[0]) is preserved as head, so omitted range starts at saved[1].
+  expect(trimmed!.omissionManifest!.firstOmittedMessageId).toBe(saved[1].id)
+  expect(trimmed!.omissionManifest!.omittedMessageIds[0]).toBe(saved[1].id)
+  expect(trimmed!.omissionManifest!.omittedMessageIds.at(-1)).toBe(trimmed!.omissionManifest!.lastOmittedMessageId)
+  // Newest turn (saved[30]) is preserved in tail, so it must not appear in omittedMessageIds.
+  expect(trimmed!.omissionManifest!.omittedMessageIds).not.toContain(saved[30].id)
+})
+
+it('re-fits calibrated text + retained historical image tokens to stay within tokenBudget when remote count inflates text', async () => {
+  messages.saveMessage({
+    sessionId: 'session',
+    message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+  })
+  // Build a 1000x750 PNG data URL (1,000 vision tokens) + ~1,500 local text tokens across turns.
+  const pngHeader = new Uint8Array(24)
+  pngHeader.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 0)
+  const view = new DataView(pngHeader.buffer)
+  view.setUint32(16, 1000, false)
+  view.setUint32(20, 750, false)
+  const smallPngDataUrl = `data:image/png;base64,${Buffer.from(pngHeader).toString('base64')}`
+
+  save('user', [
+    { type: 'text', text: 'Initial prompt with diagram' },
+    { type: 'file', url: smallPngDataUrl, mediaType: 'image/png', filename: 'arch.png' }
+  ])
+  for (let i = 1; i <= 6; i += 1) {
+    save('assistant', [{ type: 'text', text: `Detailed analysis step ${i}: ${'alpha beta gamma delta '.repeat(45)}` }])
+  }
+  const current = save('user', [{ type: 'text', text: 'Next step' }])
+
+  const tokenizer = await loadGptO200kTokenizer()
+  const budget = 3_000
+  const result = await readSessionHistoryWithManifest('session', current.id, undefined, false, {
+    resolvedBudgetTokens: budget,
+    // Simulate remote count inflating text tokens by 1.8x so local text+image fits, but remote text+image exceeds 3,000.
+    remoteCountTokens: async (text) => Math.ceil(tokenizer.count(text) * 1.8)
+  })
+  expect(result).toBeDefined()
+  const resultText = result!.parts[0].type === 'text' ? result!.parts[0].text : ''
+  const calibratedTotal = Math.ceil(tokenizer.count(resultText) * 1.8) + result!.retainedFileTokens
+  expect(calibratedTotal).toBeLessThanOrEqual(budget)
 })
