@@ -36,6 +36,7 @@ import {
   type WorkspaceUsageRecord as UsageRecord
 } from '@shared/types/workspaceUsage'
 
+import type { AgentStorageRootErrorReason } from './agentDataDirectory'
 import * as storage from './agentWorkspaceStorage'
 import { createEmptyWorkspaceOnDisk, resolveGitExecutable } from './workspaceEmptyCreation'
 
@@ -106,6 +107,7 @@ async function processDirectories(): Promise<string[]> {
 @ServicePhase(Phase.WhenReady)
 export class AgentWorkspaceStorageService extends BaseService {
   private readonly blockedRelocations = new Set<string>()
+  private readonly blockedStorageRoots = new Map<string, AgentStorageRootErrorReason>()
   private readonly usage = new Map<
     string,
     { record: UsageRecord; realPath: string; current?: string; uncertain?: boolean }
@@ -176,6 +178,18 @@ export class AgentWorkspaceStorageService extends BaseService {
 
   isRelocationBlocked(workspacePath: string): boolean {
     return this.blockedRelocations.has(path.resolve(workspacePath))
+  }
+
+  blockStorageRoot(workspacePath: string, reason: AgentStorageRootErrorReason): void {
+    this.blockedStorageRoots.set(path.resolve(workspacePath), reason)
+  }
+
+  getStorageRootBlockReason(workspacePath: string): AgentStorageRootErrorReason | undefined {
+    return this.blockedStorageRoots.get(path.resolve(workspacePath))
+  }
+
+  clearStorageRootBlocks(): void {
+    this.blockedStorageRoots.clear()
   }
 
   completeRelocation(oldPath: string, newPath: string): void {

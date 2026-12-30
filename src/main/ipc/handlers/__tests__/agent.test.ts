@@ -203,6 +203,79 @@ describe('agent memory handlers', () => {
     expect(factEntries).toHaveLength(1)
   })
 
+  it('reports missing files instead of failing when the agents data root is missing', async () => {
+    const missingRoot = path.join(root, 'missing-agents-root')
+    getPathMock.mockReturnValue(missingRoot)
+
+    const snapshot = await agentHandlers['agent.memory.read']({ agentId: AGENT_ID }, ctx)
+
+    expect(snapshot.files).toHaveLength(4)
+    expect(snapshot.files.every((file) => !file.exists && file.size === 0 && file.version === 'missing')).toBe(true)
+  })
+
+  it('reads and writes memory files through a symlinked or junction-backed agents data root', async () => {
+    const outsideRoot = path.join(root, 'outside-agents-root')
+    const linkedRoot = path.join(root, 'linked-agents-root')
+    await mkdir(path.join(outsideRoot, AGENT_ID, 'memory'), { recursive: true })
+    await writeFile(path.join(outsideRoot, AGENT_ID, 'SOUL.md'), '# Linked Soul\n')
+    const { symlink } = await import('node:fs/promises')
+    await symlink(outsideRoot, linkedRoot, process.platform === 'win32' ? 'junction' : 'dir')
+    getPathMock.mockReturnValue(linkedRoot)
+
+    const snapshot = await agentHandlers['agent.memory.read']({ agentId: AGENT_ID }, ctx)
+    const soul = snapshot.files.find((file) => file.key === 'soul')
+
+    expect(soul).toMatchObject({ exists: true, content: '# Linked Soul\n' })
+
+    const updated = await agentHandlers['agent.memory.write'](
+      {
+        agentId: AGENT_ID,
+        key: 'soul',
+        content: '# Updated Linked Soul\n',
+        expectedVersion: soul!.version
+      },
+      ctx
+    )
+    expect(updated).toMatchObject({ exists: true, content: '# Updated Linked Soul\n' })
+    await expect(readFile(path.join(outsideRoot, AGENT_ID, 'SOUL.md'), 'utf8')).resolves.toBe('# Updated Linked Soul\n')
+  })
+
+  it('rejects a dangling agents data root link instead of reporting missing files', async () => {
+    const danglingRoot = path.join(root, 'dangling-agents-root')
+    const { symlink } = await import('node:fs/promises')
+    await symlink(path.join(root, 'missing-target'), danglingRoot, process.platform === 'win32' ? 'junction' : 'dir')
+    getPathMock.mockReturnValue(danglingRoot)
+
+    await expect(agentHandlers['agent.memory.read']({ agentId: AGENT_ID }, ctx)).rejects.toMatchObject({
+      name: 'AgentStorageRootError',
+      reason: 'dangling_link',
+      code: undefined
+    })
+  })
+
+  it('rejects symlinked descendants inside a linked agents data root', async () => {
+    const outsideRoot = path.join(root, 'outside-agents-root')
+    const linkedRoot = path.join(root, 'linked-agents-root')
+    const escapedDir = path.join(root, 'escaped')
+    await mkdir(path.join(outsideRoot, AGENT_ID), { recursive: true })
+    await mkdir(escapedDir, { recursive: true })
+    await writeFile(path.join(escapedDir, 'FACT.md'), 'secret')
+    const { symlink } = await import('node:fs/promises')
+    await symlink(outsideRoot, linkedRoot, process.platform === 'win32' ? 'junction' : 'dir')
+    const memoryLink = path.join(outsideRoot, AGENT_ID, 'memory')
+    await symlink(escapedDir, memoryLink, process.platform === 'win32' ? 'junction' : 'dir')
+    getPathMock.mockReturnValue(linkedRoot)
+
+    await expect(agentHandlers['agent.memory.read']({ agentId: AGENT_ID }, ctx)).rejects.toThrow(/symbolic link/)
+
+    if (process.platform !== 'win32') {
+      await rm(memoryLink)
+      await mkdir(memoryLink, { recursive: true })
+      await symlink(path.join(escapedDir, 'FACT.md'), path.join(memoryLink, 'FACT.md'), 'file')
+      await expect(agentHandlers['agent.memory.read']({ agentId: AGENT_ID }, ctx)).rejects.toThrow(/real file/)
+    }
+  })
+
   it('returns the newest slice of an oversized journal', async () => {
     const agentDir = await seed()
     const oversized = `${'x'.repeat(1024 * 1024)}END-MARKER\n`

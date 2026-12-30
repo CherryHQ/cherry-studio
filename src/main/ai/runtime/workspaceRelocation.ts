@@ -4,6 +4,7 @@ import * as z from 'zod'
 
 import type { RuntimeForkCheckpoint } from '@data/services/agentSessionForkContract'
 import type { AgentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import type { AgentStoragePathOptions } from '@main/ai/agents/agentDataDirectory'
 import { digestRelocationArtifact } from '@main/ai/agents/agentRelocationFiles'
 
 export interface RelocatedCheckpoint {
@@ -29,12 +30,12 @@ export interface RuntimeWorkspaceRelocation {
 }
 
 /** Cache native records only for one relocation, preserving the source bytes. */
-export function createRelocationHistoryReader(root: string) {
+export function createRelocationHistoryReader(root: string, options?: AgentStoragePathOptions) {
   const entriesByFile = new Map<string, Array<Record<string, unknown>>>()
   return async (file: string) => {
     const cached = entriesByFile.get(file)
     if (cached) return cached
-    await digestRelocationArtifact(root, file)
+    await digestRelocationArtifact(root, file, options)
     const parsed: unknown[] = []
     for (const line of (await readFile(file, 'utf8')).split('\n')) {
       if (!line.trim()) continue

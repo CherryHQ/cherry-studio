@@ -2,9 +2,9 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { ensureAgentStorageDirectory } from '@main/ai/agents/agentDataDirectory'
+import { type AgentStorageRootErrorReason, ensureAgentStorageDirectory } from '@main/ai/agents/agentDataDirectory'
 import { t } from '@main/i18n'
-import { getPathStatus, type PathStatus } from '@main/utils/file'
+import { getPathStatus, isPathInside, type PathStatus } from '@main/utils/file'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 
@@ -12,8 +12,36 @@ const logger = loggerService.withContext('AgentSessionWorkspace')
 const WORKSPACE_PROBE_TIMEOUT_MS = 5_000
 const RETRYABLE_WORKSPACE_ERROR_CODES = new Set(['EBUSY', 'EIO', 'EMFILE', 'ENFILE', 'ENOSPC', 'ESTALE', 'ETIMEDOUT'])
 const workspacePathProbes = new Map<string, Promise<PathStatus>>()
+
+// Kept local instead of importing isAgentStorageRootError so partial module mocks in settingsBuilder.test.ts stay intact.
+function isStorageRootError(error: unknown): error is Error & { reason: AgentStorageRootErrorReason; code?: string } {
+  return (
+    error instanceof Error &&
+    error.name === 'AgentStorageRootError' &&
+    typeof (error as { reason?: unknown }).reason === 'string'
+  )
+}
+
+function formatStorageRootWorkspaceError(reason: AgentStorageRootErrorReason): string {
+  switch (reason) {
+    case 'dangling_link':
+    case 'unsafe_link_root':
+      return t('agent.session.workspace_status.storage_root_invalid_link')
+    case 'not_directory':
+      return t('agent.session.workspace_status.storage_root_not_directory')
+    case 'missing':
+    case 'inaccessible':
+      return t('agent.session.workspace_status.storage_root_inaccessible')
+  }
+}
+
 function assertRelocationReady(cwd: string): void {
-  if (application.get('AgentWorkspaceStorageService').isRelocationBlocked(cwd)) {
+  const storage = application.get('AgentWorkspaceStorageService')
+  const storageRootReason = storage.getStorageRootBlockReason?.(cwd)
+  if (storageRootReason) {
+    throw new AgentSessionWorkspaceError(formatStorageRootWorkspaceError(storageRootReason))
+  }
+  if (storage.isRelocationBlocked(cwd)) {
     throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.relocation_pending', { path: cwd }))
   }
 }
@@ -64,9 +92,21 @@ async function ensureSystemWorkspaceDirectory(cwd: string): Promise<void> {
     throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.outside_root', { path: cwd }))
   }
   try {
-    await ensureAgentStorageDirectory(root, target)
+    const agentsDataRoot = path.resolve(application.getPath('feature.agents.data'))
+    if (isPathInside(root, agentsDataRoot)) {
+      // Validate through Data/Agents so a linked root is allowed while system and descendants stay non-linked.
+      await ensureAgentStorageDirectory(agentsDataRoot, target, { allowLinkedRoot: true })
+    } else {
+      await ensureAgentStorageDirectory(root, target)
+    }
   } catch (error) {
     logger.warn(`Failed to validate or create system workspace directory: ${cwd}`, { error })
+    if (isStorageRootError(error)) {
+      throw new AgentSessionWorkspaceError(
+        formatStorageRootWorkspaceError(error.reason),
+        isRetryableWorkspaceErrorCode(error.code)
+      )
+    }
     throw new AgentSessionWorkspaceError(
       workspacePathErrorMessage(cwd, { ok: false, reason: 'inaccessible' }),
       isRetryableWorkspaceErrorCode((error as NodeJS.ErrnoException)?.code)

@@ -42,7 +42,7 @@ export const claudeWorkspaceRelocation: RuntimeWorkspaceRelocation = {
     }
     const oldProject = projectPath(result.oldKey)
     const newProject = projectPath(result.newKey)
-    const readEntries = createRelocationHistoryReader(root)
+    const readEntries = createRelocationHistoryReader(root, { allowLinkedRoot: true })
     const configDirs = new Map<string, string>()
     for (const { sessionId, checkpoint } of history) {
       if (typeof checkpoint?.runtimeSessionId === 'string' && typeof checkpoint.configDir === 'string') {
@@ -62,19 +62,20 @@ export const claudeWorkspaceRelocation: RuntimeWorkspaceRelocation = {
       const configDir = checkpoint?.configDir ?? configDirs.get(`${row.sessionId}:${id}`)
       if (!configDir || configDir === oldConfig) claudeHistory.push({ id, checkpoint })
     }
+    const linkedRoot = { allowLinkedRoot: true } as const
     const claudeProjects = new Set<string>()
     for (const { id } of claudeHistory) {
       let owner = oldProject
-      await assertAgentStoragePath(root, owner)
+      await assertAgentStoragePath(root, owner, linkedRoot)
       if (!(await exists(path.join(owner, id + '.jsonl')))) {
         // A stale literal project can outlive a removed symlink ancestor; resolve required identities before staging.
         const projectsRoot = path.dirname(oldProject)
-        await assertAgentStorageDirectory(root, projectsRoot)
+        await assertAgentStorageDirectory(root, projectsRoot, linkedRoot)
         const candidates: string[] = []
         for (const project of await readdir(projectsRoot, { withFileTypes: true })) {
           if (!project.isDirectory() || project.isSymbolicLink()) continue
           const candidate = projectPath(project.name)
-          await assertAgentStoragePath(root, candidate)
+          await assertAgentStoragePath(root, candidate, linkedRoot)
           if (await exists(path.join(candidate, id + '.jsonl'))) candidates.push(candidate)
           if (candidates.length > 1) throw new Error('Ambiguous Claude project history')
         }
@@ -88,14 +89,14 @@ export const claudeWorkspaceRelocation: RuntimeWorkspaceRelocation = {
     const [primaryProject = oldProject, ...additionalProjects] = claudeProjects
     let validationProject = primaryProject
     if (await exists(primaryProject)) {
-      await digest(root, primaryProject)
+      await digest(root, primaryProject, linkedRoot)
       if (primaryProject !== newProject || additionalProjects.length) {
         validationProject = await stage([primaryProject, ...additionalProjects], newProject)
       }
     }
     for (const { id, checkpoint } of claudeHistory) {
       const file = path.join(validationProject, id + '.jsonl')
-      await assertAgentStoragePath(root, file)
+      await assertAgentStoragePath(root, file, linkedRoot)
       if (!(await exists(file))) throw new Error('Claude history missing')
       const entries = await readEntries(file)
       if (
@@ -110,7 +111,7 @@ export const claudeWorkspaceRelocation: RuntimeWorkspaceRelocation = {
     const configFile = path.join(newConfig, '.claude.json')
     await assertAvailable(configFile)
     if (await exists(configFile)) {
-      await digest(root, configFile)
+      await digest(root, configFile, linkedRoot)
       const config = JSON.parse(await readFile(configFile, 'utf8'))
       const projects = config.projects
       if (projects && typeof projects === 'object' && !Array.isArray(projects)) {

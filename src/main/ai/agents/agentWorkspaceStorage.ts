@@ -8,7 +8,7 @@ import * as z from 'zod'
 
 import { isPathInside, shouldSilenceFsyncDirError } from '@main/utils/file'
 
-import { assertAgentStorageDirectory, assertAgentStoragePath } from './agentDataDirectory'
+import { type AgentStoragePathOptions, assertAgentStorageDirectory, assertAgentStoragePath } from './agentDataDirectory'
 
 export const WORKSPACE_STORAGE_SUFFIXES = [
   '.tar.gz',
@@ -62,13 +62,13 @@ export async function workspaceStat(target: string) {
   }
 }
 
-export async function inspectWorkspaceStorage(root: string, workspace: string) {
+export async function inspectWorkspaceStorage(root: string, workspace: string, options?: AgentStoragePathOptions) {
   if (!isPathInside(path.resolve(workspace), path.resolve(root)))
     throw new Error(`Workspace is outside managed storage: ${workspace}`)
   if (!(await workspaceStat(root))) return undefined
   for (const suffix of ['', ...WORKSPACE_STORAGE_SUFFIXES]) {
     const target = `${workspace}${suffix}`
-    await assertAgentStoragePath(root, target)
+    await assertAgentStoragePath(root, target, options)
     const stat = await workspaceStat(target)
     const directory = suffix === '' || suffix === '.archiving' || suffix === '.restoring'
     if (stat && (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink > 1))
@@ -103,8 +103,12 @@ export async function clearWorkspaceStorageRecord(workspace: string): Promise<vo
   await syncWorkspaceStorageDirectory(path.dirname(workspace))
 }
 
-export async function workspaceDirectoryIdentity(root: string, directory: string): Promise<WorkspaceDirectoryIdentity> {
-  await assertAgentStorageDirectory(root, directory)
+export async function workspaceDirectoryIdentity(
+  root: string,
+  directory: string,
+  options?: AgentStoragePathOptions
+): Promise<WorkspaceDirectoryIdentity> {
+  await assertAgentStorageDirectory(root, directory, options)
   const stat = await lstat(directory, { bigint: true })
   if (stat.ino === 0n) throw new Error(`Workspace directory cannot be identified: ${directory}`)
   return { dev: String(stat.dev), ino: String(stat.ino), birthtime: String(stat.birthtimeNs) }
@@ -113,9 +117,10 @@ export async function workspaceDirectoryIdentity(root: string, directory: string
 export async function assertWorkspaceDirectoryIdentity(
   root: string,
   directory: string,
-  expected: WorkspaceDirectoryIdentity
+  expected: WorkspaceDirectoryIdentity,
+  options?: AgentStoragePathOptions
 ): Promise<void> {
-  const actual = await workspaceDirectoryIdentity(root, directory)
+  const actual = await workspaceDirectoryIdentity(root, directory, options)
   if (actual.dev !== expected.dev || actual.ino !== expected.ino || actual.birthtime !== expected.birthtime)
     throw new Error(`Workspace directory changed: ${directory}`)
 }
