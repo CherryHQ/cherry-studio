@@ -5,6 +5,8 @@ import { createHash, generateKeyPairSync } from 'node:crypto'
 import { appendFileSync, cpSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { firstUpdate, githubVersion, incompatible, liveUpdate, restartUpdate } from './trialVersions.mjs'
+
 const [root, mode] = process.argv.slice(2)
 const folder = join(root, 'PluginTrial.app/Contents/Resources/trial')
 const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
@@ -41,21 +43,22 @@ append('', 'github')
 append('git', 'catalog')
 approve('approvals')
 if (mode === '--updates') {
-  for (const version of ['1.1.0', '1.2.0', '1.3.0', '1.4.0']) {
+  for (const version of [firstUpdate, incompatible, liveUpdate, restartUpdate]) {
     const build = join(root, 'build-' + version)
     cpSync(join(root, 'build'), build, { recursive: true })
     const manifest = join(build, 'plugin.json')
     const plugin = JSON.parse(readFileSync(manifest, 'utf8'))
-    assert.equal(plugin.version, '1.0.0')
+    assert.equal(plugin.version, githubVersion)
     plugin.version = version
     const extension = plugin.extensions['com.cherryai.studio']
-    if (version === '1.2.0') extension.engines.sdk = '^2.0.0'
+    if (version === incompatible) extension.engines.sdk = '^2.0.0'
     writeFileSync(manifest, JSON.stringify(plugin, null, 2) + '\n')
     const entry = join(build, extension.native.server)
     const source = readFileSync(entry, 'utf8')
-    assert.equal(source.split('version: "1.0.0"').length, 2)
-    let next = source.replace('version: "1.0.0"', 'version: "' + version + '"')
-    if (version === '1.1.0') {
+    const original = 'version: "' + githubVersion + '"'
+    assert.equal(source.split(original).length, 2)
+    let next = source.replace(original, 'version: "' + version + '"')
+    if (version === firstUpdate) {
       // A signed replacement changes the only tool, keeping the review component and desktop unchanged.
       assert.equal(next.split('"get_pull_request"').length, 2)
       next = next.replace('"get_pull_request"', '"read_pull_request"')
@@ -67,6 +70,6 @@ if (mode === '--updates') {
     cli('cli', 'pack', build, join(folder, version))
     append(version, 'catalog-' + version)
     // Offer the first update only after a newer incompatible release is also in the catalog.
-    if (version !== '1.1.0') approve('approvals-' + version)
+    if (version !== firstUpdate) approve('approvals-' + version)
   }
 }

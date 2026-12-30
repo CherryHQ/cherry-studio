@@ -9,6 +9,8 @@ import { pathToFileURL } from 'node:url'
 
 import { chromium, expect as check } from '@playwright/test'
 
+import { firstUpdate, githubVersion, gitVersion, incompatible, liveUpdate, restartUpdate } from './trialVersions.mjs'
+
 const { startAimockServer } = createRequire(import.meta.url)('../../tests/helpers/ai/aimockServer.ts')
 
 const expect = check.configure({ timeout: 20000 })
@@ -914,7 +916,10 @@ async function pluginWorkers(p) {
   const found = []
   for (const w of p.workers()) {
     const version = await w
-      .evaluate(() => (self.name === 'cherry-plugin-view' ? self.trialVersion || '1.0.0' : null))
+      .evaluate(
+        (original) => (self.name === 'cherry-plugin-view' ? self.trialVersion || original : null),
+        githubVersion
+      )
       .catch(() => null)
     if (version) found.push(version)
   }
@@ -1005,8 +1010,8 @@ async function verifyUpdates(model) {
     await installPackage(host, 'Git', 'git/package.tgz')
     const git = await gitState(api)
     const start = await githubState(api)
-    expect(start.version).toBe('1.0.0')
-    expect(git.version).toBe('1.0.0')
+    expect(start.version).toBe(githubVersion)
+    expect(git.version).toBe(gitVersion)
     const sessionId = await prepare(host, model)
     const review = await mountReview(host, sessionId)
     const initial = reviewTurn(model, review.id, sessionId, 'get_pull_request')
@@ -1023,12 +1028,12 @@ async function verifyUpdates(model) {
     await review.access('get_pull_request', 'enabled', false)
     const summary = await overview(p)
     await expect(button(summary, 'Failed only')).toBeVisible()
-    await expect.poll(() => pluginWorkers(p)).toEqual(['1.0.0'])
+    await expect.poll(() => pluginWorkers(p)).toEqual([githubVersion])
     const q = await open('review-b', route, p)
     assert.notEqual(p, q)
     await q.bringToFront()
     await overview(q)
-    await expect.poll(() => pluginWorkers(q)).toEqual(['1.0.0'])
+    await expect.poll(() => pluginWorkers(q)).toEqual([githubVersion])
     await p.bringToFront()
     if (!(await button(p, 'View PR').isVisible())) await overview(p)
     const { workspaceId } = await data('GET', '/agent-sessions/' + sessionId)
@@ -1052,7 +1057,8 @@ async function verifyUpdates(model) {
       const dir = join(resources, 'trial')
       renameSync(join(dir, 'catalog-' + sequence + '.json'), join(dir, 'catalog.json'))
       // Deliver the last approval after the new version has started with a static document.
-      if (sequence !== '1.4.0') renameSync(join(dir, 'approvals-' + sequence + '.json'), join(dir, 'approvals.json'))
+      if (sequence !== restartUpdate)
+        renameSync(join(dir, 'approvals-' + sequence + '.json'), join(dir, 'approvals.json'))
       await source.bringToFront()
       const before = requests()
       const dialog = source.getByRole('dialog')
@@ -1073,18 +1079,16 @@ async function verifyUpdates(model) {
       await button(dialog, 'Update').click()
       await expect(dialog).toHaveCount(0)
     }
-    await update('1.2.0', '1.1.0', /Close plugin pages/)
+    await update(incompatible, firstUpdate, /Close plugin pages/)
     expect(await current()).toMatchObject({
-      version: '1.0.0',
+      version: githubVersion,
       runtimeState: 'active',
-      official: { pending: { version: '1.1.0', timing: 'busy' } }
+      official: { pending: { version: firstUpdate, timing: 'busy' } }
     })
     assert.equal(await selected(), 'true')
-    await expect(settings.getByText(/Update pending.*1\.1\.0/).first()).toBeVisible()
-    await settings
-      .getByText(/Update pending.*1\.1\.0/)
-      .last()
-      .scrollIntoViewIfNeeded()
+    const pending = settings.getByText('Update pending', { exact: false }).filter({ hasText: firstUpdate })
+    await expect(pending.first()).toBeVisible()
+    await pending.last().scrollIntoViewIfNeeded()
     await snap(settings, 'pending-list')
     const detail = await open('access', '/app/marketplace/plugins/cherry.github')
     await detail.bringToFront()
@@ -1100,8 +1104,8 @@ async function verifyUpdates(model) {
     await detail.bringToFront()
     await expect.poll(current).toMatchObject({ official: { pending: { timing: 'live' } } })
     await button(detail, 'Retry').click()
-    await expect.poll(() => current()).toMatchObject({ version: '1.1.0', runtimeState: 'active' })
-    expect(requests().filter((n) => n === '1.1.0/package.tgz')).toHaveLength(1)
+    await expect.poll(() => current()).toMatchObject({ version: firstUpdate, runtimeState: 'active' })
+    expect(requests().filter((n) => n === firstUpdate + '/package.tgz')).toHaveLength(1)
     assert.ok((await githubState(api)).generation > start.generation)
     const stale = await page.evaluate((input) => window.api.ipcApi.request('plugin.surface.select', input), late)
     expect(stale).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE' } })
@@ -1132,7 +1136,7 @@ async function verifyUpdates(model) {
       }
       console.log('Two windows with updated page and Worker', version)
     }
-    await inspectWindows('1.1.0')
+    await inspectWindows(firstUpdate)
     const clone = { pluginId, generation: (await githubState(api)).generation, operationId: 'trial-clone' }
     state('cloning')
     const choice = (await api('plugin.workspace.list', { pluginId, generation: clone.generation })).items.find(
@@ -1151,29 +1155,29 @@ async function verifyUpdates(model) {
     await review.access('read_pull_request', 'autoApprove', true)
     const finishRead = await replacement(p, data)
     await expect.poll(reviewReads).toBe('42\n42\n')
-    await update('1.3.0', '1.3.0', /Close plugin pages/, detail)
-    expect(await current()).toMatchObject({ version: '1.1.0', official: { pending: { timing: 'busy' } } })
+    await update(liveUpdate, liveUpdate, /Close plugin pages/, detail)
+    expect(await current()).toMatchObject({ version: firstUpdate, official: { pending: { timing: 'busy' } } })
     await api('plugin.workspace.cancel', clone)
     expect(await cloning).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
-    expect(await current()).toMatchObject({ version: '1.1.0', official: { pending: { timing: 'busy' } } })
+    expect(await current()).toMatchObject({ version: firstUpdate, official: { pending: { timing: 'busy' } } })
     state('seventeen')
     await finishRead()
     await expect.poll(current).toMatchObject({ official: { pending: { timing: 'live' } } })
     await button(detail, 'Retry').click()
-    await expect.poll(() => current()).toMatchObject({ version: '1.3.0', runtimeState: 'active' })
-    await inspectWindows('1.3.0')
+    await expect.poll(() => current()).toMatchObject({ version: liveUpdate, runtimeState: 'active' })
+    await inspectWindows(liveUpdate)
     await checkReviewMount(data, sessionId, review.id)
-    await update('1.4.0', '1.4.0', /Restart Cherry Studio/, detail)
+    await update(restartUpdate, restartUpdate, /Restart Cherry Studio/, detail)
     expect(await current()).toMatchObject({
-      version: '1.3.0',
-      official: { pending: { version: '1.4.0', timing: 'restart' } }
+      version: liveUpdate,
+      official: { pending: { version: restartUpdate, timing: 'restart' } }
     })
     await api('plugin.set_enabled', { pluginId, enabled: false })
     await api('plugin.set_enabled', { pluginId, enabled: true })
     expect(await current()).toMatchObject({
-      version: '1.3.0',
+      version: liveUpdate,
       runtimeState: 'active',
-      official: { pending: { version: '1.4.0', timing: 'restart' } }
+      official: { pending: { version: restartUpdate, timing: 'restart' } }
     })
     await p.bringToFront()
     await overview(p, review17)
@@ -1184,17 +1188,17 @@ async function verifyUpdates(model) {
     return { sessionId, serverId: review.id, disabled }
   })
   await launch(async ({ api, data, open }) => {
-    expect(await githubState(api)).toMatchObject({ version: '1.4.0', runtimeState: 'active' })
+    expect(await githubState(api)).toMatchObject({ version: restartUpdate, runtimeState: 'active' })
     expect((await api('plugin.get', { pluginId })).official.denied).toEqual(['agent.context.provide'])
-    expect(await gitState(api)).toMatchObject({ version: '1.0.0', runtimeState: 'active' })
+    expect(await gitState(api)).toMatchObject({ version: gitVersion, runtimeState: 'active' })
     const p = await open('review', '/app/agents?sessionId=' + sessionId)
     await overview(p, review17)
     await expect(button(p, 'Failed only')).toHaveCount(0)
     await expect.poll(() => pluginWorkers(p)).toEqual([])
-    renameSync(join(resources, 'trial/approvals-1.4.0.json'), join(resources, 'trial/approvals.json'))
+    renameSync(join(resources, 'trial/approvals-' + restartUpdate + '.json'), join(resources, 'trial/approvals.json'))
     await api('plugin.official.list')
     await expect(button(p, 'Failed only')).toBeVisible()
-    await expect.poll(() => pluginWorkers(p)).toEqual(['1.4.0'])
+    await expect.poll(() => pluginWorkers(p)).toEqual([restartUpdate])
     await snap(p, 'approval-restored')
     await api('mcp.server.refresh_tools', { serverId })
     const listed = await p.evaluate(
@@ -1209,7 +1213,7 @@ async function verifyUpdates(model) {
     await button(p, 'View PR').click()
     await view(p, 'Change the widget icon')
     await view(p, '#17')
-    assert.equal(await guest(p, 'document.title'), 'GitHub 1.4.0')
+    assert.equal(await guest(p, 'document.title'), 'GitHub ' + restartUpdate)
     await snap(p, 'after-update-restart')
   })
   console.log('Restart activated the approved pending package')
