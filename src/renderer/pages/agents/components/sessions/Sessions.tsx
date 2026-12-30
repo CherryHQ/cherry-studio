@@ -1930,15 +1930,16 @@ const Sessions = ({
       : 'entity'
   }, [])
 
-  const getGroupHeaderStyle = useCallback(
-    (group: ResourceListGroup) => {
-      if (displayMode !== 'agent') return undefined
+  // A factory memoized once per display mode, not another callback in this component's cluster:
+  // the group header style depends only on the mode and the module-scope colour helpers.
+  const getGroupHeaderStyle = useMemo(() => {
+    if (displayMode !== 'agent') return undefined
+    return (group: ResourceListGroup) => {
       if (group.id === SESSION_PINNED_GROUP_ID || group.id === SESSION_UNKNOWN_AGENT_GROUP_ID) return undefined
       const agentId = getAgentIdFromSessionGroupId(group.id)
       return agentId ? getAgentColorStyle(agentId) : undefined
-    },
-    [displayMode]
-  )
+    }
+  }, [displayMode])
 
   const isGroupHeaderIconVisible = useCallback(
     (group: ResourceListGroup) => {
