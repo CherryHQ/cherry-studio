@@ -98,6 +98,8 @@ The server defines each tool once. Keep hosted server keys and tool lists out of
 
 GitHub's [read-only tool](../../../../plugins/github/src/server/reviewMcp.ts) `get_pull_request` accepts only a PR number. Resolve the repository and Git host from the session workspace and verify the account through the [GitHub adapter](../../../../plugins/github/src/server/githubAdapter.ts). Return the PR number, title and state. Reject an ambiguous repository or a changed account. Keep page RPC independent. Resources, Prompts, Apps, Tasks and Events remain deferred for official packages.
 
+The [standard Server proposal](../../proposed/architecture/2026-12-30-official-plugin-mcp-server.md) would replace the tools-only adapter and enable Events, Skills, Tasks, Resources and Prompts through the shared protocol contract. This decision continues to own registration, Agent selection, inheritance, approval and revocation.
+
 ## Compatibility and migration
 
 The host keeps the [v1 installation contract](../simplification/2026-12-28-official-plugin-contract-v1.md). It adds no manifest field, `hostAccess` value or new permission store. It rejects official `contributes.mcpServers` and unknown permissions. Existing built-ins, imported `mcp.json` servers and community preview retain their current behavior.

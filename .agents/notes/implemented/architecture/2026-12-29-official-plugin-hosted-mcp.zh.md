@@ -98,6 +98,8 @@ ctx.registerMcpServer('review', () => createReviewServer(adapter))
 
 GitHub 的[只读工具](../../../../plugins/github/src/server/reviewMcp.ts) `get_pull_request` 只接受 PR 编号。根据会话工作区确定仓库和 Git 主机，通过 [GitHub 适配器](../../../../plugins/github/src/server/githubAdapter.ts)核验账号，返回 PR 编号、标题和状态。仓库不明确或账号变化时拒绝调用。页面 RPC 独立工作。官方包暂缓支持 Resources、Prompts、Apps、Tasks 和 Events。
 
+[标准 Server 提案](../../proposed/architecture/2026-12-30-official-plugin-mcp-server.md)计划替换只支持工具的适配层，通过共享协议契约引入 Events、Skills、Tasks、Resources 和 Prompts。本决策继续负责注册、智能体选择、继承、审批和撤销。
+
 ## 兼容性与迁移
 
 保留 [v1 安装契约](../simplification/2026-12-28-official-plugin-contract-v1.md)。不新增清单字段、`hostAccess` 权限值或权限存储。继续拒绝官方包声明 `contributes.mcpServers` 及请求未知权限。内置服务、通过 `mcp.json` 导入的服务和社区包预览沿用原有行为。
