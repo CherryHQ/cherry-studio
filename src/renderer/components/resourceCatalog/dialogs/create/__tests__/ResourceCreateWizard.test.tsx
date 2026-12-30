@@ -446,7 +446,7 @@ function expectDefaults(kind: ResourceCreateWizardKind, name = '') {
   expect(screen.getByTestId('knowledge-ids').textContent).toBe('[]')
   expect(screen.getByTestId('knowledge-count')).toHaveTextContent('0')
   expect(screen.getByTestId('agent-type')).toHaveTextContent(kind === 'agent' ? 'pi-durable' : 'claude-code')
-  expect(screen.getByTestId('permission-mode')).toHaveTextContent('auto')
+  expect(screen.getByTestId('permission-mode')).toHaveTextContent(kind === 'agent' ? 'bypassPermissions' : 'auto')
 }
 
 afterEach(() => {
@@ -542,7 +542,7 @@ describe('ResourceCreateWizard', () => {
       description: 'Plan products',
       prompt: 'Keep this prompt\n{{language}}',
       agentType: 'pi-durable',
-      permissionMode: 'auto',
+      permissionMode: 'bypassPermissions',
       modelId: 'provider::default',
       skillIds: [],
       knowledgeBaseIds: [],
@@ -885,7 +885,9 @@ describe('ResourceCreateWizard', () => {
     await walkToLastStep(user)
     await user.click(screen.getByRole('button', { name: CREATE }))
 
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ agentType: runtime, permissionMode: 'auto' }))
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ agentType: runtime, permissionMode: 'bypassPermissions' })
+    )
   })
 
   it('restores Pi Durable and its permission default after canceling and reopening', async () => {
@@ -907,7 +909,9 @@ describe('ResourceCreateWizard', () => {
     await walkToLastStep(user)
     await user.click(screen.getByRole('button', { name: CREATE }))
 
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ agentType: 'pi-durable', permissionMode: 'auto' }))
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ agentType: 'pi-durable', permissionMode: 'bypassPermissions' })
+    )
   })
 
   it('does not render an invalid step when a closed agent wizard falls back to assistant kind', async () => {
@@ -1110,7 +1114,10 @@ describe('ResourceCreateWizard agent steps', () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     const command = submittedCommand(onSubmit)
-    expect(command.configuration).toEqual({ avatar: expect.stringMatching(/^cherry-ip:/), permission_mode: 'auto' })
+    expect(command.configuration).toEqual({
+      avatar: expect.stringMatching(/^cherry-ip:/),
+      permission_mode: 'bypassPermissions'
+    })
     expect(command.configuration?.avatar).not.toBe('cherry-ip:sprout')
     expect(command).not.toHaveProperty('disabledTools')
     expect(command).not.toHaveProperty('mcps')
@@ -1801,7 +1808,9 @@ describe('ResourceCreateWizard result page', () => {
     // Manual create seeds an Agent's prompt from the purpose, so it counts as filled, not generated.
     expect(summaryValue(PROMPT_ROW)).toHaveTextContent('library.config.dialogs.create.result.prompt_filled')
     expect(summaryValue('common.model')).toHaveTextContent('Picked model')
-    expect(summaryValue(PERMISSION_ROW)).toHaveTextContent('agent.settings.tooling.permissionMode.auto.title')
+    expect(summaryValue(PERMISSION_ROW)).toHaveTextContent(
+      'agent.settings.tooling.permissionMode.bypassPermissions.title'
+    )
     expect(summaryValue(TOOLS_ROW)?.textContent).toMatch(/tools_enabled:(\d+)\/\1$/)
     expect(summaryValue(SKILLS_ROW)).toHaveTextContent(/^Builtin skill$/)
     expect(summaryValue(MCP_ROW)).toHaveTextContent(`${RESULT}.empty.not_bound`)

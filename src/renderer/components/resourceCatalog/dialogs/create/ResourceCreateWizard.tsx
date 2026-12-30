@@ -92,7 +92,8 @@ function getDefaultValues(
     name: initialName,
     description: '',
     agentType,
-    permissionMode: AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
+    permissionMode:
+      kind === 'agent' ? 'bypassPermissions' : AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
     modelId: null,
     prompt: '',
     knowledgeBaseIds: [],
@@ -128,6 +129,7 @@ function applyAutoConfigDraft(
     knowledgeBaseIds: draft.knowledgeBaseIds,
     mcpServerIds: draft.mcpServerIds,
     skillIds: draft.skillIds,
+    permissionMode: AGENT_RUNTIME_CAPABILITIES[values.agentType].createDefaults.permissionMode,
     enableWebSearch: draft.enableWebSearch
   }
 }
@@ -163,7 +165,7 @@ function EntryFooter({
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-5 pb-5">
       {rootError ? (
-        <span role="alert" className="mr-auto text-destructive text-xs">
+        <span role="alert" className="mr-auto text-xs text-destructive">
           {rootError}
         </span>
       ) : null}
@@ -222,8 +224,8 @@ function WizardFooter({
   const canProceed = (stepIndex !== 0 || basicValid) && (stepId !== 'channels' || channelsValid)
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-border-subtle border-t px-5 py-3">
-      {rootError ? <span className="mr-auto text-destructive text-xs">{rootError}</span> : null}
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle px-5 py-3">
+      {rootError ? <span className="mr-auto text-xs text-destructive">{rootError}</span> : null}
       <Button type="button" variant="ghost" disabled={submitting} className="text-muted-foreground" onClick={onCancel}>
         {t('common.cancel')}
       </Button>
@@ -749,7 +751,7 @@ export function ResourceCreateWizard({
                 <>
                   <div className="flex min-h-0 flex-1">
                     {/* Step rail */}
-                    <ol className="w-44 shrink-0 space-y-1 overflow-y-auto border-border-subtle border-r-[0.5px] bg-background-subtle p-2">
+                    <ol className="w-44 shrink-0 space-y-1 overflow-y-auto border-r-[0.5px] border-border-subtle bg-background-subtle p-2">
                       {steps.map((step, index) => {
                         const active = index === stepIndex
                         const done = index < stepIndex
@@ -759,7 +761,7 @@ export function ResourceCreateWizard({
                               icon={
                                 <span
                                   className={cn(
-                                    'flex size-5 shrink-0 items-center justify-center rounded-full font-medium text-[11px]',
+                                    'flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium',
                                     active
                                       ? 'bg-foreground text-background'
                                       : done
