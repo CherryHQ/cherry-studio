@@ -83,6 +83,8 @@ A GitHub row type or an asset resolver in the catalog would make portable reader
 
 ### Keep the content portable
 
+The [layout rules](2026-12-30-gen-ui-layout-composition.md) describe how an action can reflow while keeping its approved content. This decision still separates document content from placement and governs compact read-only views.
+
 Reuse the same display nodes in chat, Agent and plugin slots. For a sidebar badge or setup hint, the host accepts read-only content within the available space. Keep that check at the slot boundary. The plugin composes the layout and supplies localized text. The host applies the theme, spacing limits and accessible control semantics. If a reading contains unsupported status content, show its text projection without actions. Summaries and dynamic headers remain interactive. No slot ID or plugin-specific node enters the document.
 
 ### Use the existing document and event path
@@ -98,7 +100,7 @@ The following buttons can coexist in an approved Worker. The first changes the v
 </ui.Stack>
 ```
 
-The local callback stays in the Worker. The host can return its transient event ID only while that frame is on screen. For the bound button the host checks the ID, label and exact `actionRef` against this slot's fallback and restores its approved children. Only an actual activation reaches `plugin.surface.select`. Keep targets, RPC clients and credentials on the server. Neither a content document nor a Worker frame can name a program to execute.
+The local callback stays in the Worker. The host can return its transient event ID only while that frame is on screen. For the bound button the host checks the ID, label and exact `actionRef` against this slot's fallback and restores its approved content while keeping the allowed grouping. Only an actual activation reaches `plugin.surface.select`. Keep targets, RPC clients and credentials on the server. Neither a content document nor a Worker frame can name a program to execute.
 
 ## Compatibility and migration
 
