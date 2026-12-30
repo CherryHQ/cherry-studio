@@ -20,6 +20,7 @@ class ComposerDraftService {
   private readonly pending = new Set<ChatSubmission>()
   private readonly temporaryEdits = new Map<ComposerDraftKey, Set<symbol>>()
   private readonly editors = new Map<ComposerDraftKey, number>()
+  private readonly cachePins = new Map<ComposerDraftKey, () => void>()
 
   read<K extends ComposerDraftKey>(key: K) {
     return cacheService.get(key)
@@ -111,14 +112,25 @@ class ComposerDraftService {
   retain(key: ComposerDraftKey) {
     const count = this.editors.get(key) ?? 0
     this.editors.set(key, count + 1)
-    if (count === 0 && cacheService.hasTTL(key)) this.refreshExpiry(key)
+    if (count === 0) {
+      this.cachePins.set(key, cacheService.retain(key))
+      if (cacheService.hasTTL(key)) this.refreshExpiry(key)
+    }
+    let released = false
     return () => {
-      const remaining = this.editors.get(key)! - 1
+      if (released) return
+      released = true
+      const current = this.editors.get(key)
+      if (!current) return
+      const remaining = current - 1
       if (remaining > 0) {
         this.editors.set(key, remaining)
       } else {
         this.editors.delete(key)
+        // Re-arm the 24h idle expiry before releasing the pin so the draft stays protected.
         this.refreshExpiry(key)
+        this.cachePins.get(key)?.()
+        this.cachePins.delete(key)
       }
     }
   }

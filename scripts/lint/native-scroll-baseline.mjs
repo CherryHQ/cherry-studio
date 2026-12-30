@@ -148,7 +148,7 @@ export const nativeScrollBaseline = {
   ],
   'src/renderer/components/resourceCatalog/dialogs/create/ResourceCreateWizard.tsx': [
     '"min-h-0 overflow-y-auto overscroll-contain px-5 py-4"',
-    '"w-44 shrink-0 space-y-1 overflow-y-auto border-border-subtle border-r-[0.5px] bg-background-subtle p-2"'
+    '"w-44 shrink-0 space-y-1 overflow-y-auto border-r-[0.5px] border-border-subtle bg-background-subtle p-2"'
   ],
   'src/renderer/components/resourceCatalog/dialogs/edit/PromptEditDialog.tsx': [
     '"-m-1 flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto overscroll-contain p-1"'

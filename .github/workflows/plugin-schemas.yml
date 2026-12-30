@@ -26,11 +26,16 @@ on:
       - src/main/features/plugins/__tests__/officialTrust.test.ts
       - src/main/features/plugins/__tests__/officialDownload.test.ts
       - src/main/features/plugins/__tests__/officialFixture.ts
+      - src/shared/utils/pluginWorkerSlots.ts
       - package.json
       - pnpm-lock.yaml
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   generate:

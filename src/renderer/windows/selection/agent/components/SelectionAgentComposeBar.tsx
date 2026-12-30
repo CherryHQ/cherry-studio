@@ -63,7 +63,7 @@ interface SelectionAgentComposeBarProps {
   sending: boolean
   /** A send failure shown under the input, e.g. a workspace that no longer exists. */
   error: string | null
-  /** The send failed because no Cherry Assistant is active, so offer to add it back and send. */
+  /** The send failed because no Cherry Assistant is active. */
   assistantMissing: boolean
   onSend: (draft: ComposerSerializedDraft, options: { addAssistant: boolean }) => void
 }
@@ -87,6 +87,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
   const [storedSendShortcut] = usePreference('chat.input.send_message_shortcut')
   const [hasQuote, setHasQuote] = useState(Boolean(selectedText))
   const composerRef = useRef<ComposerSurfaceActions | null>(null)
+  const addBackRef = useRef<HTMLButtonElement>(null)
   const handleActionsChange = useCallback((actions: ComposerSurfaceActions) => {
     const isFirst = !composerRef.current
     composerRef.current = actions
@@ -97,8 +98,9 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
   const agent = target.agentId
     ? agents?.find((candidate) => candidate.id === target.agentId)
     : agents?.find((candidate) => candidate.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT)
-  // Sending offers to add a missing Cherry Assistant back, so only a bound agent can be unavailable here.
-  const issue = !agents || (!target.agentId && !agent) ? null : getSelectionAgentIssue(agent)
+  // A missing Cherry Assistant can be added back from here, so only a bound agent can be unavailable.
+  const needsAssistant = !target.agentId && (agents ? !agent : assistantMissing)
+  const issue = !agents || needsAssistant ? null : getSelectionAgentIssue(agent)
   const binary = useClaudeCodeBinary(agent?.type === 'claude-code')
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces')
   useDataChange('/agent-workspaces', () => void refetchWorkspaces())
@@ -108,10 +110,14 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
 
   const withQuote = (draft: ComposerSerializedDraft) =>
     hasQuote ? prependQuoteToken(draft, createQuoteToken(selectedText, t('selection.action.builtin.quote'))) : draft
-  // Sends what the composer holds now, which can have changed since the failed send.
-  const handleAddAssistant = () => {
+  const handleAddBackAndSend = () => {
     const draft = composerRef.current?.getDraft()
     if (draft) onSend(withQuote(draft), { addAssistant: true })
+  }
+  const handleSendDraft = (draft: ComposerSerializedDraft) => {
+    if (!needsAssistant) return onSend(withQuote(draft), { addAssistant: false })
+    // Enter alone is no consent to add the agent. The composer keeps focus until this event is over.
+    setTimeout(() => addBackRef.current?.focus())
   }
   const selectionLines = selectedText.trim().split('\n').length
   const selectionSize =
@@ -146,7 +152,10 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
             <Bot className="size-3.5 text-muted-foreground" />
           )
         }
-        label={agent?.name ?? t('chat.default.name')}
+        label={
+          needsAssistant ? t('agent.builtin.cherry_assistant.add_back.title') : (agent?.name ?? t('chat.default.name'))
+        }
+        muted={needsAssistant}
         unavailable={Boolean(issue)}
       />
       <SelectionTargetLabel
@@ -181,7 +190,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
             {hasQuote && <SelectionQuote text={selectedText} onRemove={() => setHasQuote(false)} />}
           </div>
           {hasQuote && (
-            <span className="shrink-0 text-muted-foreground text-xs">
+            <span className="shrink-0 text-xs text-muted-foreground">
               {[programName, selectionSize].filter(Boolean).join(' · ')}
             </span>
           )}
@@ -205,7 +214,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           sendDisabled={sendDisabled}
           sendBlockedReason={blockedReason}
           isLoading={false}
-          onSendDraft={(draft) => onSend(withQuote(draft), { addAssistant: false })}
+          onSendDraft={handleSendDraft}
           onPause={() => undefined}
           supportedExts={[]}
           setFiles={() => undefined}
@@ -221,25 +230,30 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           embedded
           onActionsChange={handleActionsChange}
           renderLeftControls={() => controls}
-          sendAccessory={<span className="text-muted-foreground text-xs">{t('selection.agent.saved_hint')}</span>}
+          sendAccessory={
+            !needsAssistant && <span className="text-xs text-muted-foreground">{t('selection.agent.saved_hint')}</span>
+          }
+          renderPrimaryAction={
+            needsAssistant
+              ? () => (
+                  <Button
+                    ref={addBackRef}
+                    type="button"
+                    variant="emphasis"
+                    size="sm"
+                    loading={sending}
+                    disabled={sendDisabled}
+                    onClick={handleAddBackAndSend}>
+                    {t('agent.builtin.cherry_assistant.add_back.send')}
+                  </Button>
+                )
+              : undefined
+          }
         />
-        {assistantMissing ? (
-          <div role="alert" className="flex items-center gap-3 px-4 pb-3 text-warning text-xs">
-            <span className="min-w-0 flex-1">{blockedReason ?? error}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="shrink-0"
-              disabled={sendDisabled}
-              onClick={handleAddAssistant}>
-              {t('agent.builtin.cherry_assistant.add_back.confirm')}
-            </Button>
-          </div>
-        ) : error ? (
-          <div className="px-4 pb-3 text-error text-xs">{error}</div>
+        {error ? (
+          <div className="px-4 pb-3 text-xs text-error">{error}</div>
         ) : (
-          blockedReason && <div className="px-4 pb-3 text-warning text-xs">{blockedReason}</div>
+          blockedReason && <div className="px-4 pb-3 text-xs text-warning">{blockedReason}</div>
         )}
       </div>
     </ComposerToolRuntimeProvider>
@@ -249,11 +263,12 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
 interface SelectionTargetLabelProps {
   icon: ReactNode
   label: string
+  muted?: boolean
   unavailable: boolean
 }
 
 /** Shows where the instruction goes; a click opens the selection settings, where it is changed. */
-const SelectionTargetLabel: FC<SelectionTargetLabelProps> = ({ icon, label, unavailable }) => {
+const SelectionTargetLabel: FC<SelectionTargetLabelProps> = ({ icon, label, muted, unavailable }) => {
   const { t } = useTranslation()
   return (
     <Tooltip content={t('selection.agent.change_in_settings')} delay={300} asChild>
@@ -261,7 +276,11 @@ const SelectionTargetLabel: FC<SelectionTargetLabelProps> = ({ icon, label, unav
         type="button"
         variant="ghost"
         size="sm"
-        className={cn('max-w-48 px-2 font-normal shadow-none', unavailable && 'text-warning hover:text-warning')}
+        className={cn(
+          'px-2 font-normal shadow-none',
+          muted ? 'min-w-0 text-muted-foreground' : 'max-w-48',
+          unavailable && 'text-warning hover:text-warning'
+        )}
         onClick={() => openSettingsTab(SELECTION_SETTINGS_PATH)}>
         {icon}
         <span className="truncate">{label}</span>
@@ -280,7 +299,7 @@ const SelectionQuote: FC<SelectionQuoteProps> = ({ text, onRemove }) => {
   const { t } = useTranslation()
   return (
     // Fits its content so the rest of the title row stays a drag handle.
-    <div className="group/quote flex w-fit min-w-0 max-w-full items-center gap-1 [-webkit-app-region:no-drag]">
+    <div className="group/quote flex w-fit max-w-full min-w-0 items-center gap-1 [-webkit-app-region:no-drag]">
       <NormalTooltip
         content={<div className={QUOTE_TOOLTIP_BODY_CLASS_NAME}>{text}</div>}
         side="bottom"
@@ -289,7 +308,7 @@ const SelectionQuote: FC<SelectionQuoteProps> = ({ text, onRemove }) => {
         showArrow={false}
         contentProps={{ className: QUOTE_TOOLTIP_CONTENT_CLASS_NAME }}
         triggerProps={{ tabIndex: 0, 'aria-label': t('selection.action.builtin.quote') }}>
-        <div className="flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground text-sm">
+        <div className="flex min-w-0 items-center gap-1.5 rounded-sm text-sm text-muted-foreground">
           <TextQuote className="size-3.5 shrink-0" />
           <span className="min-w-0 truncate">{text.replace(/\s+/g, ' ').trim()}</span>
         </div>

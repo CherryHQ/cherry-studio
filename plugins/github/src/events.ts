@@ -6,13 +6,6 @@ import { pluginIdentity } from './identity'
 
 export const GITHUB_CLONE_PROGRESS_EVENT = 'github.repo.clone.progress'
 
-export interface GitHubCloneProgressPayload {
-  readonly operationId: string
-  readonly statusLine?: string
-  readonly percent?: number
-  readonly logLines?: readonly string[]
-}
-
 export const GitHubPrUpdatedPayloadSchema = z.object({
   host: z.string().optional(),
   owner: z.string().optional(),
@@ -53,6 +46,9 @@ export type GitHubIssueUpdatedPayload = z.infer<typeof GitHubIssueUpdatedPayload
 
 /** Schema-validated semantic events emitted after server cache mutations complete. */
 export const githubEvents = defineEvents(pluginIdentity.id, {
+  'github.pr.sessions.changed': {
+    schema: GitHubPrUpdatedPayloadSchema.pick({ host: true, owner: true, repo: true, number: true }).required()
+  },
   'github.pr.updated': { schema: GitHubPrUpdatedPayloadSchema },
   'github.pr.merged': { schema: GitHubPrMergedPayloadSchema },
   'github.auth.changed': { schema: GitHubAuthChangedPayloadSchema },

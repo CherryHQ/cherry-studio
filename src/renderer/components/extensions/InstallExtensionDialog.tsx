@@ -1,4 +1,4 @@
-import { BadgeCheck, ExternalLink, FolderOpen, Globe, Package, XCircle } from 'lucide-react'
+import { ExternalLink, FolderOpen, Globe, Package, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -32,7 +32,6 @@ import { createFilePathHandle } from '@shared/utils/file'
 import { isStandaloneSkillWrapperPlugin } from '@shared/utils/pluginClassification'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
-import { OfficialPluginInstaller } from './OfficialPluginInstaller'
 import { PluginInstallReviewBody, PluginInstallReviewHeader } from './PluginInstallReviewDialog'
 
 const reviewHeaderClassName = 'pr-0 sm:mb-0.5 sm:pr-[var(--dialog-close-space,0px)] [@media(max-height:320px)]:pr-0'
@@ -78,7 +77,7 @@ export function InstallExtensionDialog({
   const invalidateSkills = useInvalidateSkills()
   const { install: installRegistrySkill } = useSkillInstall()
 
-  const [sourceTab, setSourceTab] = useState<InstallExtensionSourceTab | 'official'>(initialTab)
+  const [sourceTab, setSourceTab] = useState<InstallExtensionSourceTab>(initialTab)
   const [target, setTarget] = useState(initialTarget)
   const [selectedArchive, setSelectedArchive] = useState<File | null>(null)
   const [loading, setLoading] = useState(false)
@@ -323,7 +322,6 @@ export function InstallExtensionDialog({
   }
 
   const handlePrimarySubmit = async () => {
-    if (sourceTab === 'official') return
     const trimmed = target.trim()
     if (sourceTab === 'zip' && selectedArchive && !preview) {
       await previewArchiveFile(selectedArchive)
@@ -411,7 +409,6 @@ export function InstallExtensionDialog({
     }
   }
 
-  const official = !isSkillScope && sourceTab === 'official'
   const canSubmitSource = Boolean(target.trim()) || (sourceTab === 'zip' && Boolean(selectedArchive))
 
   return (
@@ -435,11 +432,7 @@ export function InstallExtensionDialog({
                 {isSkillScope ? t('extensions.install.skill.title') : t('extensions.install.title')}
               </DialogTitle>
               <DialogDescription>
-                {isSkillScope
-                  ? t('extensions.install.skill.description')
-                  : official
-                    ? t('extensions.install.official.hint')
-                    : t('extensions.install.description')}
+                {isSkillScope ? t('extensions.install.skill.description') : t('extensions.install.description')}
               </DialogDescription>
             </DialogHeader>
             <Tabs variant="line" value={sourceTab} onValueChange={handleTabChange}>
@@ -456,27 +449,7 @@ export function InstallExtensionDialog({
                   <Package className="size-3.5" />
                   <span>{isSkillScope ? t('settings.plugins.sourceZip') : t('extensions.install.source_file')}</span>
                 </TabsTrigger>
-                {!isSkillScope && (
-                  <TabsTrigger disabled={loading || installing} value="official" className="gap-1.5">
-                    <BadgeCheck className="size-3.5" />
-                    <span>{t('extensions.install.official.title')}</span>
-                  </TabsTrigger>
-                )}
               </TabsList>
-              {official && open && (
-                <TabsContent value="official" className="mt-3">
-                  <OfficialPluginInstaller
-                    installing={installing}
-                    setInstalling={setInstalling}
-                    onCancel={() => handleOpenChange(false)}
-                    onInstalled={() => {
-                      resetState()
-                      onOpenChange(false)
-                      onInstalled?.()
-                    }}
-                  />
-                </TabsContent>
-              )}
 
               <TabsContent value="url" className="mt-3 flex flex-col gap-2">
                 <Input
@@ -618,7 +591,7 @@ export function InstallExtensionDialog({
             </Tabs>
 
             {errorMessage && (
-              <Alert type="error" showIcon className="whitespace-pre-line wrap-anywhere" description={errorMessage} />
+              <Alert type="error" showIcon className="wrap-anywhere whitespace-pre-line" description={errorMessage} />
             )}
           </ScrollArea>
         ) : (
@@ -646,7 +619,7 @@ export function InstallExtensionDialog({
                 data-testid="install-review-error"
                 className="px-1.5 py-1 sm:mr-[var(--dialog-close-space,0px)] sm:w-auto sm:px-3 sm:py-2.5 [@media(max-height:320px)]:mr-0 [@media(max-height:320px)]:py-1 max-sm:[@media(max-height:320px)]:-mt-1 max-sm:[@media(max-height:320px)]:pt-0">
                 <div className="flex min-w-0 flex-col-reverse gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3 max-sm:[@media(max-height:320px)]:gap-0">
-                  <p className="min-w-0 flex-1 text-[11px] leading-3.5 whitespace-pre-line wrap-anywhere sm:text-xs sm:leading-5">
+                  <p className="min-w-0 flex-1 text-[11px] leading-3.5 wrap-anywhere whitespace-pre-line sm:text-xs sm:leading-5">
                     {errorMessage}
                   </p>
                   <div className="flex items-center gap-1 sm:contents">
@@ -655,7 +628,7 @@ export function InstallExtensionDialog({
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="min-h-5 min-w-0 shrink px-1 text-[11px] leading-4 whitespace-normal wrap-anywhere sm:shrink-0 sm:px-2 sm:text-xs"
+                      className="min-h-5 min-w-0 shrink px-1 text-[11px] leading-4 wrap-anywhere whitespace-normal sm:shrink-0 sm:px-2 sm:text-xs"
                       aria-busy={loading || undefined}
                       aria-disabled={loading || undefined}
                       onClick={(event) => void handleRePreview(event.currentTarget)}>
@@ -682,73 +655,71 @@ export function InstallExtensionDialog({
           </ScrollArea>
         )}
 
-        {!official && (
-          <DialogFooter
-            className={cn(
-              preview && 'gap-1 sm:gap-2 [&>button:not([aria-label])]:min-w-0 sm:[&>button:not([aria-label])]:min-w-16'
-            )}>
-            {!preview ? (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8"
-                  disabled={loading || installing}
-                  onClick={() => handleOpenChange(false)}>
-                  {t('common.cancel')}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-8"
-                  disabled={loading || installing || !canSubmitSource}
-                  onClick={() => void handlePrimarySubmit()}>
-                  {installing
-                    ? t('settings.plugins.installing')
-                    : loading
-                      ? t('settings.plugins.loadingPreview')
-                      : parsedSkillUrl
-                        ? t('settings.skills.install')
-                        : t('settings.plugins.previewInstall')}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className={cn('mr-auto', reviewButtonClassName)}
-                  disabled={installing || loading}
-                  onClick={handleBackToSource}>
-                  {t('common.back')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className={reviewButtonClassName}
-                  disabled={installing || loading}
-                  onClick={() => handleOpenChange(false)}>
-                  {t('common.cancel')}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className={reviewButtonClassName}
-                  disabled={installing || loading || isMissingRequiredSkills || previewInvalidated}
-                  onClick={() => void handleConfirm()}>
-                  {installing
-                    ? t('settings.plugins.installing')
-                    : preview.isUpgrade
-                      ? t('settings.plugins.confirmUpdate')
-                      : t('settings.plugins.confirmInstall')}
-                </Button>
-              </>
-            )}
-          </DialogFooter>
-        )}
+        <DialogFooter
+          className={cn(
+            preview && 'gap-1 sm:gap-2 [&>button:not([aria-label])]:min-w-0 sm:[&>button:not([aria-label])]:min-w-16'
+          )}>
+          {!preview ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8"
+                disabled={loading || installing}
+                onClick={() => handleOpenChange(false)}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-8"
+                disabled={loading || installing || !canSubmitSource}
+                onClick={() => void handlePrimarySubmit()}>
+                {installing
+                  ? t('settings.plugins.installing')
+                  : loading
+                    ? t('settings.plugins.loadingPreview')
+                    : parsedSkillUrl
+                      ? t('settings.skills.install')
+                      : t('settings.plugins.previewInstall')}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className={cn('mr-auto', reviewButtonClassName)}
+                disabled={installing || loading}
+                onClick={handleBackToSource}>
+                {t('common.back')}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={reviewButtonClassName}
+                disabled={installing || loading}
+                onClick={() => handleOpenChange(false)}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className={reviewButtonClassName}
+                disabled={installing || loading || isMissingRequiredSkills || previewInvalidated}
+                onClick={() => void handleConfirm()}>
+                {installing
+                  ? t('settings.plugins.installing')
+                  : preview.isUpgrade
+                    ? t('settings.plugins.confirmUpdate')
+                    : t('settings.plugins.confirmInstall')}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

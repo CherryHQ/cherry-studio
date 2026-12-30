@@ -36,12 +36,39 @@ jobs:
           persist-credentials: false
 
       - name: Get failed Nightly logs
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           FAILED_RUN: ${{ github.event.workflow_run.id }}
           FAILED_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
-          gh run view "$FAILED_RUN" --attempt "$FAILED_ATTEMPT" --log-failed --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/nightly-failures.log"
+          report="$RUNNER_TEMP/nightly-failures.log"
+          if gh run view "$FAILED_RUN" --attempt "$FAILED_ATTEMPT" --log-failed --repo "$GITHUB_REPOSITORY" > "$report" && [[ -s "$report" ]]; then
+            exit 0
+          fi
+
+          # One missing job log can make gh discard the entire attempt log.
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$FAILED_RUN/attempts/$FAILED_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | select(.name != "general-test" and .name != "render-test") | [.id, .name] | @tsv')
+          printf 'Nightly run %s attempt %s (partial log collection)\n' "$FAILED_RUN" "$FAILED_ATTEMPT" > "$report"
+          job_log=$(mktemp "$RUNNER_TEMP/nightly-job.XXXXXX")
+          trap 'rm -f "$job_log"' EXIT
+          have_logs=false
+          while IFS=$'\t' read -r job_id name; do
+            [[ -n "$job_id" ]] || continue
+            printf '\n--- %s (job %s) ---\n' "$name" "$job_id" >> "$report"
+            if gh run view "$FAILED_RUN" --attempt "$FAILED_ATTEMPT" --repo "$GITHUB_REPOSITORY" --job "$job_id" --log-failed > "$job_log" && [[ -s "$job_log" ]]; then
+              cat "$job_log" >> "$report"
+              have_logs=true
+            else
+              echo "Failed-step log unavailable." >> "$report"
+              echo "::warning::Failed-step log unavailable for Nightly job $job_id."
+            fi
+          done <<< "$jobs"
+          if [[ "$have_logs" != true ]]; then
+            echo "::error::No failed Nightly job logs are available for diagnosis."
+            exit 1
+          fi
 
       - uses: ./.github/actions/setup-validation
         continue-on-error: true

@@ -45,7 +45,7 @@ import {
 } from '@shared/data/types/contextSettings'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { clampThresholdPercent } from '@shared/utils/contextSettings'
-import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { canSelectMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
 
 import { AssistantAvatarPicker } from '../components/AssistantAvatarPicker'
@@ -473,6 +473,7 @@ function AssistantEditDialogContent({
       ) : null}
       {page === 'mcp' ? (
         <McpCapabilityList
+          kind="assistant"
           selectedIds={values.mcpServerIds}
           onSelectedIdsChange={(ids) => form.setValue('mcpServerIds', ids, { shouldDirty: true })}
           emptyLabel={t('library.config.tools.empty_title')}
@@ -593,7 +594,7 @@ function AssistantSettingsCards({
   const values = form.watch()
   const { bases } = useKnowledgeBases()
   const { mcpServers } = useMcpServers()
-  const servers = mcpServers.filter((server) => !isBrowserMcpServer(server))
+  const servers = mcpServers.filter((server) => canSelectMcpServer(server, 'assistant'))
   const linkedBases = bases.filter((base) => values.knowledgeBaseIds.includes(base.id)).length
   const enabledServers = servers.filter((server) => values.mcpServerIds.includes(server.id)).length
   const set = <K extends keyof AssistantEditFormValues>(key: K, value: AssistantEditFormValues[K]) =>

@@ -251,6 +251,12 @@ export interface ConversationCompletedEvent {
  *   `send()` → 'pending' → first chunk → 'streaming'
  *   → all done → 'done' | any error (none streaming) → 'error' | all aborted → 'aborted'
  */
+export interface ActiveAgentExecution {
+  readonly sessionId: string
+  readonly executionId: string
+  readonly awaitingApproval: boolean
+}
+
 export interface ActiveStream {
   hasTaskResultOwner?: boolean
   completedTaskCount?: number
@@ -259,6 +265,8 @@ export interface ActiveStream {
   topicId: string
   /** Unique per stream lifecycle for renderer-side unread/seen tracking. */
   turnId: string
+  /** Attempt-unique UUID across attempts and restarts, shared with remote execution identity. */
+  readonly runId: string
   /** Key = `ExecutionId`. */
   executions: Map<ExecutionId, StreamExecution>
   /** Shared across all executions. Key = `listener.id`. */

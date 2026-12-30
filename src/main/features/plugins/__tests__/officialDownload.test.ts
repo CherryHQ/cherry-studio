@@ -2,10 +2,14 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { app } from 'electron'
 import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 
+import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
+import { officialHost } from '../package/official/runtime'
+import { approvalsUrl, catalogUrl } from '../package/official/trust'
 import { officialFixture } from './officialFixture'
 
 async function fixture() {
@@ -18,21 +22,62 @@ async function fixture() {
   return officialFixture()
 }
 
+async function desktopFixture(version: string) {
+  const { publicKey, releases, id } = await fixture()
+  vi.mocked(app.getVersion).mockReturnValueOnce(version)
+  return { client: new OfficialPluginClient(publicKey, officialHost()!), release: releases[0], id }
+}
+
+it.each(['2.2.12', '2.2.12-preview-72357f3', '2.2.13-preview-abcdef0'])(
+  'lists and verifies a signed package on compatible desktop %s',
+  async (version) => {
+    const { client, release, id } = await desktopFixture(version)
+    expect(await client.refresh()).toContainEqual(release)
+    expect((await client.download(id, release.version)).archive.integrity).toBe(release.integrity)
+  }
+)
+
+it.each(['2.2.11-preview-72357f3', '3.0.0-preview-72357f3', '2.2.13-beta.1', '2.2.13-preview-local'])(
+  'keeps incompatible desktop %s out of the official catalog and download path',
+  async (version) => {
+    const { client, release, id } = await desktopFixture(version)
+    expect(await client.refresh()).toEqual([])
+    await expect(client.download(id, release.version)).rejects.toThrow('Incompatible release')
+  }
+)
+
 it('shares refresh, revalidates a 304 after restart and retains the last signed checkpoint across rollback', async () => {
   const { client, fetch, publish, id, releases } = await fixture()
   const first = client()
   await Promise.all([first.refresh(), first.refresh()])
-  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
   const restarted = client()
   fetch.mockResolvedValueOnce(new Response(null, { status: 304 }))
   expect(await restarted.refresh()).toEqual(releases)
-  expect(fetch.mock.calls[1][1]?.headers).toEqual({ 'If-None-Match': '"revision"' })
+  expect(fetch.mock.calls[2][1]?.headers).toEqual({ 'If-None-Match': '"revision"' })
   await publish(2, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
   await restarted.refresh()
   await publish(1)
   await expect(restarted.refresh()).rejects.toThrow('rollback')
   await expect(client().download(id, '1.0.0')).rejects.toThrow('unavailable')
-  expect(fetch).toHaveBeenCalledTimes(4)
+  expect(fetch.mock.calls.filter(([url]) => url === catalogUrl)).toHaveLength(4)
+})
+
+it('keeps a verified revocation when the refresh deadline passes while reading optional approvals', async () => {
+  const { client, publish, id, releases } = await fixture()
+  const deadline = new AbortController()
+  const service = client(async (url, init) => {
+    if (url === approvalsUrl) {
+      deadline.abort(new DOMException('Refresh timed out', 'TimeoutError'))
+      throw deadline.signal.reason
+    }
+    return fetch(url, init)
+  })
+  await client().refresh()
+  await publish(2, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+  await expect(service.refresh()).resolves.not.toContainEqual(releases[0])
+  await expect(client().download(id, releases[0].version)).rejects.toThrow('unavailable')
 })
 
 it('keeps a pending refresh cancelled across reopen without clearing the new refresh', async () => {
@@ -45,7 +90,7 @@ it('keeps a pending refresh cancelled across reopen without clearing the new ref
   await expect(previous).rejects.toMatchObject({ name: 'AbortError' })
   expect(c.refresh()).toBe(current)
   await expect(current).resolves.toEqual(releases)
-  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
 })
 
 it('rejects redirects, oversized responses and altered registry bytes before unpacking', async () => {
@@ -102,7 +147,7 @@ it('cancels a waiter without waiting for or disrupting the active transfer', asy
   await first
   await second
   expect(result).toBe(abort.signal.reason)
-  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch).toHaveBeenCalledTimes(3)
 })
 
 it('rejects an expired checkpoint even when the server responds 304', async () => {
@@ -125,7 +170,7 @@ it('uses the host transport exclusively for both the signed catalog and the sele
   await host.refresh()
   const pkg = await host.download(id, '1.0.0')
   expect(pkg.archive.integrity).toBe(releases[0].integrity)
-  expect(local).toHaveBeenCalledTimes(2)
+  expect(local.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl, releases[0].assetUrl])
   expect(fetch).not.toHaveBeenCalled()
 })
 
@@ -140,5 +185,35 @@ it.each([
   const service = client()
   expect(await service.refresh()).toEqual([])
   await expect(service.download(id, '1.0.0')).rejects.toThrow()
-  expect(fetch).toHaveBeenCalledOnce()
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+})
+
+it('separates reviewed execution options by catalog sequence, identity and exact archive, including on 304', async () => {
+  const { client, fetch, assets, id, releases, approve, publish } = await fixture()
+  const service = client()
+  const [first, second] = releases
+  const entry = { pluginId: id, version: first.version, integrity: first.integrity, live: true, worker: false }
+  const read = async () => (await service.download(id, first.version)).approval
+  await approve(1, [entry])
+  await service.refresh()
+  expect(await read()).toMatchObject({ live: true, worker: false })
+  expect((await service.download(id, second.version)).approval).toBeUndefined()
+  await publish(2)
+  await service.refresh()
+  expect(await read()).toBeUndefined()
+  for (const mismatch of [{ integrity: second.integrity }, { pluginId: 'cherry.other' }, { version: second.version }]) {
+    await approve(2, [{ ...entry, ...mismatch }])
+    await service.refresh()
+    expect(await read()).toBeUndefined()
+  }
+  await approve(2, [{ ...entry, live: false, worker: true }])
+  fetch.mockResolvedValueOnce(new Response(null, { status: 304 }))
+  await service.refresh()
+  expect(await read()).toMatchObject({ live: false, worker: true })
+  assets.set(approvalsUrl, assets.get(catalogUrl)!)
+  await service.refresh()
+  expect(await read()).toBeUndefined()
+  assets.delete(approvalsUrl)
+  await service.refresh()
+  expect(await read()).toBeUndefined()
 })

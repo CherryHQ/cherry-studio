@@ -6,6 +6,9 @@ const seconds = (start, end) => {
 }
 const percentile = (values, fraction) =>
   [...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1] ?? null
+const cacheLabel = 'Dependency cache: '
+const workspaceCacheLabel = '; Workspace build cache: '
+const workspaceCacheStates = ['hit', 'miss', 'not-used']
 const distribution = (values) => {
   const known = values.filter(Number.isFinite)
   return {
@@ -26,6 +29,13 @@ export function summarizeRun(run, jobs) {
         (!timestamp(run.created_at) || seconds(run.created_at, job.created_at) !== null) &&
         seconds(job.created_at, job.started_at) !== null
       const waitsKnown = run.run_attempt === 1 && allocated && ordered
+      const cacheStep = job.steps?.find((step) => step.name.startsWith(cacheLabel))?.name
+      const [store, workspace] = cacheStep?.slice(cacheLabel.length).split(workspaceCacheLabel) ?? []
+      const cache =
+        store ??
+        (job.steps?.some((step) => /pnpm|dependencies|setup-validation|cache/i.test(step.name))
+          ? 'unknown'
+          : 'not-used')
       return {
         name: job.name,
         result: job.conclusion,
@@ -36,11 +46,12 @@ export function summarizeRun(run, jobs) {
         beforeCreationSeconds: waitsKnown ? seconds(run.created_at, job.created_at) : null,
         schedulingSeconds: waitsKnown ? seconds(job.created_at, job.started_at) : null,
         seconds: allocated ? seconds(job.started_at, job.completed_at) : null,
-        cache:
-          job.steps?.find((step) => step.name.startsWith('Dependency cache: '))?.name.slice(18) ??
-          (job.steps?.some((step) => /pnpm|dependencies|setup-validation|cache/i.test(step.name))
-            ? 'unknown'
-            : 'not-used'),
+        cache,
+        workspaceCache: workspaceCacheStates.includes(workspace)
+          ? workspace
+          : cache === 'not-used' && workspace === undefined
+            ? 'not-used'
+            : 'unknown',
         steps: (job.steps ?? [])
           .filter((step) => step.conclusion !== 'skipped')
           .map((step) => ({
@@ -56,6 +67,13 @@ export function summarizeRun(run, jobs) {
   const complete = measured.length > 0 && measured.every((job) => job.seconds !== null)
   const firstStart = complete ? new Date(Math.min(...starts)).toISOString() : null
   const lastEnd = complete ? new Date(Math.max(...ends)).toISOString() : null
+  const affectedTests = measured.filter((job) => job.name.startsWith('affected-test ('))
+  const affectedTestSeconds =
+    affectedTests.length && affectedTests.every((job) => Number.isFinite(job.seconds))
+      ? (Math.max(...affectedTests.map((job) => Date.parse(job.completedAt))) -
+          Math.min(...affectedTests.map((job) => Date.parse(job.startedAt)))) /
+        1000
+      : null
   return {
     id: run.id,
     attempt: run.run_attempt,
@@ -66,6 +84,7 @@ export function summarizeRun(run, jobs) {
     scope: scope?.slice(18) ?? null,
     queueSeconds: run.run_attempt === 1 && firstStart ? seconds(run.created_at, firstStart) : null,
     executionSeconds: complete ? seconds(firstStart, lastEnd) : null,
+    affectedTestSeconds,
     elapsedSeconds: run.run_attempt === 1 && complete ? seconds(run.created_at, lastEnd) : null,
     runnerSeconds: complete ? measured.reduce((sum, job) => sum + job.seconds, 0) : null,
     jobTimings: {
@@ -74,8 +93,16 @@ export function summarizeRun(run, jobs) {
       execution: distribution(measured.map((job) => job.seconds))
     },
     comparisonKey:
-      complete && scope && measured.every((job) => ['exact-hit', 'not-used'].includes(job.cache))
-        ? JSON.stringify([run.event, scope, measured.map(({ name, labels, cache }) => [name, labels, cache])])
+      complete &&
+      scope &&
+      measured.every(
+        (job) => ['exact-hit', 'not-used'].includes(job.cache) && workspaceCacheStates.includes(job.workspaceCache)
+      )
+        ? JSON.stringify([
+            run.event,
+            scope,
+            measured.map(({ name, labels, cache, workspaceCache }) => [name, labels, cache, workspaceCache])
+          ])
         : null,
     jobs: measured
   }
@@ -89,8 +116,11 @@ export function compareRuns(current, history) {
       run.conclusion === 'success' &&
       run.id !== current.id
   )
+  const affectedTestTimes = comparable.map((run) => run.affectedTestSeconds).filter(Number.isFinite)
   return {
     samples: comparable.length,
+    affectedTestP50: percentile(affectedTestTimes, 0.5),
+    affectedTestP90: percentile(affectedTestTimes, 0.9),
     executionP50: percentile(
       comparable.map((run) => run.executionSeconds),
       0.5
@@ -120,10 +150,12 @@ export function renderReport(current, baseline) {
     '| --- | ---: | ---: |',
     `| Initial queue (run created → first start) | ${duration(current.queueSeconds)} | — |`,
     `| Execution window (first start → last end) | ${duration(current.executionSeconds)} | P50 ${duration(baseline.executionP50)} / P90 ${duration(baseline.executionP90)} |`,
+    `| PR affected-test window | ${duration(current.affectedTestSeconds)} | P50 ${duration(baseline.affectedTestP50)} / P90 ${duration(baseline.affectedTestP90)} |`,
     `| Total elapsed | ${duration(current.elapsedSeconds)} | — |`,
     `| Sum of runner time | ${duration(current.runnerSeconds)} | P50 ${duration(baseline.runnerP50)} |`,
     '',
-    `Baseline: ${baseline.samples} successful runs with matching scope, event, job names, runner labels and known cache state.`,
+    `Baseline: ${baseline.samples} successful runs with matching scope, event, job names, runner labels and known dependency and workspace cache states.`,
+    'The PR affected-test window starts with the first test shard and ends with the last. It includes setup and later shard waits, but not the wait for the first shard.',
     'No performance threshold blocks CI. Runner time is elapsed job time, not billed minutes. The execution window includes later scheduling waits; it is not pure execution. Initial queue excludes later job scheduling waits. Wait and total elapsed metrics are unavailable for reruns because timestamps may belong to different attempts.',
     '',
     '| Per-job interval | Samples / jobs | P50 | P90 | Max |',
@@ -139,11 +171,11 @@ export function renderReport(current, baseline) {
     '',
     'Before creation includes upstream dependencies and orchestration; it is not an isolated dependency wait. Scheduling wait is the observed created-to-start interval, not a diagnosis of runner capacity. No critical path is inferred without the measured workflow dependency graph. Parallel waits must not be summed as wall time.',
     '',
-    '| Job | Result | Cache | Before creation | Scheduling wait | Execution |',
-    '| --- | --- | --- | ---: | ---: | ---: |',
+    '| Job | Result | Dependency cache | Workspace build cache | Before creation | Scheduling wait | Execution |',
+    '| --- | --- | --- | --- | ---: | ---: | ---: |',
     ...current.jobs.map(
       (job) =>
-        `| ${escape(job.name)} | ${job.result} | ${job.cache} | ${duration(job.beforeCreationSeconds)} | ${duration(job.schedulingSeconds)} | ${duration(job.seconds)} |`
+        `| ${escape(job.name)} | ${job.result} | ${job.cache} | ${job.workspaceCache ?? 'unknown'} | ${duration(job.beforeCreationSeconds)} | ${duration(job.schedulingSeconds)} | ${duration(job.seconds)} |`
     ),
     '',
     '<details><summary>Job timestamps (UTC)</summary>',

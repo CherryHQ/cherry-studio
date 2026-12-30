@@ -15,7 +15,11 @@ import { copilotService } from '@main/services/CopilotService'
 import { mergeHeaders } from '@main/utils/http'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
-import { resolveAihubmixChatFamily, resolveDmxapiChatFamily } from '@shared/data/presets/gatewayChatRouting'
+import {
+  resolveAihubmixChatFamily,
+  resolveAihubmixChatRoute,
+  resolveDmxapiChatFamily
+} from '@shared/data/presets/gatewayChatRouting'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
@@ -161,6 +165,23 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
   return formatApiHost(baseURL, appendApiVersion)
 }
 
+/**
+ * Formats a configured host while preserving the trailing `#` marker through to
+ * `routeToEndpoint`, so full endpoint URLs like `.../v1/chat/completions#` split
+ * into `{ baseURL: '.../v1', endpoint: 'chat/completions' }` instead of getting
+ * their endpoint segment concatenated a second time by the SDK.
+ */
+function resolveRoutedBaseUrl(
+  baseUrl: string,
+  provider: Provider,
+  endpointType?: EndpointType
+): { baseURL: string; endpoint: string } {
+  const trimmedBaseUrl = (baseUrl || '').trim()
+  const hasTrailingSharp = isWithTrailingSharp(trimmedBaseUrl)
+  const formattedBaseUrl = formatBaseURL(trimmedBaseUrl, provider, endpointType)
+  return routeToEndpoint(hasTrailingSharp && formattedBaseUrl ? `${formattedBaseUrl}#` : formattedBaseUrl, endpointType)
+}
+
 /** Presets whose IMAGE models route to the extension provider's own transport (see the builder). */
 const IMAGE_EXTENSION_PRESETS = [
   SystemProviderIds.modelscope,
@@ -255,8 +276,7 @@ export async function resolveProviderAiSdkConfig(
 
   const aiSdkProviderId = appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
 
-  const formattedBaseUrl = formatBaseURL(baseUrl, provider, endpointType)
-  const { baseURL, endpoint } = routeToEndpoint(formattedBaseUrl)
+  const { baseURL, endpoint } = resolveRoutedBaseUrl(baseUrl, provider, endpointType)
   const imageExtensionPreset = IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset))
 
   const ctx: BuilderContext = {
@@ -511,7 +531,10 @@ export async function resolveProviderAiSdkConfig(
       : providerFetch
   // Preserve provider-specific wrappers and the one-shot reasoning fallback (#24593).
   const baseFetch = withReasoningParamFallback(progressFetch)
-  const isResponsesEndpoint = endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+  const isResponsesEndpoint =
+    endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ||
+    (config.providerId === 'aihubmix' &&
+      resolveAihubmixChatRoute(model.apiModelId ?? model.id).endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES)
   const streamFetch = isOpenAICompatibleChat
     ? withSseKeepaliveFilter(baseFetch)
     : isResponsesEndpoint
@@ -812,7 +835,7 @@ function buildComfyuiConfig(ctx: BuilderContext): ProviderConfig<'comfyui'> {
 }
 
 function buildBedrockConfig(ctx: BuilderContext): ResolvedProviderConfigBuild {
-  const authConfig = providerService.getAuthConfig(ctx.actualProvider.id)
+  const authConfig = providerService.getAuthConfigForRuntime(ctx.actualProvider.id)
   const base = { providerId: 'bedrock' as const, endpoint: ctx.endpoint }
 
   // SDK treats `""` as a valid baseURL → every request hits `""/model/...`. Guard region too.
@@ -846,7 +869,7 @@ function buildBedrockConfig(ctx: BuilderContext): ResolvedProviderConfigBuild {
 function buildVertexConfig(
   ctx: BuilderContext
 ): ProviderConfig<'google-vertex'> | ProviderConfig<'google-vertex-maas'> {
-  const authConfig = providerService.getAuthConfig(ctx.actualProvider.id)
+  const authConfig = providerService.getAuthConfigForRuntime(ctx.actualProvider.id)
 
   if (authConfig?.type !== 'iam-gcp') {
     throw new Error('VertexAI requires iam-gcp auth configuration.')
@@ -939,8 +962,14 @@ function isOfficialCherryinRequest(input: RequestInfo | URL): boolean {
 
 function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
   const provider = ctx.actualProvider
-  const anthropicBaseURL = formatApiHost(provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl)
-  const geminiBaseURL = formatApiHost(getBaseUrl(provider, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT), true, 'v1beta')
+  const rawAnthropicBaseUrl = provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl
+  const anthropicBaseURL = rawAnthropicBaseUrl
+    ? resolveRoutedBaseUrl(rawAnthropicBaseUrl, provider, ENDPOINT_TYPE.ANTHROPIC_MESSAGES).baseURL
+    : formatApiHost(rawAnthropicBaseUrl)
+  const rawGeminiBaseUrl = getBaseUrl(provider, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+  const geminiBaseURL = rawGeminiBaseUrl
+    ? resolveRoutedBaseUrl(rawGeminiBaseUrl, provider, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT).baseURL
+    : formatApiHost(rawGeminiBaseUrl, true, 'v1beta')
 
   const cherryinEndpointType = mapCherryinEndpointType(ctx.endpointType)
 
@@ -1118,8 +1147,9 @@ function buildOpenResponsesConfig(ctx: BuilderContext): ProviderConfig<'open-res
 function buildEndpointBaseURLs(provider: Provider): Partial<Record<EndpointType, string>> {
   const entries = Object.entries(provider.endpointConfigs ?? {}).flatMap(([endpointType, config]) => {
     if (!config?.baseUrl) return []
-    const formatted = formatBaseURL(config.baseUrl, provider, endpointType as EndpointType)
-    return [[endpointType, routeToEndpoint(formatted).baseURL] as const]
+    return [
+      [endpointType, resolveRoutedBaseUrl(config.baseUrl, provider, endpointType as EndpointType).baseURL] as const
+    ]
   })
   return Object.fromEntries(entries)
 }
@@ -1188,7 +1218,7 @@ function buildNewApiConfig(ctx: BuilderContext): ProviderConfig<'newapi'> {
     rawBaseURL = ctx.baseConfig.baseURL
   }
 
-  const baseURL = isWithTrailingSharp(ctx.resolvedBaseUrl)
+  const baseURL = isWithTrailingSharp(ctx.resolvedBaseUrl.trim())
     ? ctx.baseConfig.baseURL
     : formatNewApiBaseURL(rawBaseURL, endpointType)
 

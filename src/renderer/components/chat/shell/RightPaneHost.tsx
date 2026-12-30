@@ -117,7 +117,7 @@ function useMainRegionSize(
     onSizeChangeRef.current = onSizeChange
   }, [onSizeChange])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const pane = paneRef.current
     if (!pane) return
     const region =
@@ -354,7 +354,7 @@ export function PersistentRightPaneHost({
   const animationControls = useAnimationControls()
   const paneRef = useRef<HTMLDivElement>(null)
   const [shellWidth, setShellWidth] = useState<number | null>(null)
-  useLayoutEffect(() => {
+  useEffect(() => {
     const shell = paneRef.current?.closest('[data-chat-app-shell-root]')
     if (!shell || typeof ResizeObserver === 'undefined') return
     const update = () => {

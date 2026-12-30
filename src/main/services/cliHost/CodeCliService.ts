@@ -3,8 +3,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'util'
 
+import { applyEdits, type Node as JsonNode, type ParseError, parseTree, visit } from 'jsonc-parser'
+import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
+import { isMap, isScalar, isSeq, parseDocument as parseYamlDocument } from 'yaml'
+
 import { application } from '@application'
 import { antigravityTerminalArgs } from '@cherrystudio/agent-runtime-antigravity-acp/terminal'
+import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { getClaudeSdkFallback } from '@main/ai/runtime/cli/installedCli'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -16,7 +21,13 @@ import { appendBundledGitPathTail, mergeBinaryExecutionEnv } from '@main/utils/b
 import { findAllCommandsInEnv } from '@main/utils/commandResolver'
 import { removeEnvProxy } from '@main/utils/processRunner'
 import { getRawShellEnv, getShellEnv } from '@main/utils/shellEnv'
-import type { CliConfigTarget } from '@shared/cliConfig'
+import {
+  CLI_CONFIG_FILE_SPECS,
+  cliFallbackToken,
+  createCliConfigDraftFiles,
+  getAdapter,
+  type CliConfigTarget
+} from '@shared/cliConfig'
 import {
   CODE_CLI_TOOL_PRESET_BY_EXECUTABLE,
   CODE_CLI_TOOL_PRESET_MAP,
@@ -27,6 +38,7 @@ import type { InputFor } from '@shared/ipc/types'
 import type { BinaryInstallByNameRequest, BinaryRemoveRequest, BinaryRemoveResult } from '@shared/types/binary'
 import {
   CodeCli,
+  isApiGatewayProviderId,
   LOGIN_CAPABLE_CLI_TOOLS,
   TerminalApp,
   type TerminalConfig,
@@ -34,6 +46,7 @@ import {
 } from '@shared/types/codeCli'
 import type { OperationResult } from '@shared/types/codeTools'
 import { REDACTED } from '@shared/utils/redaction'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 
 import { type CliConfigReadFile, readCliConfigFiles, writeCliConfigFiles } from './configWriter'
 import { writeLaunchScript } from './launchScript'
@@ -426,6 +439,27 @@ export class CodeCliService extends BaseService {
     return []
   }
 
+  public async readConfig(input: InputFor<'code_cli.read_config'>) {
+    const files = await this.readConfigFiles(input.targets)
+    if (!input.preview) return { files }
+    const { cliTool, providerId } = input.preview
+    const token = getAdapter(cliTool)?.extractConnection(createCliConfigDraftFiles(files))?.apiKey
+    if (!token) return { files: maskConfigFiles(files, token), preview: { credentialMatchesProvider: false } }
+    let matches = false
+    try {
+      const keys = isApiGatewayProviderId(providerId)
+        ? [application.get('PreferenceService').get('feature.api_gateway.api_key')]
+        : providerService.getApiKeysForRuntime(providerId, { enabled: true }).map((entry) => entry.key)
+      matches =
+        keys.includes(token) ||
+        (!keys.length && token === cliFallbackToken(providerService.getByProviderId(providerId), cliTool))
+    } catch (error) {
+      const { VaultLockedError } = await import('@data/vault/VaultService')
+      if (!(error instanceof VaultLockedError)) throw error
+    }
+    return { files: maskConfigFiles(files, token), preview: { credentialMatchesProvider: matches } }
+  }
+
   private configWriteQueue: Promise<void> = Promise.resolve()
 
   /** Reject stale CLI drafts inside the write queue. */
@@ -443,7 +477,17 @@ export class CodeCliService extends BaseService {
             )
               throw new Error(t('code_cli.config_changed'))
           }
-          await writeCliConfigFiles(cliTool, files)
+          const resolvedFiles = await restoreMaskedConfigFiles(files)
+          if (
+            resolvedFiles.some(
+              (file) =>
+                'content' in file &&
+                file.content &&
+                file.content.replace(/\\u2022|\\U00002022/gi, '•').includes(MASKED_VAULT_SECRET)
+            )
+          )
+            throw new Error(t('code_cli.config_changed'))
+          await writeCliConfigFiles(cliTool, resolvedFiles)
         }
         if (cliTool === CodeCli.HERMES) return application.get('HermesDashboardService').writeConfigFiles(apply)
         if (cliTool === CodeCli.OPENCLAW) return application.get('OpenClawService').writeConfigFiles(apply)
@@ -989,4 +1033,367 @@ export function escapeBatchText(text: string): string {
     .replace(/"/g, '""') // Escape double quotes to prevent echo injection
     .replace(/\r\n/g, ' ') // Windows newline to space
     .replace(/\n/g, ' ') // Unix newline to space
+}
+
+const CREDENTIAL_FIELD = /^(?:apiKey|(?:\w+_)?API_KEY|ANTHROPIC_AUTH_TOKEN)$/i
+const NON_JSON_CREDENTIAL_LINE =
+  /^([ \t]*(?:-[ \t]+)?["']?(?:apiKey|(?:\w+_)?API_KEY)["']?[ \t]*[:=][ \t]*)("(?:\\.|[^"\\])*"|'[^']*'|[^\s#]+)/gim
+const DOTENV_CREDENTIAL_LINE =
+  /^([ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*)("(?:\\.|[^"\\])*"|'[^']*'|[^\s#]+)/gm
+
+function maskConfigFiles(files: CliConfigReadFile[], token?: string) {
+  return files.map((file) => {
+    if (!file.content) return file
+    const edits: { offset: number; length: number; content: string }[] = []
+    // Keep comments and non-credential fields intact, even when a local model and token share a name.
+    if (CLI_CONFIG_FILE_SPECS[file.target].language !== 'json') {
+      const content = file.content.replace(
+        NON_JSON_CREDENTIAL_LINE,
+        (_, prefix) => prefix + JSON.stringify(MASKED_VAULT_SECRET)
+      )
+      return { ...file, content }
+    }
+    visit(file.content, {
+      onLiteralValue(value, offset, length, _line, _col, path) {
+        const keys = path()
+        const field = String(keys.at(-1))
+        if (typeof value !== 'string' || !value) return
+        if (CREDENTIAL_FIELD.test(field) || (value === token && keys.at(-2) === 'env')) {
+          edits.push({ offset, length, content: JSON.stringify(MASKED_VAULT_SECRET) })
+        }
+      }
+    })
+    return { ...file, content: applyEdits(file.content, edits) }
+  })
+}
+
+const ARRAY_ITEM_ID_FIELDS = ['id', 'name', 'model', 'displayName'] as const
+
+function uniqueItemCandidateKeys<T>(
+  items: readonly T[],
+  readField: (item: T, field: (typeof ARRAY_ITEM_ID_FIELDS)[number]) => string | undefined
+): string[][] {
+  const candidatesPerItem = items.map((item) => {
+    const keys: string[] = []
+    for (const field of ARRAY_ITEM_ID_FIELDS) {
+      const value = readField(item, field)
+      if (value) keys.push(`${field}:${value}`)
+    }
+    const model = readField(item, 'model')
+    const displayName = readField(item, 'displayName')
+    if (model && displayName) keys.push(`model:${model}|displayName:${displayName}`)
+    return keys
+  })
+  return uniqueCandidates(candidatesPerItem)
+}
+
+function uniqueCandidates(candidatesPerItem: string[][]): string[][] {
+  const counts = new Map<string, number>()
+  for (const keys of candidatesPerItem) {
+    for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return candidatesPerItem.map((keys) => keys.filter((key) => counts.get(key) === 1))
+}
+
+function resolveUniqueOriginal(originals: Map<string, string | null>, paths: readonly string[]): string | undefined {
+  let matched: string | undefined
+  for (const key of paths) {
+    if (!originals.has(key)) continue
+    const candidate = originals.get(key)
+    if (candidate === null) return undefined
+    if (matched !== undefined && matched !== candidate) return undefined
+    matched = candidate
+  }
+  return matched
+}
+
+function setUniqueOriginal(originals: Map<string, string | null>, key: string, value: string): void {
+  originals.set(key, originals.has(key) ? null : value)
+}
+
+function isCredentialPath(path: readonly string[]): boolean {
+  const field = path.at(-1)
+  return Boolean(field && (CREDENTIAL_FIELD.test(field) || path.at(-2) === 'env'))
+}
+
+// A display label can move to another model. Bind the credential to the exact target on both sides.
+function factoryModelKeys(items: JsonNode[]): string[][] | undefined {
+  const candidates: string[][] = []
+  for (const item of items) {
+    if (item.type !== 'object' || !item.children) return undefined
+    const fields = new Map(item.children.map((prop) => [prop.children?.[0]?.value, prop.children?.[1]?.value]))
+    // Dropping an ambiguous sibling could make another entry look unique.
+    if (fields.size !== item.children.length) return undefined
+    const id = fields.get('id')
+    if (fields.has('id') && (typeof id !== 'string' || !id.trim())) return undefined
+    const model = fields.get('model')
+    const baseUrl = fields.get('baseUrl')
+    const provider = fields.get('provider')
+    const valid =
+      [model, baseUrl, provider].every((value) => typeof value === 'string' && value.trim()) && URL.canParse(baseUrl)
+    candidates.push(valid ? [JSON.stringify([model, baseUrl, provider, id])] : [])
+  }
+  return uniqueCandidates(candidates)
+}
+
+function restoreJsonMaskedContent(diskContent: string, draftContent: string, factory: boolean): string {
+  const diskErrors: ParseError[] = []
+  const draftErrors: ParseError[] = []
+  const diskRoot = parseTree(diskContent, diskErrors)
+  const draftRoot = parseTree(draftContent, draftErrors)
+  if (!diskRoot || !draftRoot || diskErrors.length || draftErrors.length) return draftContent
+
+  const readJsonField = (node: JsonNode, field: (typeof ARRAY_ITEM_ID_FIELDS)[number]): string | undefined => {
+    if (node.type !== 'object' || !node.children) return undefined
+    const prop = node.children.find((child) => child.children?.[0]?.value === field)
+    const val = prop?.children?.[1]
+    return val?.type === 'string' && typeof val.value === 'string' && val.value.trim() ? val.value : undefined
+  }
+
+  const walk = (
+    node: JsonNode,
+    paths: string[][],
+    onString: (ps: string[][], value: string, leaf: JsonNode) => void
+  ) => {
+    if (node.type === 'object' && node.children) {
+      for (const prop of node.children) {
+        const keyNode = prop.children?.[0]
+        const valNode = prop.children?.[1]
+        if (keyNode?.type === 'string' && typeof keyNode.value === 'string' && valNode) {
+          if (
+            factory &&
+            paths[0].length === 0 &&
+            keyNode.value === 'customModels' &&
+            (valNode.type !== 'array' ||
+              node.children.filter((prop) => prop.children?.[0]?.value === 'customModels').length !== 1)
+          )
+            continue
+          walk(
+            valNode,
+            paths.map((p) => [...p, keyNode.value as string]),
+            onString
+          )
+        }
+      }
+    } else if (node.type === 'array' && node.children) {
+      const keySets =
+        factory && paths[0].length === 1 && paths[0][0] === 'customModels'
+          ? factoryModelKeys(node.children)
+          : uniqueItemCandidateKeys(node.children, readJsonField)
+      if (!keySets) return
+      node.children.forEach((child, index) => {
+        const keys = keySets[index]
+        if (keys.length) {
+          walk(
+            child,
+            paths.flatMap((p) => keys.map((k) => [...p, `#${k}`])),
+            onString
+          )
+        }
+      })
+    } else if (node.type === 'string' && typeof node.value === 'string') {
+      onString(paths, node.value, node)
+    }
+  }
+
+  const originals = new Map<string, string | null>()
+  walk(diskRoot, [[]], (paths, value) => {
+    if (!value || value.includes(MASKED_VAULT_SECRET)) return
+    for (const path of paths) {
+      if (isCredentialPath(path)) setUniqueOriginal(originals, JSON.stringify(path), value)
+    }
+  })
+
+  const edits: { offset: number; length: number; content: string }[] = []
+  walk(draftRoot, [[]], (paths, value, leaf) => {
+    if (value !== MASKED_VAULT_SECRET) return
+    const original = resolveUniqueOriginal(
+      originals,
+      paths.map((path) => JSON.stringify(path))
+    )
+    if (original !== undefined) {
+      edits.push({ offset: leaf.offset, length: leaf.length, content: JSON.stringify(original) })
+    }
+  })
+  return edits.length ? applyEdits(draftContent, edits) : draftContent
+}
+
+function restoreYamlMaskedContent(diskContent: string, draftContent: string): string {
+  const diskDoc = parseYamlDocument(diskContent)
+  const draftDoc = parseYamlDocument(draftContent)
+  if (diskDoc.errors.length || draftDoc.errors.length) return draftContent
+
+  const readYamlField = (node: unknown, field: (typeof ARRAY_ITEM_ID_FIELDS)[number]): string | undefined => {
+    if (!isMap(node)) return undefined
+    const val = node.get(field)
+    return typeof val === 'string' && val.trim() ? val : undefined
+  }
+
+  const walk = (
+    node: unknown,
+    paths: string[][],
+    onScalar: (ps: string[][], value: string, leaf: { value: unknown }) => void
+  ) => {
+    if (isMap(node)) {
+      for (const pair of node.items) {
+        if (isScalar(pair.key) && typeof pair.key.value === 'string') {
+          const key = pair.key.value
+          walk(
+            pair.value,
+            paths.map((p) => [...p, key]),
+            onScalar
+          )
+        }
+      }
+    } else if (isSeq(node)) {
+      const keySets = uniqueItemCandidateKeys(node.items, readYamlField)
+      node.items.forEach((child, index) => {
+        const keys = keySets[index]
+        if (keys.length) {
+          walk(
+            child,
+            paths.flatMap((p) => keys.map((k) => [...p, `#${k}`])),
+            onScalar
+          )
+        }
+      })
+    } else if (isScalar(node) && typeof node.value === 'string') {
+      onScalar(paths, node.value, node)
+    }
+  }
+
+  const originals = new Map<string, string | null>()
+  walk(diskDoc.contents, [[]], (paths, value) => {
+    if (!value || value.includes(MASKED_VAULT_SECRET)) return
+    for (const path of paths) {
+      if (isCredentialPath(path)) setUniqueOriginal(originals, JSON.stringify(path), value)
+    }
+  })
+
+  let changed = false
+  walk(draftDoc.contents, [[]], (paths, value, leaf) => {
+    if (value !== MASKED_VAULT_SECRET) return
+    const original = resolveUniqueOriginal(
+      originals,
+      paths.map((path) => JSON.stringify(path))
+    )
+    if (original !== undefined) {
+      leaf.value = original
+      changed = true
+    }
+  })
+  return changed ? draftDoc.toString() : draftContent
+}
+
+function restoreTomlMaskedContent(diskContent: string, draftContent: string): string {
+  let diskObj: Record<string, unknown>
+  let draftObj: Record<string, unknown>
+  try {
+    diskObj = parseToml(diskContent)
+    draftObj = parseToml(draftContent)
+  } catch {
+    return draftContent
+  }
+
+  const readObjField = (item: unknown, field: (typeof ARRAY_ITEM_ID_FIELDS)[number]): string | undefined => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return undefined
+    const val = (item as Record<string, unknown>)[field]
+    return typeof val === 'string' && val.trim() ? val : undefined
+  }
+
+  const walk = (
+    node: unknown,
+    paths: string[][],
+    onString: (ps: string[][], value: string, assign: (next: string) => void) => void
+  ) => {
+    if (Array.isArray(node)) {
+      const keySets = uniqueItemCandidateKeys(node, readObjField)
+      node.forEach((child, index) => {
+        const keys = keySets[index]
+        if (keys.length) {
+          walk(
+            child,
+            paths.flatMap((p) => keys.map((k) => [...p, `#${k}`])),
+            onString
+          )
+        }
+      })
+    } else if (node && typeof node === 'object') {
+      const record = node as Record<string, unknown>
+      for (const [key, val] of Object.entries(record)) {
+        const nextPaths = paths.map((p) => [...p, key])
+        if (typeof val === 'string') {
+          onString(nextPaths, val, (next) => {
+            record[key] = next
+          })
+        } else {
+          walk(val, nextPaths, onString)
+        }
+      }
+    }
+  }
+
+  const originals = new Map<string, string | null>()
+  walk(diskObj, [[]], (paths, value) => {
+    if (!value || value.includes(MASKED_VAULT_SECRET)) return
+    for (const path of paths) {
+      if (isCredentialPath(path)) setUniqueOriginal(originals, JSON.stringify(path), value)
+    }
+  })
+
+  let changed = false
+  walk(draftObj, [[]], (paths, value, assign) => {
+    if (value !== MASKED_VAULT_SECRET) return
+    const original = resolveUniqueOriginal(
+      originals,
+      paths.map((path) => JSON.stringify(path))
+    )
+    if (original !== undefined) {
+      assign(original)
+      changed = true
+    }
+  })
+  return changed ? stringifyToml(draftObj) : draftContent
+}
+
+function restoreDotenvMaskedContent(diskContent: string, draftContent: string): string {
+  const originals = new Map<string, string | null>()
+  for (const match of diskContent.matchAll(DOTENV_CREDENTIAL_LINE)) {
+    const varName = match[2]
+    const rawValue = match[3]
+    if (!CREDENTIAL_FIELD.test(varName) || !rawValue || rawValue.includes(MASKED_VAULT_SECRET)) continue
+    setUniqueOriginal(originals, varName, rawValue)
+  }
+  const maskedLiteral = JSON.stringify(MASKED_VAULT_SECRET)
+  return draftContent.replace(DOTENV_CREDENTIAL_LINE, (full, prefix: string, varName: string, rawValue: string) => {
+    if (!CREDENTIAL_FIELD.test(varName)) return full
+    if (rawValue !== maskedLiteral && rawValue !== MASKED_VAULT_SECRET) return full
+    const original = originals.get(varName)
+    return typeof original === 'string' ? prefix + original : full
+  })
+}
+
+async function restoreMaskedConfigFiles(
+  files: InputFor<'code_cli.write_config'>['files']
+): Promise<InputFor<'code_cli.write_config'>['files']> {
+  const maskedTargets = files.flatMap((file) =>
+    'content' in file && file.content?.includes(MASKED_VAULT_SECRET) ? [file.target] : []
+  )
+  if (!maskedTargets.length) return files
+  const diskByTarget = new Map((await readCliConfigFiles(maskedTargets)).map((entry) => [entry.target, entry.content]))
+  return files.map((file) => {
+    if (!('content' in file) || !file.content?.includes(MASKED_VAULT_SECRET)) return file
+    const diskContent = diskByTarget.get(file.target)
+    if (!diskContent) return file
+    const language = CLI_CONFIG_FILE_SPECS[file.target].language
+    const content =
+      language === 'json'
+        ? restoreJsonMaskedContent(diskContent, file.content, file.target === 'factory-settings')
+        : language === 'yaml'
+          ? restoreYamlMaskedContent(diskContent, file.content)
+          : language === 'toml'
+            ? restoreTomlMaskedContent(diskContent, file.content)
+            : restoreDotenvMaskedContent(diskContent, file.content)
+    return content === file.content ? file : { ...file, content }
+  })
 }

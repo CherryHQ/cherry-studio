@@ -49,6 +49,9 @@ export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
 /** Side of a wide Agent file pane that holds the file tree. */
 export type AgentFilePaneTreePosition = 'left' | 'right'
 
+/** Layout mode for rendering file diffs in the Agent diff pane. */
+export type AgentDiffPaneStyle = 'unified' | 'split'
+
 export type AgentDetailsSectionConfig = { id: string; visible: boolean }
 
 export type AgentWorkbenchDockPosition = 'right' | 'bottom'
@@ -375,7 +378,7 @@ export type WebSearchProviderOverride = {
   capabilities?: WebSearchProviderCapabilityOverrides
   engines?: string[]
   basicAuthUsername?: string
-  basicAuthPassword?: string
+  basicAuthPassword?: string | null
 }
 
 export type WebSearchProviderOverrides = Partial<Record<WebSearchProviderId, WebSearchProviderOverride>>
@@ -561,3 +564,25 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
 export type HtmlArtifactDefaultView = 'preview' | 'code'
 
 export type ContextUsageDisplayFormat = 'compact' | 'exact'
+
+export type {
+  RedactionAuditRecord,
+  RedactionAuditStatus,
+  RedactionCategory,
+  RedactionCustomRule,
+  RedactionDistinctValueItem,
+  RedactionFailureMode,
+  RedactionFlowEdge,
+  RedactionLayer,
+  RedactionLayersConfig,
+  RedactionLiveEvent,
+  RedactionOverviewStats,
+  RedactionRequestSourceType,
+  RedactionRetentionDays,
+  RedactionPreferences,
+  RedactionSourceSummary,
+  RedactionStorageMode,
+  RedactionTimelineBucket,
+  RedactionValueHitRecord,
+  RedactionWhitelistItem
+} from '../types/redaction'

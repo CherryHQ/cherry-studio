@@ -149,9 +149,14 @@ export class DbService extends BaseService {
    * Lifecycle: Initialize database with WAL mode, run migrations and seeds
    */
   protected async onInit(): Promise<void> {
-    this.configurePragmas()
-    await this.migrateDb()
-    new SeedRunner(this.db).runAll(seeders)
+    try {
+      this.configurePragmas()
+      await this.migrateDb()
+      new SeedRunner(this.db).runAll(seeders)
+    } catch (error) {
+      this.sqlite.close()
+      throw error
+    }
     try {
       this.sqlite.pragma('optimize = 0x10002')
     } catch (error) {

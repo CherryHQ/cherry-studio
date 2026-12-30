@@ -26,7 +26,6 @@ describe('pluginTurnHooks', () => {
     await registry.registerPlugin(
       defineServerPlugin({
         id: 'fixture.turn-failing',
-        hooks: [agentTurnBeforeHook, agentTurnAfterHook].map(({ id }) => ({ id, onError: 'pass' })),
         setup: (ctx) => {
           ctx.hooks.tap(agentTurnBeforeHook, async () => {
             throw new Error('before boom')
@@ -41,7 +40,6 @@ describe('pluginTurnHooks', () => {
     await registry.registerPlugin(
       defineServerPlugin({
         id: 'fixture.turn-ok',
-        hooks: [agentTurnBeforeHook, agentTurnAfterHook].map(({ id }) => ({ id, onError: 'pass' })),
         setup: (ctx) => {
           ctx.hooks.tap(agentTurnBeforeHook, async (input) => {
             beforeSeen.push(input)
@@ -90,7 +88,6 @@ describe('pluginTurnHooks', () => {
     await registry.registerPlugin(
       defineServerPlugin({
         id: 'fixture.turn-slow',
-        hooks: [{ id: agentTurnBeforeHook.id, onError: 'pass' }],
         setup: (ctx) => {
           ctx.hooks.tap(agentTurnBeforeHook, async () => {
             await releaseSlow.promise

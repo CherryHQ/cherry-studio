@@ -72,7 +72,7 @@ export function buildEntityReferencePromptText(options: {
 export async function fetchEntityReferencePromptText(target: EntityReferenceTarget): Promise<string> {
   const messages =
     target.entityType === 'topic'
-      ? await getTopicMessages(target.id, { maxMessages: REFERENCE_CONTEXT_MAX_MESSAGES })
+      ? await getTopicMessages(target.id, { maxMessages: REFERENCE_CONTEXT_MAX_MESSAGES, includeSiblings: false })
       : await getAgentSessionMessagesForExport(
           { id: target.id, agentId: target.agentId, name: target.name },
           { maxMessages: REFERENCE_CONTEXT_MAX_MESSAGES }

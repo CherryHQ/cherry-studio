@@ -2,7 +2,6 @@ import { FolderOpen, Globe, Waypoints } from 'lucide-react'
 import { type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { agentRightPanelSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button } from '@cherrystudio/ui'
 import { useRightPanelActions, useRightPanelState } from '@renderer/components/chat/panes/Shell'
 import { OverviewPluginIcon } from '@renderer/components/plugins/AgentOverviewSlots'
@@ -13,6 +12,7 @@ import {
   usePluginsI18nVersion,
   translatePluginNamespaceKey
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentRightPanelSlot } from '@renderer/utils/agentPluginSlots'
 import { cn } from '@renderer/utils/style'
 
 import { useAgentWorkbench } from './AgentWorkbenchContext'

@@ -13,8 +13,10 @@ import { fetchRemoteBytes } from '@main/utils/remoteFetch'
 import { sanitizeFilename } from '@shared/utils/file'
 
 import {
+  CHANNEL_HANDSHAKE_TIMEOUT_MS,
   ChannelAdapter,
   type ChannelAdapterConfig,
+  type ChannelRecovery,
   type ChannelStreamOutcome,
   type SendMessageOptions
 } from '../../ChannelAdapter'
@@ -94,7 +96,7 @@ export class DingTalkAdapter extends ChannelAdapter {
   private readonly replies = new Map<string, ReplyContext>()
   private readonly downloads = new PQueue({ concurrency: 4 })
   private pending = 0
-  private reconnectTimer?: ReturnType<typeof setTimeout>
+  private retirementTimer?: ReturnType<typeof setTimeout>
 
   constructor(config: ChannelAdapterConfig<'dingtalk'>) {
     super(config)
@@ -131,13 +133,15 @@ export class DingTalkAdapter extends ChannelAdapter {
     client.on('connectionState', (connected: boolean) => {
       if (!this.alive || this.client !== client) return
       if (connected) {
-        clearTimeout(this.reconnectTimer)
-        this.reconnectTimer = undefined
+        clearTimeout(this.retirementTimer)
+        this.retirementTimer = undefined
         this.markConnected()
       } else {
         this.markDisconnected(t('common.dingtalk_connection_lost'))
-        this.reconnectTimer ??= setTimeout(() => this.retire(t('common.dingtalk_connection_failed')), 5 * 60_000)
-        this.reconnectTimer.unref()
+        this.retirementTimer ??= setTimeout(() => {
+          this.retire(t('common.dingtalk_connection_failed'), 'restart')
+        }, 5 * 60_000)
+        this.retirementTimer.unref()
       }
     })
     client.on('connectionFailed', () => {
@@ -164,7 +168,7 @@ export class DingTalkAdapter extends ChannelAdapter {
             resolve()
           }
         }
-        const timer = setTimeout(failed, 30_000)
+        const timer = setTimeout(failed, CHANNEL_HANDSHAKE_TIMEOUT_MS)
         timer.unref()
         this.on('statusChange', changed)
         this.lifetime.signal.addEventListener('abort', failed, { once: true })
@@ -176,10 +180,10 @@ export class DingTalkAdapter extends ChannelAdapter {
     }
   }
 
-  private retire(reason?: string): void {
+  private retire(reason?: string, recovery?: ChannelRecovery): void {
     this.alive = false
-    clearTimeout(this.reconnectTimer)
-    this.reconnectTimer = undefined
+    clearTimeout(this.retirementTimer)
+    this.retirementTimer = undefined
     this.stopConnectWatch?.()
     this.stopConnectWatch = undefined
     this.lifetime.abort()
@@ -189,7 +193,7 @@ export class DingTalkAdapter extends ChannelAdapter {
     for (const context of this.replies.values()) this.closeContext(context)
     this.replies.clear()
     this.seen.clear()
-    this.markDisconnected(reason)
+    this.markDisconnected(reason, recovery)
   }
 
   protected async performDisconnect(): Promise<void> {

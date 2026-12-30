@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { EmojiIcon } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
@@ -31,7 +31,7 @@ export function ConversationGreeting({ avatar, avatarIcon, fallbackEmoji, title 
   const contentRef = useRef<HTMLDivElement>(null)
   const [fits, setFits] = useState(true)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const region = regionRef.current
     const content = contentRef.current
     if (!region || !content) return

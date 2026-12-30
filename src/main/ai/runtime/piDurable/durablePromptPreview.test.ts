@@ -590,7 +590,6 @@ describe('previewAgentSystemPrompt', () => {
     const registry = new PluginRegistryService()
     await registry.registerPlugin(
       defineServerPlugin({
-        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, async () => ({
@@ -658,7 +657,6 @@ describe('previewAgentSystemPrompt', () => {
     const registry = new PluginRegistryService()
     await registry.registerPlugin(
       defineServerPlugin({
-        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)

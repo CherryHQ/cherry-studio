@@ -1,0 +1,49 @@
+/**
+ * Aggregate performance and cache statistics for one Agent session.
+ *
+ * Combines provider invocations (`ai_usage_record` linked to messages in the
+ * session) with non-gateway local agent turns (`MessageData.localTurnUsage`),
+ * matching the non-double-counting boundary of `AiUsageRecordService`.
+ */
+export interface AgentSessionStats {
+  /** Total invocations/turns contributing to this session's statistics. */
+  readonly invocationCount: number
+  /** Cache hit rate in [0, 1]; null when no observable cache tokens exist. */
+  readonly cacheHitRate: number | null
+  readonly cacheReadTokens: number
+  readonly cacheWriteTokens: number
+  readonly noCacheTokens: number
+  /** Token-weighted aggregate generation throughput (tok/s); null when unmeasured. */
+  readonly tokensPerSecond: number | null
+  readonly measuredOutputTokens: number
+  readonly generationDurationMs: number
+  /** Mean time to first token across measured invocations (ms); null when unmeasured. */
+  readonly avgTimeFirstTokenMs: number | null
+  /** Most recent measured invocation's time to first token (ms); null when unmeasured. */
+  readonly latestTimeFirstTokenMs: number | null
+  /** Number of invocations with a measured time to first token. */
+  readonly ttftInvocationCount: number
+}
+
+export const EMPTY_AGENT_SESSION_STATS: AgentSessionStats = {
+  invocationCount: 0,
+  cacheHitRate: null,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  noCacheTokens: 0,
+  tokensPerSecond: null,
+  measuredOutputTokens: 0,
+  generationDurationMs: 0,
+  avgTimeFirstTokenMs: null,
+  latestTimeFirstTokenMs: null,
+  ttftInvocationCount: 0
+}
+
+export function hasAgentSessionStats(stats: AgentSessionStats | null | undefined): boolean {
+  if (!stats) return false
+  return (
+    typeof stats.cacheHitRate === 'number' ||
+    typeof stats.tokensPerSecond === 'number' ||
+    typeof stats.avgTimeFirstTokenMs === 'number'
+  )
+}

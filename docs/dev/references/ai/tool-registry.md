@@ -5,6 +5,8 @@ sources:
   - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/tools/adapters/aiSdk
   - src/main/ai/tools/adapters/claudeCode/agentTools.ts
+  - src/main/ai/mcp/McpCatalogService.ts
+  - src/main/ai/mcp/createMcpBridgeServer.ts
 ---
 
 # Tool Registry
@@ -56,8 +58,9 @@ its separate runtime naming contract.
 
 ## Built-in tools
 
-`src/main/ai/tools/adapters/aiSdk/builtin/` currently registers **fourteen**
-entries:
+The [Agent settings catalog](../../../../src/shared/ai/builtinPluginTools.ts) contains user choices.
+The [AI SDK adapter](../../../../src/main/ai/tools/adapters/aiSdk/builtin/builtinPluginTools.ts)
+selects chat tools from the request's capabilities.
 
 | Namespace | Tools | Current gate |
 |---|---|---|
@@ -71,7 +74,7 @@ entries:
 | `ui` | `render_ui` | The Inline UI switch is on in a conversation; never deferred |
 
 At startup, `registerBuiltinTools` loads the factories declared by built-in
-plugins through `src/main/services/plugins/builtin/aiSdk.ts`. Browser and
+plugins. Browser and
 Computer Use share one pair of entries. The host registers attachment reads,
 output paging and MCP resources directly. Each entry's `applies` predicate
 checks request scope when the request selects tools. Disabling a plugin
@@ -93,8 +96,8 @@ required approvals so an earlier selection cannot bypass a settings change.
   every selected id has been claimed. Ownership uses the stable
   `namespace: mcp:<serverId>`; display names never determine it, and
   `namespaceLabel: mcp:<serverName>` is what `tool_search` groups by and shows
-  the model. Because reads are last-known-good cache snapshots, a transient
-  catalog failure does not evict a still-active server's prior entries.
+  the model. The Assistant registry skips [official plugin servers](../plugin/README.md#mount-a-plugins-mcp-tools).
+  Only explicit Agent selections create bridges for those servers.
 
 The sync is idempotent; a stale entry is overwritten on the next sync.
 
@@ -133,10 +136,11 @@ loses access to the source, the host releases both pending and mounted Apps.
 a never-warmed server (cache `undefined`, distinct from a warmed-but-empty `[]`),
 so headless/cron starts self-warm without re-probing dead servers.
 
-Trade-off: tool availability is **eventually consistent**. A server whose cache
-is still cold when a session starts contributes no tools to that session and
-appears on the next one — the Claude Agent SDK snapshots the tool list per
-session, so this cannot be made live mid-session.
+Hosted servers skip startup prewarming. A cold list can be empty while discovery
+runs. The bridge sends `tools/list_changed` when the cache changes so clients
+can list again. On plugin replacement the host invalidates the old list and
+connection. If discovery fails, the list stays empty until a successful retry.
+The Agent does not need to select the server again.
 
 ## Meta-tools
 
