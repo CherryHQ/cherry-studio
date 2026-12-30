@@ -697,6 +697,555 @@ const COMPOSITION_END_NOTIFY_TIMER_KEY = 'composerCompositionEndNotify'
 const COMPOSER_EDITING_BORDER_HIGHLIGHT_MS = 900
 const COMPOSER_EDITING_BORDER_HIGHLIGHT_TIMER_KEY = 'composerEditingBorderHighlight'
 
+interface ComposerSurfaceRootSuggestionState {
+  agentSlashCommands?: readonly SlashCompletionCommand[]
+  getToolLaunchers?: () => ComposerToolLauncher[]
+  onRootPanelOpen?: () => void
+  onToolLauncherSelect?: ComposerUnifiedPanelSelectHandler
+  rootPanelLeadingItems?: readonly QuickPanelListItem[]
+  rootPanelAdditionalItems?: readonly QuickPanelListItem[]
+  pinnedLauncherIdSet: ReadonlySet<string>
+}
+
+interface ComposerSurfaceActionsDeps {
+  compositionChangeRef: React.RefObject<((composing: boolean) => void) | undefined>
+  draftResetRef: React.RefObject<boolean>
+  editingSaveDisabled?: boolean
+  editorRef: React.RefObject<Editor | null>
+  fitContentHeight?: () => void
+  frameRef?: React.RefObject<HTMLDivElement | null>
+  getFooterActions: ReturnType<typeof useComposerToolDispatch>['triggers']['getFooterActions']
+  getQuickPanel: ReturnType<typeof useQuickPanelSession>['getSnapshot']
+  handlePaste?: (event: ClipboardEvent) => unknown
+  hasCustomHeight: boolean
+  inputListenersRef: React.RefObject<Set<(event?: QuickPanelInputEvent) => void>>
+  isSyncingTokensRef: React.RefObject<boolean>
+  lastSerializedDraftRef: React.RefObject<ComposerSerializedDraft | null>
+  markdownLivePreview: boolean
+  onDraftChange?: (draft: ComposerSerializedDraft) => void
+  onLocateFileRange?: (path: string, location: FileLocation) => void
+  onSaveEditing?: (draft: ComposerSerializedDraft) => void | Promise<void>
+  onSendDraft: (draft: ComposerSerializedDraft, options?: { steer?: boolean }) => void | Promise<void>
+  onTextChange: (text: string) => void
+  pasteLongTextAsFile: boolean
+  pasteLongTextThreshold: number
+  pendingLocalTextEchoRef: React.RefObject<string | null>
+  pointerDownVersionRef: React.RefObject<number>
+  previewInputFile?: ComposerInputFilePreviewAction
+  promptVariableEditRef: React.RefObject<{ tokenId: string; started: boolean } | null>
+  resetManualHeight?: () => void
+  resolveKnowledgeBaseMarker?: (marker: string) => ComposerDraftToken | null | undefined
+  resolveSkillMarker?: (marker: string) => ComposerDraftToken | null | undefined
+  restoreDefaultHeight?: () => void
+  rootSuggestionStateRef: React.RefObject<ComposerSurfaceRootSuggestionState>
+  sendBlockedReason?: string
+  sendDisabled: boolean
+  setFiles: React.Dispatch<React.SetStateAction<ComposerAttachment[]>>
+  setTimeoutTimer: ReturnType<typeof useTimer>['setTimeoutTimer']
+  supportedExts: string[]
+  t: TFunction
+  textRef: React.RefObject<string>
+  toggleEditorExpanded?: (nextState?: boolean) => void
+  trackedTokenSignatureRef: React.RefObject<string>
+}
+
+function createComposerSurfaceActions(depsRef: { current: ComposerSurfaceActionsDeps }) {
+  const showBlockedSendReason = () => {
+    const { sendBlockedReason } = depsRef.current
+    if (sendBlockedReason) {
+      toast.error(sendBlockedReason)
+    }
+  }
+
+  const applyComposerText = (nextText: string) => {
+    const { editorRef, lastSerializedDraftRef, onDraftChange, onTextChange, pendingLocalTextEchoRef, textRef } =
+      depsRef.current
+    const editor = editorRef.current
+    const currentText = editor && !editor.isDestroyed ? serializeComposerDocument(editor).text : textRef.current
+    // Rebuilding from plain text re-tokenizes only prompt variables, so a same-text update must
+    // skip the rebuild or quote/file/knowledge tokens degrade to their serialized text.
+    if (nextText === currentText) return
+    textRef.current = nextText
+    pendingLocalTextEchoRef.current = nextText
+    const nextContent = createPromptVariableContent(nextText)
+    const draft = serializeComposerDocument(nextContent)
+    lastSerializedDraftRef.current = draft
+    if (onDraftChange) onDraftChange(draft)
+    else onTextChange(nextText)
+    editor?.commands.setContent(nextContent, { emitUpdate: false })
+  }
+
+  const insertFolderToken = (path: string) => {
+    const editor = depsRef.current.editorRef.current
+    if (!editor || editor.isDestroyed) return
+    insertComposerTokenAtCursor(editor, createComposerFolderToken(path))
+  }
+
+  const focusEditor = (position?: 'start' | 'end' | 'all' | number | boolean | null) => {
+    depsRef.current.editorRef.current?.commands.focus(position)
+  }
+
+  const isEditorComposing = () => depsRef.current.editorRef.current?.view.composing ?? false
+
+  const createEditorFocusRestoreSnapshot = (): ComposerFocusRestoreSnapshot => ({
+    activeElement: document.activeElement,
+    pointerDownVersion: depsRef.current.pointerDownVersionRef.current
+  })
+
+  const shouldRestoreEditorFocus = (snapshot: ComposerFocusRestoreSnapshot) => {
+    const { frameRef, pointerDownVersionRef } = depsRef.current
+    if (pointerDownVersionRef.current !== snapshot.pointerDownVersion || !document.hasFocus()) return false
+
+    const activeElement = document.activeElement
+    return (
+      activeElement === snapshot.activeElement ||
+      activeElement === document.body ||
+      (!!activeElement && !!frameRef?.current?.contains(activeElement))
+    )
+  }
+
+  const submitDraft = (steer: boolean) => {
+    const { editorRef, onSendDraft, sendDisabled } = depsRef.current
+    if (sendDisabled || !editorRef.current) {
+      showBlockedSendReason()
+      return
+    }
+
+    const draft = serializeComposerDocument(editorRef.current)
+    const focusRestoreSnapshot = createEditorFocusRestoreSnapshot()
+    const sent = steer ? onSendDraft(draft, { steer: true }) : onSendDraft(draft)
+    void Promise.resolve(sent).finally(() => {
+      if (shouldRestoreEditorFocus(focusRestoreSnapshot)) focusEditor()
+    })
+  }
+
+  const handleTextChangeFromTool = (updater: string | ((prev: string) => string)) => {
+    const { editorRef, textRef } = depsRef.current
+    const currentText = editorRef.current ? serializeComposerDocument(editorRef.current).text : textRef.current
+    const nextText = typeof updater === 'function' ? updater(currentText) : updater
+    applyComposerText(nextText)
+  }
+
+  const removeToken = (tokenId: string) => {
+    const editor = depsRef.current.editorRef.current
+    if (!editor || editor.isDestroyed) return
+    removeComposerTokens(editor, (token) => token.id === tokenId)
+    editor.commands.focus()
+  }
+
+  const handleShowPastedTextFileInInput = async (token: ComposerDraftToken, nodeViewProps: NodeViewProps) => {
+    const { editorRef, setFiles, t } = depsRef.current
+    const file = isPastedTextFileMetadata(token.payload) ? token.payload : undefined
+    const editor = editorRef.current
+    if (!file || !editor || editor.isDestroyed) return
+
+    try {
+      const fileText = await readTextFile(file.path, { detectEncoding: true })
+      const position = typeof nodeViewProps.getPos === 'function' ? nodeViewProps.getPos() : undefined
+      const content = fileText ? buildInsertedInlineContent(editor, fileText) : []
+
+      if (typeof position === 'number') {
+        const chain = editor
+          .chain()
+          .focus()
+          .deleteRange({ from: position, to: position + nodeViewProps.node.nodeSize })
+        if (content.length > 0) {
+          chain.insertComposerLines(content)
+        }
+        chain.run()
+      } else {
+        removeComposerTokens(editor, (candidate) => candidate.id === token.id)
+        if (content.length > 0) {
+          editor.chain().focus().insertComposerLines(content).run()
+        } else {
+          editor.commands.focus()
+        }
+      }
+
+      setFiles((prev) =>
+        prev.filter(
+          (candidate) => candidate.fileTokenSourceId !== file.fileTokenSourceId || candidate.path !== file.path
+        )
+      )
+    } catch {
+      toast.error(t('chat.input.file_error'))
+    }
+  }
+
+  const insertToken = (token: ComposerDraftToken, updateOnly = false) => {
+    const editor = depsRef.current.editorRef.current
+    if (!editor || editor.isDestroyed) return
+
+    if (updateOnly) updateComposerToken(editor, token)
+    else insertComposerTokenAtCursor(editor, token)
+  }
+
+  const getDraft = (): ComposerSerializedDraft => {
+    const { editorRef, lastSerializedDraftRef, textRef } = depsRef.current
+    const editor = editorRef.current
+    if (!editor || editor.isDestroyed) {
+      // Callers persist the returned pair verbatim; a fabricated { text, tokens: [] } would strand
+      // managed chips' prompt sentences as visible prose on the next restore.
+      return lastSerializedDraftRef.current ?? { text: textRef.current, tokens: [] }
+    }
+
+    return serializeComposerDocument(editor)
+  }
+
+  const appendText = (text: string) => {
+    const editor = depsRef.current.editorRef.current
+    return Boolean(editor && appendComposerText(editor, text))
+  }
+
+  const replaceDraft = (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean; resetHistory?: boolean }) => {
+    const {
+      draftResetRef,
+      editorRef,
+      getQuickPanel,
+      lastSerializedDraftRef,
+      markdownLivePreview,
+      pendingLocalTextEchoRef,
+      resetManualHeight,
+      textRef,
+      trackedTokenSignatureRef
+    } = depsRef.current
+    const editor = editorRef.current
+    if (!editor || editor.isDestroyed) return false
+
+    textRef.current = draft.text
+    pendingLocalTextEchoRef.current = null
+
+    if (options?.resetHistory) {
+      draftResetRef.current = true
+      resetManualHeight?.()
+      const panel = getQuickPanel()
+      if (panel.isVisible) panel.close('external')
+      const currentDraft = serializeComposerDocument(editor)
+      const bothEmpty =
+        currentDraft.text === '' && currentDraft.tokens.length === 0 && draft.text === '' && draft.tokens.length === 0
+      if (!bothEmpty) {
+        setComposerEditorContent(
+          editor,
+          lastSerializedDraftRef,
+          createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
+          options?.emitUpdate
+        )
+      }
+      if (!bothEmpty || undoDepth(editor.state) > 0 || redoDepth(editor.state) > 0) {
+        editor.view.updateState(
+          EditorState.create({
+            doc: editor.state.doc,
+            plugins: editor.state.plugins,
+            selection: editor.state.selection
+          })
+        )
+        lastSerializedDraftRef.current = serializeComposerDocument(editor)
+      }
+    } else {
+      setComposerEditorContent(
+        editor,
+        lastSerializedDraftRef,
+        createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
+        options?.emitUpdate
+      )
+    }
+
+    trackedTokenSignatureRef.current = getTrackedTokenSignature(draft.tokens)
+    return true
+  }
+
+  const createUnifiedPanelOptions = ({
+    initialSearchText,
+    inputAdapter,
+    queryAnchor,
+    triggerInfo,
+    includePinnedLaunchers = false
+  }: {
+    initialSearchText?: string
+    inputAdapter?: QuickPanelInputAdapter
+    queryAnchor?: number
+    triggerInfo?: QuickPanelTriggerInfo
+    includePinnedLaunchers?: boolean
+  }): QuickPanelOpenOptions => {
+    const { getQuickPanel, rootSuggestionStateRef, t } = depsRef.current
+    const {
+      getToolLaunchers,
+      onToolLauncherSelect,
+      pinnedLauncherIdSet,
+      rootPanelAdditionalItems,
+      rootPanelLeadingItems
+    } = rootSuggestionStateRef.current
+    const launchers = getToolLaunchers?.() ?? []
+    const isButtonRoot = (triggerInfo?.type ?? 'button') === 'button'
+
+    return createUnifiedQuickPanelOpenOptions(launchers, {
+      onToolLauncherSelect,
+      inputAdapter,
+      quickPanel: getQuickPanel(),
+      title: t('settings.quickPanel.title'),
+      leadingItems: rootPanelLeadingItems,
+      additionalItems: rootPanelAdditionalItems,
+      queryAnchor,
+      triggerInfo,
+      initialSearchText,
+      excludedLauncherIds: isButtonRoot && !includePinnedLaunchers ? pinnedLauncherIdSet : undefined
+    })
+  }
+
+  const openUnifiedComposerPanel = ({
+    initialSearchText,
+    inputAdapter,
+    queryAnchor,
+    onClose,
+    triggerInfo
+  }: {
+    initialSearchText?: string
+    inputAdapter?: QuickPanelInputAdapter
+    queryAnchor?: number
+    onClose?: QuickPanelOpenOptions['onClose']
+    triggerInfo: QuickPanelTriggerInfo
+  }) => {
+    const { getFooterActions, getQuickPanel, rootSuggestionStateRef } = depsRef.current
+    const { onRootPanelOpen } = rootSuggestionStateRef.current
+    if (triggerInfo.type === 'button' && onRootPanelOpen) startTransition(onRootPanelOpen)
+    const options = createUnifiedPanelOptions({
+      initialSearchText,
+      inputAdapter,
+      queryAnchor,
+      triggerInfo
+    })
+    getQuickPanel().open({ ...options, onClose, footerActions: getFooterActions(options.symbol) })
+  }
+
+  const openUnifiedComposerLauncherSubmenu = ({
+    inputAdapter,
+    launcherId,
+    queryAnchor,
+    searchText,
+    triggerInfo
+  }: {
+    inputAdapter?: QuickPanelInputAdapter
+    launcherId: string
+    queryAnchor?: number
+    searchText?: string
+    triggerInfo?: QuickPanelTriggerInfo
+  }) => {
+    const quickPanel = depsRef.current.getQuickPanel()
+    // Opening a specific launcher is an explicit request, so it should not be filtered out by
+    // the pinned-launcher dedup that applies to the browsable root panel.
+    const rootPanelOptions = createUnifiedPanelOptions({
+      initialSearchText: searchText,
+      inputAdapter,
+      queryAnchor,
+      triggerInfo,
+      includePinnedLaunchers: true
+    })
+    const launcherItem = rootPanelOptions.list.find((item) => item.id === launcherId)
+    if (!launcherItem?.isMenu || launcherItem.disabled) return false
+
+    launcherItem.action?.({
+      action: 'click',
+      context: { ...quickPanel, triggerInfo: rootPanelOptions.triggerInfo },
+      item: launcherItem,
+      parentPanel: rootPanelOptions,
+      queryAnchor,
+      searchText,
+      inputAdapter
+    })
+    return true
+  }
+
+  const activateFilePreview: ComposerInputFilePreviewAction = (input) => {
+    return depsRef.current.previewInputFile?.(input)
+  }
+
+  const locateFileRange = (path: string, location: FileLocation) => {
+    depsRef.current.onLocateFileRange?.(path, location)
+  }
+
+  // ProseMirror may finish composition without another document update, leaving the quick panel
+  // unaware that it can read the committed query.
+  const scheduleCompositionEndInputNotify = () => {
+    const { compositionChangeRef, editorRef, inputListenersRef, isSyncingTokensRef, setTimeoutTimer } = depsRef.current
+    setTimeoutTimer(
+      COMPOSITION_END_NOTIFY_TIMER_KEY,
+      () => {
+        const editor = editorRef.current
+        if (!editor || editor.isDestroyed) {
+          compositionChangeRef.current?.(false)
+          return
+        }
+        // Typing fast enough starts the next composition before this fires; announcing "not composing"
+        // then would run the close checks against a half-typed pinyin.
+        if (editor.view.composing) return
+        compositionChangeRef.current?.(false)
+        inputListenersRef.current.forEach((listener) =>
+          listener({ isComposing: false, cause: isSyncingTokensRef.current ? 'state-sync' : 'user-input' })
+        )
+      },
+      COMPOSITION_END_SETTLE_MS
+    )
+  }
+
+  const handleEditorPaste = (view: EditorView, event: ClipboardEvent) => {
+    const {
+      fitContentHeight,
+      handlePaste,
+      pasteLongTextAsFile,
+      pasteLongTextThreshold,
+      promptVariableEditRef,
+      resolveKnowledgeBaseMarker,
+      resolveSkillMarker,
+      setFiles,
+      supportedExts
+    } = depsRef.current
+    const pastedText = event.clipboardData?.getData('text/plain') || event.clipboardData?.getData('text') || ''
+    const pastedHtml = event.clipboardData?.getData('text/html') || ''
+    fitContentHeight?.()
+    const editor = (view.dom as TiptapEditorHTMLElement).editor
+    const shouldDelegateToFileHandler = shouldHandleClipboardFiles(event.clipboardData, supportedExts)
+    const selectedPromptVariable = editor ? getSelectedPromptVariableToken(editor) : null
+    if (editor && selectedPromptVariable && pastedText && !shouldDelegateToFileHandler) {
+      event.preventDefault()
+      updateSelectedPromptVariableToken(editor, pastedText)
+      promptVariableEditRef.current = { tokenId: selectedPromptVariable.token.id, started: true }
+      return true
+    }
+
+    const shouldDelegateLongTextPaste = shouldDelegateLongTextPasteToFileHandler(
+      pastedText,
+      supportedExts,
+      pasteLongTextAsFile,
+      pasteLongTextThreshold
+    )
+
+    const pasteOptions = {
+      inlineLongText: !shouldDelegateLongTextPaste,
+      longTextThreshold: pasteLongTextThreshold,
+      literalFencedCode: editor ? hasMarkdownLivePreview(editor.state) : false,
+      insertionState: editor?.state,
+      promptVariableStartIndex: editor ? getNextPromptVariableIndex(editor) : 0,
+      resolveSkillMarker,
+      resolveKnowledgeBaseMarker
+    }
+
+    if (
+      editor &&
+      !shouldDelegateToFileHandler &&
+      (!pastedText || !isMarkdownFencedCodePosition(editor.state, editor.state.selection.from))
+    ) {
+      const clipboardPasteOverride =
+        getComposerClipboardPasteOverride(
+          readComposerClipboardFragmentFromDataTransfer(event.clipboardData),
+          pasteOptions
+        ) ?? getComposerClipboardPasteOverride(readComposerClipboardFragmentFromSessionCache(pastedText), pasteOptions)
+
+      // Flattening a rich draft to a text file would discard the restored tokens and attachments.
+      if (
+        clipboardPasteOverride &&
+        (!shouldDelegateLongTextPaste ||
+          clipboardPasteOverride.content.some((node) => node.type === COMPOSER_TOKEN_NODE_NAME))
+      ) {
+        event.preventDefault()
+        insertComposerPastedContent(editor, clipboardPasteOverride.content)
+        if (clipboardPasteOverride.files.length > 0) {
+          setFiles((prev) => mergeComposerClipboardFiles(prev, clipboardPasteOverride.files))
+        }
+        return true
+      }
+    }
+
+    if (shouldDelegateToFileHandler || shouldDelegateLongTextPaste) {
+      event.preventDefault()
+      void handlePaste?.(event)
+      return true
+    }
+
+    const plainTextOverride = getComposerPlainTextPasteOverride(pastedText, pasteOptions)
+
+    if (plainTextOverride !== null && editor) {
+      event.preventDefault()
+      insertComposerPastedContent(editor, plainTextOverride)
+      return true
+    }
+
+    if (!pastedText && pastedHtml.includes('data-composer-token')) {
+      event.preventDefault()
+      return true
+    }
+
+    if (!pastedText && hasClipboardFiles(event.clipboardData)) {
+      event.preventDefault()
+      void handlePaste?.(event)
+      return true
+    }
+
+    void handlePaste?.(event)
+    return false
+  }
+
+  const sendDraft = () => {
+    const { editorRef, onSendDraft, sendDisabled } = depsRef.current
+    const editor = editorRef.current
+    if (!editor) return
+    if (sendDisabled) {
+      showBlockedSendReason()
+      return
+    }
+    const draft = serializeComposerDocument(editor)
+    const focusRestoreSnapshot = createEditorFocusRestoreSnapshot()
+    void Promise.resolve(onSendDraft(draft)).finally(() => {
+      if (shouldRestoreEditorFocus(focusRestoreSnapshot)) focusEditor()
+    })
+  }
+
+  const saveEditingDraft = () => {
+    const { editingSaveDisabled, editorRef, onSaveEditing, sendDisabled } = depsRef.current
+    const editor = editorRef.current
+    if (!editor || !onSaveEditing) return
+    if (editingSaveDisabled ?? sendDisabled) {
+      showBlockedSendReason()
+      return
+    }
+    void onSaveEditing(serializeComposerDocument(editor))
+  }
+
+  const handleExpandControlClick = () => {
+    const { hasCustomHeight, restoreDefaultHeight, toggleEditorExpanded } = depsRef.current
+    if (hasCustomHeight) {
+      restoreDefaultHeight?.()
+      return
+    }
+
+    toggleEditorExpanded?.()
+  }
+
+  return {
+    showBlockedSendReason,
+    insertFolderToken,
+    focusEditor,
+    isEditorComposing,
+    submitDraft,
+    handleTextChangeFromTool,
+    removeToken,
+    handleShowPastedTextFileInInput,
+    insertToken,
+    getDraft,
+    appendText,
+    replaceDraft,
+    createUnifiedPanelOptions,
+    openUnifiedComposerPanel,
+    openUnifiedComposerLauncherSubmenu,
+    activateFilePreview,
+    locateFileRange,
+    scheduleCompositionEndInputNotify,
+    handleEditorPaste,
+    sendDraft,
+    saveEditingDraft,
+    handleExpandControlClick
+  }
+}
+
 export default function ComposerSurfaceRuntime({
   text,
   onTextChange,
@@ -792,7 +1341,6 @@ export default function ComposerSurfaceRuntime({
   const [composing, setComposing] = useState(false)
   const compositionChangeRef = useLatest(onCompositionChange)
   const promptSuggestionRef = useRef({ text: promptSuggestion, dismiss: onDismissPromptSuggestion })
-  promptSuggestionRef.current = { text: promptSuggestion, dismiss: onDismissPromptSuggestion }
   const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
   const [isEditingBorderHighlighted, setEditingBorderHighlighted] = useState(false)
   const editorRef = useRef<Editor | null>(null)
@@ -826,10 +1374,79 @@ export default function ComposerSurfaceRuntime({
   const pointerDownVersionRef = useRef(0)
   const filesCountRef = useRef(filesCount)
   const managedTokenKindSet = useMemo(() => new Set(managedTokenKinds), [managedTokenKinds])
+  const rootPanelOpenRefreshRequestedRef = useRef(false)
+  const unifiedPanelListRefreshKeyRef = useRef<
+    | {
+        signature: string
+        leadingItems?: readonly QuickPanelListItem[]
+        additionalItems?: readonly QuickPanelListItem[]
+      }
+    | undefined
+  >(undefined)
+  // Per-pluginKey record of the last generation the source itself was active at.
+  // Read by onExit so a stale exit cannot borrow another source's active generation
+  // (e.g. when two root sources' onActiveChange/onExit interleave across microtasks).
+  const lastActiveRootSuggestionSessionGenByPluginKeyRef = useRef<Record<string, number>>({})
+  const activeRootSuggestionSessionRef = useRef<{ pluginKey: string; generation: number; exit: () => void } | null>(
+    null
+  )
+  const pendingRootSuggestionExitRef = useRef<{ pluginKey: string; generation: number } | null>(null)
+  const refreshSlashCompletionRef = useRef<(() => void) | undefined>(undefined)
+  const hasAgentSlashCompletion = agentSlashCommands !== undefined
+  const rootSuggestionStateRef = useLatest<ComposerSurfaceRootSuggestionState>({
+    agentSlashCommands,
+    getToolLaunchers,
+    onRootPanelOpen,
+    onToolLauncherSelect,
+    rootPanelLeadingItems,
+    rootPanelAdditionalItems,
+    pinnedLauncherIdSet
+  })
 
   const editingHighlightKey = editingState?.highlightKey
+  const onSaveEditing = editingState?.onSave
+
+  const [surfaceDepsRef] = useState<{ current: ComposerSurfaceActionsDeps }>(() => ({
+    current: {
+      compositionChangeRef,
+      draftResetRef,
+      editingSaveDisabled: editingState?.saveDisabled,
+      editorRef,
+      getFooterActions,
+      getQuickPanel,
+      hasCustomHeight: false,
+      inputListenersRef,
+      isSyncingTokensRef,
+      lastSerializedDraftRef,
+      markdownLivePreview,
+      onDraftChange,
+      onLocateFileRange,
+      onSaveEditing,
+      onSendDraft,
+      onTextChange,
+      pasteLongTextAsFile,
+      pasteLongTextThreshold,
+      pendingLocalTextEchoRef,
+      pointerDownVersionRef,
+      previewInputFile,
+      promptVariableEditRef,
+      resolveKnowledgeBaseMarker,
+      resolveSkillMarker,
+      rootSuggestionStateRef,
+      sendBlockedReason,
+      sendDisabled,
+      setFiles,
+      setTimeoutTimer,
+      supportedExts,
+      t,
+      textRef,
+      trackedTokenSignatureRef
+    }
+  }))
+  const [surfaceActions] = useState(() => createComposerSurfaceActions(surfaceDepsRef))
 
   useLayoutEffect(() => {
+    promptSuggestionRef.current = { text: promptSuggestion, dismiss: onDismissPromptSuggestion }
     isExpandedRef.current = isExpanded
     filesCountRef.current = filesCount
     sendDisabledRef.current = sendDisabled
@@ -852,9 +1469,11 @@ export default function ComposerSurfaceRuntime({
     isExpanded,
     isInputHistoryActive,
     newlineShortcut,
+    onDismissPromptSuggestion,
     onInputHistoryNavigate,
     onSendDraft,
     onShiftTab,
+    promptSuggestion,
     sendBlockedReason,
     sendDisabled,
     sendMessageShortcut,
@@ -912,48 +1531,17 @@ export default function ComposerSurfaceRuntime({
     )
   }, [editingHighlightKey, setTimeoutTimer])
 
-  const showBlockedSendReason = useCallback(() => {
-    if (sendBlockedReasonRef.current) {
-      toast.error(sendBlockedReasonRef.current)
-    }
-  }, [])
-
-  const applyComposerText = useCallback(
-    (nextText: string) => {
-      const editor = editorRef.current
-      const currentText = editor && !editor.isDestroyed ? serializeComposerDocument(editor).text : textRef.current
-      // Rebuilding from plain text re-tokenizes only prompt variables, so a same-text update must
-      // skip the rebuild or quote/file/knowledge tokens degrade to their serialized text.
-      if (nextText === currentText) return
-      textRef.current = nextText
-      pendingLocalTextEchoRef.current = nextText
-      const nextContent = createPromptVariableContent(nextText)
-      const draft = serializeComposerDocument(nextContent)
-      lastSerializedDraftRef.current = draft
-      if (onDraftChange) onDraftChange(draft)
-      else onTextChange(nextText)
-      editor?.commands.setContent(nextContent, { emitUpdate: false })
-    },
-    [onDraftChange, onTextChange]
-  )
-
-  const insertFolderToken = useCallback((path: string) => {
-    const editor = editorRef.current
-    if (!editor || editor.isDestroyed) return
-    insertComposerTokenAtCursor(editor, createComposerFolderToken(path))
-  }, [])
-
   const pasteHandlerOptions = useMemo(
     () => ({
       supportedExts,
       setFiles,
       onResize: undefined,
-      onFolderPathPasted: insertFolderToken,
+      onFolderPathPasted: surfaceActions.insertFolderToken,
       pasteLongTextAsFile,
       pasteLongTextThreshold,
       t
     }),
-    [supportedExts, setFiles, insertFolderToken, pasteLongTextAsFile, pasteLongTextThreshold, t]
+    [supportedExts, setFiles, surfaceActions, pasteLongTextAsFile, pasteLongTextThreshold, t]
   )
 
   const { handlePaste } = usePasteHandler(pasteHandlerOptions)
@@ -961,7 +1549,7 @@ export default function ComposerSurfaceRuntime({
   const { handleDragEnter, handleDragLeave, handleDragOver, handleDrop, isDragging } = useFileDragDrop({
     supportedExts,
     setFiles,
-    onFolderPathDropped: insertFolderToken,
+    onFolderPathDropped: surfaceActions.insertFolderToken,
     onTextDropped: (droppedText) => {
       const editor = editorRef.current
       if (!editor) return
@@ -970,11 +1558,6 @@ export default function ComposerSurfaceRuntime({
     enabled: enableDragDrop,
     t
   })
-
-  const focusEditor = useCallback((position?: 'start' | 'end' | 'all' | number | boolean | null) => {
-    editorRef.current?.commands.focus(position)
-  }, [])
-  const isEditorComposing = useCallback(() => editorRef.current?.view.composing ?? false, [])
 
   const {
     compactEditorContentStyle,
@@ -998,50 +1581,89 @@ export default function ComposerSurfaceRuntime({
     fontSize,
     isExpanded,
     onExpandedChange,
-    focusEditor,
+    focusEditor: surfaceActions.focusEditor,
     setTimeoutTimer
   })
   const { isCompact, requestMeasurement: requestCompactMeasurement } = useCompactComposerPresentation({
     enabled: compactWhenSingleLine && !hasCustomHeight,
     frameRef,
-    isComposing: isEditorComposing
+    isComposing: surfaceActions.isEditorComposing
   })
-  const createEditorFocusRestoreSnapshot = useCallback<() => ComposerFocusRestoreSnapshot>(
-    () => ({
-      activeElement: document.activeElement,
-      pointerDownVersion: pointerDownVersionRef.current
-    }),
-    []
-  )
-  const shouldRestoreEditorFocus = useCallback(
-    (snapshot: ComposerFocusRestoreSnapshot) => {
-      if (pointerDownVersionRef.current !== snapshot.pointerDownVersion || !document.hasFocus()) return false
 
-      const activeElement = document.activeElement
-      return (
-        activeElement === snapshot.activeElement ||
-        activeElement === document.body ||
-        (!!activeElement && !!frameRef.current?.contains(activeElement))
-      )
-    },
-    [frameRef]
-  )
-  const submitDraft = useCallback(
-    (steer: boolean) => {
-      if (sendDisabledRef.current || !editorRef.current) {
-        showBlockedSendReason()
-        return
-      }
-
-      const draft = serializeComposerDocument(editorRef.current)
-      const focusRestoreSnapshot = createEditorFocusRestoreSnapshot()
-      const sent = steer ? onSendDraftRef.current(draft, { steer: true }) : onSendDraftRef.current(draft)
-      void Promise.resolve(sent).finally(() => {
-        if (shouldRestoreEditorFocus(focusRestoreSnapshot)) focusEditor()
-      })
-    },
-    [createEditorFocusRestoreSnapshot, focusEditor, shouldRestoreEditorFocus, showBlockedSendReason]
-  )
+  useLayoutEffect(() => {
+    surfaceDepsRef.current = {
+      compositionChangeRef,
+      draftResetRef,
+      editingSaveDisabled: editingState?.saveDisabled,
+      editorRef,
+      fitContentHeight,
+      frameRef,
+      getFooterActions,
+      getQuickPanel,
+      handlePaste,
+      hasCustomHeight,
+      inputListenersRef,
+      isSyncingTokensRef,
+      lastSerializedDraftRef,
+      markdownLivePreview,
+      onDraftChange,
+      onLocateFileRange,
+      onSaveEditing,
+      onSendDraft,
+      onTextChange,
+      pasteLongTextAsFile,
+      pasteLongTextThreshold,
+      pendingLocalTextEchoRef,
+      pointerDownVersionRef,
+      previewInputFile,
+      promptVariableEditRef,
+      resetManualHeight,
+      resolveKnowledgeBaseMarker,
+      resolveSkillMarker,
+      restoreDefaultHeight,
+      rootSuggestionStateRef,
+      sendBlockedReason,
+      sendDisabled,
+      setFiles,
+      setTimeoutTimer,
+      supportedExts,
+      t,
+      textRef,
+      toggleEditorExpanded,
+      trackedTokenSignatureRef
+    }
+  }, [
+    compositionChangeRef,
+    editingState?.saveDisabled,
+    fitContentHeight,
+    frameRef,
+    getFooterActions,
+    getQuickPanel,
+    handlePaste,
+    hasCustomHeight,
+    markdownLivePreview,
+    onDraftChange,
+    onLocateFileRange,
+    onSaveEditing,
+    onSendDraft,
+    onTextChange,
+    pasteLongTextAsFile,
+    pasteLongTextThreshold,
+    previewInputFile,
+    resetManualHeight,
+    resolveKnowledgeBaseMarker,
+    resolveSkillMarker,
+    restoreDefaultHeight,
+    rootSuggestionStateRef,
+    sendBlockedReason,
+    sendDisabled,
+    setFiles,
+    setTimeoutTimer,
+    supportedExts,
+    surfaceDepsRef,
+    t,
+    toggleEditorExpanded
+  ])
 
   const compactMeasurementInputsRef = useRef({
     draftTokens,
@@ -1072,276 +1694,9 @@ export default function ComposerSurfaceRuntime({
     toggleEditorExpandedRef.current = toggleEditorExpanded
   }, [toggleEditorExpanded])
 
-  const handleTextChangeFromTool = useCallback(
-    (updater: string | ((prev: string) => string)) => {
-      const currentText = editorRef.current ? serializeComposerDocument(editorRef.current).text : textRef.current
-      const nextText = typeof updater === 'function' ? updater(currentText) : updater
-      applyComposerText(nextText)
-    },
-    [applyComposerText]
-  )
-
-  const removeToken = useCallback((tokenId: string) => {
-    const editor = editorRef.current
-    if (!editor || editor.isDestroyed) return
-    removeComposerTokens(editor, (token) => token.id === tokenId)
-    editor.commands.focus()
-  }, [])
-
-  const handleShowPastedTextFileInInput = useCallback(
-    async (token: ComposerDraftToken, nodeViewProps: NodeViewProps) => {
-      const file = isPastedTextFileMetadata(token.payload) ? token.payload : undefined
-      const editor = editorRef.current
-      if (!file || !editor || editor.isDestroyed) return
-
-      try {
-        const fileText = await readTextFile(file.path, { detectEncoding: true })
-        const position = typeof nodeViewProps.getPos === 'function' ? nodeViewProps.getPos() : undefined
-        const content = fileText ? buildInsertedInlineContent(editor, fileText) : []
-
-        if (typeof position === 'number') {
-          const chain = editor
-            .chain()
-            .focus()
-            .deleteRange({ from: position, to: position + nodeViewProps.node.nodeSize })
-          if (content.length > 0) {
-            chain.insertComposerLines(content)
-          }
-          chain.run()
-        } else {
-          removeComposerTokens(editor, (candidate) => candidate.id === token.id)
-          if (content.length > 0) {
-            editor.chain().focus().insertComposerLines(content).run()
-          } else {
-            editor.commands.focus()
-          }
-        }
-
-        setFiles((prev) =>
-          prev.filter(
-            (candidate) => candidate.fileTokenSourceId !== file.fileTokenSourceId || candidate.path !== file.path
-          )
-        )
-      } catch {
-        toast.error(t('chat.input.file_error'))
-      }
-    },
-    [setFiles, t]
-  )
-
-  const insertToken = useCallback((token: ComposerDraftToken, updateOnly = false) => {
-    const editor = editorRef.current
-    if (!editor || editor.isDestroyed) return
-
-    if (updateOnly) updateComposerToken(editor, token)
-    else insertComposerTokenAtCursor(editor, token)
-  }, [])
-
-  const getDraft = useCallback((): ComposerSerializedDraft => {
-    const editor = editorRef.current
-    if (!editor || editor.isDestroyed) {
-      // Callers persist the returned pair verbatim; a fabricated { text, tokens: [] } would strand
-      // managed chips' prompt sentences as visible prose on the next restore.
-      return lastSerializedDraftRef.current ?? { text: textRef.current, tokens: [] }
-    }
-
-    return serializeComposerDocument(editor)
-  }, [])
-
-  const appendText = useCallback((text: string) => {
-    const editor = editorRef.current
-    return Boolean(editor && appendComposerText(editor, text))
-  }, [])
-
-  const replaceDraft = useCallback(
-    (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean; resetHistory?: boolean }) => {
-      const editor = editorRef.current
-      if (!editor || editor.isDestroyed) return false
-
-      textRef.current = draft.text
-      pendingLocalTextEchoRef.current = null
-
-      if (options?.resetHistory) {
-        draftResetRef.current = true
-        resetManualHeight()
-        const panel = getQuickPanel()
-        if (panel.isVisible) panel.close('external')
-        const currentDraft = serializeComposerDocument(editor)
-        const bothEmpty =
-          currentDraft.text === '' && currentDraft.tokens.length === 0 && draft.text === '' && draft.tokens.length === 0
-        if (!bothEmpty) {
-          setComposerEditorContent(
-            editor,
-            lastSerializedDraftRef,
-            createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
-            options?.emitUpdate
-          )
-        }
-        if (!bothEmpty || undoDepth(editor.state) > 0 || redoDepth(editor.state) > 0) {
-          editor.view.updateState(
-            EditorState.create({
-              doc: editor.state.doc,
-              plugins: editor.state.plugins,
-              selection: editor.state.selection
-            })
-          )
-          lastSerializedDraftRef.current = serializeComposerDocument(editor)
-        }
-      } else {
-        setComposerEditorContent(
-          editor,
-          lastSerializedDraftRef,
-          createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
-          options?.emitUpdate
-        )
-      }
-
-      trackedTokenSignatureRef.current = getTrackedTokenSignature(draft.tokens)
-      return true
-    },
-    [getQuickPanel, markdownLivePreview, resetManualHeight]
-  )
-
-  const rootPanelOpenRefreshRequestedRef = useRef(false)
-  const unifiedPanelListRefreshKeyRef = useRef<
-    | {
-        signature: string
-        leadingItems?: readonly QuickPanelListItem[]
-        additionalItems?: readonly QuickPanelListItem[]
-      }
-    | undefined
-  >(undefined)
-  // Per-pluginKey record of the last generation the source itself was active at.
-  // Read by onExit so a stale exit cannot borrow another source's active generation
-  // (e.g. when two root sources' onActiveChange/onExit interleave across microtasks).
-  const lastActiveRootSuggestionSessionGenByPluginKeyRef = useRef<Record<string, number>>({})
-  const activeRootSuggestionSessionRef = useRef<{ pluginKey: string; generation: number; exit: () => void } | null>(
-    null
-  )
-  const pendingRootSuggestionExitRef = useRef<{ pluginKey: string; generation: number } | null>(null)
-  const refreshSlashCompletionRef = useRef<(() => void) | undefined>(undefined)
-  const hasAgentSlashCompletion = agentSlashCommands !== undefined
-  const rootSuggestionStateRef = useLatest({
-    agentSlashCommands,
-    getToolLaunchers,
-    onRootPanelOpen,
-    onToolLauncherSelect,
-    rootPanelLeadingItems,
-    rootPanelAdditionalItems,
-    pinnedLauncherIdSet
-  })
-
   useLayoutEffect(() => {
     refreshSlashCompletionRef.current?.()
   }, [agentSlashCommands, toolLaunchersVersion])
-
-  const createUnifiedPanelOptions = useCallback(
-    ({
-      initialSearchText,
-      inputAdapter,
-      queryAnchor,
-      triggerInfo,
-      includePinnedLaunchers = false
-    }: {
-      initialSearchText?: string
-      inputAdapter?: QuickPanelInputAdapter
-      queryAnchor?: number
-      triggerInfo?: QuickPanelTriggerInfo
-      includePinnedLaunchers?: boolean
-    }): QuickPanelOpenOptions => {
-      const {
-        getToolLaunchers,
-        onToolLauncherSelect,
-        pinnedLauncherIdSet,
-        rootPanelAdditionalItems,
-        rootPanelLeadingItems
-      } = rootSuggestionStateRef.current
-      const launchers = getToolLaunchers?.() ?? []
-      const isButtonRoot = (triggerInfo?.type ?? 'button') === 'button'
-
-      return createUnifiedQuickPanelOpenOptions(launchers, {
-        onToolLauncherSelect,
-        inputAdapter,
-        quickPanel: getQuickPanel(),
-        title: t('settings.quickPanel.title'),
-        leadingItems: rootPanelLeadingItems,
-        additionalItems: rootPanelAdditionalItems,
-        queryAnchor,
-        triggerInfo,
-        initialSearchText,
-        excludedLauncherIds: isButtonRoot && !includePinnedLaunchers ? pinnedLauncherIdSet : undefined
-      })
-    },
-    [getQuickPanel, rootSuggestionStateRef, t]
-  )
-
-  const openUnifiedComposerPanel = useCallback(
-    ({
-      initialSearchText,
-      inputAdapter,
-      queryAnchor,
-      onClose,
-      triggerInfo
-    }: {
-      initialSearchText?: string
-      inputAdapter?: QuickPanelInputAdapter
-      queryAnchor?: number
-      onClose?: QuickPanelOpenOptions['onClose']
-      triggerInfo: QuickPanelTriggerInfo
-    }) => {
-      const { onRootPanelOpen } = rootSuggestionStateRef.current
-      if (triggerInfo.type === 'button' && onRootPanelOpen) startTransition(onRootPanelOpen)
-      const options = createUnifiedPanelOptions({
-        initialSearchText,
-        inputAdapter,
-        queryAnchor,
-        triggerInfo
-      })
-      getQuickPanel().open({ ...options, onClose, footerActions: getFooterActions(options.symbol) })
-    },
-    [createUnifiedPanelOptions, getFooterActions, getQuickPanel, rootSuggestionStateRef]
-  )
-
-  const openUnifiedComposerLauncherSubmenu = useCallback(
-    ({
-      inputAdapter,
-      launcherId,
-      queryAnchor,
-      searchText,
-      triggerInfo
-    }: {
-      inputAdapter?: QuickPanelInputAdapter
-      launcherId: string
-      queryAnchor?: number
-      searchText?: string
-      triggerInfo?: QuickPanelTriggerInfo
-    }) => {
-      const quickPanel = getQuickPanel()
-      // Opening a specific launcher is an explicit request, so it should not be filtered out by
-      // the pinned-launcher dedup that applies to the browsable root panel.
-      const rootPanelOptions = createUnifiedPanelOptions({
-        initialSearchText: searchText,
-        inputAdapter,
-        queryAnchor,
-        triggerInfo,
-        includePinnedLaunchers: true
-      })
-      const launcherItem = rootPanelOptions.list.find((item) => item.id === launcherId)
-      if (!launcherItem?.isMenu || launcherItem.disabled) return false
-
-      launcherItem.action?.({
-        action: 'click',
-        context: { ...quickPanel, triggerInfo: rootPanelOptions.triggerInfo },
-        item: launcherItem,
-        parentPanel: rootPanelOptions,
-        queryAnchor,
-        searchText,
-        inputAdapter
-      })
-      return true
-    },
-    [createUnifiedPanelOptions, getQuickPanel]
-  )
 
   const rootSuggestionSources = useMemo<ComposerSuggestionSource[]>(
     () =>
@@ -1512,7 +1867,7 @@ export default function ComposerSurfaceRuntime({
           )
             return
 
-          openUnifiedComposerPanel({
+          surfaceActions.openUnifiedComposerPanel({
             inputAdapter: createComposerInputAdapter(editor),
             queryAnchor,
             onClose: isCommandQuery ? onClose : undefined,
@@ -1579,7 +1934,7 @@ export default function ComposerSurfaceRuntime({
           }, 0)
         }
       })),
-    [getQuickPanel, hasAgentSlashCompletion, openUnifiedComposerPanel, rootSuggestionStateRef, t]
+    [getQuickPanel, hasAgentSlashCompletion, rootSuggestionStateRef, surfaceActions, t]
   )
 
   const quickPanelSuggestionSources = useMemo<ComposerSuggestionSource[]>(
@@ -1668,34 +2023,17 @@ export default function ComposerSurfaceRuntime({
     [enableQuickPanel, rootSuggestionSources, quickPanelSuggestionSources]
   )
 
-  // Tiptap keeps the node view created with the first renderToken. The activation
-  // function itself stays stable and reads the latest preview action at click time.
-  const previewInputFileRef = useRef(previewInputFile)
-  useLayoutEffect(() => {
-    previewInputFileRef.current = previewInputFile
-  }, [previewInputFile])
-  const activateFilePreview = useCallback<ComposerInputFilePreviewAction>((input) => {
-    return previewInputFileRef.current?.(input)
-  }, [])
-  const onLocateFileRangeRef = useRef(onLocateFileRange)
-  useLayoutEffect(() => {
-    onLocateFileRangeRef.current = onLocateFileRange
-  }, [onLocateFileRange])
-  const locateFileRange = useCallback((path: string, location: FileLocation) => {
-    onLocateFileRangeRef.current?.(path, location)
-  }, [])
-
   const renderComposerToken = useCallback<ComposerTokenRenderer>(
     (token, { selected, nodeViewProps }) => {
       const currentToken = tokenByIdRef.current.get(token.id) ?? token
-      if (currentToken.kind === 'reference' && onLocateFileRangeRef.current) {
+      if (currentToken.kind === 'reference' && surfaceDepsRef.current.onLocateFileRange) {
         const referenceToken = currentToken as ComposerDraftToken & { kind: 'reference' }
         return (
           <ReferenceComposerToken
             token={referenceToken}
             selected={selected}
-            onLocateFileRange={locateFileRange}
-            onRemove={() => removeToken(referenceToken.id)}
+            onLocateFileRange={surfaceActions.locateFileRange}
+            onRemove={() => surfaceActions.removeToken(referenceToken.id)}
             removeLabel={t('common.delete')}
           />
         )
@@ -1708,8 +2046,8 @@ export default function ComposerSurfaceRuntime({
         <FileComposerToken
           token={fileToken}
           selected={selected}
-          onFilePreviewActivate={previewInputFile ? activateFilePreview : undefined}
-          onRemove={() => removeToken(fileToken.id)}
+          onFilePreviewActivate={previewInputFile ? surfaceActions.activateFilePreview : undefined}
+          onRemove={() => surfaceActions.removeToken(fileToken.id)}
           removeLabel={t('common.delete')}
           tooltipActions={
             pastedTextToken ? (
@@ -1725,7 +2063,7 @@ export default function ComposerSurfaceRuntime({
                 onClick={(event) => {
                   event.preventDefault()
                   event.stopPropagation()
-                  void handleShowPastedTextFileInInput(pastedTextToken, nodeViewProps)
+                  void surfaceActions.handleShowPastedTextFileInInput(pastedTextToken, nodeViewProps)
                 }}>
                 {t('chat.input.paste_text_file')}
               </Button>
@@ -1734,7 +2072,7 @@ export default function ComposerSurfaceRuntime({
         />
       )
     },
-    [activateFilePreview, handleShowPastedTextFileInInput, locateFileRange, previewInputFile, removeToken, t]
+    [previewInputFile, surfaceActions, surfaceDepsRef, t]
   )
 
   const editorExtensions = useMemo(
@@ -1747,29 +2085,6 @@ export default function ComposerSurfaceRuntime({
       }),
     [activeSuggestionSources, markdownLivePreview, placeholder, promptSuggestion, renderComposerToken]
   )
-
-  // ProseMirror may finish composition without another document update, leaving the quick panel
-  // unaware that it can read the committed query.
-  const scheduleCompositionEndInputNotify = useCallback(() => {
-    setTimeoutTimer(
-      COMPOSITION_END_NOTIFY_TIMER_KEY,
-      () => {
-        const editor = editorRef.current
-        if (!editor || editor.isDestroyed) {
-          compositionChangeRef.current?.(false)
-          return
-        }
-        // Typing fast enough starts the next composition before this fires; announcing "not composing"
-        // then would run the close checks against a half-typed pinyin.
-        if (editor.view.composing) return
-        compositionChangeRef.current?.(false)
-        inputListenersRef.current.forEach((listener) =>
-          listener({ isComposing: false, cause: isSyncingTokensRef.current ? 'state-sync' : 'user-input' })
-        )
-      },
-      COMPOSITION_END_SETTLE_MS
-    )
-  }, [compositionChangeRef, setTimeoutTimer])
 
   // Release any active composition lock if the runtime remounts mid-composition (e.g. preview toggle).
   useEffect(() => () => compositionChangeRef.current?.(false), [compositionChangeRef])
@@ -1907,7 +2222,7 @@ export default function ComposerSurfaceRuntime({
             // Holding the key must not send twice; holding the newline key still repeats.
             if (!event.repeat) {
               if (exactCommandPanel) qp.close()
-              submitDraft(isSteerPressed)
+              surfaceActions.submitDraft(isSteerPressed)
             }
             return true
           }
@@ -2004,7 +2319,7 @@ export default function ComposerSurfaceRuntime({
         },
         compositionend: (_view, event) => {
           setComposing(false)
-          scheduleCompositionEndInputNotify()
+          surfaceActions.scheduleCompositionEndInputNotify()
           const editor = editorRef.current
           const composingToken = promptVariableCompositionRef.current
           promptVariableCompositionRef.current = null
@@ -2024,105 +2339,7 @@ export default function ComposerSurfaceRuntime({
         }
       }
     }),
-    [compositionChangeRef, getQuickPanel, rootSuggestionStateRef, scheduleCompositionEndInputNotify, submitDraft]
-  )
-
-  const memoizedHandlePaste = useCallback(
-    (view: EditorView, event: ClipboardEvent) => {
-      const pastedText = event.clipboardData?.getData('text/plain') || event.clipboardData?.getData('text') || ''
-      const pastedHtml = event.clipboardData?.getData('text/html') || ''
-      fitContentHeight()
-      const editor = (view.dom as TiptapEditorHTMLElement).editor
-      const shouldDelegateToFileHandler = shouldHandleClipboardFiles(event.clipboardData, supportedExts)
-      const selectedPromptVariable = editor ? getSelectedPromptVariableToken(editor) : null
-      if (editor && selectedPromptVariable && pastedText && !shouldDelegateToFileHandler) {
-        event.preventDefault()
-        updateSelectedPromptVariableToken(editor, pastedText)
-        promptVariableEditRef.current = { tokenId: selectedPromptVariable.token.id, started: true }
-        return true
-      }
-
-      const shouldDelegateLongTextPaste = shouldDelegateLongTextPasteToFileHandler(
-        pastedText,
-        supportedExts,
-        pasteLongTextAsFile,
-        pasteLongTextThreshold
-      )
-
-      const pasteOptions = {
-        inlineLongText: !shouldDelegateLongTextPaste,
-        longTextThreshold: pasteLongTextThreshold,
-        literalFencedCode: editor ? hasMarkdownLivePreview(editor.state) : false,
-        insertionState: editor?.state,
-        promptVariableStartIndex: editor ? getNextPromptVariableIndex(editor) : 0,
-        resolveSkillMarker,
-        resolveKnowledgeBaseMarker
-      }
-
-      if (
-        editor &&
-        !shouldDelegateToFileHandler &&
-        (!pastedText || !isMarkdownFencedCodePosition(editor.state, editor.state.selection.from))
-      ) {
-        const clipboardPasteOverride =
-          getComposerClipboardPasteOverride(
-            readComposerClipboardFragmentFromDataTransfer(event.clipboardData),
-            pasteOptions
-          ) ??
-          getComposerClipboardPasteOverride(readComposerClipboardFragmentFromSessionCache(pastedText), pasteOptions)
-
-        // Flattening a rich draft to a text file would discard the restored tokens and attachments.
-        if (
-          clipboardPasteOverride &&
-          (!shouldDelegateLongTextPaste ||
-            clipboardPasteOverride.content.some((node) => node.type === COMPOSER_TOKEN_NODE_NAME))
-        ) {
-          event.preventDefault()
-          insertComposerPastedContent(editor, clipboardPasteOverride.content)
-          if (clipboardPasteOverride.files.length > 0) {
-            setFilesRef.current((prev) => mergeComposerClipboardFiles(prev, clipboardPasteOverride.files))
-          }
-          return true
-        }
-      }
-
-      if (shouldDelegateToFileHandler || shouldDelegateLongTextPaste) {
-        event.preventDefault()
-        void handlePaste(event)
-        return true
-      }
-
-      const plainTextOverride = getComposerPlainTextPasteOverride(pastedText, pasteOptions)
-
-      if (plainTextOverride !== null && editor) {
-        event.preventDefault()
-        insertComposerPastedContent(editor, plainTextOverride)
-        return true
-      }
-
-      if (!pastedText && pastedHtml.includes('data-composer-token')) {
-        event.preventDefault()
-        return true
-      }
-
-      if (!pastedText && hasClipboardFiles(event.clipboardData)) {
-        event.preventDefault()
-        void handlePaste(event)
-        return true
-      }
-
-      void handlePaste(event)
-      return false
-    },
-    [
-      fitContentHeight,
-      handlePaste,
-      pasteLongTextAsFile,
-      pasteLongTextThreshold,
-      resolveSkillMarker,
-      resolveKnowledgeBaseMarker,
-      supportedExts
-    ]
+    [compositionChangeRef, getQuickPanel, rootSuggestionStateRef, surfaceActions]
   )
 
   const editor = useRichTextEditorKernel({
@@ -2137,7 +2354,7 @@ export default function ComposerSurfaceRuntime({
     immediatelyRender: true,
     enableSpellCheck,
     editorProps: memoizedEditorProps,
-    handlePaste: memoizedHandlePaste,
+    handlePaste: surfaceActions.handleEditorPaste,
     onUpdate: ({ editor: updatedEditor, transaction }) => {
       requestCompactMeasurement()
       if (tokenizePromptVariablesInEditor(updatedEditor, transaction)) return
@@ -2186,27 +2403,16 @@ export default function ComposerSurfaceRuntime({
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
     onActionsChange?.({
-      focus: focusEditor,
-      onTextChange: handleTextChangeFromTool,
-      replaceDraft,
-      appendText,
+      focus: surfaceActions.focusEditor,
+      onTextChange: surfaceActions.handleTextChangeFromTool,
+      replaceDraft: surfaceActions.replaceDraft,
+      appendText: surfaceActions.appendText,
       toggleExpanded: toggleEditorExpanded,
-      removeToken,
-      insertToken,
-      getDraft
+      removeToken: surfaceActions.removeToken,
+      insertToken: surfaceActions.insertToken,
+      getDraft: surfaceActions.getDraft
     })
-  }, [
-    editor,
-    focusEditor,
-    getDraft,
-    handleTextChangeFromTool,
-    insertToken,
-    onActionsChange,
-    removeToken,
-    replaceDraft,
-    appendText,
-    toggleEditorExpanded
-  ])
+  }, [editor, onActionsChange, surfaceActions, toggleEditorExpanded])
 
   // The fallback textarea is removed in the same commit that attaches this view, so focus has to
   // land on it before paint — a deferred restore would leave a keystroke with nowhere to go.
@@ -2257,8 +2463,8 @@ export default function ComposerSurfaceRuntime({
 
   useEffect(() => {
     if (editingHighlightKey === undefined) return
-    focusEditor()
-  }, [editingHighlightKey, focusEditor])
+    surfaceActions.focusEditor()
+  }, [editingHighlightKey, surfaceActions])
 
   useEffect(() => {
     if (!editor || editor.isDestroyed || draftResetRef.current) return
@@ -2350,7 +2556,7 @@ export default function ComposerSurfaceRuntime({
     }
 
     const currentQuickPanel = getQuickPanel()
-    const nextOptions = createUnifiedPanelOptions({
+    const nextOptions = surfaceActions.createUnifiedPanelOptions({
       inputAdapter,
       initialSearchText: rootQuickPanelInitialSearchText,
       queryAnchor: rootQuickPanelQueryAnchor,
@@ -2382,7 +2588,6 @@ export default function ComposerSurfaceRuntime({
     if (nextIsLoading) currentQuickPanel.updateList(nextList, { isLoading: true })
     else currentQuickPanel.updateList(nextList)
   }, [
-    createUnifiedPanelOptions,
     getQuickPanel,
     inputAdapter,
     isRootQuickPanelVisible,
@@ -2392,6 +2597,8 @@ export default function ComposerSurfaceRuntime({
     rootPanelAdditionalItems,
     rootPanelLeadingItems,
     pinnedLauncherIdSet,
+    surfaceActions,
+    t,
     toolLaunchersVersion
   ])
 
@@ -2399,46 +2606,6 @@ export default function ComposerSurfaceRuntime({
     pasteHandling.init()
     return pasteHandling.registerHandler('inputbar', handlePaste)
   }, [handlePaste])
-
-  const sendDraft = useCallback(() => {
-    if (!editor) return
-    if (sendDisabled) {
-      showBlockedSendReason()
-      return
-    }
-    const draft = serializeComposerDocument(editor)
-    const focusRestoreSnapshot = createEditorFocusRestoreSnapshot()
-    void Promise.resolve(onSendDraft(draft)).finally(() => {
-      if (shouldRestoreEditorFocus(focusRestoreSnapshot)) focusEditor()
-    })
-  }, [
-    createEditorFocusRestoreSnapshot,
-    editor,
-    focusEditor,
-    onSendDraft,
-    sendDisabled,
-    shouldRestoreEditorFocus,
-    showBlockedSendReason
-  ])
-
-  const onSaveEditing = editingState?.onSave
-  const saveEditingDraft = useCallback(() => {
-    if (!editor || !onSaveEditing) return
-    if (editingState?.saveDisabled ?? sendDisabled) {
-      showBlockedSendReason()
-      return
-    }
-    void onSaveEditing(serializeComposerDocument(editor))
-  }, [editor, onSaveEditing, editingState?.saveDisabled, sendDisabled, showBlockedSendReason])
-
-  const handleExpandControlClick = useCallback(() => {
-    if (hasCustomHeight) {
-      restoreDefaultHeight()
-      return
-    }
-
-    toggleEditorExpanded()
-  }, [hasCustomHeight, restoreDefaultHeight, toggleEditorExpanded])
 
   const unifiedPanelAvailable = useMemo(() => {
     // Recompute when runtime launchers register or unregister.
@@ -2493,7 +2660,7 @@ export default function ComposerSurfaceRuntime({
           position: queryAnchor
         } as const
         const didOpenLauncherSubmenu = options?.launcherId
-          ? openUnifiedComposerLauncherSubmenu({
+          ? surfaceActions.openUnifiedComposerLauncherSubmenu({
               inputAdapter,
               launcherId: options.launcherId,
               queryAnchor,
@@ -2503,7 +2670,7 @@ export default function ComposerSurfaceRuntime({
           : false
 
         if (!didOpenLauncherSubmenu) {
-          openUnifiedComposerPanel({
+          surfaceActions.openUnifiedComposerPanel({
             initialSearchText: options?.searchText,
             inputAdapter,
             queryAnchor,
@@ -2514,14 +2681,7 @@ export default function ComposerSurfaceRuntime({
         inputAdapter?.focus()
       }
     }),
-    [
-      getToolLaunchers,
-      inputAdapter,
-      openUnifiedComposerLauncherSubmenu,
-      openUnifiedComposerPanel,
-      getQuickPanel,
-      unifiedPanelAvailable
-    ]
+    [getToolLaunchers, inputAdapter, getQuickPanel, surfaceActions, unifiedPanelAvailable]
   )
 
   // Replay what the deferred fallback captured while this runtime was still loading. Both transfers
@@ -2590,9 +2750,9 @@ export default function ComposerSurfaceRuntime({
     </button>
   ) : (
     <SendMessageButton
-      sendMessage={sendDraft}
+      sendMessage={surfaceActions.sendDraft}
       disabled={sendDisabled}
-      onDisabledClick={showBlockedSendReason}
+      onDisabledClick={surfaceActions.showBlockedSendReason}
       shortcutLabel={getComposerShortcutLabel(sendMessageShortcut)}
       label={editingState?.sendLabel}
     />
@@ -2626,7 +2786,7 @@ export default function ComposerSurfaceRuntime({
         {onSaveEditing ? (
           <Button
             type="button"
-            onClick={saveEditingDraft}
+            onClick={surfaceActions.saveEditingDraft}
             variant="ghost"
             size="icon-sm"
             className="shrink-0 rounded-full text-muted-foreground! hover:bg-accent hover:text-foreground!"
@@ -2694,7 +2854,7 @@ export default function ComposerSurfaceRuntime({
               />
               <Button
                 type="button"
-                onClick={handleExpandControlClick}
+                onClick={surfaceActions.handleExpandControlClick}
                 variant="ghost"
                 size="icon-sm"
                 className="pointer-events-none absolute top-1 right-1 size-5.5 translate-x-2.5 -translate-y-2.5 scale-80 rotate-[-8deg] rounded-full bg-transparent text-muted-foreground opacity-0 shadow-none transition-[opacity,translate,scale,rotate,color,background-color] duration-300 ease-out group-focus-within/expand-corner:pointer-events-auto group-focus-within/expand-corner:translate-x-0 group-focus-within/expand-corner:translate-y-0 group-focus-within/expand-corner:scale-100 group-focus-within/expand-corner:rotate-0 group-focus-within/expand-corner:bg-accent/80 group-focus-within/expand-corner:text-foreground group-focus-within/expand-corner:opacity-100 group-hover/expand-corner:pointer-events-auto group-hover/expand-corner:translate-x-0 group-hover/expand-corner:translate-y-0 group-hover/expand-corner:scale-100 group-hover/expand-corner:rotate-0 group-hover/expand-corner:bg-accent/80 group-hover/expand-corner:text-foreground group-hover/expand-corner:opacity-100 hover:bg-accent hover:text-foreground focus-visible:pointer-events-auto focus-visible:translate-x-0 focus-visible:translate-y-0 focus-visible:scale-100 focus-visible:rotate-0 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100 [&_svg]:!size-3"
@@ -2756,13 +2916,13 @@ export default function ComposerSurfaceRuntime({
               onAccept={() => {
                 if (!editor || editor.view.composing || !editor.isEmpty) return
                 editor.commands.insertContent({ type: 'text', text: promptSuggestion })
-                focusEditor('end')
+                surfaceActions.focusEditor('end')
               }}
             />
           )}
         </div>
         <ComposerFocusShortcut
-          focus={focusEditor}
+          focus={surfaceActions.focusEditor}
           editable={editable}
           inputRef={frameRef}
           editorEmpty={editorEmpty ?? undefined}

@@ -1,13 +1,14 @@
 import { ChevronDown, Cpu, RotateCcw, X } from 'lucide-react'
 import {
   type ComponentPropsWithoutRef,
+  type Dispatch,
   type FocusEvent,
   type MouseEvent,
   type PointerEvent,
-  useCallback,
+  type SetStateAction,
   useEffect,
+  useLayoutEffect,
   useMemo,
-  useRef,
   useState
 } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -63,6 +64,104 @@ function SelectedModelTags({ tags }: { tags: ModelDisplayTag[] }) {
   )
 }
 
+interface SelectedModelsTriggerDeps {
+  canShowSelectionPopover: boolean
+  models: Model[]
+  onClick?: SelectedModelsTriggerProps['onClick']
+  onFocus?: SelectedModelsTriggerProps['onFocus']
+  onModelsChange: (models: Model[]) => void
+  onPointerEnter?: SelectedModelsTriggerProps['onPointerEnter']
+  onPointerLeave?: SelectedModelsTriggerProps['onPointerLeave']
+  onRestore: () => void
+  setPopoverOpen: Dispatch<SetStateAction<boolean>>
+}
+
+function createSelectedModelsTriggerActions(depsRef: { current: SelectedModelsTriggerDeps }) {
+  let closeTimer: number | null = null
+
+  const clearCloseTimer = () => {
+    if (closeTimer) {
+      window.clearTimeout(closeTimer)
+      closeTimer = null
+    }
+  }
+
+  const closeSelectionPopover = () => {
+    clearCloseTimer()
+    depsRef.current.setPopoverOpen(false)
+  }
+
+  const openSelectionPopover = () => {
+    clearCloseTimer()
+    if (depsRef.current.canShowSelectionPopover) depsRef.current.setPopoverOpen(true)
+  }
+
+  const scheduleSelectionPopoverClose = () => {
+    clearCloseTimer()
+    if (!depsRef.current.canShowSelectionPopover) return
+
+    closeTimer = window.setTimeout(() => {
+      closeTimer = null
+      depsRef.current.setPopoverOpen(false)
+    }, 100)
+  }
+
+  const handlePopoverOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      openSelectionPopover()
+    } else {
+      closeSelectionPopover()
+    }
+  }
+
+  const handleRemove = (model: Model, event: MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const { models, onModelsChange } = depsRef.current
+    onModelsChange(models.filter((currentModel) => currentModel.id !== model.id))
+  }
+
+  const handleRestore = (event: MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    depsRef.current.onRestore()
+  }
+
+  const handleTriggerClick = (event: MouseEvent<HTMLButtonElement>) => {
+    closeSelectionPopover()
+    depsRef.current.onClick?.(event)
+  }
+
+  const handleTriggerFocus = (event: FocusEvent<HTMLButtonElement>) => {
+    depsRef.current.onFocus?.(event)
+    openSelectionPopover()
+  }
+
+  const handleTriggerPointerEnter = (event: PointerEvent<HTMLButtonElement>) => {
+    depsRef.current.onPointerEnter?.(event)
+    openSelectionPopover()
+  }
+
+  const handleTriggerPointerLeave = (event: PointerEvent<HTMLButtonElement>) => {
+    depsRef.current.onPointerLeave?.(event)
+    scheduleSelectionPopoverClose()
+  }
+
+  return {
+    clearCloseTimer,
+    closeSelectionPopover,
+    openSelectionPopover,
+    scheduleSelectionPopoverClose,
+    handlePopoverOpenChange,
+    handleRemove,
+    handleRestore,
+    handleTriggerClick,
+    handleTriggerFocus,
+    handleTriggerPointerEnter,
+    handleTriggerPointerLeave
+  }
+}
+
 export const SelectedModelsTrigger = ({
   ref,
   models,
@@ -86,7 +185,6 @@ export const SelectedModelsTrigger = ({
 }: SelectedModelsTriggerProps & { ref?: React.RefObject<HTMLButtonElement | null> }) => {
   const { t } = useTranslation()
   const [popoverOpen, setPopoverOpen] = useState(false)
-  const closeTimerRef = useRef<number | null>(null)
   const singleModel = models.length === 1 ? models[0] : undefined
   const singleModelLabel = singleModel
     ? `${singleModel.name} | ${getProviderName(singleModel, providers)}`
@@ -104,103 +202,53 @@ export const SelectedModelsTrigger = ({
     [models, providers]
   )
 
-  const clearCloseTimer = useCallback(() => {
-    if (closeTimerRef.current) {
-      window.clearTimeout(closeTimerRef.current)
-      closeTimerRef.current = null
+  const [depsRef] = useState<{ current: SelectedModelsTriggerDeps }>(() => ({
+    current: {
+      canShowSelectionPopover,
+      models,
+      onClick,
+      onFocus,
+      onModelsChange,
+      onPointerEnter,
+      onPointerLeave,
+      onRestore,
+      setPopoverOpen
     }
-  }, [])
-
-  const closeSelectionPopover = useCallback(() => {
-    clearCloseTimer()
-    setPopoverOpen(false)
-  }, [clearCloseTimer])
-
-  const openSelectionPopover = useCallback(() => {
-    clearCloseTimer()
-    if (canShowSelectionPopover) setPopoverOpen(true)
-  }, [canShowSelectionPopover, clearCloseTimer])
-
-  const scheduleSelectionPopoverClose = useCallback(() => {
-    clearCloseTimer()
-    if (!canShowSelectionPopover) return
-
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null
-      setPopoverOpen(false)
-    }, 100)
-  }, [canShowSelectionPopover, clearCloseTimer])
-
-  const handlePopoverOpenChange = useCallback(
-    (nextOpen: boolean) => {
-      if (nextOpen) {
-        openSelectionPopover()
-      } else {
-        closeSelectionPopover()
-      }
-    },
-    [closeSelectionPopover, openSelectionPopover]
-  )
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      canShowSelectionPopover,
+      models,
+      onClick,
+      onFocus,
+      onModelsChange,
+      onPointerEnter,
+      onPointerLeave,
+      onRestore,
+      setPopoverOpen
+    }
+  }, [
+    canShowSelectionPopover,
+    depsRef,
+    models,
+    onClick,
+    onFocus,
+    onModelsChange,
+    onPointerEnter,
+    onPointerLeave,
+    onRestore
+  ])
+  const [actions] = useState(() => createSelectedModelsTriggerActions(depsRef))
 
   useEffect(() => {
-    if (!canShowSelectionPopover) closeSelectionPopover()
-  }, [canShowSelectionPopover, closeSelectionPopover])
+    if (!canShowSelectionPopover) actions.closeSelectionPopover()
+  }, [actions, canShowSelectionPopover])
 
-  useEffect(() => clearCloseTimer, [clearCloseTimer])
-
-  const handleRemove = useCallback(
-    (model: Model) => (event: MouseEvent<HTMLButtonElement>) => {
-      event.preventDefault()
-      event.stopPropagation()
-      onModelsChange(models.filter((currentModel) => currentModel.id !== model.id))
-    },
-    [models, onModelsChange]
-  )
-
-  const handleRestore = useCallback(
-    (event: MouseEvent<HTMLButtonElement>) => {
-      event.preventDefault()
-      event.stopPropagation()
-      onRestore()
-    },
-    [onRestore]
-  )
-
-  const handleTriggerClick = useCallback(
-    (event: MouseEvent<HTMLButtonElement>) => {
-      closeSelectionPopover()
-      onClick?.(event)
-    },
-    [closeSelectionPopover, onClick]
-  )
-
-  const handleTriggerFocus = useCallback(
-    (event: FocusEvent<HTMLButtonElement>) => {
-      onFocus?.(event)
-      openSelectionPopover()
-    },
-    [onFocus, openSelectionPopover]
-  )
-
-  const handleTriggerPointerEnter = useCallback(
-    (event: PointerEvent<HTMLButtonElement>) => {
-      onPointerEnter?.(event)
-      openSelectionPopover()
-    },
-    [onPointerEnter, openSelectionPopover]
-  )
-
-  const handleTriggerPointerLeave = useCallback(
-    (event: PointerEvent<HTMLButtonElement>) => {
-      onPointerLeave?.(event)
-      scheduleSelectionPopoverClose()
-    },
-    [onPointerLeave, scheduleSelectionPopoverClose]
-  )
+  useEffect(() => actions.clearCloseTimer, [actions])
 
   const content = (
     <div className="w-82 max-w-[calc(100vw-2rem)] text-popover-foreground" data-testid="selected-models-popover">
-      <div className="px-3 pt-2 pb-1 font-medium text-[11px] text-muted-foreground">{selectedModelsLabel}</div>
+      <div className="px-3 pt-2 pb-1 text-[11px] font-medium text-muted-foreground">{selectedModelsLabel}</div>
       {models.length > 0 ? (
         <ScrollArea
           viewportProps={{ className: 'overflow-x-hidden', 'data-testid': 'selected-models-list' }}
@@ -221,36 +269,36 @@ export const SelectedModelsTrigger = ({
                 </div>
                 <div className="min-w-0">
                   <div className="flex h-4 min-w-0 items-center">
-                    <span className="truncate font-medium text-[12px] leading-4">{model.name}</span>
+                    <span className="truncate text-[12px] leading-4 font-medium">{model.name}</span>
                   </div>
                   <div
                     className={cn(
-                      'mt-0.5 flex h-3.5 min-w-0 items-center gap-1.5 text-[11px] text-foreground-tertiary leading-3.5',
+                      'mt-0.5 flex h-3.5 min-w-0 items-center gap-1.5 text-[11px] leading-3.5 text-foreground-tertiary',
                       !hasTags && 'invisible'
                     )}>
                     {hasTags ? <SelectedModelTags tags={tags} /> : null}
                   </div>
                 </div>
                 <div className="grid max-w-24 shrink-0 justify-items-end">
-                  <span className="h-4 max-w-24 truncate text-[11px] text-foreground-tertiary leading-4">
+                  <span className="h-4 max-w-24 truncate text-[11px] leading-4 text-foreground-tertiary">
                     {providerName}
                   </span>
                   <span
                     className={cn(
-                      'mt-0.5 h-3.5 max-w-24 truncate text-[11px] text-foreground-tertiary leading-3.5',
+                      'mt-0.5 h-3.5 max-w-24 truncate text-[11px] leading-3.5 text-foreground-tertiary',
                       !hasRightMeta && 'invisible'
                     )}>
                     {hasRightMeta ? t('models.selection.context_window', { count: model.contextWindow }) : null}
                   </span>
                 </div>
-                <div className="flex h-8 w-0 items-center justify-center overflow-hidden opacity-0 transition-[width,opacity] focus-within:w-4 focus-within:opacity-100 group-hover:w-4 group-hover:opacity-100">
+                <div className="flex h-8 w-0 items-center justify-center overflow-hidden opacity-0 transition-[width,opacity] group-hover:w-4 group-hover:opacity-100 focus-within:w-4 focus-within:opacity-100">
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
                     aria-label={t('models.selection.remove_model', { name: model.name })}
                     className="size-4 min-h-4 shrink-0 rounded p-0 text-muted-foreground shadow-none transition-colors hover:bg-accent hover:text-foreground focus-visible:opacity-100 [&_svg]:size-3"
-                    onClick={handleRemove(model)}>
+                    onClick={(event) => actions.handleRemove(model, event)}>
                     <X />
                   </Button>
                 </div>
@@ -259,13 +307,13 @@ export const SelectedModelsTrigger = ({
           })}
         </ScrollArea>
       ) : null}
-      <div className="mt-1 border-border border-t px-1.5 pt-1 pb-1">
+      <div className="mt-1 border-t border-border px-1.5 pt-1 pb-1">
         <Button
           type="button"
           variant="ghost"
           size="sm"
           className="h-7 w-full justify-start gap-2 px-2 text-xs shadow-none"
-          onClick={handleRestore}>
+          onClick={actions.handleRestore}>
           <RotateCcw className="size-3.5" />
           <span>{t('models.selection.restore_default')}</span>
           {assistantModel ? (
@@ -277,7 +325,7 @@ export const SelectedModelsTrigger = ({
   )
 
   return (
-    <Popover open={canShowSelectionPopover ? popoverOpen : false} onOpenChange={handlePopoverOpenChange}>
+    <Popover open={canShowSelectionPopover ? popoverOpen : false} onOpenChange={actions.handlePopoverOpenChange}>
       <PopoverAnchor asChild>
         <Button
           ref={ref}
@@ -288,10 +336,10 @@ export const SelectedModelsTrigger = ({
           aria-label={ariaLabel ?? selectedModelsLabel}
           title={compactLabel && models.length <= 1 ? singleModelLabel : undefined}
           {...buttonProps}
-          onClick={handleTriggerClick}
-          onFocus={handleTriggerFocus}
-          onPointerEnter={handleTriggerPointerEnter}
-          onPointerLeave={handleTriggerPointerLeave}>
+          onClick={actions.handleTriggerClick}
+          onFocus={actions.handleTriggerFocus}
+          onPointerEnter={actions.handleTriggerPointerEnter}
+          onPointerLeave={actions.handleTriggerPointerLeave}>
           {models.length > 1 ? (
             <span className="flex shrink-0 items-center gap-1" data-testid="selected-models-trigger-icons">
               {models.slice(0, MAX_VISIBLE_MULTI_MODEL_AVATARS).map((model) => (
@@ -302,7 +350,7 @@ export const SelectedModelsTrigger = ({
               {models.length > MAX_VISIBLE_MULTI_MODEL_AVATARS ? (
                 <span
                   data-testid="selected-models-trigger-overflow"
-                  className="shrink-0 rounded-full bg-muted px-1 font-medium text-[10px] leading-4 text-muted-foreground tabular-nums">
+                  className="shrink-0 rounded-full bg-muted px-1 text-[10px] leading-4 font-medium text-muted-foreground tabular-nums">
                   +{models.length - MAX_VISIBLE_MULTI_MODEL_AVATARS}
                 </span>
               ) : null}
@@ -342,8 +390,8 @@ export const SelectedModelsTrigger = ({
           className="w-auto max-w-none overflow-hidden p-0"
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
-          onPointerEnter={clearCloseTimer}
-          onPointerLeave={closeSelectionPopover}>
+          onPointerEnter={actions.clearCloseTimer}
+          onPointerLeave={actions.closeSelectionPopover}>
           {content}
         </PopoverContent>
       ) : null}

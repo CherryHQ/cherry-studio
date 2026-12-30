@@ -1,5 +1,6 @@
+import { type TFunction } from 'i18next'
 import { Check, ChevronLeft, ChevronRight, CircleHelp, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type Dispatch, type SetStateAction, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd } from '@cherrystudio/ui'
@@ -40,6 +41,249 @@ type AskUserQuestionComposerOverrideOptions = {
 }
 
 type AnswersByIndex = Record<number, string[]>
+type AskUserQuestionList = AskUserQuestionComposerRequest['input']['questions']
+
+function hasAnswerAt(
+  questions: AskUserQuestionList,
+  selectedAnswers: AnswersByIndex,
+  customAnswers: Record<number, string>,
+  index: number
+) {
+  return (
+    (selectedAnswers[index] ?? []).length > 0 ||
+    (questions[index]?.allowCustomAnswer !== false && !!customAnswers[index]?.trim())
+  )
+}
+
+function hasAnyAnswer(
+  questions: AskUserQuestionList,
+  selectedAnswers: AnswersByIndex,
+  customAnswers: Record<number, string>
+) {
+  return questions.some((_, index) => hasAnswerAt(questions, selectedAnswers, customAnswers, index))
+}
+
+function buildAnswers(
+  questions: AskUserQuestionList,
+  selectedAnswers: AnswersByIndex,
+  customAnswers: Record<number, string>
+) {
+  const answers: Record<string, string> = {}
+
+  questions.forEach((question, index) => {
+    const values = selectedAnswers[index] ?? []
+    const notes = customAnswers[index]?.trim()
+
+    if (values.length > 0) {
+      answers[question.id ?? question.question] = values
+        .map((value) => question.options.find((option) => (option.id ?? option.label) === value)?.label ?? value)
+        .join(', ')
+    } else if (notes) {
+      // Typed text without a selection is the answer itself; next to a selection
+      // it travels as an `annotations` note instead (see buildAnnotations).
+      answers[question.id ?? question.question] = notes
+    }
+  })
+
+  return answers
+}
+
+function buildAnnotations(
+  questions: AskUserQuestionList,
+  selectedAnswers: AnswersByIndex,
+  customAnswers: Record<number, string>
+) {
+  const annotations: Record<string, { notes: string }> = {}
+
+  questions.forEach((question, index) => {
+    const notes = customAnswers[index]?.trim()
+    if (!notes || (selectedAnswers[index] ?? []).length === 0) return
+
+    // The typed text supplements a selected option, so it goes out as the
+    // protocol's per-question `notes` annotation instead of replacing the answer.
+    annotations[question.question] = { notes }
+  })
+
+  return Object.keys(annotations).length > 0 ? annotations : undefined
+}
+
+interface AskUserQuestionComposerDeps {
+  request: AskUserQuestionComposerRequest
+  onRespond: (input: MessageToolApprovalInput) => void | Promise<void>
+  t: TFunction
+  form: NonNullable<AskUserQuestionComposerRequest['input']['elicitation']>['schema'] | undefined
+  validator: ReturnType<typeof elicitationValidator> | undefined
+  questions: AskUserQuestionList
+  interviewActions: InterviewAction[] | undefined
+  currentIndex: number
+  totalQuestions: number
+  isLastQuestion: boolean
+  currentQuestion: AskUserQuestionList[number] | undefined
+  selectedAnswers: AnswersByIndex
+  customAnswers: Record<number, string>
+  isSubmitting: boolean
+  needsInterviewDecision: boolean
+  customActionSubmitsAll: boolean
+  isActionDisabled: boolean
+  setIsSubmitting: Dispatch<SetStateAction<boolean>>
+  setInvalidFields: Dispatch<SetStateAction<string[]>>
+  setCurrentIndex: Dispatch<SetStateAction<number>>
+  setSelectedAnswers: Dispatch<SetStateAction<AnswersByIndex>>
+}
+
+function createAskUserQuestionActions(depsRef: { current: AskUserQuestionComposerDeps }) {
+  const respond = async (input: MessageToolApprovalInput) => {
+    const { onRespond, request, setIsSubmitting, t } = depsRef.current
+    setIsSubmitting(true)
+    try {
+      await onRespond(input)
+    } catch (error) {
+      logger.error('Failed to send ask-user-question response', error as Error, {
+        approvalId: request.approvalId,
+        messageId: request.messageId,
+        toolCallId: request.toolCallId
+      })
+      toast.error(t('agent.toolPermission.error.sendFailed'))
+      setIsSubmitting(false)
+    }
+  }
+
+  const submitAnswers = async (answersByIndex: AnswersByIndex = depsRef.current.selectedAnswers) => {
+    const { customAnswers, form, isSubmitting, questions, request, setInvalidFields, validator } = depsRef.current
+    if ((!form && !hasAnyAnswer(questions, answersByIndex, customAnswers)) || isSubmitting) return
+    const content = form ? elicitationContent(form, answersByIndex, customAnswers) : undefined
+    const validated = validator?.safeParse(content)
+    if (validated && !validated.success) {
+      setInvalidFields([
+        ...new Set(
+          validated.error.issues.map((issue) => {
+            const key = String(issue.path[0] ?? '')
+            return form?.properties[key]?.title ?? key
+          })
+        )
+      ])
+      return
+    }
+    setInvalidFields([])
+
+    const annotations = buildAnnotations(questions, answersByIndex, customAnswers)
+    const nativeReply: NativeQuestionReply | undefined =
+      request.input.responseMode === 'native-request'
+        ? {
+            action: 'submit',
+            selections: questions.map((_, index) => ({
+              selected: answersByIndex[index] ?? [],
+              notes: customAnswers[index]?.trim() || undefined
+            }))
+          }
+        : undefined
+    await respond({
+      match: request.match,
+      approved: true,
+      updatedInput: {
+        ...request.input,
+        answers: buildAnswers(questions, answersByIndex, customAnswers),
+        ...nativeReply,
+        ...(form && { elicitationContent: content }),
+        ...(annotations && { annotations })
+      }
+    })
+  }
+
+  const finishInterview = (action: InterviewAction) => {
+    const { customAnswers, interviewActions, isSubmitting, questions, request, selectedAnswers } = depsRef.current
+    if (isSubmitting || !interviewActions?.includes(action)) return
+    const reply: NativeQuestionReply = {
+      action,
+      selections: questions.map((_, index) => {
+        const labels = selectedAnswers[index] ?? []
+        return { selected: labels, ...(!labels.length && customAnswers[index]?.trim() && { freeform: true as const }) }
+      })
+    }
+    return respond({
+      match: request.match,
+      approved: true,
+      updatedInput: { questions, responseMode: request.input.responseMode, interviewActions, ...reply }
+    })
+  }
+
+  const handleDismiss = async () => {
+    const { form, isSubmitting, request } = depsRef.current
+    if (isSubmitting) return
+
+    await respond({
+      match: request.match,
+      approved: false,
+      ...(form && { updatedInput: { elicitationAction: 'cancel' } })
+    })
+  }
+
+  const completeCurrentQuestion = (answersByIndex: AnswersByIndex) => {
+    const { isLastQuestion, setCurrentIndex, totalQuestions } = depsRef.current
+    if (isLastQuestion) {
+      void submitAnswers(answersByIndex)
+      return
+    }
+
+    setCurrentIndex((index) => Math.min(totalQuestions - 1, index + 1))
+  }
+
+  const handleSelectOption = (label: string) => {
+    const {
+      currentIndex,
+      currentQuestion,
+      form,
+      isSubmitting,
+      needsInterviewDecision,
+      selectedAnswers,
+      setInvalidFields,
+      setSelectedAnswers
+    } = depsRef.current
+    const isMultiSelect = currentQuestion?.multiSelect
+    if (!currentQuestion || isSubmitting) return
+
+    const current = selectedAnswers[currentIndex] ?? []
+    const nextForCurrent = isMultiSelect
+      ? current.includes(label)
+        ? current.filter((value) => value !== label)
+        : [...current, label]
+      : current.includes(label)
+        ? []
+        : [label]
+    const nextSelectedAnswers = { ...selectedAnswers, [currentIndex]: nextForCurrent }
+
+    setInvalidFields([])
+    setSelectedAnswers(nextSelectedAnswers)
+    if (!form && !isMultiSelect && nextForCurrent.length > 0 && !needsInterviewDecision)
+      completeCurrentQuestion(nextSelectedAnswers)
+  }
+
+  const handleCustomAction = async () => {
+    const { customActionSubmitsAll, isActionDisabled, isLastQuestion, selectedAnswers, setCurrentIndex } =
+      depsRef.current
+    if (isActionDisabled) return
+
+    if (customActionSubmitsAll) {
+      await submitAnswers(selectedAnswers)
+      return
+    }
+
+    if (isLastQuestion) {
+      await handleDismiss()
+    } else {
+      setCurrentIndex((index) => index + 1)
+    }
+  }
+
+  return {
+    respond,
+    submitAnswers,
+    finishInterview,
+    handleDismiss,
+    handleSelectOption,
+    handleCustomAction
+  }
+}
 
 export function createAskUserQuestionComposerOverride({
   request,
@@ -140,24 +384,14 @@ export default function AskUserQuestionComposer({
   const isLastQuestion = currentIndex === totalQuestions - 1
   const currentCustomAnswer = customAnswers[currentIndex] ?? ''
 
-  const hasAnswerAt = useCallback(
-    (index: number, answersByIndex: AnswersByIndex = selectedAnswers) =>
-      (answersByIndex[index] ?? []).length > 0 ||
-      (questions[index]?.allowCustomAnswer !== false && !!customAnswers[index]?.trim()),
+  const selectedForCurrent = selectedAnswers[currentIndex] ?? []
+  const hasAnyAnswerValue = useMemo(
+    () => hasAnyAnswer(questions, selectedAnswers, customAnswers),
     [customAnswers, questions, selectedAnswers]
   )
-
-  const hasAnyAnswer = useCallback(
-    (answersByIndex: AnswersByIndex = selectedAnswers) =>
-      questions.some((_, index) => hasAnswerAt(index, answersByIndex)),
-    [hasAnswerAt, questions, selectedAnswers]
-  )
-
-  const selectedForCurrent = selectedAnswers[currentIndex] ?? []
-  const hasAnyAnswerValue = useMemo(() => hasAnyAnswer(), [hasAnyAnswer])
   const needsInterviewDecision = isLastQuestion && !!interviewActions?.length
   const customActionSubmitsAll = isLastQuestion && (form != null || hasAnyAnswerValue || needsInterviewDecision)
-  const hasCurrentAnswer = hasAnswerAt(currentIndex)
+  const hasCurrentAnswer = hasAnswerAt(questions, selectedAnswers, customAnswers, currentIndex)
   const isPrimaryAction = hasCurrentAnswer || (isLastQuestion && (form != null || hasAnyAnswerValue))
   const isActionDisabled = isSubmitting || (needsInterviewDecision && !hasAnyAnswerValue)
   const showActionShortcut = !(needsInterviewDecision && !hasAnyAnswerValue)
@@ -168,206 +402,76 @@ export default function AskUserQuestionComposer({
         : t('agent.askUserQuestion.next')
       : t('agent.askUserQuestion.skip')
 
-  const buildAnswers = useCallback(
-    (answersByIndex: AnswersByIndex = selectedAnswers) => {
-      const answers: Record<string, string> = {}
-
-      questions.forEach((question, index) => {
-        const values = answersByIndex[index] ?? []
-        const notes = customAnswers[index]?.trim()
-
-        if (values.length > 0) {
-          answers[question.id ?? question.question] = values
-            .map((value) => question.options.find((option) => (option.id ?? option.label) === value)?.label ?? value)
-            .join(', ')
-        } else if (notes) {
-          // Typed text without a selection is the answer itself; next to a selection
-          // it travels as an `annotations` note instead (see buildAnnotations).
-          answers[question.id ?? question.question] = notes
-        }
-      })
-
-      return answers
-    },
-    [customAnswers, questions, selectedAnswers]
-  )
-
-  const buildAnnotations = useCallback(
-    (answersByIndex: AnswersByIndex = selectedAnswers) => {
-      const annotations: Record<string, { notes: string }> = {}
-
-      questions.forEach((question, index) => {
-        const notes = customAnswers[index]?.trim()
-        if (!notes || (answersByIndex[index] ?? []).length === 0) return
-
-        // The typed text supplements a selected option, so it goes out as the
-        // protocol's per-question `notes` annotation instead of replacing the answer.
-        annotations[question.question] = { notes }
-      })
-
-      return Object.keys(annotations).length > 0 ? annotations : undefined
-    },
-    [customAnswers, questions, selectedAnswers]
-  )
-
-  const respond = useCallback(
-    async (input: MessageToolApprovalInput) => {
-      setIsSubmitting(true)
-      try {
-        await onRespond(input)
-      } catch (error) {
-        logger.error('Failed to send ask-user-question response', error as Error, {
-          approvalId: request.approvalId,
-          messageId: request.messageId,
-          toolCallId: request.toolCallId
-        })
-        toast.error(t('agent.toolPermission.error.sendFailed'))
-        setIsSubmitting(false)
-      }
-    },
-    [onRespond, request.approvalId, request.messageId, request.toolCallId, t]
-  )
-
-  const submitAnswers = useCallback(
-    async (answersByIndex: AnswersByIndex = selectedAnswers) => {
-      if ((!form && !hasAnyAnswer(answersByIndex)) || isSubmitting) return
-      const content = form ? elicitationContent(form, answersByIndex, customAnswers) : undefined
-      const validated = validator?.safeParse(content)
-      if (validated && !validated.success) {
-        setInvalidFields([
-          ...new Set(
-            validated.error.issues.map((issue) => {
-              const key = String(issue.path[0] ?? '')
-              return form?.properties[key]?.title ?? key
-            })
-          )
-        ])
-        return
-      }
-      setInvalidFields([])
-
-      const annotations = buildAnnotations(answersByIndex)
-      const nativeReply: NativeQuestionReply | undefined =
-        request.input.responseMode === 'native-request'
-          ? {
-              action: 'submit',
-              selections: questions.map((_, index) => ({
-                selected: answersByIndex[index] ?? [],
-                notes: customAnswers[index]?.trim() || undefined
-              }))
-            }
-          : undefined
-      await respond({
-        match: request.match,
-        approved: true,
-        updatedInput: {
-          ...request.input,
-          answers: buildAnswers(answersByIndex),
-          ...nativeReply,
-          ...(form && { elicitationContent: content }),
-          ...(annotations && { annotations })
-        }
-      })
-    },
-    [
+  const [depsRef] = useState<{ current: AskUserQuestionComposerDeps }>(() => ({
+    current: {
+      request,
+      onRespond,
+      t,
       form,
-      customAnswers,
       validator,
-      buildAnnotations,
-      buildAnswers,
       questions,
-      hasAnyAnswer,
-      isSubmitting,
-      request.input,
-      request.match,
-      respond,
-      selectedAnswers
-    ]
-  )
-
-  function finishInterview(action: InterviewAction) {
-    if (isSubmitting || !interviewActions?.includes(action)) return
-    const reply: NativeQuestionReply = {
-      action,
-      selections: questions.map((_, index) => {
-        const labels = selectedAnswers[index] ?? []
-        return { selected: labels, ...(!labels.length && customAnswers[index]?.trim() && { freeform: true as const }) }
-      })
-    }
-    return respond({
-      match: request.match,
-      approved: true,
-      updatedInput: { questions, responseMode: request.input.responseMode, interviewActions, ...reply }
-    })
-  }
-
-  const handleDismiss = useCallback(async () => {
-    if (isSubmitting) return
-
-    await respond({
-      match: request.match,
-      approved: false,
-      ...(form && { updatedInput: { elicitationAction: 'cancel' } })
-    })
-  }, [form, isSubmitting, request.match, respond])
-
-  const completeCurrentQuestion = useCallback(
-    (answersByIndex: AnswersByIndex) => {
-      if (isLastQuestion) {
-        void submitAnswers(answersByIndex)
-        return
-      }
-
-      setCurrentIndex((index) => Math.min(totalQuestions - 1, index + 1))
-    },
-    [isLastQuestion, submitAnswers, totalQuestions]
-  )
-
-  const handleSelectOption = useCallback(
-    (label: string) => {
-      const isMultiSelect = currentQuestion?.multiSelect
-      if (!currentQuestion || isSubmitting) return
-
-      const current = selectedAnswers[currentIndex] ?? []
-      const nextForCurrent = isMultiSelect
-        ? current.includes(label)
-          ? current.filter((value) => value !== label)
-          : [...current, label]
-        : current.includes(label)
-          ? []
-          : [label]
-      const nextSelectedAnswers = { ...selectedAnswers, [currentIndex]: nextForCurrent }
-
-      setInvalidFields([])
-      setSelectedAnswers(nextSelectedAnswers)
-      if (!form && !isMultiSelect && nextForCurrent.length > 0 && !needsInterviewDecision)
-        completeCurrentQuestion(nextSelectedAnswers)
-    },
-    [
-      form,
-      completeCurrentQuestion,
+      interviewActions,
       currentIndex,
+      totalQuestions,
+      isLastQuestion,
       currentQuestion,
-      isSubmitting,
       selectedAnswers,
-      needsInterviewDecision
-    ]
-  )
-
-  const handleCustomAction = useCallback(async () => {
-    if (isActionDisabled) return
-
-    if (customActionSubmitsAll) {
-      await submitAnswers(selectedAnswers)
-      return
+      customAnswers,
+      isSubmitting,
+      needsInterviewDecision,
+      customActionSubmitsAll,
+      isActionDisabled,
+      setIsSubmitting,
+      setInvalidFields,
+      setCurrentIndex,
+      setSelectedAnswers
     }
-
-    if (isLastQuestion) {
-      await handleDismiss()
-    } else {
-      setCurrentIndex((index) => index + 1)
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      request,
+      onRespond,
+      t,
+      form,
+      validator,
+      questions,
+      interviewActions,
+      currentIndex,
+      totalQuestions,
+      isLastQuestion,
+      currentQuestion,
+      selectedAnswers,
+      customAnswers,
+      isSubmitting,
+      needsInterviewDecision,
+      customActionSubmitsAll,
+      isActionDisabled,
+      setIsSubmitting,
+      setInvalidFields,
+      setCurrentIndex,
+      setSelectedAnswers
     }
-  }, [customActionSubmitsAll, handleDismiss, isActionDisabled, isLastQuestion, selectedAnswers, submitAnswers])
+  }, [
+    currentIndex,
+    currentQuestion,
+    customActionSubmitsAll,
+    customAnswers,
+    depsRef,
+    form,
+    interviewActions,
+    isActionDisabled,
+    isLastQuestion,
+    isSubmitting,
+    needsInterviewDecision,
+    onRespond,
+    questions,
+    request,
+    selectedAnswers,
+    t,
+    totalQuestions,
+    validator
+  ])
+  const [actions] = useState(() => createAskUserQuestionActions(depsRef))
 
   if (!currentQuestion) return null
 
@@ -384,12 +488,12 @@ export default function AskUserQuestionComposer({
         onOptionShortcut={(index) => {
           const option = currentQuestion.options[index]
           if (!option || isSubmitting) return false
-          handleSelectOption(option.id ?? option.label)
+          actions.handleSelectOption(option.id ?? option.label)
           return true
         }}
         onEnterShortcut={() => {
           if (isActionDisabled) return false
-          void handleCustomAction()
+          void actions.handleCustomAction()
           return true
         }}
         title={
@@ -424,7 +528,7 @@ export default function AskUserQuestionComposer({
                   disabled={(isLastQuestion && !form && !hasAnyAnswerValue) || isSubmitting}
                   onClick={
                     isLastQuestion
-                      ? () => void submitAnswers()
+                      ? () => void actions.submitAnswers()
                       : () => setCurrentIndex((index) => Math.min(totalQuestions - 1, index + 1))
                   }>
                   <ChevronRight className="size-4" />
@@ -441,7 +545,7 @@ export default function AskUserQuestionComposer({
             className="size-7 shadow-none"
             aria-label={t('agent.askUserQuestion.close')}
             disabled={isSubmitting}
-            onClick={handleDismiss}>
+            onClick={actions.handleDismiss}>
             <X className="size-4" />
           </Button>
         }
@@ -472,7 +576,7 @@ export default function AskUserQuestionComposer({
                   )
                     return
                   event.preventDefault()
-                  void handleCustomAction()
+                  void actions.handleCustomAction()
                 }
               }
         }
@@ -484,7 +588,7 @@ export default function AskUserQuestionComposer({
                 variant="outline"
                 disabled={isSubmitting}
                 onClick={() =>
-                  void respond({
+                  void actions.respond({
                     match: request.match,
                     approved: false,
                     updatedInput: { elicitationAction: 'decline' }
@@ -497,14 +601,14 @@ export default function AskUserQuestionComposer({
               type="button"
               variant={isPrimaryAction ? 'emphasis' : 'ghost'}
               className={cn(
-                'h-8 font-medium text-sm shadow-none',
+                'h-8 text-sm font-medium shadow-none',
                 isPrimaryAction
                   ? 'rounded-lg px-3'
                   : 'px-2.5 text-muted-foreground hover:bg-transparent hover:text-foreground'
               )}
               loading={customActionSubmitsAll && isSubmitting}
               disabled={isActionDisabled}
-              onClick={handleCustomAction}>
+              onClick={actions.handleCustomAction}>
               <span>{actionLabel}</span>
               {showActionShortcut && (
                 <Kbd
@@ -519,6 +623,7 @@ export default function AskUserQuestionComposer({
             </Button>
           </div>
         }>
+        {/* oxfmt-ignore */}
         <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
           {currentQuestion.question}
           {form?.required?.includes(currentQuestion.id ?? '') ? ' *' : ''}
@@ -549,13 +654,13 @@ export default function AskUserQuestionComposer({
                   type="button"
                   variant="ghost"
                   className={cn(
-                    'group h-auto min-h-9 w-full min-w-0 max-w-full shrink justify-start gap-3 overflow-hidden whitespace-normal rounded-lg px-1 py-1.5 text-left shadow-none',
+                    'group h-auto min-h-9 w-full max-w-full min-w-0 shrink justify-start gap-3 overflow-hidden rounded-lg px-1 py-1.5 text-left whitespace-normal shadow-none',
                     'hover:bg-muted focus-visible:bg-muted',
                     isSelected && 'bg-muted'
                   )}
                   disabled={isSubmitting}
                   aria-pressed={isSelected}
-                  onClick={() => handleSelectOption(option.id ?? option.label)}>
+                  onClick={() => actions.handleSelectOption(option.id ?? option.label)}>
                   <span
                     aria-hidden
                     className={cn(
@@ -566,12 +671,12 @@ export default function AskUserQuestionComposer({
                     {isSelected && <Check className="size-3" />}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
+                    <span className="block text-sm leading-5 font-medium [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-foreground">
                       {displayLabel}
                       {isRecommended && <AskUserQuestionRecommendedIcon />}
                     </span>
                     {option.description && (
-                      <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-muted-foreground text-xs leading-4">
+                      <span className="block text-xs leading-4 [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-muted-foreground">
                         {option.description}
                       </span>
                     )}
@@ -592,16 +697,16 @@ export default function AskUserQuestionComposer({
         {!!interviewActions?.length && (
           <div
             data-testid="ask-user-question-interview-actions"
-            className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-2 border-border-subtle border-t pt-2">
+            className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-2">
             {interviewActions.map((action) => (
               <Button
                 key={action}
                 type="button"
                 variant="outline"
                 size="sm"
-                className="min-w-0 max-w-full"
+                className="max-w-full min-w-0"
                 disabled={isSubmitting}
-                onClick={() => void finishInterview(action)}>
+                onClick={() => void actions.finishInterview(action)}>
                 {action === 'discuss' ? t('agent.askUserQuestion.discuss') : t('agent.askUserQuestion.skipInterview')}
               </Button>
             ))}

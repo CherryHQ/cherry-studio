@@ -1,5 +1,6 @@
+import type { TFunction } from 'i18next'
 import { Archive, Pin, PinOff, Plus, Smile, SquarePen, Trash2 } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { type Dispatch, type SetStateAction, useCallback, useLayoutEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@data/hooks/usePreference'
@@ -71,6 +72,153 @@ type AgentResourceListProps = {
   onActiveAgentDeleted?: (agentId: string) => void | Promise<void>
 }
 
+function resolveAgentEntityId(
+  agentId: string | null | undefined,
+  hasLoadedAgentMetadata: boolean,
+  agentIdSet: ReadonlySet<string>
+) {
+  if (!agentId) return SESSION_UNKNOWN_AGENT_GROUP_ID
+  if (!hasLoadedAgentMetadata || agentIdSet.has(agentId)) return agentId
+  return SESSION_UNKNOWN_AGENT_GROUP_ID
+}
+
+interface AgentResourceListDeps {
+  activeSessionId?: string | null
+  handleDeleteAgent: ReturnType<typeof useAgentRemoval>['handleDeleteAgent']
+  handleSelect?: (item: ResourceEntityRailItem) => Promise<void>
+  isAgentPinActionDisabled: boolean
+  loadLatestSession: AgentSessionsSource['loadLatestSession']
+  onCreateSession: (agentId: string) => Promise<AgentSessionEntity | null>
+  onSelectSession: (sessionId: string, session: AgentSessionEntity) => void
+  onSelectedAgentClick?: () => void | Promise<void>
+  refetchAgents: () => Promise<unknown>
+  removeSidebarShortcut: ReturnType<typeof useSidebarShortcuts>['remove']
+  reorderAgent: (payload: { params: { id: string }; body: ResourceEntityRailReorderAnchor }) => Promise<unknown>
+  setAssistantIconType: (value: AssistantIconType) => void | Promise<void>
+  setEditDialogTarget: Dispatch<SetStateAction<ResourceEditDialogTarget | null>>
+  setSidebarShortcutPinned: ReturnType<typeof useSidebarShortcuts>['setPinned']
+  sidebarAgentFavoriteIdSet: ReadonlySet<string>
+  t: TFunction
+  toggleAgentPin: (agentId: string) => Promise<unknown>
+}
+
+function createAgentResourceListActions(depsRef: { current: AgentResourceListDeps }) {
+  const createSessionForAgent = (agentId: string) =>
+    agentId === SESSION_UNKNOWN_AGENT_GROUP_ID ? Promise.resolve(null) : depsRef.current.onCreateSession(agentId)
+
+  const handleActivationError = (error: unknown) => {
+    logger.error('Failed to activate agent resource from classic-layout rail', { error })
+    toast.error(formatErrorMessageWithPrefix(error, depsRef.current.t('common.error')))
+  }
+
+  const handleCreateSession = async (agentId: string) => {
+    try {
+      const session = await createSessionForAgent(agentId)
+      if (session) depsRef.current.onSelectSession(session.id, session)
+    } catch (error) {
+      handleActivationError(error)
+    }
+  }
+
+  const handlePickSession = (session: AgentSessionEntity) => depsRef.current.onSelectSession(session.id, session)
+
+  const loadLatestSessionForAgent = (agentId: string) =>
+    depsRef.current.loadLatestSession(agentId === SESSION_UNKNOWN_AGENT_GROUP_ID ? null : agentId)
+
+  const reorderAgentEntity = async (agentId: string, anchor: ResourceEntityRailReorderAnchor) => {
+    if (agentId === SESSION_UNKNOWN_AGENT_GROUP_ID) return
+    await depsRef.current.reorderAgent({ params: { id: agentId }, body: anchor })
+  }
+
+  const handleReorderError = (error: unknown) => {
+    logger.error('Failed to reorder agent classic-layout rail', { error })
+    toast.error(formatErrorMessageWithPrefix(error, depsRef.current.t('agent.session.reorder.error.failed')))
+  }
+
+  const openAgentEditor = (agentId: string) => {
+    depsRef.current.setEditDialogTarget({ kind: 'agent', id: agentId })
+  }
+
+  const handleToggleAgentPin = async (agentId: string) => {
+    const { isAgentPinActionDisabled, refetchAgents, t, toggleAgentPin } = depsRef.current
+    if (isAgentPinActionDisabled) return
+
+    try {
+      await toggleAgentPin(agentId)
+    } catch (err) {
+      logger.error('Failed to toggle agent pin from classic-layout rail', { agentId, err })
+      toast.error(t('common.error'))
+      return
+    }
+
+    try {
+      await refetchAgents()
+    } catch (err) {
+      logger.warn('Failed to refresh agents after toggling pin from classic-layout rail', { agentId, err })
+    }
+  }
+
+  const handleArchiveSessions = (agentId: string) => depsRef.current.handleDeleteAgent(agentId, 'archive-sessions')
+
+  const handleContextMenuAction = (item: ResourceEntityRailItem, action: ResolvedAction) => {
+    const {
+      handleDeleteAgent,
+      removeSidebarShortcut,
+      setAssistantIconType,
+      setSidebarShortcutPinned,
+      sidebarAgentFavoriteIdSet
+    } = depsRef.current
+
+    if (action.id === AGENT_ENTITY_EDIT_ACTION_ID) {
+      openAgentEditor(item.id)
+      return
+    }
+    if (action.id === AGENT_ENTITY_TOGGLE_PIN_ACTION_ID) {
+      void handleToggleAgentPin(item.id)
+      return
+    }
+    if (action.id === AGENT_ENTITY_TOGGLE_SIDEBAR_ACTION_ID) {
+      const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.AGENT, item.id)
+      if (sidebarAgentFavoriteIdSet.has(item.id)) removeSidebarShortcut(target)
+      else setSidebarShortcutPinned(target, true, item.name)
+      return
+    }
+    if (action.id.startsWith(`${AGENT_ENTITY_ICON_TYPE_ACTION_ID}.`)) {
+      void setAssistantIconType(action.id.slice(AGENT_ENTITY_ICON_TYPE_ACTION_ID.length + 1) as AssistantIconType)
+      return
+    }
+    if (action.id === AGENT_ENTITY_ARCHIVE_SESSIONS_ACTION_ID) {
+      void handleArchiveSessions(item.id)
+      return
+    }
+    if (action.id === AGENT_ENTITY_ARCHIVE_ACTION_ID) {
+      void handleDeleteAgent(item.id)
+      return
+    }
+    if (action.id === AGENT_ENTITY_PERMANENT_DELETE_ACTION_ID) {
+      void handleDeleteAgent(item.id, 'permanent')
+    }
+  }
+
+  const handleSelectedEntityClick = (item: ResourceEntityRailItem) => {
+    const { activeSessionId, handleSelect, onSelectedAgentClick } = depsRef.current
+    if (item.id === SESSION_UNKNOWN_AGENT_GROUP_ID || !activeSessionId) return handleSelect?.(item)
+    return onSelectedAgentClick?.()
+  }
+
+  return {
+    createSessionForAgent,
+    handleActivationError,
+    handleCreateSession,
+    handlePickSession,
+    loadLatestSessionForAgent,
+    reorderAgentEntity,
+    handleReorderError,
+    handleContextMenuAction,
+    handleSelectedEntityClick
+  }
+}
+
 export function AgentResourceList({
   activeAgentId,
   activeSessionId,
@@ -119,8 +267,6 @@ export function AgentResourceList({
   })
   const { trigger: reorderAgent } = useMutation('PATCH', '/agents/:id/order', { refresh: ['/agents'] })
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
-  const agentsRef = useRef(agents)
-  agentsRef.current = agents
   const agentPinnedIdSet = useMemo(() => new Set(agentPinnedIds), [agentPinnedIds])
   const agentIdSet = useMemo(() => new Set(agents.map((agent) => agent.id)), [agents])
   const hasLoadedAgentMetadata = !isAgentsLoading && !agentsError
@@ -134,41 +280,36 @@ export function AgentResourceList({
     () => getSidebarShortcutResourceIds(sidebarShortcuts, SIDEBAR_SHORTCUT_PROVIDER_IDS.AGENT),
     [sidebarShortcuts]
   )
-  const getAgentEntityId = useCallback(
-    (agentId: string | null | undefined) => {
-      if (!agentId) return SESSION_UNKNOWN_AGENT_GROUP_ID
-      if (!hasLoadedAgentMetadata || agentIdSet.has(agentId)) return agentId
-      return SESSION_UNKNOWN_AGENT_GROUP_ID
-    },
-    [agentIdSet, hasLoadedAgentMetadata]
-  )
   const hasUnlinkedAgentSessions = useMemo(
-    () => sessions.some((session) => getAgentEntityId(session.agentId) === SESSION_UNKNOWN_AGENT_GROUP_ID),
-    [getAgentEntityId, sessions]
+    () =>
+      sessions.some(
+        (session) =>
+          resolveAgentEntityId(session.agentId, hasLoadedAgentMetadata, agentIdSet) === SESSION_UNKNOWN_AGENT_GROUP_ID
+      ),
+    [agentIdSet, hasLoadedAgentMetadata, sessions]
   )
-  const createSessionForAgent = useCallback(
-    (agentId: string) =>
-      agentId === SESSION_UNKNOWN_AGENT_GROUP_ID ? Promise.resolve(null) : onCreateSession(agentId),
-    [onCreateSession]
-  )
-  const handleActivationError = useCallback(
-    (error: unknown) => {
-      logger.error('Failed to activate agent resource from classic-layout rail', { error })
-      toast.error(formatErrorMessageWithPrefix(error, t('common.error')))
-    },
-    [t]
-  )
-  const handleCreateSession = useCallback(
-    async (agentId: string) => {
-      try {
-        const session = await createSessionForAgent(agentId)
-        if (session) onSelectSession(session.id, session)
-      } catch (error) {
-        handleActivationError(error)
-      }
-    },
-    [createSessionForAgent, handleActivationError, onSelectSession]
-  )
+
+  const [depsRef] = useState<{ current: AgentResourceListDeps }>(() => ({
+    current: {
+      activeSessionId,
+      handleDeleteAgent,
+      isAgentPinActionDisabled,
+      loadLatestSession,
+      onCreateSession,
+      onSelectSession,
+      onSelectedAgentClick,
+      refetchAgents,
+      removeSidebarShortcut,
+      reorderAgent,
+      setAssistantIconType,
+      setEditDialogTarget,
+      setSidebarShortcutPinned,
+      sidebarAgentFavoriteIdSet,
+      t,
+      toggleAgentPin
+    }
+  }))
+  const [actions] = useState(() => createAgentResourceListActions(depsRef))
 
   const entities = useMemo<ResourceEntityRailItem[]>(() => {
     const unlinkedAgentEntity: ResourceEntityRailItem[] = hasUnlinkedAgentSessions
@@ -197,7 +338,7 @@ export function AgentResourceList({
               type="button"
               aria-label={t('agent.session.new')}
               onClick={() => {
-                void handleCreateSession(agent.id)
+                void actions.handleCreateSession(agent.id)
               }}>
               <NewConversationIcon className="block" />
             </ResourceList.GroupHeaderActionButton>
@@ -206,75 +347,62 @@ export function AgentResourceList({
       }),
       ...unlinkedAgentEntity
     ]
-  }, [agentPinnedIdSet, agents, assistantIconType, defaultModelId, handleCreateSession, hasUnlinkedAgentSessions, t])
+  }, [actions, agentPinnedIdSet, agents, assistantIconType, defaultModelId, hasUnlinkedAgentSessions, t])
 
-  const handlePickSession = useCallback(
-    (session: AgentSessionEntity) => onSelectSession(session.id, session),
-    [onSelectSession]
-  )
-  const loadLatestSessionForAgent = useCallback(
-    (agentId: string) => loadLatestSession(agentId === SESSION_UNKNOWN_AGENT_GROUP_ID ? null : agentId),
-    [loadLatestSession]
-  )
-  const activeAgentEntityId = getAgentEntityId(activeAgentId)
-  const reorderAgentEntity = useCallback(
-    async (agentId: string, anchor: ResourceEntityRailReorderAnchor) => {
-      if (agentId === SESSION_UNKNOWN_AGENT_GROUP_ID) return
-
-      await reorderAgent({ params: { id: agentId }, body: anchor })
-    },
-    [reorderAgent]
-  )
-  const handleReorderError = useCallback(
-    (error: unknown) => {
-      logger.error('Failed to reorder agent classic-layout rail', { error })
-      toast.error(formatErrorMessageWithPrefix(error, t('agent.session.reorder.error.failed')))
-    },
-    [t]
-  )
+  const activeAgentEntityId = resolveAgentEntityId(activeAgentId, hasLoadedAgentMetadata, agentIdSet)
   const { items, listStatus, selectedId, handleSelect, handleReorder } = useResourceEntityRail({
     entities,
     activeEntityId: activeAgentEntityId,
     isLoading: isAgentsLoading || isLoading || isLoadingAll || !isFullyLoaded || isPinsLoading,
     isError: !!(agentsError || sessionsError),
-    onPickResource: handlePickSession,
-    loadResourceForEntity: loadLatestSessionForAgent,
-    onCreateResource: createSessionForAgent,
-    onActivationError: handleActivationError,
-    reorder: reorderAgentEntity,
+    onPickResource: actions.handlePickSession,
+    loadResourceForEntity: actions.loadLatestSessionForAgent,
+    onCreateResource: actions.createSessionForAgent,
+    onActivationError: actions.handleActivationError,
+    reorder: actions.reorderAgentEntity,
     refetchEntities: refetchAgents,
-    onReorderError: handleReorderError
+    onReorderError: actions.handleReorderError
   })
 
-  const openAgentEditor = useCallback((agentId: string) => {
-    setEditDialogTarget({ kind: 'agent', id: agentId })
-  }, [])
-
-  const handleToggleAgentPin = useCallback(
-    async (agentId: string) => {
-      if (isAgentPinActionDisabled) return
-
-      try {
-        await toggleAgentPin(agentId)
-      } catch (err) {
-        logger.error('Failed to toggle agent pin from classic-layout rail', { agentId, err })
-        toast.error(t('common.error'))
-        return
-      }
-
-      try {
-        await refetchAgents()
-      } catch (err) {
-        logger.warn('Failed to refresh agents after toggling pin from classic-layout rail', { agentId, err })
-      }
-    },
-    [isAgentPinActionDisabled, refetchAgents, t, toggleAgentPin]
-  )
-
-  const handleArchiveSessions = useCallback(
-    (agentId: string) => handleDeleteAgent(agentId, 'archive-sessions'),
-    [handleDeleteAgent]
-  )
+  useLayoutEffect(() => {
+    depsRef.current = {
+      activeSessionId,
+      handleDeleteAgent,
+      handleSelect,
+      isAgentPinActionDisabled,
+      loadLatestSession,
+      onCreateSession,
+      onSelectSession,
+      onSelectedAgentClick,
+      refetchAgents,
+      removeSidebarShortcut,
+      reorderAgent,
+      setAssistantIconType,
+      setEditDialogTarget,
+      setSidebarShortcutPinned,
+      sidebarAgentFavoriteIdSet,
+      t,
+      toggleAgentPin
+    }
+  }, [
+    activeSessionId,
+    depsRef,
+    handleDeleteAgent,
+    handleSelect,
+    isAgentPinActionDisabled,
+    loadLatestSession,
+    onCreateSession,
+    onSelectSession,
+    onSelectedAgentClick,
+    refetchAgents,
+    removeSidebarShortcut,
+    reorderAgent,
+    setAssistantIconType,
+    setSidebarShortcutPinned,
+    sidebarAgentFavoriteIdSet,
+    t,
+    toggleAgentPin
+  ])
 
   const getContextMenuActions = useCallback(
     (item: ResourceEntityRailItem): ResolvedAction[] => {
@@ -282,7 +410,7 @@ export function AgentResourceList({
 
       const pinned = agentPinnedIdSet.has(item.id)
       const sidebarPinned = sidebarAgentFavoriteIdSet.has(item.id)
-      const owner = agentsRef.current.find((agent) => agent.id === item.id)
+      const owner = agents.find((agent) => agent.id === item.id)
       const deleteSessionsOnly = isProtectedBuiltinAgentRole(owner?.configuration?.builtin_role)
 
       return [
@@ -357,68 +485,16 @@ export function AgentResourceList({
     },
     [
       agentPinnedIdSet,
+      agents,
       assistantIconType,
       canPermanentDeleteAgent,
       deletingAgentId,
       isAgentPinActionDisabled,
       sidebarAvailable,
       permanentDeleteShortcut,
-
       sidebarAgentFavoriteIdSet,
       t
     ]
-  )
-
-  const handleContextMenuAction = useCallback(
-    (item: ResourceEntityRailItem, action: ResolvedAction) => {
-      if (action.id === AGENT_ENTITY_EDIT_ACTION_ID) {
-        openAgentEditor(item.id)
-        return
-      }
-      if (action.id === AGENT_ENTITY_TOGGLE_PIN_ACTION_ID) {
-        void handleToggleAgentPin(item.id)
-        return
-      }
-      if (action.id === AGENT_ENTITY_TOGGLE_SIDEBAR_ACTION_ID) {
-        const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.AGENT, item.id)
-        if (sidebarAgentFavoriteIdSet.has(item.id)) removeSidebarShortcut(target)
-        else setSidebarShortcutPinned(target, true, item.name)
-        return
-      }
-      if (action.id.startsWith(`${AGENT_ENTITY_ICON_TYPE_ACTION_ID}.`)) {
-        void setAssistantIconType(action.id.slice(AGENT_ENTITY_ICON_TYPE_ACTION_ID.length + 1) as AssistantIconType)
-        return
-      }
-      if (action.id === AGENT_ENTITY_ARCHIVE_SESSIONS_ACTION_ID) {
-        void handleArchiveSessions(item.id)
-        return
-      }
-      if (action.id === AGENT_ENTITY_ARCHIVE_ACTION_ID) {
-        void handleDeleteAgent(item.id)
-        return
-      }
-      if (action.id === AGENT_ENTITY_PERMANENT_DELETE_ACTION_ID) {
-        void handleDeleteAgent(item.id, 'permanent')
-      }
-    },
-    [
-      handleArchiveSessions,
-      handleDeleteAgent,
-      handleToggleAgentPin,
-      openAgentEditor,
-      removeSidebarShortcut,
-      setAssistantIconType,
-      sidebarAgentFavoriteIdSet,
-      setSidebarShortcutPinned
-    ]
-  )
-
-  const handleSelectedEntityClick = useCallback(
-    (item: ResourceEntityRailItem) => {
-      if (item.id === SESSION_UNKNOWN_AGENT_GROUP_ID || !activeSessionId) return handleSelect(item)
-      return onSelectedAgentClick?.()
-    },
-    [activeSessionId, handleSelect, onSelectedAgentClick]
   )
 
   return (
@@ -450,11 +526,11 @@ export function AgentResourceList({
           onDelete: (item) => handleDeleteAgent(item.id, 'permanent')
         }}
         onSelect={handleSelect}
-        onSelectedClick={handleSelectedEntityClick}
+        onSelectedClick={actions.handleSelectedEntityClick}
         onReorder={handleReorder}
         reorderEnabled={isFullyLoaded && !isLoadingAll && !isValidating}
         getContextMenuActions={getContextMenuActions}
-        onContextMenuAction={handleContextMenuAction}
+        onContextMenuAction={actions.handleContextMenuAction}
       />
       <ResourceEditDialogHost
         target={editDialogTarget}

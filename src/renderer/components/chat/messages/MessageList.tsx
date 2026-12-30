@@ -1,12 +1,15 @@
 import {
   type ComponentProps,
+  type Dispatch,
   lazy,
   type ReactNode,
+  type RefObject,
+  type SetStateAction,
   memo,
   Suspense,
   use,
-  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -221,180 +224,52 @@ const MessageLayer = memo(MessageGroupLayer, (previous, next) => {
   )
 })
 
-interface MessageListProps {
-  enableSearch?: boolean
-  showAiDisclaimer?: boolean
-  scrollPositionKey?: string
+interface MessageListDeps {
+  clearTimeoutTimer: ReturnType<typeof useTimer>['clearTimeoutTimer']
+  copyImage: ReturnType<typeof useMessageListActions>['copyImage']
+  hasOlder: boolean
+  imageExportFileName: ReturnType<typeof useMessageListMeta>['imageExportFileName']
+  isInitialLoading: ReturnType<typeof useMessageListData>['isInitialLoading']
+  loadOlder?: () => void
+  loadOlderDelayMs: ReturnType<typeof useMessageListData>['loadOlderDelayMs']
+  loadingResetDelayMs: ReturnType<typeof useMessageListData>['loadingResetDelayMs']
+  messageById: Map<string, MessageListItem>
+  messageElements: RefObject<Map<string, HTMLElement>>
+  messageListRef: RefObject<MessageVirtualListHandle | null>
+  saveImage: ReturnType<typeof useMessageListActions>['saveImage']
+  scheduledNavigation: unknown
+  scrollContainerRef: RefObject<HTMLDivElement | null>
+  setActiveAnchorMessageId: Dispatch<SetStateAction<string | null>>
+  setActiveOutline: Dispatch<SetStateAction<ActiveMessageOutline | null>>
+  setIsLoadingMore: Dispatch<SetStateAction<boolean>>
+  setTimeoutTimer: ReturnType<typeof useTimer>['setTimeoutTimer']
+  setTopicImageCaptureActions: Dispatch<SetStateAction<PendingTopicImageRuntimeAction[]>>
+  shouldTrackAnchorPosition: boolean
+  shouldTrackMessageOutline: boolean
+  topicId: string
+  topicImageCaptureActionsRef: RefObject<PendingTopicImageRuntimeAction[]>
 }
 
-const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPositionKey }: MessageListProps) => {
-  const { t } = useTranslation()
-  const edition = useAppEdition()
-  const data = useMessageListData()
-  const actions = useMessageListActions()
-  const meta = useMessageListMeta()
-  const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
-  const selection = useMessageListSelection()
-  const messageUi = useMessageListUi()
-  const partsByMessageId = usePartsMap()
-  // The rail gutter lives in the chat layout context (single source of truth) so
-  // the composer yields the same right-hand space and stays aligned with the
-  // message column; this component both writes it (via the resize observer
-  // below) and renders from it.
-  const { setForceWideLayout, railGutterPx, setRailGutterPx, sidePaddingPx, messageEndInsetPx } = useChatLayoutMode()
-  const {
-    topic,
-    beforeList,
-    afterMessages,
-    messageHead,
-    messageTail,
-    messageFooters,
-    hasOlder = false,
-    messageNavigation
-  } = data
-  const historicalProcessCache = useRef(new WeakMap<MessageListItem, MessageListItem>())
-  const hydratedMessages = useMemo(
-    () => withHistoricalProcessGroups(data.messages, partsByMessageId, historicalProcessCache.current),
-    [data.messages, partsByMessageId]
-  )
-  const messages = useMemo(
-    () => hydratedMessages.filter((message) => !isQueuedSessionDeliveryMessage(message)),
-    [hydratedMessages]
-  )
-  const [isLoadingMore, setIsLoadingMore] = useState(false)
-  const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
-  const isMultiSelectMode = selection?.isMultiSelectMode ?? false
-  const selectedMessageIds = selection?.selectedMessageIds ?? []
-  const [activeOutline, setActiveOutline] = useState<ActiveMessageOutline | null>(null)
-  const [activeAnchorMessageId, setActiveAnchorMessageId] = useState<string | null>(null)
-  const bottomOverlayInsets = useChatBottomOverlayInset()
-
-  // The gutter follows column width and the anchor preference, independently
-  // of turn count, so mounting the rail does not shift the content.
-
-  const messageListRef = useRef<MessageVirtualListHandle | null>(null)
-  const messageListScopeRef = useRef<HTMLDivElement | null>(null)
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
-  const topicImageCaptureRef = useRef<HTMLDivElement | null>(null)
-  const messageElements = useRef<Map<string, HTMLElement>>(new Map())
-  const { leasedMessageIds, acquireMessageMountLease } = useMessageMountLeases()
-  const isLoadingMoreRef = useRef(false)
-  const [groupLayoutOverrides, setGroupLayoutOverrides] = useState<Record<string, MultiModelMessageStyle>>({})
-  const [topicImageCaptureActions, setTopicImageCaptureActions] = useState<PendingTopicImageRuntimeAction[]>([])
-  const topicImageCaptureActionsRef = useRef<PendingTopicImageRuntimeAction[]>([])
-
-  const previousGroups = useRef<ReturnType<typeof stableGroupedMessages>>(undefined)
-  const { entries: groupedMessages, indexByKey } = useMemo(() => {
-    const groups = stableGroupedMessages(messages, previousGroups.current)
-    previousGroups.current = groups
-    return groups
-  }, [messages])
-  const listItems = useMemo(
-    () => (afterMessages ? [...groupedMessages, AFTER_MESSAGES] : groupedMessages),
-    [afterMessages, groupedMessages]
-  )
-  const leasedGroupKeys = useMemo(() => {
-    if (leasedMessageIds.length === 0) return []
-
-    const leasedIds = new Set(leasedMessageIds)
-    return groupedMessages.flatMap(([groupKey, groupMessages]) =>
-      groupMessages.some((message) => leasedIds.has(message.id)) ? [groupKey] : []
-    )
-  }, [groupedMessages, leasedMessageIds])
-  // Streaming allocates a fresh `messages` array per chunk, so the anchor rail
-  // needs a projection that only changes when its topology does — otherwise its
-  // `memo` never bails and every chunk re-renders all of its ticks.
-  const anchorMessagesCacheRef = useRef(createStableAnchorMessagesCache())
-  const anchorMessages = useMemo(() => stableAnchorMessages(messages, anchorMessagesCacheRef.current), [messages])
-  const messageById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages])
-  const directAssistantModelsByUserIdRef = useRef<ReturnType<typeof getDirectAssistantModelsByUserId> | undefined>(
-    undefined
-  )
-  const directAssistantModelsByUserId = useMemo(() => {
-    const next = getDirectAssistantModelsByUserId(messages)
-    const shared = shareDirectAssistantModelsByUserId(directAssistantModelsByUserIdRef.current, next)
-    directAssistantModelsByUserIdRef.current = shared
-    return shared
-  }, [messages])
-  const messageByIdRef = useRef(messageById)
-  messageByIdRef.current = messageById
-  const latestAssistantGroupKey = useMemo(() => getLatestAssistantGroupKey(messages), [messages])
-  const latestAssistantGroupMessages = useMemo(
-    () =>
-      latestAssistantGroupKey
-        ? (groupedMessages
-            .find(([key]) => key === latestAssistantGroupKey)?.[1]
-            .filter((message) => message.role === 'assistant') ?? [])
-        : [],
-    [groupedMessages, latestAssistantGroupKey]
-  )
-  const isLatestAssistantGroupProcessing = useAnyMessageListItemProcessing(latestAssistantGroupMessages)
-  const aiDisclaimer =
-    showAiDisclaimer && edition === 'cn' && !isLatestAssistantGroupProcessing
-      ? t('chat.input.ai_disclaimer')
-      : undefined
-  const streamingLayers = data.streamingLayers
-  const liveMessageIds = streamingLayers?.liveMessageIds ?? EMPTY_LIVE_MESSAGE_IDS
-  const liveMessageIdSet = useMemo(() => new Set(liveMessageIds), [liveMessageIds])
-  const isSearchStreaming = useMemo(
-    () => liveMessageIds.length > 0 || messages.some((message) => message.status === 'pending'),
-    [liveMessageIds.length, messages]
-  )
-  const firstLiveGroupIndex = useMemo(() => {
-    if (!streamingLayers) return 0
-    let first = groupedMessages.length
-    for (const id of liveMessageIds) {
-      const message = messageById.get(id)
-      if (message) first = Math.min(first, indexByKey.get(getMessageGroupKey(message)) ?? first)
-    }
-    return first
-  }, [groupedMessages.length, indexByKey, liveMessageIds, messageById, streamingLayers])
-  const { bindRuntime, copyImage, loadOlder, saveImage } = actions
-  const getMessageUiState = useCallback(
-    (messageId: string) => messageUi.getMessageUiState?.(messageId) ?? {},
-    [messageUi]
-  )
-  const useWideMessageLayout = useMemo(
-    () =>
-      groupedMessages.some(([key, groupMessages]) =>
-        shouldUseWideLayoutForMessageGroup(
-          groupMessages,
-          (messageId) => {
-            const uiState = getMessageUiState(messageId)
-            return {
-              ...uiState,
-              multiModelMessageStyle: groupLayoutOverrides[key] ?? uiState.multiModelMessageStyle
-            }
-          },
-          renderConfig.multiModelMessageStyle,
-          isMultiSelectMode
-        )
-      ),
-    [getMessageUiState, groupLayoutOverrides, groupedMessages, isMultiSelectMode, renderConfig.multiModelMessageStyle]
-  )
-  const messageListNarrowMode = renderConfig.narrowMode && !useWideMessageLayout
-  const shouldTrackMessageOutline = renderConfig.showMessageOutline && !isMultiSelectMode
-
-  useEffect(() => {
-    setForceWideLayout(useWideMessageLayout)
-    return () => setForceWideLayout(false)
-  }, [setForceWideLayout, useWideMessageLayout])
-
-  const reportHighlight = useRef<{
+function createMessageListActions(depsRef: { current: MessageListDeps }) {
+  let reportHighlight: {
     ids: string[]
     startedAt: number
     cleanups: Map<string, () => void>
-  } | null>(null)
-  const cancelReportHighlight = useCallback(() => {
+  } | null = null
+  let activeMessageOutlineFrame: number | null = null
+  let activeAnchorFrame: number | null = null
+  let isLoadingMore = false
+
+  const cancelReportHighlight = () => {
+    const { clearTimeoutTimer } = depsRef.current
     clearTimeoutTimer('scheduled-report-highlight')
     clearTimeoutTimer('scheduled-report-end')
-    reportHighlight.current?.cleanups.forEach((cleanup) => cleanup())
-    reportHighlight.current = null
-  }, [clearTimeoutTimer])
-  useEffect(() => cancelReportHighlight, [cancelReportHighlight, topic.id])
+    reportHighlight?.cleanups.forEach((cleanup) => cleanup())
+    reportHighlight = null
+  }
 
-  const updateReportHighlight = useCallback((id: string, element: HTMLElement | null) => {
-    const active = reportHighlight.current
+  const updateReportHighlight = (id: string, element: HTMLElement | null) => {
+    const active = reportHighlight
     if (!active) return
     const index = active.ids.indexOf(id)
     if (index < 0) return
@@ -404,78 +279,73 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     if (element && elapsed < LOCATE_HIGHLIGHT_DURATION_MS) {
       active.cleanups.set(id, highlightLocatedMessage(element, index === 0, index === active.ids.length - 1, elapsed))
     }
-  }, [])
+  }
 
-  const registerMessageElement = useCallback(
-    (id: string, element: HTMLElement | null) => {
-      if (element) {
-        messageElements.current.set(id, element)
-      } else {
-        messageElements.current.delete(id)
-      }
-      updateReportHighlight(id, element)
-    },
-    [updateReportHighlight]
-  )
+  const registerMessageElement = (id: string, element: HTMLElement | null) => {
+    const { messageElements } = depsRef.current
+    if (element) {
+      messageElements.current.set(id, element)
+    } else {
+      messageElements.current.delete(id)
+    }
+    updateReportHighlight(id, element)
+  }
 
-  const getMessageElement = useCallback((id: string) => messageElements.current.get(id) ?? null, [])
+  const getMessageElement = (id: string) => depsRef.current.messageElements.current.get(id) ?? null
 
-  const messageMountLeaseContextValue = useMemo(
-    () => ({
-      acquireMessageMountLease,
-      getRenderedMessageElement: getMessageElement
-    }),
-    [acquireMessageMountLease, getMessageElement]
-  )
+  const scrollToBottom = () => {
+    depsRef.current.messageListRef.current?.scrollToBottom()
+  }
 
-  const scrollToBottom = useCallback(() => {
-    messageListRef.current?.scrollToBottom()
-  }, [])
+  const scrollToMessageById = (messageId: string) => {
+    const { messageById, messageListRef, scheduledNavigation, setTimeoutTimer } = depsRef.current
+    const target = messageById.get(messageId)
+    if (!target) return
+    cancelReportHighlight()
+    const key = getMessageGroupKey(target)
+    if (scheduledNavigation && getScheduledRunReport(target)) {
+      setTimeoutTimer(
+        'scheduled-report-highlight',
+        () => {
+          // Determine turn boundaries from data, not the subset mounted by the virtualizer.
+          const ids: string[] = []
+          for (const message of depsRef.current.messageById.values()) {
+            if (!ids.length) {
+              if (message.id !== messageId) continue
+            } else if (message.role !== 'assistant' || message.isContextBoundary) break
+            ids.push(message.id)
+          }
+          reportHighlight = { ids, startedAt: performance.now(), cleanups: new Map() }
+          for (const id of ids) updateReportHighlight(id, getMessageElement(id))
+          setTimeoutTimer('scheduled-report-end', cancelReportHighlight, LOCATE_HIGHLIGHT_DURATION_MS)
+        },
+        LOCATE_HIGHLIGHT_DELAY_MS
+      )
+      messageListRef.current?.scrollToKey(key, 'start', 'instant')
+    } else {
+      messageListRef.current?.scrollToKey(key, 'start')
+    }
+  }
 
-  const scheduledNavigation = use(ScheduledRunNavigationContext)
-  const scrollToMessageById = useCallback(
-    (messageId: string) => {
-      const target = messageByIdRef.current.get(messageId)
-      if (!target) return
-      cancelReportHighlight()
-      const key = getMessageGroupKey(target)
-      if (scheduledNavigation && getScheduledRunReport(target)) {
-        setTimeoutTimer(
-          'scheduled-report-highlight',
-          () => {
-            // Determine turn boundaries from data, not the subset mounted by the virtualizer.
-            const ids: string[] = []
-            for (const message of messageByIdRef.current.values()) {
-              if (!ids.length) {
-                if (message.id !== messageId) continue
-              } else if (message.role !== 'assistant' || message.isContextBoundary) break
-              ids.push(message.id)
-            }
-            reportHighlight.current = { ids, startedAt: performance.now(), cleanups: new Map() }
-            for (const id of ids) updateReportHighlight(id, getMessageElement(id))
-            setTimeoutTimer('scheduled-report-end', cancelReportHighlight, LOCATE_HIGHLIGHT_DURATION_MS)
-          },
-          LOCATE_HIGHLIGHT_DELAY_MS
-        )
-        messageListRef.current?.scrollToKey(key, 'start', 'instant')
-      } else {
-        messageListRef.current?.scrollToKey(key, 'start')
-      }
-    },
-    [scheduledNavigation, setTimeoutTimer, cancelReportHighlight, getMessageElement, updateReportHighlight]
-  )
+  const scrollToOutlineElement = (element: HTMLElement) => {
+    depsRef.current.messageListRef.current?.scrollToElement(element)
+  }
 
-  const scrollToOutlineElement = useCallback((element: HTMLElement) => {
-    messageListRef.current?.scrollToElement(element)
-  }, [])
+  const scrollToRange = (range: Range) => {
+    depsRef.current.messageListRef.current?.scrollToRange(range)
+  }
 
-  const scrollToRange = useCallback((range: Range) => {
-    messageListRef.current?.scrollToRange(range)
-  }, [])
+  const getOuterScroller = () => depsRef.current.messageListRef.current?.getScrollElement() ?? null
 
-  const getOuterScroller = useCallback(() => messageListRef.current?.getScrollElement() ?? null, [])
-
-  const updateActiveMessageOutline = useCallback(() => {
+  const updateActiveMessageOutline = () => {
+    const {
+      messageById,
+      messageElements,
+      messageListRef,
+      scrollContainerRef,
+      setActiveOutline,
+      shouldTrackMessageOutline
+    } = depsRef.current
     if (!shouldTrackMessageOutline) {
       setActiveOutline((current) => (current ? null : current))
       return
@@ -536,31 +406,36 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
           }
         : null
     })
-  }, [messageById, shouldTrackMessageOutline])
-  const updateActiveMessageOutlineRef = useRef(updateActiveMessageOutline)
-  updateActiveMessageOutlineRef.current = updateActiveMessageOutline
-  const activeMessageOutlineFrameRef = useRef<number | null>(null)
-  const requestActiveMessageOutlineUpdate = useCallback(() => {
-    if (activeMessageOutlineFrameRef.current !== null) return
+  }
 
-    activeMessageOutlineFrameRef.current = requestAnimationFrame(() => {
-      activeMessageOutlineFrameRef.current = null
-      updateActiveMessageOutlineRef.current()
+  const requestActiveMessageOutlineUpdate = () => {
+    if (activeMessageOutlineFrame !== null) return
+
+    activeMessageOutlineFrame = requestAnimationFrame(() => {
+      activeMessageOutlineFrame = null
+      updateActiveMessageOutline()
     })
-  }, [])
-  const cancelActiveMessageOutlineUpdate = useCallback(() => {
-    if (activeMessageOutlineFrameRef.current === null) return
-    cancelAnimationFrame(activeMessageOutlineFrameRef.current)
-    activeMessageOutlineFrameRef.current = null
-  }, [])
+  }
 
-  const shouldTrackAnchorPosition = messageNavigation === 'anchor'
+  const cancelActiveMessageOutlineUpdate = () => {
+    if (activeMessageOutlineFrame === null) return
+    cancelAnimationFrame(activeMessageOutlineFrame)
+    activeMessageOutlineFrame = null
+  }
 
   // Anchor rail counterpart of the outline tracker: resolve the message near
   // the viewport top (any role) so the rail can darken the current turn's tick.
   // Top-aligned so a turn jumped to via its tick immediately reads as current;
   // at the very bottom the last turn wins regardless of its height.
-  const updateActiveAnchorMessage = useCallback(() => {
+  const updateActiveAnchorMessage = () => {
+    const {
+      messageById,
+      messageElements,
+      messageListRef,
+      scrollContainerRef,
+      setActiveAnchorMessageId,
+      shouldTrackAnchorPosition
+    } = depsRef.current
     if (!shouldTrackAnchorPosition) return
     if (messageListRef.current?.isFollowing()) {
       setActiveAnchorMessageId(null)
@@ -602,75 +477,83 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
 
     const nextId = bestMatch?.messageId ?? null
     setActiveAnchorMessageId((current) => (current === nextId ? current : nextId))
-  }, [messageById, shouldTrackAnchorPosition])
-  const updateActiveAnchorMessageRef = useRef(updateActiveAnchorMessage)
-  updateActiveAnchorMessageRef.current = updateActiveAnchorMessage
-  const activeAnchorFrameRef = useRef<number | null>(null)
-  const requestActiveAnchorUpdate = useCallback(() => {
-    if (activeAnchorFrameRef.current !== null) return
-    activeAnchorFrameRef.current = requestAnimationFrame(() => {
-      activeAnchorFrameRef.current = null
-      updateActiveAnchorMessageRef.current()
-    })
-  }, [])
+  }
 
-  const loadMoreMessages = useCallback(() => {
-    if (!hasOlder || isLoadingMoreRef.current || !loadOlder) return
-    isLoadingMoreRef.current = true
+  const requestActiveAnchorUpdate = () => {
+    if (activeAnchorFrame !== null) return
+    activeAnchorFrame = requestAnimationFrame(() => {
+      activeAnchorFrame = null
+      updateActiveAnchorMessage()
+    })
+  }
+
+  const cancelActiveAnchorUpdate = () => {
+    if (activeAnchorFrame === null) return
+    cancelAnimationFrame(activeAnchorFrame)
+    activeAnchorFrame = null
+  }
+
+  const loadMoreMessages = () => {
+    const { hasOlder, loadOlder, loadOlderDelayMs, loadingResetDelayMs, setIsLoadingMore, setTimeoutTimer } =
+      depsRef.current
+    if (!hasOlder || isLoadingMore || !loadOlder) return
+    isLoadingMore = true
     setIsLoadingMore(true)
     setTimeoutTimer(
       'message-list-load-older',
       () => {
         try {
-          loadOlder()
+          depsRef.current.loadOlder?.()
         } finally {
           setTimeoutTimer(
             'message-list-load-older-spinner',
             () => {
-              isLoadingMoreRef.current = false
-              setIsLoadingMore(false)
+              isLoadingMore = false
+              depsRef.current.setIsLoadingMore(false)
             },
-            data.loadingResetDelayMs
+            loadingResetDelayMs
           )
         }
       },
-      data.loadOlderDelayMs
+      loadOlderDelayMs
     )
-  }, [data.loadOlderDelayMs, data.loadingResetDelayMs, hasOlder, loadOlder, setTimeoutTimer])
+  }
 
-  const executeTopicImageAction = useCallback(
-    async (action: TopicImageRuntimeAction, captureRef: React.RefObject<HTMLElement | null>) => {
-      const { exportService } = await import('@renderer/services/ExportService')
+  const executeTopicImageAction = async (
+    action: TopicImageRuntimeAction,
+    captureRef: RefObject<HTMLElement | null>
+  ) => {
+    const { copyImage, imageExportFileName, saveImage } = depsRef.current
+    const { exportService } = await import('@renderer/services/ExportService')
 
-      if (action === 'copy') {
-        const imageData = await exportService.captureScrollableAsDataUrl(captureRef, CHAT_CAPTURE_BACKDROP_VARIABLE)
-        const blob = imageData ? dataUrlToBlob(imageData) : null
-        if (!blob) {
-          throw new Error('Failed to capture topic image')
-        }
-        await copyImage?.(blob)
-        return
-      }
-
-      if (!meta.imageExportFileName || !saveImage) {
-        throw new Error('Topic image export is unavailable')
-      }
-
+    if (action === 'copy') {
       const imageData = await exportService.captureScrollableAsDataUrl(captureRef, CHAT_CAPTURE_BACKDROP_VARIABLE)
-      if (!imageData) {
+      const blob = imageData ? dataUrlToBlob(imageData) : null
+      if (!blob) {
         throw new Error('Failed to capture topic image')
       }
+      await copyImage?.(blob)
+      return
+    }
 
-      const saved = await saveImage(removeSpecialCharactersForFileName(meta.imageExportFileName), imageData)
-      if (saved === false) {
-        throw new Error('Failed to save topic image')
-      }
-    },
-    [copyImage, meta.imageExportFileName, saveImage]
-  )
+    if (!imageExportFileName || !saveImage) {
+      throw new Error('Topic image export is unavailable')
+    }
 
-  const enqueueTopicImageCaptureAction = useCallback((action: TopicImageRuntimeAction) => {
+    const imageData = await exportService.captureScrollableAsDataUrl(captureRef, CHAT_CAPTURE_BACKDROP_VARIABLE)
+    if (!imageData) {
+      throw new Error('Failed to capture topic image')
+    }
+
+    const saved = await saveImage(removeSpecialCharactersForFileName(imageExportFileName), imageData)
+    if (saved === false) {
+      throw new Error('Failed to save topic image')
+    }
+  }
+
+  const enqueueTopicImageCaptureAction = (action: TopicImageRuntimeAction) => {
     return new Promise<void>((resolve, reject) => {
+      const { scrollContainerRef, setTopicImageCaptureActions, topicImageCaptureActionsRef } = depsRef.current
       const scrollContainer = scrollContainerRef.current
       // Feed the clone the page's rendered .narrow-mode width — the scroll
       // container's clientWidth (scrollbar + rail gutter) squeezes its column.
@@ -687,44 +570,289 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
         return nextActions
       })
     })
-  }, [])
-
-  const runTopicImageAction = useCallback(
-    async (action: TopicImageRuntimeAction) => {
-      if (data.isInitialLoading || !scrollContainerRef.current) {
-        return new Promise<void>((resolve, reject) => {
-          enqueuePendingTopicImageAction(topic.id, { action, reject, resolve })
-        })
-      }
-
-      await enqueueTopicImageCaptureAction(action)
-    },
-    [data.isInitialLoading, enqueueTopicImageCaptureAction, topic.id]
-  )
-  const runtimeActionsRef = useRef({
-    scrollToBottom,
-    scrollToMessageById,
-    runTopicImageAction
-  })
-  runtimeActionsRef.current = {
-    scrollToBottom,
-    scrollToMessageById,
-    runTopicImageAction
   }
 
-  const flushPendingTopicImageAction = useCallback(() => {
-    if (data.isInitialLoading || !scrollContainerRef.current) return
+  const runTopicImageAction = async (action: TopicImageRuntimeAction) => {
+    const { isInitialLoading, scrollContainerRef, topicId } = depsRef.current
+    if (isInitialLoading || !scrollContainerRef.current) {
+      return new Promise<void>((resolve, reject) => {
+        enqueuePendingTopicImageAction(topicId, { action, reject, resolve })
+      })
+    }
 
-    for (const pendingAction of takePendingTopicImageActions(topic.id)) {
+    await enqueueTopicImageCaptureAction(action)
+  }
+
+  const flushPendingTopicImageAction = () => {
+    const { isInitialLoading, scrollContainerRef, topicId } = depsRef.current
+    if (isInitialLoading || !scrollContainerRef.current) return
+
+    for (const pendingAction of takePendingTopicImageActions(topicId)) {
       void enqueueTopicImageCaptureAction(pendingAction.action).then(pendingAction.resolve, pendingAction.reject)
     }
-  }, [data.isInitialLoading, enqueueTopicImageCaptureAction, topic.id])
-  const handleScrollContainerReady = useCallback(
-    (element: HTMLDivElement) => {
-      scrollContainerRef.current = element
-      flushPendingTopicImageAction()
-    },
-    [flushPendingTopicImageAction]
+  }
+
+  const handleScrollContainerReady = (element: HTMLDivElement) => {
+    depsRef.current.scrollContainerRef.current = element
+    flushPendingTopicImageAction()
+  }
+
+  return {
+    cancelReportHighlight,
+    registerMessageElement,
+    getMessageElement,
+    scrollToBottom,
+    scrollToMessageById,
+    scrollToOutlineElement,
+    scrollToRange,
+    getOuterScroller,
+    requestActiveMessageOutlineUpdate,
+    cancelActiveMessageOutlineUpdate,
+    requestActiveAnchorUpdate,
+    cancelActiveAnchorUpdate,
+    loadMoreMessages,
+    executeTopicImageAction,
+    runTopicImageAction,
+    flushPendingTopicImageAction,
+    handleScrollContainerReady
+  }
+}
+
+interface MessageListProps {
+  enableSearch?: boolean
+  showAiDisclaimer?: boolean
+  scrollPositionKey?: string
+}
+
+const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPositionKey }: MessageListProps) => {
+  const { t } = useTranslation()
+  const edition = useAppEdition()
+  const data = useMessageListData()
+  const actions = useMessageListActions()
+  const meta = useMessageListMeta()
+  const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
+  const selection = useMessageListSelection()
+  const messageUi = useMessageListUi()
+  const partsByMessageId = usePartsMap()
+  // The rail gutter lives in the chat layout context (single source of truth) so
+  // the composer yields the same right-hand space and stays aligned with the
+  // message column; this component both writes it (via the resize observer
+  // below) and renders from it.
+  const { setForceWideLayout, railGutterPx, setRailGutterPx, sidePaddingPx, messageEndInsetPx } = useChatLayoutMode()
+  const {
+    topic,
+    beforeList,
+    afterMessages,
+    messageHead,
+    messageTail,
+    messageFooters,
+    hasOlder = false,
+    messageNavigation
+  } = data
+  const historicalProcessCache = useRef(new WeakMap<MessageListItem, MessageListItem>())
+  const hydratedMessages = useMemo(
+    () => withHistoricalProcessGroups(data.messages, partsByMessageId, historicalProcessCache.current),
+    [data.messages, partsByMessageId]
+  )
+  const messages = useMemo(
+    () => hydratedMessages.filter((message) => !isQueuedSessionDeliveryMessage(message)),
+    [hydratedMessages]
+  )
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
+  const isMultiSelectMode = selection?.isMultiSelectMode ?? false
+  const selectedMessageIds = selection?.selectedMessageIds ?? []
+  const [activeOutline, setActiveOutline] = useState<ActiveMessageOutline | null>(null)
+  const [activeAnchorMessageId, setActiveAnchorMessageId] = useState<string | null>(null)
+  const bottomOverlayInsets = useChatBottomOverlayInset()
+
+  // The gutter follows column width and the anchor preference, independently
+  // of turn count, so mounting the rail does not shift the content.
+
+  const messageListRef = useRef<MessageVirtualListHandle | null>(null)
+  const messageListScopeRef = useRef<HTMLDivElement | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const topicImageCaptureRef = useRef<HTMLDivElement | null>(null)
+  const messageElements = useRef<Map<string, HTMLElement>>(new Map())
+  const { leasedMessageIds, acquireMessageMountLease } = useMessageMountLeases()
+  const [groupLayoutOverrides, setGroupLayoutOverrides] = useState<Record<string, MultiModelMessageStyle>>({})
+  const [topicImageCaptureActions, setTopicImageCaptureActions] = useState<PendingTopicImageRuntimeAction[]>([])
+  const topicImageCaptureActionsRef = useRef<PendingTopicImageRuntimeAction[]>([])
+
+  const previousGroups = useRef<ReturnType<typeof stableGroupedMessages>>(undefined)
+  const { entries: groupedMessages, indexByKey } = useMemo(() => {
+    const groups = stableGroupedMessages(messages, previousGroups.current)
+    previousGroups.current = groups
+    return groups
+  }, [messages])
+  const listItems = useMemo(
+    () => (afterMessages ? [...groupedMessages, AFTER_MESSAGES] : groupedMessages),
+    [afterMessages, groupedMessages]
+  )
+  const leasedGroupKeys = useMemo(() => {
+    if (leasedMessageIds.length === 0) return []
+
+    const leasedIds = new Set(leasedMessageIds)
+    return groupedMessages.flatMap(([groupKey, groupMessages]) =>
+      groupMessages.some((message) => leasedIds.has(message.id)) ? [groupKey] : []
+    )
+  }, [groupedMessages, leasedMessageIds])
+  // Streaming allocates a fresh `messages` array per chunk, so the anchor rail
+  // needs a projection that only changes when its topology does — otherwise its
+  // `memo` never bails and every chunk re-renders all of its ticks.
+  const anchorMessagesCacheRef = useRef(createStableAnchorMessagesCache())
+  const anchorMessages = useMemo(() => stableAnchorMessages(messages, anchorMessagesCacheRef.current), [messages])
+  const messageById = useMemo(() => new Map(messages.map((message) => [message.id, message])), [messages])
+  const directAssistantModelsByUserIdRef = useRef<ReturnType<typeof getDirectAssistantModelsByUserId> | undefined>(
+    undefined
+  )
+  const directAssistantModelsByUserId = useMemo(() => {
+    const next = getDirectAssistantModelsByUserId(messages)
+    const shared = shareDirectAssistantModelsByUserId(directAssistantModelsByUserIdRef.current, next)
+    directAssistantModelsByUserIdRef.current = shared
+    return shared
+  }, [messages])
+  const latestAssistantGroupKey = useMemo(() => getLatestAssistantGroupKey(messages), [messages])
+  const latestAssistantGroupMessages = useMemo(
+    () =>
+      latestAssistantGroupKey
+        ? (groupedMessages
+            .find(([key]) => key === latestAssistantGroupKey)?.[1]
+            .filter((message) => message.role === 'assistant') ?? [])
+        : [],
+    [groupedMessages, latestAssistantGroupKey]
+  )
+  const isLatestAssistantGroupProcessing = useAnyMessageListItemProcessing(latestAssistantGroupMessages)
+  const aiDisclaimer =
+    showAiDisclaimer && edition === 'cn' && !isLatestAssistantGroupProcessing
+      ? t('chat.input.ai_disclaimer')
+      : undefined
+  const streamingLayers = data.streamingLayers
+  const liveMessageIds = streamingLayers?.liveMessageIds ?? EMPTY_LIVE_MESSAGE_IDS
+  const liveMessageIdSet = useMemo(() => new Set(liveMessageIds), [liveMessageIds])
+  const isSearchStreaming = useMemo(
+    () => liveMessageIds.length > 0 || messages.some((message) => message.status === 'pending'),
+    [liveMessageIds.length, messages]
+  )
+  const firstLiveGroupIndex = useMemo(() => {
+    if (!streamingLayers) return 0
+    let first = groupedMessages.length
+    for (const id of liveMessageIds) {
+      const message = messageById.get(id)
+      if (message) first = Math.min(first, indexByKey.get(getMessageGroupKey(message)) ?? first)
+    }
+    return first
+  }, [groupedMessages.length, indexByKey, liveMessageIds, messageById, streamingLayers])
+  const { bindRuntime, copyImage, loadOlder, saveImage } = actions
+  const useWideMessageLayout = useMemo(
+    () =>
+      groupedMessages.some(([key, groupMessages]) =>
+        shouldUseWideLayoutForMessageGroup(
+          groupMessages,
+          (messageId) => {
+            const uiState = messageUi.getMessageUiState?.(messageId) ?? {}
+            return {
+              ...uiState,
+              multiModelMessageStyle: groupLayoutOverrides[key] ?? uiState.multiModelMessageStyle
+            }
+          },
+          renderConfig.multiModelMessageStyle,
+          isMultiSelectMode
+        )
+      ),
+    [groupLayoutOverrides, groupedMessages, isMultiSelectMode, messageUi, renderConfig.multiModelMessageStyle]
+  )
+  const messageListNarrowMode = renderConfig.narrowMode && !useWideMessageLayout
+  const shouldTrackMessageOutline = renderConfig.showMessageOutline && !isMultiSelectMode
+  const shouldTrackAnchorPosition = messageNavigation === 'anchor'
+  const scheduledNavigation = use(ScheduledRunNavigationContext)
+
+  const [depsRef] = useState<{ current: MessageListDeps }>(() => ({
+    current: {
+      clearTimeoutTimer,
+      copyImage,
+      hasOlder,
+      imageExportFileName: meta.imageExportFileName,
+      isInitialLoading: data.isInitialLoading,
+      loadOlder,
+      loadOlderDelayMs: data.loadOlderDelayMs,
+      loadingResetDelayMs: data.loadingResetDelayMs,
+      messageById,
+      messageElements,
+      messageListRef,
+      saveImage,
+      scheduledNavigation,
+      scrollContainerRef,
+      setActiveAnchorMessageId,
+      setActiveOutline,
+      setIsLoadingMore,
+      setTimeoutTimer,
+      setTopicImageCaptureActions,
+      shouldTrackAnchorPosition,
+      shouldTrackMessageOutline,
+      topicId: topic.id,
+      topicImageCaptureActionsRef
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      clearTimeoutTimer,
+      copyImage,
+      hasOlder,
+      imageExportFileName: meta.imageExportFileName,
+      isInitialLoading: data.isInitialLoading,
+      loadOlder,
+      loadOlderDelayMs: data.loadOlderDelayMs,
+      loadingResetDelayMs: data.loadingResetDelayMs,
+      messageById,
+      messageElements,
+      messageListRef,
+      saveImage,
+      scheduledNavigation,
+      scrollContainerRef,
+      setActiveAnchorMessageId,
+      setActiveOutline,
+      setIsLoadingMore,
+      setTimeoutTimer,
+      setTopicImageCaptureActions,
+      shouldTrackAnchorPosition,
+      shouldTrackMessageOutline,
+      topicId: topic.id,
+      topicImageCaptureActionsRef
+    }
+  }, [
+    clearTimeoutTimer,
+    copyImage,
+    data.isInitialLoading,
+    data.loadOlderDelayMs,
+    data.loadingResetDelayMs,
+    depsRef,
+    hasOlder,
+    loadOlder,
+    messageById,
+    meta.imageExportFileName,
+    saveImage,
+    scheduledNavigation,
+    setTimeoutTimer,
+    shouldTrackAnchorPosition,
+    shouldTrackMessageOutline,
+    topic.id
+  ])
+  const [listActions] = useState(() => createMessageListActions(depsRef))
+
+  useEffect(() => {
+    setForceWideLayout(useWideMessageLayout)
+    return () => setForceWideLayout(false)
+  }, [setForceWideLayout, useWideMessageLayout])
+
+  useEffect(() => listActions.cancelReportHighlight, [listActions, topic.id])
+
+  const messageMountLeaseContextValue = useMemo(
+    () => ({
+      acquireMessageMountLease,
+      getRenderedMessageElement: listActions.getMessageElement
+    }),
+    [acquireMessageMountLease, listActions]
   )
 
   useEffect(() => {
@@ -754,7 +882,8 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
       secondFrame = requestAnimationFrame(() => {
         if (cancelled) return
 
-        void executeTopicImageAction(activeTopicImageCaptureAction.action, topicImageCaptureRef)
+        void listActions
+          .executeTopicImageAction(activeTopicImageCaptureAction.action, topicImageCaptureRef)
           .then(activeTopicImageCaptureAction.resolve, activeTopicImageCaptureAction.reject)
           .finally(() => {
             if (cancelled) return
@@ -778,30 +907,30 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
         cancelAnimationFrame(secondFrame)
       }
     }
-  }, [activeTopicImageCaptureAction, executeTopicImageAction])
+  }, [activeTopicImageCaptureAction, listActions])
 
   useEffect(() => {
     scrollContainerRef.current = (messageListRef.current?.getScrollElement() as HTMLDivElement | null) ?? null
-    flushPendingTopicImageAction()
-  }, [flushPendingTopicImageAction, groupedMessages])
+    listActions.flushPendingTopicImageAction()
+  }, [data.isInitialLoading, groupedMessages, listActions, topic.id])
 
   useEffect(() => {
     if (shouldTrackMessageOutline) {
-      requestActiveMessageOutlineUpdate()
+      listActions.requestActiveMessageOutlineUpdate()
       return
     }
-    cancelActiveMessageOutlineUpdate()
+    listActions.cancelActiveMessageOutlineUpdate()
     setActiveOutline((current) => (current ? null : current))
-  }, [cancelActiveMessageOutlineUpdate, groupedMessages, requestActiveMessageOutlineUpdate, shouldTrackMessageOutline])
+  }, [groupedMessages, listActions, shouldTrackMessageOutline])
 
-  useEffect(() => cancelActiveMessageOutlineUpdate, [cancelActiveMessageOutlineUpdate])
+  useEffect(() => listActions.cancelActiveMessageOutlineUpdate, [listActions])
 
   useEffect(() => {
     if (!shouldTrackMessageOutline) return
     const scrollElement = messageListRef.current?.getScrollElement()
     if (!scrollElement) return
 
-    const handleOutlineUpdate = requestActiveMessageOutlineUpdate
+    const handleOutlineUpdate = listActions.requestActiveMessageOutlineUpdate
     scrollElement.addEventListener('scroll', handleOutlineUpdate, { passive: true })
     window.addEventListener('resize', handleOutlineUpdate)
 
@@ -809,7 +938,7 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
       scrollElement.removeEventListener('scroll', handleOutlineUpdate)
       window.removeEventListener('resize', handleOutlineUpdate)
     }
-  }, [data.isInitialLoading, data.listKey, requestActiveMessageOutlineUpdate, shouldTrackMessageOutline, topic.id])
+  }, [data.isInitialLoading, data.listKey, listActions, shouldTrackMessageOutline, topic.id])
 
   useEffect(() => {
     if (!shouldTrackAnchorPosition) {
@@ -830,56 +959,43 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     const resizeObserver = new ResizeObserver(updateRailGutter)
     resizeObserver.observe(scrollElement)
 
-    scrollElement.addEventListener('scroll', requestActiveAnchorUpdate, { passive: true })
-    window.addEventListener('resize', requestActiveAnchorUpdate)
+    scrollElement.addEventListener('scroll', listActions.requestActiveAnchorUpdate, { passive: true })
+    window.addEventListener('resize', listActions.requestActiveAnchorUpdate)
 
     // The layout owner survives topic switches, so preserve its width-derived gutter.
     return () => {
       resizeObserver.disconnect()
-      scrollElement.removeEventListener('scroll', requestActiveAnchorUpdate)
-      window.removeEventListener('resize', requestActiveAnchorUpdate)
+      scrollElement.removeEventListener('scroll', listActions.requestActiveAnchorUpdate)
+      window.removeEventListener('resize', listActions.requestActiveAnchorUpdate)
     }
-  }, [
-    data.isInitialLoading,
-    data.listKey,
-    requestActiveAnchorUpdate,
-    setRailGutterPx,
-    shouldTrackAnchorPosition,
-    topic.id
-  ])
+  }, [data.isInitialLoading, data.listKey, listActions, setRailGutterPx, shouldTrackAnchorPosition, topic.id])
 
   useEffect(() => {
     if (shouldTrackAnchorPosition) {
-      requestActiveAnchorUpdate()
+      listActions.requestActiveAnchorUpdate()
     } else {
       setActiveAnchorMessageId(null)
     }
-  }, [groupedMessages, requestActiveAnchorUpdate, shouldTrackAnchorPosition, updateActiveAnchorMessage])
+  }, [groupedMessages, listActions, messageById, shouldTrackAnchorPosition])
 
-  useEffect(() => {
-    return () => {
-      if (activeAnchorFrameRef.current === null) return
-      cancelAnimationFrame(activeAnchorFrameRef.current)
-      activeAnchorFrameRef.current = null
-    }
-  }, [shouldTrackAnchorPosition])
+  useEffect(() => listActions.cancelActiveAnchorUpdate, [listActions, shouldTrackAnchorPosition])
 
   useEffect(() => {
     return bindRuntime?.({
-      scrollToBottom: () => runtimeActionsRef.current.scrollToBottom(),
-      locateMessage: (messageId) => runtimeActionsRef.current.scrollToMessageById(messageId),
-      copyTopicImage: () => runtimeActionsRef.current.runTopicImageAction('copy'),
-      exportTopicImage: () => runtimeActionsRef.current.runTopicImageAction('export')
+      scrollToBottom: () => listActions.scrollToBottom(),
+      locateMessage: (messageId) => listActions.scrollToMessageById(messageId),
+      copyTopicImage: () => listActions.runTopicImageAction('copy'),
+      exportTopicImage: () => listActions.runTopicImageAction('export')
     })
-  }, [bindRuntime])
+  }, [bindRuntime, listActions])
 
   useEffect(() => {
     if (!actions.bindMessageRuntime) return
     return EventEmitter.on(EVENT_NAMES.LOCATE_QUOTED_MESSAGE, (messageId) => {
-      if (typeof messageId !== 'string' || !messageByIdRef.current.has(messageId)) return
-      dispatchLocateMessage({ locateMessage: scrollToMessageById }, messageId, true)
+      if (typeof messageId !== 'string' || !depsRef.current.messageById.has(messageId)) return
+      dispatchLocateMessage({ locateMessage: listActions.scrollToMessageById }, messageId, true)
     })
-  }, [actions.bindMessageRuntime, scrollToMessageById])
+  }, [actions.bindMessageRuntime, depsRef, listActions])
 
   const keepMountedKeys = useMemo(() => {
     const keys = new Set<string>()
@@ -931,9 +1047,9 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
           keepIntermediateAssistantText={renderConfig.keepIntermediateAssistantText}
           excludedMessageIds={liveMessageIdSet}
           isStreaming={isSearchStreaming}
-          locateMessage={scrollToMessageById}
-          scrollToRange={scrollToRange}
-          getOuterScroller={getOuterScroller}
+          locateMessage={listActions.scrollToMessageById}
+          scrollToRange={listActions.scrollToRange}
+          getOuterScroller={listActions.getOuterScroller}
           scopeRef={messageListScopeRef}
         />
       )}
@@ -956,8 +1072,8 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
             scrollToBottomButtonBottomOffset={Math.max(24, bottomPadding)}
             topicId={scrollPositionKey ?? topic.id}
             hasMoreTop={hasOlder}
-            onScrollContainerReady={handleScrollContainerReady}
-            onReachTop={loadMoreMessages}
+            onScrollContainerReady={listActions.handleScrollContainerReady}
+            onReachTop={listActions.loadMoreMessages}
             renderItem={(item, index) => {
               if (!Array.isArray(item)) {
                 return (
@@ -1008,7 +1124,7 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
                   index < firstLiveGroupIndex && streamingLayers
                     ? streamingLayers.historyPartsByMessageId
                     : partsByMessageId,
-                registerMessageElement,
+                registerMessageElement: listActions.registerMessageElement,
                 onMultiModelMessageStyleChange: (style) => {
                   setGroupLayoutOverrides((current) =>
                     current[key] === style ? current : { ...current, [key]: style }
@@ -1062,17 +1178,17 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
           }
           liveMessageIds={liveMessageIds}
           railOpacity={railGutterPx / RAIL_GUTTER_MAX_PX}
-          scrollToMessageId={scrollToMessageById}
+          scrollToMessageId={listActions.scrollToMessageById}
           bottomInset={(bottomOverlayInsets?.contentBottomPadding ?? 0) + scrollerBottomMargin}
         />
       )}
       {activeOutline && activeOutlineMessage && (
         <Suspense fallback={null}>
           <MessageOutline
-            getMessageElement={getMessageElement}
+            getMessageElement={listActions.getMessageElement}
             message={activeOutlineMessage}
             multiModelMessageStyle={activeOutline.multiModelMessageStyle}
-            onNavigateToElement={scrollToOutlineElement}
+            onNavigateToElement={listActions.scrollToOutlineElement}
           />
         </Suspense>
       )}
