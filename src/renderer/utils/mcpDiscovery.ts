@@ -56,6 +56,12 @@ export const MCP_MARKETS = [
     descriptionKey: 'settings.mcp.more.allmcps'
   },
   {
+    name: 'portnorth.ai',
+    url: 'https://portnorth.ai/pages/try',
+    logo: 'https://portnorth.ai/apple-touch-icon.png',
+    descriptionKey: 'settings.mcp.more.portnorth'
+  },
+  {
     name: 'mcp.composio.dev',
     url: 'https://mcp.composio.dev/',
     logo: 'icon:composio',

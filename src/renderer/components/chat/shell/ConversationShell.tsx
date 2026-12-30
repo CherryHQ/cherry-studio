@@ -1,8 +1,6 @@
 import type { ReactNode, Ref } from 'react'
 
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
-import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
-import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import type { PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import { cn } from '@renderer/utils/style'
@@ -75,10 +73,6 @@ export default function ConversationShell({
 }: ConversationShellProps) {
   const { mode } = useWindowFrame()
   const isWindow = mode === 'window'
-  const isMacTransparentWindow = useMacTransparentWindow()
-  const mainRegionClassName = isMacTransparentWindow
-    ? 'bg-(--shell-minimal-conversation-translucent)'
-    : 'bg-(--shell-minimal-conversation-surface)'
 
   const resolvedTopBar =
     topRightTool || topBarCenter ? (
@@ -105,7 +99,7 @@ export default function ConversationShell({
       <QuickPanelProvider>
         <ConversationTopBarPortalProvider>
           <ChatAppShell
-            mainRegionClassName={transparentNavigation ? mainRegionClassName : undefined}
+            mainRegionClassName={transparentNavigation ? 'bg-(--shell-minimal-conversation-surface)' : undefined}
             mainHeader={renderMainHeader?.(resolvedTopBar)}
             pane={pane}
             paneOpen={paneOpen}
@@ -156,7 +150,6 @@ const ConversationShellTopBar = ({
   const presentationState = useOptionalRightPanelState()
   const maximized = (presentationState?.presentationMaximized ?? false) || bottomPaneMaximized
   const open = presentationState?.presentationOpen ?? false
-  const minimalHome = useIsMinimalHome()
   const shouldShowTopRightTool = !maximized && (!open || showTopRightToolWhenPaneOpen)
   return (
     <ConversationTopBarLayout
@@ -167,10 +160,7 @@ const ConversationShellTopBar = ({
             <div
               data-conversation-shell-topbar-right
               data-navbar-right-occupant
-              className={cn(
-                'z-20 flex h-(--navbar-height) shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]',
-                minimalHome && '[--muted-foreground:var(--foreground)]'
-              )}>
+              className="z-20 flex h-(--navbar-height) shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
               {topRightTool}
             </div>
             <div data-conversation-shell-right-spacer aria-hidden="true" className="w-2 shrink-0" />

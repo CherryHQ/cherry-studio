@@ -1,105 +1,139 @@
 // @vitest-environment jsdom
-import { runInNewContext } from 'node:vm'
-
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
+import { parsePageCall } from '@cherrystudio/plugin-sdk/server'
+
 import labels from '../src/locales/en-us.json'
-import html from '../src/page.html?raw'
-import type { GitHubAdapter } from '../src/server/githubAdapter'
-import { createReviewSurfaces } from '../src/server/surfaces'
+import { pageContract } from '../src/server/pageContract'
+import { makeIssueDetail, makePrDetail, makePrItem } from '../src/ui/__tests__/reviewModel'
+import { openPage } from './pageFixture'
 
-const item = { nameWithOwner: 'demo/app', number: 31, title: '🐈 + storage & sync' }
+const title = '🐈 + storage & sync'
+const item = (n: number, subject: string) => makePrItem(n, { title: subject })
 
-async function open(route: 'issues' | 'inbox', list: (input: { query?: string }) => Promise<unknown>) {
-  const provider = createReviewSurfaces(
-    {
-      getAuthStatus: async () => ({ installed: true, authenticated: true, host: 'github.com', username: 'alice' }),
-      listAccountIssues: list,
-      listAccountPullRequests: list
-    } as unknown as GitHubAdapter,
-    async () => [],
-    { 'en-us': labels }
-  )
-  const fetch = async (url: string) => {
-    const query = new URL(url, 'https://page.invalid').searchParams.get('query') ?? undefined
-    const data = await provider.readPage!({ route, query, target: {}, locale: 'en-us' }, new AbortController().signal)
-    return Response.json({ route, locale: 'en-us', data })
+it('accepts page reads but rejects a cache override even for an untyped caller', async () => {
+  const target = { owner: 'CherryHQ', repo: 'cherry-studio', number: 42 }
+  const queries = {
+    'auth.status': {},
+    'inbox.list': { query: 'widgets' },
+    'inbox.detail': target,
+    'inbox.diff': target,
+    'issues.list': { query: 'bug' },
+    'issues.detail': target,
+    'pr.artifacts': { ...target, host: 'github.com', credential: 'current' }
   }
-  const page = new DOMParser().parseFromString(html, 'text/html')
-  runInNewContext(page.querySelector('script[type=module]')!.textContent, {
-    document: page,
-    fetch,
-    location: { reload: () => {} },
-    URLSearchParams,
-    AbortController,
-    setTimeout,
-    clearTimeout
+  for (const [method, input] of Object.entries(queries)) {
+    await expect(parsePageCall(pageContract, { method, input })).resolves.toMatchObject({ method, input })
+    await expect(parsePageCall(pageContract, { method, input: { ...input, force: true } })).rejects.toThrow()
+  }
+})
+
+function listPage(
+  route: 'inbox' | 'issues',
+  list: (input: { query?: string }) => Promise<unknown>,
+  links: () => string[] = () => []
+) {
+  const viewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+  return openPage(route, { account: 'github.com::alice' }, async (url, intent) => {
+    if (url !== '/model') throw new Error('Unexpected command')
+    const { method, input } = await parsePageCall(pageContract, intent)
+    switch (method) {
+      case 'auth.status':
+        return { installed: true, authenticated: true, host: 'github.com', username: 'alice' }
+      case 'inbox.list':
+      case 'issues.list':
+        return {
+          ...viewer,
+          counts: { authored: 1, assigned: 0, mentioned: 0, review_requested: 0 },
+          ...((await list(input)) as object)
+        }
+      case 'inbox.detail':
+        return { ...makePrDetail(input.number), linkedSessionIds: links() }
+      case 'issues.detail':
+        return makeIssueDetail(input.number)
+      case 'list.view':
+        return null
+      default:
+        throw new Error('Unexpected query: ' + method)
+    }
   })
-  await vi.waitFor(() => expect(page.querySelector('main')?.getAttribute('aria-busy')).toBe('false'))
-  return page
 }
 
-it.each([{ items: [] }, { items: [item] }])(
-  'distinguishes partial inbox results from an empty inbox (%#)',
+it.each([[], [item(31, title)]].map((items) => ({ items })))(
+  'keeps a partial inbox distinct from an empty one (%#)',
   async ({ items }) => {
-    const page = await open('inbox', async () => ({
+    listPage('inbox', async () => ({
       items,
       partialFailures: [{ category: 'review_requested', message: 'private diagnostic' }]
     }))
-    expect(page.body.textContent).toContain(labels['inbox.category.review_requested'])
-    expect(page.body.textContent).not.toContain('private diagnostic')
-    expect(page.body.textContent).not.toContain(labels['inbox.empty'])
-    expect(page.querySelectorAll('article')).toHaveLength(items.length)
+    const warning = await screen.findByTestId('github-pr-partial-warning')
+    expect(warning.textContent).toContain(labels['inbox.category.review_requested'])
+    expect(document.body.textContent).not.toContain('private diagnostic')
+    expect(screen.queryByText(labels['inbox.empty'])).toBeNull()
+    expect(screen.queryAllByRole('button', { name: /storage & sync/ })).toHaveLength(items.length)
   }
 )
 
 it.each(['issues', 'inbox'] as const)(
-  'queries %s before the result limit and keeps the query on refresh',
+  'queries %s beyond the first page and keeps the query on refresh',
   async (route) => {
-    const first = Array.from({ length: 30 }, (_, i) => ({ ...item, number: i + 1, title: 'Other' }))
     let matches = 0
-    const page = await open(route, async ({ query }) => ({
-      items: query === item.title ? [{ ...item, title: item.title + ++matches }] : first
+    const row = (n: number, text: string) =>
+      route === 'issues' ? { ...makeIssueDetail(n, { title: text }), id: 'I' + n, commentsCount: 0 } : item(n, text)
+    const view = listPage(route, async ({ query }) => ({
+      items:
+        query === title ? [row(31, title + ++matches)] : Array.from({ length: 30 }, (_, i) => row(i + 1, 'Other ' + i)),
+      totalCount: 31
     }))
-    expect(page.querySelectorAll('article')).toHaveLength(30)
-    const search = page.querySelector('input')!
-    search.value = item.title
-    search.dispatchEvent(new Event('input'))
-    await vi.waitFor(() => expect(page.body.textContent).toContain(item.title + '1'))
-    page.querySelector('header button')!.dispatchEvent(new MouseEvent('click'))
-    await vi.waitFor(() => expect(page.body.textContent).toContain(item.title + '2'))
-    expect(page.querySelector('input')!.value).toBe(item.title)
+    await screen.findByText('Other 29')
+    const input = screen.getByPlaceholderText<HTMLInputElement>(
+      labels[route === 'issues' ? 'issues.search_placeholder' : 'inbox.search_placeholder']
+    )
+    fireEvent.change(input, { target: { value: title } })
+    await screen.findByText(title + '1')
+    fireEvent.click(screen.getAllByRole('button', { name: labels['common.refresh'] })[0])
+    await screen.findByText(title + '2')
+    act(() => view.invalidate())
+    await screen.findByText(title + '3')
+    expect(input.value).toBe(title)
   }
 )
 
-it('retries a failed model read inside the attached page', async () => {
-  let ready = false
-  const page = await open('issues', async () => {
-    if (!ready) throw new Error('unavailable')
-    return { items: [item] }
-  })
-  ready = true
-  page.querySelector('button')!.dispatchEvent(new MouseEvent('click'))
-  await vi.waitFor(() => expect(page.body.textContent).toContain(item.title))
+it('retries a failed list read without leaving the page', async () => {
+  const list = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValue({ items: [item(1, title)] })
+  listPage('inbox', list)
+  fireEvent.click(await screen.findByText(labels['common.refresh']))
+  await screen.findByText(title)
 })
 
 it('ignores an older search that finishes after the user clears the field', async () => {
-  const earlier = Promise.withResolvers<{ items: (typeof item)[] }>()
-  const started = Promise.withResolvers<void>()
-  const page = await open('issues', async ({ query }) => {
-    if (!query) return { items: [] }
-    started.resolve()
-    return earlier.promise
-  })
-  const search = page.querySelector('input')!
-  const refresh = page.querySelector('header button')!
-  search.value = 'older'
-  refresh.dispatchEvent(new MouseEvent('click'))
-  await started.promise
-  search.value = ''
-  refresh.dispatchEvent(new MouseEvent('click'))
-  await vi.waitFor(() => expect(page.body.textContent).toContain(labels['issues.empty']))
-  earlier.resolve({ items: [item] })
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  expect(page.body.textContent).not.toContain(item.title)
+  const pending = Promise.withResolvers<{ items: unknown[] }>()
+  const list = vi.fn(async ({ query }: { query?: string }) => (query ? pending.promise : { items: [] }))
+  listPage('issues', list)
+  const search = await screen.findByPlaceholderText(labels['issues.search_placeholder'])
+  await screen.findByText(labels['issues.empty'])
+  fireEvent.change(search, { target: { value: 'older' } })
+  await waitFor(() => expect(list).toHaveBeenCalledWith(expect.objectContaining({ query: 'older' })))
+  fireEvent.change(search, { target: { value: '' } })
+  await screen.findByText(labels['issues.empty'])
+  await act(async () => pending.resolve({ items: [{ ...makeIssueDetail(1, { title }), id: 'i', commentsCount: 0 }] }))
+  expect(screen.queryByText(title)).toBeNull()
+})
+
+it('reflects a session linked in a second window after the detail is invalidated', async () => {
+  const links: string[] = []
+  const view = listPage(
+    'inbox',
+    async () => ({ items: [item(7, title)], totalCount: 1 }),
+    () => [...links]
+  )
+  await screen.findByRole('heading', { name: 'Pull Request 7' })
+  expect(screen.queryByTestId('github-pr-agent-session-count')).toBeNull()
+  links.push('s')
+  act(() => view.invalidate())
+  expect((await screen.findByTestId('github-pr-agent-session-count')).textContent).toBe('1')
 })

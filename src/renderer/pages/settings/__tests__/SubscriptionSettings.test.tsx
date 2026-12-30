@@ -292,6 +292,8 @@ describe('SubscriptionSettings', () => {
       expect(await screen.findByText('settings.subscription.load_failed')).toBeInTheDocument()
       expect(screen.queryByText('settings.subscription.loading')).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: /common.retry/ })).toBeEnabled()
+      // The failure state shows after the first attempt; a click before the automatic retry would let that retry load.
+      await waitFor(() => expect(receiptFixture.interrupted).toBe(0))
 
       requestMock.mockImplementation((route: string) =>
         route === 'test.fixture.plans' ? Promise.resolve(paidPlans('Cherry Plus')) : Promise.resolve()

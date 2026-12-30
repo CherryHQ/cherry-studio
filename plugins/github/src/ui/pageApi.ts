@@ -1,0 +1,47 @@
+import i18next from 'i18next'
+
+import type { PluginNotificationInput } from '@cherrystudio/plugin-sdk/api'
+import type { PluginPage } from '@cherrystudio/plugin-sdk/page'
+import { definePage } from '@cherrystudio/plugin-sdk/page/react'
+import { getToastUtilities } from '@cherrystudio/ui'
+
+import { isPageRead } from '../pageCalls'
+import type { GitHubPageContract, GitHubModel } from '../server/pageContract'
+
+async function setup(page: PluginPage<GitHubModel>) {
+  const github = page.client<GitHubPageContract>(isPageRead)
+  const toast = getToastUtilities()
+  const i18n = i18next.createInstance()
+  const [lng] = Intl.getCanonicalLocales(page.locale)
+  await i18n.init({
+    lng,
+    fallbackLng: false,
+    keySeparator: false,
+    interpolation: { escapeValue: false },
+    resources: { [lng]: { translation: page.data.labels } }
+  })
+  return {
+    github,
+    translation: { t: (key: string, vars?: Record<string, unknown>): string => i18n.t(key, vars) },
+    windowApi: {
+      notify({ level, title, description }: PluginNotificationInput) {
+        toast[level === 'warn' ? 'warning' : level]({ title, description })
+      },
+      async openExternalUrl(url: string) {
+        await github.window.openUrl({ url })
+      }
+    }
+  }
+}
+
+export const { Page: GitHubPage, usePage: useGitHubPage, usePageInvalidation } = definePage(setup)
+
+export function usePluginTranslation() {
+  return useGitHubPage().translation
+}
+export function useGitHubClient() {
+  return useGitHubPage().github
+}
+export function useWindow() {
+  return useGitHubPage().windowApi
+}

@@ -2,8 +2,8 @@ import { UriTemplate } from '@modelcontextprotocol/client'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpResourceTemplate as Template } from '@cherrystudio/protocol/domain/mcp'
 import { Alert, Button, Input, Label } from '@cherrystudio/ui'
-import type { McpResourceTemplate as Template } from '@shared/types/mcp'
 
 import McpResourcePreview from './McpResourcePreview'
 

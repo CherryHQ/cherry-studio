@@ -65,6 +65,7 @@ export async function readOfficialDisplay({
       shortDescription: manifest.description || undefined,
       logoDataUrl: artwork['icon.svg']
     },
+    hostAccess: [...manifest.extension.hostAccess],
     artwork
   }
 }

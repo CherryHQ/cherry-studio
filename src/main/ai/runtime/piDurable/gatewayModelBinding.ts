@@ -71,6 +71,16 @@ export const PI_TOOL_IMAGE_RESIZE = {
   maxBytes: Math.ceil(PI_TOOL_IMAGE_MAX_RAW_BYTES / 3) * 4
 } as const
 
+/** Resolve the effective serving endpoint for Pi Durable (prefers Anthropic Messages over Chat Completions). */
+export function resolvePiModelEndpoint(provider: Provider, model: Model) {
+  const preferredEndpoint =
+    model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
+    model.endpointTypes.includes(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+      ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      : undefined
+  return { ...resolveEffectiveEndpoint(provider, model, preferredEndpoint), preferredEndpoint }
+}
+
 /** Native Pi protocols target Cherry's internal gateway; Cherry retains provider credentials and billing. */
 export async function createPiGatewayModelBinding(
   input: BindingInput,
@@ -99,12 +109,7 @@ export async function createPiGatewayModelBinding(
         : `Model "${getRawModelId(model)}" on provider "${provider.id}"`
     throw createLocalError(`${target} cannot be routed through the internal gateway for pi agents`)
   }
-  const preferredEndpoint =
-    model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
-    model.endpointTypes.includes(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
-      ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES
-      : undefined
-  const { endpointType } = resolveEffectiveEndpoint(provider, model, preferredEndpoint)
+  const { endpointType, preferredEndpoint } = resolvePiModelEndpoint(provider, model)
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
   const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? 'openai-completions'
   const gateway = application.get('ApiGatewayService')

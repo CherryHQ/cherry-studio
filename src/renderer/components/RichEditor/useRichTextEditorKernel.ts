@@ -137,6 +137,8 @@ export function useRichTextEditorKernel({
   const [manager] = useState(() => new KernelEditorManager(optionsRef, immediatelyRender !== false))
   useLayoutEffect(() => {
     manager.cancelDestroy()
+  }, [manager])
+  useLayoutEffect(() => {
     optionsRef.current = options
   })
   const activity = use(ActivityLifecycleContext)

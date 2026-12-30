@@ -15,10 +15,14 @@ function assertIsolatedHost(): Plugin {
     generateBundle() {
       if (
         [...this.getModuleIds()].some(
-          (id) => id.includes('/plugins/github/') || id.includes('/@cherrystudio/plugin-github/')
+          (id) =>
+            id.includes('/plugins/github/') ||
+            id.includes('/@cherrystudio/plugin-github/') ||
+            ((id.includes('/plugins/vcs/') || id.includes('/@cherrystudio/plugin-vcs/')) &&
+              !id.includes('/src/contract/'))
         )
       )
-        this.error('Expected an isolated host without GitHub modules')
+        this.error('Expected an isolated host without Git or GitHub implementations')
     }
   }
 }

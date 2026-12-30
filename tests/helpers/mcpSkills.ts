@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { Server } from '@modelcontextprotocol/server'
 
-import type { McpSkill } from '../../src/shared/types/mcpSkills'
+import type { McpSkill } from '@cherrystudio/protocol/domain/mcp'
 
 /** A real protocol peer shared by wire, host and Electron acceptance tests. */
 export function createMcpSkillsFixture() {

@@ -5,12 +5,15 @@ import semver from 'semver'
 import * as z from 'zod'
 
 import { application } from '@application'
+import type { PluginMcpChanges } from '@data/services/McpServerService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
 import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
 import { loggerService } from '@logger'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 
+import { applyPluginMcpProjectionTx } from '../../projection/mcpProjector'
 import { officialRoot, packagePath, readPayload } from './installed'
 import { readOfficialJson } from './manifest'
 import type { OfficialPluginClient, VerifiedPackage } from './OfficialPluginClient'
@@ -28,7 +31,11 @@ const pendingPath = (id: string) => AbsoluteFilePathSchema.parse(join(officialRo
 
 export interface PreparedOfficialPlugin {
   /** Synchronously expose a healthy private registration after the installation commit. */
-  publish(): void
+  publish(serverIds: ReadonlyMap<string, string>): void
+  readonly mcpKeys: readonly string[]
+  /** An unknown resource owner cannot participate in a live replacement. */
+  switchState?(): 'live' | 'busy' | 'restart'
+  setWorkerApproval?(expiresAt: number): boolean
   /** Revoke calls before awaiting the drain. Disposal must be retryable. */
   dispose(): Promise<void>
 }
@@ -64,17 +71,19 @@ async function finish(row: InstalledPlugin, change: Pending) {
   await rm(pendingPath(row.id), { force: true })
 }
 
-// The manager serializes calls per ID. Only candidates found at startup may enter trial in this process.
+// The manager serializes calls per ID. Execution history survives disable, uninstall and service restart.
 export class OfficialActivation {
   private readonly live = new Map<string, PreparedOfficialPlugin>()
-  private readonly deferred = new Map<string, Pending>()
+  private readonly executed = new Map<string, { digest: string; tracked: boolean }>()
   private readonly restartRequired = new Set<string>()
+  private readonly draining = new Map<string, Promise<void>>()
   private readonly faulted = new Set<string>()
   private readonly generations = new Map<string, number>()
 
   constructor(
     private readonly client: OfficialPluginClient,
-    private readonly prepare: PrepareOfficialPlugin
+    private readonly prepare: PrepareOfficialPlugin,
+    private readonly retire: (id: string) => void
   ) {}
 
   state(id: string) {
@@ -92,10 +101,7 @@ export class OfficialActivation {
       this.faulted.add(row.id)
       throw error
     })
-    if (change) {
-      if (row.digest === change.candidate || change.phase === 'trial') await finish(row, change)
-      else this.deferred.set(row.id, change)
-    }
+    if (change && (row.digest === change.candidate || change.phase === 'trial')) await finish(row, change)
     if (row.installState === 'installed-enabled') await this.enable(row)
   }
 
@@ -113,7 +119,6 @@ export class OfficialActivation {
       (pkg) => {
         if (
           pkg.archive.digest !== expected ||
-          pkg.archive.manifest.extension.contributes ||
           (change
             ? change.grant !== pkg.release.capabilityDigest
             : row.sourceUrl !== pkg.release.assetUrl || row.commitSha !== pkg.release.sourceSha)
@@ -125,48 +130,121 @@ export class OfficialActivation {
     )
   }
 
+  timing(row: InstalledPlugin, version: string, digest: string) {
+    if (row.installState !== 'installed-enabled') return 'disabled'
+    return this.switchState(row, version, digest)
+  }
+
+  private switchState(row: InstalledPlugin, version: string, digest: string): 'live' | 'busy' | 'restart' {
+    const { id } = row
+    const previous = this.executed.get(id)
+    if (this.restartRequired.has(id) || this.faulted.has(id)) return 'restart'
+    if (!previous) return 'live'
+    if (
+      previous.digest !== row.digest ||
+      !previous.tracked ||
+      !this.client.approves(id, row.version, row.digest, 'live') ||
+      !this.client.approves(id, version, digest, 'live')
+    )
+      return 'restart'
+    const running = this.live.get(id)
+    return running ? (running.switchState?.() ?? 'restart') : 'live'
+  }
+
   async revalidate(row: InstalledPlugin) {
-    if (!this.live.has(row.id)) return
+    const running = this.live.get(row.id)
+    if (!running) return false
     try {
-      await this.inspect(row, undefined, () => {})
+      return await this.inspect(
+        row,
+        undefined,
+        (pkg) => running.setWorkerApproval?.(pkg.approval?.worker ? pkg.archive.expiresAt * 1000 : 0) ?? false
+      )
     } catch {
       await this.disable(row.id)
       this.faulted.add(row.id)
+      return true
     }
+  }
+
+  async applyUpdate(row: InstalledPlugin) {
+    const { id } = row
+    if (row.installState !== 'installed-enabled' || !this.live.has(id)) return row
+    const pending = await readPending(row)
+    if (!pending || pending.phase !== 'approved' || pending.base !== row.digest)
+      throw new Error('Missing approved update')
+    await this.revalidate(row)
+    if (!this.live.has(id) || this.switchState(row, pending.version, pending.candidate) !== 'live') return row
+    // Recheck after the last await. dispose fences dispatch synchronously in the very same turn.
+    const next = await this.inspect(row, pending, (pkg) => {
+      if (!pkg.approval?.live || this.switchState(row, pending.version, pending.candidate) !== 'live') return
+      return { drain: this.disable(id) }
+    })
+    if (!next) return row
+    this.retire(id)
+    try {
+      await next.drain
+    } catch (error) {
+      this.restartRequired.add(id)
+      throw error
+    }
+    return this.enable(row)
   }
 
   async enable(row: InstalledPlugin) {
     const { id } = row
+    if (this.restartRequired.has(id)) throw new Error('Restart required after failed plugin trial')
     if (this.live.has(id)) {
       if (this.faulted.has(id)) throw new Error('Previous registration is still draining')
       await this.revalidate(row)
       if (!this.live.has(id)) throw new Error('Installed release unavailable')
       return row
     }
-    if (this.restartRequired.has(id)) throw new Error('Restart required after failed plugin trial')
+    const previous = this.executed.get(id)
+    if (previous && previous.digest !== row.digest) throw new Error('Restart required after changing installations')
     let change: Pending | undefined
     let enteredTrial = false
     let prepared: PreparedOfficialPlugin | undefined
     let committed: InstalledPlugin | undefined
     try {
-      const pending = this.deferred.get(id)
-      if (pending && !(await this.client.needsCatalogRefresh())) {
+      const pending = await readPending(row)
+      if (
+        pending &&
+        pending.phase === 'approved' &&
+        pending.base === row.digest &&
+        this.switchState(row, pending.version, pending.candidate) === 'live' &&
+        !(await this.client.needsCatalogRefresh())
+      ) {
         await writePending(id, { ...pending, phase: 'trial' })
         change = pending
-        this.deferred.delete(id)
       }
       const verified = await this.inspect(row, change, (pkg) => pkg)
       this.client.signal.throwIfAborted()
-      // Once the base can execute, only a new process may retry the on-disk candidate.
-      if (pending && !change) this.deferred.delete(id)
+      if (
+        change &&
+        previous &&
+        (!verified.approval?.live || this.switchState(row, change.version, change.candidate) !== 'live')
+      )
+        throw new Error('Live replacement approval changed')
       const generation = (this.generations.get(id) ?? 0) + 1
       this.generations.set(id, generation)
       enteredTrial = !!change
+      this.executed.set(id, { digest: verified.archive.digest, tracked: false })
       prepared = await this.prepare(verified, this.client.signal, generation)
       this.client.signal.throwIfAborted()
+      const projections = prepared.mcpKeys.map((key) => ({
+        key,
+        name: `${id} / ${key}`,
+        type: 'inMemory' as const
+      }))
+      let changes: PluginMcpChanges | undefined
+      const serverIds = new Map<string, string>()
       // Health checks may overlap revocation or local tampering. Re-read before publishing.
-      committed = await this.inspect(row, change, (pkg) =>
-        application.get('DbService').withWriteTx((tx) => {
+      committed = await this.inspect(row, change, (pkg) => {
+        if (change && previous && (!pkg.approval?.live || !this.client.approves(id, row.version, row.digest, 'live')))
+          throw new Error('Live replacement approval changed')
+        prepared?.setWorkerApproval?.(pkg.approval?.worker ? pkg.archive.expiresAt * 1000 : 0)
+        return application.get('DbService').withWriteTx((tx) => {
           this.client.signal.throwIfAborted()
           const base = pluginInstallationService.getByIdTx(tx, id)
           if (
@@ -176,7 +254,7 @@ export class OfficialActivation {
             base.installState !== row.installState
           )
             throw new Error('Installation changed during activation')
-          return pluginInstallationService.upsertTx(tx, {
+          const installation = pluginInstallationService.upsertTx(tx, {
             id,
             source: 'official',
             sourceUrl: pkg.release.assetUrl,
@@ -185,16 +263,31 @@ export class OfficialActivation {
             digest: pkg.archive.digest,
             installState: 'installed-enabled'
           })
+          changes = applyPluginMcpProjectionTx(tx, id, projections, true)
+          for (const component of pluginComponentService.listByPluginAndKindTx(tx, id, 'mcp')) {
+            if (component.targetId) serverIds.set(component.componentKey, component.targetId)
+          }
+          return installation
         })
-      )
+      })
       this.live.set(id, prepared)
-      prepared.publish()
+      prepared.publish(serverIds)
+      if (changes && (serverIds.size || changes.removed.length)) {
+        await application
+          .get('McpRuntimeService')
+          .reconcilePluginServers(id, changes)
+          .catch((error) => logger.warn('Failed to reconcile hosted MCP servers', { id, error }))
+      }
+      this.executed.set(id, {
+        digest: committed.digest,
+        tracked: (prepared.switchState?.() ?? 'restart') !== 'restart'
+      })
       this.faulted.delete(id)
       return committed
     } catch (error) {
       this.faulted.add(id)
       // Native code may already have run. Disabling the plugin cannot make loading the base version safe.
-      if (enteredTrial && !committed) this.restartRequired.add(id)
+      if (enteredTrial) this.restartRequired.add(id)
       if (prepared) {
         this.live.set(id, prepared)
         await this.disable(id)
@@ -211,16 +304,28 @@ export class OfficialActivation {
     const live = this.live.get(id)
     if (live) {
       this.faulted.add(id)
-      await live.dispose()
-      this.live.delete(id)
+      const timeout = Promise.withResolvers<never>()
+      const timer = setTimeout(() => {
+        this.restartRequired.add(id)
+        timeout.reject(new Error('Plugin cleanup timed out'))
+      }, 10_000)
+      try {
+        let task = this.draining.get(id)
+        if (!task) {
+          const execution = this.executed.get(id)
+          if (execution && live.switchState?.() === 'restart') execution.tracked = false
+          task = live.dispose().finally(() => this.draining.delete(id))
+          this.draining.set(id, task)
+        }
+        await Promise.race([task, timeout.promise])
+        this.live.delete(id)
+      } finally {
+        clearTimeout(timer)
+      }
     } else {
       await application.get('PluginRegistryService').retrySetupCleanup(id)
     }
     this.faulted.delete(id)
-  }
-
-  forgetUninstalled(id: string) {
-    this.deferred.delete(id)
   }
 
   async stop() {

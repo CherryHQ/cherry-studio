@@ -21,6 +21,7 @@ import {
   CHERRY_SERVICE_TIER_HEADER,
   DEFAULT_TIMEOUT
 } from '@main/ai/constants'
+import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
 import {
   type AgentNotificationContext,
   resolveAgentNotificationContext,
@@ -103,13 +104,13 @@ interface ClaudeCodeRouteFacts {
     haiku: string
   }
   /**
-   * Whether the primary model accepts dynamically-loaded tool declarations — the mechanism behind
+   * Whether all effective model slots accept dynamically-loaded tool declarations — the mechanism behind
    * the SDK's ToolSearch, which Cherry defaults to `ENABLE_TOOL_SEARCH=auto`
    * (settingsBuilder). False means `mergeRuntimeSettings` must force that env var to `false`
    * (deleting falls back to the CLI enabled default), or providers that reject the injected
    * blocks (Moonshot's Anthropic endpoint on non-K3 models) fail every turn with
-   * `400 Invalid request: tokenization failed`. Computed from the effective connection
-   * model in `deriveRouteFacts`, not `agent.model` — a per-turn connection can override it.
+   * `400 Invalid request: tokenization failed`. Computed in `deriveRouteFacts` after
+   * captured-connection and external-cli pinning.
    */
   toolSearchCompatible: boolean
   supportsDocuments: boolean
@@ -489,7 +490,7 @@ async function deriveConnectionConfigFromSnapshot(
     disabledTools: [...(agent.disabledTools ?? [])].sort(),
     hideFileWriteTools: agent.configuration?.permission_mode === 'plan',
     knowledgeBaseIds,
-    mcp: materialized?.mcp ?? deriveMcpDefinitionFacts(agent.mcps),
+    mcp: materialized?.mcp ?? deriveMcpDefinitionFacts(agent.id, agent.mcps),
     notificationContext
   }
   const rebuildFactFingerprints = Object.fromEntries(
@@ -515,13 +516,18 @@ async function deriveConnectionConfigFromSnapshot(
 }
 
 /** Server definitions and connected metadata; never starts client connections. */
-function deriveMcpDefinitionFacts(mcpIds: string[] | null | undefined, snapshots?: McpServerSnapshotMap): unknown[] {
+function deriveMcpDefinitionFacts(
+  agentId: string,
+  mcpIds: string[] | null | undefined,
+  snapshots?: McpServerSnapshotMap
+): unknown[] {
   return [...(mcpIds ?? [])].sort().map((mcpId) => {
     const server = snapshots ? snapshots.get(mcpId) : mcpServerService.findByIdOrName(mcpId)
     if (!server) return { mcpId, missing: true }
     return {
       mcpId,
       id: server.id,
+      mount: hostedRegistration(server)?.mountKey(agentId),
       isActive: server.isActive,
       name: server.name,
       instructions: application.get('McpRuntimeService').getConnectedServerInstructions(server.id) ?? null,
@@ -663,7 +669,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     selectedKnowledgeBaseIds,
     {
       route: toConnectionRouteFacts(route),
-      mcp: deriveMcpDefinitionFacts(agent.mcps, mcpServerSnapshots),
+      mcp: deriveMcpDefinitionFacts(agent.id, agent.mcps, mcpServerSnapshots),
       skills: settings.skills ?? [],
       // Agent data is the first additional directory; the remaining entries are the skill scope.
       skillRoots: settings.additionalDirectories?.slice(1) ?? [],
@@ -748,7 +754,8 @@ function resolveClaudeCodeThinkingOptions(
   const encoded = encodeReasoningInvocation(invocation)
 
   return {
-    effort: encoded.effort as Options['effort'] | undefined,
+    // Keep CLI default effort owned by Claude Code unless the user chose a tier.
+    effort: invocation.selection === 'default' ? undefined : (encoded.effort as Options['effort'] | undefined),
     thinking: encoded.thinking as Options['thinking'] | undefined
   }
 }
@@ -821,12 +828,10 @@ function deriveRouteFacts(
     precomputedRefs ?? resolveRouteModelRefs(primaryProvider, primaryModel, primaryModelId, planModel, smallModel)
   const { primary: primaryRef, opus: opusRef, sonnet: sonnetRef, haiku: haikuRef } = refs
 
-  // ToolSearch is gated on the *primary* model only: it is the only one that can emit ToolSearch
-  // calls, and every dynamically-loaded tool declaration lands in the shared conversation the
-  // primary model must parse. Sub-models are pinned to the primary whenever they differ from
-  // `agent.model` (see `pinSubModelsToPrimary`), so keying on the primary never misses a
-  // per-turn model override.
-  const toolSearchCompatible = supportsDynamicallyLoadedTools(primaryRef.apiModelId)
+  // The CLI shares one ToolSearch policy across all effective slots, including sub-agents.
+  const toolSearchCompatible = [primaryRef, opusRef, sonnetRef, haikuRef].every((ref) =>
+    supportsDynamicallyLoadedTools(ref.apiModelId)
+  )
 
   // Subscription login cannot serve another provider or authenticate against the internal gateway.
   // Pin incompatible background slots to the primary instead of exporting subscription credentials.
