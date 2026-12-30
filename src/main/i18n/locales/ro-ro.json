@@ -188,6 +188,7 @@
   "command_approval.inline-interpreter": "Executarea codului inline al interpretorului",
   "command_approval.mass-process-termination": "Încheierea mai multor procese",
   "command_approval.outside-workspace-move": "Mutarea sau redenumirea fișierelor din afara directorului de lucru",
+  "command_approval.outside-workspace-overwrite": "Ar putea suprascrie fișiere din afara directorului de lucru",
   "command_approval.package-publish": "Publicarea unui pachet",
   "command_approval.permanent-deletion": "Ștergere definitivă",
   "command_approval.permission_required": "Această comandă necesită aprobare.",

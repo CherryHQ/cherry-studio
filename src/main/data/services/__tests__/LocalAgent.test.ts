@@ -1,5 +1,4 @@
-import '@data/services/AgentGlobalSkillService'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -12,6 +11,7 @@ import { agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -19,6 +19,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { createAgent } from '@main/ai/agents/createAgent'
+import { computeLocalAgentProfileSignature } from '@main/ai/agentSession/localContext'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -454,5 +455,202 @@ describe('local agents on migrated SQLite', () => {
       sourceModelId: undefined,
       sourceModelViaGateway: undefined
     })
+  })
+
+  it('merges per-agent env_vars into config, injects SOUL.md memory snapshot, and appends reply language', async () => {
+    const agent = await createAgent({
+      type: 'local',
+      name: 'ACP Full Parity Test',
+      model: null,
+      instructions: 'Base instructions.',
+      localRuntime: {
+        enabled: true,
+        executableOverride: process.execPath,
+        nativeModel: 'native-fallback',
+        args: [],
+        env: { PROVIDER_ENV: 'from-provider', SHARED_ENV: 'provider' }
+      },
+      configuration: {
+        env_vars: { AGENT_ENV: 'from-agent', SHARED_ENV: 'agent' },
+        language: 'English'
+      }
+    })
+    const agentDir = path.join(directory, agent.id)
+    await mkdir(agentDir, { recursive: true })
+    await writeFile(path.join(agentDir, 'SOUL.md'), 'Always speak concisely.', 'utf8')
+    const session = agentSessionService.create({
+      name: 'Full Parity',
+      agentId: agent.id,
+      workspace: { type: 'system' }
+    })
+
+    const get = application.getContainer().get.bind(application.getContainer())
+    using existingSpy = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) => {
+      if (name === 'PreferenceService') {
+        return { get: (key: string) => (key === 'agent.language' ? null : undefined) }
+      }
+      return get(name as Parameters<typeof get>[0])
+    }) as typeof application.getExisting)
+    using getSpy = vi.spyOn(application, 'get').mockImplementation(((name: string) => {
+      if (name === 'PreferenceService') {
+        return { get: (key: string) => (key === 'agent.language' ? null : undefined) }
+      }
+      return get(name as Parameters<typeof get>[0])
+    }) as typeof application.get)
+
+    const acpDriver = await import('@main/ai/runtime/acp/acpDriver')
+    let capturedPrompt: string | { mode: 'append' | 'override'; text: string } | undefined
+    let capturedConfig: LocalAgentConfiguration | undefined
+    using connectSpy = vi.spyOn(acpDriver, 'connect').mockImplementation(async (input, config) => {
+      capturedPrompt = input.systemPrompt
+      capturedConfig = config
+      return {} as never
+    })
+
+    const driver = new LocalRuntimeDriver()
+    await driver.connect({ sessionId: session.id, agentId: agent.id, modelId: `runtime:${agent.id}` })
+
+    expect(connectSpy).toHaveBeenCalledTimes(1)
+    expect(existingSpy).toHaveBeenCalled()
+    expect(getSpy).toHaveBeenCalled()
+    expect(capturedConfig?.env).toMatchObject({
+      PROVIDER_ENV: 'from-provider',
+      AGENT_ENV: 'from-agent',
+      SHARED_ENV: 'agent'
+    })
+    expect(typeof capturedPrompt).toBe('string')
+    expect(capturedPrompt).toContain('Base instructions.')
+    expect(capturedPrompt).toContain('<agent_identity>')
+    expect(capturedPrompt).toContain('Always speak concisely.')
+    expect(capturedPrompt).toContain('By default, respond in English.')
+  })
+
+  it('refreshes the current Cherry skill list on reconnect even after the last skill is detached', async () => {
+    const base = await createAgent(request())
+    const agent = await createAgent({
+      ...request(),
+      name: 'Dispatch',
+      localRuntime: { ...config, providerId: base.localRuntime!.providerId },
+      configuration: { local_profile: true }
+    })
+    const skill = agentGlobalSkillService.insert({
+      name: 'Dispatch handbook',
+      folderName: 'dispatch-guide',
+      contentHash: 'dispatch-v1',
+      source: 'local'
+    })
+    const skillDirectory = path.join(directory, skill.folderName)
+    await mkdir(skillDirectory)
+    await writeFile(path.join(skillDirectory, 'SKILL.md'), 'Use gate 17 for dispatch.')
+    const session = agentSessionService.create({ name: 'Handover', agentId: agent.id, workspace: { type: 'system' } })
+    agentSessionMessageService.saveMessage({
+      sessionId: session.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Use the dispatch guide.' }] } }
+    })
+
+    const codex = await import('@main/ai/runtime/codex/codexDriver')
+    const shell = await import('@main/utils/shellEnv')
+    using env = vi.spyOn(shell, 'getRawShellEnv')
+    env.mockResolvedValue({})
+    using connect = vi.spyOn(codex, 'connect').mockResolvedValue({} as never)
+    const driver = new LocalRuntimeDriver()
+    const reconnect = async (isEnabled: boolean) => {
+      agentService.updateAgent(agent.id, { skillUpdates: [{ skillId: skill.id, isEnabled }] })
+      await driver.connect({ sessionId: session.id, agentId: agent.id, modelId: `runtime:${agent.id}` })
+      return connect.mock.lastCall?.[0].systemPrompt
+    }
+
+    const attached = await reconnect(true)
+    expect(attached).toContain('Dispatch handbook')
+    expect(attached).toContain('dispatch-guide')
+    expect(attached).not.toContain('gate 17')
+    const detached = await reconnect(false)
+    expect(detached).toContain('[]')
+    expect(detached).not.toContain('Dispatch handbook')
+    expect(detached).not.toContain('dispatch-guide')
+  })
+
+  it('invalidates computeLocalAgentProfileSignature when local profile fields change', async () => {
+    const { agentGlobalSkillTable } = await import('@data/db/schemas/agentGlobalSkill')
+    const { knowledgeBaseTable } = await import('@data/db/schemas/knowledge')
+    const { mcpServerTable } = await import('@data/db/schemas/mcpServer')
+
+    const base = await createAgent({
+      type: 'local',
+      name: 'Signature Base',
+      model: null,
+      localRuntime: { presetId: 'codex', enabled: true, args: [], env: {} }
+    })
+    const custom = await createAgent({
+      type: 'local',
+      name: 'Signature Test',
+      model: null,
+      instructions: 'Initial prompt.',
+      localRuntime: { providerId: base.localRuntime!.providerId, presetId: 'codex', enabled: true },
+      configuration: { local_profile: true }
+    })
+
+    database.db
+      .insert(agentGlobalSkillTable)
+      .values({
+        id: 'sig-skill-1',
+        name: 'Sig Skill',
+        description: 'Tracks signature',
+        folderName: 'sig-skill',
+        source: 'local',
+        contentHash: 'hash-1',
+        isEnabled: true
+      })
+      .run()
+    database.db
+      .insert(mcpServerTable)
+      .values({
+        id: 'sig-mcp-1',
+        name: 'GitHub',
+        type: 'streamableHttp',
+        baseUrl: 'https://example.com/mcp',
+        isActive: true
+      })
+      .run()
+    database.db
+      .insert(knowledgeBaseTable)
+      .values({
+        id: 'sig-kb-1',
+        name: 'Docs',
+        status: 'completed',
+        chunkSize: 1000,
+        chunkOverlap: 200,
+        orderKey: 'a0'
+      })
+      .run()
+
+    const sig0 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig0).not.toBe('')
+
+    agentService.updateAgent(custom.id, { instructions: 'Updated prompt.' })
+    const sig1 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig1).not.toBe(sig0)
+
+    agentService.updateAgent(custom.id, { mcps: ['sig-mcp-1'] })
+    const sig2 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig2).not.toBe(sig1)
+
+    agentService.updateAgent(custom.id, { skillUpdates: [{ skillId: 'sig-skill-1', isEnabled: true }] })
+    const sig3 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig3).not.toBe(sig2)
+
+    agentService.updateAgent(custom.id, { knowledgeBaseIds: ['sig-kb-1'] })
+    const sig4 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig4).not.toBe(sig3)
+
+    agentService.updateAgent(custom.id, { disabledTools: ['mcp__web-search__web_search'] })
+    const sig5 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig5).not.toBe(sig4)
+
+    agentService.updateAgent(custom.id, {
+      configuration: { env_vars: { MY_VAR: '1' }, language: 'English' }
+    })
+    const sig6 = computeLocalAgentProfileSignature(custom.id)
+    expect(sig6).not.toBe(sig5)
   })
 })
