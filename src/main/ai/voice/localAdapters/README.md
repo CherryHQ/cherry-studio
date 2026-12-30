@@ -46,6 +46,15 @@ never returned. The decoder stores no files, so abort leaves no derived disk sta
 See [the fixture provenance](./__tests__/fixtures/README.md) and
 [dependency notices](./NOTICE.txt). Keep the notices in the packaged application.
 
+Only Apple System ASR declares `InstallLocale`, and the system helper downloads a
+language asset only for an explicit `install_asr_assets` request. VoiceSessionService
+sends that request in two ways. An explicit installation runs as a voice session, so a
+recording start aborts it. A background preparation (`ai.transcription.asset.prepare`)
+runs outside sessions and the operation lease: it installs the one language the
+recognition target resolves to, never blocks or yields to recording or playback, and
+stops only with the service. Both share one installation per model and language, and
+the preparation state is published under `feature.voice.recognition.locale_preparations`.
+
 `qwen3Asr` converts validated PCM16 WAV samples into 16 kHz Float32 PCM, preserving byte
 view offsets, and sends them to the existing ASR inference service. It creates no scratch
 files. It also adapts mono 16 kHz PCM streams to full-text revisions through the same ASR queue. MLX platform support is shared with Qwen3-TTS in
