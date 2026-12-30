@@ -19,7 +19,8 @@ import { SCAN_LEVELS, type ErrorLogScan, type LogRecord, type ScanLevel } from '
  * pattern prefix so large log lines cannot multiply into unbounded diagnostic state.
  */
 export const MAX_SCAN_RECORDS = 20_000
-const STAGED_APP_LOG_NAME = /^logs\/app\.\d{4}-\d{2}-\d{2}\.log(?:\.\d+)?$/
+/** Staged log sources are archived as `logs/<file name>`; the file name carries the rotation form. */
+const LOG_ARCHIVE_PREFIX = 'logs/'
 const MAX_CREDENTIAL_MATCH_CHARS = 256
 const MAX_DETAIL_CHARS = 8 * 1024
 /** Comfortably above the longest stack seen in the reference corpus (2.8K), so anchors survive. */
@@ -192,6 +193,18 @@ export async function collectErrorLogRecords(
   return { records, unparsedLineCount, skippedFileCount, truncated }
 }
 
+/**
+ * Whether a staged archive entry is one of the rotating application logs.
+ * The production parser owns the naming rules, so both the current size-rotated shards
+ * (`app.<date>.N.log`) and the legacy `app.<date>.log.N` files older builds left on disk are
+ * scanned. A name regex here has to duplicate that grammar and silently drops whichever form it
+ * forgets, which is how current rotated shards escaped the credential scan.
+ */
+function isStagedAppLog(archiveName: string): boolean {
+  if (!archiveName.startsWith(LOG_ARCHIVE_PREFIX)) return false
+  return parseLogFileName(archiveName.slice(LOG_ARCHIVE_PREFIX.length))?.family === 'app'
+}
+
 export async function collectCredentialLogRecords(
   sources: readonly StagedSource[]
 ): Promise<{ records: LogRecord[]; scannedRecordCount: number; truncated: boolean }> {
@@ -200,7 +213,7 @@ export async function collectCredentialLogRecords(
   let truncated = false
 
   for (const source of sources) {
-    if (source.kind !== 'logs' || !STAGED_APP_LOG_NAME.test(source.archiveName)) continue
+    if (source.kind !== 'logs' || !isStagedAppLog(source.archiveName)) continue
 
     let lineNumber = 0
     const lines = createInterface({ input: createReadStream(source.path), crlfDelay: Infinity })

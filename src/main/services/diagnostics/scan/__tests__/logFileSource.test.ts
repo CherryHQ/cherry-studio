@@ -351,11 +351,11 @@ describe('collectCredentialLogRecords', () => {
     await rm(stageDir, { recursive: true, force: true })
   })
 
-  async function stagedLog(lines: string[]): Promise<StagedSource> {
-    const filePath = path.join(stageDir, 'app.2026-08-20.log')
+  async function stagedLog(lines: string[], archiveName = 'logs/app.2026-08-20.log'): Promise<StagedSource> {
+    const filePath = path.join(stageDir, archiveName.replaceAll('/', '-'))
     await writeFile(filePath, lines.join(''))
     return {
-      archiveName: 'logs/app.2026-08-20.log',
+      archiveName,
       bytes: Buffer.byteLength(lines.join('')),
       kind: 'logs',
       malformedLineCount: 0,
@@ -402,6 +402,60 @@ describe('collectCredentialLogRecords', () => {
     const result = await collectCredentialLogRecords([source])
 
     expect(result.scannedRecordCount).toBe(1)
+    expect(result.records).toHaveLength(0)
+  })
+
+  it('scans current size-rotated shards named app.<date>.N.log', async () => {
+    const source = await stagedLog(
+      [
+        logLine({
+          timestamp: localTimestamp(now),
+          level: 'info',
+          message: 'provider request failed',
+          context: { apiKey: 'abcdefghijklmnopqrstuvwx' }
+        })
+      ],
+      'logs/app.2026-08-20.1.log'
+    )
+
+    const result = await collectCredentialLogRecords([source])
+
+    expect(result.scannedRecordCount).toBe(1)
+    expect(result.records).toHaveLength(1)
+  })
+
+  it('scans legacy shards named app.<date>.log.N', async () => {
+    const source = await stagedLog(
+      [
+        logLine({
+          timestamp: localTimestamp(now),
+          level: 'info',
+          message: 'provider request failed',
+          context: { apiKey: 'abcdefghijklmnopqrstuvwx' }
+        })
+      ],
+      'logs/app.2026-08-20.log.1'
+    )
+
+    const result = await collectCredentialLogRecords([source])
+
+    expect(result.scannedRecordCount).toBe(1)
+    expect(result.records).toHaveLength(1)
+  })
+
+  it('skips error-family and non-log staged entries', async () => {
+    const credentialLine = logLine({
+      timestamp: localTimestamp(now),
+      level: 'info',
+      message: 'provider request failed',
+      context: { apiKey: 'abcdefghijklmnopqrstuvwx' }
+    })
+    const errorLog = await stagedLog([credentialLine], 'logs/app-error.2026-08-20.1.log')
+    const trace = await stagedLog([credentialLine], 'traces/renderer/trace.jsonl')
+
+    const result = await collectCredentialLogRecords([errorLog, trace])
+
+    expect(result.scannedRecordCount).toBe(0)
     expect(result.records).toHaveLength(0)
   })
 })
