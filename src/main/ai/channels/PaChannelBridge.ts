@@ -345,13 +345,17 @@ export class PaChannelBridge {
         onCoordinatorApprovalsChanged(() => {
           void this.syncApprovals()
         }),
-        agentService.onAgentUpdated(({ agentId, updates }) => {
-          if (updates.configuration && this.isGlobalPaChannelAgent(agentId)) {
-            queueMicrotask(() => {
-              void this.syncOutputs()
-            })
-          }
-        })
+        ...(typeof agentService.onAgentUpdated === 'function'
+          ? [
+              agentService.onAgentUpdated(({ agentId, updates }) => {
+                if (updates.configuration && this.isGlobalPaChannelAgent(agentId)) {
+                  queueMicrotask(() => {
+                    void this.syncOutputs()
+                  })
+                }
+              })
+            ]
+          : [])
       )
     }
     if (!this.runtimeSubscribed) {

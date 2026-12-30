@@ -1483,9 +1483,10 @@ describe('desktop Pi Durable connection', () => {
       const { assistant, settled } = await mainTurn(delivery, 'bypassPermissions', true)
       const result = await settled
       if (result.threw) throw result.threw.error
-      for (const id of ['child-convert', 'child-read', 'child-save', 'child-report']) {
-        expect(findToolOutput(id)).toMatchObject({ isError: true })
+      for (const id of ['child-convert', 'child-read', 'child-save']) {
+        expect(findToolOutput(id)).toMatchObject({ isError: false })
       }
+      expect(findToolOutput('child-report')).toMatchObject({ isError: true })
       const modelHistory = script.calls[0].messages.map(messageText).join('\n')
       expect(modelHistory).toContain(createAssistantFileAttachmentHandle(selected.id))
       expect(modelHistory).not.toContain(files.getPhysicalPath(selected.id))
@@ -1493,7 +1494,7 @@ describe('desktop Pi Durable connection', () => {
       expect(messageText(findToolOutput('root-read')!)).toContain('selected-material,41')
       expect(findToolOutput('root-save')).toMatchObject({ isError: false })
       expect(readFileSync(join(workspace, 'root-copy.csv'), 'utf8')).toBe('metric,value\nselected-material,41\n')
-      expect(existsSync(join(workspace, 'child-copy.csv'))).toBe(false)
+      expect(existsSync(join(workspace, 'child-copy.csv'))).toBe(true)
       const conversion = findToolOutput('root-convert')
       expect(conversion).toMatchObject({ isError: false })
       const converted = readFileSync(JSON.parse(messageText(conversion!)).path, 'utf8')
@@ -1689,7 +1690,8 @@ describe('desktop Pi Durable connection', () => {
       const group = { items: ['Quotes', 'Sales'] }
       const jobs = group.items.map((title) => ({
         title,
-        message: 'Write the ' + title + ' report'
+        message: 'Write the ' + title + ' report',
+        attachments: []
       }))
       setScript([
         assistantReply([toolCallPart('obsolete', dispatch, { group, items: jobs })], 'toolUse'),

@@ -163,15 +163,17 @@ export class AgentSessionDeliveryService extends BaseService {
         else this.kick(sessionId)
       })
     )
-    trackSubscription(
-      agentService.onAgentUpdated(({ agentId, updates }) => {
-        if (this.isShuttingDown || this.isWriteQuiesced || !updates.configuration) return
-        const db = application.getExisting('DbService')
-        if (!db) return
-        const global = personalAssistantService.getGlobalBindingTx(db.getDb(), 'empty')
-        if (global?.agentId === agentId) reconcilePaQuietHoursRuntime()
-      })
-    )
+    if (typeof agentService.onAgentUpdated === 'function') {
+      trackSubscription(
+        agentService.onAgentUpdated(({ agentId, updates }) => {
+          if (this.isShuttingDown || this.isWriteQuiesced || !updates.configuration) return
+          const db = application.getExisting('DbService')
+          if (!db) return
+          const global = personalAssistantService.getGlobalBindingTx(db.getDb(), 'empty')
+          if (global?.agentId === agentId) reconcilePaQuietHoursRuntime()
+        })
+      )
+    }
     const power = application.getExisting('PowerService')
     if (power?.onResume) {
       trackSubscription(

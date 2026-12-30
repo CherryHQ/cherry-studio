@@ -739,7 +739,8 @@ describe('Personal Assistant command and approval boundaries', () => {
       input
     )
     const delivery = agentSessionMessageService.getSessionMessage(sessionId, deliveryId)
-    expect(JSON.stringify(delivery.data.parts)).not.toContain(uploadId ? join(root, 'selected') : root)
+    expect(JSON.stringify(delivery.data.parts)).not.toContain(join(root, 'selected'))
+    expect(JSON.stringify(delivery.data.parts)).not.toContain(join(directory, 'selected'))
     const turn = crypto.randomUUID()
     insertAgentSessionMessages(dbh.db, {
       id: turn,

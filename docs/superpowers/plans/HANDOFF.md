@@ -2,7 +2,7 @@
 
 **目标是让用户在一个地方交办、追问、纠正和收取成果。** Cherry 已经能在会话间通信。PA 负责在用户离开或切换项目后，仍能定位负责这件工作的会话、保存未完责任、把结果送回原入口。用户不需要自己跟踪每条会话。详见[原始方向评审](https://github.com/CherryHQ/cherry-studio/pull/28345#pullrequestreview-6393469564)和[产品答复](https://github.com/CherryHQ/cherry-studio/pull/28345#issuecomment-7841836712)。
 
-当前评审入口为 [#29973](https://github.com/CherryHQ/cherry-studio/pull/29973)，集成分支为 `integration/pa-main`。先读[三项工程职责](2026-12-16-personal-assistant-technical-design.md#pa-engineering-principles)和[M3 执行边界](2026-12-16-personal-assistant-technical-design.md#pa-agent-owned-comparison)。文件入口和引用以[方案 C](2026-12-16-personal-assistant-technical-design.md#pa-composer-files)为准，其他范围与待验项见[合并前复核](2026-12-16-personal-assistant-technical-design.md#pa-premerge-review)。下文历次集成记录保留各自的验证基线。
+当前唯一评审入口为 10 层实现 Stack（底层 [#31093](https://github.com/CherryHQ/cherry-studio/pull/31093) 至栈顶 [#31100](https://github.com/CherryHQ/cherry-studio/pull/31100)，对应 Spec PR [#28345](https://github.com/CherryHQ/cherry-studio/pull/28345)；旧集成栈 [#29973](https://github.com/CherryHQ/cherry-studio/pull/29973)–[#30701](https://github.com/CherryHQ/cherry-studio/pull/30701) 仅保留作历史基线追溯）。先读[三项工程职责](2026-12-16-personal-assistant-technical-design.md#pa-engineering-principles)和[M3 执行边界](2026-12-16-personal-assistant-technical-design.md#pa-agent-owned-comparison)。文件入口和引用以[方案 C](2026-12-16-personal-assistant-technical-design.md#pa-composer-files)为准，其他范围与待验项见[合并前复核](2026-12-16-personal-assistant-technical-design.md#pa-premerge-review)。下文历次集成记录保留各自的验证基线。
 
 本轮[职责审计与 Composer 调研](2026-12-25-personal-assistant-engineering-review.md)列出三项已复现的非 M3 问题。输入框按[方案 B](2026-12-16-personal-assistant-technical-design.md#pa-agent-composer)推进，普通会话和 PA 共用 AgentComposer，保留各自的提交、配置与命令边界。
 
