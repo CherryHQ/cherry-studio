@@ -18,6 +18,61 @@ type ProviderCatalogModule = typeof providerCatalogNs
 type ProviderLoadersModule = typeof providerLoadersNs
 type ModelLoadersModule = typeof modelLoadersNs
 
+declare const __CHERRY_EXTERNAL_UI_ICONS__: boolean | undefined
+
+type UiIconsRuntime = {
+  Fragment: unknown
+  jsx: (...args: unknown[]) => unknown
+  jsxs: (...args: unknown[]) => unknown
+  useId: () => string
+  Avatar: unknown
+  AvatarFallback: unknown
+  cn: (...args: unknown[]) => string
+}
+
+type UiIconsRuntimeHost = typeof globalThis & {
+  __APP_UI_ICONS_BASE_URL__?: string
+  __CHERRY_UI_ICONS_RUNTIME__?: UiIconsRuntime
+}
+
+let externalRuntimePromise: Promise<void> | undefined
+
+function ensureExternalIconsRuntime(): Promise<void> {
+  const host = globalThis as UiIconsRuntimeHost
+  if (host.__CHERRY_UI_ICONS_RUNTIME__) return Promise.resolve()
+  externalRuntimePromise ??= Promise.all([
+    import('react'),
+    import('react/jsx-runtime'),
+    import('../primitives/avatar'),
+    import('../../lib/utils')
+  ])
+    .then(([reactMod, jsxRuntime, avatar, utils]) => {
+      host.__CHERRY_UI_ICONS_RUNTIME__ = {
+        Fragment: jsxRuntime.Fragment,
+        jsx: jsxRuntime.jsx as (...args: unknown[]) => unknown,
+        jsxs: jsxRuntime.jsxs as (...args: unknown[]) => unknown,
+        useId: reactMod.useId,
+        Avatar: avatar.Avatar,
+        AvatarFallback: avatar.AvatarFallback,
+        cn: utils.cn as (...args: unknown[]) => string
+      }
+    })
+    .catch((error) => {
+      externalRuntimePromise = undefined
+      throw error
+    })
+  return externalRuntimePromise
+}
+
+async function loadExternalIconsEntry<T>(entryFile: string): Promise<T> {
+  await ensureExternalIconsRuntime()
+  const baseUrl = (globalThis as UiIconsRuntimeHost).__APP_UI_ICONS_BASE_URL__
+  if (!baseUrl) {
+    throw new Error('Missing __APP_UI_ICONS_BASE_URL__ for external UI icons')
+  }
+  return (await import(/* @vite-ignore */ `${baseUrl}${entryFile}`)) as T
+}
+
 let providerCatalogModule: ProviderCatalogModule | undefined
 let providerCatalogPromise: Promise<ProviderCatalogModule> | undefined
 let providerLoadersPromise: Promise<ProviderLoadersModule> | undefined
@@ -55,7 +110,12 @@ function loadCachedIcon(cacheKey: string, load: () => Promise<CompoundIcon>): Pr
 function loadProviderCatalogModule(): Promise<ProviderCatalogModule> {
   if (providerCatalogPromise) return providerCatalogPromise
 
-  const promise = import('./providers/catalog')
+  const loadModule =
+    typeof __CHERRY_EXTERNAL_UI_ICONS__ !== 'undefined' && __CHERRY_EXTERNAL_UI_ICONS__
+      ? loadExternalIconsEntry<ProviderCatalogModule>('provider-catalog.mjs')
+      : import('./providers/catalog')
+
+  const promise = loadModule
     .then((module) => {
       providerCatalogModule = module
       for (const [key, icon] of Object.entries(module.PROVIDER_ICON_CATALOG)) {
@@ -72,12 +132,20 @@ function loadProviderCatalogModule(): Promise<ProviderCatalogModule> {
 }
 
 function loadProviderLoadersModule(): Promise<ProviderLoadersModule> {
-  providerLoadersPromise ??= import('./providers/loaders')
+  if (typeof __CHERRY_EXTERNAL_UI_ICONS__ !== 'undefined' && __CHERRY_EXTERNAL_UI_ICONS__) {
+    providerLoadersPromise ??= loadExternalIconsEntry<ProviderLoadersModule>('provider-loaders.mjs')
+  } else {
+    providerLoadersPromise ??= import('./providers/loaders')
+  }
   return providerLoadersPromise
 }
 
 function loadModelLoadersModule(): Promise<ModelLoadersModule> {
-  modelLoadersPromise ??= import('./models/loaders')
+  if (typeof __CHERRY_EXTERNAL_UI_ICONS__ !== 'undefined' && __CHERRY_EXTERNAL_UI_ICONS__) {
+    modelLoadersPromise ??= loadExternalIconsEntry<ModelLoadersModule>('model-loaders.mjs')
+  } else {
+    modelLoadersPromise ??= import('./models/loaders')
+  }
   return modelLoadersPromise
 }
 

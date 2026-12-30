@@ -326,4 +326,9 @@ describe('computeHeadTailExcerpt', () => {
     const content = 'a\nb\nc'
     expect(computeHeadTailExcerpt(content, 0, 0)).toEqual({ head: '', tail: '', totalChars: 5, totalLines: 3 })
   })
+
+  it('keeps the complete line at an exact tail boundary', () => {
+    const content = 'AAAA\nBBBB\nCCCC'
+    expect(computeHeadTailExcerpt(content, 0, 9).tail).toBe('BBBB\nCCCC')
+  })
 })

@@ -3,7 +3,17 @@ import type { FC } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Button, Checkbox, Dialog, DialogContent, DialogFooter, DialogTitle, ScrollArea } from '@cherrystudio/ui'
+import {
+  Alert,
+  Button,
+  Checkbox,
+  ControlRow,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+  ScrollArea
+} from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
 import { toast } from '@renderer/services/toast'
@@ -273,10 +283,11 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({ appVersion, onB
                 size: formatFileSize(sourceSelection.inspectResult?.sourceLimitBytes ?? 50 * 1024 * 1024)
               })}
             </p>
-            <label className="flex cursor-pointer items-center gap-3 text-sm">
-              <Checkbox checked={consent} onCheckedChange={(checked) => setConsent(checked === true)} />
+            <ControlRow
+              className="gap-3"
+              control={<Checkbox checked={consent} onCheckedChange={(checked) => setConsent(checked === true)} />}>
               <span>{t('settings.about.diagnostics.privacy.consent')}</span>
-            </label>
+            </ControlRow>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => handleConfirmationOpenChange(false)}>

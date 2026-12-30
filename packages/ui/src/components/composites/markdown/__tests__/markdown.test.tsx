@@ -303,20 +303,21 @@ describe('Markdown (static)', () => {
   })
 
   it.each([
-    ['', null],
-    ['?v=1', null],
-    ['#symbol', null],
-    ['//cdn.example/x.png', '/x.png'],
-    ['./images%2Fx.png', '/images%2Fx.png'],
-    ['./images%5Cx.png', '/images%5Cx.png'],
-    [' ./x.png', null],
-    ['./x.png ', '/x.png'],
-    ['./x\n.png', '/x.png']
-  ])('leaves unsupported destination %j on the existing hardening path', (src, expected) => {
+    '',
+    '?v=1',
+    '#symbol',
+    '//cdn.example/x.png',
+    './images%2Fx.png',
+    './images%5Cx.png',
+    ' ./x.png',
+    './x.png ',
+    './x\n.png'
+  ])('does not turn an unsupported destination %j into a loadable image', (src) => {
     const { container } = render(
       <Markdown id="unsupported-relative" preserveRelativeImageSrcs>{`<img alt="diagram" src="${src}">`}</Markdown>
     )
-    expect(container.querySelector('img')?.getAttribute('src') ?? null).toBe(expected)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.textContent).toBe('diagram')
   })
 
   it('preserves sanitized images without trusting author markers or unsafe attributes', () => {

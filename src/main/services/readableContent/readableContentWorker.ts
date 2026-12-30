@@ -4,6 +4,8 @@ import { Readability } from '@mozilla/readability'
 import { JSDOM } from 'jsdom'
 import TurndownService from 'turndown'
 
+import { clampSurrogateBoundary } from '@shared/utils/text'
+
 import { applyTableRules } from '../../utils/htmlToMarkdown'
 
 const SAFE_JSDOM_URL = 'http://localhost/'
@@ -13,6 +15,7 @@ export type ReadableContentWorkerInput =
       readonly format: 'markdown'
       readonly inputKind: 'html'
       readonly source: string
+      readonly baseUrl?: string
     }
   | {
       readonly format: 'preview'
@@ -68,7 +71,7 @@ function formatPreview(text: string, maxLength: number): string {
   cleaned = cleaned.replace(/[-—–_=+]{3,}/g, ' ')
   cleaned = cleaned.replace(/[￥$€£¥%@#&*^()[\]{}<>~`'"\\|/_.]+/g, '')
   cleaned = cleaned.replace(/\s+/g, ' ').trim()
-  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength)}...` : cleaned
+  return cleaned.length > maxLength ? `${cleaned.slice(0, clampSurrogateBoundary(cleaned, maxLength))}...` : cleaned
 }
 
 if (!parentPort) {
@@ -82,7 +85,9 @@ try {
   let content = input.source
 
   if (input.inputKind === 'html') {
-    const dom = new JSDOM(input.source, { url: SAFE_JSDOM_URL })
+    // Readability makes relative links absolute against the document URL.
+    const url = input.format === 'markdown' && input.baseUrl ? input.baseUrl : SAFE_JSDOM_URL
+    const dom = new JSDOM(input.source, { url })
 
     try {
       const article = new Readability(dom.window.document).parse()

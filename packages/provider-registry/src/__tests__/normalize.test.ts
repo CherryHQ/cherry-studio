@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   colonVariantTagToHyphen,
   expandKnownPrefixes,
+  foldModelAliases,
   normalizeModelId,
   normalizeVersionSeparators,
   stripBedrockRevision,
@@ -55,6 +56,13 @@ describe('stripDateSnapshot', () => {
   it('does NOT strip a 6/8-digit suffix with an invalid month/day', () => {
     expect(stripDateSnapshot('foo-202413')).toBe('foo-202413') // month 24/13 invalid
     expect(stripDateSnapshot('foo-250001')).toBe('foo-250001') // month 00 invalid
+  })
+
+  it('does NOT strip a date suffix with day 00', () => {
+    expect(stripDateSnapshot('foo-20250100')).toBe('foo-20250100')
+    expect(stripDateSnapshot('foo-2025-01-00')).toBe('foo-2025-01-00')
+    expect(stripDateSnapshot('foo-250100')).toBe('foo-250100')
+    expect(stripDateSnapshot('foo-0100')).toBe('foo-0100')
   })
 
   it('build canonicalizer and runtime resolver agree on dated ids', () => {
@@ -160,6 +168,20 @@ describe('normalizeModelId — spelling variants collapse to one canonical', () 
     expect(normalizeModelId('hunyuan-turbos-20250226')).toBe(canonical)
     expect(normalizeModelId('hunyuan-turbos-20250716')).toBe(canonical)
     expect(normalizeModelId('claude-sonnet-4-5-20250929')).toBe(normalizeModelId('claude-sonnet-4-5'))
+  })
+
+  it('folds the AI Studio gemini-4-helium alias onto gemini-helium', () => {
+    expect(normalizeModelId('gemini-4-helium')).toBe('gemini-helium')
+    expect(normalizeModelId('google/gemini-4-helium')).toBe('gemini-helium')
+    expect(normalizeModelId('models/gemini-4-helium')).toBe('gemini-helium')
+  })
+
+  it('does not read inherited Object.prototype properties as aliases', () => {
+    expect(foldModelAliases('constructor')).toBe('constructor')
+    expect(foldModelAliases('__proto__')).toBe('__proto__')
+    expect(normalizeModelId('constructor')).toBe('constructor')
+    expect(normalizeModelId('org/constructor')).toBe('constructor')
+    expect(normalizeModelId('constructor', { keepParameterSize: true })).toBe('constructor')
   })
 
   it('the default (size-agnostic) key still collapses sizes for fuzzy matching', () => {

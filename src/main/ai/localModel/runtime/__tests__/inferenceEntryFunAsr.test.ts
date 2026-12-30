@@ -9,9 +9,14 @@ import { CPU_LOCAL_INFERENCE_PROFILE } from '../inferenceAcceleration'
 import { loadInferenceEntries } from './inferenceEntryHarness'
 
 // Mirrors the observed metadata_props layout of the pinned FunASR Nano artifacts:
-// StringStringEntryProto key followed by a 0x12 length-prefixed ASCII value.
+// StringStringEntryProto 0x0a length-prefixed key followed by a 0x12 length-prefixed ASCII value.
 const metadataEntry = (key: string, value: string) =>
-  Buffer.concat([Buffer.from(key, 'latin1'), Buffer.from([0x12, value.length]), Buffer.from(value, 'latin1')])
+  Buffer.concat([
+    Buffer.from([0x0a, key.length]),
+    Buffer.from(key, 'latin1'),
+    Buffer.from([0x12, value.length]),
+    Buffer.from(value, 'latin1')
+  ])
 
 let appPath: string
 let modelsDir: string

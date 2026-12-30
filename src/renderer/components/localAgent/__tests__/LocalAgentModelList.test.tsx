@@ -243,6 +243,40 @@ describe('local agent model search', () => {
     expect(onSelect).toHaveBeenCalledWith('gateway')
   })
 
+  it('closes the picker only after selecting the current model succeeds', async () => {
+    const user = userEvent.setup()
+    let finishSelection!: (success: boolean) => void
+    const onSelect = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishSelection = resolve
+          })
+      )
+    render(
+      <LocalAgentModelSelector
+        trigger={<button type="button">Models</button>}
+        models={[{ id: 'native', name: 'Native model' }]}
+        value="native"
+        loaded
+        onLoad={async () => {}}
+        onSelect={onSelect}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Models' }))
+    const selected = screen.getByRole('option', { name: 'Native model', selected: true })
+    await user.click(selected)
+    expect(onSelect).toHaveBeenCalledWith('native')
+    expect(screen.getByRole('listbox')).toBeVisible()
+    await user.click(selected)
+    expect(onSelect).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('listbox')).toBeVisible()
+    finishSelection(true)
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+  })
+
   it('keeps the active gateway option available to the search field during keyboard navigation', async () => {
     const user = userEvent.setup()
     const onSelect = vi.fn(async () => true)
@@ -339,6 +373,11 @@ describe('local agent model search', () => {
       />
     )
     await user.click(screen.getByRole('button', { name: 'Models' }))
+    expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
+    const filterToggle = screen.getByTestId('model-selector-filter-toggle')
+    expect(filterToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(filterToggle)
+    expect(filterToggle).toHaveAttribute('aria-expanded', 'true')
     const filterBar = screen.getByTestId('model-selector-filter-tags')
     const vision = within(filterBar).getByRole('button', { name: '视觉', pressed: false })
     await user.tab()
@@ -348,9 +387,65 @@ describe('local agent model search', () => {
     expect(screen.getByRole('option', { name: 'Native model' })).toBeVisible()
     expect(screen.getByRole('option', { name: 'Kimi VL' })).toBeVisible()
     expect(screen.queryByRole('option', { name: 'DeepSeek R1' })).not.toBeInTheDocument()
+    await user.click(filterToggle)
+    expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
+    expect(within(filterToggle).getByText('1')).toBeInTheDocument()
+    await user.click(filterToggle)
+    const expandedVision = within(screen.getByTestId('model-selector-filter-tags')).getByRole('button', {
+      name: '视觉',
+      pressed: true
+    })
+    expandedVision.focus()
     await user.keyboard(' ')
-    expect(vision).toHaveAttribute('aria-pressed', 'false')
+    expect(expandedVision).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByRole('option', { name: 'DeepSeek R1' })).toBeVisible()
-    expect(screen.getByRole('option', { name: 'Kimi VL' })).toBeVisible()
+  })
+  it('shows native and gateway models together and searches across providers', async () => {
+    const user = userEvent.setup()
+    render(
+      <LocalAgentModelSelector
+        trigger={<button type="button">Models</button>}
+        models={[
+          { id: 'native', name: 'Native Alpha', source: 'native' },
+          { id: 'gw-a', name: 'Gateway A', source: 'gateway', group: 'Provider A' },
+          { id: 'gw-b', name: 'Gateway B', source: 'gateway', group: 'Provider B' }
+        ]}
+        loaded
+        onLoad={async () => {}}
+        onSelect={async () => true}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Models' }))
+    expect(screen.getByRole('option', { name: 'Native Alpha' })).toBeVisible()
+    expect(screen.getByRole('option', { name: 'Gateway A' })).toBeVisible()
+    expect(screen.getByRole('option', { name: 'Gateway B' })).toBeVisible()
+
+    await user.type(screen.getByRole('textbox'), 'Alpha')
+    expect(screen.getByRole('option', { name: 'Native Alpha' })).toBeVisible()
+    expect(screen.queryByRole('option', { name: 'Gateway A' })).not.toBeInTheDocument()
+  })
+
+  it('keeps keyboard navigation in view for large catalogs', async () => {
+    const user = userEvent.setup()
+    render(
+      <LocalAgentModelSelector
+        trigger={<button type="button">Models</button>}
+        models={Array.from({ length: 100 }, (_, index) => ({
+          id: `native-${index}`,
+          name: `Native model ${index}`,
+          source: 'native'
+        }))}
+        value="native-0"
+        loaded
+        onLoad={async () => {}}
+        onSelect={async () => true}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Models' }))
+    await user.keyboard('{PageDown}{ArrowDown}')
+    const search = screen.getByRole('textbox')
+    expect(search).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: 'Native model 13' }).id)
   })
 })

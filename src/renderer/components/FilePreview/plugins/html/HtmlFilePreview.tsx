@@ -12,6 +12,7 @@ import HtmlPreviewFrame, {
   HTML_PREVIEW_RESTRICTED_SANDBOX
 } from '@renderer/components/CodeBlockView/HtmlPreviewFrame'
 import { WebviewBrowser } from '@renderer/components/WebviewBrowser'
+import { readTextFile } from '@renderer/utils/file'
 import { getFilePreviewExtension } from '@renderer/utils/filePreview'
 import { FILE_EDIT_MAX_SIZE_BYTES } from '@shared/types/file'
 import { WEBVIEW_ANNOTATION_LIMITS } from '@shared/types/webviewAnnotation'
@@ -179,7 +180,7 @@ export default function HtmlFilePreview({
           return
         }
 
-        const content = await window.api.fs.readText(filePath)
+        const content = await readTextFile(filePath, { detectEncoding: true })
         // Reload the restricted document even when only its referenced resources changed.
         if (!cancelled) setLoadState({ status: 'ready', content, refreshKey })
       } catch (error) {

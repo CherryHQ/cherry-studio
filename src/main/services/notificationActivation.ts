@@ -6,6 +6,7 @@ import { notificationRecordService } from '@data/services/NotificationRecordServ
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
+import type { NotificationTarget } from '@shared/data/types/notification'
 import type { ConversationNavigationTarget } from '@shared/types/navigation'
 
 import { openNotificationInMainWindow, openRouteInMainWindow } from './mainWindowNavigation'
@@ -16,8 +17,19 @@ export async function activateNotification(id: string): Promise<void> {
   const record = notificationRecordService.getById(id)
   if (!record) throw new Error(t('notification.center.target_unavailable'))
   notificationRecordService.markRead(id)
-  const target = record.target
-  if (!target) return
+  if (!record.target) return
+  await activateNotificationTarget(record.target, { recordId: id, eventKey: record.eventKey })
+}
+
+/** Opens an OS notification target without requiring a notification-center record. */
+export async function activateNotificationTarget(
+  target: NotificationTarget | null | undefined,
+  options: { recordId?: string; eventKey?: string } = {}
+): Promise<void> {
+  if (!target) {
+    application.get('MainWindowService').showMainWindow()
+    return
+  }
   if (target.kind === 'conversation') {
     try {
       const entity =
@@ -39,18 +51,17 @@ export async function activateNotification(id: string): Promise<void> {
       throw new Error(t('notification.center.target_unavailable'))
     }
     let runId = target.runId
-    if (!runId && record.eventKey.startsWith('task-result:')) {
+    if (!runId && options.eventKey?.startsWith('task-result:')) {
       // Older task notifications stored their run ID only in the deduplication key.
       try {
-        const key: unknown = JSON.parse(record.eventKey.slice('task-result:'.length))
+        const key: unknown = JSON.parse(options.eventKey.slice('task-result:'.length))
         if (Array.isArray(key) && key[0] === 'scheduled-task' && typeof key[1] === 'string') runId = key[1]
       } catch {
         // Legacy notifications without a valid run identity still open the task.
       }
     }
-    const search = new URLSearchParams({ notificationId: id })
-    if (runId) search.set('runId', runId)
-    openRouteInMainWindow(`/settings/scheduled-tasks/${encodeURIComponent(target.taskId)}?${search}`)
+    const search = runId ? `?${new URLSearchParams({ runId })}` : ''
+    openRouteInMainWindow(`/settings/scheduled-tasks/${encodeURIComponent(target.taskId)}${search}`)
   } else if (target.kind === 'settings') {
     openRouteInMainWindow(`/settings/${target.tab}`)
   } else if (target.kind === 'knowledge') {
@@ -60,8 +71,12 @@ export async function activateNotification(id: string): Promise<void> {
       throw new Error(t('notification.center.target_unavailable'))
     }
     openRouteInMainWindow(`/app/knowledge?baseId=${encodeURIComponent(target.baseId)}`)
+  } else if (options.recordId) {
+    openNotificationInMainWindow(options.recordId)
+  } else if (target.kind === 'release') {
+    openRouteInMainWindow('/settings/about')
   } else {
-    openNotificationInMainWindow(id)
+    application.get('MainWindowService').showMainWindow()
   }
 }
 

@@ -10,10 +10,7 @@ Cherry Studio 移动版为 Android、iPhone 与 iPad 提供模型对话、智能
 - **从旧版升级**：[旧功能有哪些变化](#从旧版升级先看这些变化)，再按对应教程操作。
 - **遇到错误**：先做[错误检查与 AI 诊断](diagnostics.md)，再按[常见问题](troubleshooting.md)处理。
 
-<div data-mobile-gallery="pair">
-<figure data-mobile-shot="phone"><a href="../assets/mobile/zh/sidebar.webp"><img src="../assets/mobile/zh/sidebar.webp" alt="侧边栏中的功能入口与对话列表"></a><figcaption><p><strong>iPhone</strong> · 从侧边栏进入智能体、绘画、插件、技能和文件</p></figcaption></figure>
-<figure data-mobile-shot="phone"><a href="../assets/mobile/zh/iphone-conversation.webp"><img src="../assets/mobile/zh/iphone-conversation.webp" alt="视觉模型把照片整理成表格的对话示例"></a><figcaption><p><strong>iPhone · 对话示例</strong> · 把照片中的信息整理成表格</p></figcaption></figure>
-</div>
+在手机上，点底部的 **对话** 查看消息，点 **智能体** 管理助手。绘画、插件和文件默认收在 **更多** 里。按[快速开始与底部导航](quick-start.md)中的步骤，可以把常用入口固定到底栏。
 
 ## 当前状态
 

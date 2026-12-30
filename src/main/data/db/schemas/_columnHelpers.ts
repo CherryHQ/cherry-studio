@@ -15,7 +15,7 @@
  *   soft-deleted.
  */
 
-import { type AnySQLiteColumn, index, integer, text } from 'drizzle-orm/sqlite-core'
+import { type AnySQLiteColumn, customType, index, integer, text } from 'drizzle-orm/sqlite-core'
 import { v4 as uuidv4, v7 as uuidv7 } from 'uuid'
 
 /**
@@ -95,3 +95,26 @@ export const scopedOrderKeyIndex =
   ) =>
   (t: T) =>
     index(`${tableName}_${toSnakeCase(scopeColumn)}_order_key_idx`).on(t[scopeColumn], t.orderKey)
+
+/**
+ * Nullable JSON-in-TEXT column whose read path tolerates empty or malformed legacy
+ * text (returning `null` instead of throwing a `SyntaxError` that aborts the entire
+ * query). Normal writes still serialize non-null values with `JSON.stringify`.
+ */
+export const safeJsonText = <T>() =>
+  customType<{ data: T | null; driverData: string | null }>({
+    dataType() {
+      return 'text'
+    },
+    toDriver(value: T | null): string | null {
+      return value === null ? null : JSON.stringify(value)
+    },
+    fromDriver(value: string | null): T | null {
+      if (value === null || value === '') return null
+      try {
+        return JSON.parse(value) as T
+      } catch {
+        return null
+      }
+    }
+  })()

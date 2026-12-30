@@ -76,6 +76,18 @@ describe('diagnose', () => {
     expect(findings.map((finding) => finding.ruleId).sort()).toEqual(['chat-a', 'chat-b', 'chat-frequent'])
   })
 
+  it('keeps surrogate pairs intact when truncating evidence excerpts', () => {
+    const rules = [rule({ id: 'chat-surrogate', anchors: [/boom/] })]
+    const message = `${'m'.repeat(199)}😀 boom`
+    const stack = `${'s'.repeat(119)}🧪 boom\n    at handler (app.ts:1:1)`
+
+    const findings = diagnose([record({ message, stack })], { rules })
+    const excerpt = findings[0].evidence[0].excerpt
+
+    expect(excerpt.isWellFormed()).toBe(true)
+    expect(excerpt).toBe(`${'m'.repeat(199)} | ${'s'.repeat(119)}`)
+  })
+
   it('returns an empty list for empty input', () => {
     expect(diagnose([], { rules: [rule({ id: 'chat-none' })] })).toEqual([])
   })

@@ -52,6 +52,7 @@ export function useSkillMutationsById(id: string) {
   )
 
   const uninstallSkill = useCallback(async (): Promise<void> => {
+    // Main verifies sole ownership atomically under plugin lock before unwrapping single-skill packages.
     const result = await ipcApi.request('skill.uninstall', { skillId: id })
     unwrapSkillResult(result, 'Failed to uninstall skill')
     try {

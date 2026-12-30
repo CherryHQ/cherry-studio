@@ -1,3 +1,5 @@
+import { clampSurrogateBoundary } from '@shared/utils/text'
+
 import type { BrowserRef, SnapshotNode } from '../browserUse'
 import type { CdpAccessibilityNode } from './accessibilityTypes'
 import type { RawSnapshot } from './captureSnapshot'
@@ -23,8 +25,11 @@ const interactiveRoles = new Set([
 ])
 const textRoles = new Set(['heading', 'text', 'statictext', 'img', 'image', 'listitem', 'cell', 'row'])
 const states = new Set(['disabled', 'checked', 'expanded', 'required', 'selected', 'pressed', 'level'])
-const text = (value: unknown, limit = 200) =>
-  typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, limit) : ''
+const text = (value: unknown, limit = 200) => {
+  if (typeof value !== 'string') return ''
+  const normalized = value.replace(/\s+/g, ' ').trim()
+  return normalized.slice(0, clampSurrogateBoundary(normalized, limit))
+}
 
 export function buildSnapshotTree(
   raw: RawSnapshot,

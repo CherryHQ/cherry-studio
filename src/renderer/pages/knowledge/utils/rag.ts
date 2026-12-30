@@ -1,10 +1,9 @@
 import type { UpdateKnowledgeBaseDto } from '@shared/data/api/schemas/knowledges'
-import type { KnowledgeBase } from '@shared/data/types/knowledge'
+import { DEFAULT_KNOWLEDGE_BASE_DOCUMENT_COUNT, type KnowledgeBase } from '@shared/data/types/knowledge'
 
 import type { KnowledgeRagConfigFormValues } from '../types'
 import { parseRequiredInteger } from './validate'
 
-const DEFAULT_KNOWLEDGE_DOCUMENT_COUNT = 6
 const DEFAULT_KNOWLEDGE_THRESHOLD = 0.0
 
 export const createKnowledgeRagConfigFormValues = (base: KnowledgeBase): KnowledgeRagConfigFormValues => ({
@@ -15,7 +14,7 @@ export const createKnowledgeRagConfigFormValues = (base: KnowledgeBase): Knowled
   chunkSeparator: base.chunkSeparator,
   embeddingModelId: base.embeddingModelId,
   rerankModelId: base.rerankModelId ?? null,
-  documentCount: base.documentCount ?? DEFAULT_KNOWLEDGE_DOCUMENT_COUNT,
+  documentCount: base.documentCount ?? DEFAULT_KNOWLEDGE_BASE_DOCUMENT_COUNT,
   threshold: base.threshold ?? DEFAULT_KNOWLEDGE_THRESHOLD
 })
 

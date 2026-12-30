@@ -1,4 +1,4 @@
-import { getRuntimeProvenance } from '@main/services/codeCli'
+import { getRuntimeProvenance } from '@main/services/cliHost'
 import type { runtimeProvenanceRequestSchemas } from '@shared/ipc/schemas/runtimeProvenance'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 

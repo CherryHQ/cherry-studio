@@ -12,7 +12,6 @@ import {
   DialogHeader,
   DialogTitle
 } from '@cherrystudio/ui'
-import { cn } from '@cherrystudio/ui/lib/utils'
 import { LocalModelDownloadProgress } from '@renderer/components/LocalModelDownloadProgress'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
@@ -72,26 +71,25 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, id, description }) => 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
+        size="compact"
         showCloseButton={false}
         // Dismissing mid-download would leave it running with nothing on screen
         // reporting it; Cancel is the only way out, and it actually stops the download.
         closeOnOverlayClick={!downloading}
         overlayClassName="z-[90]"
-        className={cn('confirm-popup z-[90] gap-5 sm:max-w-lg')}
+        className="confirm-popup z-[90]"
         onInteractOutside={(event) => {
           if (downloading) {
             event.preventDefault()
           }
         }}>
-        <DialogHeader className="gap-3">
+        <DialogHeader>
           <div className="flex items-start gap-3">
             <Download className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-            <div className="min-w-0 flex-1">
-              <DialogTitle className="text-base leading-6">{t('knowledge.rag.download_local_model')}</DialogTitle>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <DialogTitle>{t('knowledge.rag.download_local_model')}</DialogTitle>
               <DialogDescription asChild>
-                <div className="wrap-anywhere mt-2 min-w-0 max-w-full text-muted-foreground text-sm leading-5">
-                  {description}
-                </div>
+                <div>{description}</div>
               </DialogDescription>
             </div>
           </div>
@@ -104,7 +102,7 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, id, description }) => 
             {t('common.cancel')}
           </Button>
           {downloading ? null : (
-            <Button onClick={() => void handleDownload()} className="gap-1">
+            <Button variant="emphasis" onClick={() => void handleDownload()} className="gap-1">
               {failed ? <RefreshCw className="size-4" /> : <Download className="size-4" />}
               {t(failed ? 'common.retry' : 'settings.dependencies.localModels.download')}
             </Button>

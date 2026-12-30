@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
+import { useCache } from '@renderer/data/hooks/useCache'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ipcApi } from '@renderer/ipc'
 import { promptSuggestionForDisplay } from '@shared/ai/promptSuggestion'
@@ -20,6 +21,7 @@ export function useAgentPromptSuggestion({
   messages = EMPTY_MESSAGES,
   model,
   localModelId,
+  supported = true,
   busy,
   blocked
 }: {
@@ -27,6 +29,7 @@ export function useAgentPromptSuggestion({
   messages?: readonly CherryUIMessage[]
   model?: Model
   localModelId?: string
+  supported?: boolean
   busy: boolean
   blocked: boolean
 }) {
@@ -39,8 +42,8 @@ export function useAgentPromptSuggestion({
   const owner = useMemo(() => Symbol(`${sessionId}:${localModelId ?? modelId}`), [sessionId, modelId, localModelId])
   const observedBusyOwner = useRef<symbol>(undefined)
   const attempted = useRef<string>(undefined)
-  const [dismissedTurn, setDismissedTurn] = useState<string>()
-  const [result, setResult] = useState<{ turnKey: string; owner: symbol; text: string }>()
+  const [cached, setCached] = useCache(`agent.prompt_suggestion.${sessionId}`)
+  const cachedTurn = cached?.turnKey === turnKey
   const context = useMemo(() => {
     if (busy || !modelId) return ''
     return JSON.stringify(
@@ -55,27 +58,23 @@ export function useAgentPromptSuggestion({
     )
   }, [busy, messages, modelId])
   const eligible =
+    supported &&
     enabled &&
     !busy &&
     !blocked &&
     !!(modelId || localModelId) &&
     lastMessage?.role === 'assistant' &&
-    lastMessage.metadata?.status === 'success' &&
-    turnKey !== dismissedTurn
+    lastMessage.metadata?.status === 'success'
 
   useEffect(() => {
-    if (busy) {
-      observedBusyOwner.current = owner
-      setResult(undefined)
+    if (busy) observedBusyOwner.current = owner
+    if (cached && (busy || !enabled || (replyId && (modelId || localModelId) && !cachedTurn))) {
+      setCached(null)
     }
-  }, [busy, owner])
+  }, [busy, owner, cached, enabled, replyId, modelId, localModelId, cachedTurn, setCached])
 
   useEffect(() => {
-    if (blocked && !busy) setDismissedTurn(turnKey)
-  }, [blocked, busy, turnKey])
-
-  useEffect(() => {
-    if (!eligible || !replyId || attempted.current === turnKey) return
+    if (!eligible || cachedTurn || !replyId || attempted.current === turnKey) return
     const target = localModelId ? { localModelId } : modelId ? { modelId } : undefined
     if (!target) return
     let cancelled = false
@@ -101,9 +100,10 @@ export function useAgentPromptSuggestion({
             .then(({ text }) => ({ text: text.trim().length <= 120 ? text.trim() : '' }))
         })
         .then(({ text }) => {
+          requestId = undefined
           const suggestion = promptSuggestionForDisplay(text)
           if (!cancelled && suggestion) {
-            setResult({ turnKey, owner, text: suggestion })
+            setCached({ turnKey, text: suggestion })
           }
         })
         .catch(() => undefined)
@@ -116,8 +116,21 @@ export function useAgentPromptSuggestion({
         void ipcApi.request('ai.text.abort', { requestId }).catch(() => undefined)
       }
     }
-  }, [context, eligible, replyId, modelId, localModelId, reasoningEffort, sessionId, turnKey, owner])
+  }, [
+    context,
+    eligible,
+    replyId,
+    modelId,
+    localModelId,
+    reasoningEffort,
+    sessionId,
+    turnKey,
+    owner,
+    cachedTurn,
+    setCached
+  ])
 
-  const dismiss = useCallback(() => setDismissedTurn(turnKey), [turnKey])
-  return { text: eligible && result?.turnKey === turnKey && result.owner === owner ? result.text : '', dismiss }
+  // An empty result remembers Escape for this reply without retaining the suggestion.
+  const dismiss = useCallback(() => setCached({ turnKey, text: '' }), [setCached, turnKey])
+  return { text: eligible && cachedTurn ? cached.text : '', dismiss }
 }

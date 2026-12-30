@@ -1,8 +1,11 @@
+import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
+import { finished } from 'node:stream/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
@@ -129,6 +132,29 @@ describe('WebDav TLS verification', () => {
 
     await expect(webdav.checkConnection()).rejects.toThrow(/self-signed certificate/i)
   })
+})
+
+it('rejects the WebDAV backup stream when the server disconnects after sending part of the file', async () => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Length': 100 })
+    res.write('partial')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const webdav = new WebDav({ webdavHost: `http://127.0.0.1:${(server.address() as AddressInfo).port}` })
+  try {
+    const stream = await webdav.createReadStream('backup.zip')
+    try {
+      const [chunk] = await once(stream, 'data')
+      expect(chunk.length).toBeGreaterThan(0)
+      const done = finished(stream)
+      server.closeAllConnections()
+      await expect(Promise.race([done, delay(2000, undefined, { ref: false })])).rejects.toThrow()
+    } finally {
+      stream.destroy()
+    }
+  } finally {
+    await closeServer(server)
+  }
 })
 
 describe('WebDAV upload error classification', () => {

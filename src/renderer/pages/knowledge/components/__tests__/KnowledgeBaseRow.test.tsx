@@ -10,16 +10,16 @@ import KnowledgeBaseRow from '../navigator/KnowledgeBaseRow'
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems = []
+    contributions = []
   }: {
     children: ReactNode
-    extraItems?: Array<{ id?: string; label?: string; onSelect?: () => void; type: string }>
+    contributions?: Array<{ id?: string; label?: string; run?: () => void; type: string }>
   }) => (
     <>
       {children}
-      {extraItems.map((item) =>
-        item.type === 'item' ? (
-          <button key={item.id} type="button" onClick={item.onSelect}>
+      {contributions.map((item) =>
+        item.type === 'command' ? (
+          <button key={item.id} type="button" onClick={item.run}>
             {item.label}
           </button>
         ) : null

@@ -21,7 +21,7 @@ export function citeId(prefix: string, index: number): string {
   return `${prefix}-${index + 1}`
 }
 
-const MARKDOWN_CODE_PATTERN = /```[\s\S]*?```|`[^`\n]*`/gm
+const MARKDOWN_CODE_PATTERN = /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`/gm
 const CITATION_MARKER_PATTERN = /([ \t]?)\[cite:[\w-]+\]/g
 
 /** Strip internal citation markers from prose while preserving literal examples in code. */

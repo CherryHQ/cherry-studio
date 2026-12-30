@@ -1,5 +1,10 @@
 import type { ExportableMessage } from '@renderer/types/messageExport'
-import { isComposerMessageTextTokenKind, isComposerMessageTokenKind } from '@renderer/utils/composerTokenPolicy'
+import {
+  isComposerMessageTextTokenKind,
+  isComposerMessageTokenKind,
+  isComposerSkillCommandToken
+} from '@renderer/utils/composerTokenPolicy'
+import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type ComposerMessageSnapshot, type ComposerMessageToken, readCherryMeta } from '@shared/data/types/uiParts'
 
@@ -34,6 +39,7 @@ export function getDisplayComposerTokens(composer: ComposerMessageSnapshot): Com
 
 export function getComposerTokenClipboardText(token: ComposerMessageToken): string {
   if (token.kind === 'skill') {
+    if (isComposerSkillCommandToken(token)) return token.promptText ?? token.id.slice(SKILL_TOKEN_ID_PREFIX.length)
     const marker = token.id.startsWith(SKILL_TOKEN_ID_PREFIX)
       ? token.id.slice(SKILL_TOKEN_ID_PREFIX.length)
       : token.label
@@ -96,6 +102,12 @@ export function getComposerTextFromParts(
     })
     .filter((text) => text.trim().length > 0)
     .join('\n\n')
+}
+
+export function getAnswerPartsForCopy(parts: CherryMessagePart[]): CherryMessagePart[] {
+  if (!parts.some(isCommentaryTextPart)) return parts
+  const answerParts = parts.filter((part) => !isCommentaryTextPart(part))
+  return getComposerTextFromParts(answerParts).trim() ? answerParts : parts
 }
 
 export function getComposerTextFromMessage(

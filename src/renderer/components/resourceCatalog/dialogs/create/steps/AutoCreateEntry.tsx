@@ -69,7 +69,7 @@ export function AutoCreateEntry({
         form={form}
         name="description"
         rows={3}
-        textareaClassName="min-h-20 resize-none"
+        textareaClassName="max-h-40 min-h-20 resize-none overflow-y-auto"
         label={t('library.config.dialogs.create.auto.purpose_label')}
         labelClassName={ENTRY_LABEL_CLASS}
         placeholder={

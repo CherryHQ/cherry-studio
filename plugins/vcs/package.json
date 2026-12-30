@@ -1,0 +1,32 @@
+{
+  "name": "@cherrystudio/plugin-vcs",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Official Git server with repository, worktree, turn review and version control contributions",
+  "type": "module",
+  "exports": {
+    "./contract": {
+      "types": "./src/contract/index.ts",
+      "default": "./src/contract/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "vite build --mode server",
+    "test": "pnpm --workspace-root test:plugins",
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/vcs/tsconfig.server.json"
+  },
+  "dependencies": {
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@cherrystudio/plugin-cli": "workspace:*",
+    "@types/node": "24.10.4",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "@cherrystudio/plugin-sdk": "workspace:*"
+  }
+}

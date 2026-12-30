@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "기본 앱으로 열기",
   "file_preview.unsupported.description": "이 파일 형식은 아직 미리보기를 지원하지 않습니다.",
   "file_preview.unsupported.title": "미리보기를 사용할 수 없습니다",
+  "preview.dialog": "대화 상자 열기",
   "preview.flip_horizontal": "좌우 반전",
   "preview.flip_vertical": "상하 반전",
   "preview.label": "미리보기",
