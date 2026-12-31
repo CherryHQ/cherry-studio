@@ -67,6 +67,7 @@ export interface TopicActionContext {
   isArchiveBlocked: boolean
   t: TFunction
   panePosition?: TopicTabPosition
+  deleteShortcut?: string
   permanentDeleteShortcut?: string
   isRenaming?: boolean
   sidebarPinned?: boolean
@@ -489,6 +490,7 @@ const items: ActionDescriptor<TopicActionContext>[] = [
     group: 'danger',
     order: 90,
     surface: 'menu',
+    shortcut: ({ deleteShortcut }) => deleteShortcut ?? '',
     // Deleting the last topic is allowed: the handler selects a neighbour when one exists and
     // otherwise clears the active topic. Pinned topics must be unpinned before they can be deleted.
     availability: ({ isArchiveBlocked, t, topic }) => ({

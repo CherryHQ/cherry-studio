@@ -872,7 +872,7 @@ function getTopicArchiveAction(row: HTMLElement) {
   fireEvent.contextMenu(row)
   const contextMenu = row.closest('[data-testid="context-menu"]')
   const menuContent = contextMenu?.querySelector('[data-testid="context-menu-content"]')
-  return within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' })
+  return within(menuContent as HTMLElement).getByRole('button', { name: /^Archive\b/ })
 }
 
 // The drag overlay renders a copy of the dragged row outside the list.
@@ -1677,7 +1677,7 @@ describe('Topics', () => {
 
     const menu = within(menuContent as HTMLElement)
     const clearMessages = menu.getByRole('button', { name: 'Clear messages' })
-    const archive = menu.getByRole('button', { name: 'Archive' })
+    const archive = menu.getByRole('button', { name: /^Archive\b/ })
     expect(clearMessages).toBeEnabled()
     expect(clearMessages.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
     expect(clearMessages.nextElementSibling).toBe(archive)
@@ -2279,7 +2279,7 @@ describe('Topics', () => {
     fireEvent.contextMenu(getByText('Alpha topic'))
     const alphaMenu = getByText('Alpha topic').closest('[data-testid="context-menu"]')
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
-    fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
+    fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: /^Archive\b/ }))
 
     await vi.waitFor(() => expect(topicDataMocks.deleteTopic).toHaveBeenCalledWith('topic-a'))
     expect(confirmActionShow).not.toHaveBeenCalled()
@@ -2306,7 +2306,7 @@ describe('Topics', () => {
     fireEvent.contextMenu(getByText('Alpha topic'))
     const alphaMenu = getByText('Alpha topic').closest('[data-testid="context-menu"]')
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
-    fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
+    fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: /^Archive\b/ }))
 
     await vi.waitFor(() => expect(topicDataMocks.deleteTopic).toHaveBeenCalledWith('topic-a'))
 

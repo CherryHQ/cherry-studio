@@ -792,6 +792,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'shortcut.topic.create': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
+    'shortcut.topic.delete': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
     'shortcut.topic.next': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
     'shortcut.topic.prev': PreferenceTypes.PreferenceShortcutType
@@ -1219,6 +1221,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'shortcut.tab.prev': { binding: ['CommandOrControl', 'Shift', 'Tab'], enabled: true },
     'shortcut.topic.clear_messages': { binding: ['CommandOrControl', 'L'], enabled: true },
     'shortcut.topic.create': { binding: ['CommandOrControl', 'N'], enabled: true },
+    'shortcut.topic.delete': { binding: ['Delete'], enabled: true },
     'shortcut.topic.next': { binding: ['CommandOrControl', 'Alt', 'Down'], enabled: true },
     'shortcut.topic.prev': { binding: ['CommandOrControl', 'Alt', 'Up'], enabled: true },
     'shortcut.topic.rename': { binding: ['CommandOrControl', 'T'], enabled: false },
@@ -1267,7 +1270,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 400
+ * - 总配置项: 401
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0
