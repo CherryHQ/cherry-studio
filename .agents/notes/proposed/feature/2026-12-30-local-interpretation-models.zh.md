@@ -15,7 +15,7 @@ Status: proposed
 ## 当前行为与证据
 
 - `bundledModelAssets` 保存随客户端发布的模型的固定文件、校验和、下载来源与许可证。其中的语音识别模型是 FunASR Nano 和 Qwen3-ASR。已发布的聊天目录只包含语言模型。
-- `AsrInferenceService.stream()` 只接受 MLX 引擎，因此实时识别只存在于运行 macOS 26.2 或更高版本的 Apple 芯片电脑上。它的工作进程拒绝超过 300 秒的音频。
+- `AsrInferenceService.stream()` 只接受 MLX 引擎，因此用下载的模型实时识别，只能在运行 macOS 26.2 或更高版本的 Apple 芯片电脑上进行。它的工作进程拒绝超过 300 秒的音频。从 macOS 26 起，Apple 的系统识别器也能流式识别，但一次只能识别一种语言。
 - 语音适配器声明带类型的操作，`voiceCapabilities` 由此推导。语言和最长流时长没有任何说明。
 - 每种推理任务在自己的工具进程中运行，并有一个常驻模型。请求另一个模型时，`LlmInferenceService` 会替换常驻模型，空闲一段时间后也会释放它。
 - `LocalModelService.remove()` 会向任务请求删除保护，只有嵌入模型实现了它。对其他任务，删除会停止工作进程，并中断进行中的请求。

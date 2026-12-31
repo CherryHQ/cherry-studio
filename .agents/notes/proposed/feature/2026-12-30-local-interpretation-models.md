@@ -15,7 +15,7 @@ This note covers the models and what is needed to run them side by side. The eng
 ## Current behavior and evidence
 
 - `bundledModelAssets` holds the pinned files, checksums, sources and licences of models that ship with the client. Its speech recognisers are FunASR Nano and Qwen3-ASR. The published chat catalog holds language models only.
-- `AsrInferenceService.stream()` accepts only the MLX engine, so live recognition exists only on Apple silicon with macOS 26.2 or later. Its worker refuses more than 300 seconds of audio.
+- `AsrInferenceService.stream()` accepts only the MLX engine, so live recognition with a downloaded model exists only on Apple silicon with macOS 26.2 or later. Its worker refuses more than 300 seconds of audio. Apple's system recogniser can also stream from macOS 26, in one language at a time.
 - Voice adapters declare typed operations, and `voiceCapabilities` is derived from them. Nothing states languages or the longest stream.
 - Each inference task runs in its own utility process with one resident model. `LlmInferenceService` replaces its resident model when another one is requested and releases it after an idle time.
 - `LocalModelService.remove()` asks a task for a removal guard. Only embedding has one. For every other task, removal stops the worker and cuts off the request in progress.
