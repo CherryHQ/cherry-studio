@@ -23,6 +23,7 @@ import {
   type PageRoute,
   type SurfaceWorkers,
   matchesWorkerSlots,
+  resolveSlotWorker,
   surfaceStatus,
   surfaceDeclaration,
   surfaceSelectionKey
@@ -194,7 +195,11 @@ export class SurfacePublication {
       const props =
         viewProps &&
         workers &&
-        mapWorkerSlots((slot) => (demand.includes(slot) ? workers[slot] && viewProps[slot] : undefined))
+        mapWorkerSlots((slot) =>
+          demand.includes(slot)
+            ? resolveSlotWorker(workers, slot, this.declaration[slot]?.id) && viewProps[slot]
+            : undefined
+        )
       const selection = this.selections.get(surfaceSelectionKey(view.scope, owner.windowId))
       const matched =
         selection?.windowId === owner.windowId

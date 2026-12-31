@@ -241,6 +241,74 @@ it('builds the declared Worker and a self-contained page at the paths the host a
   await expect(compile()).rejects.toThrow(/node:fs/)
 })
 
+it('builds workers.protocol = 2 named views and scaffolds v2 manifests in initProject', async () => {
+  const { build } = await import('vite')
+  const { initProject } = await import('../src/init')
+  const scaffold = tempDir()
+  initProject(scaffold, { name: 'alice.notes', worker: true })
+  const scaffoldManifest = JSON.parse(readFileSync(join(scaffold, 'plugin.json'), 'utf8'))
+  expect(scaffoldManifest.extensions['com.cherryai.studio'].workers).toEqual({
+    protocol: 2,
+    views: [{ id: 'notes', entry: './com.cherryai.studio/workers/notes.mjs' }]
+  })
+
+  const root = tempDir()
+  writeFileSync(join(root, 'package.json'), '{}')
+  writeFileSync(join(root, 'server.ts'), 'export default {}')
+  writeFileSync(join(root, 'reviews.ts'), 'self.onmessage = () => self.postMessage("reviews")')
+  writeFileSync(join(root, 'settings.ts'), 'self.onmessage = () => self.postMessage("settings")')
+  const writeManifest = (views: unknown) =>
+    writeFileSync(
+      join(root, 'plugin.json'),
+      JSON.stringify({
+        extensions: {
+          'com.cherryai.studio': {
+            native: { server: './com.cherryai.studio/server/index.mjs' },
+            workers: { protocol: 2, views }
+          }
+        }
+      })
+    )
+  writeManifest([
+    { id: 'pr-review-list', entry: './com.cherryai.studio/workers/pr-review-list.mjs' },
+    { id: 'settings-panel', entry: './com.cherryai.studio/workers/settings-panel.mjs' }
+  ])
+  await build({
+    ...definePluginConfig({
+      server: 'server.ts',
+      workers: { 'pr-review-list': 'reviews.ts', 'settings-panel': 'settings.ts' }
+    }),
+    root,
+    configFile: false,
+    mode: 'server',
+    logLevel: 'silent'
+  })
+  const output = join(root, 'dist', 'com.cherryai.studio', 'workers')
+  expect(readFileSync(join(output, 'pr-review-list.mjs'), 'utf8')).toContain('reviews')
+  expect(readFileSync(join(output, 'settings-panel.mjs'), 'utf8')).toContain('settings')
+
+  // Mismatched Worker entry count or wrong entry path fails closed.
+  await expect(
+    build({
+      ...definePluginConfig({ server: 'server.ts', workers: { 'pr-review-list': 'reviews.ts' } }),
+      root,
+      configFile: false,
+      mode: 'server',
+      logLevel: 'silent'
+    })
+  ).rejects.toThrow(/Worker entries must match/)
+  writeManifest([{ id: 'pr-review-list', entry: './com.cherryai.studio/workers/other.mjs' }])
+  await expect(
+    build({
+      ...definePluginConfig({ server: 'server.ts', workers: { 'pr-review-list': 'reviews.ts' } }),
+      root,
+      configFile: false,
+      mode: 'server',
+      logLevel: 'silent'
+    })
+  ).rejects.toThrow(/No matching Worker entry/)
+})
+
 it('mounts a default React export and asks the host to recover an unhandled render failure', async () => {
   const { build } = await import('vite')
   const root = tempDir(process.cwd())

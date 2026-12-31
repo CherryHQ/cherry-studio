@@ -175,4 +175,87 @@ describe('official Worker package', () => {
     ])
       expect(() => readOfficialArchive(npmFixture(archive().set(worker, Buffer.from(text))))).toThrow(/Worker/)
   })
+
+  it('validates workers.protocol = 2 named views with order-independent capability digests and fail-closed bounds', () => {
+    const prPath = prefix + 'workers/pr-review-list.mjs'
+    const settingsPath = prefix + 'workers/settings-panel.mjs'
+    const prView = { id: 'pr-review-list', entry: './' + prPath }
+    const settingsView = { id: 'settings-panel', entry: './' + settingsPath }
+    function archiveV2(
+      views: unknown,
+      extraFiles: Record<string, Buffer> = { [prPath]: source, [settingsPath]: source },
+      name = 'cherry.example'
+    ) {
+      const root = {
+        ...JSON.parse(manifest.toString()),
+        name,
+        extensions: {
+          'com.cherryai.studio': {
+            ...extension,
+            workers: { protocol: 2, views }
+          }
+        }
+      }
+      return new Map<string, Buffer>([
+        ['plugin.json', Buffer.from(JSON.stringify(root))],
+        [server, source],
+        ...Object.entries(extraFiles)
+      ])
+    }
+
+    const forward = readOfficialArchive(npmFixture(archiveV2([prView, settingsView])))
+    const reversed = readOfficialArchive(npmFixture(archiveV2([settingsView, prView])))
+    expect(forward.files[prPath]).toEqual(source)
+    expect(forward.files[settingsPath]).toEqual(source)
+    expect(capabilityDigest(forward)).toBe(capabilityDigest(reversed))
+    const single = readOfficialArchive(npmFixture(archiveV2([prView], { [prPath]: source })))
+    expect(capabilityDigest(single)).not.toBe(capabilityDigest(forward))
+
+    // Up to 8 named views are allowed; 9 views or 0 views are rejected.
+    const eightViews = Array.from({ length: 8 }, (_, index) => ({
+      id: `view-${index}`,
+      entry: `./${prefix}workers/view-${index}.mjs`
+    }))
+    const eightFiles = Object.fromEntries(eightViews.map((view) => [view.entry.slice(2), source]))
+    expect(readOfficialArchive(npmFixture(archiveV2(eightViews, eightFiles))).manifest.pluginId).toBe('cherry.example')
+
+    const nineViews = [...eightViews, { id: 'view-8', entry: `./${prefix}workers/view-8.mjs` }]
+    const nineFiles = { ...eightFiles, [`${prefix}workers/view-8.mjs`]: source }
+    expect(() => readOfficialArchive(npmFixture(archiveV2(nineViews, nineFiles)))).toThrow(/extension/)
+    expect(() => readOfficialArchive(npmFixture(archiveV2([], {})))).toThrow(/extension/)
+
+    // Duplicate (including case-insensitive), mismatched entry, missing, oversized, non-bundled, and undeclared fail closed.
+    expect(() =>
+      readOfficialArchive(
+        npmFixture(
+          archiveV2([prView, { id: 'PR-REVIEW-LIST', entry: `./${prefix}workers/PR-REVIEW-LIST.mjs` }], {
+            [prPath]: source
+          })
+        )
+      )
+    ).toThrow(/Duplicate Worker view/)
+    expect(() =>
+      readOfficialArchive(
+        npmFixture(archiveV2([{ id: 'pr-review-list', entry: './' + settingsPath }], { [settingsPath]: source }))
+      )
+    ).toThrow(/Expected/)
+    expect(() => readOfficialArchive(npmFixture(archiveV2([prView], {})))).toThrow(/Missing or oversized Worker/)
+    expect(() =>
+      readOfficialArchive(npmFixture(archiveV2([prView], { [prPath]: Buffer.from('x'.repeat(512 * 1024 + 1)) })))
+    ).toThrow(/Missing or oversized Worker/)
+    expect(() =>
+      readOfficialArchive(npmFixture(archiveV2([prView], { [prPath]: Buffer.from('import "./dep.js"') })))
+    ).toThrow(/Worker/)
+    expect(() =>
+      readOfficialArchive(npmFixture(archiveV2([prView], { [prPath]: source, [settingsPath]: source })))
+    ).toThrow(/Undeclared entry/)
+
+    // A community package using protocol = 2 cannot pass official archive verification.
+    const communityBytes = npmFixture(
+      archiveV2([prView], { [prPath]: source }, 'alice.example').set(server, Buffer.from('export default {}')),
+      { name: '@alice/cherry-plugin-example', version: '1.2.3' }
+    )
+    expect(() => readOfficialArchive(communityBytes)).toThrow()
+    expect(readCommunityArchive(communityBytes).manifest.pluginId).toBe('alice.example')
+  })
 })

@@ -217,6 +217,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
                 <SurfaceContent
                   scope={scope}
                   views={views}
+                  viewId={summary.id}
                   renderSection={renderSection}
                   open={open}
                   fallback={fallback}
@@ -231,6 +232,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
               <SurfaceContent
                 scope={scope}
                 views={views}
+                viewId={summary.id}
                 renderSection={renderSection}
                 open={open}
                 fallback={fallback}
@@ -249,7 +251,8 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       component: function Header({ scope }) {
         const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
         const { t } = useTranslation(getPluginI18nNamespace(pluginId))
-        if (!header.route) return <SurfaceContent scope={scope} views={views} slot="header" open={open} />
+        if (!header.route)
+          return <SurfaceContent scope={scope} views={views} slot="header" viewId={header.id} open={open} />
         if (!scope.workspacePath) return null
         return (
           <Button size="sm" variant="ghost" onClick={() => void open()}>

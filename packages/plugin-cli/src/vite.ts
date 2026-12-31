@@ -102,13 +102,33 @@ export function definePluginConfig({ server, workers = {}, page }: PluginEntries
                 emit(namespace + '/assets/' + file.name, readFileSync(join(assets, file.name)))
             }
           }
-          const declared = Object.keys(extension.workers ?? {}).filter((key) => key !== 'protocol')
-          if (declared.length !== Object.keys(workers).length) this.error('Worker entries must match plugin.json')
-          for (const slot of declared) {
-            const entry = workerEntry(slot)
-            if (!/^[\w-]+$/.test(slot) || !Object.hasOwn(workers, slot) || extension.workers[slot].entry !== entry)
-              this.error('No matching Worker entry for ' + slot)
-            emit(entry.slice(2), await buildBrowserEntry(root, workers[slot], 'worker', watch))
+          if (extension.workers?.protocol === 2) {
+            const views = Array.isArray(extension.workers.views) ? extension.workers.views : []
+            if (!views.length || views.length !== Object.keys(workers).length)
+              this.error('Worker entries must match plugin.json')
+            const seen = new Set<string>()
+            for (const view of views) {
+              const viewId = typeof view?.id === 'string' ? view.id : ''
+              const entry = workerEntry(viewId)
+              if (
+                !/^[a-zA-Z][\w-]{0,95}$/.test(viewId) ||
+                seen.has(viewId.toLowerCase()) ||
+                !Object.hasOwn(workers, viewId) ||
+                view.entry !== entry
+              )
+                this.error('No matching Worker entry for ' + viewId)
+              seen.add(viewId.toLowerCase())
+              emit(entry.slice(2), await buildBrowserEntry(root, workers[viewId], 'worker', watch))
+            }
+          } else {
+            const declared = Object.keys(extension.workers ?? {}).filter((key) => key !== 'protocol')
+            if (declared.length !== Object.keys(workers).length) this.error('Worker entries must match plugin.json')
+            for (const slot of declared) {
+              const entry = workerEntry(slot)
+              if (!/^[\w-]+$/.test(slot) || !Object.hasOwn(workers, slot) || extension.workers[slot].entry !== entry)
+                this.error('No matching Worker entry for ' + slot)
+              emit(entry.slice(2), await buildBrowserEntry(root, workers[slot], 'worker', watch))
+            }
           }
           if (page) emit(officialPagePath, await buildBrowserEntry(root, page, 'page', watch))
         }

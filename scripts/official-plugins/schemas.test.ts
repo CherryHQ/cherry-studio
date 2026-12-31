@@ -41,8 +41,13 @@ describe('generated plugin schemas', () => {
     const server = plugin.extensions[key]
     const entry = { id: 'reviews', entry: './com.cherryai.studio/workers/summary.mjs' }
     const workers = { protocol: 1, summary: entry }
+    const workersV2 = {
+      protocol: 2,
+      views: [{ id: 'pr-review-list', entry: './com.cherryai.studio/workers/pr-review-list.mjs' }]
+    }
     const live = { ...server, hostAccess: [...server.hostAccess, 'ui.worker'], workers }
-    for (const extension of [server, live]) {
+    const liveV2 = { ...server, hostAccess: [...server.hostAccess, 'ui.worker'], workers: workersV2 }
+    for (const extension of [server, live, liveV2]) {
       const root = { ...plugin, extensions: { [key]: extension } }
       expect(validateExtension(extension)).toBe(true)
       expect(validatePlugin(root)).toBe(true)
@@ -55,6 +60,7 @@ describe('generated plugin schemas', () => {
       { ...server, hostAccess: ['ui.worker'] },
       { ...live, workers: { protocol: 1, header: entry } },
       { ...live, workers: { protocol: 2, summary: entry } },
+      { ...live, workers: { protocol: 2, views: [] } },
       { ...live, workers: { protocol: 1 } }
     ]) {
       const root = { ...plugin, extensions: { [key]: extension } }

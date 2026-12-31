@@ -4,7 +4,15 @@ import { namespace, nativeEntries, officialPagePath, workerEntry } from '@cherry
 
 import upstream from './agentPlugins.schema.json'
 import distribution from './distribution.json'
-import { mapWorkerSlots, workerProtocol } from './workerSlots'
+import {
+  mapWorkerSlots,
+  maxWorkerViews,
+  workerProtocol,
+  workerProtocolV2,
+  workerSlots,
+  workerViewIdPattern,
+  type WorkerSlot
+} from './workerSlots'
 
 export { namespace, nativeEntries, officialPagePath }
 export const distributionRepo = distribution.repository
@@ -75,7 +83,25 @@ export const releaseVersion = z
 
 export const workerEntries = mapWorkerSlots(workerEntry)
 export const maxWorkerBytes = 512 * 1024
-const contributionId = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
+export const workerViewId = z.string().regex(workerViewIdPattern)
+const workerViewPath = new RegExp(`^\\./${namespace.replaceAll('.', '\\.')}/workers/[a-zA-Z][\\w-]{0,95}\\.mjs$`)
+const contributionId = workerViewId
+const workersV1 = z
+  .strictObject({
+    protocol: z.literal(workerProtocol),
+    ...mapWorkerSlots((slot) =>
+      z.strictObject({ id: contributionId, entry: z.literal(workerEntries[slot]) }).optional()
+    )
+  })
+  .meta({ minProperties: 2 })
+const workersV2 = z.strictObject({
+  protocol: z.literal(workerProtocolV2),
+  views: z
+    .array(z.strictObject({ id: workerViewId, entry: z.string().regex(workerViewPath) }))
+    .min(1)
+    .max(maxWorkerViews)
+    .meta({ uniqueItems: true })
+})
 // The tag identifies the authoring schema. Only the local contract decides what can execute.
 const extensionUrl = new RegExp(
   `^${schemaRoot.replaceAll('.', '\\.')}schema-v1\\.${mainComponent}\\.${mainComponent}/extension\\.schema\\.json$`
@@ -86,15 +112,7 @@ const extension = z
     engines,
     native: z.strictObject({ server: z.literal(nativeEntries.server) }),
     hostAccess: z.array(requestedAccess).meta({ uniqueItems: true }),
-    workers: z
-      .strictObject({
-        protocol: z.literal(workerProtocol),
-        ...mapWorkerSlots((slot) =>
-          z.strictObject({ id: contributionId, entry: z.literal(workerEntries[slot]) }).optional()
-        )
-      })
-      .meta({ minProperties: 2 })
-      .optional()
+    workers: z.union([workersV1, workersV2]).optional()
   })
   .meta({
     $id: extensionId,
@@ -109,6 +127,25 @@ const extension = z
   })
 
 export type PluginExtension = z.infer<typeof extension>
+export interface DeclaredWorkerView {
+  id: string
+  entry: string
+  slot?: WorkerSlot
+}
+
+export function declaredWorkerViews(workers: PluginExtension['workers']): DeclaredWorkerView[] {
+  if (!workers) return []
+  if (workers.protocol === workerProtocolV2) {
+    return workers.views.map((view) => ({ id: view.id, entry: view.entry }))
+  }
+  const views: DeclaredWorkerView[] = []
+  for (const slot of workerSlots) {
+    const worker = workers[slot]
+    if (worker) views.push({ id: worker.id, entry: worker.entry, slot })
+  }
+  return views
+}
+
 export const extensionSchema = z.toJSONSchema(extension, { io: 'input' })
 export const rootSchema = upstream
 

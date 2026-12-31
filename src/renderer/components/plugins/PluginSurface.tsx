@@ -31,6 +31,7 @@ import { formKey, type SurfaceReading, type SurfaceViews, type SurfaceGesture } 
 import { formatWorkspaceEnvironmentName } from '@renderer/utils/agentPluginSlots'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
+import { resolveSlotWorker } from '@shared/utils/pluginSurfaces'
 import type {
   PublishedDeclaration,
   SurfaceBindingInfo,
@@ -346,11 +347,13 @@ export function SurfaceContent({
   scope,
   open,
   slot = 'summary',
+  viewId,
   renderSection,
   fallback
 }: Props & {
   open: (gesture: SurfaceGesture) => Promise<void>
   slot?: WorkerSlot
+  viewId?: string
   renderSection?: (content: ReactNode, count?: ReactNode) => ReactNode
   fallback?: ReactNode
 }) {
@@ -413,7 +416,7 @@ export function SurfaceContent({
       source={source}
       reading={reading}
       slot={slot}
-      code={views.workers?.[slot]?.source}
+      code={resolveSlotWorker(views.workers, slot, viewId)?.source}
       current={current}
       submit={submit}
       select={select}

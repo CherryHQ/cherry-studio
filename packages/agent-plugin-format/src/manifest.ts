@@ -2,6 +2,8 @@ import { Ajv2020, type ErrorObject } from 'ajv/dist/2020.js'
 import { visit } from 'jsonc-parser'
 import semver from 'semver'
 
+import { workerEntry } from '@cherrystudio/plugin-sdk/build'
+
 import {
   communityFieldsSchema,
   extensionSchema,
@@ -13,6 +15,7 @@ import {
   type RequestedAccess,
   rootSchema
 } from './extension'
+import { workerProtocolV2 } from './workerSlots'
 
 const ajv = new Ajv2020({ ownProperties: true, strictRequired: false })
 const validateRoot = ajv.compile<{ displayName?: string; description?: string }>(rootSchema)
@@ -156,6 +159,20 @@ function parseManifest(text: string | Uint8Array, validateIdentity: typeof valid
     throw new ManifestError('root', '/version', 'Expected a canonical version with safe numeric identifiers')
   const extension = extensions[namespace]
   if (!validateExtension(extension)) throw schemaError('extension', validateExtension.errors![0])
+  if (extension.workers?.protocol === workerProtocolV2) {
+    const seen = new Set<string>()
+    for (const [index, view] of extension.workers.views.entries()) {
+      const expected = workerEntry(view.id)
+      if (view.entry !== expected) {
+        throw new ManifestError('extension', `${extensionPath}/workers/views/${index}/entry`, `Expected ${expected}`)
+      }
+      const folded = view.id.toLowerCase()
+      if (seen.has(folded)) {
+        throw new ManifestError('extension', `${extensionPath}/workers/views/${index}/id`, 'Duplicate Worker view id')
+      }
+      seen.add(folded)
+    }
+  }
 
   for (const engine of ['sdk', 'cherry'] as const) {
     const range = extension.engines[engine]
