@@ -269,9 +269,30 @@ it('validates structured summaryRow bindings, drops invalid hints without breaki
   expect(degraded.summaryRow?.hint).toBeUndefined()
   expect(degraded.summaryRow?.actionRef).toBe('open')
 
-  // Reject mutually exclusive summary + summaryRow and unbound refs.
+  // Reject mutually exclusive summary + summaryRow and undeclared executable actions.
   read.mockResolvedValue({ ...snapshot, summaryRow: rowSnapshot.summaryRow })
   await expect(load()).rejects.toThrow()
-  read.mockResolvedValue({ ...rowSnapshot, actions: [] })
-  await expect(load()).rejects.toThrow()
+  read.mockResolvedValue({
+    ...rowSnapshot,
+    actions: [...rowSnapshot.actions, { kind: 'host', ref: 'undeclared', request }]
+  })
+  await expect(load()).rejects.toThrow('Invalid surface action')
+
+  // Unbound row menu items degrade individually without breaking valid primary row bindings.
+  read.mockResolvedValue({
+    ...rowSnapshot,
+    actions: [rowSnapshot.actions[0]]
+  })
+  const partialRow = await load()
+  expect(partialRow.bindings).toEqual([{ kind: 'host', slot: 'summary', ref: 'open' }])
+  expect(
+    await publication.invoke(owner, { slot: 'summary', ref: 'open', revision: partialRow.revision }, signal)
+  ).toEqual({ kind: 'host', request })
+  await expect(
+    publication.invoke(
+      owner,
+      { slot: 'summary', ref: 'push', revision: partialRow.revision, form: { id: 'rev-1', values: {} } },
+      signal
+    )
+  ).rejects.toThrow('Unknown surface action')
 })

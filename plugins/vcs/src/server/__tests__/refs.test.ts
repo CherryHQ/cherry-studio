@@ -378,12 +378,13 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     const overview = (
       demand: SurfaceSlotReader['demand'] = ['summary'],
       changed = vi.fn(),
-      signal = new AbortController().signal
+      signal = new AbortController().signal,
+      options: { supportsSummaryRow?: boolean } = { supportsSummaryRow: true }
     ) =>
       surfaces.read(
         { workspacePath: repo, sessionId: 'overview', workspaceId: 'local', environmentId: null, locale: 'en-us' },
         signal,
-        { demand, changed, signal }
+        { demand, changed, signal, ...options }
       )
     return { call, provider, emit, overview, generateText }
   }
@@ -423,6 +424,13 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     expect(JSON.stringify(snapshot.summaryRow)).not.toContain('README')
     const hint = JSON.stringify(snapshot.summaryRow?.hint)
     for (const text of ['Code', 'Tests', 'Docs', 'Other', 'Total']) expect(hint).toContain(text)
+
+    // Pre-migration hosts that do not advertise supportsSummaryRow receive the legacy summaryInline projection.
+    const legacy = await overview(['summary'], vi.fn(), new AbortController().signal, {})
+    expect(legacy.summaryRow).toBeUndefined()
+    expect(legacy.summary).toBeDefined()
+    expect(legacy.summaryInline?.hint?.actionRef).toBe('review')
+    expect(legacy.actions).toHaveLength(snapshot.actions.length)
     expect(generateText).not.toHaveBeenCalled()
     const request = review(snapshot)
     const suggestion = { workspacePath: repo, revision: request.revision }

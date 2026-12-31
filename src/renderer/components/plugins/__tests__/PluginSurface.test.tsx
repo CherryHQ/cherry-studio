@@ -587,3 +587,42 @@ it('renders structured summaryRow with compact host chrome, independent primary 
   expect(open).toHaveBeenCalledOnce()
   act(() => views.dispose())
 })
+
+it('keeps the summaryRow menu open across identical refreshes and closes it when actions change', async () => {
+  const makeReading = (revision: number, items: Array<{ id: string; label: string; actionRef: string }>) => ({
+    revision,
+    summaryRow: {
+      title: 'Changes',
+      subtitle: 'vs main',
+      actionRef: 'review',
+      menu: { label: 'Git actions', items }
+    },
+    bindings: [
+      { kind: 'host' as const, slot: 'summary' as const, ref: 'review' },
+      ...items.map((item) => ({ kind: 'host' as const, slot: 'summary' as const, ref: item.actionRef }))
+    ]
+  })
+  const fullItems = [
+    { id: 'commit', label: 'Commit', actionRef: 'commit' },
+    { id: 'commit-push', label: 'Commit & push', actionRef: 'commit-push' }
+  ]
+  request.mockResolvedValueOnce(makeReading(1, fullItems))
+  const views = new SurfaceViews('cherry.git', 1)
+  const open = vi.fn(async () => {})
+  const app = render(<SurfaceContent scope={scope} views={views} open={open} />)
+  const menuTrigger = await within(app.container).findByRole('button', { name: 'Git actions' })
+
+  fireEvent.keyDown(menuTrigger, { key: 'Enter' })
+  await within(document.body).findByRole('menuitem', { name: 'Commit & push' })
+
+  // Identical refresh preserves row identity and keeps the menu open.
+  request.mockResolvedValueOnce(makeReading(2, fullItems))
+  await act(() => views.refresh())
+  expect(within(document.body).getByRole('menuitem', { name: 'Commit & push' })).toBeTruthy()
+
+  // Refresh where available menu actions change closes the menu immediately.
+  request.mockResolvedValueOnce(makeReading(3, [{ id: 'commit', label: 'Commit', actionRef: 'commit' }]))
+  await act(() => views.refresh())
+  await waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+  act(() => views.dispose())
+})

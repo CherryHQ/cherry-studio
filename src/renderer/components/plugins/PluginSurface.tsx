@@ -203,6 +203,7 @@ function SurfaceRow({
   const { t } = useTranslation()
   const row = reading.summaryRow!
   const [submitting, setPending] = useState(false)
+  const [openForRow, setOpenForRow] = useState<typeof row | null>(null)
   const locked = useSyncExternalStore(views.onWrite, () => views.busy(reading, 'summary'))
   const pending = locked || submitting
   const [feedback, setFeedback] = useState<SurfaceCommandResult>()
@@ -299,7 +300,9 @@ function SurfaceRow({
           primaryButton
         )}
         {row.menu && (
-          <DropdownMenu>
+          <DropdownMenu
+            open={openForRow === row && !reading.failed}
+            onOpenChange={(next) => setOpenForRow(next ? row : null)}>
             <DropdownMenuTrigger asChild>
               <Button
                 type="button"

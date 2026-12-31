@@ -111,9 +111,16 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
       registerButton(node.props.actionRef, slot)
     }
   }
+  const rowRefs = new Set<string>()
   if (summaryRow) {
-    if (summaryRow.actionRef) registerButton(summaryRow.actionRef, 'summary')
-    for (const item of summaryRow.menu?.items ?? []) registerButton(item.actionRef, 'summary')
+    if (summaryRow.actionRef) {
+      registerButton(summaryRow.actionRef, 'summary')
+      rowRefs.add(summaryRow.actionRef)
+    }
+    for (const item of summaryRow.menu?.items ?? []) {
+      registerButton(item.actionRef, 'summary')
+      rowRefs.add(item.actionRef)
+    }
   }
   if (summaryInline?.hint && !buttons.get(summaryInline.hint.actionRef)?.has('summary'))
     throw new Error('Unknown summary hint action')
@@ -168,7 +175,10 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
       }
     }
   }
-  if (buttons.size) throw new Error('Missing surface action')
+  for (const [ref, slots] of buttons) {
+    if (rowRefs.has(ref) && slots.size === 1 && slots.has('summary')) continue
+    throw new Error('Missing surface action')
+  }
   return {
     bound,
     pageActions,
