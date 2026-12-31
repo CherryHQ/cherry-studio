@@ -65,7 +65,7 @@ import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import type { PrepareOfficialPlugin } from '../package/official/OfficialActivation'
 import { prepareOfficialServer } from '../package/official/runtime'
-import { approvalsUrl, catalogUrl } from '../package/official/trust'
+import { catalogUrl } from '../package/official/trust'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
 import { officialFixture } from './officialFixture'
@@ -351,27 +351,13 @@ describe('PluginManagerService (SQLite integration)', () => {
       }
     }
     expect(await browse()).toEqual([listing])
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      catalogUrl,
-      approvalsUrl,
-      registry,
-      readme,
-      icon,
-      sourceManifest
-    ])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, registry, readme, icon, sourceManifest])
     expect(pluginInstallationService.getById(id)).toBeNull()
     const preview = await manager.previewOfficialInstall(id, release.version, 'first')
     await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
     fetch.mockClear()
     expect(await browse()).toEqual([{ ...listing, managed: true }])
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      catalogUrl,
-      approvalsUrl,
-      registry,
-      readme,
-      icon,
-      sourceManifest
-    ])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, registry, readme, icon, sourceManifest])
     expect(await manager.listOfficialPlugins()).toEqual([])
   })
 
@@ -399,7 +385,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       assets.set(registry, Buffer.from(JSON.stringify({ ...metadata, ...mismatch })))
       fetch.mockClear()
       expect(await browse()).toEqual([offer])
-      expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl, registry])
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, registry])
     }
     assets.set(registry, Buffer.from(JSON.stringify(metadata)))
     const readme =
@@ -418,14 +404,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (raw) assets.set(readme, raw)
       fetch.mockClear()
       expect(await browse()).toEqual([offer])
-      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-        catalogUrl,
-        approvalsUrl,
-        registry,
-        readme,
-        icon,
-        sourceManifest
-      ])
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, registry, readme, icon, sourceManifest])
     }
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" />')
     assets.set(icon, svg)
@@ -449,11 +428,11 @@ describe('PluginManagerService (SQLite integration)', () => {
     await publish(2, { revocations: [{ pluginId: id, integrity: releases[2].integrity }] })
     const target = { pluginId: id, version: '1.1.0' }
     expect(await list()).toEqual([{ ...target, tarballLength: releases[1].tarballLength }])
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl])
     const download = () => pluginHandlers['plugin.official.preview'](target, sender)
     const preview = await download()
     expect(preview).toMatchObject({ ...target, displayName: 'GitHub', hostAccess: ['agent.context.provide'] })
-    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenCalledTimes(2)
     expect(pluginInstallationService.getById(id)).toBeNull()
     const { previewId, capabilityDigest } = preview
     const consent = { previewId, capabilityDigest }
@@ -502,7 +481,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         sender
       )
     ).rejects.toThrow()
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl])
     const preview = (window = sender as { senderId: string }) =>
       pluginHandlers['plugin.official.preview_update']({ ...target, base }, window)
     const confirm = (
@@ -570,7 +549,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     fetch.mockClear()
     await publish(2)
     await expect(manager.setEnabled(id, true)).resolves.toMatchObject({ runtimeState: 'active' })
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl])
     await manager.setEnabled(id, false)
 
     clock.mockReturnValue(later + 2 * 3600_000)
@@ -1500,14 +1479,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         } })
       `
     })
-    const { client, id, approve, releases } = fixture
-    const entries = releases.map(({ pluginId, version, integrity }) => ({
-      pluginId,
-      version,
-      integrity,
-      live: true
-    }))
-    await approve(1, entries)
+    const { client, id } = fixture
     manager.configureOfficialPlugins(client(), prepare)
     await manager.refreshOfficialCatalog()
     const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
@@ -1520,7 +1492,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       manager.confirmOfficialInstall(item.previewId, 'first', item.capabilityDigest, false)
     const retry = () =>
       pluginHandlers['plugin.official.retry_update']({ pluginId: id, version: '1.1.0', base }, { senderId: 'second' })
-    return { ...fixture, entries, preview, confirm, retry }
+    return { ...fixture, preview, confirm, retry }
   }
 
   const serverImports = `import { Server, McpServer, inputRequired } from '@modelcontextprotocol/server'`
@@ -2655,25 +2627,6 @@ describe('PluginManagerService (SQLite integration)', () => {
     await manager.setEnabled(id, false)
   })
 
-  it.each([0, 1])(
-    'requires signed live approval of both archives even after disable and re-enable (missing %i)',
-    async (index) => {
-      const { id, approve, entries, preview, confirm } = await liveUpdate()
-      const update = await preview()
-      await approve(
-        1,
-        entries.filter((_, i) => i !== index)
-      )
-      await manager.refreshOfficialCatalog()
-      expect(await confirm(update)).toMatchObject({ version: '1.0.0' })
-      expect((await manager.getCatalogItem(id))?.official?.pending?.timing).toBe('restart')
-      await manager.setEnabled(id, false)
-      expect(await manager.setEnabled(id, true)).toMatchObject({ version: '1.0.0' })
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
-      await manager.setEnabled(id, false)
-    }
-  )
-
   it('admits an approved disabled update on its first explicit enable in the same process', async () => {
     const { id, update } = await approvedUpdate(false)
     expect(await manager.setEnabled(id, true)).toMatchObject({ version: update.version, runtimeState: 'active' })
@@ -2693,10 +2646,12 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(prepare).toHaveBeenCalledOnce()
   })
 
-  it('uses the updated server RPC only after a clean restart without approval for live replacement', async () => {
-    const { id, approve, preview, confirm, client } = await liveUpdate()
-    await approve(1, [])
-    await manager.refreshOfficialCatalog()
+  it('uses the updated server RPC only after a clean restart when the running plugin reports restart', async () => {
+    const prepareWithRestart: PrepareOfficialPlugin = async (pkg, signal, generation) => {
+      const prepared = await prepareOfficialServer(pkg, signal, generation)
+      return { ...prepared, switchState: () => 'restart' as const }
+    }
+    const { id, preview, confirm, client } = await liveUpdate(prepareWithRestart)
     const before = await preview()
     expect(before.update?.timing).toBe('restart')
     await confirm(before)
