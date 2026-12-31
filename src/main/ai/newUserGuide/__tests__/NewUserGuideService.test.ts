@@ -793,6 +793,16 @@ describe('NewUserGuideService', () => {
       expect(reported()).not.toContainEqual({ step: 'card_denied' })
     })
 
+    it('takes a last round without changes for the end of the task that was applied before', async () => {
+      await start()
+      await choose('tidy')
+      send([nothingToDo(), text('Nothing to change.')])
+      send([applied(500), text('500 are left. Go on?')])
+      expect(reported()).not.toContainEqual({ step: 'result_delivered' })
+      send([nothingToDo(), text('Nothing else to change.')])
+      expect(reported().at(-1)).toEqual({ step: 'result_delivered' })
+    })
+
     it('takes an undo between two rounds for no result and no end of the task', async () => {
       await start()
       await choose('tidy')
