@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-distribution=src/main/features/plugins/package/official/distribution.json
+distribution=packages/agent-plugin-format/src/distribution.json
 repo=$(jq -er .repository "$distribution")
 schema_tag=$(jq -er .schemaTag "$distribution")
 [[ $repo =~ ^[a-zA-Z0-9-]+/[a-zA-Z0-9._-]+$ && $schema_tag =~ ^schema-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1

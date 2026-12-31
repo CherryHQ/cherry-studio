@@ -2149,6 +2149,31 @@ describe('MessageService', () => {
     })
   })
 
+  it('keeps a saved edit when an inline translation finishes or is removed', async () => {
+    const fileId = '019606a0-0000-7000-8000-00000000fa08'
+    await seedTopicWithRoot('topic-translation')
+    await seedFileEntry(fileId)
+    const data = partsWithPersistedToolOutput(fileId)
+    const { id } = messageService.create('topic-translation', { role: 'assistant', status: 'success', data })
+    const translation = { content: 'Translated', targetLanguage: 'en-us' }
+    messageService.update(id, { translation: { ...translation, content: '' } })
+    const parts = messageService.getById(id).data.parts!
+    const edited = { type: 'text' as const, text: 'Edited' }
+    messageService.update(id, { data: { parts: [edited, ...parts.slice(1)] } })
+
+    const route = messageHandlers['/messages/:id']
+    const reply = await route.PATCH({ params: { id }, query: undefined, body: { translation } })
+    const translated = { type: 'data-translation', data: translation }
+    expect(messageService.getById(id).data.parts).toEqual([edited, data.parts![1], translated])
+    expect(reply).toMatchObject({
+      data: { parts: [edited, { output: { $deferredToolResult: { messageId: id } } }, translated] }
+    })
+
+    await route.PATCH({ params: { id }, query: undefined, body: { translation: null } })
+    expect(messageService.getById(id).data.parts).toEqual([edited, data.parts![1]])
+    expect(dbh.db.select().from(chatMessageFileRefTable).all()).toMatchObject([{ sourceId: id, fileEntryId: fileId }])
+  })
+
   describe('update — parent validation', () => {
     it('rejects a self-parent without persisting any part of the patch', async () => {
       const rootId = await seedTopicWithRoot('topic-parent')

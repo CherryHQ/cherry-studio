@@ -2,58 +2,17 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
 
-import { fromMarkdown } from 'mdast-util-from-markdown'
 import semver from 'semver'
 
-import { maxArchiveBytes } from '../../src/main/features/plugins/package/official/archive'
-import {
-  listingFiles,
-  maxReadmeBytes,
-  officialDirectory,
-  readIntroduction
-} from '../../src/main/features/plugins/package/official/listing'
-import { isReleaseVersion, parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
-import { readRegularFile } from './package'
+import { maxArchiveBytes } from '@cherrystudio/agent-plugin-format/archive'
+import { officialDirectory } from '@cherrystudio/agent-plugin-format/listing'
+import { parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
 
-function history(path: string, version: string) {
-  const bytes = readRegularFile(path, 256 * 1024)
-  const { children } = fromMarkdown(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
-  const versions: string[] = []
-  let hasNotes = false
-  for (const node of children) {
-    if (node.type === 'heading' && node.depth === 2) {
-      const [label] = node.children
-      const previous = versions.at(-1)
-      if (
-        node.children.length !== 1 ||
-        label?.type !== 'text' ||
-        !isReleaseVersion(label.value) ||
-        (previous ? !hasNotes || !semver.lt(label.value, previous) : label.value !== version)
-      )
-        throw new Error(`Expected ${path} entries in descending order starting at ${version}`)
-      versions.push(label.value)
-      hasNotes = false
-    } else if (
-      node.type === 'paragraph' ||
-      (node.type === 'list' && node.children.some((item) => item.children.some((child) => child.type === 'paragraph')))
-    ) {
-      hasNotes = true
-    }
-  }
-  if (!versions.length || !hasNotes)
-    throw new Error(`Missing release notes in ${path} for ${versions.at(-1) ?? version}`)
-  return versions
-}
+import { readRegularFile } from '../../packages/plugin-cli/src/archive'
+import { checkListing } from '../../packages/plugin-cli/src/project'
 
-export function checkListing(directory: string, version: string) {
-  const [english, chinese] = Object.values(listingFiles).map(({ readme, changelog }) => {
-    readIntroduction(readRegularFile(join(directory, readme), maxReadmeBytes))
-    return history(join(directory, changelog), version)
-  })
-  if (!isDeepStrictEqual(english, chinese)) throw new Error('Both changelogs must cover the same versions')
-}
+export { checkListing }
 
 // Compare the merge with its first parent even when main has advanced before a retry.
 export function versionedPlugins() {

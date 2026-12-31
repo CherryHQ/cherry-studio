@@ -220,6 +220,17 @@ describe('export', () => {
       expect(getTitleFromString('标题,其余内容')).toBe('标题')
     })
 
+    it('does not end the title at a period or comma inside a word or number', () => {
+      expect(getTitleFromString('Node.js is a JavaScript runtime. It uses V8.')).toBe('Node.js is a JavaScript runtime')
+      expect(getTitleFromString('Python 3.12 adds f-strings, and more')).toBe('Python 3.12 adds f-strings')
+      expect(getTitleFromString('About 1,500 people attended, says the report')).toBe('About 1,500 people attended')
+    })
+
+    it('does not reduce the title to the number of a list item', () => {
+      expect(getTitleFromString('1. Install the package\n2. Run it')).toBe('1. Install the package')
+      expect(getTitleFromString('1.2. Install the package. Then run it')).toBe('1.2. Install the package')
+    })
+
     it('should extract first line if no punctuation', () => {
       expect(getTitleFromString('第一行\n第二行')).toBe('第一行')
     })

@@ -12,7 +12,7 @@ sources:
   - scripts/official-plugins/publish.test.sh
   - scripts/official-plugins/release.ts
   - scripts/official-plugins/reproduce.ts
-  - src/main/features/plugins/package/official/distribution.json
+  - packages/agent-plugin-format/src/distribution.json
   - src/main/features/plugins/package/official/runtime.ts
   - src/main/features/plugins/package/official/trust.ts
   - src/main/features/plugins/package/official/OfficialActivation.ts
@@ -27,7 +27,7 @@ sources:
 
 English | [中文](publishing.zh.md)
 
-The [distribution settings](../../../../src/main/features/plugins/package/official/distribution.json) select the public repository and schema tag. Release only from reviewed commits on protected `main` in `CherryHQ/cherry-studio`. Restrict both deployment environments to `main`.
+The [distribution settings](../../../../packages/agent-plugin-format/src/distribution.json) select the public repository and schema tag. Release only from reviewed commits on protected `main` in `CherryHQ/cherry-studio`. Restrict both deployment environments to `main`.
 
 ## Configure release access
 
@@ -47,7 +47,7 @@ For official plugins, [Preview builds](../../../../.github/workflows/preview-rel
 
 ## Prepare the plugin page
 
-Official and community plugins use the same source layout. Keep the files beside `plugin.json`, whether the plugin has its own repository or lives in a workspace. See [GitHub](../../../../plugins/github/README.md) and its [release history](../../../../plugins/github/CHANGELOG.md).
+Official and [community plugins](authoring.md) use the same source layout. Keep the files beside `plugin.json`, whether the plugin has its own repository or lives in a workspace. See [GitHub](../../../../plugins/github/README.md) and its [release history](../../../../plugins/github/CHANGELOG.md).
 
 ```text
 my-plugin/

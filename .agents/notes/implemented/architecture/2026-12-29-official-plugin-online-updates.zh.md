@@ -10,7 +10,7 @@ Status: implemented
 
 ## 当前行为与证据
 
-在 `001c222ca864` 上，只把 [GitHub 清单](../../../../plugins/github/plugin.json)中的版本从 `1.0.0` 改为 `1.1.0`，可以通过[离线解析](../../../../src/main/features/plugins/package/official/manifest.ts)。增加 `extensions["com.cherryai.github"]` 不改变宿主读取的字段。在 `com.cherryai.studio` 内增加 `metadata`，或只把嵌套 Schema 的标签改为 `schema-v1.0.1`，都会被拒绝。
+在 `001c222ca864` 上，只把 [GitHub 清单](../../../../plugins/github/plugin.json)中的版本从 `1.0.0` 改为 `1.1.0`，可以通过[离线解析](../../../../packages/agent-plugin-format/src/manifest.ts)。增加 `extensions["com.cherryai.github"]` 不改变宿主读取的字段。在 `com.cherryai.studio` 内增加 `metadata`，或只把嵌套 Schema 的标签改为 `schema-v1.0.1`，都会被拒绝。
 
 当时[目录客户端](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts)能筛选兼容版本，但[管理器](../../../../src/main/features/plugins/PluginManagerService.ts)会剔除已安装的 ID，[IPC 处理器](../../../../src/main/ipc/handlers/plugin.ts)固定传入 `installOnly: true`。[重启测试](../../../../src/main/features/plugins/__tests__/PluginManagerService.test.ts)绕过 IPC，直接暂存更新。当时只有隔离试跑提供 Worker 执行审批。
 

@@ -37,7 +37,7 @@ describe('PhoneRemotePage', () => {
     MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [])
   })
 
-  it('opens the shared panel under the Phone Remote title and advances the shared onboarding step', async () => {
+  it('opens the shared panel under the Mobile title and advances the shared onboarding step', async () => {
     MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'download')
     const { container } = render(<PhoneRemotePage />)
 

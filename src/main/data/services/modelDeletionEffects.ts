@@ -5,6 +5,7 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { preferenceTable } from '@data/db/schemas/preference'
 import type { DbType } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { loggerService } from '@logger'
 
@@ -43,16 +44,17 @@ export function selectSessionsUsingModelsTx(tx: Pick<DbType, 'select'>, uniqueMo
 }
 
 /**
- * Clear per-session Local Agent Cherry Gateway overrides pointing at deleted models.
- * `local_model` is a JSON column without a foreign key, so deletion would otherwise strand sessions.
+ * Local Agent defaults and session overrides both store gateway model IDs in JSON without foreign keys.
+ * Clear both in the deletion transaction and return the sessions whose overrides changed.
  */
-export function clearSessionsUsingLocalModelsTx(
+export function clearDeletedLocalAgentModelsTx(
   tx: Pick<DbType, 'update'>,
   uniqueModelIds: readonly string[]
 ): string[] {
   const sessionIds: string[] = []
   for (let i = 0; i < uniqueModelIds.length; i += SQLITE_INARRAY_CHUNK) {
     const chunk = uniqueModelIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+    agentProviderService.clearGatewayModelsTx(tx, chunk)
     for (const row of tx
       .update(agentSessionTable)
       .set({ localModel: null })

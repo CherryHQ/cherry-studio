@@ -11,6 +11,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
+import type { WorkerSlot } from '@cherrystudio/agent-plugin-format/workerSlots'
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { Badge, Button } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
@@ -20,7 +21,6 @@ import { SurfaceWorker, type SurfaceFrame } from '@renderer/services/SurfaceWork
 import { formatWorkspaceEnvironmentName } from '@renderer/utils/agentPluginSlots'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
-import type { WorkerSlot } from '@shared/utils/pluginWorkerSlots'
 
 interface Props {
   views: SurfaceViews

@@ -76,7 +76,7 @@ const SearchResultsPage = () => {
   if (!results.length) {
     return (
       <SettingsContentColumn>
-        <p className="mt-16 text-center text-muted-foreground text-sm">
+        <p className="mt-16 text-center text-sm text-muted-foreground">
           {t(!query.trim() ? 'settings.search.placeholder' : 'settings.search.noResults')}
         </p>
       </SettingsContentColumn>
@@ -109,13 +109,13 @@ const SearchResultsPage = () => {
             )}
             onClick={() => goTo(index)}>
             <span className="flex w-full items-baseline justify-between gap-2">
-              <span className="truncate font-medium text-sm">
+              <span className="truncate text-sm font-medium">
                 <HighlightText text={result.title} keyword={query} />
               </span>
-              <span className="shrink-0 text-muted-foreground text-xs">{result.breadcrumb.join(' › ')}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">{result.breadcrumb.join(' › ')}</span>
             </span>
             {result.description && (
-              <span className="w-full truncate text-muted-foreground text-xs">{result.description}</span>
+              <span className="w-full truncate text-xs text-muted-foreground">{result.description}</span>
             )}
           </button>
         ))}

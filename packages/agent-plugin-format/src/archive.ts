@@ -5,9 +5,10 @@ import { parse as parseScript, tokTypes } from 'acorn'
 import { list } from 'tar'
 import * as z from 'zod'
 
-import { workerSlots } from '../../../../../shared/utils/pluginWorkerSlots'
-import { maxWorkerBytes, namespace, nativeEntries, officialPagePath, workerEntries } from './contracts'
+import { maxWorkerBytes, namespace, nativeEntries, officialPagePath, workerEntries } from './extension'
 import { parseCommunityManifest, parseOfficialManifest, type PluginTarget, readOfficialJson } from './manifest'
+import { parsePluginEntry } from './server'
+import { workerSlots } from './workerSlots'
 
 export const maxArchiveBytes = 32 * 1024 * 1024
 export const maxArchiveEntries = 4096
@@ -19,7 +20,7 @@ const modulePaths = new Set(
 const resource = /^(?:assets\/[\w-]+\.svg|locales\/[\w-]+\.json)$/
 const devices = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./i
 
-export function entryGuard(channel: PackageChannel) {
+export function entryGuard() {
   let total = 0
   const names = new Set<string>()
   return (path: string, size: number) => {
@@ -28,11 +29,10 @@ export function entryGuard(channel: PackageChannel) {
     }
     total += size
     const relative = path.slice(namespace.length + 1)
-    const page = channel === 'community' ? /^apps\/[\w-]+\.html$/.test(relative) : path === officialPagePath
     const allowed =
       path === manifestPath ||
       modulePaths.has(path) ||
-      (path.startsWith(namespace + '/') && (page || relative === 'ui/styles.css' || resource.test(relative)))
+      (path.startsWith(namespace + '/') && (path === officialPagePath || resource.test(relative)))
     if (!allowed || path.length > 240 || devices.test(path.split('/').at(-1)!)) throw new Error('Invalid package path')
     const folded = path.toLowerCase()
     if (names.has(folded)) throw new Error('Duplicate package path')
@@ -53,9 +53,8 @@ export function validateFiles<M extends Manifest>(
   const raw = files.get(manifestPath)
   if (!raw) throw new Error('Missing plugin.json')
   const manifest = parse(raw, target)
-  const { native } = manifest.extension
-  const workers = 'workers' in manifest.extension ? manifest.extension.workers : undefined
-  const entries = new Set(Object.values(native).flatMap((path) => (path ? [path.slice(2)] : [])))
+  const { native, workers } = manifest.extension
+  const entries = new Set([native.server.slice(2)])
   for (const slot of workerSlots) {
     const worker = workers?.[slot]
     if (!worker) continue
@@ -86,7 +85,6 @@ export function validateFiles<M extends Manifest>(
   }
   for (const [path, data] of files) {
     if (path.endsWith('.mjs') && !entries.has(path)) throw new Error(`Undeclared entry: ${path}`)
-    if (path.endsWith('.css') && !('ui' in native && native.ui)) throw new Error('Unexpected renderer stylesheet')
     if (data.includes(0)) throw new Error('Binary payload is not supported')
     new TextDecoder('utf-8', { fatal: true }).decode(data)
   }
@@ -135,7 +133,7 @@ function readArchive<M extends Manifest>(
   const tar = gunzipSync(bytes, { maxOutputLength: maxExpandedBytes })
   // tar auto-detects gzip even with gzip disabled. Only the outer stream may be compressed.
   if (tar[0] === 0x1f && tar[1] === 0x8b) throw new Error('Invalid npm archive')
-  const guard = entryGuard(channel)
+  const guard = entryGuard()
   const files = new Map<string, Buffer>()
   const reader = list({
     brotli: false,
@@ -168,8 +166,9 @@ function readArchive<M extends Manifest>(
   files.delete('package.json')
   const manifest = validateFiles(files, parse, options.target)
   const metadata = readOfficialJson(raw, 4096)
-  const result = identity.safeParse(metadata)
+  const result = (channel === 'community' ? identity.strict() : identity).safeParse(metadata)
   if (!result.success || result.data.name !== packageName(manifest) || result.data.version !== manifest.version)
     throw new Error('Unexpected npm package identity')
+  if (channel === 'community') parsePluginEntry(files.get(manifest.extension.native.server.slice(2))!.toString('utf8'))
   return { manifest, integrity, digest: hash.toString('hex'), metadata, files: Object.fromEntries(files) }
 }

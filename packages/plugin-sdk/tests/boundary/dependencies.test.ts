@@ -112,7 +112,8 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   it('limits runtime dependencies to contracts, transport and Server queries', () => {
     expect(Object.keys(manifest.dependencies ?? {}).sort()).toEqual([
       '@cherrystudio/gen-ui-protocol',
-      '@cherrystudio/protocol',
+      '@modelcontextprotocol/core',
+      '@modelcontextprotocol/server',
       '@orpc/client',
       '@orpc/contract',
       '@orpc/server',
@@ -163,7 +164,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   })
 
   it('limits the Worker adapter to React, its reconciler and the portable catalog', () => {
-    const allowed = ['react', 'react-reconciler', 'react-reconciler/constants', '@cherrystudio/gen-ui-protocol']
+    const allowed = ['react', 'react-reconciler', 'react-reconciler/constants.js', '@cherrystudio/gen-ui-protocol']
     expect(collectRuntimeImports('../../src/shared/genUi.ts')).toEqual(['@cherrystudio/gen-ui-protocol'])
     for (const file of readdirSync(new URL('../../src/worker/', import.meta.url))) {
       const entry = '../../src/worker/' + file

@@ -20,7 +20,7 @@ import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '
 import type { DbType } from '@data/db/types'
 import {
   clearDeletedCompressionModelsTx,
-  clearSessionsUsingLocalModelsTx,
+  clearDeletedLocalAgentModelsTx,
   type CompressionModelChanges,
   getUserDefaultModelIds,
   notifyModelsDeleted,
@@ -875,7 +875,7 @@ class ModelService {
       if (row.presetModelId) {
         try {
           const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-            providerRegistryService.resolveModel(providerContext, row.modelId)
+            providerRegistryService.resolveModel(providerContext, row.modelId, row.endpointTypes ?? undefined)
           if (providerModel) {
             return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
           }
@@ -921,7 +921,7 @@ class ModelService {
       }
       try {
         const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-          providerRegistryService.resolveModel(providerContext, modelId)
+          providerRegistryService.resolveModel(providerContext, modelId, row.endpointTypes ?? undefined)
         if (providerModel) {
           return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
         }
@@ -1378,7 +1378,7 @@ class ModelService {
             deletedIds.push(...deletedRows.map((row) => row.id))
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
-              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, deletedChunkIds))
               clearDeletedCompressionModelsTx(tx, deletedChunkIds, compressionChanges)
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
@@ -1450,7 +1450,7 @@ class ModelService {
             throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
           }
 
-          affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, [rows[0].id]))
+          affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, [rows[0].id]))
           clearDeletedCompressionModelsTx(tx, [rows[0].id], compressionChanges)
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
           pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
@@ -1519,7 +1519,7 @@ class ModelService {
 
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
-              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, deletedChunkIds))
               clearDeletedCompressionModelsTx(tx, deletedChunkIds, compressionChanges)
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
