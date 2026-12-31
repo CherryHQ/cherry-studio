@@ -56,3 +56,12 @@ owns the system helper handle through `systemSpeech`; the package owns native
 callback framing, backpressure and process cleanup. It reuses VoiceSessionService
 and VoiceStream playback credits without another utility process or temporary WAV.
 The source AudioContext converts the declared native sample rate for the device.
+
+Apple ASR declares a finished-recording operation on every supported system and, from
+macOS 26, a second operation that turns a mono 16 kHz PCM stream into full-text
+revisions. Operation tables take the environment, so the catalog offers the streaming
+capability only where `SpeechAnalyzer` exists; macOS 13–25 keeps the recording path.
+The streaming execution owns one helper process per dictation, sends audio only after
+the helper reports ready, and reads a missing language asset from the helper's own
+`asset_required` instead of a separate status request. A streamed dictation keeps no
+recording, so a failed one cannot be transcribed again.

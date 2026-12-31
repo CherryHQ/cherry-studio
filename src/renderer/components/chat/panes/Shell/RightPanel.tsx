@@ -590,7 +590,7 @@ function RightPanelEntry({
 
   return (
     // Hiding through Activity sets display:none, so the fade replays every time the panel is shown.
-    <div className="flex h-full min-h-0 flex-col overflow-hidden animate-in fade-in-0 duration-150 motion-reduce:animate-none">
+    <div className="flex h-full min-h-0 animate-in flex-col overflow-hidden duration-150 fade-in-0 motion-reduce:animate-none">
       <div className="min-h-0 flex-1 overflow-hidden">
         <ErrorBoundary>
           <Panel active={active} panelId={entry.id} scope={scope} />

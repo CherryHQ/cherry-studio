@@ -74,10 +74,10 @@ export function DeviceDownloadStep({ onContinue }: DeviceDownloadStepProps) {
     <div className="min-w-0 px-4">
       <div className="flex flex-col gap-6 @md:flex-row @md:items-start @md:justify-between">
         <div className="flex min-w-0 flex-1 flex-col items-start">
-          <h2 className="m-0 max-w-full wrap-break-word text-[28px] leading-[1.25] font-bold tracking-tight text-foreground">
+          <h2 className="m-0 max-w-full text-[28px] leading-[1.25] font-bold tracking-tight wrap-break-word text-foreground">
             {t('deviceConnections.download.heading')}
           </h2>
-          <p className="mt-3 w-full max-w-[304px] wrap-break-word text-[13.5px] leading-[1.65] text-muted-foreground">
+          <p className="mt-3 w-full max-w-[304px] text-[13.5px] leading-[1.65] wrap-break-word text-muted-foreground">
             {t('deviceConnections.download.onboardingDescription')}
           </p>
 
@@ -85,12 +85,12 @@ export function DeviceDownloadStep({ onContinue }: DeviceDownloadStepProps) {
             <TabsList className="h-10 max-w-full rounded-xl bg-foreground/[0.06] p-1 dark:bg-foreground/[0.08]">
               <TabsTrigger
                 value="ios"
-                className="min-w-0 rounded-[9px] px-3 @xs:min-w-[76px] @xs:px-4 text-sm font-medium text-muted-foreground data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-xs">
+                className="min-w-0 rounded-[9px] px-3 text-sm font-medium text-muted-foreground data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-xs @xs:min-w-[76px] @xs:px-4">
                 {t('deviceConnections.download.platform.ios')}
               </TabsTrigger>
               <TabsTrigger
                 value="android"
-                className="min-w-0 rounded-[9px] px-3 @xs:min-w-[92px] @xs:px-4 text-sm font-medium text-muted-foreground data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-xs">
+                className="min-w-0 rounded-[9px] px-3 text-sm font-medium text-muted-foreground data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-xs @xs:min-w-[92px] @xs:px-4">
                 {t('deviceConnections.download.platform.android')}
               </TabsTrigger>
             </TabsList>
@@ -129,7 +129,7 @@ export function DeviceDownloadStep({ onContinue }: DeviceDownloadStepProps) {
               disabled={!currentUrl}
               onClick={() => void handleCopyLink()}
               className={cn(
-                'h-auto max-w-full shrink py-1.5 text-start whitespace-normal gap-1.5 px-2 font-normal text-muted-foreground hover:bg-transparent hover:text-foreground',
+                'h-auto max-w-full shrink gap-1.5 px-2 py-1.5 text-start font-normal whitespace-normal text-muted-foreground hover:bg-transparent hover:text-foreground',
                 copied && 'text-foreground'
               )}>
               {copied ? (

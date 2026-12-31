@@ -155,7 +155,7 @@ export const PaintingImageAddButton: FC = () => {
               className="min-h-8 justify-start px-2 text-sm"
               disabled={selecting}
               onClick={() => void pickImages()}>
-              <Upload className="text-muted-foreground lucide-custom" aria-hidden />
+              <Upload className="lucide-custom text-muted-foreground" aria-hidden />
               {t('paintings.button.select.image')}
             </Button>
             <Button
@@ -165,7 +165,7 @@ export const PaintingImageAddButton: FC = () => {
               className="min-h-8 justify-start px-2 text-sm"
               disabled={selecting}
               onClick={() => setShowUrl(true)}>
-              <Link2 className="text-muted-foreground lucide-custom" aria-hidden />
+              <Link2 className="lucide-custom text-muted-foreground" aria-hidden />
               {t('paintings.add_image_url')}
             </Button>
           </div>

@@ -345,10 +345,14 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const signal = toSignal(callOpts)
       const repo = await requireRepo(cwd, callOpts)
       const { root } = repo
-      const [branch, entries, tracking] = await Promise.all([
+      const [branch, entries, tracking, headOid] = await Promise.all([
         currentBranch(git, root, signal),
         readPorcelainStatus(git, root, signal),
-        readTracking(git, root, signal)
+        readTracking(git, root, signal),
+        git
+          .run(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, signal })
+          .then((out) => out.trim())
+          .catch(() => undefined)
       ])
       const [pushConfig, fetchSource] = await Promise.all([
         readPushConfig(git, root, branch, signal),
@@ -357,10 +361,11 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
       const head: VcsHead = branch
         ? { kind: 'branch', name: branch }
-        : { kind: 'detached', sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
+        : { kind: 'detached', sha: headOid ?? (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
 
       const status: VcsStatus = {
         head,
+        headOid,
         fetchSource,
         upstream: tracking.upstream,
         ahead: tracking.ahead,
@@ -736,21 +741,29 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         }
       }
 
+      // The whole selection must fit one commit, even when its path list exceeds the OS argument limit.
+      const pathspec = ['--pathspec-from-file=-', '--pathspec-file-nul']
+      if (requestedPaths.some((name) => name.includes('\0'))) {
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid commit path', { outcome: 'response-received' })
+      }
+      const untracked = untrackedToTrack.join('\0') + '\0'
       if (untrackedToTrack.length > 0) {
-        await git.run(['--literal-pathspecs', 'add', '-N', '--', ...untrackedToTrack], { cwd: root, signal })
+        await git.run(['--literal-pathspecs', 'add', '-N', ...pathspec], { cwd: root, signal, input: untracked })
       }
 
       try {
-        await git.run(['--literal-pathspecs', ...args, '--only', '--', ...commitPaths], {
+        await git.run(['--literal-pathspecs', ...args, '--only', ...pathspec], {
           cwd: root,
           signal,
+          input: [...commitPaths].join('\0') + '\0',
           timeoutMs: WRITE_TIMEOUT_MS
         })
       } catch (err) {
         if (untrackedToTrack.length > 0) {
           await git
-            .succeeds(['--literal-pathspecs', 'rm', '--cached', '-f', '--quiet', '--', ...untrackedToTrack], {
-              cwd: root
+            .succeeds(['--literal-pathspecs', 'rm', '--cached', '-f', '--quiet', ...pathspec], {
+              cwd: root,
+              input: untracked
             })
             .catch(() => {})
         }

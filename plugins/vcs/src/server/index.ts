@@ -12,8 +12,10 @@ import {
 import manifest from '../../plugin.json' with { type: 'json' }
 import { vcsProviderToken, vcsTargetBranchChangedEvent } from '../contract'
 import { versionControlEvents } from '../contract/events'
-import { executeAction, quickActions } from './actions'
+import { executeAction, suggestCommit } from './actions'
 import { createGitContextProvider } from './agentContext'
+import { createChangesReader } from './changesReader'
+import { changesSummary } from './changesSummary'
 import { cloneGitRepository, preflightGitClone, previewClone, cloneRejection } from './clone'
 import {
   branchView,
@@ -24,7 +26,7 @@ import {
   switchAction,
   validateProjectMode
 } from './controls'
-import { createDiffScopes, toVcsDiffScope, VCS_WORKING_SCOPE_ID } from './diffScopes'
+import { createDiffScopes, toVcsDiffScope } from './diffScopes'
 import { createGit } from './git'
 import { createGitRefReader } from './gitRefReader'
 import {
@@ -35,7 +37,6 @@ import {
   writeWorkspaceDefaultMode
 } from './projectSettings'
 import { switchBranch, formatRefDisplayName } from './refs'
-import { normalizeWorkspaceKeyPath } from './repo'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
 import { surfaces } from './surfaces'
@@ -85,11 +86,6 @@ export default defineServerPlugin({
       legacyWorktrees: legacyWorktreesRoot
     } = ctx.paths
     if (!reposRoot) throw new Error('Missing repositories root')
-    ctx.registerSurfaces({
-      declaration: surfaces,
-      identity: async () => ctx.pluginId,
-      read: async (scope) => readGitSurface(scope)
-    })
     ctx.registerProvider(
       agentWorkspaceProvisionerToken,
       createWorktreeProvisioner({
@@ -112,6 +108,7 @@ export default defineServerPlugin({
       cache: ctx.cache,
       logger: ctx.logger,
       onSnapshotSaved: (payload) => {
+        changes.invalidate(payload.workspacePath)
         ctx.events.emit(versionControlEvents.turn, payload, {
           sessionId: payload.sessionId,
           workspacePath: payload.workspacePath
@@ -127,29 +124,31 @@ export default defineServerPlugin({
       } finally {
         // A failed push or checkout can still leave committed changes on disk.
         refs.invalidate()
-        ctx.query.removeQueries({ queryKey: ['changes', normalizeWorkspaceKeyPath(workspacePath)] })
+        changes.invalidate(workspacePath)
         ctx.events.emit(versionControlEvents.changes, { workspacePath }, { workspacePath }, { source: 'mutation' })
       }
     }
 
-    async function readChanges<T>(
-      path: string,
-      projection: 'working' | 'status',
-      call: CallContext,
-      read: (signal: AbortSignal) => Promise<T>
-    ) {
-      call.signal?.throwIfAborted()
-      const result = await ctx.query.query({
-        queryKey: ['changes', normalizeWorkspaceKeyPath(path), projection],
-        // A remount or focus may follow edits made outside Cherry. Share only concurrent reads.
-        staleTime: 0,
-        queryFn: ({ signal }) => read(signal)
-      })
-      call.signal?.throwIfAborted()
-      return result
-    }
-
     const diff = createDiffScopes(provider, refs, turnSnapshots)
+    const changes = createChangesReader(ctx.query, provider, diff)
+    ctx.registerSurfaces({
+      declaration: surfaces,
+      identity: async () => ctx.pluginId,
+      // Native controls consume mutation events. Mounted summaries observe the same queries directly.
+      shouldRefresh: () => false,
+      async read(scope, signal, reader) {
+        const snapshot = readGitSurface(scope)
+        const path = scope.workspacePath
+        if (!path || !reader?.demand.includes('summary')) return snapshot
+        changes.watch(path, reader)
+        const overview = await changes.overview(path, scope.sessionId, signal)
+        if (!overview) return snapshot
+        return {
+          ...snapshot,
+          ...changesSummary({ ...overview, locale: scope.locale, workspacePath: path, provider, mutate })
+        }
+      }
+    })
     const osContract = implement(vcsRpcContract).$context<CallContext>()
     ctx.registerRpcRouter(
       osContract.router({
@@ -270,10 +269,8 @@ export default defineServerPlugin({
           )
         },
         changes: {
-          status: osContract.changes.status.handler(({ input, context }) =>
-            readChanges(input.workspacePath, 'status', context, (signal) =>
-              provider.getStatus(input.workspacePath, { signal }).then(quickActions)
-            )
+          suggest: osContract.changes.suggest.handler(async ({ input, context }) =>
+            suggestCommit(provider, ctx.model, (await getSettings()).gitCommitPrompt, input, context.signal)
           ),
           turns: osContract.changes.turns.handler(({ input }) =>
             turnSnapshots.listTurns(input.workspacePath, { sessionId: input.sessionId, limit: input.limit })
@@ -288,6 +285,7 @@ export default defineServerPlugin({
                 signal: context.signal
               }
             )
+            changes.invalidate(input.workspacePath)
             ctx.events.emit(
               vcsTargetBranchChangedEvent,
               {
@@ -302,14 +300,8 @@ export default defineServerPlugin({
               label: formatRefDisplayName(target.ref)
             }
           }),
-          working: osContract.changes.working.handler(({ input, context }) =>
-            readChanges(input.workspacePath, 'working', context, async (signal) => ({
-              scopeId: VCS_WORKING_SCOPE_ID,
-              files: await diff.files(input.workspacePath, VCS_WORKING_SCOPE_ID, signal)
-            }))
-          ),
           summary: osContract.changes.summary.handler(({ input, context }) =>
-            diff.files(input.workspacePath, input.scopeId, context.signal)
+            changes.files(input.workspacePath, context.signal, input.scopeId)
           ),
           fileDiff: osContract.changes.fileDiff.handler(async ({ input, context }) => {
             const scope = toVcsDiffScope(input.scopeId)

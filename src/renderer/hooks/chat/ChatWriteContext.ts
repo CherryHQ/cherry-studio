@@ -32,7 +32,7 @@ export interface RegenerateOptions {
    * group becomes a side-by-side comparison of different models.
    */
   modelId?: UniqueModelId
-  /** Explicit request controls; when omitted, the source assistant turn is inherited. */
+  /** Explicit request controls; when omitted, uses current composer controls, falling back to the source assistant turn. */
   turnOptions?: AssistantTurnOptions
 }
 

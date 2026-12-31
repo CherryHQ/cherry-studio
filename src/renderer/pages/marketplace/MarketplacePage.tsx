@@ -1,5 +1,5 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { Bot, Puzzle, RefreshCw, Settings2, ToolCase } from 'lucide-react'
+import { Bot, Plug, RefreshCw, Settings2, ToolCase } from 'lucide-react'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -30,7 +30,7 @@ const RESOURCE_TYPES = [
   { id: 'skill', label: 'marketplace.type.skill', icon: ToolCase },
   { id: 'agent', label: 'marketplace.type.agent', icon: Bot },
   { id: 'mcp', label: 'marketplace.type.mcp', icon: McpLogo },
-  { id: 'plugin', label: 'settings.plugins.title', icon: Puzzle }
+  { id: 'plugin', label: 'settings.plugins.title', icon: Plug }
 ] as const
 
 type MarketplaceSearchParams = {

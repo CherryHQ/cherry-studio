@@ -22,7 +22,11 @@ import { CodexSessionHost } from '../CodexSessionHost'
 type CodexLaunchHost = Parameters<typeof CodexSession.launch>[2]
 
 vi.mock('../../../agentSession/localContext', () => ({
-  localContext: () => ({ id: 'local-context', runtimeKind: 'local', localProviderId: 'local-backend' }),
+  localContext: vi.fn((..._args: unknown[]) => ({
+    id: 'local-context',
+    runtimeKind: 'local',
+    localProviderId: 'local-backend'
+  })),
   localBindingMatches: () => true,
   bindLocalContext: (id: string, nativeThreadId: string) => ({
     id,
@@ -51,11 +55,6 @@ vi.mock('../codexLaunch', () => ({
 
 const isRunSession = vi.hoisted(() => vi.fn(() => false))
 vi.mock('@data/services/AgentTaskRunService', () => ({ agentTaskRunService: { isRunSession } }))
-
-vi.mock('../../../mcp/localAgentBrowserBridge', () => ({
-  LOCAL_AGENT_AUTOMATION_SERVER_NAME: 'cherry-automation',
-  acquireLocalAgentBrowserLease: async () => undefined
-}))
 
 const DEFAULT_APPROVAL_OPTIONS: ToolApprovalOption[] = [
   { optionId: 'accept', name: 'Allow', decision: 'accept', label: 'allow' },
@@ -525,6 +524,680 @@ describe('CodexSessionHost local-turn-usage correlation', () => {
       expect(usageEvent?.summary.correlation).toBe(expected)
     } finally {
       await session.cleanup()
+    }
+  })
+})
+
+describe('CodexSessionHost identity delivery across commands and /clear', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('passes identity via prefixContent separate from command text and re-delivers after /clear', async () => {
+    const fs = await import('node:fs/promises')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { MockApplicationUtils } = await import('@test-mocks/main/application')
+    const { agentDataDirectoryPath } = await import('@main/ai/agents/agentDataDirectory')
+    const builtinAgentPlugins = await import('@main/services/plugins/builtinAgentPlugins')
+    const { agentSessionMessageService } = await import('@data/services/AgentSessionMessageService')
+
+    const agentsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-identity-'))
+    MockApplicationUtils.setService('PreferenceService', { get: () => true })
+    vi.spyOn(builtinAgentPlugins, 'isPluginToolEnabled').mockReturnValue(true)
+    const { application } = await import('@application')
+    vi.mocked(application.getPath).mockImplementation((key) => (key === 'feature.agents.data' ? agentsRoot : '/repo'))
+    vi.spyOn(agentSessionMessageService, 'persistContextBoundary').mockImplementation(
+      (_sessionId, parentId, makeRow) => {
+        const row = makeRow({} as never, parentId)
+        return { anchor: parentId, context: row }
+      }
+    )
+
+    const agentDir = agentDataDirectoryPath(agentsRoot, 'agent-1')
+    await fs.mkdir(path.join(agentDir, 'memory'), { recursive: true })
+    await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'Persistent fact v1')
+
+    const sendCalls: Array<{
+      content: readonly unknown[]
+      options?: { prefixContent?: readonly unknown[]; onPrefixPlaced?: (turnId: string) => void }
+    }> = []
+    let capturedHost: CodexLaunchHost | undefined
+    let turnCounter = 0
+    vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, _options, host) => {
+      capturedHost = host
+      return {
+        id: 'thread-1',
+        info: {
+          mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+          models: [],
+          commands: [],
+          supportsImages: false,
+          images: false,
+          supportsEffort: false
+        },
+        send: async (
+          content: readonly unknown[],
+          _inputId?: string,
+          options?: { prefixContent?: readonly unknown[]; onPrefixPlaced?: (turnId: string) => void }
+        ) => {
+          sendCalls.push({ content, options })
+          options?.onPrefixPlaced?.(`turn-${++turnCounter}`)
+        },
+        executeCommand: async ({ name }: { name: string }) => {
+          if (name === 'clear') {
+            capturedHost?.emit({ type: 'thread-changed', threadId: 'thread-2' })
+            return 'Started a new conversation with empty context.'
+          }
+          return undefined
+        },
+        interrupt: async () => {},
+        close: async () => {}
+      } as unknown as CodexSession
+    })
+
+    const launch = localLaunch({
+      presetId: 'codex',
+      enabled: true,
+      executableOverride: 'codex',
+      args: ['app-server'],
+      env: {}
+    })
+    const connection = new CodexSessionHost('session-id', 'agent-1', launch.config, launch.target, false)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start('/repo')
+
+      // 1. First send keeps /design command intact as single text block and passes identity in prefixContent.
+      await connection.send({
+        message: { id: 'm1', data: { parts: [{ type: 'text', text: '/design review this' }] } }
+      } as AgentRuntimeUserInput)
+      capturedHost?.emit({ type: 'finished', reason: 'stop' })
+      expect(sendCalls[0].content).toEqual([{ type: 'text', text: '/design review this' }])
+      expect(sendCalls[0].options?.prefixContent).toEqual([
+        { type: 'text', text: expect.stringContaining('Persistent fact v1') }
+      ])
+
+      // 2. Unchanged second send omits prefixContent.
+      await connection.send({
+        message: { id: 'm2', data: { parts: [{ type: 'text', text: 'follow up' }] } }
+      } as AgentRuntimeUserInput)
+      capturedHost?.emit({ type: 'finished', reason: 'stop' })
+      expect(sendCalls[1].options?.prefixContent).toBeUndefined()
+
+      // 3. Updating FACT.md before /init still sends /init unprefixed with identity in prefixContent.
+      await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'Persistent fact v2')
+      await connection.send({
+        message: { id: 'm3', data: { parts: [{ type: 'text', text: '/init' }] } }
+      } as AgentRuntimeUserInput)
+      capturedHost?.emit({ type: 'finished', reason: 'stop' })
+      expect(sendCalls[2].content).toEqual([{ type: 'text', text: '/init' }])
+      expect(sendCalls[2].options?.prefixContent).toEqual([
+        { type: 'text', text: expect.stringContaining('Persistent fact v2') }
+      ])
+
+      // 4. Plain /clear switches thread; next send must re-deliver unchanged FACT.md into the new thread.
+      await connection.runSlashCommand('clear', '', 'req-clear', 'm3')
+      await connection.send({
+        message: { id: 'm4', data: { parts: [{ type: 'text', text: 'after clear' }] } }
+      } as AgentRuntimeUserInput)
+      capturedHost?.emit({ type: 'finished', reason: 'stop' })
+      expect(sendCalls[3].content).toEqual([{ type: 'text', text: 'after clear' }])
+      expect(sendCalls[3].options?.prefixContent).toEqual([
+        { type: 'text', text: expect.stringContaining('Persistent fact v2') }
+      ])
+    } finally {
+      await connection.close()
+      await drained
+      await fs.rm(agentsRoot, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    ['slash command /fork (switchLocalContext)', 'command'] as const,
+    ['plain message /fork (publishResumeToken)', 'message'] as const
+  ])('preserves and persists identity state across %s so deleting FACT.md emits a withdrawal', async (_label, mode) => {
+    const fs = await import('node:fs/promises')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { MockApplicationUtils } = await import('@test-mocks/main/application')
+    const { agentDataDirectoryPath } = await import('@main/ai/agents/agentDataDirectory')
+    const builtinAgentPlugins = await import('@main/services/plugins/builtinAgentPlugins')
+    const { agentSessionContextService } = await import('@data/services/AgentSessionContextService')
+    const { agentSessionMessageService } = await import('@data/services/AgentSessionMessageService')
+    const localContextModule = await import('../../../agentSession/localContext')
+
+    const agentsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-fork-identity-'))
+    MockApplicationUtils.setService('PreferenceService', { get: () => true })
+    vi.spyOn(builtinAgentPlugins, 'isPluginToolEnabled').mockReturnValue(true)
+    const { application } = await import('@application')
+    vi.mocked(application.getPath).mockImplementation((key) => (key === 'feature.agents.data' ? agentsRoot : '/repo'))
+
+    const rowsById = new Map<string, Record<string, unknown>>()
+    vi.mocked(localContextModule.localContext).mockImplementation((...args: unknown[]) => {
+      const nativeThreadId = (args[5] as string | undefined) ?? 'thread-1'
+      const rowId = `row-${nativeThreadId}`
+      const row = rowsById.get(rowId) ?? {
+        id: rowId,
+        runtimeKind: 'local',
+        localProviderId: 'local-backend',
+        nativeThreadId
+      }
+      rowsById.set(rowId, row)
+      return row as ReturnType<typeof localContextModule.localContext>
+    })
+    const setHashSpy = vi
+      .spyOn(agentSessionContextService, 'setInjectedIdentityHash')
+      .mockImplementation((rowId: string, hash: string) => {
+        const existing = rowsById.get(rowId) ?? {
+          id: rowId,
+          runtimeKind: 'local',
+          localProviderId: 'local-backend'
+        }
+        const updated = { ...existing, runtimeMeta: { injectedIdentityHash: hash } }
+        rowsById.set(rowId, updated)
+        return updated as ReturnType<typeof agentSessionContextService.setInjectedIdentityHash>
+      })
+    vi.spyOn(agentSessionMessageService, 'persistContextBoundary').mockImplementation(
+      (_sessionId, parentId, makeRow) => {
+        const row = makeRow({} as never, parentId)
+        return { anchor: parentId, context: row }
+      }
+    )
+
+    const agentDir = agentDataDirectoryPath(agentsRoot, 'agent-fork')
+    await fs.mkdir(path.join(agentDir, 'memory'), { recursive: true })
+    await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'Forked persistent fact')
+
+    const sendCalls: Array<{
+      content: readonly unknown[]
+      options?: { prefixContent?: readonly unknown[]; onPrefixPlaced?: (turnId: string) => void }
+    }> = []
+    let capturedHost: CodexLaunchHost | undefined
+    let forkTurnCounter = 0
+    vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, _options, host) => {
+      capturedHost = host
+      return {
+        id: 'thread-1',
+        info: {
+          mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+          models: [],
+          commands: [],
+          supportsImages: false,
+          images: false,
+          supportsEffort: false
+        },
+        send: async (
+          content: readonly unknown[],
+          _inputId?: string,
+          options?: { prefixContent?: readonly unknown[]; onPrefixPlaced?: (turnId: string) => void }
+        ) => {
+          sendCalls.push({ content, options })
+          options?.onPrefixPlaced?.(`fork-turn-${++forkTurnCounter}`)
+          const first = content[0] as { text?: string } | undefined
+          if (first?.text === '/fork') {
+            capturedHost?.emit({ type: 'thread-changed', threadId: 'thread-fork', preservesHistory: true })
+          }
+        },
+        executeCommand: async ({ name }: { name: string }) => {
+          if (name === 'fork') {
+            capturedHost?.emit({ type: 'thread-changed', threadId: 'thread-fork', preservesHistory: true })
+            return 'Forked into thread thread-fork.'
+          }
+          return undefined
+        },
+        interrupt: async () => {},
+        close: async () => {}
+      } as unknown as CodexSession
+    })
+
+    const launch = localLaunch({
+      presetId: 'codex',
+      enabled: true,
+      executableOverride: 'codex',
+      args: ['app-server'],
+      env: {}
+    })
+    const connection = new CodexSessionHost('session-fork', 'agent-fork', launch.config, launch.target, false)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start('/repo')
+
+      await connection.send({
+        message: { id: 'm1', data: { parts: [{ type: 'text', text: 'remember fact' }] } }
+      } as AgentRuntimeUserInput)
+      capturedHost?.emit({ type: 'finished', reason: 'stop' })
+      expect(sendCalls[0].options?.prefixContent).toEqual([
+        { type: 'text', text: expect.stringContaining('Forked persistent fact') }
+      ])
+      const originalHash = (rowsById.get('row-thread-1')?.runtimeMeta as { injectedIdentityHash?: string } | undefined)
+        ?.injectedIdentityHash
+      expect(originalHash).toBeTruthy()
+
+      if (mode === 'command') {
+        await connection.runSlashCommand('fork', '', 'req-fork', 'm1')
+      } else {
+        await connection.send({
+          message: { id: 'm-fork', data: { parts: [{ type: 'text', text: '/fork' }] } }
+        } as AgentRuntimeUserInput)
+        capturedHost?.emit({ type: 'finished', reason: 'stop' })
+      }
+
+      // Delete the only identity resource before the first post-fork message.
+      await fs.rm(path.join(agentDir, 'memory', 'FACT.md'))
+
+      await connection.send({
+        message: { id: 'm2', data: { parts: [{ type: 'text', text: 'after fork' }] } }
+      } as AgentRuntimeUserInput)
+      capturedHost?.emit({ type: 'finished', reason: 'stop' })
+
+      expect(setHashSpy).toHaveBeenCalledWith('row-thread-fork', originalHash)
+      const postForkCall = sendCalls.at(-1)
+      expect(postForkCall?.content).toEqual([{ type: 'text', text: 'after fork' }])
+      const prefixText = (postForkCall?.options?.prefixContent?.[0] as { text?: string } | undefined)?.text ?? ''
+      expect(prefixText).toContain('Empty sections withdraw previous file contents')
+      expect(prefixText).toContain('<facts>\n\n</facts>')
+    } finally {
+      await connection.close()
+      await drained
+      await fs.rm(agentsRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('commits identity on userMessage echo even when cancelled and discards it when never echoed', async () => {
+    const fs = await import('node:fs/promises')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { MockApplicationUtils } = await import('@test-mocks/main/application')
+    const { agentDataDirectoryPath } = await import('@main/ai/agents/agentDataDirectory')
+    const builtinAgentPlugins = await import('@main/services/plugins/builtinAgentPlugins')
+
+    const agentsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-cancel-identity-'))
+    MockApplicationUtils.setService('PreferenceService', { get: () => true })
+    vi.spyOn(builtinAgentPlugins, 'isPluginToolEnabled').mockReturnValue(true)
+    const { application } = await import('@application')
+    vi.mocked(application.getPath).mockImplementation((key) => (key === 'feature.agents.data' ? agentsRoot : '/repo'))
+
+    const agentDir = agentDataDirectoryPath(agentsRoot, 'agent-cancel')
+    await fs.mkdir(path.join(agentDir, 'memory'), { recursive: true })
+    await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'Cancelled turn fact')
+
+    let shouldEcho = false
+    const sendCalls: Array<{
+      content: readonly unknown[]
+      options?: { prefixContent?: readonly unknown[]; onPrefixPlaced?: (turnId: string) => void }
+    }> = []
+    let capturedHost: CodexLaunchHost | undefined
+    vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, _options, host) => {
+      capturedHost = host
+      return {
+        id: 'thread-cancel',
+        info: {
+          mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+          models: [],
+          commands: [],
+          supportsImages: false,
+          images: false,
+          supportsEffort: false
+        },
+        send: async (
+          content: readonly unknown[],
+          _inputId?: string,
+          options?: { prefixContent?: readonly unknown[]; onPrefixPlaced?: (turnId: string) => void }
+        ) => {
+          sendCalls.push({ content, options })
+          if (shouldEcho) options?.onPrefixPlaced?.('turn-placed')
+        },
+        interrupt: async () => {},
+        close: async () => {}
+      } as unknown as CodexSession
+    })
+
+    const launch = localLaunch({
+      presetId: 'codex',
+      enabled: true,
+      executableOverride: 'codex',
+      args: ['app-server'],
+      env: {}
+    })
+    const connection = new CodexSessionHost('session-cancel', 'agent-cancel', launch.config, launch.target, false)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start('/repo')
+
+      // 1. Turn cancelled WITHOUT userMessage echo: identity is not committed; next turn retries delivery.
+      shouldEcho = false
+      await connection.send({
+        message: { id: 'm1', data: { parts: [{ type: 'text', text: 'first' }] } }
+      } as AgentRuntimeUserInput)
+      capturedHost?.emit({ type: 'finished', reason: 'cancelled' })
+
+      await connection.send({
+        message: { id: 'm2', data: { parts: [{ type: 'text', text: 'retry' }] } }
+      } as AgentRuntimeUserInput)
+      capturedHost?.emit({ type: 'finished', reason: 'cancelled' })
+      expect(sendCalls[1].options?.prefixContent).toEqual([
+        { type: 'text', text: expect.stringContaining('Cancelled turn fact') }
+      ])
+
+      // Deleting FACT.md after never-echoed turns stays silent.
+      await fs.rm(path.join(agentDir, 'memory', 'FACT.md'))
+      await connection.send({
+        message: { id: 'm3', data: { parts: [{ type: 'text', text: 'silent after delete' }] } }
+      } as AgentRuntimeUserInput)
+      capturedHost?.emit({ type: 'finished', reason: 'stop' })
+      expect(sendCalls[2].options?.prefixContent).toBeUndefined()
+
+      // 2. Restore FACT.md, turn echoes userMessage then is cancelled -> deleting FACT.md must emit withdrawal.
+      await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'Placed before cancel')
+      shouldEcho = true
+      await connection.send({
+        message: { id: 'm4', data: { parts: [{ type: 'text', text: 'placed then cancelled' }] } }
+      } as AgentRuntimeUserInput)
+      capturedHost?.emit({ type: 'finished', reason: 'cancelled' })
+
+      await fs.rm(path.join(agentDir, 'memory', 'FACT.md'))
+      await connection.send({
+        message: { id: 'm5', data: { parts: [{ type: 'text', text: 'after delete' }] } }
+      } as AgentRuntimeUserInput)
+      capturedHost?.emit({ type: 'finished', reason: 'stop' })
+      const withdrawalText = (sendCalls[4].options?.prefixContent?.[0] as { text?: string } | undefined)?.text ?? ''
+      expect(withdrawalText).toContain('Empty sections withdraw previous file contents')
+      expect(withdrawalText).toContain('<facts>\n\n</facts>')
+    } finally {
+      await connection.close()
+      await drained
+      await fs.rm(agentsRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('rolls back and persists identity state on /undo across single-turn, multi-turn, and restart resumes', async () => {
+    const fs = await import('node:fs/promises')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { MockApplicationUtils } = await import('@test-mocks/main/application')
+    const { agentDataDirectoryPath } = await import('@main/ai/agents/agentDataDirectory')
+    const builtinAgentPlugins = await import('@main/services/plugins/builtinAgentPlugins')
+    const { agentSessionContextService } = await import('@data/services/AgentSessionContextService')
+    const localContextModule = await import('../../../agentSession/localContext')
+    const { IDENTITY_RESYNC_SENTINEL } = await import('../../LocalSessionCapabilityHost')
+
+    const agentsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-undo-identity-'))
+    MockApplicationUtils.setService('PreferenceService', { get: () => true })
+    vi.spyOn(builtinAgentPlugins, 'isPluginToolEnabled').mockReturnValue(true)
+    const { application } = await import('@application')
+    vi.mocked(application.getPath).mockImplementation((key) => (key === 'feature.agents.data' ? agentsRoot : '/repo'))
+
+    const rowId = 'row-undo-1'
+    let storedRow: Record<string, unknown> = {
+      id: rowId,
+      runtimeKind: 'local',
+      localProviderId: 'local-backend',
+      nativeThreadId: 'thread-undo'
+    }
+    vi.mocked(localContextModule.localContext).mockImplementation(
+      () => storedRow as ReturnType<typeof localContextModule.localContext>
+    )
+    const setHashSpy = vi
+      .spyOn(agentSessionContextService, 'setInjectedIdentityHash')
+      .mockImplementation((id: string, hash: string) => {
+        if (id === rowId) {
+          storedRow = {
+            ...storedRow,
+            runtimeMeta: hash ? { injectedIdentityHash: hash } : null
+          }
+        }
+        return storedRow as ReturnType<typeof agentSessionContextService.setInjectedIdentityHash>
+      })
+
+    const agentDir = agentDataDirectoryPath(agentsRoot, 'agent-undo')
+    await fs.mkdir(path.join(agentDir, 'memory'), { recursive: true })
+    await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'Undo fact v1')
+
+    const sendCalls: Array<{
+      content: readonly unknown[]
+      options?: { prefixContent?: readonly unknown[]; onPrefixPlaced?: (turnId: string) => void }
+    }> = []
+    let nextTurnId = 't1'
+    let capturedHost: CodexLaunchHost | undefined
+    vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, _options, host) => {
+      capturedHost = host
+      return {
+        id: 'thread-undo',
+        info: {
+          mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+          models: [],
+          commands: [],
+          supportsImages: false,
+          images: false,
+          supportsEffort: false
+        },
+        send: async (
+          content: readonly unknown[],
+          _inputId?: string,
+          options?: { prefixContent?: readonly unknown[]; onPrefixPlaced?: (turnId: string) => void }
+        ) => {
+          sendCalls.push({ content, options })
+          options?.onPrefixPlaced?.(nextTurnId)
+        },
+        executeCommand: async ({ name }: { name: string }) => {
+          if (name === 'undo') {
+            capturedHost?.emit({ type: 'thread-reverted', threadId: 'thread-undo', beforeTurnId: nextTurnId })
+            return 'Reverted the last turn.'
+          }
+          return undefined
+        },
+        interrupt: async () => {},
+        close: async () => {}
+      } as unknown as CodexSession
+    })
+
+    const openHost = async (resumeRow?: Record<string, unknown>) => {
+      const base = localLaunch({
+        presetId: 'codex',
+        enabled: true,
+        executableOverride: 'codex',
+        args: ['app-server'],
+        env: {}
+      })
+      const target: ConstructorParameters<typeof CodexSessionHost>[3] = resumeRow
+        ? {
+            ...base.target,
+            kind: 'resume',
+            context: resumeRow as unknown as Extract<
+              ConstructorParameters<typeof CodexSessionHost>[3],
+              { kind: 'resume' }
+            >['context']
+          }
+        : base.target
+      const host = new CodexSessionHost('session-undo', 'agent-undo', base.config, target, false)
+      const events: AgentRuntimeEvent[] = []
+      const drained = (async () => {
+        for await (const event of host.events) events.push(event)
+      })()
+      await host.start('/repo')
+      return { host, drained, events }
+    }
+
+    try {
+      // 1. Single-turn undo clears persisted hash so both current connection and restarted host re-deliver v1.
+      const firstSession = await openHost()
+      try {
+        nextTurnId = 't1'
+        await firstSession.host.send({
+          message: { id: 'm1', data: { parts: [{ type: 'text', text: 'first' }] } }
+        } as AgentRuntimeUserInput)
+        capturedHost?.emit({ type: 'finished', reason: 'stop' })
+        expect(sendCalls[0].options?.prefixContent).toEqual([
+          { type: 'text', text: expect.stringContaining('Undo fact v1') }
+        ])
+
+        await firstSession.host.runSlashCommand('undo', '', 'req-u1', 'm1')
+        expect(setHashSpy).toHaveBeenCalledWith(rowId, '')
+        expect(storedRow.runtimeMeta).toBeNull()
+
+        // Same connection unchanged send re-delivers v1.
+        nextTurnId = 't1-retry'
+        await firstSession.host.send({
+          message: { id: 'm2', data: { parts: [{ type: 'text', text: 'after undo' }] } }
+        } as AgentRuntimeUserInput)
+        capturedHost?.emit({ type: 'finished', reason: 'stop' })
+        expect(sendCalls[1].options?.prefixContent).toEqual([
+          { type: 'text', text: expect.stringContaining('Undo fact v1') }
+        ])
+
+        // Undo again, then restart: resumed host must still re-deliver v1.
+        await firstSession.host.runSlashCommand('undo', '', 'req-u2', 'm2')
+        expect(storedRow.runtimeMeta).toBeNull()
+      } finally {
+        await firstSession.host.close()
+        await firstSession.drained
+      }
+
+      const secondSession = await openHost(storedRow)
+      try {
+        nextTurnId = 't1-resumed'
+        await secondSession.host.send({
+          message: { id: 'm3', data: { parts: [{ type: 'text', text: 'after restart' }] } }
+        } as AgentRuntimeUserInput)
+        capturedHost?.emit({ type: 'finished', reason: 'stop' })
+        expect(sendCalls[2].options?.prefixContent).toEqual([
+          { type: 'text', text: expect.stringContaining('Undo fact v1') }
+        ])
+        const hashV1 = (storedRow.runtimeMeta as { injectedIdentityHash?: string } | undefined)?.injectedIdentityHash
+        expect(hashV1).toBeTruthy()
+
+        // 2. Multi-turn undo restores surviving carrier hash H1, so deleting FACT.md emits withdrawal.
+        await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'Undo fact v2')
+        nextTurnId = 't2'
+        await secondSession.host.send({
+          message: { id: 'm4', data: { parts: [{ type: 'text', text: 'v2' }] } }
+        } as AgentRuntimeUserInput)
+        capturedHost?.emit({ type: 'finished', reason: 'stop' })
+        expect(sendCalls[3].options?.prefixContent).toEqual([
+          { type: 'text', text: expect.stringContaining('Undo fact v2') }
+        ])
+
+        await secondSession.host.runSlashCommand('undo', '', 'req-u3', 'm4')
+        expect((storedRow.runtimeMeta as { injectedIdentityHash?: string } | undefined)?.injectedIdentityHash).toBe(
+          hashV1
+        )
+
+        await fs.rm(path.join(agentDir, 'memory', 'FACT.md'))
+        nextTurnId = 't3'
+        await secondSession.host.send({
+          message: { id: 'm5', data: { parts: [{ type: 'text', text: 'delete after undo v2' }] } }
+        } as AgentRuntimeUserInput)
+        capturedHost?.emit({ type: 'finished', reason: 'stop' })
+        const withdrawalV2 = (sendCalls[4].options?.prefixContent?.[0] as { text?: string } | undefined)?.text ?? ''
+        expect(withdrawalV2).toContain('Empty sections withdraw previous file contents')
+        expect(withdrawalV2).toContain('<facts>\n\n</facts>')
+      } finally {
+        await secondSession.host.close()
+        await secondSession.drained
+      }
+
+      // 3. Post-restart undo with unknown turn stack persists IDENTITY_RESYNC_SENTINEL so restart #2 forces re-sync.
+      await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'Undo fact v1')
+      const thirdSession = await openHost(storedRow)
+      try {
+        nextTurnId = 'unknown-turn'
+        await thirdSession.host.runSlashCommand('undo', '', 'req-u4', 'm5')
+        expect((storedRow.runtimeMeta as { injectedIdentityHash?: string } | undefined)?.injectedIdentityHash).toBe(
+          IDENTITY_RESYNC_SENTINEL
+        )
+      } finally {
+        await thirdSession.host.close()
+        await thirdSession.drained
+      }
+
+      const fourthSession = await openHost(storedRow)
+      try {
+        nextTurnId = 't4'
+        await fourthSession.host.send({
+          message: { id: 'm6', data: { parts: [{ type: 'text', text: 'resync after restart' }] } }
+        } as AgentRuntimeUserInput)
+        capturedHost?.emit({ type: 'finished', reason: 'stop' })
+        expect(sendCalls[5].options?.prefixContent).toEqual([
+          { type: 'text', text: expect.stringContaining('Undo fact v1') }
+        ])
+
+        await fs.rm(path.join(agentDir, 'memory', 'FACT.md'))
+        nextTurnId = 't5'
+        await fourthSession.host.send({
+          message: { id: 'm7', data: { parts: [{ type: 'text', text: 'withdraw after resync' }] } }
+        } as AgentRuntimeUserInput)
+        capturedHost?.emit({ type: 'finished', reason: 'stop' })
+        const withdrawalResync = (sendCalls[6].options?.prefixContent?.[0] as { text?: string } | undefined)?.text ?? ''
+        expect(withdrawalResync).toContain('Empty sections withdraw previous file contents')
+        expect(withdrawalResync).toContain('<facts>\n\n</facts>')
+      } finally {
+        await fourthSession.host.close()
+        await fourthSession.drained
+      }
+
+      // 4. Bare external revert clears startedFreshThread so a later /undo persists IDENTITY_RESYNC_SENTINEL.
+      storedRow = {
+        id: rowId,
+        runtimeKind: 'local',
+        localProviderId: 'local-backend',
+        nativeThreadId: 'thread-undo'
+      }
+      await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'Fresh then bare revert v1')
+      const fifthSession = await openHost()
+      try {
+        nextTurnId = 'f1'
+        await fifthSession.host.send({
+          message: { id: 'm8', data: { parts: [{ type: 'text', text: 'f1' }] } }
+        } as AgentRuntimeUserInput)
+        capturedHost?.emit({ type: 'finished', reason: 'stop' })
+
+        // Bare external revert (no beforeTurnId) marks history unknown on the fresh thread.
+        capturedHost?.emit({ type: 'thread-reverted', threadId: 'thread-undo' })
+        expect((storedRow.runtimeMeta as { injectedIdentityHash?: string } | undefined)?.injectedIdentityHash).toBe(
+          IDENTITY_RESYNC_SENTINEL
+        )
+
+        // Next turn re-injects v1 as f2; undoing f2 must persist IDENTITY_RESYNC_SENTINEL (not clear to null).
+        nextTurnId = 'f2'
+        await fifthSession.host.send({
+          message: { id: 'm9', data: { parts: [{ type: 'text', text: 'f2' }] } }
+        } as AgentRuntimeUserInput)
+        capturedHost?.emit({ type: 'finished', reason: 'stop' })
+
+        await fifthSession.host.runSlashCommand('undo', '', 'req-u5', 'm9')
+        expect((storedRow.runtimeMeta as { injectedIdentityHash?: string } | undefined)?.injectedIdentityHash).toBe(
+          IDENTITY_RESYNC_SENTINEL
+        )
+
+        await fs.rm(path.join(agentDir, 'memory', 'FACT.md'))
+        nextTurnId = 'f3'
+        await fifthSession.host.send({
+          message: { id: 'm10', data: { parts: [{ type: 'text', text: 'delete after bare revert undo' }] } }
+        } as AgentRuntimeUserInput)
+        capturedHost?.emit({ type: 'finished', reason: 'stop' })
+        const bareRevertWithdrawal =
+          (sendCalls.at(-1)?.options?.prefixContent?.[0] as { text?: string } | undefined)?.text ?? ''
+        expect(bareRevertWithdrawal).toContain('Empty sections withdraw previous file contents')
+        expect(bareRevertWithdrawal).toContain('<facts>\n\n</facts>')
+      } finally {
+        await fifthSession.host.close()
+        await fifthSession.drained
+      }
+    } finally {
+      await fs.rm(agentsRoot, { recursive: true, force: true })
     }
   })
 })

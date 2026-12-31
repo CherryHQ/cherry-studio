@@ -6,14 +6,20 @@ import semver from 'semver'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { npmPackage } from '@cherrystudio/agent-plugin-format/archive'
+import {
+  listingFiles,
+  maxReadmeBytes,
+  officialDirectory,
+  readIntroduction
+} from '@cherrystudio/agent-plugin-format/listing'
+import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { previewPluginManifest } from '../parser'
-import { npmPackage } from './archive'
+import { officialHostAccess } from './access'
 import type { Release, ExecutionApprovals } from './contracts'
-import { listingFiles, maxReadmeBytes, officialDirectory, readIntroduction } from './listing'
-import { readOfficialJson } from './manifest'
 import {
   approvalsUrl,
   catalogUrl,
@@ -144,12 +150,12 @@ export class OfficialPluginClient {
     return this.session.stop.signal
   }
 
-  approves(id: string, version: string | null, digest: string, option: 'worker' | 'live') {
+  approvesLive(id: string, version: string | null, digest: string) {
     const { approvals } = this.session
     if (!approvals || approvals.expiresAt <= Date.now() / 1000 || this.signal.aborted) return false
     const integrity = 'sha512-' + Buffer.from(digest, 'hex').toString('base64')
     return approvals.entries.some(
-      (a) => a.pluginId === id && a.version === version && a.integrity === integrity && a[option]
+      (a) => a.pluginId === id && a.version === version && a.integrity === integrity && a.live
     )
   }
 
@@ -239,7 +245,10 @@ export class OfficialPluginClient {
             .catch(() => undefined)
         ])
         return {
-          ...(manifest?.name === release.pluginId && manifest.version === release.version && { manifest }),
+          ...(manifest?.name === release.pluginId &&
+            manifest.version === release.version && {
+              manifest: { ...manifest, hostAccess: manifest.hostAccess && officialHostAccess(manifest.hostAccess) }
+            }),
           ...(introduction && {
             introduction: { ...introduction, readme: base + readme, changelog: base + changelog }
           }),
