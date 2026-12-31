@@ -686,6 +686,18 @@ describe('atomicWriteIfUnchanged', () => {
     expect(saved.size).toBe(6)
   })
 
+  it('does not recreate a removed conditional-write target or leave a temporary file', async () => {
+    const target = path.join(tmp, 'removed.txt') as AbsoluteFilePath
+    await writeFile(target, 'original')
+    const original = await fsStatPromise(target)
+    await rm(target)
+
+    await expect(
+      atomicWriteIfUnchanged(target, 'replacement', { mtime: Math.floor(original.mtimeMs), size: original.size })
+    ).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readdir(tmp)).toEqual([])
+  })
+
   it('throws PathStaleVersionError when size differs', async () => {
     const target = path.join(tmp, 'b.txt') as AbsoluteFilePath
     await writeFile(target, 'twelve chars')
