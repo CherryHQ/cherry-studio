@@ -9,7 +9,7 @@ import { CAPTURE_CHUNK_FRAMES } from '@shared/ipc/schemas/interpretation'
 import { EN_ZH, installRuntime, ManualEngine, ZH_EN } from '../../__tests__/interpretationHarness'
 import { InterpretationSessionService } from '../../InterpretationSessionService'
 import { InterpretationMicrophoneService } from '../InterpretationMicrophoneService'
-import type { SpeechDetectorFactory } from '../speechDetector'
+import type { SpeechDetector } from '../speechDetector'
 
 const CAPTION_WINDOW_ID = 'caption-window'
 const OTHER_WINDOW_ID = 'other-window'
@@ -233,6 +233,25 @@ describe('InterpretationMicrophoneService', () => {
       expect(engine.run.write.mock.calls[1][0].samples).toBe(quiet)
     })
 
+    it('does not carry the gain of one microphone over to another', async () => {
+      const { captureId } = await startRunning()
+      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Room Mic' } })
+      const peakOf = (samples: Float32Array) => samples.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0)
+      const lastPeak = () => peakOf(engine.run.write.mock.lastCall![0].samples)
+      const faint = sineChunk(0.0005)
+      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: faint })
+      for (let i = 1; i <= 10; i++) {
+        microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: i * 1_600, samples: sineChunk(0.01) })
+      }
+      expect(lastPeak()).toBeGreaterThan(0.03)
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.microphone.device_id', 'usb-mic')
+      const next = lastRequest()!.captureId
+      microphone.report(CAPTION_WINDOW_ID, { captureId: next, event: { type: 'opened', device: 'USB Mic' } })
+      microphone.write(CAPTION_WINDOW_ID, { captureId: next, startFrame: 0, samples: faint })
+      expect(lastPeak()).toBeLessThan(0.001)
+    })
+
     it('switches device immediately with a gap on preference change and follows system default changes', async () => {
       const { captureId } = await startRunning()
       microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Built-in' } })
@@ -320,6 +339,23 @@ describe('InterpretationMicrophoneService', () => {
       ).toBe(true)
       expect(state().phase).toBe('running')
       expect(sessions.getSnapshot().gaps).toHaveLength(1)
+    })
+
+    it('keeps the capture when this process was blocked and the audio still waits', async () => {
+      const { captureId } = await startRunning()
+      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })
+      const requestsBefore = requested.length
+
+      // Blocked for five seconds: the timer is overdue before any waiting audio can be read.
+      vi.setSystemTime(Date.now() + 5_000)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(requested).toHaveLength(requestsBefore)
+      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 1_600, samples: sineChunk(0.05) })).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 3_200, samples: sineChunk(0.05) })).toBe(
+        false
+      )
     })
 
     it('pauses after 15 seconds if the caption window stops answering', async () => {
@@ -451,48 +487,81 @@ describe('InterpretationMicrophoneService', () => {
     })
   })
 
-  describe('speech detector plug-in', () => {
-    it('reports no listening state without a detector and classifies states using the caller threshold', async () => {
+  describe('speech detector', () => {
+    /** Stands in for the shared detector: the test decides whether someone speaks. */
+    class ManualDetector implements SpeechDetector {
+      reading = { speaking: false }
+      readonly push = vi.fn<SpeechDetector['push']>()
+    }
+    const listening = () => sessions.getSnapshot().listening
+
+    it('tells speech, noise, silence and a missing signal apart, and reports nothing without a detector', async () => {
       const { captureId } = await startRunning()
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.1) })
-      expect(sessions.getSnapshot().listening).toBeUndefined()
-
-      let observedOptions: { threshold: number; sampleRate: number } | undefined
-      let nextOutput = { events: [] as Array<{ type: 'speech-start' | 'speech-end' }>, level: 0 }
-      const factory: SpeechDetectorFactory = (options) => {
-        observedOptions = options
-        return {
-          process: () => nextOutput,
-          reset: () => {}
-        }
+      let startFrame = 0
+      const hear = (samples: Float32Array<ArrayBuffer>) => {
+        microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame, samples })
+        startFrame += CAPTURE_CHUNK_FRAMES
+        return listening()
       }
-      const registration = microphone.registerSpeechDetector(factory, 0.35)
-      expect(observedOptions).toEqual({ threshold: 0.35, sampleRate: 16_000 })
+      expect(hear(sineChunk(0.1))).toBeUndefined()
 
-      nextOutput = { events: [{ type: 'speech-start' }], level: 0.6 }
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 1_600, samples: sineChunk(0.1) })
-      expect(sessions.getSnapshot().listening).toBe('speech')
+      const detector = new ManualDetector()
+      const connection = microphone.connectSpeechDetector(detector)
+      detector.reading = { speaking: true }
+      expect(hear(sineChunk(0.1))).toBe('speech')
+      detector.reading = { speaking: false }
+      expect(hear(sineChunk(0.05))).toBe('noise')
+      expect(hear(sineChunk(0.001))).toBe('silence')
+      expect(hear(new Float32Array(CAPTURE_CHUNK_FRAMES))).toBe('no-signal')
 
-      nextOutput = { events: [{ type: 'speech-end' }], level: 0.1 }
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 3_200, samples: sineChunk(0.05) })
-      expect(sessions.getSnapshot().listening).toBe('noise')
+      connection.dispose()
+      hear(sineChunk(0.1))
+      expect(detector.push).toHaveBeenCalledTimes(4)
+      expect(listening()).toBe('no-signal')
+    })
 
-      nextOutput = { events: [], level: 0.01 }
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 4_800, samples: sineChunk(0.005) })
-      expect(sessions.getSnapshot().listening).toBe('silence')
-
-      nextOutput = { events: [], level: 0 }
+    it('hears exactly what the engine gets, silence included', async () => {
+      const detector = new ManualDetector()
+      microphone.connectSpeechDetector(detector)
+      const { captureId } = await startRunning()
+      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })
       microphone.write(CAPTION_WINDOW_ID, {
         captureId,
-        startFrame: 6_400,
+        startFrame: 4_800,
         samples: new Float32Array(CAPTURE_CHUNK_FRAMES)
       })
-      expect(sessions.getSnapshot().listening).toBe('no-signal')
+      expect(engine.run.write).toHaveBeenCalledTimes(2)
+      expect(detector.push.mock.calls).toEqual(engine.run.write.mock.calls)
+    })
 
-      registration.dispose()
-      const listeningEvents = runtime.events.filter((event) => event.type === 'listening').length
-      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 8_000, samples: sineChunk(0.1) })
-      expect(runtime.events.filter((event) => event.type === 'listening')).toHaveLength(listeningEvents)
+    it('keeps the audio going when the detector fails', async () => {
+      const { sessionId, captureId } = await startRunning()
+      const detector = new ManualDetector()
+      detector.push.mockImplementation(() => {
+        throw new Error('broken')
+      })
+      microphone.connectSpeechDetector(detector)
+
+      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })).toBe(true)
+      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 1_600, samples: sineChunk(0.05) })).toBe(true)
+      expect(engine.run.write).toHaveBeenCalledTimes(2)
+      expect(detector.push).toHaveBeenCalledOnce()
+      expect(state()).toMatchObject({ phase: 'running', sessionId })
+      expect(listening()).toBeUndefined()
+    })
+
+    it('stops saying that nobody speaks when the detector fails', async () => {
+      const { captureId } = await startRunning()
+      const detector = new ManualDetector()
+      microphone.connectSpeechDetector(detector)
+      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.001) })
+      expect(listening()).toBe('silence')
+
+      detector.push.mockImplementation(() => {
+        throw new Error('broken')
+      })
+      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 1_600, samples: sineChunk(0.1) })
+      expect(listening()).toBe('speech')
     })
   })
 })

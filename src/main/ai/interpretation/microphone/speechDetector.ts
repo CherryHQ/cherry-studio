@@ -1,28 +1,20 @@
 import type { InterpretationListeningState } from '@shared/ai/interpretation'
+import type { SpeechPcmChunk } from '@shared/ai/voice'
 
-export const DEFAULT_SPEECH_THRESHOLD = 0.2
+/** -100 dBFS. Even a quiet room is louder in an open microphone. */
 const NO_SIGNAL_LEVEL = 1e-5
-const NOISE_LEVEL = 0.05
+/** About -50 dBFS, above the hum of a quiet room. */
+const NOISE_LEVEL = 0.003
 
-export interface SpeechDetectorEvent {
-  readonly type: 'speech-start' | 'speech-end'
-}
-
-export interface SpeechDetectorOutput {
-  readonly events: readonly SpeechDetectorEvent[]
-  readonly level: number
-}
-
-/** Plug-in boundary for the shared main-process speech detector. */
+/**
+ * Connection for the shared speech detector of the main process. Whoever creates it chooses its threshold.
+ * It only listens along: the engine gets the same audio, silence included.
+ */
 export interface SpeechDetector {
-  process(samples: Float32Array): SpeechDetectorOutput
-  reset(): void
+  readonly reading: { readonly speaking: boolean }
+  /** `startFrame` counts session frames. It jumps after a gap or a pause, and detection starts over there. */
+  push(chunk: SpeechPcmChunk): void
 }
-
-export type SpeechDetectorFactory = (options: {
-  readonly threshold: number
-  readonly sampleRate: number
-}) => SpeechDetector
 
 export function computeRms(samples: Float32Array): number {
   if (samples.length === 0) return 0
@@ -31,22 +23,9 @@ export function computeRms(samples: Float32Array): number {
   return Math.sqrt(sumSq / samples.length)
 }
 
-/** Turns speech detector events and levels into the session's listening state. */
-export class ListeningStateTracker {
-  private speaking = false
-
-  update(output: SpeechDetectorOutput, rawSamples: Float32Array): InterpretationListeningState {
-    for (const event of output.events) {
-      this.speaking = event.type === 'speech-start'
-    }
-    if (this.speaking) return 'speech'
-    const rawRms = computeRms(rawSamples)
-    if (rawRms <= NO_SIGNAL_LEVEL && output.level <= NO_SIGNAL_LEVEL) return 'no-signal'
-    if (output.level >= NOISE_LEVEL) return 'noise'
-    return 'silence'
-  }
-
-  reset(): void {
-    this.speaking = false
-  }
+/** `level` is the RMS before gain, because gain also lifts the hum of the room between two sentences. */
+export function listeningState(speaking: boolean, level: number): InterpretationListeningState {
+  if (speaking) return 'speech'
+  if (level <= NO_SIGNAL_LEVEL) return 'no-signal'
+  return level >= NOISE_LEVEL ? 'noise' : 'silence'
 }

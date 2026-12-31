@@ -24,23 +24,19 @@ import type {
   InterpretationSessionState,
   MicrophonePermission
 } from '@shared/ai/interpretation'
+import type { SpeechPcmChunk } from '@shared/ai/voice'
 import type { InputFor } from '@shared/ipc/types'
 
 import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
 import { AutomaticGain } from './AutomaticGain'
 import { CaptureTimeline } from './CaptureTimeline'
-import {
-  computeRms,
-  DEFAULT_SPEECH_THRESHOLD,
-  ListeningStateTracker,
-  type SpeechDetector,
-  type SpeechDetectorFactory
-} from './speechDetector'
+import { computeRms, listeningState, type SpeechDetector } from './speechDetector'
 
 const logger = loggerService.withContext('InterpretationMicrophoneService')
 
-const SAMPLE_RATE = 16_000
 const STALL_TIMEOUT_MS = 3_000
+/** A timer that is this late means that the main process was blocked. */
+const LATE_TIMER_MS = 500
 const RETRY_WINDOW_MS = 3_000
 const RETRY_INTERVAL_MS = 500
 const UNRESPONSIVE_TIMEOUT_MS = 15_000
@@ -59,7 +55,7 @@ type ActiveCapture = {
 
 /**
  * Coordinates microphone capture for live interpretation: permission, device selection,
- * timeline alignment, automatic gain, pre-gain level, retries, and speech detection hook.
+ * timeline alignment, automatic gain, pre-gain level, retries, and the connection for a speech detector.
  */
 @Injectable('InterpretationMicrophoneService')
 @ServicePhase(Phase.WhenReady)
@@ -75,12 +71,13 @@ type ActiveCapture = {
 export class InterpretationMicrophoneService extends BaseService {
   private readonly timeline = new CaptureTimeline()
   private readonly gain = new AutomaticGain()
-  private readonly listeningTracker = new ListeningStateTracker()
   private detector?: SpeechDetector
   private sessionState: InterpretationSessionState = { phase: 'idle' }
   private permission: MicrophonePermission = 'unknown'
   private captureStatus: InterpretationMicrophoneState['capture'] = 'off'
   private device?: string
+  /** The microphone that the current gain was learned on. */
+  private gainDevice?: string
   private selectedDeviceId: string | null = null
   private autoGainEnabled = true
   private attachedWindowId?: string
@@ -123,8 +120,6 @@ export class InterpretationMicrophoneService extends BaseService {
     this.pendingUnavailableSessionId = undefined
     this.retryDeadline = undefined
     this.stopCapture(false)
-    this.detector?.reset()
-    this.listeningTracker.reset()
   }
 
   getState(): InterpretationMicrophoneState {
@@ -147,16 +142,11 @@ export class InterpretationMicrophoneService extends BaseService {
     }
   }
 
-  /** Connects the shared speech detector; without one, no listening state is reported. */
-  registerSpeechDetector(factory: SpeechDetectorFactory, threshold = DEFAULT_SPEECH_THRESHOLD): Disposable {
-    const detector = factory({ threshold, sampleRate: SAMPLE_RATE })
+  /** Without a detector, no listening state is reported. A new one replaces the one before it. */
+  connectSpeechDetector(detector: SpeechDetector): Disposable {
     this.detector = detector
-    this.listeningTracker.reset()
     return toDisposable(() => {
-      if (this.detector === detector) {
-        this.detector = undefined
-        this.listeningTracker.reset()
-      }
+      if (this.detector === detector) this.detector = undefined
     })
   }
 
@@ -183,7 +173,8 @@ export class InterpretationMicrophoneService extends BaseService {
     switch (event.type) {
       case 'opened':
         this.clearUnresponsiveTimer()
-        this.device = event.device
+        if (event.device !== this.gainDevice) this.gain.reset()
+        this.device = this.gainDevice = event.device
         this.setCaptureState('on')
         this.armStallTimer(capture.sessionId)
         return
@@ -219,8 +210,8 @@ export class InterpretationMicrophoneService extends BaseService {
     this.retryDeadline = undefined
     this.armStallTimer(capture.sessionId)
 
-    const rawLevel = Math.min(1, computeRms(input.samples) * 4)
-    application.get('IpcApiService').broadcast('ai.interpretation.microphone.level', rawLevel)
+    const level = computeRms(input.samples)
+    application.get('IpcApiService').broadcast('ai.interpretation.microphone.level', Math.min(1, level * 4))
 
     const sessions = application.get('InterpretationSessionService')
     const elapsed = this.elapsedOf(capture.sessionId)
@@ -228,13 +219,25 @@ export class InterpretationMicrophoneService extends BaseService {
     if (placed.gap) sessions.reportGap(capture.sessionId, placed.gap)
 
     const samples = this.autoGainEnabled ? this.gain.process(input.samples) : input.samples
-    if (this.detector) {
-      const listening = this.listeningTracker.update(this.detector.process(samples), input.samples)
-      sessions.reportListening(capture.sessionId, listening)
-    }
-
-    sessions.writeAudio(capture.sessionId, { startFrame: placed.startFrame, samples })
+    const chunk = { startFrame: placed.startFrame, samples }
+    sessions.writeAudio(capture.sessionId, chunk)
+    this.detectSpeech(capture.sessionId, chunk, level)
     return this.activeCapture?.captureId === input.captureId
+  }
+
+  private detectSpeech(sessionId: string, chunk: SpeechPcmChunk, level: number): void {
+    if (!this.detector) return
+    const sessions = application.get('InterpretationSessionService')
+    try {
+      this.detector.push(chunk)
+      sessions.reportListening(sessionId, listeningState(this.detector.reading.speaking, level))
+    } catch (error) {
+      // Captions do not need it, and an error here would end the capture again and again.
+      logger.error('Speech detection failed and is off', error as Error)
+      this.detector = undefined
+      // Otherwise the window could go on saying that nobody speaks.
+      if (sessions.getSnapshot().listening) sessions.reportListening(sessionId, 'speech')
+    }
   }
 
   private async prepareAudio(_sessionId: string, signal: AbortSignal): Promise<void> {
@@ -265,8 +268,6 @@ export class InterpretationMicrophoneService extends BaseService {
     if (state.phase === 'starting') {
       this.timeline.reset()
       this.gain.reset()
-      this.detector?.reset()
-      this.listeningTracker.reset()
       this.listeningSessionId = undefined
       this.pendingUnavailableSessionId = undefined
       this.retryDeadline = undefined
@@ -431,9 +432,13 @@ export class InterpretationMicrophoneService extends BaseService {
 
   private armStallTimer(sessionId: string): void {
     if (this.stallTimer !== undefined) clearTimeout(this.stallTimer)
+    const dueAt = Date.now() + STALL_TIMEOUT_MS
     this.stallTimer = setTimeout(() => {
       this.stallTimer = undefined
-      if (this.listeningSessionId === sessionId) {
+      if (Date.now() - dueAt > LATE_TIMER_MS) {
+        // This process was blocked, so audio may be waiting that it could not read yet.
+        this.armStallTimer(sessionId)
+      } else if (this.listeningSessionId === sessionId) {
         this.handleCaptureUnavailable(sessionId, false)
       }
     }, STALL_TIMEOUT_MS)
