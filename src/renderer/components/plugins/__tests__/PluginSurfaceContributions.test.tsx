@@ -474,4 +474,85 @@ describe('contributionId routing, placement policies, settings.section & Worker 
       bridge.dispose()
     }
   })
+
+  it('mounts the named protocol-2 summary Worker when directly opening the right panel before selecting an item', async () => {
+    const host = new UiPluginRegistry()
+    const publication = {
+      kind: 'surfaces',
+      pluginId: 'cherry.panelworker',
+      generation: 1,
+      declaration: {
+        panel: { id: 'github-pr', titleKey: 'PRs' },
+        summary: { id: 'github-pr-summary', viewId: 'pr-review-list', labelKey: 'Pull Requests' }
+      },
+      workers: {
+        protocol: 2,
+        digest,
+        views: [{ id: 'pr-review-list', source: 'panel-v2-worker' }]
+      }
+    }
+    request.mockImplementation(async (method: string) => {
+      if (method === 'plugin.ui_manifest') return publication
+      if (method === 'plugin.surface.read') {
+        return {
+          revision: 1,
+          bindings: [
+            { kind: 'page', slot: 'summary', ref: 'pr-42' },
+            { kind: 'page', slot: 'summary', ref: 'pr-43' }
+          ],
+          summary: {
+            elements: [
+              { id: 'pr-42', type: 'Button', props: { label: 'PR #42 Static', actionRef: 'pr-42' } },
+              { id: 'pr-43', type: 'Button', props: { label: 'PR #43 Static', actionRef: 'pr-43' } }
+            ]
+          },
+          viewProps: {
+            summary: {
+              items: [
+                { id: 'pr-42', openRef: 'pr-42', label: 'PR #42', failed: true },
+                { id: 'pr-43', openRef: 'pr-43', label: 'PR #43', failed: false }
+              ]
+            }
+          }
+        } satisfies OutputFor<'plugin.surface.read'>
+      }
+      return undefined
+    })
+
+    await host.sync(
+      {
+        id: 'cherry.panelworker',
+        generation: 1,
+        revision: 1,
+        runtimeState: 'active',
+        installState: 'installed-enabled'
+      },
+      false,
+      loadSurfaces
+    )
+    const panel = host.getExtensions(agentRightPanelSlot)[0].contribution
+    const Panel = panel.component!
+
+    const app = render(
+      <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel: vi.fn() }}>
+        <Panel active panelId={panel.id} scope={scope} />
+      </AgentSessionPluginProvider>
+    )
+    await app.findByRole('button', { name: 'PR #42 Static' })
+    expect(workers).toHaveLength(1)
+    workers[0].emit({
+      mountId: workers[0].latest.mountId,
+      revision: 1,
+      frame: 1,
+      events: [{ id: 'filter', eventId: 1 }],
+      elements: [
+        { id: 'filter', type: 'Button', props: { label: 'Failed only' } },
+        { id: 'pr-42', type: 'Button', props: { label: 'PR #42 Static', actionRef: 'pr-42' } },
+        { id: 'pr-43', type: 'Button', props: { label: 'PR #43 Static', actionRef: 'pr-43' } }
+      ]
+    })
+    expect(app.getByRole('button', { name: 'Failed only' })).toBeTruthy()
+    app.unmount()
+    host.releaseInstallations()
+  })
 })

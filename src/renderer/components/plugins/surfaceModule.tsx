@@ -322,6 +322,8 @@ export function createSurfaceModule(pluginId: string, generation: number, source
               <SurfaceContent
                 views={views}
                 scope={scope}
+                placement="agent.overview"
+                viewId={summary.viewId ?? summary.id}
                 open={async (gesture) => {
                   await views.navigate(source, gesture)
                 }}
