@@ -12,7 +12,10 @@ import type { MessageListItem } from '../types'
 
 const logger = loggerService.withContext('useMessageTurnFocus')
 
-const INTERACTIVE_TARGET_SELECTOR = 'button,a,summary,input,textarea,select,[role="button"],[contenteditable="true"]'
+// Role-based links are focusable spans that handle Enter themselves (FilePathAction renders one), so a
+// key press on them must reach the link rather than copying the turn.
+const INTERACTIVE_TARGET_SELECTOR =
+  'button,a,summary,input,textarea,select,[role="button"],[role="link"],[contenteditable="true"]'
 
 type Turn = readonly [key: string, messages: readonly MessageListItem[]]
 
