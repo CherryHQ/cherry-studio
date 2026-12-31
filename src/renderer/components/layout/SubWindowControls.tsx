@@ -4,7 +4,10 @@ import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
-import { getChatDraftCacheKey, readChatDraftPresence } from '@renderer/components/composer/variants/chat/chatDraftCache'
+import {
+  getAgentDraftCacheKey,
+  readAgentDraftPresence
+} from '@renderer/components/composer/variants/agent/agentDraftCache'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import { BackToMainWindowIcon } from '@renderer/components/icons/WindowIcons'
 import NavbarIcon from '@renderer/components/NavbarIcon'
@@ -39,11 +42,14 @@ export const SubWindowControls = () => {
     const tab = tabs.find((tabItem) => tabItem.id === activeTabId) ?? tabs[0]
     if (!tab) return
     const route = tab.type === 'route' ? parseAppRouteUrl(tab.url) : null
-    const topicId =
-      route?.pathname === CONVERSATION_ROUTES.assistant.path
-        ? route.searchParams.get(CONVERSATION_ROUTES.assistant.keyParam)
+    const sessionId =
+      route?.pathname === CONVERSATION_ROUTES.agent.path
+        ? route.searchParams.get(CONVERSATION_ROUTES.agent.keyParam)
         : null
-    if (topicId && (readChatDraftPresence(topicId) || composerDraftService.hasEdit(getChatDraftCacheKey(topicId)))) {
+    if (
+      sessionId &&
+      (readAgentDraftPresence(sessionId) || composerDraftService.hasEdit(getAgentDraftCacheKey(sessionId)))
+    ) {
       setPendingTab(tab)
       return
     }

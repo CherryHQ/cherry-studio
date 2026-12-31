@@ -385,7 +385,7 @@ test(...caseDefinition('MP-76'), async ({ app, mainWindow: page }, testInfo) => 
     await expect(navigation.getByText(/Found \d+ results/)).toHaveCount(0)
     await expect(navigation.getByRole('treeitem')).toHaveCount(0)
   } finally {
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await page.evaluate((path) => window.api.preference.set('feature.notes.path', path), originalPath)
     await rm(root, { recursive: true, force: true })
   }

@@ -2,11 +2,11 @@ import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { preferenceTable } from '@data/db/schemas/preference'
 import type { DbType } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
-import { getDataService } from '@data/services/dataServiceRegistry'
 import { loggerService } from '@logger'
 
 const logger = loggerService.withContext('modelDeletionEffects')
@@ -75,7 +75,6 @@ export function clearDeletedLocalAgentModelsTx(
 }
 
 export interface CompressionModelChanges {
-  assistantIds: string[]
   clearedCompressModelPreference?: boolean
 }
 
@@ -86,7 +85,15 @@ export function clearDeletedCompressionModelsTx(
   changes: CompressionModelChanges
 ): void {
   if (uniqueModelIds.length === 0) return
-  changes.assistantIds.push(...getDataService('AssistantService').clearCompressionModelOverridesTx(tx, uniqueModelIds))
+  tx.update(agentTable)
+    .set({
+      configuration: sql`json_set(${agentTable.configuration}, '$.context_settings.compress.modelId', null)`
+    })
+    .where(
+      sql`json_valid(${agentTable.configuration}) AND json_extract(${agentTable.configuration}, '$.context_settings.compress.modelId')
+        IN (SELECT value FROM json_each(${JSON.stringify(uniqueModelIds)}))`
+    )
+    .run()
 
   const row = tx
     .select({ value: preferenceTable.value })
@@ -129,5 +136,4 @@ export function notifyModelsDeleted(
       : [])
   ])
   notifyDataApiDataChange([{ endpoint: '/agents', kind: 'projection' }, { endpoint: '/agents/:agentId' }])
-  getDataService('AssistantService').notifyReadModelChange(compressionChanges.assistantIds, 'projection')
 }

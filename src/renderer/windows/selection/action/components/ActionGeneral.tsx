@@ -8,7 +8,7 @@ import { loggerService } from '@logger'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import CopyButton from '@renderer/components/CopyButton'
 import { chat, writing, StreamStyleContext, StreamWait } from '@renderer/components/StreamText'
-import { useAssistant } from '@renderer/hooks/useAssistant'
+import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useProjectedStream } from '@renderer/hooks/useStreamCommands'
 import { useTemporaryTopic } from '@renderer/hooks/useTemporaryTopic'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
@@ -47,10 +47,10 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId }) => {
   const [quickAssistantId] = usePreference('feature.quick_assistant.assistant_id')
   const assistantId =
     !action.isBuiltIn && action.runner === SELECTION_ACTION_RUNNER.ASSISTANT ? action.assistantId : undefined
-  const { assistant: chosenAssistant, isLoading: isChosenLoading } = useAssistant(assistantId ?? '')
+  const { agent: chosenAssistant, isLoading: isChosenLoading } = useAgent(assistantId ?? null)
   const shouldUseFallback = action.isBuiltIn && !!quickAssistantId
-  const { assistant: fallbackAssistant, isLoading: isFallbackLoading } = useAssistant(
-    shouldUseFallback ? quickAssistantId : ''
+  const { agent: fallbackAssistant, isLoading: isFallbackLoading } = useAgent(
+    shouldUseFallback ? quickAssistantId : null
   )
   const chosenAssistantId = chosenAssistant?.id ?? fallbackAssistant?.id
   const waitingForConfiguredAssistant =
@@ -59,7 +59,7 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId }) => {
   // Temporary in-memory topic — never touches SQLite, released on unmount.
   const { topicId: temporaryTopicId, ready } = useTemporaryTopic({
     enabled: !waitingForConfiguredAssistant,
-    assistantId: chosenAssistantId
+    agentId: chosenAssistantId
   })
 
   const promptContent = useMemo(() => {
@@ -139,7 +139,7 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId }) => {
     setCompletionError(null)
     setRequestStartedAt(new Date().toISOString())
     setIsPreparing(true)
-    // topicId is captured by the command hook; Main resolves assistant/model from topic.assistantId.
+    // topicId is captured by the command hook; Main resolves agent/model from topic.agentId.
     void sendMessage({ text: promptContent }, { body: { oneShot: true } })
   }, [chosenAssistantId, promptContent, ready, sendMessage, temporaryTopicId, waitingForConfiguredAssistant])
 

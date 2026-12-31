@@ -143,6 +143,8 @@ export class AgentSessionForkService {
       >
       checkpoints?: ReadonlyArray<{ contextId: string; messageId: string; checkpoint: unknown }>
       taskRun?: AgentSessionTaskRunForkTarget
+      modelOverride?: UniqueModelId
+      nameOverride?: string
     }
   ): void {
     const { source } = input
@@ -170,14 +172,19 @@ export class AgentSessionForkService {
         ? agentWorkspaceEnvironmentService.assertBindableTx(tx, target.id, source.workspace.id, 'fork session')
         : agentWorkspaceEnvironmentService.createTx(tx, { ...target, workspaceId: source.workspace.id })
     if (target && environment?.path !== target.path) throw new AgentSessionForkSourceError('source_changed')
+    const trimmedNameOverride = input.nameOverride?.trim()
+    const sessionName =
+      taskRun?.name ?? (trimmedNameOverride || this.forkNameTx(tx, current.agent.id, current.session.name))
+    const targetModel = input.modelOverride ?? source.session.model ?? undefined
+    const targetLocalModel = input.modelOverride !== undefined ? null : (source.session.localModel ?? null)
     agentSessionService.createTx(
       tx,
       input.targetSessionId,
       {
         agentId: source.agent.id,
-        name: taskRun?.name ?? this.forkNameTx(tx, current.agent.id, current.session.name),
+        name: sessionName,
         description: source.session.description,
-        model: (source.session.model ?? undefined) as UniqueModelId | undefined,
+        model: targetModel as UniqueModelId | undefined,
         workspace: taskRun
           ? { type: 'shared', workspaceId: source.workspace.id }
           : source.workspace.type === 'system'
@@ -187,7 +194,7 @@ export class AgentSessionForkService {
       taskRun ? 'background' : 'conversation',
       input.createdAt,
       taskRun?.taskId ?? null,
-      source.session.localModel ?? null,
+      targetLocalModel,
       environment?.id ?? null
     )
     if (environment && target && 'entityWrites' in target && target.entityWrites?.length) {

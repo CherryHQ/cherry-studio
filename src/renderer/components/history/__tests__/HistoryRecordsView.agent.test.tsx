@@ -28,8 +28,6 @@ const hookMocks = vi.hoisted(() => ({
   navigateToConversation: vi.fn(),
   restoreSession: vi.fn(),
   useAgents: vi.fn(),
-  useTopics: vi.fn(),
-  useAssistants: vi.fn(),
   useDataApiQuery: vi.fn(),
   useMultiplePreferences: vi.fn(),
   usePins: vi.fn(),
@@ -129,24 +127,6 @@ vi.mock('@renderer/components/resourceCatalog/selectors', () => ({
         ))}
       </div>
     )
-  },
-  AssistantSelector: ({ additionalItems = [], onChange, trigger, value }: any) => {
-    const assistants = hookMocks.useAssistants()?.assistants ?? []
-    const items = [
-      ...assistants.map((assistant: { id: string; name: string }) => ({ id: assistant.id, name: assistant.name })),
-      ...additionalItems
-    ]
-
-    return (
-      <div>
-        {trigger}
-        {items.map((item: { id: string; name: string }) => (
-          <button type="button" key={item.id} aria-pressed={item.id === value} onClick={() => onChange(item.id)}>
-            {item.name}
-          </button>
-        ))}
-      </div>
-    )
   }
 }))
 
@@ -168,31 +148,15 @@ vi.mock('@renderer/hooks/agent/useSession', () => ({
   useUpdateSession: hookMocks.useUpdateSession
 }))
 
-vi.mock('@renderer/hooks/resourceViewSources', async () => {
-  // Resolves to the mocked useTopic module, so rendererTopics uses the same mapper as the test.
-  const { mapApiTopicToRendererTopic } = await import('@renderer/hooks/useTopic')
-  return {
-    useAgentSessionsSource: () => {
-      const source = hookMocks.useSessions()
-      return {
-        ...source,
-        isLoadingAll: source.isLoadingAll ?? source.isLoading,
-        isFullyLoaded: source.isFullyLoaded ?? !source.isLoading
-      }
-    },
-    useAssistantTopicsSource: () => {
-      const source = hookMocks.useTopics()
-      return {
-        ...source,
-        rendererTopics: (source.topics ?? []).map(mapApiTopicToRendererTopic),
-        orderSignature: ''
-      }
+vi.mock('@renderer/hooks/resourceViewSources', () => ({
+  useAgentSessionsSource: () => {
+    const source = hookMocks.useSessions()
+    return {
+      ...source,
+      isLoadingAll: source.isLoadingAll ?? source.isLoading,
+      isFullyLoaded: source.isFullyLoaded ?? !source.isLoading
     }
   }
-})
-
-vi.mock('@renderer/hooks/useAssistant', () => ({
-  useAssistants: hookMocks.useAssistants
 }))
 
 vi.mock('@renderer/hooks/useConversationNavigation', () => {
@@ -200,16 +164,10 @@ vi.mock('@renderer/hooks/useConversationNavigation', () => {
   return { useConversationNavigation: () => navigation }
 })
 
-vi.mock('@renderer/hooks/useTopic', () => ({
+vi.mock('@renderer/hooks/chat/useTopicRenameState', () => ({
   finishTopicRenaming: vi.fn(),
-  getTopicMessages: vi.fn().mockResolvedValue([]),
-  mapApiTopicToRendererTopic: (topic: { id: string }) => topic,
-  useTopics: hookMocks.useTopics,
-  useTopicMutations: () => ({
-    deleteTopic: vi.fn(),
-    updateTopic: vi.fn()
-  }),
-  startTopicRenaming: vi.fn()
+  startTopicRenaming: vi.fn(),
+  useTopicRenameState: () => ({ isRenaming: false, isNewlyRenamed: false })
 }))
 
 vi.mock('@renderer/hooks/usePins', () => ({
@@ -240,10 +198,6 @@ vi.mock('@renderer/components/ObsidianExportPopup', () => ({
 
 vi.mock('@renderer/components/popups/PromptPopup', () => ({
   default: { show: hookMocks.promptShow }
-}))
-
-vi.mock('@renderer/components/SaveToKnowledgePopup', () => ({
-  default: { showForTopic: vi.fn() }
 }))
 
 // The confirm-and-run dialog itself is covered by its own unit test; here we just let it run
@@ -277,19 +231,10 @@ vi.mock('@renderer/components/chat/DeleteConversationOwnerConfirmDialog', () => 
   permanentDeletePopup: permanentDeletePopupMocks
 }))
 
-vi.mock('@renderer/services/copy', () => ({
-  copyTopicAsMarkdown: vi.fn(),
-  copyTopicAsPlainText: vi.fn()
-}))
-
 vi.mock('@renderer/services/ExportService', () => ({
   exportMarkdownToJoplin: vi.fn(),
   exportMarkdownToSiyuan: vi.fn(),
-  exportMarkdownToYuque: vi.fn(),
-  exportTopicAsMarkdown: vi.fn(),
-  exportTopicToNotes: vi.fn(),
-  exportTopicToNotion: vi.fn(),
-  topicToMarkdown: vi.fn().mockResolvedValue('# topic')
+  exportMarkdownToYuque: vi.fn()
 }))
 
 vi.mock('react-i18next', () => {
@@ -532,8 +477,6 @@ describe('HistoryRecordsView agent mode', () => {
     hookMocks.updateSession.mockReset()
     hookMocks.updateSession.mockResolvedValue(createSession({ name: 'Renamed session' }))
     hookMocks.useAgents.mockReset()
-    hookMocks.useTopics.mockReset()
-    hookMocks.useAssistants.mockReset()
     hookMocks.navigateToConversation.mockReset()
     hookMocks.navigateToConversation.mockReturnValue('new-history-session-tab')
     hookMocks.useDataApiQuery.mockReset()

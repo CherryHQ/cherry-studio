@@ -453,7 +453,6 @@
       "type": "PreferenceTypes.SidebarFavoriteItem[]",
       "defaultValue": [
         { "id": "agents", "type": "app" },
-        { "id": "assistants", "type": "app" },
         { "id": "translate", "type": "app" },
         { "id": "paintings", "type": "app" },
         { "id": "knowledge", "type": "app" }
@@ -471,8 +470,8 @@
           "type": "shortcut"
         },
         {
-          "id": "sidebar-shortcut:core.app:assistants",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "assistants" } },
+          "id": "sidebar-shortcut:core.app:scheduled_tasks",
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "scheduled_tasks" } },
           "type": "shortcut"
         },
         {

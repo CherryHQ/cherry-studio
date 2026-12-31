@@ -704,14 +704,20 @@ describe('applyMigrations over a populated database', () => {
 
     sqlite
       .prepare(
-        `INSERT INTO topic (id, name, order_key, last_activity_at, created_at, updated_at)
-         VALUES ('33333333-3333-7333-8333-333333333333', 'Legacy topic', 'a0', ?, ?, ?)`
+        `INSERT INTO agent_workspace (id, name, path, type, order_key, created_at, updated_at)
+         VALUES ('22222222-2222-7222-8222-222222222221', 'Legacy WS', '/tmp/legacy-ws', 'user', 'a0', ?, ?)`
+      )
+      .run(migrationCompletedAt - 1, migrationCompletedAt - 1)
+    sqlite
+      .prepare(
+        `INSERT INTO agent_session (id, name, workspace_id, order_key, last_activity_at, created_at, updated_at)
+         VALUES ('33333333-3333-7333-8333-333333333333', 'Legacy session', '22222222-2222-7222-8222-222222222221', 'a0', ?, ?, ?)`
       )
       .run(migrationCompletedAt - 1, migrationCompletedAt - 1, migrationCompletedAt - 1)
     sqlite
       .prepare(
-        `INSERT INTO message
-          (id, parent_id, topic_id, role, data, status, created_at, updated_at)
+        `INSERT INTO agent_session_message
+          (id, parent_id, session_id, role, data, status, created_at, updated_at)
          VALUES
           ('44444444-4444-7444-8444-444444444444', NULL, '33333333-3333-7333-8333-333333333333',
            'root', '{"parts":[]}', 'success', ?, ?),
@@ -721,7 +727,7 @@ describe('applyMigrations over a populated database', () => {
       .run(migrationCompletedAt - 1, migrationCompletedAt - 1, migrationCompletedAt - 1, migrationCompletedAt - 1)
     sqlite
       .prepare(
-        `INSERT INTO chat_message_file_ref (id, file_entry_id, source_id, role, created_at, updated_at)
+        `INSERT INTO agent_session_message_file_ref (id, file_entry_id, source_id, role, created_at, updated_at)
          VALUES ('66666666-6666-7666-8666-666666666666', ?, '55555555-5555-7555-8555-555555555555',
                  'attachment', ?, ?)`
       )
@@ -1074,14 +1080,20 @@ describe('applyMigrations over a populated database', () => {
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
   })
 
-  it('preserves populated prompts when adding visibility and bindings', () => {
-    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0015_chief_morgan_stark'))
+  it('retires prompt visibility and bindings while preserving both global and restricted prompts', () => {
+    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0073_unified_agent_session_cutover'))
     sqlite
       .prepare(
-        `INSERT INTO prompt (id, title, content, order_key, created_at, updated_at)
+        `INSERT INTO prompt (id, title, content, visibility, order_key, created_at, updated_at)
          VALUES
-          ('prompt-migrate-one', 'First title', 'First content', 'a0', 101, 201),
-          ('prompt-migrate-two', 'Second title', 'Second content', 'a1', 102, 202)`
+           ('prompt-migrate-one', 'First title', 'First content', 'global', 'a0', 101, 201),
+           ('prompt-migrate-two', 'Second title', 'Second content', 'restricted', 'a1', 102, 202)`
+      )
+      .run()
+    sqlite
+      .prepare(
+        `INSERT INTO prompt_binding (prompt_id, target_type, target_id, order_key, created_at, updated_at)
+         VALUES ('prompt-migrate-two', 'agent', 'agent-1', 'a0', 102, 202)`
       )
       .run()
 
@@ -1089,16 +1101,13 @@ describe('applyMigrations over a populated database', () => {
 
     expect(
       sqlite
-        .prepare(
-          `SELECT id, title, content, visibility, order_key, created_at, updated_at FROM prompt ORDER BY order_key`
-        )
+        .prepare(`SELECT id, title, content, order_key, created_at, updated_at FROM prompt ORDER BY order_key`)
         .all()
     ).toEqual([
       {
         id: 'prompt-migrate-one',
         title: 'First title',
         content: 'First content',
-        visibility: 'global',
         order_key: 'a0',
         created_at: 101,
         updated_at: 201
@@ -1107,7 +1116,6 @@ describe('applyMigrations over a populated database', () => {
         id: 'prompt-migrate-two',
         title: 'Second title',
         content: 'Second content',
-        visibility: 'global',
         order_key: 'a1',
         created_at: 102,
         updated_at: 202
@@ -1117,21 +1125,15 @@ describe('applyMigrations over a populated database', () => {
     const tableDefinitions = sqlite
       .prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name IN ('prompt', 'prompt_binding')`)
       .all() as Array<{ name: string; sql: string }>
-    expect(tableDefinitions.find((table) => table.name === 'prompt')?.sql).toContain('prompt_visibility_check')
-    expect(tableDefinitions.find((table) => table.name === 'prompt_binding')?.sql).toContain(
-      'prompt_binding_target_type_check'
-    )
-    expect(
-      sqlite
-        .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('prompt', 'prompt_binding')`)
-        .all()
-        .map((row) => (row as { name: string }).name)
-    ).toEqual(
-      expect.arrayContaining([
-        'prompt_order_key_idx',
-        'prompt_binding_target_idx',
-        'prompt_binding_target_order_key_idx'
-      ])
+    expect(tableDefinitions.map((table) => table.name)).toEqual(['prompt'])
+    expect(tableDefinitions[0]?.sql).not.toContain('visibility')
+    const promptIndexes = sqlite
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('prompt', 'prompt_binding')`)
+      .all()
+      .map((row) => (row as { name: string }).name)
+    expect(promptIndexes).toContain('prompt_order_key_idx')
+    expect(promptIndexes).not.toEqual(
+      expect.arrayContaining(['prompt_binding_target_idx', 'prompt_binding_target_order_key_idx'])
     )
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
   })
@@ -1354,7 +1356,10 @@ describe('applyMigrations over a populated database', () => {
       )
       .run()
 
-    applyMigrations(db, resolveMigrationsPath())
+    applyMigrations(
+      db,
+      baselineMigrationsFolder(join(tempDir, 'pre-0073-activity'), '0073_unified_agent_session_cutover')
+    )
 
     expect(sqlite.prepare(`SELECT last_activity_at FROM topic WHERE id = 'topic-activity'`).get()).toEqual({
       last_activity_at: 700
@@ -1381,6 +1386,10 @@ describe('applyMigrations over a populated database', () => {
         )
         .get()
     ).toEqual({ count: 4 })
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+    expect(String(sqlite.pragma('integrity_check', { simple: true }))).toBe('ok')
+
+    applyMigrations(db, resolveMigrationsPath())
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
     expect(String(sqlite.pragma('integrity_check', { simple: true }))).toBe('ok')
   })
@@ -1451,7 +1460,8 @@ describe('applyMigrations over a populated database', () => {
     sqlite.close()
     sqlite = new Database(join(tempDir, 'test.db'))
     db = drizzle({ client: sqlite, casing: 'snake_case' })
-    applyMigrations(db, resolveMigrationsPath())
+    const pre0073 = baselineMigrationsFolder(join(tempDir, 'pre-0073-avatar'), '0073_unified_agent_session_cutover')
+    applyMigrations(db, pre0073)
     const expected = tables.map((table, index) =>
       table === 'topic'
         ? before[index].map((row) => ({ ...(row as Record<string, unknown>), group_id: null }))
@@ -1493,7 +1503,7 @@ describe('applyMigrations over a populated database', () => {
       ])
     }
     const after = tables.map((table) => sqlite.prepare('SELECT * FROM ' + table + ' ORDER BY id').all())
-    applyMigrations(db, resolveMigrationsPath())
+    applyMigrations(db, pre0073)
     expect(tables.map((table) => sqlite.prepare('SELECT * FROM ' + table + ' ORDER BY id').all())).toEqual(after)
     expect(sqlite.prepare('SELECT count(*) AS n FROM assistant_avatar_file_ref').get()).toEqual({ n: 1 })
     sqlite.prepare("DELETE FROM assistant WHERE id='avatar-owner'").run()
@@ -1503,6 +1513,10 @@ describe('applyMigrations over a populated database', () => {
     expect(sqlite.prepare('SELECT count(*) AS n FROM chat_message_file_ref').get()).toEqual({ n: 2 })
     sqlite.prepare("DELETE FROM message WHERE id='avatar-message'").run()
     expect(sqlite.prepare('SELECT * FROM chat_message_file_ref').all()).toEqual([])
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+    expect(sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
+
+    applyMigrations(db, resolveMigrationsPath())
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
     expect(sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
   })

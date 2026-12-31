@@ -1,24 +1,42 @@
 import { describe, expect, it } from 'vitest'
 
 import { compareConversationListItems } from '../conversationListSort'
-import { sortTopicsForDisplayGroups } from '../topicsHelpers'
+import { type SessionListItem, sortSessionsForDisplayGroups } from '../sessionListHelpers'
 
-const rows = [
+const workspace = {
+  id: 'workspace-1',
+  name: 'Workspace 1',
+  path: '/tmp/workspace-1',
+  type: 'system' as const,
+  orderKey: 'a0',
+  createdAt: '2026-11-01T01:00:00Z',
+  updatedAt: '2026-11-01T01:00:00Z'
+}
+
+const rows: SessionListItem[] = [
   {
     id: 'old',
-    assistantId: 'assistant',
+    agentId: 'agent',
     name: 'Z',
+    isNameManuallyEdited: false,
+    workspaceId: workspace.id,
+    workspace,
     orderKey: 'a0',
     createdAt: '2026-11-01T01:00:00Z',
-    lastActivityAt: '2026-11-18T01:00:00Z'
+    lastActivityAt: '2026-11-18T01:00:00Z',
+    updatedAt: '2026-11-18T01:00:00Z'
   },
   {
     id: 'new',
-    assistantId: 'assistant',
+    agentId: 'agent',
     name: 'A',
+    isNameManuallyEdited: false,
+    workspaceId: workspace.id,
+    workspace,
     orderKey: 'a1',
     createdAt: '2026-11-02T01:00:00Z',
-    lastActivityAt: '2026-11-18T02:00:00Z'
+    lastActivityAt: '2026-11-18T02:00:00Z',
+    updatedAt: '2026-11-18T02:00:00Z'
   }
 ]
 
@@ -29,8 +47,8 @@ describe('independent conversation sorting', () => {
       { ...rows[1], name: 'a2' }
     ]
     expect(
-      sortTopicsForDisplayGroups(input, {
-        mode: 'assistant',
+      sortSessionsForDisplayGroups(input, {
+        mode: 'agent',
         sort: { by: 'name', direction: 'asc' },
         sortLocale: 'de-DE'
       }).map((row) => row.id)
@@ -50,11 +68,11 @@ describe('independent conversation sorting', () => {
 
   it('applies the selected rule inside time and owner groups', () => {
     const now = '2026-11-18T12:00:00Z'
-    for (const mode of ['time', 'assistant'] as const) {
+    for (const mode of ['time', 'agent'] as const) {
       expect(
-        sortTopicsForDisplayGroups(rows, { mode, now, sort: { by: 'name', direction: 'asc' } }).map((row) => row.id)
+        sortSessionsForDisplayGroups(rows, { mode, now, sort: { by: 'name', direction: 'asc' } }).map((row) => row.id)
       ).toEqual(['new', 'old'])
-      expect(sortTopicsForDisplayGroups(rows, { mode, now, sort: { by: 'orderKey' } }).map((row) => row.id)).toEqual([
+      expect(sortSessionsForDisplayGroups(rows, { mode, now, sort: { by: 'orderKey' } }).map((row) => row.id)).toEqual([
         'old',
         'new'
       ])

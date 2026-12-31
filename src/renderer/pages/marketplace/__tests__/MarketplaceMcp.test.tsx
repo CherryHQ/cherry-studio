@@ -5,7 +5,6 @@ import i18next from 'i18next'
 import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import braveLogo from '@renderer/assets/images/mcp/brave.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
 import type { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
@@ -103,7 +102,6 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
     BuiltinMcpServerNames.flomo,
     BuiltinMcpServerNames.nowledgeMem,
     BuiltinMcpServerNames.qveris,
-    BuiltinMcpServerNames.braveSearch,
     BuiltinMcpServerNames.difyKnowledge,
     BuiltinMcpServerNames.didiMcp
   ])
@@ -113,7 +111,6 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
   expect(screen.getByTestId('favicon-flomoapp.com')).toHaveAttribute('data-full-bleed', 'true')
   expect(screen.getByTestId('favicon-mem.nowledge.co')).toHaveAttribute('data-full-bleed', 'true')
   expect(screen.queryByTestId('favicon-qveris.ai')).not.toBeInTheDocument()
-  expect(screen.queryByTestId('favicon-brave.com')).not.toBeInTheDocument()
   expect(screen.queryByTestId('favicon-didichuxing.com')).not.toBeInTheDocument()
 
   const findCard = (name: string) =>
@@ -122,7 +119,6 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
 
   for (const [name, expectedSrc] of [
     [BuiltinMcpServerNames.qveris, qverisLogo],
-    [BuiltinMcpServerNames.braveSearch, braveLogo],
     [BuiltinMcpServerNames.didiMcp, didiLogo]
   ] as const) {
     const img = findCard(name)?.querySelector('img')

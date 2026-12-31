@@ -38,6 +38,7 @@ import { Sequencer } from '@shared/utils/async'
 import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
 
+import { resolveAgentInferenceOverrides } from '../agentConfigurationRuntime'
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
 import { createDurableCodemodeTasksExtension, prepareDurableDesktop } from './durableDesktop'
 import { createDurableMediaTasksExtension } from './durableMediaExtension'
@@ -104,6 +105,7 @@ export class DurableBackend {
         undefined,
       agentId: agent.id,
       modelId,
+      ...resolveAgentInferenceOverrides(agent.configuration),
       ...saved
     }
   }
@@ -351,7 +353,11 @@ export class DurableBackend {
           model.id,
           input.reasoningEffort ?? 'default',
           input.serviceTier ?? 'standard',
-          input.fastMode === true
+          input.fastMode === true,
+          input.temperature ?? null,
+          input.topP ?? null,
+          input.maxOutputTokens ?? null,
+          input.reasoningSummary ?? null
         ])
         const name = `cherry-gateway/${createHash('sha256').update(frozen).digest('hex')}`
         const aliases = checkpoints.filter((ref) => ref.modelId === modelId).map((ref) => ref.provider)

@@ -2539,7 +2539,6 @@ const AgentComposerInner = ({
   )
 
   const { getItems: getEntityReferenceItems, hasPendingReference } = useEntityReferenceMentionItems({
-    entityType: 'session',
     excludeId: sessionId
   })
   const resourceMentionSources = useAgentResourceMentionSource({

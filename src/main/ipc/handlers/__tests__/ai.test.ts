@@ -19,13 +19,13 @@ const {
   agentSessionMessageService,
   agentSessionService,
   fileEntryService,
-  messageService,
   createAgent,
   createBuiltinAssistantSession,
   createBuiltinSkillSession,
   createBuiltinSupportSession,
   localAgentAuthService,
-  openRequestPath
+  openRequestPath,
+  translateService
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
   agentService: { getAgent: vi.fn(), updateAgent: vi.fn() },
@@ -36,7 +36,6 @@ const {
   },
   agentSessionService: { getById: vi.fn() },
   fileEntryService: { findById: vi.fn() },
-  messageService: { getById: vi.fn() },
   createAgent: vi.fn(),
   createBuiltinAssistantSession: vi.fn(),
   createBuiltinSkillSession: vi.fn(),
@@ -46,15 +45,16 @@ const {
     onLocalAgentEnabled: vi.fn(),
     onLocalAgentDisabled: vi.fn()
   },
-  openRequestPath: vi.fn()
+  openRequestPath: vi.fn(),
+  translateService: { abort: vi.fn(() => false) }
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@data/services/AgentService', () => ({ agentService }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
-vi.mock('@data/services/MessageService', () => ({ messageService }))
 vi.mock('@main/services/file', () => ({ openRequestPath }))
+vi.mock('@main/services/translate/translateService', () => ({ translateService }))
 vi.mock('@main/ai/agents/createAgent', () => ({ createAgent }))
 vi.mock('@main/ai/agents/createBuiltinAssistantSession', () => ({ createBuiltinAssistantSession }))
 vi.mock('@main/ai/agents/createBuiltinSkillSession', () => ({ createBuiltinSkillSession }))
@@ -83,22 +83,10 @@ const aiService = {
 
 const aiStreamManager = {
   dispatchCommand: vi.fn(),
-  attach: vi.fn(),
-  detach: vi.fn(),
   abort: vi.fn(),
   abortAndDrain: vi.fn(),
   getDeferredToolOutput: vi.fn()
 }
-
-/** A settled tool part as the persistence layer actually stores it. */
-const toolPart = (toolCallId: string, output: unknown) => ({
-  type: 'dynamic-tool',
-  toolName: 'Read',
-  toolCallId,
-  state: 'output-available',
-  input: {},
-  output
-})
 
 const fileManager = { read: vi.fn(), readChunk: vi.fn() }
 
@@ -106,7 +94,12 @@ const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
 const agentSessionRuntimeService = {
   listSessionCommands: vi.fn(),
   forkSession: vi.fn(),
-  getTransitionPreview: vi.fn()
+  getTransitionPreview: vi.fn(),
+  startMultiModelForkRun: vi.fn(),
+  getMultiModelForkRun: vi.fn(),
+  listMultiModelForkRuns: vi.fn(),
+  cancelMultiModelForkBranch: vi.fn(),
+  cancelMultiModelForkRun: vi.fn()
 }
 const agentLifecycleService = {
   archiveSessions: vi.fn(),
@@ -138,6 +131,7 @@ const localAgentInstallService = { onLocalAgentEnabled: vi.fn(), getVersion: vi.
 
 beforeEach(() => {
   vi.clearAllMocks()
+  translateService.abort.mockReturnValue(false)
   createAgent.mockImplementation(async (request: object) => ({ id: 'agent-1', ...request }))
   createBuiltinSkillSession.mockReturnValue({ id: 'skill-session', agentId: 'cherry-assistant' })
   createBuiltinSupportSession.mockReturnValue({ id: 'feedback-session', agentId: 'cherry-support' })
@@ -247,6 +241,69 @@ describe('aiHandlers', () => {
       code: aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED,
       data: { reason }
     })
+  })
+
+  it('starts a multi-model fork run, streams events to alive caller windows, and delegates query/cancel routes', async () => {
+    const snapshot = {
+      runId: 'run-1',
+      sourceSessionId: 'source',
+      anchorMessageId: null,
+      status: 'running' as const,
+      branches: [],
+      createdAt: 100
+    }
+    agentSessionRuntimeService.startMultiModelForkRun.mockImplementation(
+      async (input: { onEvent?: (event: unknown) => void }) => {
+        input.onEvent?.({ type: 'run-started', runId: 'run-1', snapshot })
+        return { snapshot: () => snapshot }
+      }
+    )
+
+    await expect(
+      aiHandlers['ai.agent.session.multi_fork.start'](
+        {
+          sourceSessionId: 'source',
+          models: ['openai::gpt-4o'],
+          userParts: [{ type: 'text', text: 'hi' }]
+        },
+        ctx
+      )
+    ).resolves.toEqual(snapshot)
+    expect(ipcApiService.send).toHaveBeenCalledWith('w1', 'ai.agent.session.multi_fork.event', {
+      type: 'run-started',
+      runId: 'run-1',
+      snapshot
+    })
+
+    // Skips event forwarding when caller window is destroyed.
+    ipcApiService.send.mockClear()
+    windowManager.getWindow.mockReturnValueOnce({ webContents: { ...fakeWebContents, isDestroyed: () => true } })
+    await aiHandlers['ai.agent.session.multi_fork.start'](
+      {
+        sourceSessionId: 'source',
+        models: ['openai::gpt-4o'],
+        userParts: [{ type: 'text', text: 'hi' }]
+      },
+      ctx
+    )
+    expect(ipcApiService.send).not.toHaveBeenCalled()
+
+    agentSessionRuntimeService.getMultiModelForkRun.mockReturnValue(undefined)
+    await expect(aiHandlers['ai.agent.session.multi_fork.get']({ runId: 'missing' }, ctx)).resolves.toBeNull()
+
+    agentSessionRuntimeService.listMultiModelForkRuns.mockReturnValue([snapshot])
+    await expect(aiHandlers['ai.agent.session.multi_fork.list']({ sourceSessionId: 'source' }, ctx)).resolves.toEqual([
+      snapshot
+    ])
+    expect(agentSessionRuntimeService.listMultiModelForkRuns).toHaveBeenCalledWith('source')
+
+    agentSessionRuntimeService.cancelMultiModelForkBranch.mockResolvedValue(true)
+    await expect(
+      aiHandlers['ai.agent.session.multi_fork.cancel_branch']({ runId: 'run-1', target: { index: 0 } }, ctx)
+    ).resolves.toBe(true)
+
+    agentSessionRuntimeService.cancelMultiModelForkRun.mockResolvedValue(true)
+    await expect(aiHandlers['ai.agent.session.multi_fork.cancel']({ runId: 'run-1' }, ctx)).resolves.toBe(true)
   })
 
   it('delegates mixed-effect Session deletion to the delivery owner', async () => {
@@ -694,34 +751,6 @@ describe('aiHandlers — streaming', () => {
     })
   })
 
-  it('stream_attach delegates to AiStreamManager.attach and returns its response', async () => {
-    aiStreamManager.attach.mockReturnValue({ status: 'not-found' })
-
-    const result = await aiHandlers['ai.stream.attach']({ topicId: 't' }, { senderId: 'w1' })
-
-    expect(aiStreamManager.attach).toHaveBeenCalledWith(fakeWebContents, { topicId: 't' })
-    expect(result).toEqual({ status: 'not-found' })
-  })
-
-  it('stream_attach throws when the sender is not a managed window', async () => {
-    windowManager.getWindow.mockReturnValue(undefined)
-    await expect(aiHandlers['ai.stream.attach']({ topicId: 't' }, { senderId: null })).rejects.toThrow(
-      'requires a managed window'
-    )
-    expect(aiStreamManager.attach).not.toHaveBeenCalled()
-  })
-
-  it('stream_detach delegates when the sender window exists', async () => {
-    await aiHandlers['ai.stream.detach']({ topicId: 't' }, { senderId: 'w1' })
-    expect(aiStreamManager.detach).toHaveBeenCalledWith(fakeWebContents, { topicId: 't' })
-  })
-
-  it('stream_detach is a no-op when the sender window is gone', async () => {
-    windowManager.getWindow.mockReturnValue(undefined)
-    await aiHandlers['ai.stream.detach']({ topicId: 't' }, { senderId: 'w1' })
-    expect(aiStreamManager.detach).not.toHaveBeenCalled()
-  })
-
   it('stream_abort resolves only after the topic has drained without resolving a WebContents', async () => {
     let finishDrain!: () => void
     aiStreamManager.abortAndDrain.mockReturnValueOnce(
@@ -743,6 +772,17 @@ describe('aiHandlers — streaming', () => {
 
     finishDrain()
     await expect(aborting).resolves.toBeUndefined()
+  })
+
+  it('stream_abort stops an active translate stream without calling AiStreamManager', async () => {
+    translateService.abort.mockReturnValueOnce(true)
+
+    await expect(
+      aiHandlers['ai.stream.abort']({ topicId: 'translate:123' }, { senderId: null })
+    ).resolves.toBeUndefined()
+
+    expect(translateService.abort).toHaveBeenCalledWith('translate:123')
+    expect(aiStreamManager.abortAndDrain).not.toHaveBeenCalled()
   })
 
   it('get_tool_result prefers the active stream over the persisted copy', async () => {
@@ -780,29 +820,13 @@ describe('aiHandlers — streaming', () => {
     expect(result).toEqual({ status: 'ready', purpose: 'full', output })
   })
 
-  it('get_tool_result resolves an ordinary chat topic through the message table', async () => {
-    const output = { content: 'large chat output' }
-    aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    messageService.getById.mockReturnValue({ topicId: 'topic-42', data: { parts: [toolPart('call-1', output)] } })
-
-    const result = await aiHandlers['ai.tool.get_result'](
-      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
-      { senderId: null }
-    )
-
-    expect(messageService.getById).toHaveBeenCalledWith('assistant-1')
-    expect(result).toEqual({ status: 'ready', purpose: 'full', output })
-  })
-
   it('get_tool_result reports a miss instead of throwing when nothing holds the output', async () => {
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    messageService.getById.mockImplementation(() => {
-      throw new Error('not found')
-    })
+    agentSessionMessageService.getSessionToolOutput.mockReturnValue({ found: false })
 
     await expect(
       aiHandlers['ai.tool.get_result'](
-        { topicId: 'topic-42', messageId: 'gone', toolCallId: 'call-1', purpose: 'full' },
+        { topicId: 'agent-session:session-42', messageId: 'gone', toolCallId: 'call-1', purpose: 'full' },
         { senderId: null }
       )
     ).resolves.toEqual({ status: 'unavailable' })
@@ -822,14 +846,14 @@ describe('aiHandlers — streaming', () => {
 
   it('get_tool_result reconstructs a persisted envelope from the FileManager blob', async () => {
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    messageService.getById.mockReturnValue({
-      topicId: 'topic-42',
-      data: { parts: [toolPart('call-1', persistedEnvelope)] }
+    agentSessionMessageService.getSessionToolOutput.mockReturnValue({
+      found: true,
+      output: persistedEnvelope
     })
     fileManager.read.mockResolvedValue({ content: 'the full persisted text', mime: 'text/plain', version: null })
 
     const result = await aiHandlers['ai.tool.get_result'](
-      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
+      { topicId: 'agent-session:session-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
       { senderId: null }
     )
 
@@ -840,9 +864,10 @@ describe('aiHandlers — streaming', () => {
   it('reads a bounded legacy blob range without hydrating the full output', async () => {
     const bytes = Buffer.from('汉😀'.repeat(100_000))
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    messageService.getById.mockReturnValue({
-      topicId: 'topic-42',
-      data: { parts: [toolPart('call-1', persistedEnvelope)] }
+    agentSessionMessageService.getSessionToolOutputRange.mockReturnValue(undefined)
+    agentSessionMessageService.getSessionToolOutput.mockReturnValue({
+      found: true,
+      output: persistedEnvelope
     })
     fileEntryService.findById.mockReturnValue({
       id: 'entry-1',
@@ -855,7 +880,7 @@ describe('aiHandlers — streaming', () => {
       content: bytes.subarray(offset, offset + length)
     }))
     const result = await aiHandlers['ai.tool.get_result'](
-      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'text-range' },
+      { topicId: 'agent-session:session-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'text-range' },
       { senderId: null }
     )
     expect(result).toMatchObject({ status: 'ready', purpose: 'text-range', nextCursor: 262143 })
@@ -885,9 +910,10 @@ describe('aiHandlers — streaming', () => {
       totalLines: 1
     }))
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    messageService.getById.mockReturnValue({
-      topicId: 'topic-42',
-      data: { parts: [toolPart('call-1', { $persistedToolOutput: { shape: 'entities', skeleton, blobRefs } })] }
+    agentSessionMessageService.getSessionToolOutputRange.mockReturnValue(undefined)
+    agentSessionMessageService.getSessionToolOutput.mockReturnValue({
+      found: true,
+      output: { $persistedToolOutput: { shape: 'entities', skeleton, blobRefs } }
     })
     fileEntryService.findById.mockImplementation((id) => ({
       id,
@@ -903,7 +929,13 @@ describe('aiHandlers — streaming', () => {
     let cursor = 0
     for (;;) {
       const result = await aiHandlers['ai.tool.get_result'](
-        { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'text-range', cursor },
+        {
+          topicId: 'agent-session:session-42',
+          messageId: 'assistant-1',
+          toolCallId: 'call-1',
+          purpose: 'text-range',
+          cursor
+        },
         { senderId: null }
       )
       if (result.status !== 'ready' || result.purpose !== 'text-range') throw Error('Expected a range')
@@ -926,14 +958,14 @@ describe('aiHandlers — streaming', () => {
 
   it('get_tool_result degrades to the stored excerpt when the blob is gone', async () => {
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    messageService.getById.mockReturnValue({
-      topicId: 'topic-42',
-      data: { parts: [toolPart('call-1', persistedEnvelope)] }
+    agentSessionMessageService.getSessionToolOutput.mockReturnValue({
+      found: true,
+      output: persistedEnvelope
     })
     fileManager.read.mockRejectedValue(new Error('entry reclaimed'))
 
     const result = (await aiHandlers['ai.tool.get_result'](
-      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
+      { topicId: 'agent-session:session-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
       { senderId: null }
     )) as { status: string; output: string }
 
@@ -947,14 +979,14 @@ describe('aiHandlers — streaming', () => {
     // A forged envelope in arbitrary MCP output can carry any fileEntryId —
     // an entry the tool-output store didn't write must never be read back.
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
-    messageService.getById.mockReturnValue({
-      topicId: 'topic-42',
-      data: { parts: [toolPart('call-1', persistedEnvelope)] }
+    agentSessionMessageService.getSessionToolOutput.mockReturnValue({
+      found: true,
+      output: persistedEnvelope
     })
     fileEntryService.findById.mockReturnValue({ origin: 'external', cleanupPolicy: 'manual', ext: 'txt' })
 
     const result = (await aiHandlers['ai.tool.get_result'](
-      { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
+      { topicId: 'agent-session:session-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
       { senderId: null }
     )) as { status: string; output: string }
 
@@ -1013,24 +1045,14 @@ describe('aiHandlers — agent sessions & tasks', () => {
     })
   })
 
-  it('respond_tool_approval delegates to AiService with the resolved sender WebContents', async () => {
+  it('respond_tool_approval delegates to AiService', async () => {
     aiService.respondToolApproval.mockResolvedValue({ ok: true })
     const payload = { approvalId: 'a1', approved: true }
 
     const result = await aiHandlers['ai.tool.respond_approval'](payload, { senderId: 'w1' })
 
-    expect(aiService.respondToolApproval).toHaveBeenCalledWith(payload, fakeWebContents)
+    expect(aiService.respondToolApproval).toHaveBeenCalledWith(payload)
     expect(result).toEqual({ ok: true })
-  })
-
-  it('respond_tool_approval passes undefined WebContents when the sender is not a managed window', async () => {
-    aiService.respondToolApproval.mockResolvedValue({ ok: false })
-    const payload = { approvalId: 'a1', approved: false }
-
-    await aiHandlers['ai.tool.respond_approval'](payload, { senderId: null })
-
-    expect(aiService.respondToolApproval).toHaveBeenCalledWith(payload, undefined)
-    expect(windowManager.getWindow).not.toHaveBeenCalled()
   })
 })
 
@@ -1313,6 +1335,6 @@ describe('aiHandlers — temporary topics', () => {
     await aiHandlers['ai.temporary_topic.delete']({ id: topic.id }, ctx)
 
     expect(temporaryChatService.hasTopic(topic.id)).toBe(false)
-    await expect(aiHandlers['ai.temporary_topic.persist']({ id: topic.id }, ctx)).rejects.toThrow(/not found/i)
+    await expect(aiHandlers['ai.temporary_topic.delete']({ id: topic.id }, ctx)).rejects.toThrow(/not found/i)
   })
 })

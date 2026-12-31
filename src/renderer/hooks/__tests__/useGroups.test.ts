@@ -24,7 +24,7 @@ vi.mock('@data/hooks/useDataApi', () => ({
 function group(id: string, name: string): Group {
   return {
     id,
-    entityType: 'assistant',
+    entityType: 'agent',
     name,
     orderKey: 'a0',
     createdAt: '2026-07-16T00:00:00.000Z',
@@ -64,7 +64,7 @@ describe('group hooks', () => {
       refetch: mocks.refetch
     })
 
-    const { result } = renderHook(() => useGroups('assistant'))
+    const { result } = renderHook(() => useGroups('agent'))
     expect(result.current.groups).toEqual([cached])
   })
 
@@ -76,7 +76,7 @@ describe('group hooks', () => {
       refetch: mocks.refetch
     })
 
-    const { result } = renderHook(() => useGroups('assistant'))
+    const { result } = renderHook(() => useGroups('agent'))
     expect(result.current.groups).toEqual([])
   })
 
@@ -101,8 +101,8 @@ describe('group hooks', () => {
     mocks.deleteGroup.mockResolvedValue(undefined)
 
     const { result } = renderHook(() =>
-      useGroupMutations('assistant', {
-        refreshOnDelete: ['/assistants', '/assistants/*']
+      useGroupMutations('agent', {
+        refreshOnDelete: ['/agents', '/agents/*']
       })
     )
 
@@ -112,7 +112,7 @@ describe('group hooks', () => {
       await result.current.deleteGroup(created.id)
     })
 
-    expect(mocks.createGroup).toHaveBeenCalledWith({ body: { entityType: 'assistant', name: 'work' } })
+    expect(mocks.createGroup).toHaveBeenCalledWith({ body: { entityType: 'agent', name: 'work' } })
     expect(mocks.updateGroup).toHaveBeenCalledWith({ params: { id: created.id }, body: { name: 'renamed' } })
     expect(mocks.deleteGroup).toHaveBeenCalledWith({ params: { id: created.id } })
   })

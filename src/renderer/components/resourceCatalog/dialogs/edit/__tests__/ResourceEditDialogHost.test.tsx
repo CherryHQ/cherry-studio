@@ -11,8 +11,7 @@ import { ResourceEditDialogHost } from '../ResourceEditDialogHost'
 
 const mocks = vi.hoisted(() => ({
   onOpenChange: vi.fn(),
-  useAgent: vi.fn(),
-  useAssistantApiById: vi.fn()
+  useAgent: vi.fn()
 }))
 
 vi.mock('react-i18next', () => ({
@@ -30,10 +29,6 @@ vi.mock('@logger', () => ({
   }
 }))
 
-vi.mock('@renderer/hooks/useAssistant', () => ({
-  useAssistantApiById: mocks.useAssistantApiById
-}))
-
 vi.mock('@renderer/hooks/agent/useAgent', () => ({
   useAgent: mocks.useAgent
 }))
@@ -43,33 +38,6 @@ vi.mock('@renderer/hooks/agent/useAgentModelFilter', () => ({
 }))
 
 vi.unmock('@cherrystudio/ui')
-
-vi.mock('../AssistantEditDialog', async () => {
-  const { Dialog, DialogContent, DialogTitle } = await import('@cherrystudio/ui')
-  return {
-    AssistantEditDialog: ({
-      open,
-      onOpenChange,
-      resource
-    }: {
-      open: boolean
-      onOpenChange: (open: boolean) => void
-      resource: { id: string } | null
-    }) =>
-      resource ? (
-        <div data-testid="assistant-edit-dialog" data-open={open}>
-          <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent>
-              <DialogTitle>Edit assistant</DialogTitle>
-              <button type="button" onClick={() => onOpenChange(false)}>
-                close
-              </button>
-            </DialogContent>
-          </Dialog>
-        </div>
-      ) : null
-  }
-})
 
 vi.mock('../AgentEditDialog', async () => {
   const { Dialog, DialogContent, DialogTitle } = await import('@cherrystudio/ui')
@@ -147,25 +115,11 @@ describe('ResourceEditDialogHost', () => {
 
   beforeEach(() => {
     mocks.onOpenChange.mockReset()
-    mocks.useAssistantApiById.mockReset()
-    mocks.useAssistantApiById.mockReturnValue({
-      assistant: { id: 'assistant-1' },
-      error: undefined
-    })
     mocks.useAgent.mockReset()
     mocks.useAgent.mockReturnValue({
       agent: { id: 'agent-1' },
       error: undefined
     })
-  })
-
-  it('loads an assistant edit target by key', () => {
-    render(
-      <ResourceEditDialogHost target={{ kind: 'assistant', id: 'assistant-1' }} onOpenChange={mocks.onOpenChange} />
-    )
-
-    expect(mocks.useAssistantApiById).toHaveBeenCalledWith('assistant-1')
-    expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'true')
   })
 
   it('loads an agent edit target by key', () => {
@@ -218,10 +172,10 @@ describe('ResourceEditDialogHost', () => {
         const [target, setTarget] = useState<ResourceEditDialogTarget | null>(null)
         return (
           <>
-            <button type="button" onClick={() => setTarget({ kind: 'assistant', id: 'assistant-1' })}>
-              Edit assistant
+            <button type="button" onClick={() => setTarget({ kind: 'agent', id: 'agent-1' })}>
+              Edit agent
             </button>
-            {/* Conditional mount, as in Topics: the host appears only once a target is set. */}
+            {/* Conditional mount: the host appears only once a target is set. */}
             {target ? (
               <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
             ) : null}
@@ -230,26 +184,26 @@ describe('ResourceEditDialogHost', () => {
       }
 
       render(<Workspace />)
-      const opener = screen.getByRole('button', { name: 'Edit assistant' })
+      const opener = screen.getByRole('button', { name: 'Edit agent' })
       opener.focus()
       expect(opener).toHaveFocus()
 
       fireEvent.click(opener)
-      expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'true')
+      expect(screen.getByTestId('agent-edit-dialog')).toHaveAttribute('data-open', 'true')
 
       // Focus is on the dialog's own close control while it is mounted, as in
       // production (no manual blur: the real dialog unmounts out from under it).
       const close = screen.getByRole('button', { name: 'close' })
       close.focus()
       fireEvent.click(close)
-      expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'false')
+      expect(screen.getByTestId('agent-edit-dialog')).toHaveAttribute('data-open', 'false')
 
       // The close delay fires first: the target unmounts and focus drops to
       // <body>. The restore timer has not fired yet, so focus must be untouched.
       act(() => {
         vi.advanceTimersByTime(DIALOG_UNMOUNT_DELAY_MS)
       })
-      expect(screen.queryByTestId('assistant-edit-dialog')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('agent-edit-dialog')).not.toBeInTheDocument()
       expect(document.activeElement).toBe(document.body)
       expect(opener).not.toHaveFocus()
 
@@ -285,14 +239,14 @@ describe('ResourceEditDialogHost', () => {
                     // Presence unmounts on close (no exit animation runs), so
                     // stage that same state with the real Radix DOM: dispatch
                     // first, close on the next tick.
-                    setTarget({ kind: 'assistant', id: 'assistant-1' })
+                    setTarget({ kind: 'agent', id: 'agent-1' })
                     window.setTimeout(() => setMenuOpen(false), 0)
                   }}>
-                  Edit assistant
+                  Edit agent
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            {/* Conditional mount, as in Topics: no host (hence no focus listener
+            {/* Conditional mount: no host (hence no focus listener
                 exists before the edit target is set. */}
             {target ? (
               <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
@@ -305,10 +259,10 @@ describe('ResourceEditDialogHost', () => {
       const trigger = screen.getByRole('button', { name: 'More' })
       trigger.focus()
       expect(trigger).toHaveFocus()
-      expect(screen.queryByTestId('assistant-edit-dialog')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('agent-edit-dialog')).not.toBeInTheDocument()
 
       fireEvent.keyDown(trigger, { key: 'Enter' })
-      const item = await screen.findByRole('menuitem', { name: 'Edit assistant' })
+      const item = await screen.findByRole('menuitem', { name: 'Edit agent' })
 
       // The contract the host's menu-trigger recovery relies on, asserted
       // against the real Radix DOM (not a hand-built stand-in): Radix labels
@@ -320,7 +274,7 @@ describe('ResourceEditDialogHost', () => {
       expect(item).toHaveFocus()
 
       fireEvent.click(item)
-      expect(await screen.findByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'true')
+      expect(await screen.findByTestId('agent-edit-dialog')).toHaveAttribute('data-open', 'true')
       // The real Dialog's focus scope has taken focus into the dialog by now;
       // the host captured the trigger before that, in its layout effect.
       await waitFor(() => expect(screen.getByRole('button', { name: 'close' })).toHaveFocus())
@@ -331,12 +285,12 @@ describe('ResourceEditDialogHost', () => {
       close.focus()
       vi.useFakeTimers()
       fireEvent.click(close)
-      expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'false')
+      expect(screen.getByTestId('agent-edit-dialog')).toHaveAttribute('data-open', 'false')
 
       act(() => {
         vi.advanceTimersByTime(DIALOG_UNMOUNT_DELAY_MS)
       })
-      expect(screen.queryByTestId('assistant-edit-dialog')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('agent-edit-dialog')).not.toBeInTheDocument()
 
       act(() => {
         vi.advanceTimersByTime(50)
@@ -351,7 +305,6 @@ describe('ResourceEditDialogHost', () => {
   it('renders nothing without a target', () => {
     render(<ResourceEditDialogHost target={null} onOpenChange={mocks.onOpenChange} />)
 
-    expect(screen.queryByTestId('assistant-edit-dialog')).not.toBeInTheDocument()
     expect(screen.queryByTestId('agent-edit-dialog')).not.toBeInTheDocument()
   })
 })

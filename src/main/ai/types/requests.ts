@@ -3,9 +3,8 @@ import type { ChatTransport, streamText, ToolChoice, ToolSet, UIMessage } from '
 
 import type { RecordAiInvocationInput, SourceSnapshot } from '@data/services/AiUsageRecordService'
 import type { RetainedContext } from '@main/ai/messages/retainedContext'
-import type { AgentRuntimeTraceContext } from '@main/ai/observability'
-import type { ProviderExchangeAttempt } from '@main/ai/observability'
-import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
+import type { AgentRuntimeTraceContext, ProviderExchangeAttempt } from '@main/ai/observability'
+import type { ReasoningSummary, ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
 import type { WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
@@ -146,6 +145,18 @@ export interface ListModelsRequest {
 
 export type ChatTrigger = Parameters<ChatTransport<UIMessage>['sendMessages']>[0]['trigger']
 
+export type AgentSessionStreamRuntime = { kind: 'agent-session'; sessionId: string; turnId: string }
+
+export type EphemeralPiDurableStreamRuntime = {
+  kind: 'ephemeral-pi-durable'
+  instructions?: string
+  effectiveLanguage?: string | null
+  temperature?: number
+  topP?: number
+  maxOutputTokens?: number
+  reasoningSummary?: ReasoningSummary
+}
+
 /** Main-internal streaming chat request with a required stream topic. */
 export interface AiStreamRequest extends AiChatRequest {
   conversation: ConversationRef & { topicId: string }
@@ -160,7 +171,7 @@ export interface AiStreamRequest extends AiChatRequest {
    * consumers fall back to scanning `messages`.
    */
   retainedContext?: RetainedContext
-  runtime?: { kind: 'agent-session'; sessionId: string; turnId: string }
+  runtime?: AgentSessionStreamRuntime | EphemeralPiDurableStreamRuntime
   /**
    * Attribution for callers with no assistant to derive it from. Neutral on purpose:
    * `usageContext` identifies a trusted agent turn; reusing it for source

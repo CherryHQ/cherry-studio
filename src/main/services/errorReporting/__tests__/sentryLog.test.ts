@@ -20,7 +20,7 @@ import { PersistenceListener, TerminalPersistenceError } from '@main/ai/streamMa
 import { BaseService, ErrorHandling, Injectable, LifecycleManager, Phase, ServiceContainer } from '@main/core/lifecycle'
 import { logFailure } from '@main/core/logger/logFailure'
 import { ApiServer } from '@main/data/api/core/ApiServer'
-import { messageTable } from '@main/data/db/schemas/message'
+import { agentSessionMessageTable } from '@main/data/db/schemas/agentSessionMessage'
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 import { fileHandlers } from '@main/ipc/handlers/file'
 import { IpcApiService } from '@main/ipc/IpcApiService'
@@ -236,7 +236,7 @@ describe('Sentry log reporting', () => {
       setConsent(true)
       let parsingError: unknown
       try {
-        messageTable.data.mapFromDriverValue(privateContent)
+        agentSessionMessageTable.data.mapFromDriverValue(privateContent)
       } catch (error) {
         parsingError = error
       }
@@ -485,7 +485,7 @@ describe('Sentry log reporting', () => {
       backend: {
         kind: 'sqlite',
         persistAssistant() {
-          messageTable.data.mapFromDriverValue(privateContent)
+          agentSessionMessageTable.data.mapFromDriverValue(privateContent)
           return { messageId: 'message' }
         }
       },

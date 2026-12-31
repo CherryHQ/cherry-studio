@@ -15,13 +15,6 @@ const resultShape = {
 export const AgentConfigToolOutputSchema = z.object({ ...resultShape, kind: z.literal('agent'), agentId: z.string() })
 export type AgentConfigToolOutput = z.infer<typeof AgentConfigToolOutputSchema>
 
-export const AssistantCreateToolOutputSchema = z.object({
-  ...resultShape,
-  kind: z.literal('assistant'),
-  assistantId: z.string()
-})
-export type AssistantCreateToolOutput = z.infer<typeof AssistantCreateToolOutputSchema>
-
 /** What a pending create or update would do, shown on its approval card before anything is written. */
 export const AgentConfigChangePreviewSchema = z.discriminatedUnion('ok', [
   z.strictObject({
@@ -33,7 +26,7 @@ export const AgentConfigChangePreviewSchema = z.discriminatedUnion('ok', [
     /** Create: the resource the call would make. */
     resource: z
       .strictObject({
-        kind: z.enum(['agent', 'assistant']),
+        kind: z.literal('agent'),
         name: z.string(),
         emoji: z.string(),
         description: z.string(),

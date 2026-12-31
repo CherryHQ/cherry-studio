@@ -4,15 +4,18 @@ import { join } from 'node:path'
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
 import type { KnowledgeItemListResponse } from '@shared/data/api/schemas/knowledges'
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { KnowledgeBaseSchema, KnowledgeSearchResultSchema } from '@shared/data/types/knowledge'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { submitChatMarker } from '../helpers/chat'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  submitChatMarker
+} from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -30,7 +33,7 @@ export async function noteKnowledgeExport(app: RegressionApp, page: Page, testIn
     path: await window.api.preference.get('feature.notes.path'),
     menu: await window.api.preference.get('menu.presentation_mode'),
     naming: await window.api.preference.get('topic.naming.enabled'),
-    pinned: await window.api.preference.get('chat.input.toolbar.pinned_tools'),
+    pinned: await window.api.preference.get('agent.input.toolbar.pinned_tools'),
     lastBase: await window.api.preference.get('chat.save.knowledge.last_base_id')
   }))
   const screenshot = async (name: string) => {
@@ -59,7 +62,7 @@ export async function noteKnowledgeExport(app: RegressionApp, page: Page, testIn
           'feature.notes.path': path,
           'menu.presentation_mode': 'cherry',
           'topic.naming.enabled': false,
-          'chat.input.toolbar.pinned_tools': ['knowledge-base']
+          'agent.input.toolbar.pinned_tools': ['knowledge-base']
         }),
       directory
     )
@@ -165,43 +168,20 @@ export async function noteKnowledgeExport(app: RegressionApp, page: Page, testIn
       { providerId, config }
     )
     expect(statuses).toEqual([201, 200, 201])
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp79-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: {
-            name,
-            modelId,
-            prompt:
-              'Search the attached knowledge base before answering. Give the exact requested code and cite the retrieved note.'
-          }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, config.chatModel) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp79-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    TopicSchema.parse(topic.data)
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: createUniqueModelId(providerId, config.chatModel),
+      instructions:
+        'Search the attached knowledge base before answering. Give the exact requested code and cite the retrieved note.'
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, { agentId: agent.id, name: topicName })
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const assistantRow = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await assistantRow.hover()
-    const expand = assistantRow.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: session.id,
+      sessionName: topicName
+    })
     const composer = chat.locator('[data-ui~="chat.composer"]')
     await composer
       .locator('[contenteditable="true"]')
@@ -240,27 +220,20 @@ export async function noteKnowledgeExport(app: RegressionApp, page: Page, testIn
     await expect(rows.getByText('Ready', { exact: true })).toHaveCount(2)
     await screenshot('MP-79 repeated export keeps both ready note sources')
   } finally {
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ preferences, assistantId, providerId, baseId }) => {
+      async ({ preferences, providerId, baseId }) => {
         await window.api.preference.setMultiple({
           'feature.notes.path': preferences.path,
           'menu.presentation_mode': preferences.menu,
           'topic.naming.enabled': preferences.naming,
-          'chat.input.toolbar.pinned_tools': preferences.pinned,
+          'agent.input.toolbar.pinned_tools': preferences.pinned,
           'chat.save.knowledge.last_base_id': preferences.lastBase
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         if (baseId) await window.api.ipcApi.request('knowledge.delete_base', { baseId })
         await window.api.dataApi.request({ id: 'mp79-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { preferences, assistantId, providerId, baseId }
+      { preferences, providerId, baseId }
     )
     await page.reload()
     await rm(directory, { recursive: true, force: true })

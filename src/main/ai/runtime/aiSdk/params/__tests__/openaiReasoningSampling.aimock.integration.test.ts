@@ -11,13 +11,11 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
 import { AiService } from '@main/ai/AiService'
-import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle'
 import { translateService } from '@main/services/translate/translateService'
 import { type CustomParameter, ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 const mocks = vi.hoisted(() => ({
-  manager: undefined as AiStreamManager | undefined,
   ai: undefined as AiService | undefined
 }))
 
@@ -25,12 +23,9 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
   const overrides = {
     ...defaultServiceInstances,
-    AiStreamManager: {
-      streamPrompt: (input: Parameters<AiStreamManager['streamPrompt']>[0]) => mocks.manager!.streamPrompt(input),
-      abort: (id: string) => mocks.manager!.abort(id, 'client disconnected')
-    },
     AiService: {
-      streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input)
+      streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input),
+      streamSingleStep: (input: Parameters<AiService['streamSingleStep']>[0]) => mocks.ai!.streamSingleStep(input)
     }
   }
   return mockApplicationFactory(overrides)
@@ -80,7 +75,6 @@ describe('OpenAI reasoning sampling parameters end-to-end (@copilotkit/aimock)',
     reasoningRejection = undefined
     MockMainPreferenceServiceUtils.resetMocks()
     BaseService.resetInstances()
-    mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
 
     const getPath = vi.mocked(application.getPath).getMockImplementation()!

@@ -31,7 +31,7 @@ test('replayed Claude Agent navigate result stays visible and opens the selected
       await page.getByRole('option', { name: 'English', exact: false }).click()
       await page.getByRole('button', { name: 'Set up later', exact: true }).click()
     }
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     previousNaming = await page.evaluate(() => window.api.preference.get('topic.naming.enabled'))
     await page.evaluate(() => window.api.preference.set('topic.naming.enabled', false))
     const provider = await page.evaluate(
@@ -101,8 +101,6 @@ test('replayed Claude Agent navigate result stays visible and opens the selected
 
     const openSession = async () => {
       await page.reload()
-      await selectSidebarApp(page, 'Chat')
-      await expect(uiLocator(page, 'chat.composer').filter({ visible: true }).first()).toBeVisible()
       await selectSidebarApp(page, 'Work')
       const view = uiLocator(page, 'agent.view').filter({ visible: true }).first()
       await expect(view).toBeVisible()

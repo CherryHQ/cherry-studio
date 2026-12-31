@@ -1,0 +1,149 @@
+import { APICallError, type ImageModelV3, type ImageModelV3CallOptions, type SharedV3Warning } from '@ai-sdk/provider'
+import type { FetchFunction } from '@ai-sdk/provider-utils'
+
+import { mergeHeaders } from '../../wire/http'
+import { fileToDataUrl } from '../image/transportUtils'
+
+/**
+ * SiliconFlow Image Generation model.
+ * @see https://api-docs.siliconflow.cn/docs/api/images-generations-post
+ */
+export interface SiliconImageModelConfig {
+  provider: string
+  url: (options: { modelId: string; path: string }) => string
+  headers: () => Record<string, string | undefined>
+  fetch?: FetchFunction
+  _internal?: {
+    currentDate?: () => Date
+  }
+}
+
+type ImageItem = { url?: string; b64_json?: string }
+type ImageResponseBody = {
+  images?: ImageItem[]
+  data?: ImageItem[]
+}
+
+export class SiliconImageModel implements ImageModelV3 {
+  readonly specificationVersion = 'v3'
+  readonly maxImagesPerCall = 4
+
+  get provider(): string {
+    return this.config.provider
+  }
+
+  constructor(
+    readonly modelId: string,
+    private readonly config: SiliconImageModelConfig
+  ) {}
+
+  async doGenerate(options: ImageModelV3CallOptions): Promise<Awaited<ReturnType<ImageModelV3['doGenerate']>>> {
+    const { prompt, n, size, seed, aspectRatio, providerOptions, headers, abortSignal, files, mask } = options
+    const warnings: SharedV3Warning[] = []
+
+    if (aspectRatio != null) {
+      warnings.push({
+        type: 'unsupported',
+        feature: 'aspectRatio',
+        details: 'SiliconFlow uses `image_size` (WxH); aspectRatio is ignored.'
+      })
+    }
+    if (mask != null) {
+      warnings.push({ type: 'unsupported', feature: 'mask' })
+    }
+
+    const bag = (providerOptions?.silicon ?? providerOptions?.openai ?? {}) as Record<string, unknown>
+    const body: Record<string, unknown> = {
+      model: this.modelId,
+      prompt: prompt ?? ''
+    }
+    const imageSize = size ?? (this.modelId === 'OpenMOSS-Team/MOSS-Image' ? '1024x1024' : undefined)
+    if (imageSize) body.image_size = imageSize
+    if (typeof n === 'number' && n > 1) body.batch_size = n
+
+    if (typeof seed === 'number') body.seed = seed
+    else if (typeof bag.seed === 'number') body.seed = bag.seed
+    else if (typeof bag.seed === 'string' && /^-?\d+$/.test(bag.seed.trim())) body.seed = Number(bag.seed.trim())
+
+    for (const key of [
+      'negative_prompt',
+      'num_inference_steps',
+      'guidance_scale',
+      'cfg',
+      'prompt_enhancement'
+    ] as const) {
+      const value = bag[key]
+      if (value !== undefined && value !== '' && value !== null) body[key] = value
+    }
+
+    // Qwen-Image-Edit-2509 takes up to 3 input images as `image` / `image2` / `image3`.
+    if (files && files.length > 0) {
+      const slots = ['image', 'image2', 'image3'] as const
+      for (let i = 0; i < Math.min(files.length, slots.length); i++) {
+        body[slots[i]] = fileToDataUrl(files[i])
+      }
+    }
+
+    const url = this.config.url({ path: '/images/generations', modelId: this.modelId })
+    const requestInit: RequestInit = {
+      method: 'POST',
+      headers: mergeHeaders(this.config.headers(), headers, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body),
+      signal: abortSignal
+    }
+    const response = this.config.fetch ? await this.config.fetch(url, requestInit) : await fetch(url, requestInit)
+
+    const responseHeaders: Record<string, string> = {}
+    response.headers.forEach((value, key) => {
+      responseHeaders[key] = value
+    })
+    const responseBody = await response.text()
+
+    if (!response.ok) {
+      throw new APICallError({
+        message: responseBody || response.statusText,
+        url,
+        requestBodyValues: body,
+        statusCode: response.status,
+        responseHeaders,
+        responseBody
+      })
+    }
+
+    let parsed: ImageResponseBody
+    try {
+      parsed = JSON.parse(responseBody) as ImageResponseBody
+    } catch (cause) {
+      throw new APICallError({
+        message: 'Invalid JSON response from SiliconFlow',
+        cause,
+        url,
+        requestBodyValues: body,
+        statusCode: response.status,
+        responseHeaders,
+        responseBody
+      })
+    }
+
+    const items = parsed.images ?? parsed.data ?? []
+    const images: string[] = items.flatMap((item) => {
+      if (typeof item.b64_json === 'string') return [item.b64_json]
+      if (typeof item.url === 'string') return [item.url]
+      return []
+    })
+
+    return {
+      images,
+      warnings,
+      response: {
+        timestamp: this.config._internal?.currentDate?.() ?? new Date(),
+        modelId: this.modelId,
+        headers: responseHeaders
+      }
+    }
+  }
+}
+
+export function createSiliconImageModel(modelId: string, config: SiliconImageModelConfig): SiliconImageModel {
+  return new SiliconImageModel(modelId, config)
+}

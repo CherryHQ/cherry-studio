@@ -10,12 +10,10 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import '@data/services/ProviderRegistryService'
 import { AiService } from '@main/ai/AiService'
-import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle'
 import { type CustomParameter, ENDPOINT_TYPE, MODEL_CAPABILITY, type UniqueModelId } from '@shared/data/types/model'
 
 const mocks = vi.hoisted(() => ({
-  manager: undefined as AiStreamManager | undefined,
   ai: undefined as AiService | undefined
 }))
 
@@ -23,12 +21,9 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
   const overrides = {
     ...defaultServiceInstances,
-    AiStreamManager: {
-      streamPrompt: (input: Parameters<AiStreamManager['streamPrompt']>[0]) => mocks.manager!.streamPrompt(input),
-      abort: (id: string) => mocks.manager!.abort(id, 'client disconnected')
-    },
     AiService: {
-      streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input)
+      streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input),
+      streamSingleStep: (input: Parameters<AiService['streamSingleStep']>[0]) => mocks.ai!.streamSingleStep(input)
     }
   }
   return mockApplicationFactory(overrides)
@@ -70,7 +65,6 @@ describe('Anthropic adaptive thinking default effort end-to-end (@copilotkit/aim
   beforeEach(() => {
     MockMainPreferenceServiceUtils.resetMocks()
     BaseService.resetInstances()
-    mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
 
     const getPath = vi.mocked(application.getPath).getMockImplementation()!

@@ -12,8 +12,7 @@ const catalogs: AutoConfigCatalogs = {
   knowledgeBases: [{ id: 'kb-docs', name: 'Team docs' }],
   mcpServers: [{ id: 'mcp-github', name: 'GitHub' }]
 }
-const agent = { kind: 'agent' as const, agentType: 'pi-durable' as const, catalogs }
-const assistant = { kind: 'assistant' as const, agentType: 'claude-code' as const, catalogs }
+const agent = { agentType: 'pi-durable' as const, catalogs }
 
 const reply = (fields: Record<string, unknown>) =>
   JSON.stringify({ name: 'PR Reviewer', emoji: '🔍', description: 'Reviews PRs', prompt: 'You review PRs.', ...fields })
@@ -74,16 +73,6 @@ describe('parseAutoConfigDraft', () => {
   it.each(['👩‍💻', '👍🏽', '1️⃣'])('keeps the multi-codepoint single emoji %s', (emoji) => {
     expect(parseAutoConfigDraft(reply({ emoji }), agent)?.emoji).toBe(emoji)
   })
-
-  it('keeps agent-only fields off an assistant and web search off an agent', () => {
-    const text = reply({ skillIds: ['skill-review'], enableWebSearch: true })
-
-    expect(parseAutoConfigDraft(text, assistant)).toMatchObject({
-      skillIds: [],
-      enableWebSearch: true
-    })
-    expect(parseAutoConfigDraft(text, agent)?.enableWebSearch).toBe(false)
-  })
 })
 
 describe('buildAutoConfigInput', () => {
@@ -102,13 +91,6 @@ describe('buildAutoConfigInput', () => {
     expect(input).toContain('Purpose: (none)')
     expect(input).toContain('Preferred name: 法务专家')
   })
-
-  it('does not list skills or permission modes for an assistant', () => {
-    const input = buildAutoConfigInput({ ...assistant, purpose: 'Translate' })
-
-    expect(input).not.toContain('skill-review')
-    expect(input).not.toContain('Permission modes')
-  })
 })
 
 // The working view shows these as the reply streams; each case is a reply cut off mid-way.
@@ -121,7 +103,7 @@ describe('readAutoConfigProgress', () => {
   const cut = (marker: string, extra = 0) => reply.slice(0, reply.indexOf(marker) + extra)
 
   it('reads the prompt as written so far, without a half-written escape', () => {
-    const progress = readAutoConfigProgress(cut('pull requests', -1), 'agent')
+    const progress = readAutoConfigProgress(cut('pull requests', -1))
 
     expect(progress.prompt).toBe('# Role\nYou review ')
     expect(progress.promptDone).toBe(false)
@@ -129,7 +111,7 @@ describe('readAutoConfigProgress', () => {
   })
 
   it('finishes the prompt and lists the MCP servers picked so far', () => {
-    const progress = readAutoConfigProgress(cut('"preset:fetch"'), 'agent')
+    const progress = readAutoConfigProgress(cut('"preset:fetch"'))
 
     expect(progress.prompt).toBe(promptText)
     expect(progress.promptDone).toBe(true)
@@ -137,25 +119,15 @@ describe('readAutoConfigProgress', () => {
   })
 
   it('finishes the tools when the skills begin streaming', () => {
-    const tools = readAutoConfigProgress(cut('"skill-review"'), 'agent')
+    const tools = readAutoConfigProgress(cut('"skill-review"'))
     expect(tools.tools).toEqual({ done: true, mcpServerIds: ['mcp-github', 'preset:fetch'] })
     expect(tools.skills).toEqual({ done: false, skillIds: [] })
 
-    const skills = readAutoConfigProgress(cut('"skill-tdd"'), 'agent')
+    const skills = readAutoConfigProgress(cut('"skill-tdd"'))
     expect(skills.skills).toEqual({ done: false, skillIds: ['skill-review'] })
-    expect(readAutoConfigProgress(reply, 'agent').skills).toEqual({
+    expect(readAutoConfigProgress(reply).skills).toEqual({
       done: true,
       skillIds: ['skill-review', 'skill-tdd']
-    })
-  })
-
-  it("finishes an assistant's tools on its web search choice", () => {
-    const text = '{"prompt":"Translate.","knowledgeBaseIds":[],"mcpServerIds":[],"enableWebSearch":tr'
-    expect(readAutoConfigProgress(text, 'assistant').tools.done).toBe(false)
-    expect(readAutoConfigProgress(`${text}ue}`, 'assistant').tools).toEqual({
-      done: true,
-      mcpServerIds: [],
-      enableWebSearch: true
     })
   })
 })

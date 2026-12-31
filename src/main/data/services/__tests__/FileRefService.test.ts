@@ -1,4 +1,4 @@
-import { insertAgentSessionMessages, setupTestDatabase, withRoot, seedSessionRoot } from '@test-helpers/db'
+import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { eq } from 'drizzle-orm'
@@ -6,24 +6,21 @@ import { v4 as uuidv4 } from 'uuid'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { fileEntryTable } from '@data/db/schemas/file'
-import { assistantAvatarFileRefTable } from '@data/db/schemas/fileRelations'
 import {
+  agentAvatarFileRefTable,
   agentSessionMessageFileRefTable,
-  chatMessageFileRefTable,
   jobFileRefTable,
   paintingFileRefTable
 } from '@data/db/schemas/fileRelations'
 import { jobTable } from '@data/db/schemas/job'
-import { messageTable } from '@data/db/schemas/message'
 import { paintingTable } from '@data/db/schemas/painting'
-import { topicTable } from '@data/db/schemas/topic'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { translateHistoryService } from '@data/services/TranslateHistoryService'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import type { FileEntryId } from '@shared/data/types/file'
 
 vi.mock('@application', async () => {
@@ -74,25 +71,6 @@ describe('FileRefService', () => {
     return id
   }
 
-  async function seedChatMessage(topicId = uuidv4(), messageId = uuidv4()): Promise<string> {
-    await dbh.db.insert(topicTable).values({ id: topicId, activeNodeId: messageId, orderKey: `t${orderKeySeq++}` })
-    await dbh.db.insert(messageTable).values(
-      withRoot(topicId, [
-        {
-          id: messageId,
-          parentId: null,
-          topicId,
-          role: 'user',
-          data: { parts: [{ type: 'text', text: 'hello' }] },
-          status: 'success',
-          createdAt: 10,
-          updatedAt: 10
-        }
-      ])
-    )
-    return messageId
-  }
-
   async function seedAgentSessionMessage(messageId = uuidv4()): Promise<string> {
     const sessionId = `session-${messageId}`
     const workspaceId = `workspace-${messageId}`
@@ -115,16 +93,16 @@ describe('FileRefService', () => {
     return messageId
   }
 
-  async function seedAgentSessionMessageRef(fileEntryId: FileEntryId, sourceId: string): Promise<void> {
-    await dbh.db.insert(agentSessionMessageFileRefTable).values({ fileEntryId, sourceId, role: 'attachment' })
+  async function seedAgentSessionMessageRef(
+    fileEntryId: FileEntryId,
+    sourceId: string,
+    role: 'attachment' | 'author_avatar' | 'tool_output' = 'attachment'
+  ): Promise<void> {
+    await dbh.db.insert(agentSessionMessageFileRefTable).values({ fileEntryId, sourceId, role })
   }
 
   async function seedPaintingRef(fileEntryId: FileEntryId, sourceId: string, role: 'output' | 'input'): Promise<void> {
     await dbh.db.insert(paintingFileRefTable).values({ fileEntryId, sourceId, role })
-  }
-
-  async function seedChatRef(fileEntryId: FileEntryId, sourceId: string): Promise<void> {
-    await dbh.db.insert(chatMessageFileRefTable).values({ fileEntryId, sourceId, role: 'attachment' })
   }
 
   async function seedJob(id = uuidv4()): Promise<string> {
@@ -147,15 +125,15 @@ describe('FileRefService', () => {
     it('findByEntryId returns refs across persistent tables', async () => {
       const entryId = '019606a0-0000-7000-8000-00000000aa01' as FileEntryId
       const paintingId = await seedPainting()
-      const messageId = await seedChatMessage()
+      const messageId = await seedAgentSessionMessage()
       await seedEntry(entryId)
       await seedPaintingRef(entryId, paintingId, 'output')
-      await seedChatRef(entryId, messageId)
+      await seedAgentSessionMessageRef(entryId, messageId, 'tool_output')
 
       const refs = fileRefService.findByEntryId(entryId)
       expect(refs).toHaveLength(2)
       expect(refs.every((r) => r.fileEntryId === entryId)).toBe(true)
-      expect(refs.map((r) => r.sourceType).sort()).toEqual(['chat_message', 'painting'])
+      expect(refs.map((r) => r.sourceType).sort()).toEqual(['agent_session_message', 'painting'])
     })
 
     it('findBySource reads persistent sources without owning their write path', async () => {
@@ -251,14 +229,14 @@ describe('FileRefService', () => {
       const idE = '019606a0-0000-7000-8000-00000000cc07' as FileEntryId
       const paintingId = await seedPainting()
       const secondPaintingId = await seedPainting()
-      const messageId = await seedChatMessage()
+      const messageId = await seedAgentSessionMessage()
       const jobId = await seedJob()
       await seedEntry(idB)
       await seedEntry(idC)
       await seedEntry(idD)
       await seedEntry(idE)
       await seedPaintingRef(idB, paintingId, 'output')
-      await seedChatRef(idD, messageId)
+      await seedAgentSessionMessageRef(idD, messageId)
       await seedPaintingRef(idD, secondPaintingId, 'input')
       await seedJobRef(idE, jobId, 'input')
 
@@ -274,11 +252,11 @@ describe('FileRefService', () => {
       const firstId = ids[0]
       const boundaryId = ids[500]
       const paintingId = await seedPainting()
-      const messageId = await seedChatMessage()
+      const messageId = await seedAgentSessionMessage()
       await seedEntry(firstId)
       await seedEntry(boundaryId)
       await seedPaintingRef(firstId, paintingId, 'output')
-      await seedChatRef(boundaryId, messageId)
+      await seedAgentSessionMessageRef(boundaryId, messageId)
 
       const result = fileRefService.countByEntryIds(ids)
       expect(result.get(firstId)).toBe(1)
@@ -291,10 +269,10 @@ describe('FileRefService', () => {
     it('counts across all persistent tables inside a tx', async () => {
       const entryId = '019606a0-0000-7000-8000-00000000ee01' as FileEntryId
       const paintingId = await seedPainting()
-      const messageId = await seedChatMessage()
+      const messageId = await seedAgentSessionMessage()
       await seedEntry(entryId)
       await seedPaintingRef(entryId, paintingId, 'output')
-      await seedChatRef(entryId, messageId)
+      await seedAgentSessionMessageRef(entryId, messageId)
 
       const n = application
         .get('DbService')
@@ -325,28 +303,28 @@ describe('FileRefService', () => {
       .run()
     const ownerId = uuidv4()
     dbh.db
-      .insert(assistantTable)
-      .values({ id: ownerId, name: 'Owner', emoji: '🌟', settings: DEFAULT_ASSISTANT_SETTINGS, orderKey: 'a0' })
+      .insert(agentTable)
+      .values({ id: ownerId, type: 'default', name: 'Owner', instructions: '', orderKey: 'a0' })
       .run()
-    dbh.db.insert(assistantAvatarFileRefTable).values({ fileEntryId: id, sourceId: ownerId }).run()
-    const messageId = await seedChatMessage()
-    dbh.db.insert(chatMessageFileRefTable).values({ fileEntryId: id, sourceId: messageId, role: 'author_avatar' }).run()
-    expect(fileRefService.findBySource({ sourceType: 'assistant_avatar', sourceId: ownerId })).toEqual([
-      expect.objectContaining({ fileEntryId: id, sourceType: 'assistant_avatar', sourceId: ownerId })
+    dbh.db.insert(agentAvatarFileRefTable).values({ fileEntryId: id, sourceId: ownerId }).run()
+    const messageId = await seedAgentSessionMessage()
+    await seedAgentSessionMessageRef(id, messageId, 'author_avatar')
+    expect(fileRefService.findBySource({ sourceType: 'agent_avatar', sourceId: ownerId })).toEqual([
+      expect.objectContaining({ fileEntryId: id, sourceType: 'agent_avatar', sourceId: ownerId })
     ])
     expect(
       fileRefService
         .findByEntryId(id)
         .map((r) => r.sourceType)
         .sort()
-    ).toEqual(['assistant_avatar', 'chat_message'])
+    ).toEqual(['agent_avatar', 'agent_session_message'])
     expect(fileRefService.countByEntryIds([id]).get(id)).toBe(2)
     expect(fileRefService.countPersistentRefsByEntryIdTx(dbh.db, id)).toBe(2)
     expect(fileEntryService.findCleanupCandidates({ graceMs: 0, limit: 100 }).map((f) => f.id)).not.toContain(id)
-    dbh.db.delete(assistantTable).where(eq(assistantTable.id, ownerId)).run()
+    dbh.db.delete(agentTable).where(eq(agentTable.id, ownerId)).run()
     expect(fileRefService.countByEntryIds([id]).get(id)).toBe(1)
     expect(fileEntryService.findCleanupCandidates({ graceMs: 0, limit: 100 }).map((f) => f.id)).not.toContain(id)
-    dbh.db.delete(messageTable).where(eq(messageTable.id, messageId)).run()
+    dbh.db.delete(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, messageId)).run()
     expect(fileEntryService.findCleanupCandidates({ graceMs: 0, limit: 100 }).map((f) => f.id)).toContain(id)
   })
 })

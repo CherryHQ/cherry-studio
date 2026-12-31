@@ -154,7 +154,6 @@ async function createSession(page: Page, server: MockChatServer): Promise<Sessio
 
 async function openSession(page: Page, { agentName, sessionName }: Session) {
   await page.reload()
-  await selectSidebarApp(page, 'Chat')
   await selectSidebarApp(page, 'Work')
   const view = uiLocator(page, 'agent.view').filter({ visible: true }).first()
   const header = view.getByText(agentName, { exact: true }).first()

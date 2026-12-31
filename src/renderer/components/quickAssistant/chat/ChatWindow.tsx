@@ -1,7 +1,6 @@
 import type { FC } from 'react'
 
 import type { MessageListActions, MessageListItem } from '@renderer/components/chat/messages/types'
-import type { Assistant } from '@renderer/types/assistant'
 import { cn } from '@renderer/utils/style'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -10,7 +9,7 @@ import Messages from './components/Messages'
 interface Props {
   draggable: boolean
   route: string
-  assistant: Assistant | null
+  assistant: { id: string } | null
   isOutputted: boolean
   messages: MessageListItem[]
   partsByMessageId: Record<string, CherryMessagePart[]>

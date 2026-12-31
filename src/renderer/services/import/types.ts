@@ -1,14 +1,13 @@
-import type { CreateMessageDto } from '@shared/data/api/schemas/messages'
-import type { Assistant } from '@shared/data/types/assistant'
-import type { ModelSnapshot } from '@shared/data/types/message'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import type { CherryMessagePart, ContentMessageRole, ModelSnapshot } from '@shared/data/types/message'
 
 export interface ImportMessageNode {
   sourceId: string
   createdAt?: string
   updatedAt?: string
   parentSourceId?: string
-  role: CreateMessageDto['role']
-  parts: NonNullable<CreateMessageDto['data']['parts']>
+  role: ContentMessageRole
+  parts: CherryMessagePart[]
   model?: ModelSnapshot
 }
 
@@ -32,7 +31,7 @@ export interface ImportResult {
  */
 export interface ImportResponse {
   success: boolean
-  assistant?: Assistant
+  agent?: AgentEntity
   topicsCount: number
   messagesCount: number
   error?: string

@@ -11,8 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { messageService } from '@data/services/MessageService'
-import { topicService } from '@data/services/TopicService'
 import {
   applyHttpTrace,
   beginProviderExchangeAttempt,
@@ -66,12 +64,6 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: { getById: vi.fn() }
 }))
-vi.mock('@data/services/MessageService', () => ({
-  messageService: { getById: vi.fn(), listLiveCreatedInRangeMetadataPage: vi.fn(), getBranchMessages: vi.fn() }
-}))
-vi.mock('@data/services/TopicService', () => ({
-  topicService: { getById: vi.fn() }
-}))
 
 import { DiagnosticBundleService } from '../DiagnosticBundleService'
 
@@ -89,7 +81,6 @@ function chatCandidate(
   latestAt: number,
   [messageRecord, contextRecord]: [ChatRecordReference, ChatRecordReference]
 ): ChatRecordCandidate {
-  const source = id.startsWith('agent-session-message:') ? 'agent-session' : 'normal-chat'
   return {
     contextId: contextRecord.key.slice(contextRecord.key.indexOf(':') + 1),
     contextRecord,
@@ -98,7 +89,7 @@ function chatCandidate(
     latestAt,
     messageId: id.slice(id.indexOf(':') + 1),
     messageRecord,
-    source
+    source: 'agent-session'
   }
 }
 
@@ -156,8 +147,6 @@ describe('DiagnosticBundleService', () => {
     vi.clearAllMocks()
     vi.mocked(agentSessionMessageService.getSessionMessage).mockReset()
     vi.mocked(agentSessionService.getById).mockReset()
-    vi.mocked(messageService.getById).mockReset()
-    vi.mocked(topicService.getById).mockReset()
     workDir = await mkdtemp(path.join(tmpdir(), 'diagnostic-service-'))
     logsDir = path.join(workDir, 'logs')
     tracesDir = path.join(workDir, 'traces')
@@ -297,40 +286,43 @@ describe('DiagnosticBundleService', () => {
     expect(manifestText).not.toContain(userDataDir)
   })
 
-  it('exports canonical normal-chat and agent-session records with manifest v2 statistics', async () => {
-    const topic = { id: 'topic-1', name: 'Topic' }
-    const message = {
-      id: 'message-1',
-      topicId: topic.id,
+  it('exports canonical agent-session records with manifest v2 statistics', async () => {
+    const session = { id: 'session-1', agentId: 'agent-1', name: 'Agent session' }
+    const firstMessage = {
+      id: 'agent-message-1',
+      sessionId: session.id,
       role: 'user',
       data: { parts: [{ type: 'text', text: 'hello' }] },
-      createdAt: '2026-08-25T00:02:00.000Z'
+      createdAt: '2026-08-25T00:01:00.000Z'
     }
-    const session = { id: 'session-1', agentId: 'agent-1', name: 'Agent session' }
-    const agentMessage = {
-      id: 'agent-message-1',
+    const secondMessage = {
+      id: 'agent-message-2',
       sessionId: session.id,
       role: 'assistant',
       data: { parts: [{ type: 'text', text: 'agent reply' }] },
-      createdAt: '2026-08-25T00:01:00.000Z'
+      createdAt: '2026-08-25T00:02:00.000Z'
     }
     const candidates = [
-      chatCandidate('message:message-1', Date.parse(message.createdAt), [
-        chatRecordReference('chats/messages.jsonl', 'message:message-1', message),
-        chatRecordReference('chats/topics.jsonl', 'topic:topic-1', topic)
+      chatCandidate('agent-session-message:agent-message-2', Date.parse(secondMessage.createdAt), [
+        chatRecordReference(
+          'chats/agent-session-messages.jsonl',
+          'agent-session-message:agent-message-2',
+          secondMessage
+        ),
+        chatRecordReference('chats/agent-sessions.jsonl', 'agent-session:session-1', session)
       ]),
-      chatCandidate('agent-session-message:agent-message-1', Date.parse(agentMessage.createdAt), [
+      chatCandidate('agent-session-message:agent-message-1', Date.parse(firstMessage.createdAt), [
         chatRecordReference(
           'chats/agent-session-messages.jsonl',
           'agent-session-message:agent-message-1',
-          agentMessage
+          firstMessage
         ),
         chatRecordReference('chats/agent-sessions.jsonl', 'agent-session:session-1', session)
       ])
     ]
-    vi.mocked(messageService.getById).mockReturnValue(message as never)
-    vi.mocked(topicService.getById).mockReturnValue(topic as never)
-    vi.mocked(agentSessionMessageService.getSessionMessage).mockReturnValue(agentMessage as never)
+    vi.mocked(agentSessionMessageService.getSessionMessage).mockImplementation(
+      (_, id) => (id === secondMessage.id ? secondMessage : firstMessage) as never
+    )
     vi.mocked(agentSessionService.getById).mockReturnValue(session as never)
     const collection = chatCollection(candidates)
     const collectSpy = vi.spyOn(chatRecordCollector, 'collectChatRecords').mockReturnValue(collection)
@@ -342,29 +334,30 @@ describe('DiagnosticBundleService', () => {
         'main-window'
       )
 
-      expect(result).toMatchObject({ status: 'saved', includedFileCount: 4, omittedFileCount: 0 })
+      expect(result).toMatchObject({ status: 'saved', includedFileCount: 2, omittedFileCount: 0 })
       const zip = await readZip(destination)
       expect(zip.entries).toEqual([
         'chats/agent-session-messages.jsonl',
         'chats/agent-sessions.jsonl',
-        'chats/messages.jsonl',
-        'chats/topics.jsonl',
         'diagnostics.json'
       ])
-      expect(JSON.parse(zip.contents['chats/topics.jsonl'].toString('utf8'))).toEqual(topic)
-      expect(JSON.parse(zip.contents['chats/messages.jsonl'].toString('utf8'))).toEqual(message)
       expect(JSON.parse(zip.contents['chats/agent-sessions.jsonl'].toString('utf8'))).toEqual(session)
-      expect(JSON.parse(zip.contents['chats/agent-session-messages.jsonl'].toString('utf8'))).toEqual(agentMessage)
+      const messageLines = zip.contents['chats/agent-session-messages.jsonl']
+        .toString('utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+      expect(messageLines).toEqual([secondMessage, firstMessage])
 
       const manifest = JSON.parse(zip.contents['diagnostics.json'].toString())
-      const expectedBytes = jsonlBytes(topic, message, session, agentMessage)
+      const expectedBytes = jsonlBytes(session, secondMessage, firstMessage)
       expect(manifest).toMatchObject({
         schemaVersion: 2,
         privacy: { containsUnredactedData: true },
         selection: { includeChatRecords: true },
         sources: {
           chatRecords: {
-            included: { bytes: expectedBytes, messageCount: 2, recordCount: 4 },
+            included: { bytes: expectedBytes, messageCount: 2, recordCount: 3 },
             omitted: { bytes: 0, messageCount: 0, recordCount: 0 }
           }
         }
@@ -376,19 +369,24 @@ describe('DiagnosticBundleService', () => {
 
   it('omits older whole chat messages when chat records exceed the shared source budget', async () => {
     const mib = 1024 * 1024
-    const topicEntity = { id: 'topic-1' }
+    const sessionEntity = { id: 'session-1' }
     const newerEntity = { id: 'newer' }
-    const topic = chatRecordReference('chats/topics.jsonl', 'topic:1', topicEntity, mib)
-    const newer = chatCandidate('message:newer', 2, [
-      chatRecordReference('chats/messages.jsonl', 'message:newer', newerEntity, 40 * mib),
-      topic
+    const session = chatRecordReference('chats/agent-sessions.jsonl', 'agent-session:1', sessionEntity, mib)
+    const newer = chatCandidate('agent-session-message:newer', 2, [
+      chatRecordReference('chats/agent-session-messages.jsonl', 'agent-session-message:newer', newerEntity, 40 * mib),
+      session
     ])
-    const older = chatCandidate('message:older', 1, [
-      chatRecordReference('chats/messages.jsonl', 'message:older', { id: 'older' }, 20 * mib),
-      topic
+    const older = chatCandidate('agent-session-message:older', 1, [
+      chatRecordReference(
+        'chats/agent-session-messages.jsonl',
+        'agent-session-message:older',
+        { id: 'older' },
+        20 * mib
+      ),
+      session
     ])
-    vi.mocked(messageService.getById).mockReturnValue(newerEntity as never)
-    vi.mocked(topicService.getById).mockReturnValue(topicEntity as never)
+    vi.mocked(agentSessionMessageService.getSessionMessage).mockReturnValue(newerEntity as never)
+    vi.mocked(agentSessionService.getById).mockReturnValue(sessionEntity as never)
     const collectSpy = vi
       .spyOn(chatRecordCollector, 'collectChatRecords')
       .mockReturnValue(chatCollection([newer, older]))
@@ -402,12 +400,12 @@ describe('DiagnosticBundleService', () => {
 
       expect(result).toMatchObject({ status: 'saved', hasWarnings: true, includedFileCount: 2, omittedFileCount: 0 })
       const zip = await readZip(destination)
-      const messageLines = zip.contents['chats/messages.jsonl'].toString('utf8').trim().split('\n')
+      const messageLines = zip.contents['chats/agent-session-messages.jsonl'].toString('utf8').trim().split('\n')
       expect(messageLines.map((line) => JSON.parse(line))).toEqual([{ id: 'newer' }])
       const manifest = JSON.parse(zip.contents['diagnostics.json'].toString())
       const actualIncludedBytes =
         Buffer.byteLength(`${JSON.stringify(newerEntity)}\n`, 'utf8') +
-        Buffer.byteLength(`${JSON.stringify(topicEntity)}\n`, 'utf8')
+        Buffer.byteLength(`${JSON.stringify(sessionEntity)}\n`, 'utf8')
       expect(manifest.sources.chatRecords).toEqual({
         included: { bytes: actualIncludedBytes, messageCount: 1, recordCount: 2 },
         omitted: { bytes: 20 * mib, messageCount: 1, recordCount: 1 }
@@ -441,16 +439,16 @@ describe('DiagnosticBundleService', () => {
     ])
     await writeFile(path.join(tracesDir, 'topic-private', 'trace-one'), trace)
 
-    const message = { id: 'chat-1', text: 'message' }
-    const topic = { id: 'topic-1', name: 'Topic' }
-    const candidate = chatCandidate('message:chat-1', now - 4_000, [
-      chatRecordReference('chats/messages.jsonl', 'message:chat-1', message),
-      chatRecordReference('chats/topics.jsonl', 'topic:topic-1', topic)
+    const message = { id: 'agent-message-1', text: 'message' }
+    const session = { id: 'session-1', name: 'Agent session' }
+    const candidate = chatCandidate('agent-session-message:agent-message-1', now - 4_000, [
+      chatRecordReference('chats/agent-session-messages.jsonl', 'agent-session-message:agent-message-1', message),
+      chatRecordReference('chats/agent-sessions.jsonl', 'agent-session:session-1', session)
     ])
     const budgetBytes =
-      Buffer.byteLength(newerLog, 'utf8') + Buffer.byteLength(trace, 'utf8') + jsonlBytes(message, topic)
-    vi.mocked(messageService.getById).mockReturnValue(message as never)
-    vi.mocked(topicService.getById).mockReturnValue(topic as never)
+      Buffer.byteLength(newerLog, 'utf8') + Buffer.byteLength(trace, 'utf8') + jsonlBytes(message, session)
+    vi.mocked(agentSessionMessageService.getSessionMessage).mockReturnValue(message as never)
+    vi.mocked(agentSessionService.getById).mockReturnValue(session as never)
     const collectSpy = vi.spyOn(chatRecordCollector, 'collectChatRecords').mockReturnValue(chatCollection([candidate]))
     const createSelector = sourceSelection.createDiagnosticBudgetSelector
     const selectorSpy = vi
@@ -469,8 +467,8 @@ describe('DiagnosticBundleService', () => {
       expect(zip.entries).toContain(`logs/${logFileName}`)
       expect(zip.entries).not.toContain(`logs/${olderLogFileName}`)
       expect(zip.entries.some((entry) => entry.startsWith('traces/'))).toBe(true)
-      expect(zip.entries).toContain('chats/messages.jsonl')
-      expect(zip.entries).toContain('chats/topics.jsonl')
+      expect(zip.entries).toContain('chats/agent-session-messages.jsonl')
+      expect(zip.entries).toContain('chats/agent-sessions.jsonl')
       const manifest = JSON.parse(zip.contents['diagnostics.json'].toString())
       expect(manifest.sources.logs).toMatchObject({ included: { fileCount: 1 }, omitted: { fileCount: 1 } })
       expect(manifest.sources.traces).toMatchObject({ included: { fileCount: 1 }, omitted: { fileCount: 0 } })
@@ -487,9 +485,14 @@ describe('DiagnosticBundleService', () => {
 
   it('counts chat archive families omitted entirely by the shared source budget', async () => {
     const mib = 1024 * 1024
-    const candidate = chatCandidate('message:oversized', 1, [
-      chatRecordReference('chats/messages.jsonl', 'message:oversized', { id: 'oversized' }, 51 * mib),
-      chatRecordReference('chats/topics.jsonl', 'topic:1', { id: 'topic-1' })
+    const candidate = chatCandidate('agent-session-message:oversized', 1, [
+      chatRecordReference(
+        'chats/agent-session-messages.jsonl',
+        'agent-session-message:oversized',
+        { id: 'oversized' },
+        51 * mib
+      ),
+      chatRecordReference('chats/agent-sessions.jsonl', 'agent-session:1', { id: 'session-1' })
     ])
     const collectSpy = vi.spyOn(chatRecordCollector, 'collectChatRecords').mockReturnValue(chatCollection([candidate]))
     const service = new DiagnosticBundleService()
@@ -521,11 +524,11 @@ describe('DiagnosticBundleService', () => {
       path.join(logsDir, logFileName),
       `${JSON.stringify({ message: 'recent', timestamp: new Date(now - 1_000).toISOString() })}\n`
     )
-    const message = { id: 'message-1' }
-    const topic = { id: 'topic-1' }
-    const candidate = chatCandidate('message:1', now - 2_000, [
-      chatRecordReference('chats/messages.jsonl', 'message:1', message),
-      chatRecordReference('chats/topics.jsonl', 'topic:1', topic)
+    const message = { id: 'agent-message-1' }
+    const session = { id: 'session-1' }
+    const candidate = chatCandidate('agent-session-message:1', now - 2_000, [
+      chatRecordReference('chats/agent-session-messages.jsonl', 'agent-session-message:1', message),
+      chatRecordReference('chats/agent-sessions.jsonl', 'agent-session:1', session)
     ])
     const collection = chatCollection([candidate])
     const collectSpy = vi.spyOn(chatRecordCollector, 'collectChatRecords').mockReturnValue(collection)
@@ -546,7 +549,7 @@ describe('DiagnosticBundleService', () => {
       expect(manifest.sources.chatRecords).toEqual({
         included: { bytes: 0, messageCount: 0, recordCount: 0 },
         omitted: {
-          bytes: jsonlBytes(message, topic),
+          bytes: jsonlBytes(message, session),
           messageCount: 1,
           recordCount: 2
         }
@@ -558,15 +561,7 @@ describe('DiagnosticBundleService', () => {
     }
   })
 
-  it('counts only missing chat archives when one chat family cannot be hydrated', async () => {
-    const topic = { id: 'topic-1', name: 'Topic' }
-    const message = {
-      id: 'message-1',
-      topicId: topic.id,
-      role: 'user',
-      data: { parts: [{ type: 'text', text: 'hello' }] },
-      createdAt: '2026-08-25T00:01:00.000Z'
-    }
+  it('counts only missing chat archives when all agent-session records fail to hydrate', async () => {
     const session = { id: 'session-1', agentId: 'agent-1', name: 'Agent session' }
     const agentMessage = {
       id: 'agent-message-1',
@@ -583,17 +578,11 @@ describe('DiagnosticBundleService', () => {
           agentMessage
         ),
         chatRecordReference('chats/agent-sessions.jsonl', 'agent-session:session-1', session)
-      ]),
-      chatCandidate('message:message-1', Date.parse(message.createdAt), [
-        chatRecordReference('chats/messages.jsonl', 'message:message-1', message),
-        chatRecordReference('chats/topics.jsonl', 'topic:topic-1', topic)
       ])
     ]
     vi.mocked(agentSessionMessageService.getSessionMessage).mockImplementation(() => {
       throw new Error('agent chat unavailable')
     })
-    vi.mocked(messageService.getById).mockReturnValue(message as never)
-    vi.mocked(topicService.getById).mockReturnValue(topic as never)
     const collectSpy = vi.spyOn(chatRecordCollector, 'collectChatRecords').mockReturnValue(chatCollection(candidates))
     const service = new DiagnosticBundleService()
 
@@ -603,12 +592,11 @@ describe('DiagnosticBundleService', () => {
         'main-window'
       )
 
-      expect(result).toMatchObject({ status: 'saved', hasWarnings: true, includedFileCount: 2, omittedFileCount: 2 })
+      expect(result).toMatchObject({ status: 'saved', hasWarnings: true, includedFileCount: 0, omittedFileCount: 2 })
       const zip = await readZip(destination)
-      expect(zip.entries).toContain('chats/messages.jsonl')
-      expect(zip.entries).toContain('chats/topics.jsonl')
-      expect(zip.entries).not.toContain('chats/agent-session-messages.jsonl')
-      expect(zip.entries).not.toContain('chats/agent-sessions.jsonl')
+      expect(zip.entries).toEqual(['diagnostics.json'])
+      const manifest = JSON.parse(zip.contents['diagnostics.json'].toString())
+      expect(manifest.warnings).toContain('source_unreadable')
     } finally {
       collectSpy.mockRestore()
     }
@@ -743,22 +731,20 @@ describe('DiagnosticBundleService', () => {
   })
 
   it.each([
-    { optIn: true, sameTopic: true, agent: false },
-    { optIn: true, sameTopic: true, agent: true },
-    { optIn: false, sameTopic: true, agent: false },
-    { optIn: true, sameTopic: false, agent: false },
-    { optIn: true, sameTopic: true, agent: false, staleAttempt: true },
-    { optIn: true, sameTopic: true, agent: false, oversizedExchangeBytes: 50 * 1024 * 1024 },
-    { optIn: true, sameTopic: true, agent: false, oversizedExchangeBytes: 50 * 1024 * 1024 - 1024 }
+    { optIn: true, sameTopic: true },
+    { optIn: false, sameTopic: true },
+    { optIn: true, sameTopic: false },
+    { optIn: true, sameTopic: true, staleAttempt: true },
+    { optIn: true, sameTopic: true, oversizedExchangeBytes: 50 * 1024 * 1024 },
+    { optIn: true, sameTopic: true, oversizedExchangeBytes: 50 * 1024 * 1024 - 1024 }
   ])('packages only the opted-in error context (%o)', async (scenario) => {
-    const { optIn, sameTopic, agent, staleAttempt, oversizedExchangeBytes } = scenario
+    const { optIn, sameTopic, staleAttempt, oversizedExchangeBytes } = scenario
     const now = Date.now()
-    const topicId = agent ? 'agent-session:session-1' : 'topic-1'
-    const contextId = agent ? 'session-1' : topicId
+    const topicId = 'agent-session:session-1'
+    const contextId = 'session-1'
     const messageId = 'failed-message'
-    const context = agent ? { sessionId: contextId } : { topicId: contextId }
     const anchor = {
-      ...context,
+      sessionId: contextId,
       id: messageId,
       createdAt: new Date(now).toISOString(),
       role: 'assistant',
@@ -777,7 +763,7 @@ describe('DiagnosticBundleService', () => {
       }
     }
     const old = {
-      ...context,
+      sessionId: contextId,
       id: 'old-parent',
       createdAt: new Date(now - 48 * 60 * 60 * 1000).toISOString(),
       role: 'user',
@@ -785,16 +771,11 @@ describe('DiagnosticBundleService', () => {
       data: { parts: [] }
     }
     const messages = [anchor, old]
-    vi.mocked(topicService.getById).mockReturnValue({ id: contextId } as never)
     vi.mocked(agentSessionService.getById).mockReturnValue({ id: contextId } as never)
-    vi.mocked(messageService.getById).mockImplementation((id) => messages.find((message) => message.id === id) as never)
     vi.mocked(agentSessionMessageService.getSessionMessage).mockImplementation((sessionId, id) => {
       if (sessionId !== contextId) throw DataApiErrorFactory.notFound('Message', id)
       return messages.find((message) => message.id === id) as never
     })
-    vi.mocked(messageService.getBranchMessages).mockReturnValue({
-      items: [{ message: old }, { message: anchor }]
-    } as never)
     vi.mocked(agentSessionMessageService.listSessionMessages).mockReturnValue({ items: messages } as never)
 
     await mkdir(path.join(tracesDir, 'unrelated-topic'))
@@ -853,7 +834,7 @@ describe('DiagnosticBundleService', () => {
       expect(log).toContain('model request ended')
       expect(log).not.toContain('unrelated chat history')
       if (attach) {
-        const messagesFile = agent ? 'chats/agent-session-messages.jsonl' : 'chats/messages.jsonl'
+        const messagesFile = 'chats/agent-session-messages.jsonl'
         expect(zip.contents[messagesFile].toString()).not.toContain('persisted-fixture-secret')
         const history = zip.contents[messagesFile]
           .toString()

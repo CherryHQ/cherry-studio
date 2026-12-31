@@ -293,7 +293,6 @@ export function MarketplaceTemplates({
       </Dialog>
       {wizardMounted ? (
         <ResourceCreateWizard
-          kind="agent"
           open={active && creating !== null}
           isSubmitting={isCreatingAgent}
           initialValues={

@@ -1361,7 +1361,7 @@ class ModelService {
     const values = payload.toAdd.map(({ dto, registryData }) => this.buildCreateValues(dto, registryData))
     const deletedIds: string[] = []
     const affectedSessionIds: string[] = []
-    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
+    const compressionChanges: CompressionModelChanges = {}
     const rows = withSqliteErrors(
       () =>
         dbService.withWriteTx((tx) => {
@@ -1435,7 +1435,7 @@ class ModelService {
     assertModelNotUsedAsDefaultModel(uniqueModelId, `delete model ${uniqueModelId}`)
 
     let affectedSessionIds: string[] = []
-    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
+    const compressionChanges: CompressionModelChanges = {}
     withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
@@ -1487,7 +1487,7 @@ class ModelService {
 
     const ids = [...uniqueItems.keys()]
     let affectedSessionIds: string[] = []
-    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
+    const compressionChanges: CompressionModelChanges = {}
 
     withSqliteErrors(
       () =>

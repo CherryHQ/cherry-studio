@@ -2,6 +2,7 @@ import { asc, desc, sql } from 'drizzle-orm'
 import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
+import { groupTable } from './group'
 import { userModelTable } from './userModel'
 
 export const agentTable = sqliteTable(
@@ -15,6 +16,7 @@ export const agentTable = sqliteTable(
     model: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     planModel: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     smallModel: text().references(() => userModelTable.id, { onDelete: 'set null' }),
+    groupId: text().references(() => groupTable.id, { onDelete: 'set null' }),
     disabledTools: text({ mode: 'json' })
       .$type<string[]>()
       .notNull()
@@ -32,6 +34,7 @@ export const agentTable = sqliteTable(
     index('agent_model_idx').on(t.model),
     index('agent_plan_model_idx').on(t.planModel),
     index('agent_small_model_idx').on(t.smallModel),
+    index('agent_group_id_idx').on(t.groupId),
     index('agent_deleted_at_id_idx')
       .on(desc(t.deletedAt), asc(t.id))
       .where(sql`${t.deletedAt} IS NOT NULL`),

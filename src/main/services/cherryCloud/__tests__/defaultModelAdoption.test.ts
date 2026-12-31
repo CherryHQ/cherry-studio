@@ -6,10 +6,8 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { CherryAiDefaultModelSeeder } from '@data/db/seeding/seeders/cherryaiDefaultModelSeeder'
 import { CherryAssistantSeeder } from '@data/db/seeding/seeders/cherryAssistantSeeder'
-import { DefaultAssistantSeeder } from '@data/db/seeding/seeders/defaultAssistantSeeder'
 import '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
-import { assistantDataService } from '@data/services/AssistantService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
 
 import { adoptCloudDefaultModel } from '../defaultModelAdoption'
@@ -78,17 +76,12 @@ describe('adoptCloudDefaultModel', () => {
     expect(read().translate).toBe('openai::gpt-4o')
   })
 
-  describe('assistants and built-in Agents', () => {
+  describe('built-in Agents', () => {
     const builtinAgentModel = () => agentService.listAgents({ builtinRole: 'assistant' }).agents[0].model
-    const assistantModels = () =>
-      Object.fromEntries(
-        assistantDataService.list({ page: 1, limit: 50 }).items.map(({ name, modelId }) => [name, modelId])
-      )
 
     beforeEach(() => {
-      // The rows a fresh install has: the default assistant on cherryai::qwen and Cherry Assistant without a model.
+      // The rows a fresh install has: Cherry Assistant without a model.
       new CherryAiDefaultModelSeeder().run(dbh.db)
-      new DefaultAssistantSeeder().run(dbh.db)
       new CherryAssistantSeeder().run(dbh.db)
       const addProvider = (providerId: string, modelIds: string[]) => {
         dbh.db
@@ -116,29 +109,19 @@ describe('adoptCloudDefaultModel', () => {
       addProvider('openai', ['gpt-4o'])
     })
 
-    it('moves the shipped assistant and Agent of a fresh install to the free default at sign-in', async () => {
-      const [shipped] = assistantDataService.list({ page: 1, limit: 50 }).items
-      expect([shipped.modelId, builtinAgentModel()]).toEqual([QWEN, null])
+    it('moves the shipped Agent of a fresh install to the free default at sign-in', async () => {
+      expect(builtinAgentModel()).toBeNull()
 
       await expect(adoptCloudDefaultModel(FREE)).resolves.toBe(true)
-      expect(assistantDataService.getById(shipped.id).modelId).toBe(FREE)
       expect(builtinAgentModel()).toBe(FREE)
     })
 
     it('keeps models the user chose and Agents the user created', async () => {
-      assistantDataService.create({ name: 'byok', modelId: 'openai::gpt-4o' })
-      assistantDataService.create({ name: 'paid', modelId: 'cherryai-subscription::paid' })
-      assistantDataService.create({ name: 'unbound', modelId: null })
       const [builtin] = agentService.listAgents({ builtinRole: 'assistant' }).agents
       agentService.updateAgent(builtin.id, { model: 'openai::gpt-4o' })
       const custom = agentService.createAgentWithId('custom', { type: builtin.type, name: 'custom', model: QWEN })
 
       await adoptCloudDefaultModel(FREE)
-      expect(assistantModels()).toMatchObject({
-        byok: 'openai::gpt-4o',
-        paid: 'cherryai-subscription::paid',
-        unbound: null
-      })
       expect(builtinAgentModel()).toBe('openai::gpt-4o')
       expect(agentService.getAgent(custom.id)?.model).toBe(QWEN)
     })
@@ -152,19 +135,15 @@ describe('adoptCloudDefaultModel', () => {
 
     it('keeps an exhausted default off built-in Agents, which cannot send on it', async () => {
       setCloudModels([FREE, AUTO], [FREE])
-      const [shipped] = assistantDataService.list({ page: 1, limit: 50 }).items
 
       await expect(adoptCloudDefaultModel(FREE)).resolves.toBe(true)
-      expect(assistantDataService.getById(shipped.id).modelId).toBe(FREE)
       expect(builtinAgentModel()).toBeNull()
     })
 
-    it('moves assistants and Agents on the free default to Auto when a plan activates', async () => {
+    it('moves Agents on the free default to Auto when a plan activates', async () => {
       await adoptCloudDefaultModel(FREE)
-      assistantDataService.create({ name: 'paid', modelId: 'cherryai-subscription::paid' })
 
       await expect(adoptCloudDefaultModel(AUTO)).resolves.toBe(true)
-      expect(Object.values(assistantModels()).sort()).toEqual([AUTO, 'cherryai-subscription::paid'])
       expect(builtinAgentModel()).toBe(AUTO)
     })
 

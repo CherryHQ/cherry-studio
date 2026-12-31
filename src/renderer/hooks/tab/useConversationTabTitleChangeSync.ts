@@ -8,17 +8,7 @@ import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 import { useOptionalTabsContext } from './useTabsContext'
 
-/** The read model holding each conversation app's conversation names. */
-const NAME_ENDPOINT = {
-  assistants: '/topics/:id',
-  agents: '/agent-sessions/:sessionId'
-} as const satisfies Record<ConversationAppId, string>
-
-const CONVERSATION_APP_IDS = Object.keys(NAME_ENDPOINT) as ConversationAppId[]
-
-function readConversationName(appId: ConversationAppId, id: string): Promise<{ name?: string | null }> {
-  return appId === 'assistants' ? dataApiService.get(`/topics/${id}`) : dataApiService.get(`/agent-sessions/${id}`)
-}
+const CONVERSATION_APP_IDS: readonly ConversationAppId[] = ['agents', 'assistants']
 
 function boundConversationKey(tab: Tab, appId: ConversationAppId): string | undefined {
   const app = getSidebarApp(appId)
@@ -26,13 +16,22 @@ function boundConversationKey(tab: Tab, appId: ConversationAppId): string | unde
   return app.conversationRoute.keyFromUrl(tab.url)
 }
 
+function anyBoundConversationKey(tab: Tab): string | undefined {
+  for (const appId of CONVERSATION_APP_IDS) {
+    const key = boundConversationKey(tab, appId)
+    if (key) return key
+  }
+  return undefined
+}
+
 /**
- * Relabel bound Chat / Work tabs after any rename — manual or automatic, from this window or another.
+ * Relabel bound conversation tabs after any rename — manual or automatic, from this window or another.
  *
  * Tab labels come from the owning page, which only runs while its tab is awake. Every
  * committed rename reaches every window as a DataApi change notification, which carries
- * no name — so read the row back for the conversations this window has bound to a tab
- * and relabel those. A blank name is skipped (the page's assistant/agent fallback owns it).
+ * no name — so read the row back for the sessions this window has bound to a tab
+ * (including pre-upgrade `/app/chat?topicId=` tabs whose IDs match migrated sessions)
+ * and relabel those. A blank name is skipped (the page's fallback owns it).
  */
 export function useConversationTabTitleChangeSync() {
   // Delayed read-backs must match against the tabs as they are when they land.
@@ -51,30 +50,28 @@ export function useConversationTabTitleChangeSync() {
   // one is guaranteed to see the newest committed name.
   const latestReadRef = useRef(new Map<string, number>())
 
-  const relabel = (appId: ConversationAppId, id: string, name: string | null | undefined) => {
+  const relabel = (id: string, name: string | null | undefined) => {
     const title = name?.trim()
     const context = contextRef.current
     if (!mountedRef.current || !context || !title) return
     for (const tab of context.tabs) {
-      if (tab.title !== title && boundConversationKey(tab, appId) === id) context.updateTab(tab.id, { title })
+      if (tab.title !== title && anyBoundConversationKey(tab) === id) context.updateTab(tab.id, { title })
     }
   }
 
-  useDataChange(Object.values(NAME_ENDPOINT), (effects) => {
+  useDataChange('/agent-sessions/:sessionId', (effects) => {
     const tabs = contextRef.current?.tabs
     if (!tabs) return
+    const bound = new Set(tabs.map(anyBoundConversationKey))
     for (const effect of effects) {
-      const appId = CONVERSATION_APP_IDS.find((candidate) => NAME_ENDPOINT[candidate] === effect.endpoint)
-      if (!appId) continue
-      const bound = new Set(tabs.map((tab) => boundConversationKey(tab, appId)))
       for (const id of effect.entityIds ?? []) {
         if (!id || !bound.has(id)) continue
-        const key = `${appId}:${id}`
-        const seq = (latestReadRef.current.get(key) ?? 0) + 1
-        latestReadRef.current.set(key, seq)
-        void readConversationName(appId, id)
+        const seq = (latestReadRef.current.get(id) ?? 0) + 1
+        latestReadRef.current.set(id, seq)
+        void dataApiService
+          .get(`/agent-sessions/${id}`)
           .then((row) => {
-            if (latestReadRef.current.get(key) === seq) relabel(appId, id, row.name)
+            if (latestReadRef.current.get(id) === seq) relabel(id, row.name)
           })
           .catch(() => {
             // A row that vanished under the change needs no label.

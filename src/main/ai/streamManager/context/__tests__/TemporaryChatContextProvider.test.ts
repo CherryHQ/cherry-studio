@@ -23,9 +23,9 @@ vi.mock('@main/data/services/TemporaryChatService', () => ({
   }
 }))
 
-const getAssistantByIdMock = vi.fn()
-vi.mock('@data/services/AssistantService', () => ({
-  assistantDataService: { getById: getAssistantByIdMock }
+const getAgentMock = vi.fn()
+vi.mock('@data/services/AgentService', () => ({
+  agentService: { getAgent: getAgentMock }
 }))
 
 const getByKeyMock = vi.fn()
@@ -73,7 +73,7 @@ describe('TemporaryChatContextProvider', () => {
     appendMessageMock.mockReset()
     listMessagesMock.mockReset()
     retainAvatarMock.mockReset()
-    getAssistantByIdMock.mockReset()
+    getAgentMock.mockReset()
     getByKeyMock.mockReset()
     getByProviderIdMock.mockReset()
     MockMainPreferenceServiceUtils.resetMocks()
@@ -81,8 +81,15 @@ describe('TemporaryChatContextProvider', () => {
 
     // sensible defaults
     hasTopicMock.mockReturnValue(true)
-    getTopicMock.mockReturnValue({ id: '1', assistantId: 'asst_1' })
-    getAssistantByIdMock.mockReturnValue({ id: 'asst_1', modelId: 'openai::gpt-4o' })
+    getTopicMock.mockReturnValue({ id: '1', agentId: 'agent-1' })
+    getAgentMock.mockReturnValue({
+      id: 'agent-1',
+      name: 'Agent',
+      type: 'pi-durable',
+      model: 'openai::gpt-4o',
+      mcps: [],
+      knowledgeBaseIds: []
+    })
     getByProviderIdMock.mockReturnValue({ id: 'openai', name: 'OpenAI', isEnabled: true })
     getByKeyMock.mockReturnValue({
       id: 'openai::gpt-4o',
@@ -132,28 +139,36 @@ describe('TemporaryChatContextProvider', () => {
     )
   })
 
-  it('uses the default model preference when topic has no assistantId', async () => {
-    getTopicMock.mockReturnValueOnce({ id: '1', assistantId: null })
+  it('throws when topic.agentId does not match any unified agent', async () => {
+    getTopicMock.mockReturnValueOnce({ id: '1', agentId: 'missing-agent' })
+    getAgentMock.mockReturnValueOnce(null)
+    await expect(provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })).rejects.toThrow(
+      /Agent not found for temporary topic: missing-agent/
+    )
+  })
+
+  it('uses the default model preference when topic has no agentId', async () => {
+    getTopicMock.mockReturnValueOnce({ id: '1', agentId: undefined })
 
     const prepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
 
-    expect(getAssistantByIdMock).not.toHaveBeenCalled()
+    expect(getAgentMock).not.toHaveBeenCalled()
     expect(prepared.models[0].modelId).toBe('openai::gpt-4o')
     expect(prepared.models[0].request.assistantId).toBeUndefined()
   })
 
-  it('uses the default model preference when topic.assistantId is undefined', async () => {
-    getTopicMock.mockReturnValueOnce({ id: '1', assistantId: undefined })
+  it('uses the default model preference when topic omits agentId', async () => {
+    getTopicMock.mockReturnValueOnce({ id: '1' })
 
     const prepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
 
-    expect(getAssistantByIdMock).not.toHaveBeenCalled()
+    expect(getAgentMock).not.toHaveBeenCalled()
     expect(prepared.models[0].modelId).toBe('openai::gpt-4o')
     expect(prepared.models[0].request.assistantId).toBeUndefined()
   })
 
   it('honours a single mentionedModelId — pins that model instead of the default preference', async () => {
-    getTopicMock.mockReturnValueOnce({ id: '1', assistantId: undefined })
+    getTopicMock.mockReturnValueOnce({ id: '1', agentId: undefined })
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', null)
     getByKeyMock.mockReset()
     getByKeyMock.mockImplementation((providerId: string, modelId: string) => ({
@@ -205,21 +220,6 @@ describe('TemporaryChatContextProvider', () => {
     expect(request.messages![0].role).toBe('user')
   })
 
-  it('reads the knowledge scope from the submitted user-message parts', async () => {
-    const prepared = await provider.prepareDispatch(
-      makeSubscriber(),
-      openReq({
-        userMessageParts: [
-          { type: 'text', text: 'search this' },
-          { type: 'data-knowledge-scope', data: { baseIds: ['kb-1', 'kb-1', 'kb-2'] } }
-        ]
-      }),
-      { hasLiveStream: false }
-    )
-
-    expect(prepared.models[0].request.knowledgeBaseIds).toEqual(['kb-1', 'kb-2'])
-  })
-
   it('passes a one-shot window on to the request, so it is not offered inline UI', async () => {
     const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
       hasLiveStream: false
@@ -230,22 +230,29 @@ describe('TemporaryChatContextProvider', () => {
 
   it('retains a captured avatar before prepareDispatch first yields', async () => {
     const fileId = '019606a0-0000-7000-8000-00000000aa05'
-    getAssistantByIdMock.mockReturnValue({
-      id: 'asst_1',
+    getAgentMock.mockReturnValue({
+      id: 'agent-1',
       name: 'Author',
-      emoji: '🌟',
+      type: 'pi-durable',
+      model: 'openai::gpt-4o',
+      mcps: [],
+      knowledgeBaseIds: [],
       avatarFileId: fileId,
-      modelId: 'openai::gpt-4o'
+      configuration: { avatar: '🌟' }
     })
     const preparing = provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
     expect(retainAvatarMock).toHaveBeenCalledWith('1', fileId)
     await preparing
   })
   it('does not retain an avatar if preparation fails before dispatch', async () => {
-    getAssistantByIdMock.mockReturnValue({
-      id: 'asst_1',
-      avatarFileId: '019606a0-0000-7000-8000-00000000aa05',
-      modelId: 'openai::gpt-4o'
+    getAgentMock.mockReturnValue({
+      id: 'agent-1',
+      name: 'Author',
+      type: 'pi-durable',
+      model: 'openai::gpt-4o',
+      mcps: [],
+      knowledgeBaseIds: [],
+      avatarFileId: '019606a0-0000-7000-8000-00000000aa05'
     })
     listMessagesMock.mockImplementation(() => {
       throw new Error('history failed')
@@ -266,5 +273,146 @@ describe('TemporaryChatContextProvider', () => {
     expect(err).toBeInstanceOf(AiStreamAdmissionError)
     expect((err as AiStreamAdmissionError).reason).toBe(aiStreamAdmissionReasons.PROVIDER_DISABLED)
     expect(appendMessageMock).not.toHaveBeenCalled()
+  })
+
+  it('unconditionally routes all temporary chats through ephemeral-pi-durable regardless of GenUI, oneShot, or knowledge-scope parts', async () => {
+    getTopicMock.mockReturnValue({ id: '1', agentId: undefined })
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
+
+    const oneShotPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+    expect(oneShotPrepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable'
+    })
+
+    const genUiPrepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
+    expect(genUiPrepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable'
+    })
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', false)
+    const noGenUiPrepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
+    expect(noGenUiPrepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable'
+    })
+
+    const kbPrepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      openReq({
+        oneShot: true,
+        userMessageParts: [
+          { type: 'text', text: 'search' },
+          { type: 'data-knowledge-scope', data: { baseIds: ['kb-1'] } }
+        ]
+      }),
+      { hasLiveStream: false }
+    )
+    expect(kbPrepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable'
+    })
+  })
+
+  it('wires unified agent snapshot, context window, and ephemeral-pi-durable', async () => {
+    const fileId = '019606a0-0000-7000-8000-00000000aa99'
+    getTopicMock.mockReturnValue({ id: '1', agentId: 'agent-1' })
+    getAgentMock.mockReturnValue({
+      id: 'agent-1',
+      name: 'Unified Writer',
+      type: 'pi-durable',
+      model: 'openai::gpt-4o',
+      instructions: 'Be concise.',
+      mcps: [],
+      knowledgeBaseIds: [],
+      avatarFileId: fileId,
+      configuration: {
+        avatar: '✍️',
+        enable_temperature: true,
+        temperature: 0.4,
+        enable_max_tokens: true,
+        max_tokens: 512,
+        reasoning_effort: 'low',
+        service_tier: 'flex',
+        reasoning_summary: 'auto',
+        language: 'French',
+        context_settings: { maxMessages: 6 }
+      }
+    })
+
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+
+    expect(retainAvatarMock).toHaveBeenCalledWith('1', fileId)
+    expect(listMessagesMock).toHaveBeenCalledWith('1', 6)
+    expect(prepared.models[0].modelId).toBe('openai::gpt-4o')
+    expect(prepared.models[0].request).toMatchObject({
+      assistantId: 'agent-1',
+      reasoningEffort: 'low',
+      serviceTier: 'flex',
+      runtime: {
+        kind: 'ephemeral-pi-durable',
+        instructions: 'Be concise.',
+        temperature: 0.4,
+        maxOutputTokens: 512,
+        reasoningSummary: 'auto',
+        effectiveLanguage: 'French'
+      }
+    })
+    const persist = prepared.listeners[1] as InstanceType<typeof PersistenceListener>
+    expect(persist.backendKind).toBe('temp')
+  })
+
+  it('falls back to chat.default_model_id when a unified agent has model: null', async () => {
+    getTopicMock.mockReturnValue({ id: '1', agentId: 'agent-no-model' })
+    getAgentMock.mockReturnValue({
+      id: 'agent-no-model',
+      name: 'Defaulted Agent',
+      type: 'pi-durable',
+      model: null,
+      mcps: [],
+      knowledgeBaseIds: []
+    })
+
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+
+    expect(prepared.models[0].modelId).toBe('openai::gpt-4o')
+    expect(prepared.models[0].request.runtime).toMatchObject({ kind: 'ephemeral-pi-durable' })
+  })
+
+  it('keeps ephemeral-pi-durable active and omits legacy mcpToolIds/callOverrides even when an agent configures tools/KB/mcp_mode=auto', async () => {
+    getTopicMock.mockReturnValue({ id: '1', agentId: 'agent-tooled' })
+    getAgentMock.mockReturnValue({
+      id: 'agent-tooled',
+      name: 'Tooled Agent',
+      type: 'pi-durable',
+      model: 'openai::gpt-4o',
+      mcps: ['mcp-1'],
+      knowledgeBaseIds: ['kb-agent-1'],
+      configuration: {
+        mcp_mode: 'auto',
+        enable_temperature: true,
+        temperature: 0.2,
+        enable_top_p: true,
+        top_p: 0.9,
+        reasoning_summary: 'detailed'
+      }
+    })
+
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: false }), {
+      hasLiveStream: false
+    })
+
+    expect(prepared.models[0].request.runtime).toEqual({
+      kind: 'ephemeral-pi-durable',
+      temperature: 0.2,
+      topP: 0.9,
+      reasoningSummary: 'detailed'
+    })
+    expect(prepared.models[0].request.mcpToolIds).toBeUndefined()
+    expect(prepared.models[0].request.knowledgeBaseIds).toBeUndefined()
+    expect(prepared.models[0].request.callOverrides).toBeUndefined()
   })
 })

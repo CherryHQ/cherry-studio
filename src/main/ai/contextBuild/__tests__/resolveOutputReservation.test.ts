@@ -1,20 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import type { Assistant } from '@shared/data/types/assistant'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 
-const { mockGetAssistantById, mockGetProvider, mockResolveEndpoint } = vi.hoisted(() => ({
-  mockGetAssistantById: vi.fn(),
-  mockGetProvider: vi.fn(),
-  mockResolveEndpoint: vi.fn()
-}))
-
-vi.mock('@data/services/AssistantService', () => ({ assistantDataService: { getById: mockGetAssistantById } }))
-vi.mock('@main/data/services/ProviderService', () => ({ providerService: { getByProviderId: mockGetProvider } }))
-vi.mock('../../provider/endpoint', () => ({ resolveEffectiveEndpoint: mockResolveEndpoint }))
-
-const { boundAnthropicDefaultMaxOutputTokens, resolveOutputReservation, resolveRequestedMaxOutputTokens } =
+const { boundAnthropicDefaultMaxOutputTokens, resolveRequestedMaxOutputTokens } =
   await import('../resolveOutputReservation')
 
 function makeModel(overrides: Partial<Model> = {}): Model {
@@ -91,54 +81,5 @@ describe('resolveRequestedMaxOutputTokens', () => {
     expect(
       resolveRequestedMaxOutputTokens(undefined, undefined, assistant, windowSized, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
     ).toBe(16_000)
-  })
-})
-
-describe('resolveOutputReservation', () => {
-  const endpoint = (endpointType: string | undefined) => mockResolveEndpoint.mockReturnValue({ endpointType })
-
-  it('reserves nothing when no model would send max_tokens', () => {
-    endpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
-    mockGetAssistantById.mockReturnValue(makeAssistant({ enableMaxTokens: false }))
-
-    expect(resolveOutputReservation('a1', [makeModel()])).toBeUndefined()
-  })
-
-  // Window is taken as the MIN across compared models, so the reservation has to
-  // be the MAX or the derived room would exceed what the smallest model allows.
-  it('takes the largest reservation across compared models', () => {
-    endpoint(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
-    mockGetAssistantById.mockReturnValue(makeAssistant({ enableMaxTokens: false }))
-
-    const reservation = resolveOutputReservation('a1', [
-      makeModel({ maxOutputTokens: 8_000 }),
-      makeModel({ maxOutputTokens: 64_000 })
-    ])
-
-    expect(reservation).toBe(64_000)
-  })
-
-  it('still reserves when only some of the compared models declare one', () => {
-    mockGetAssistantById.mockReturnValue(makeAssistant({ enableMaxTokens: false }))
-    mockResolveEndpoint
-      .mockReturnValueOnce({ endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS })
-      .mockReturnValueOnce({ endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES })
-
-    expect(resolveOutputReservation('a1', [makeModel(), makeModel({ maxOutputTokens: 32_000 })])).toBe(32_000)
-  })
-
-  // A deleted assistant or an unreachable provider row must not fail the turn —
-  // this runs on the durable compaction path, before the model stream opens.
-  it('degrades to the assistant-less answer when the lookups throw', () => {
-    endpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
-    mockGetAssistantById.mockImplementation(() => {
-      throw new Error('deleted')
-    })
-    mockGetProvider.mockImplementation(() => {
-      throw new Error('no row')
-    })
-
-    expect(() => resolveOutputReservation('gone', [makeModel()])).not.toThrow()
-    expect(resolveOutputReservation('gone', [makeModel()])).toBeUndefined()
   })
 })

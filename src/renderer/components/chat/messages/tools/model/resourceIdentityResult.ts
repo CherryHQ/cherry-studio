@@ -2,7 +2,7 @@ import { getToolName, isToolUIPart } from 'ai'
 import * as z from 'zod'
 
 import { isAgentConfigToolNameCandidate } from '@shared/ai/agentConfigToolKind'
-import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
+import { AgentConfigToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -10,9 +10,9 @@ import { getAgentConfigToolKind } from './agentConfigTool'
 import { projectToolCall } from './projectToolCall'
 import { getToolCallRawOutput, type ToolCallView } from './toolCallView'
 
-/** A created or changed Agent or Assistant, as the create and configure tools report it. */
+/** A created or changed Agent, as the create and configure tools report it. */
 export interface ResourceIdentityResult {
-  kind: 'agent' | 'assistant'
+  kind: 'agent'
   id: string
   name: string
   /** Empty for a result saved before the tools reported the avatar. */
@@ -59,11 +59,7 @@ function toStructuredOutput(value: unknown): unknown {
 // Results saved before the tools reported a kind, avatar or summary: `create_agent` returned only these.
 const LegacyCreateAgentOutputSchema = z.object({ ok: z.literal(true), agentId: z.string(), name: z.string() })
 
-const ToolOutputSchema = z.union([
-  AgentConfigToolOutputSchema,
-  AssistantCreateToolOutputSchema,
-  LegacyCreateAgentOutputSchema
-])
+const ToolOutputSchema = z.union([AgentConfigToolOutputSchema, LegacyCreateAgentOutputSchema])
 
 export function getResourceIdentityResult(view: ToolCallView): ResourceIdentityResult | undefined {
   const toolKind = view.execution.phase === 'done' ? getAgentConfigToolKind(view) : undefined
@@ -78,8 +74,7 @@ export function getResourceIdentityResult(view: ToolCallView): ResourceIdentityR
     return { kind: 'agent', id: output.agentId, name: output.name, emoji: '', description: '', summary: [], ...action }
   }
   const { kind, name, emoji, description, summary, highlights } = output
-  const id = output.kind === 'assistant' ? output.assistantId : output.agentId
-  return { kind, id, name, emoji, description, summary, highlights, ...action }
+  return { kind, id: output.agentId, name, emoji, description, summary, highlights, ...action }
 }
 
 /** Decided before the output loads, so a deferred result still lands in the inline result lane. */

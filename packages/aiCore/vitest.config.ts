@@ -14,6 +14,17 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, './src'),
       '@test-utils': path.resolve(__dirname, './test_utils'),
+      '@cherrystudio/model-runtime/host': path.resolve(__dirname, '../model-runtime/src/host.ts'),
+      '@cherrystudio/model-runtime/errors': path.resolve(__dirname, '../model-runtime/src/errors.ts'),
+      '@cherrystudio/model-runtime/usage': path.resolve(__dirname, '../model-runtime/src/usage.ts'),
+      '@cherrystudio/model-runtime/tools': path.resolve(__dirname, '../model-runtime/src/tools.ts'),
+      '@cherrystudio/model-runtime/wire': path.resolve(__dirname, '../model-runtime/src/wire.ts'),
+      '@cherrystudio/model-runtime/middlewares': path.resolve(__dirname, '../model-runtime/src/middlewares.ts'),
+      '@cherrystudio/model-runtime/providers': path.resolve(__dirname, '../model-runtime/src/providers.ts'),
+      '@cherrystudio/model-runtime/types': path.resolve(__dirname, '../model-runtime/src/types.ts'),
+      '@cherrystudio/model-runtime/retry': path.resolve(__dirname, '../model-runtime/src/retry.ts'),
+      '@cherrystudio/model-runtime/runtime': path.resolve(__dirname, '../model-runtime/src/runtime.ts'),
+      '@cherrystudio/model-runtime': path.resolve(__dirname, '../model-runtime/src/index.ts'),
       // Mock external packages that may not be available in test environment
       '@cherrystudio/ai-sdk-provider': path.resolve(__dirname, './test_utils/mocks/ai-sdk-provider.ts')
     }

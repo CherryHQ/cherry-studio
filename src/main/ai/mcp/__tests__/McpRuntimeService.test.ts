@@ -1273,7 +1273,7 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
     const modern = mockConnection('modern')
     const timeout = new SdkError(SdkErrorCode.RequestTimeout, 'tools/list timed out')
     if (path === 'inMemory') {
-      getByIdMock.mockReturnValue({ ...server, name: BuiltinMcpServerNames.sequentialThinking, type: 'inMemory' })
+      getByIdMock.mockReturnValue({ ...server, name: BuiltinMcpServerNames.memory, type: 'inMemory' })
       vi.spyOn(service as any, 'createConnection').mockResolvedValue(modern)
       modern.listTools.mockRejectedValue(original)
       await expect(service.listTools(server.id)).rejects.toBe(original)

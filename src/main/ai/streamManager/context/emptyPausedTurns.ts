@@ -1,9 +1,15 @@
-import type { Message } from '@shared/data/types/message'
+import type { CherryMessagePart, MessageRole, MessageStatus } from '@shared/data/types/message'
 
 import { dropEmptyContentParts, stripTransientStatusParts } from '../persistence/PersistenceBackend'
 
+interface EmptyPausedTurnMessage {
+  role: MessageRole
+  status: MessageStatus
+  data: { parts?: CherryMessagePart[] }
+}
+
 // Keep the transcript intact; an unanswered, stopped request must not become the next turn's instructions.
-export function omitEmptyPausedTurns<T extends Pick<Message, 'role' | 'status' | 'data'>>(messages: T[]): T[] {
+export function omitEmptyPausedTurns<T extends EmptyPausedTurnMessage>(messages: T[]): T[] {
   const history: T[] = []
   let turnStart = -1
   for (const message of messages) {

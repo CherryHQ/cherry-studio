@@ -84,6 +84,17 @@ export function readAgentDraftCache(
   return restoreAgentDraft(composerDraftService.read(cacheKey), scope)
 }
 
+export function readAgentDraftPresence(sessionId: string): boolean {
+  const cached = composerDraftService.read(getAgentDraftCacheKey(sessionId))
+  if (!isRecord(cached)) return false
+  return Boolean(
+    (typeof cached.text === 'string' && cached.text.trim().length > 0) ||
+    (Array.isArray(cached.tokens) && cached.tokens.length > 0) ||
+    (Array.isArray(cached.files) && cached.files.length > 0) ||
+    (Array.isArray(cached.knowledgeBaseIds) && cached.knowledgeBaseIds.length > 0)
+  )
+}
+
 export function restoreAgentDraft(
   cached: AgentComposerDraftCache | undefined,
   scope: AgentDraftCacheScope

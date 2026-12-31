@@ -1,9 +1,6 @@
-import { Bot, FileText, MessageCircle, ToolCase } from 'lucide-react'
+import { Bot, FileText, ToolCase } from 'lucide-react'
 
 import type { ResourceType, ResourceTypeUIConfig } from '@renderer/types/resourceCatalog'
-import type { AssistantSettings } from '@shared/data/types/assistant'
-
-export type AssistantConfigMcpMode = AssistantSettings['mcpMode']
 
 type ResourceTypeMeta = ResourceTypeUIConfig & { labelKey: string }
 
@@ -12,11 +9,6 @@ export const RESOURCE_TYPE_META: Record<ResourceType, ResourceTypeMeta> = {
     icon: Bot,
     color: 'bg-secondary text-secondary-foreground',
     labelKey: 'library.type.agent'
-  },
-  assistant: {
-    icon: MessageCircle,
-    color: 'bg-secondary text-secondary-foreground',
-    labelKey: 'library.type.assistant'
   },
   skill: {
     icon: ToolCase,
@@ -30,7 +22,7 @@ export const RESOURCE_TYPE_META: Record<ResourceType, ResourceTypeMeta> = {
   }
 }
 
-export const RESOURCE_TYPE_ORDER: ResourceType[] = ['agent', 'assistant', 'skill', 'prompt']
+export const RESOURCE_TYPE_ORDER: ResourceType[] = ['agent', 'skill', 'prompt']
 
 export const RESOURCE_PROMPT_POLISH_SYSTEM_PROMPT = [
   'Improve the supplied system prompt without changing its intent or authority.',
@@ -40,25 +32,3 @@ export const RESOURCE_PROMPT_POLISH_SYSTEM_PROMPT = [
   'Preserve Markdown, code, URLs, and every placeholder token verbatim, including tokens shaped like {{name}} and ${name}; keep duplicate occurrences.',
   'Return only the polished system prompt with no explanation, wrapper, or code fence.'
 ].join('\n')
-
-export const MCP_MODE_OPTIONS: {
-  id: AssistantConfigMcpMode
-  labelKey: string
-  descKey: string
-}[] = [
-  {
-    id: 'disabled',
-    labelKey: 'library.config.tools.mode.disabled.label',
-    descKey: 'library.config.tools.mode.disabled.desc'
-  },
-  {
-    id: 'auto',
-    labelKey: 'library.config.tools.mode.auto.label',
-    descKey: 'library.config.tools.mode.auto.desc'
-  },
-  {
-    id: 'manual',
-    labelKey: 'library.config.tools.mode.manual.label',
-    descKey: 'library.config.tools.mode.manual.desc'
-  }
-]

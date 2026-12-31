@@ -9,21 +9,15 @@ import { v4 as uuidv4 } from 'uuid'
 import { application } from '@application'
 import { advertisedEndpointSchema } from '@cherrystudio/remote-protocol'
 import { loggerService } from '@logger'
-import type { RoutingAttempt } from '@main/ai/routing'
-import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { InProcessUsageContext } from '@main/ai/types'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
 import { type Activatable, BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import type { ServiceTierSelection } from '@shared/data/types/model'
-import type { RetryPartData } from '@shared/data/types/uiParts'
 import type { OutputFor } from '@shared/ipc/types'
-import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { ApiGatewayConfig, ApiGatewayStopOutcome } from '@shared/types/apiGateway'
 import { gatewayClientOrigin, INTERNAL_CREDENTIAL_PREFIX } from '@shared/utils/apiGateway'
 
 import { isGatewayBindPermissionError, mapGatewayBindError } from './bindError'
 import { isValidToken } from './middleware/auth'
-import { createGatewayObjectTransports } from './objectStream'
 import { getInterfaceMetadata, getRemoteAddressOptions } from './remoteAddresses'
 import type { ApiGateway } from './server'
 
@@ -609,21 +603,12 @@ export class ApiGatewayService extends BaseService implements Activatable {
     return { [AGENT_SESSION_ID_HEADER]: sessionId }
   }
 
-  createAgentObjectTransports(input: {
-    agentContextId?: string
-    cacheSessionId?: string
+  resolveInProcessAgentUsage(input: {
     sessionId: string
-    replayRouteId?: string
-    omitGeminiSignaturesFor?: ReadonlySet<number>
     headers?: ProviderHeaders
-    reasoningEffort?: ReasoningEffortOption
-    serviceTier?: ServiceTierSelection
-    fastMode?: boolean
     traceContext?: InProcessUsageContext['traceContext']
-    onRetryEvent?: (event: RetryPartData) => void
-    onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
-    routingAttempt?: RoutingAttempt
-  }) {
+    responseId?: string
+  }): { agentSessionId: string; usageContext?: InProcessUsageContext } {
     const headers = new Headers()
     for (const [name, value] of Object.entries(input.headers ?? {})) {
       if (value !== null) headers.set(name, value)
@@ -631,31 +616,14 @@ export class ApiGatewayService extends BaseService implements Activatable {
     const sessionId = headers.get(AGENT_SESSION_ID_HEADER)?.trim() || input.sessionId
     const key = headers.get(AGENT_USAGE_CAPTURE_HEADER)
     const captured = key ? this.usageCaptures.get(key) : undefined
-    return createGatewayObjectTransports({
-      requestHeaders: headers,
-      agentContext: {
-        agentSessionId: sessionId,
-        agentContextId: input.agentContextId,
-        cacheSessionId: input.cacheSessionId,
-        replayRouteId: input.replayRouteId,
-        omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
-        onRetryEvent: input.onRetryEvent,
-        onModelTransportFailure: input.onModelTransportFailure,
-        routingAttempt: input.routingAttempt,
-        reasoningEffort: input.reasoningEffort ?? 'default',
-        serviceTier: input.serviceTier,
-        fastMode: input.fastMode === true,
-        resolveUsage: (responseId) => {
-          const usage = key
-            ? captured?.agentSessionId === sessionId
-              ? captured
-              : undefined
-            : application.get('AgentSessionRuntimeService').getActiveUsageContext(sessionId, responseId)
-          const traceContext = key ? (captured?.traceContext ?? input.traceContext) : input.traceContext
-          return usage && traceContext ? { ...usage, traceContext } : usage
-        }
-      }
-    })
+    const usage = key
+      ? captured?.agentSessionId === sessionId
+        ? captured
+        : undefined
+      : application.get('AgentSessionRuntimeService').getActiveUsageContext(sessionId, input.responseId)
+    const traceContext = key ? (captured?.traceContext ?? input.traceContext) : input.traceContext
+    const usageContext = usage && traceContext ? { ...usage, traceContext } : usage
+    return { agentSessionId: sessionId, ...(usageContext && { usageContext }) }
   }
 
   captureAgentSessionUsage(

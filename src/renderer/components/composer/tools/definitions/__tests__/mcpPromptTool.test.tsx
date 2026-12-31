@@ -7,7 +7,6 @@ import type { ComposerToolLauncher } from '@renderer/components/composer/toolLau
 import { QuickPanelProvider, useQuickPanel } from '@renderer/components/QuickPanel'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import { ipcApi } from '@renderer/ipc'
-import type { Assistant } from '@renderer/types/assistant'
 
 import { type ToolStateMap, TopicType } from '../../types'
 import {
@@ -41,9 +40,9 @@ it('inserts the prompt from a server enabled while the panel was closed', async 
           <Runtime
             context={{
               actions: { onTextChange: vi.fn() },
-              assistant: { settings: { mcpMode: 'auto' } } as Assistant,
               launcher: { registerLaunchers },
-              scope: TopicType.Chat,
+              scope: TopicType.Session,
+              session: { mcpServerIds: ['s1', 'review'] },
               state: {} as ToolStateMap,
               t: ((key: string) => key) as TFunction
             }}

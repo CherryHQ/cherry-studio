@@ -10,7 +10,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { agentMcpServerTable } from '@data/db/schemas/agentRelations'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { ClientMcpConnection } from '@main/ai/mcp/connections/ClientMcpConnection'

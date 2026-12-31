@@ -1,7 +1,6 @@
 import { useQuery } from '@data/hooks/useDataApi'
 import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
-import { DEFAULT_ASSISTANT_EMOJI } from '@shared/data/presets/defaultAssistant'
 import type { NotificationRecord } from '@shared/data/types/notification'
 
 import { notificationPreview } from './notificationPresentation'
@@ -37,21 +36,6 @@ function AgentNotificationLabel({ sessionId }: { sessionId: string }) {
   )
 }
 
-function AssistantNotificationLabel({ topicId }: { topicId: string }) {
-  const { data: topic, error: topicError } = useQuery('/topics/:id', {
-    params: { id: topicId },
-    swrOptions: { shouldRetryOnError: false }
-  })
-  const { data: assistant, error: assistantError } = useQuery('/assistants/:id', {
-    params: { id: topic?.assistantId ?? '' },
-    enabled: !!topic?.assistantId && !topicError,
-    swrOptions: { shouldRetryOnError: false }
-  })
-  if (topicError || assistantError || !assistant?.name) return null
-
-  return <NotificationIdentity name={assistant.name} emoji={assistant.emoji?.trim() || DEFAULT_ASSISTANT_EMOJI} />
-}
-
 export function NotificationTitle({ record }: { record: NotificationRecord }) {
   const result = record.target?.result
   const target =
@@ -66,10 +50,8 @@ export function NotificationTitle({ record }: { record: NotificationRecord }) {
       <span className="min-w-0 truncate">{notificationPreview(record.title, true)}</span>
       {result?.actor ? (
         <NotificationIdentity {...result.actor} />
-      ) : target?.conversationType === 'agent' ? (
-        <AgentNotificationLabel sessionId={target.conversationId} />
       ) : target ? (
-        <AssistantNotificationLabel topicId={target.conversationId} />
+        <AgentNotificationLabel sessionId={target.conversationId} />
       ) : null}
     </span>
   )

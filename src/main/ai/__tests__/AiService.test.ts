@@ -36,7 +36,6 @@ import { BaseService } from '@main/core/lifecycle/BaseService'
 import { t } from '@main/i18n'
 import type * as ImageDownloadModule from '@main/utils/downloadAsBase64'
 import { sanitizeSeedreamImageParams, validateSeedreamImageParams } from '@shared/ai/seedreamImageContract'
-import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { FileEntrySchema } from '@shared/data/types/file'
 import { createUniqueModelId, ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isGatewayRoutableModel } from '@shared/utils/model'
@@ -62,17 +61,13 @@ type AiServicePrivate = {
 
 const mockGenerateImage = vi.fn()
 const mockAgentGenerate = vi.fn()
+const mockCreateExecutor = vi.fn()
 const mockCreateAgent = vi.fn()
 const mockRerank = vi.fn()
 const mockEmbedMany = vi.fn()
 const mockDownloadImageAsBase64 = vi.fn()
 const mockDownloadPublicImageAsBase64 = vi.fn()
 const mockApplicationGet = vi.fn()
-const mockAssistantGetById = vi.fn()
-const mockMessageGetById = vi.fn()
-const mockMessageUpdate = vi.fn()
-const mockMessageApplyApproval = vi.fn()
-const mockMessageRevertApproval = vi.fn()
 const mockProviderGetByProviderId = vi.fn()
 const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
@@ -123,12 +118,6 @@ vi.mock('@application', () => ({
     get: (name: string) =>
       name === 'RuntimeActivityService' ? defaultServiceInstances.RuntimeActivityService : mockApplicationGet(name),
     getPath: vi.fn((key: string, filename?: string) => (filename ? `/mock/${key}/${filename}` : `/mock/${key}`))
-  }
-}))
-
-vi.mock('@data/services/AssistantService', () => ({
-  assistantDataService: {
-    getById: (...args: unknown[]) => mockAssistantGetById(...args)
   }
 }))
 
@@ -214,18 +203,9 @@ vi.mock('@main/utils/downloadAsBase64', async (importOriginal) => {
   }
 })
 
-vi.mock('@main/data/services/MessageService', () => ({
-  messageService: {
-    getById: (...args: unknown[]) => mockMessageGetById(...args),
-    update: (...args: unknown[]) => mockMessageUpdate(...args),
-    applyToolApprovalDecisions: (...args: unknown[]) => mockMessageApplyApproval(...args),
-    revertToolApprovalDecisions: (...args: unknown[]) => mockMessageRevertApproval(...args)
-  }
-}))
-
 vi.mock('@cherrystudio/ai-core', () => ({
-  createExecutor: async () => ({ generateText: mockAgentGenerate }),
   createAgent: (...args: unknown[]) => mockCreateAgent(...args),
+  createExecutor: (...args: unknown[]) => mockCreateExecutor(...args),
   definePlugin: (plugin: unknown) => plugin,
   embedMany: async (...args: unknown[]) => {
     const params = args[2] as { onProviderCallStart?: () => (event: unknown) => void }
@@ -321,8 +301,6 @@ const { measureTurnMessages, modelRouterRegistry } = await import('../routing')
 const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('@shared/data/presets/cherryai')
 const routing = await import('../messages/attachmentRouting')
 const extraction = await import('../messages/attachmentTextExtraction')
-const { messageService } = await import('@main/data/services/MessageService')
-const { AiStreamAdmissionError } = await import('../streamManager')
 
 /**
  * Instantiate `AiService` directly (without going through the lifecycle
@@ -343,7 +321,7 @@ describe('AiService', () => {
       route: mockRouteAutoTurn
     })
     mockCreateAgent.mockReset()
-    mockAssistantGetById.mockReturnValue(undefined)
+    mockCreateExecutor.mockReset()
     mockReadRetryPolicy.mockReturnValue({
       enabled: true,
       maxAttempts: 3,
@@ -358,6 +336,7 @@ describe('AiService', () => {
       steps: []
     })
     mockCreateAgent.mockResolvedValue({ generate: mockAgentGenerate })
+    mockCreateExecutor.mockResolvedValue({ generateText: mockAgentGenerate, streamText: vi.fn() })
     mockProviderGetRotatedApiKey.mockReturnValue('test-key')
     mockIsRegistryProvider.mockReturnValue(false)
     mockProviderResolveApiKey.mockImplementation((_id: string, override?: string) => ({
@@ -652,7 +631,7 @@ describe('AiService', () => {
     )
   })
 
-  it('routes an Auto turn with the assistant prompt and the servers automatic MCP mode offers', async () => {
+  it('routes an Auto turn with system prompt and configured MCP tools', async () => {
     const service = createService()
     vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
       sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'flash' },
@@ -673,26 +652,16 @@ describe('AiService', () => {
       answeredModelId: () => null,
       wrapAttempt: vi.fn((model: unknown) => model)
     })
-    const assistant = {
-      id: 'assistant-1',
-      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
-      prompt: 'Answer as a release reviewer.',
-      knowledgeBaseIds: [],
-      mcpServerIds: [],
-      settings: { mcpMode: 'auto' }
-    }
-    mockAssistantGetById.mockReturnValue(assistant)
-    // No server is linked: automatic mode offers the active ones anyway.
-    mockResolveServersForAssistant.mockReturnValue([{ id: 'filesystem' }])
 
     await service.generateText({
-      assistantId: assistant.id,
+      uniqueModelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      system: 'Answer as a release reviewer.',
+      mcpToolIds: ['filesystem::read_file'],
       conversation: { id: 'conversation-1', topicId: 'topic-1' },
       prompt: 'hello',
       requestOptions: { signal: new AbortController().signal }
     })
 
-    expect(mockResolveServersForAssistant).toHaveBeenCalledWith(assistant, 'auto')
     expect(mockRouteAutoTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         content: measureTurnMessages(undefined, 'hello', 'Answer as a release reviewer.'),
@@ -3434,18 +3403,6 @@ describe('AiService', () => {
       expect(mockGenerateImage.mock.calls[0][2].n).toBe(1)
     })
 
-    it('uses the resolved assistant model even without a caller model id', async () => {
-      const { service, uniqueModelId } = setup('doubao')
-      mockAssistantGetById.mockReturnValue({ id: 'seedream-assistant', modelId: uniqueModelId })
-      await service.generateImage({
-        assistantId: 'seedream-assistant',
-        prompt: 'a fox',
-        cleanupPolicy: 'manual',
-        paramValues: { numImages: 4 }
-      })
-      expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({ n: 1, providerOptions: { bytedance: { size: '1K' } } })
-    })
-
     it.each([
       ['doubao', 'doubao-seedream-5-0-lite'],
       ['doubao', 'doubao-seedream-4-0'],
@@ -3533,11 +3490,6 @@ describe('AiService', () => {
 
     it('records the provider output before local file persistence can fail', async () => {
       const service = createService()
-      mockAssistantGetById.mockReturnValue({
-        id: 'assistant-1',
-        name: 'Image Assistant',
-        emoji: '🎨'
-      })
       vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
         sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
         model: { id: 'test-provider::test-model', providerId: 'test-provider' },
@@ -3569,51 +3521,14 @@ describe('AiService', () => {
           modality: 'image',
           imageCount: 2,
           context: expect.objectContaining({
-            source: { type: 'assistant', id: 'assistant-1', name: 'Image Assistant', icon: '🎨' }
+            providerId: 'test-provider',
+            modelId: 'test-model'
           })
         })
       )
       expect(mockRecordRequest.mock.invocationCallOrder[0]).toBeLessThan(
         createInternalEntry.mock.invocationCallOrder[0]
       )
-    })
-  })
-
-  // Assistant-bound image models reach generateImage without an explicit
-  // uniqueModelId — the transport routing must survive that shape (a bare
-  // `request.uniqueModelId` gate dropped them onto the generic image path).
-  describe('generateImage — transport routing via assistant model', () => {
-    it('routes an assistantId-only request for a transport provider through the job path', async () => {
-      const service = createService()
-      mockAssistantGetById.mockReturnValue({ id: 'assistant-1', name: 'Image Assistant', modelId: 'ppio::qwen-image' })
-      mockProviderGetByProviderId.mockReturnValue({ id: 'ppio', name: 'PPIO', presetProviderId: undefined })
-      mockModelGetByKey.mockReturnValue({
-        id: 'ppio::qwen-image',
-        providerId: 'ppio',
-        apiModelId: 'qwen-image',
-        name: 'Qwen Image',
-        capabilities: []
-      })
-      const viaJob = vi
-        .spyOn(
-          service as unknown as {
-            generateImageViaJob: (request: { uniqueModelId?: string }) => Promise<{ images: string[] }>
-          },
-          'generateImageViaJob'
-        )
-        .mockResolvedValue({ images: [] })
-
-      await service.generateImage({
-        assistantId: 'assistant-1',
-        prompt: 'draw a cat',
-        cleanupPolicy: 'delete_when_unreferenced',
-        paramValues: {}
-      })
-
-      expect(viaJob).toHaveBeenCalledTimes(1)
-      // The job payload must carry the assistant-resolved model, not undefined.
-      expect(viaJob.mock.calls[0][0]).toMatchObject({ uniqueModelId: 'ppio::qwen-image' })
-      expect(mockGenerateImage).not.toHaveBeenCalled()
     })
   })
 
@@ -3798,55 +3713,17 @@ describe('AiService.onInit', () => {
 })
 
 describe('AiService tool approval', () => {
-  /** A fake renderer event whose `sender` satisfies `WebContentsListener`'s constructor. */
-  function fakeEvent() {
-    return {
-      sender: {
-        id: 1,
-        once: vi.fn(),
-        isDestroyed: () => false,
-        send: vi.fn()
-      }
-    } as never
-  }
-
-  /** A minimal `approval-requested` tool UI part (passes `isToolUIPart`). */
-  function pendingToolPart(approvalId: string, toolName = 'mcp_write') {
-    return {
-      type: `tool-${toolName}`,
-      toolCallId: `tc-${approvalId}`,
-      state: 'approval-requested',
-      input: {},
-      approval: { id: approvalId }
-    }
-  }
-
-  function approvalMutationResult(
-    parts: unknown[],
-    appliedApprovalIds: string[] = [],
-    alreadySettledApprovalIds: string[] = []
-  ) {
-    return { parts, appliedApprovalIds, alreadySettledApprovalIds }
-  }
-
-  /**
-   * The `ai.tool.respond_approval` flow lives in `AiService.respondToolApproval(payload, senderWc)`
-   * (the IpcApi handler in `handlers/ai.ts` resolves the WebContents from `ctx.senderId` and calls
-   * it). Adapt to the old `(event, payload)` call shape so the cases below read unchanged.
-   */
+  /** The `ai.tool.respond_approval` flow lives in `AiService.respondToolApproval(payload)`. */
   function getApprovalHandler() {
     const service = createService()
-    return (
-      event: { sender: Electron.WebContents },
-      payload: {
-        approvalId: string
-        approved: boolean
-        reason?: string
-        updatedInput?: Record<string, unknown>
-        topicId?: string
-        anchorId?: string
-      }
-    ) => service.respondToolApproval(payload, event.sender)
+    return (payload: {
+      approvalId: string
+      approved: boolean
+      reason?: string
+      updatedInput?: Record<string, unknown>
+      topicId?: string
+      anchorId?: string
+    }) => service.respondToolApproval(payload)
   }
 
   beforeEach(() => {
@@ -3855,16 +3732,13 @@ describe('AiService tool approval', () => {
 
   it('takes the Claude-Agent fast-path when the live registry dispatches the decision', async () => {
     const respondToolApproval = vi.fn(() => ({ ok: true }))
-    const dispatch = vi.fn()
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
       return undefined
     })
-    const getById = vi.spyOn(messageService, 'getById')
 
     const handler = getApprovalHandler()
-    const result = await handler(fakeEvent(), {
+    const result = await handler({
       approvalId: 'agent-approval-1',
       approved: true
     })
@@ -3880,9 +3754,6 @@ describe('AiService tool approval', () => {
       undefined,
       undefined
     )
-    // Fast-path short-circuits before any DB read or continue dispatch.
-    expect(getById).not.toHaveBeenCalled()
-    expect(dispatch).not.toHaveBeenCalled()
   })
 
   it.each(['undelivered', 'rejected'] as const)('preserves the agent approval outcome: %s', async (reason) => {
@@ -3890,7 +3761,7 @@ describe('AiService tool approval', () => {
       name === 'AgentSessionRuntimeService' ? { respondToolApproval: () => ({ ok: false, reason }) } : undefined
     )
     expect(
-      await getApprovalHandler()(fakeEvent(), {
+      await getApprovalHandler()({
         approvalId: 'approval-1',
         approved: true,
         topicId: 'agent-session:session-1',
@@ -3899,332 +3770,29 @@ describe('AiService tool approval', () => {
     ).toEqual({ ok: false, reason })
   })
 
-  it('returns { ok: false } when there is no live entry and no anchor context', async () => {
+  it('returns { ok: false } when there is no live agent entry', async () => {
     const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
     mockApplicationGet.mockImplementation((name: string) =>
       name === 'AgentSessionRuntimeService' ? { respondToolApproval } : undefined
     )
-    const getById = vi.spyOn(messageService, 'getById')
 
     const handler = getApprovalHandler()
-    const result = await handler(fakeEvent(), {
+    const result = await handler({
       approvalId: 'orphan-approval-1',
       approved: true
-      // no topicId / anchorId
     })
 
     expect(result).toEqual({ ok: false, reason: 'rejected' })
-    expect(getById).not.toHaveBeenCalled()
-  })
-
-  it('applies the decision atomically and dispatches continue-conversation when nothing is left pending', async () => {
-    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
-    const dispatch = vi.fn().mockResolvedValue(undefined)
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
-      return undefined
-    })
-
-    // The serialized atomic mutation returns the committed parts with the decision applied; the
-    // handler computes "still pending" from THESE committed parts, not a local stale copy.
-    const committed = [
-      { type: 'text', text: 'hello' },
-      { ...pendingToolPart('mcp-approval-1'), state: 'approval-responded', input: { command: 'pwd' } }
-    ]
-    const apply = vi
-      .spyOn(messageService, 'applyToolApprovalDecisions')
-      .mockReturnValue(approvalMutationResult(committed, ['mcp-approval-1']) as never)
-
-    const handler = getApprovalHandler()
-    const result = await handler(fakeEvent(), {
-      approvalId: 'mcp-approval-1',
-      approved: true,
-      updatedInput: { command: 'pwd' },
-      topicId: 'topic-1',
-      anchorId: 'anchor-1'
-    })
-
-    expect(result).toEqual({ ok: true })
-    // The decision goes through the serialized read-modify-write, not an ad-hoc getById+update.
-    expect(apply).toHaveBeenCalledWith('anchor-1', [
-      { approvalId: 'mcp-approval-1', approved: true, updatedInput: { command: 'pwd' } }
-    ])
-    // Nothing left pending → resume via continue-conversation.
-    expect(dispatch).toHaveBeenCalledTimes(1)
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        trigger: 'continue-conversation',
-        topicId: 'topic-1',
-        parentAnchorId: 'anchor-1',
-        approvalDecisions: [{ approvalId: 'mcp-approval-1', approved: true, updatedInput: { command: 'pwd' } }]
-      })
+    expect(respondToolApproval).toHaveBeenCalledWith(
+      'orphan-approval-1',
+      {
+        approved: true,
+        reason: undefined,
+        updatedInput: undefined
+      },
+      undefined,
+      undefined
     )
-  })
-
-  it('skips the continuation (ok:false) when there is no caller window to stream it to', async () => {
-    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
-    const dispatch = vi.fn().mockResolvedValue(undefined)
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
-      return undefined
-    })
-    const committed = [{ ...pendingToolPart('mcp-approval-1'), state: 'approval-responded' }]
-    vi.spyOn(messageService, 'applyToolApprovalDecisions').mockReturnValue(
-      approvalMutationResult(committed, ['mcp-approval-1']) as never
-    )
-
-    // No managed window → senderWc undefined: the continuation has nothing to surface on.
-    const handler = getApprovalHandler()
-    const result = await handler({ sender: undefined } as never, {
-      approvalId: 'mcp-approval-1',
-      approved: true,
-      topicId: 'topic-1',
-      anchorId: 'anchor-1'
-    })
-
-    expect(result).toEqual({ ok: false, reason: 'rejected' })
-    expect(dispatch).not.toHaveBeenCalled()
-  })
-
-  it('refuses (ok:false) without mutating the row when a stream is still live on the topic', async () => {
-    // The approval card is clickable the moment the chunk arrives (live overlay), so a response can
-    // land while a sibling exec / another continuation is still live. Dispatching continue-conversation
-    // then would hit send()'s inject path and silently swallow the approved turn. Gate it: refuse
-    // before touching the row, so the card stays actionable and the renderer can retry post-settle.
-    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
-    const dispatch = vi.fn().mockResolvedValue(undefined)
-    const hasLiveStream = vi.fn(() => true)
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream }
-      return undefined
-    })
-    const apply = vi.spyOn(messageService, 'applyToolApprovalDecisions')
-
-    const handler = getApprovalHandler()
-    const result = await handler(fakeEvent(), {
-      approvalId: 'mcp-approval-1',
-      approved: true,
-      topicId: 'topic-1',
-      anchorId: 'anchor-1'
-    })
-
-    expect(result).toEqual({ ok: false, reason: 'rejected' })
-    expect(hasLiveStream).toHaveBeenCalledWith('topic-1')
-    // Row is NOT mutated and no continuation is dispatched.
-    expect(apply).not.toHaveBeenCalled()
-    expect(dispatch).not.toHaveBeenCalled()
-  })
-
-  it('still dispatches when the committed parts report nothing pending (overlay-only decision)', async () => {
-    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
-    const dispatch = vi.fn().mockResolvedValue(undefined)
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
-      return undefined
-    })
-
-    // Overlay-only: the target part isn't on the row, so the committed parts carry no pending approval.
-    const apply = vi
-      .spyOn(messageService, 'applyToolApprovalDecisions')
-      .mockReturnValue(approvalMutationResult([{ type: 'text', text: 'hello' }]) as never)
-
-    const handler = getApprovalHandler()
-    const result = await handler(fakeEvent(), {
-      approvalId: 'mcp-approval-missing',
-      approved: false,
-      topicId: 'topic-1',
-      anchorId: 'anchor-1'
-    })
-
-    expect(result).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledWith('anchor-1', [{ approvalId: 'mcp-approval-missing', approved: false }])
-    // The decision still rides the continue dispatch idempotently.
-    expect(dispatch).toHaveBeenCalledTimes(1)
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        trigger: 'continue-conversation',
-        approvalDecisions: [{ approvalId: 'mcp-approval-missing', approved: false }]
-      })
-    )
-  })
-
-  it('does not finalize while another approval on the turn is still pending', async () => {
-    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
-    const dispatch = vi.fn().mockResolvedValue(undefined)
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
-      return undefined
-    })
-
-    // Committed parts: this approval decided, but a sibling is still approval-requested.
-    vi.spyOn(messageService, 'applyToolApprovalDecisions').mockReturnValue(
-      approvalMutationResult(
-        [
-          { ...pendingToolPart('mcp-approval-1'), state: 'approval-responded' },
-          pendingToolPart('mcp-approval-2', 'mcp_read')
-        ],
-        ['mcp-approval-1']
-      ) as never
-    )
-
-    const handler = getApprovalHandler()
-    const result = await handler(fakeEvent(), {
-      approvalId: 'mcp-approval-1',
-      approved: true,
-      topicId: 'topic-1',
-      anchorId: 'anchor-1'
-    })
-
-    expect(result).toEqual({ ok: true })
-    // The still-pending sibling gates the resume.
-    expect(dispatch).not.toHaveBeenCalled()
-  })
-
-  it('ignores duplicate already-settled approval responses without dispatching another continuation', async () => {
-    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
-    const dispatch = vi.fn().mockResolvedValue(undefined)
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
-      return undefined
-    })
-
-    const apply = vi
-      .spyOn(messageService, 'applyToolApprovalDecisions')
-      .mockReturnValue(
-        approvalMutationResult(
-          [{ ...pendingToolPart('mcp-approval-1'), state: 'approval-responded' }],
-          [],
-          ['mcp-approval-1']
-        ) as never
-      )
-
-    const handler = getApprovalHandler()
-    const result = await handler(fakeEvent(), {
-      approvalId: 'mcp-approval-1',
-      approved: true,
-      topicId: 'topic-1',
-      anchorId: 'anchor-1'
-    })
-
-    expect(result).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledWith('anchor-1', [{ approvalId: 'mcp-approval-1', approved: true }])
-    expect(dispatch).not.toHaveBeenCalled()
-  })
-
-  it('returns { ok: false } when the anchor message is missing or deleted', async () => {
-    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
-    const dispatch = vi.fn().mockResolvedValue(undefined)
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
-      return undefined
-    })
-
-    // A stale click on a deleted message: the atomic mutation reports the anchor is gone (null).
-    const apply = vi.spyOn(messageService, 'applyToolApprovalDecisions').mockReturnValue(null)
-
-    const handler = getApprovalHandler()
-    const result = await handler(fakeEvent(), {
-      approvalId: 'mcp-approval-1',
-      approved: true,
-      topicId: 'topic-1',
-      anchorId: 'deleted-anchor'
-    })
-
-    // Resolves gracefully through the documented result shape instead of throwing.
-    expect(result).toEqual({ ok: false, reason: 'rejected' })
-    expect(apply).toHaveBeenCalledWith('deleted-anchor', [{ approvalId: 'mcp-approval-1', approved: true }])
-    expect(dispatch).not.toHaveBeenCalled()
-  })
-
-  it('refuses MCP tool approval before mutating DB when provider is disabled so re-enabling can still resume (#29970)', async () => {
-    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
-    const dispatch = vi.fn().mockResolvedValue(undefined)
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
-      return undefined
-    })
-
-    vi.spyOn(messageService, 'getById').mockReturnValue({
-      id: 'anchor-1',
-      topicId: 'topic-1',
-      role: 'assistant',
-      modelId: 'aimock::gpt-4o-mini'
-    } as never)
-    mockProviderGetByProviderId
-      .mockReturnValueOnce({ id: 'aimock', isEnabled: false })
-      .mockReturnValueOnce({ id: 'aimock', isEnabled: true })
-    const committed = [{ ...pendingToolPart('mcp-approval-1'), state: 'approval-responded' }]
-    const apply = vi
-      .spyOn(messageService, 'applyToolApprovalDecisions')
-      .mockReturnValue(approvalMutationResult(committed, ['mcp-approval-1']) as never)
-
-    const handler = getApprovalHandler()
-    const blocked = await handler(fakeEvent(), {
-      approvalId: 'mcp-approval-1',
-      approved: true,
-      topicId: 'topic-1',
-      anchorId: 'anchor-1'
-    })
-
-    expect(blocked).toEqual({ ok: false, reason: 'rejected' })
-    expect(apply).not.toHaveBeenCalled()
-    expect(dispatch).not.toHaveBeenCalled()
-
-    // Once the provider is re-enabled, submitting the same approval settles and resumes cleanly.
-    const resumed = await handler(fakeEvent(), {
-      approvalId: 'mcp-approval-1',
-      approved: true,
-      topicId: 'topic-1',
-      anchorId: 'anchor-1'
-    })
-
-    expect(mockProviderGetByProviderId).toHaveBeenCalledWith('aimock')
-    expect(resumed).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledTimes(1)
-    expect(dispatch).toHaveBeenCalledTimes(1)
-  })
-
-  it('reverts applied tool approval decisions if dispatch rejects with PROVIDER_DISABLED in the TOCTOU window (#29970)', async () => {
-    const respondToolApproval = vi.fn(() => ({ ok: false, reason: 'rejected' }))
-    const dispatch = vi
-      .fn()
-      .mockRejectedValueOnce(new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED))
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'AgentSessionRuntimeService') return { respondToolApproval }
-      if (name === 'AiStreamManager') return { dispatchCommand: dispatch, hasLiveStream: () => false }
-      return undefined
-    })
-
-    vi.spyOn(messageService, 'getById').mockReturnValue({
-      id: 'anchor-1',
-      topicId: 'topic-1',
-      role: 'assistant',
-      modelId: 'aimock::gpt-4o-mini'
-    } as never)
-    mockProviderGetByProviderId.mockReturnValueOnce({ id: 'aimock', isEnabled: true })
-    const committed = [{ ...pendingToolPart('mcp-approval-race'), state: 'approval-responded' }]
-    vi.spyOn(messageService, 'applyToolApprovalDecisions').mockReturnValue(
-      approvalMutationResult(committed, ['mcp-approval-race']) as never
-    )
-
-    const handler = getApprovalHandler()
-    const result = await handler(fakeEvent(), {
-      approvalId: 'mcp-approval-race',
-      approved: true,
-      topicId: 'topic-1',
-      anchorId: 'anchor-1'
-    })
-
-    expect(result).toEqual({ ok: false, reason: 'rejected' })
-    expect(mockMessageRevertApproval).toHaveBeenCalledWith('anchor-1', ['mcp-approval-race'])
   })
 
   // Payload validation (empty `approvalId`, missing `approved`) now lives in the IpcApi router's
@@ -4428,7 +3996,7 @@ describe('AiService tool approval', () => {
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, inputTokenDetails: {}, outputTokenDetails: {} },
       steps: []
     })
-    mockCreateAgent.mockResolvedValue({ generate: mockAgentGenerate })
+    mockCreateExecutor.mockResolvedValue({ generateText: mockAgentGenerate, streamText: vi.fn() })
     mockBuildApiKeyFallbackModels.mockReturnValueOnce([keyFallback]).mockReturnValueOnce([keyFallback])
     mockCreateRetryableWrap.mockReturnValue((model) => model)
     mockReadRetryPolicy.mockReturnValue({
@@ -4504,10 +4072,16 @@ describe('AiService tool approval', () => {
       options: { repairToolCall: primaryRepair },
       hookParts: [],
       assistant: undefined,
-      nativeFileSupport: { image: false, pdf: false, audio: false, video: false }
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
     })
 
-    await service.generateText({ uniqueModelId: 'test-provider::test-model', prompt: 'hello' } as never)
+    await service.streamText({
+      conversation: { id: 'conversation-1', topicId: 'topic-1' },
+      trigger: 'submit-message',
+      messages: [],
+      requestOptions: { signal: new AbortController().signal }
+    })
 
     const retryOptions = mockCreateRetryableWrap.mock.calls[0][0]
     const agentOptions = mockCreateAgent.mock.calls[0][0] as {
@@ -4811,9 +4385,9 @@ describe('AiService tool approval', () => {
       hookParts: [],
       nativeFileSupport: { image: false, pdf: false, audio: false, video: false }
     })
-    mockCreateAgent.mockResolvedValue({
-      generate: (options: Parameters<typeof generateText>[0]) => generateText({ ...options, model: sdkModel }),
-      stream: (options: Parameters<typeof streamText>[0]) =>
+    mockCreateExecutor.mockResolvedValue({
+      generateText: (options: Parameters<typeof generateText>[0]) => generateText({ ...options, model: sdkModel }),
+      streamText: (options: Parameters<typeof streamText>[0]) =>
         streamText({ ...options, model: sdkModel, onError: () => {} })
     })
     await expect(service.checkModel({ uniqueModelId: model.id, requestOptions: { maxRetries: 0 } })).resolves.toEqual({
@@ -5356,11 +4930,6 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
       providerId: 'ppio',
       apiModelId: 'qwen-image'
     })
-    mockAssistantGetById.mockReturnValue({
-      id: 'assistant-1',
-      name: 'Image Assistant',
-      emoji: '🎨'
-    })
     return vi
       .spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor')
       .mockRejectedValue(new Error('job path must not select a serving key before execution'))
@@ -5554,9 +5123,6 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
 
     const result = await service.generateImage({
       uniqueModelId: 'ppio::qwen-image',
-      // Carries the assistant so the payload's `source` snapshot resolves — the
-      // job path must still attribute usage to its caller.
-      assistantId: 'assistant-1',
       prompt: 'a cat',
       paramValues: {},
       inputImages: ['data:image/png;base64,AAAA'],
@@ -5571,8 +5137,7 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
         uniqueModelId: 'ppio::qwen-image',
         prompt: 'a cat',
         inputFileIds: ['in-1'],
-        maskFileId: 'mask-1',
-        source: { type: 'assistant', id: 'assistant-1', name: 'Image Assistant', icon: '🎨' }
+        maskFileId: 'mask-1'
       })
     )
     expect(result).toEqual({ files: outputFiles })
@@ -6219,5 +5784,81 @@ describe('promptProgressSink gating in streamSdkText', () => {
     expect(retainedProviderCache).toHaveLength(1)
     expect(agentWeak.deref()).toBeUndefined()
     expect(payloadWeak.deref()).toBeUndefined()
+  })
+})
+
+describe('AiService.streamText — ephemeral-pi-durable strict routing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockProviderGetByProviderId.mockReturnValue({
+      id: 'test-provider',
+      name: 'Test Provider',
+      apiKeys: [],
+      authType: 'api-key',
+      reportsActualCost: false,
+      settings: {},
+      isEnabled: true
+    })
+    mockModelGetByKey.mockReturnValue({
+      id: 'test-provider::test-model',
+      providerId: 'test-provider',
+      apiModelId: 'test-model',
+      name: 'Test Model',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    })
+  })
+
+  it('rejects non-gateway-routable models and unconvertible messages without falling back to streamSdkText', async () => {
+    const service = createService()
+    const streamSdkSpy = vi.spyOn(service as any, 'streamSdkText')
+    const ac = new AbortController()
+
+    mockProviderGetByProviderId.mockReturnValueOnce({
+      id: 'external-cli',
+      name: 'External CLI',
+      apiKeys: [],
+      authMethods: ['external-cli'],
+      settings: {},
+      isEnabled: true
+    })
+    mockModelGetByKey.mockReturnValueOnce({
+      id: 'external-cli::model',
+      providerId: 'external-cli',
+      apiModelId: 'model',
+      name: 'CLI Model',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    })
+
+    await expect(
+      service.streamText({
+        conversation: { id: 'temp-1', topicId: 'temp-1' },
+        trigger: 'submit-message',
+        uniqueModelId: 'external-cli::model',
+        messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+        runtime: { kind: 'ephemeral-pi-durable' },
+        requestOptions: { signal: ac.signal }
+      })
+    ).rejects.toThrow(/not supported by ephemeral Pi Durable runtime/i)
+
+    await expect(
+      service.streamText({
+        conversation: { id: 'temp-2', topicId: 'temp-2' },
+        trigger: 'submit-message',
+        uniqueModelId: 'test-provider::test-model',
+        messages: [
+          { id: 'u1', role: 'user', parts: [{ type: 'file', mediaType: 'application/pdf', url: 'file:///a.pdf' }] }
+        ],
+        runtime: { kind: 'ephemeral-pi-durable' },
+        requestOptions: { signal: ac.signal }
+      })
+    ).rejects.toThrow(/could not be converted for ephemeral Pi Durable runtime/i)
+
+    expect(streamSdkSpy).not.toHaveBeenCalled()
   })
 })

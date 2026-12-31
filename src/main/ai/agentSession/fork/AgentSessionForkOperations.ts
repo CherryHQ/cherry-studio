@@ -19,6 +19,8 @@ import { type AgentSessionMessageRecord, getAgentSessionHead } from '@data/servi
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { type ForkProvisioning, workspaceEnvironmentService } from '@main/ai/agents/WorkspaceEnvironmentService'
 import { type RuntimeForkCheckpoint, type RuntimeForkResult, RuntimeForkAnchorSchema } from '@main/ai/runtime/fork'
@@ -26,8 +28,10 @@ import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { t } from '@main/i18n'
 import { isOutsidePath } from '@main/utils/file'
 import type { AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
+import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { AgentSessionForkTargetEnvironment } from '@shared/ipc/schemas/ai'
 import { Sequencer } from '@shared/utils/async'
+import { isGatewayRoutableModel } from '@shared/utils/model'
 
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import type { AgentSessionRuntimeDriver } from '../../runtime/types'
@@ -50,9 +54,19 @@ function assertArtifactSource(directory: string, source: string): void {
   if (!relative || isOutsidePath(relative)) throw new Error('Unowned SDK fork artifact')
 }
 
+export interface AgentSessionForkOptions {
+  /** Override the forked session's model (e.g. for multi-model fan-out). */
+  model?: UniqueModelId
+  /** Explicit name for the forked session; defaults to the incremented `(N)` suffix. */
+  name?: string
+  /** Create a distinct fork even when another fork of the same `(sourceSessionId, messageId)` is in flight. */
+  distinct?: boolean
+}
+
 export type SessionForkArgs =
   | [target?: AgentSessionForkTargetEnvironment, requestId?: string]
   | [taskRun: AgentSessionTaskRunForkTarget, signal?: AbortSignal]
+  | [options: AgentSessionForkOptions]
 
 /** Owns native history publication for forks and in-place edits. */
 export class AgentSessionForkOperations {
@@ -74,13 +88,18 @@ export class AgentSessionForkOperations {
     const [destination, cancellation] = args
     const taskRun = destination && 'taskId' in destination ? destination : undefined
     const target = destination && 'kind' in destination ? destination : ({ kind: 'inherit' } as const)
+    const options = destination && !('taskId' in destination) && !('kind' in destination) ? destination : undefined
     const requestId = typeof cancellation === 'string' ? cancellation : undefined
     const signal = typeof cancellation === 'string' ? undefined : cancellation
     const operationId = randomUUID()
-    // Every task fire owns a separate background session.
-    const key = taskRun ? operationId : JSON.stringify([sourceSessionId, messageId, target, requestId])
-    const current = this.pending.get(key)
-    if (current) return current.promise
+    // Every task fire or distinct/override fork owns a separate operation.
+    const dedupeDisabled =
+      Boolean(taskRun) || options?.distinct === true || options?.model !== undefined || options?.name !== undefined
+    const key = dedupeDisabled ? operationId : JSON.stringify([sourceSessionId, messageId, target, requestId])
+    if (!dedupeDisabled) {
+      const current = this.pending.get(key)
+      if (current) return current.promise
+    }
     if (requestId && [...this.pending.values()].some((operation) => operation.requestId === requestId)) {
       return Promise.reject(new AgentSessionForkError('operation_failed'))
     }
@@ -101,7 +120,7 @@ export class AgentSessionForkOperations {
                 }),
               controller.signal
             )
-          : this.run(sourceSessionId, messageId, operationId, controller.signal, target, { taskRun })
+          : this.run(sourceSessionId, messageId, operationId, controller.signal, target, { taskRun, options })
       )
       .finally(() => {
         signal?.removeEventListener('abort', onAbort)
@@ -362,10 +381,24 @@ export class AgentSessionForkOperations {
     {
       taskRun,
       requestId,
-      provisioning
-    }: { taskRun?: AgentSessionTaskRunForkTarget; requestId?: string; provisioning?: ForkProvisioning }
+      provisioning,
+      options
+    }: {
+      taskRun?: AgentSessionTaskRunForkTarget
+      requestId?: string
+      provisioning?: ForkProvisioning
+      options?: AgentSessionForkOptions
+    }
   ): Promise<string> {
     signal.throwIfAborted()
+    if (options?.model !== undefined) {
+      const parsed = parseUniqueModelId(options.model)
+      const provider = providerService.getByProviderId(parsed.providerId)
+      const model = modelService.getByKey(parsed.providerId, parsed.modelId)
+      if (!provider.isEnabled || !model.isEnabled || !isGatewayRoutableModel(model, provider)) {
+        throw new Error(`Target fork model is disabled or not routable: ${options.model}`)
+      }
+    }
     const preliminary = agentSessionForkService.read(sourceSessionId, messageId)
     const selected = preliminary.messages.find((row) => row.id === messageId)
     if (!selected) throw new AgentSessionForkSourceError('source_missing')
@@ -521,7 +554,9 @@ export class AgentSessionForkOperations {
           contexts,
           checkpoints: cloned.checkpoints,
           messageId,
-          taskRun
+          taskRun,
+          ...(options?.model !== undefined && { modelOverride: options.model }),
+          ...(options?.name !== undefined && { nameOverride: options.name })
         })
       })
       if (resources.provisionedEnvironment) {

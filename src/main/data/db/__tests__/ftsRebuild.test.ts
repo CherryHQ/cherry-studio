@@ -1,4 +1,4 @@
-import { insertAgentSessionMessages, setupTestDatabase, withRoot, seedSessionRoot } from '@test-helpers/db'
+import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import type Database from 'better-sqlite3'
 import { isNull } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
@@ -6,8 +6,6 @@ import { describe, expect, it } from 'vitest'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { AGENT_SESSION_MESSAGE_FTS_STATEMENTS, agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { MESSAGE_FTS_STATEMENTS, messageTable } from '@data/db/schemas/message'
-import { topicTable } from '@data/db/schemas/topic'
 
 /**
  * Regression guard for the FTS5-rowid-reshuffle bug.
@@ -62,72 +60,6 @@ function ftsMatchIds(sqlite: Database.Database, table: string, ftsTable: string,
 
 describe('FTS5 rowid-reshuffle resistance (fts_rowid keying)', () => {
   const dbh = setupTestDatabase()
-
-  it('message_fts stays aligned after a rowid-reshuffling table rebuild', async () => {
-    await dbh.db.insert(topicTable).values({ id: 'topic-fts', activeNodeId: 'm4', orderKey: 'a0' })
-    // Four content rows as siblings under the virtual root, so deleting a middle one does NOT
-    // cascade via the self-FK (ON DELETE CASCADE) and we still get a rowid hole.
-    await dbh.db.insert(messageTable).values(
-      withRoot('topic-fts', [
-        {
-          id: 'm1',
-          parentId: null,
-          topicId: 'topic-fts',
-          role: 'user',
-          data: { parts: [{ type: 'text', text: 'alpha apple' }] },
-          status: 'success',
-          createdAt: 10,
-          updatedAt: 10
-        },
-        {
-          id: 'm2',
-          parentId: null,
-          topicId: 'topic-fts',
-          role: 'assistant',
-          data: { parts: [{ type: 'text', text: 'bravo banana' }] },
-          status: 'success',
-          createdAt: 20,
-          updatedAt: 20
-        },
-        {
-          id: 'm3',
-          parentId: null,
-          topicId: 'topic-fts',
-          role: 'assistant',
-          data: { parts: [{ type: 'text', text: 'charlie cherry' }] },
-          status: 'success',
-          createdAt: 30,
-          updatedAt: 30
-        },
-        {
-          id: 'm4',
-          parentId: null,
-          topicId: 'topic-fts',
-          role: 'assistant',
-          data: { parts: [{ type: 'text', text: 'delta date' }] },
-          status: 'success',
-          createdAt: 40,
-          updatedAt: 40
-        }
-      ])
-    )
-
-    // Trigger wiring: every row got a non-null fts_rowid, and the FTS join resolves the right row.
-    const noNullBefore = await dbh.db.select().from(messageTable).where(isNull(messageTable.ftsRowid))
-    expect(noNullBefore).toHaveLength(0)
-    expect(ftsMatchIds(dbh.sqlite, 'message', 'message_fts', 'cherry')).toEqual(['m3'])
-
-    // Create a rowid hole in the middle, then rebuild (reshuffles the implicit rowid).
-    dbh.sqlite.exec(`DELETE FROM message WHERE id = 'm2'`)
-    rebuildWithRowidReshuffle(dbh.sqlite, 'message', MESSAGE_FTS_STATEMENTS)
-
-    // The index is keyed on fts_rowid (carried through the rebuild), so it stays aligned.
-    expect(integrityCheck1(dbh.sqlite, 'message_fts')).toBeDefined()
-    expect(ftsMatchIds(dbh.sqlite, 'message', 'message_fts', 'cherry')).toEqual(['m3'])
-    expect(ftsMatchIds(dbh.sqlite, 'message', 'message_fts', 'date')).toEqual(['m4'])
-    const noNullAfter = await dbh.db.select().from(messageTable).where(isNull(messageTable.ftsRowid))
-    expect(noNullAfter).toHaveLength(0)
-  })
 
   it('agent_session_message_fts stays aligned after a rowid-reshuffling table rebuild', async () => {
     await dbh.db
@@ -200,26 +132,29 @@ describe('FTS5 rowid-reshuffle resistance (fts_rowid keying)', () => {
   })
 
   it('integrity-check,1 catches a NULL fts_rowid desync (guards the nullable-window hazard)', async () => {
-    await dbh.db.insert(topicTable).values({ id: 'topic-null', activeNodeId: 'n1', orderKey: 'b0' })
-    await dbh.db.insert(messageTable).values(
-      withRoot('topic-null', [
-        {
-          id: 'n1',
-          parentId: null,
-          topicId: 'topic-null',
-          role: 'user',
-          data: { parts: [{ type: 'text', text: 'orphan text here' }] },
-          status: 'success',
-          createdAt: 10,
-          updatedAt: 10
-        }
-      ])
-    )
+    await dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-null', name: 'ws-null', path: '/tmp/ws-null', type: 'user', orderKey: 'w1' })
+    await dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'session-null', name: 'Null Session', workspaceId: 'ws-null', orderKey: 'b0' })
+    insertAgentSessionMessages(dbh.db, [
+      {
+        id: 'n1',
+        parentId: seedSessionRoot(dbh.db, 'session-null'),
+        sessionId: 'session-null',
+        role: 'user',
+        data: { parts: [{ type: 'text', text: 'orphan text here' }] },
+        status: 'success',
+        createdAt: 10,
+        updatedAt: 10
+      }
+    ])
 
     // Simulate a row that lost its fts_rowid (e.g. a future bulk insert/restore that bypassed the
     // trigger): the FTS entry now references content that no longer carries that key. This is the
     // failure mode the nullable column risks — integrity-check,1 MUST surface it as corruption.
-    dbh.sqlite.exec(`UPDATE message SET fts_rowid = NULL WHERE id = 'n1'`)
-    expect(() => integrityCheck1(dbh.sqlite, 'message_fts')).toThrow()
+    dbh.sqlite.exec(`UPDATE agent_session_message SET fts_rowid = NULL WHERE id = 'n1'`)
+    expect(() => integrityCheck1(dbh.sqlite, 'agent_session_message_fts')).toThrow()
   })
 })

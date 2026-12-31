@@ -24,6 +24,6 @@ export interface ResourceListResult<TDto> {
  * ResourceAdapter<TDto>.
  */
 export interface ResourceAdapter<TDto> {
-  readonly resource: ResourceType
+  readonly resource: ResourceType | 'assistant'
   useList: (query?: ResourceListQuery) => ResourceListResult<TDto>
 }

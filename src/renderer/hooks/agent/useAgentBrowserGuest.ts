@@ -12,7 +12,7 @@ export function useAgentBrowserGuest(
   sessionId: string | undefined,
   guest: WebviewTag | null,
   revision: number,
-  scope?: 'agent' | 'topic',
+  scope?: 'agent',
   pageId = sessionId
 ): string | undefined {
   const [binding, setBinding] = useState<{ guest: WebviewTag; sessionId: string; tabId: string }>()

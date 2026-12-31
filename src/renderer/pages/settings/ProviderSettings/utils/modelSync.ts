@@ -57,7 +57,7 @@ export function resolveCreateModelEndpointTypes(
     return [...model.endpointTypes]
   }
 
-  if (!provider || !isNewApiProvider(provider as Provider)) {
+  if (!provider || !isNewApiProvider(provider)) {
     return undefined
   }
 

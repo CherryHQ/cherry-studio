@@ -26,8 +26,6 @@ import {
   ServicePhase
 } from '@main/core/lifecycle'
 import { agentSessionMessageService } from '@main/data/services/AgentSessionMessageService'
-import type { SourceSnapshot } from '@main/data/services/AiUsageRecordService'
-import { messageService } from '@main/data/services/MessageService'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { isAbortError } from '@main/utils/error'
 import { projectAgentNonTextPart } from '@main/utils/messageOutputProjection'
@@ -43,24 +41,18 @@ import type { ExecutionId } from '@shared/ai/executionIdentity'
 import type { MessageProjectionUpdate, MessageProjectionView } from '@shared/ai/messageProjection'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { resolveApprovalIdleTimeoutMs, resolveStreamIdleTimeoutMs } from '@shared/ai/streamTimeouts'
-import type {
-  ActiveExecution,
-  AiStreamAttachRequest,
-  AiStreamAttachResponse,
-  AiStreamDetachRequest,
-  AiStreamOpenResponse
-} from '@shared/ai/transport'
+import type { ActiveExecution, AiStreamOpenResponse } from '@shared/ai/transport'
 import { aiStreamAdmissionReasons, isDeferredToolOutput, toolResultValue } from '@shared/ai/transport'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { MessageRuntimeSpan, MessageRuntimeTiming } from '@shared/data/types/message'
-import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
+import type { ServiceTierSelection } from '@shared/data/types/model'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { SerializedError } from '@shared/types/error'
 import { KeyedMutex } from '@shared/utils/async'
 import { extractProviderRequestStatus } from '@shared/utils/errorCategory'
 
-import type { AiRequestOptions, AsInProcess } from '../AiService'
+import type { AsInProcess } from '../AiService'
 import {
   applyTurnOutputAttributes,
   beginProviderExchangeAttempt,
@@ -69,25 +61,18 @@ import {
   parkProviderExchangeAttempt,
   withProviderExchangeAttempt
 } from '../observability'
-import type {
-  AiStreamRequest,
-  ApprovalRequestedEvent,
-  CallOverrides,
-  ContextOwner,
-  InProcessUsageContext
-} from '../types'
+import type { AiStreamRequest, ApprovalRequestedEvent, InProcessUsageContext } from '../types'
 import { AiStreamAdmissionError, type LiveExecutionChangeAdmission, type LiveExecutionChangeIntent } from './admission'
-import { buildCompactReplay, mergeDeltaPayload, splitDeltaPayload } from './buildCompactReplay'
+import { mergeDeltaPayload, splitDeltaPayload } from './buildCompactReplay'
 import { dispatchStreamRequest, type MainDispatchRequest } from './context/dispatch'
 import { createChatStreamLifecycle } from './lifecycle/ChatStreamLifecycle'
-import { promptStreamLifecycle } from './lifecycle/PromptStreamLifecycle'
 import type { StreamLifecycle } from './lifecycle/StreamLifecycle'
 import { TerminalPersistenceError } from './listeners/PersistenceListener'
-import { isRendererListener, WebContentsListener } from './listeners/WebContentsListener'
+import { isRendererListener } from './listeners/WebContentsListener'
 import { MessageRuntimeTimingCollector } from './MessageRuntimeTimingCollector'
 import { materializeAgentMessage, pipeMessageStream } from './pipeMessageStream'
 import { pipeStreamLoop } from './pipeStreamLoop'
-import { projectStreamChunkPayloadForRenderer, projectStreamMessageForRenderer } from './rendererPayload'
+import { projectStreamMessageForRenderer } from './rendererPayload'
 import { TopicMessageProjection } from './TopicMessageProjection'
 import type { AiStreamSource } from './types'
 import type {
@@ -224,7 +209,7 @@ export interface SendInput {
   siblingsGroupId?: number
   /** Replace or append one execution in the current live reply group. */
   liveExecutionChange?: LiveExecutionChange
-  /** Defaults to chat lifecycle. `streamPrompt` passes `promptStreamLifecycle`. */
+  /** Defaults to chat lifecycle. */
   lifecycle?: StreamLifecycle
   /** Admission-time snapshot; temporary/internal streams omit it. */
   isPersistentConversation?: boolean
@@ -288,26 +273,6 @@ const DEFAULT_CONFIG: AiStreamManagerConfig = {
 /** `pending` covers the pre-first-chunk window — don't compare against `'streaming'` alone. */
 function isLiveStatus(status: ActiveStream['status']): boolean {
   return status === 'pending' || status === 'streaming'
-}
-
-function isPersistedReplyGroupAnchor(
-  messageId: string,
-  topicId: string,
-  parentAnchorId: string,
-  siblingsGroupId?: number
-): boolean {
-  try {
-    const message = messageService.getById(messageId)
-    return (
-      message.role === 'assistant' &&
-      message.topicId === topicId &&
-      message.parentId === parentAnchorId &&
-      (siblingsGroupId === undefined || message.siblingsGroupId === siblingsGroupId)
-    )
-  } catch (error) {
-    if (isDataApiNotFoundError(error)) return false
-    throw error
-  }
 }
 
 function toActiveExecution(exec: StreamExecution): ActiveExecution {
@@ -625,9 +590,6 @@ export class AiStreamManager extends BaseService {
   }
 
   protected async onInit(): Promise<void> {
-    // Resolve crash-orphaned PENDING rows before any new stream can be opened — at boot the
-    // in-memory registry is empty, so every still-`pending` assistant row is stale.
-    this.reconcileStalePendingMessages()
     this.markReconciled()
     logger.info('AiStreamManager initialized')
   }
@@ -827,23 +789,6 @@ export class AiStreamManager extends BaseService {
   }
 
   /**
-   * Resolve assistant rows a prior main-process crash left stuck in `pending`. The streaming
-   * loop persists a terminal status only when it settles; if the process died mid-stream the
-   * row stays `pending` forever and the UI shows a frozen "thinking" bubble. Runs once at boot,
-   * before the open handler is registered, so it can never race a freshly created placeholder.
-   */
-  private reconcileStalePendingMessages(): void {
-    try {
-      const staleIds = messageService.findPendingAssistantMessageIds()
-      if (staleIds.length === 0) return
-      logger.info('Reconciling crash-orphaned pending assistant messages', { count: staleIds.length })
-      messageService.markMessagesError(staleIds)
-    } catch (error) {
-      logger.error('Failed to reconcile stale pending messages', { error })
-    }
-  }
-
-  /**
    * Abort every active stream and await the execution-loop promises so
    * persistence completes before exit. Re-broadcasting `onPaused` from
    * here would double-dispatch against the loop's own terminal event and
@@ -906,10 +851,6 @@ export class AiStreamManager extends BaseService {
       return { mode: 'start-new' }
     }
 
-    const targetMessageId = intent.mode === 'append' ? intent.targetMessageId : intent.anchorMessageId
-    if (!isPersistedReplyGroupAnchor(targetMessageId, topicId, intent.parentAnchorId, intent.siblingsGroupId)) {
-      throw new AiStreamAdmissionError(aiStreamAdmissionReasons.TARGET_NOT_IN_LIVE_GROUP)
-    }
     if (!stream || !isLive) return { mode: 'start-new' }
 
     if (intent.mode === 'append') {
@@ -919,18 +860,12 @@ export class AiStreamManager extends BaseService {
       const groupExecution = [...stream.executions.values()].find((candidate) => {
         if (!candidate.anchorMessageId) return false
         if (intent.expectedGroupAnchorMessageId) {
-          if (candidate.anchorMessageId !== intent.expectedGroupAnchorMessageId) return false
-        } else if (intent.siblingsGroupId === undefined) {
-          if (candidate.anchorMessageId !== intent.targetMessageId) return false
-        } else if (candidate.siblingsGroupId !== intent.siblingsGroupId) {
-          return false
+          return candidate.anchorMessageId === intent.expectedGroupAnchorMessageId
         }
-        return isPersistedReplyGroupAnchor(
-          candidate.anchorMessageId,
-          topicId,
-          intent.parentAnchorId,
-          intent.siblingsGroupId
-        )
+        if (intent.siblingsGroupId === undefined) {
+          return candidate.anchorMessageId === intent.targetMessageId
+        }
+        return candidate.siblingsGroupId === intent.siblingsGroupId
       })
       if (!groupExecution?.anchorMessageId) {
         throw new AiStreamAdmissionError(aiStreamAdmissionReasons.TARGET_NOT_IN_LIVE_GROUP)
@@ -945,8 +880,7 @@ export class AiStreamManager extends BaseService {
           candidate.anchorMessageId !== intent.anchorMessageId &&
           candidate.anchorMessageId !== undefined &&
           intent.siblingsGroupId !== undefined &&
-          candidate.siblingsGroupId === intent.siblingsGroupId &&
-          isPersistedReplyGroupAnchor(candidate.anchorMessageId, topicId, intent.parentAnchorId, intent.siblingsGroupId)
+          candidate.siblingsGroupId === intent.siblingsGroupId
       )
       if (!stream.executions.has(intent.modelId) && compatibleExecution?.anchorMessageId) {
         return { mode: 'append-live', groupAnchorMessageId: compatibleExecution.anchorMessageId }
@@ -1133,13 +1067,11 @@ export class AiStreamManager extends BaseService {
       hasTaskResultOwner: input.listeners.some((listener) => listener.ownsTaskResult)
     }
     this.activeStreams.set(input.topicId, stream)
-    if (stream.lifecycle !== promptStreamLifecycle) {
-      const projection = this.topicProjection(input.topicId)
-      projection.begin([...executions.values()].map(toActiveExecution), true)
-      for (const exec of executions.values()) projectInitialAnchors(projection, exec)
-      stream.listeners.set(projection.id, projection)
-    }
-    // Chat broadcasts to SharedCache so `useChatWithHistory.resumeActiveStream` can attach; prompt is silent.
+    const projection = this.topicProjection(input.topicId)
+    projection.begin([...executions.values()].map(toActiveExecution), true)
+    for (const exec of executions.values()) projectInitialAnchors(projection, exec)
+    stream.listeners.set(projection.id, projection)
+    // Broadcast to SharedCache so `useChatWithHistory.resumeActiveStream` can attach.
     stream.lifecycle.onCreated(stream)
 
     if ([...executions.values()].every((exec) => exec.abortController.signal.aborted)) {
@@ -1151,94 +1083,6 @@ export class AiStreamManager extends BaseService {
       mode: 'started',
       activeExecutions: [...executions.values()].map(toActiveExecution)
     }
-  }
-
-  /**
-   * One-shot prompt stream for main-internal callers (translate, topic-
-   * naming, summarisation, model probes). `streamId` doubles as the
-   * synthetic topicId for renderer chunk filtering. Uses
-   * `promptStreamLifecycle` — no status broadcast, no grace period, no
-   * attach — so the stream evicts immediately at terminal.
-   */
-  streamPrompt(input: {
-    streamId: string
-    /** Stable across gateway calls even outside an active agent turn. */
-    conversationId?: string
-    uniqueModelId: UniqueModelId
-    /** Trusted caller's admitted model snapshot, including its selected wire endpoint. */
-    resolvedModel?: AsInProcess<AiStreamRequest>['resolvedModel']
-    prompt?: string
-    messages?: CherryUIMessage[]
-    listener: StreamListener | StreamListener[]
-    /** Per-request overrides (sampling/tools/providerOptions) for assistant-less callers (API gateway). */
-    callOverrides?: CallOverrides
-    /** Which layer owns history shaping; omitted means Cherry-managed. */
-    contextOwner?: ContextOwner
-    replayProviderState?: boolean
-    repairRejectedRequest?: boolean
-    allowCallerFallbacks?: boolean
-    /** Explicit reasoning selection; 'none' disables thinking when the model's wire profile supports off. */
-    reasoningEffort?: ReasoningEffortOption
-    serviceTier?: ServiceTierSelection
-    fastMode?: boolean
-    /** Idle-chunk timeout (ms); resets per chunk. Inherits `CHAT_STREAM_IDLE_TIMEOUT_MS` (120 min) when omitted. */
-    idleTimeoutMs?: number
-    /** Gateway-verified Agent identity, independent of the provider cache key and optional usage capture. */
-    verifiedAgentSessionId?: string
-    /** In-process agent correlation for gateway-owned provider-request records. */
-    usageContext?: InProcessUsageContext
-    /** Trusted in-process classification for remote token analytics. */
-    tokenUsageSource?: TokenUsageSource
-    source?: SourceSnapshot | null
-    /** Per-request retry limit; `0` also disables model fallback. */
-    maxRetries?: number
-    utilityTask?: boolean
-    onModelTransportFailure?: AiRequestOptions['onModelTransportFailure']
-  }): SendResult {
-    const messages: CherryUIMessage[] =
-      input.messages && input.messages.length > 0
-        ? input.messages
-        : [{ id: 'prompt-user', role: 'user', parts: [{ type: 'text', text: input.prompt ?? '' }] }]
-
-    const request: ManagedAiStreamRequest = {
-      // Codex can reuse a provider cache thread that differs from the verified Agent session.
-      conversation: {
-        id: input.conversationId ?? input.usageContext?.agentSessionId ?? input.streamId,
-        topicId: input.streamId
-      },
-      trigger: 'submit-message',
-      uniqueModelId: input.uniqueModelId,
-      ...(input.resolvedModel ? { resolvedModel: input.resolvedModel } : {}),
-      ...(input.utilityTask ? { utilityTask: true } : {}),
-      messages,
-      callOverrides: input.callOverrides,
-      contextOwner: input.contextOwner,
-      replayProviderState: input.replayProviderState,
-      repairRejectedRequest: input.repairRejectedRequest,
-      ...(input.allowCallerFallbacks ? { allowCallerFallbacks: true } : {}),
-      reasoningEffort: input.reasoningEffort,
-      serviceTier: input.serviceTier,
-      fastMode: input.fastMode,
-      ...(input.usageContext ? { usageContext: input.usageContext } : {}),
-      ...(input.verifiedAgentSessionId ? { verifiedAgentSessionId: input.verifiedAgentSessionId } : {}),
-      ...(input.tokenUsageSource ? { tokenUsageSource: input.tokenUsageSource } : {}),
-      source: input.source,
-      ...(input.idleTimeoutMs !== undefined || input.maxRetries !== undefined || input.onModelTransportFailure
-        ? {
-            requestOptions: {
-              ...(input.idleTimeoutMs !== undefined ? { timeout: input.idleTimeoutMs } : {}),
-              ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
-              onModelTransportFailure: input.onModelTransportFailure
-            }
-          }
-        : {})
-    }
-    return this.send({
-      topicId: input.streamId,
-      models: [{ modelId: input.uniqueModelId, request }],
-      listeners: Array.isArray(input.listener) ? input.listener : [input.listener],
-      lifecycle: promptStreamLifecycle
-    })
   }
 
   startRuntimeTurn(input: StartRuntimeTurnInput): SendResult {
@@ -1990,8 +1834,7 @@ export class AiStreamManager extends BaseService {
     topicId: string,
     modelId: ExecutionId,
     error: SerializedError,
-    expectedExecution?: StreamExecution,
-    originalError?: unknown
+    expectedExecution?: StreamExecution
   ): Promise<void> {
     const stream = this.activeStreams.get(topicId)
     if (!stream) return
@@ -2044,7 +1887,7 @@ export class AiStreamManager extends BaseService {
 
     const settleTerminalDispatch = this.beginTerminalDispatch(topicId)
     try {
-      await this.dispatchToListeners(stream, exec, result, originalError)
+      await this.dispatchToListeners(stream, exec, result)
       this.emitUnsuccessfulExecution(stream, exec, result)
 
       // See onExecutionDone: awaited terminal dispatch may outlive this stream's registry slot.
@@ -2331,87 +2174,6 @@ export class AiStreamManager extends BaseService {
     }
   }
 
-  // ── Public: attach / detach ──────────────────────────────────────
-  // Registered as IPC handlers in `onInit`. Public so tests can drive
-  // the same code path with a fake `WebContents`-shaped sender.
-
-  attach(sender: Electron.WebContents, req: AiStreamAttachRequest): AiStreamAttachResponse {
-    const stream = this.activeStreams.get(req.topicId)
-    if (!stream) return { status: 'not-found' }
-    // Prompt-stream lifecycle returns false here — re-attach is meaningless
-    // for one-shot ad-hoc streams, and the listener was already consumed by
-    // the original caller.
-    if (!stream.lifecycle.canAttach(stream)) return { status: 'not-found' }
-
-    if (stream.status === 'done' || stream.status === 'aborted') {
-      // Map per-execution finalMessages so multi-model topics can rebuild
-      // every sibling — not just the first. `finalMessage` (singular) is a
-      // backwards-compat convenience pointing at the first iteration; both
-      // are undefined-safe when the stream errored before any execution
-      // accumulated content.
-      const finalMessages: Partial<Record<ExecutionId, CherryUIMessage>> = {}
-      let firstFinalMessage: CherryUIMessage | undefined
-      for (const exec of stream.executions.values()) {
-        const message = exec.readMessage?.() ?? exec.finalMessage
-        if (!message) continue
-        const finalMessage = projectStreamMessageForRenderer(req.topicId, message)
-        finalMessages[exec.modelId] = finalMessage
-        if (!firstFinalMessage) firstFinalMessage = finalMessage
-      }
-      return {
-        status: stream.status === 'aborted' ? 'paused' : 'done',
-        finalMessage: firstFinalMessage,
-        finalMessages
-      }
-    }
-    if (stream.status === 'error') {
-      // Pick the first execution that surfaced an error; undefined when no
-      // execution recorded one (rare — implies the stream entered the error
-      // state via a topic-level path with no per-exec error attached).
-      let firstError: SerializedError | undefined
-      for (const exec of stream.executions.values()) {
-        if (exec.error) {
-          firstError = exec.error
-          break
-        }
-      }
-      return { status: 'error', error: firstError }
-    }
-
-    // Reconnect: compact-replay each execution's buffer in isolation so
-    // text-delta / reasoning-delta merging stays per-execution.
-    const listener = new WebContentsListener(sender, req.topicId)
-    const previous = stream.listeners.get(listener.id)
-    // A coalesced delta must not straddle the replay cutoff, including for existing consumers.
-    if (previous instanceof WebContentsListener) previous.flushPending()
-    stream.listeners.set(listener.id, listener)
-
-    const totalDropped = [...stream.executions.values()].reduce((sum, exec) => sum + exec.droppedChunks, 0)
-    if (totalDropped > 0) {
-      logger.warn('attach: replay has gaps due to buffer overflow', {
-        topicId: req.topicId,
-        droppedChunks: totalDropped
-      })
-    }
-
-    const bufferedChunks: StreamChunkPayload[] = []
-    const replayThrough: Record<number, number> = {}
-    const replayFrom: Record<number, number> = {}
-    for (const exec of stream.executions.values()) {
-      replayThrough[exec.attemptId] = exec.sequence
-      const first = exec.buffer[0]
-      replayFrom[exec.attemptId] = first?.firstSequence ?? first?.sequence ?? exec.sequence + 1
-      bufferedChunks.push(
-        ...buildCompactReplay(exec.buffer, this.config.maxDeltaBytes).map(projectStreamChunkPayloadForRenderer)
-      )
-    }
-    return { status: 'attached', bufferedChunks, replayThrough, replayFrom }
-  }
-
-  detach(sender: Electron.WebContents, req: AiStreamDetachRequest): void {
-    this.removeListener(req.topicId, `wc:${sender.id}:${req.topicId}`)
-  }
-
   /** Full output of a deferred tool call, while the stream that produced it is still active. */
   getDeferredToolOutput(
     topicId: string,
@@ -2518,7 +2280,7 @@ export class AiStreamManager extends BaseService {
     exec.loopPromise = withProviderExchangeAttempt(exec.providerExchangeAttempt, launchLoop)
       .catch((err) => {
         // Defensive funnel for sync throws (e.g. `streamText` rejects before returning a stream).
-        return this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
+        return this.onExecutionError(topicId, modelId, serializeError(err), exec)
       })
       .finally(() => {
         finishProviderExchangeAttempt(exec.providerExchangeAttempt, false)
@@ -2613,7 +2375,7 @@ export class AiStreamManager extends BaseService {
           { topicId, modelId, err: chatErrorContext(err) }
         )
       }
-      await this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
+      await this.onExecutionError(topicId, modelId, serializeError(err), exec)
       return
     }
 
@@ -2750,7 +2512,7 @@ export class AiStreamManager extends BaseService {
         serialized.providerId = fromThrow.providerId
       if (typeof fromThrow.modelId === 'string' && !serialized.modelId) serialized.modelId = fromThrow.modelId
       if (!abortShaped) serialized.streamStage = 'response-stream'
-      await this.onExecutionError(topicId, modelId, serialized, exec, result.threw.error)
+      await this.onExecutionError(topicId, modelId, serialized, exec)
       return
     }
 
@@ -2873,8 +2635,7 @@ export class AiStreamManager extends BaseService {
   private async dispatchToListeners(
     stream: ActiveStream,
     exec: StreamExecution,
-    result: StreamDoneResult | StreamPausedResult | StreamErrorResult,
-    originalError?: unknown
+    result: StreamDoneResult | StreamPausedResult | StreamErrorResult
   ): Promise<StreamDoneResult | StreamPausedResult | StreamErrorResult> {
     const dead: string[] = []
     const listeners = [...stream.listeners]
@@ -2905,7 +2666,7 @@ export class AiStreamManager extends BaseService {
             ? listener.onDone(activeResult)
             : activeResult.status === 'paused'
               ? listener.onPaused(activeResult)
-              : listener.onError(activeResult, stream.lifecycle === promptStreamLifecycle ? originalError : undefined)
+              : listener.onError(activeResult)
         exec.finalMessage = activeResult.finalMessage
         await dispatch
         if (tracksPersistence && activeResult.status === 'success' && activeResult.downgradedError) {

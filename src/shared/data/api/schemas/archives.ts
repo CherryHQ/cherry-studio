@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import type { CursorPaginationResponse } from '../types'
 
-export const ARCHIVE_DOMAINS = ['topics', 'assistants', 'agents', 'sessions', 'paintings', 'files'] as const
+export const ARCHIVE_DOMAINS = ['agents', 'sessions', 'paintings', 'files'] as const
 
 export type ArchiveDomain = (typeof ARCHIVE_DOMAINS)[number]
 
@@ -11,7 +11,7 @@ export interface ArchiveEntry {
   entityId: string
   domain: ArchiveDomain
   name: string
-  /** Name of the owning assistant (topics) or agent (sessions); null for ownerless domains. */
+  /** Name of the owning agent (sessions); null for ownerless domains. */
   parentName: string | null
   deletedAt: number
 }

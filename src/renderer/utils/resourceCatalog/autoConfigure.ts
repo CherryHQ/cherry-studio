@@ -2,8 +2,6 @@ import * as z from 'zod'
 
 import { toAvatarEmoji } from '@shared/utils/emoji'
 
-export type AutoConfigKind = 'assistant' | 'agent'
-
 export type AutoConfigCatalogItem = { id: string; name: string; description?: string | null }
 
 export type AutoConfigCatalogs = {
@@ -33,16 +31,14 @@ export type AutoConfigDraft = {
   knowledgeBaseIds: string[]
   mcpServerIds: string[]
   skillIds: string[]
-  /** Assistant only. */
-  enableWebSearch: boolean
 }
 
 /**
- * The creator skill: turns a name and an optional purpose into a complete Agent / Assistant
+ * The creator skill: turns a name and an optional purpose into a complete Agent
  * configuration. The reply is parsed by {@link parseAutoConfigDraft}.
  */
 export const RESOURCE_AUTO_CONFIG_SYSTEM_PROMPT = [
-  'You configure a new AI assistant or agent in Cherry Studio from the name the user gave and, when given, the purpose they describe.',
+  'You configure a new AI agent in Cherry Studio from the name the user gave and, when given, the purpose they describe.',
   'Reply with exactly one JSON object and nothing else — no Markdown, no code fences, no commentary.',
   '',
   'Fields:',
@@ -52,8 +48,7 @@ export const RESOURCE_AUTO_CONFIG_SYSTEM_PROMPT = [
   '- "prompt": a complete system prompt in Markdown: role, goals, working style, and boundaries.',
   '- "knowledgeBaseIds": ids of listed knowledge bases that clearly match the purpose, otherwise [].',
   '- "mcpServerIds": ids of listed MCP servers that the purpose clearly needs, otherwise [].',
-  '- Assistant only — "enableWebSearch": true only when the purpose needs current or online information.',
-  '- Agent only — "skillIds": ids of listed skills that clearly help with the purpose, otherwise [].',
+  '- "skillIds": ids of listed skills that clearly help with the purpose, otherwise [].',
   '',
   'Rules:',
   '- Write the fields in the order listed above.',
@@ -70,24 +65,21 @@ function formatCatalog(items: AutoConfigCatalogItem[]): string {
 }
 
 export function buildAutoConfigInput({
-  kind,
   purpose,
   name,
   catalogs
 }: {
-  kind: AutoConfigKind
   purpose: string
   name?: string
   catalogs: AutoConfigCatalogs
 }): string {
   const sections = [
-    `Kind: ${kind}`,
     `Purpose: ${purpose.trim() || NONE}`,
     `Preferred name: ${name?.trim() || NONE}`,
     `Knowledge bases:\n${formatCatalog(catalogs.knowledgeBases)}`,
-    `MCP servers:\n${formatCatalog(catalogs.mcpServers)}`
+    `MCP servers:\n${formatCatalog(catalogs.mcpServers)}`,
+    `Skills:\n${formatCatalog(catalogs.skills)}`
   ]
-  if (kind === 'agent') sections.push(`Skills:\n${formatCatalog(catalogs.skills)}`)
   return sections.join('\n\n')
 }
 
@@ -99,8 +91,7 @@ const DraftSchema = z.object({
   prompt: z.string(),
   knowledgeBaseIds: IdListSchema,
   mcpServerIds: IdListSchema,
-  skillIds: IdListSchema,
-  enableWebSearch: z.boolean().catch(false)
+  skillIds: IdListSchema
 })
 
 function extractJsonObject(text: string): unknown {
@@ -122,7 +113,7 @@ function keepKnown(ids: string[], catalog: AutoConfigCatalogItem[]): string[] {
 /** Returns `null` when the reply is not a usable configuration (no JSON, or no name / prompt). */
 export function parseAutoConfigDraft(
   text: string,
-  { kind, catalogs }: { kind: AutoConfigKind; catalogs: AutoConfigCatalogs }
+  { catalogs }: { catalogs: AutoConfigCatalogs }
 ): AutoConfigDraft | null {
   const parsed = DraftSchema.safeParse(extractJsonObject(text))
   if (!parsed.success) return null
@@ -132,8 +123,6 @@ export function parseAutoConfigDraft(
   const prompt = raw.prompt.trim()
   if (!name || !prompt) return null
 
-  const isAgent = kind === 'agent'
-
   return {
     name,
     emoji: toAvatarEmoji(raw.emoji),
@@ -141,8 +130,7 @@ export function parseAutoConfigDraft(
     prompt,
     knowledgeBaseIds: keepKnown(raw.knowledgeBaseIds, catalogs.knowledgeBases),
     mcpServerIds: keepKnown(raw.mcpServerIds, catalogs.mcpServers),
-    skillIds: isAgent ? keepKnown(raw.skillIds, catalogs.skills) : [],
-    enableWebSearch: !isAgent && raw.enableWebSearch
+    skillIds: keepKnown(raw.skillIds, catalogs.skills)
   }
 }
 
@@ -151,9 +139,8 @@ export type AutoConfigProgress = {
   /** The system prompt written so far. */
   prompt: string
   promptDone: boolean
-  /** MCP servers, plus web search (Assistant only). */
-  tools: { done: boolean; mcpServerIds: string[]; enableWebSearch?: boolean }
-  /** Agent only. */
+  /** MCP servers picked so far. */
+  tools: { done: boolean; mcpServerIds: string[] }
   skills: { done: boolean; skillIds: string[] }
 }
 
@@ -197,19 +184,17 @@ function readStringArray(text: string, key: string): { items: string[]; closed: 
 }
 
 /** Reads a partial reply from {@link RESOURCE_AUTO_CONFIG_SYSTEM_PROMPT}, whose fields arrive in order. */
-export function readAutoConfigProgress(text: string, kind: AutoConfigKind): AutoConfigProgress {
+export function readAutoConfigProgress(text: string): AutoConfigProgress {
   const prompt = readStringValue(text, 'prompt')
   const mcp = readStringArray(text, 'mcpServerIds')
   const skills = readStringArray(text, 'skillIds')
-  const webSearch = /"enableWebSearch"\s*:\s*(true|false)/.exec(text)?.[1]
-  const toolsDone = kind === 'agent' ? skills !== undefined : webSearch !== undefined
+  const toolsDone = skills !== undefined
   return {
     prompt: prompt?.value ?? '',
     promptDone: prompt?.closed ?? false,
     tools: {
       done: toolsDone,
-      mcpServerIds: mcp?.items ?? [],
-      ...(webSearch === undefined ? {} : { enableWebSearch: webSearch === 'true' })
+      mcpServerIds: mcp?.items ?? []
     },
     skills: { done: skills?.closed ?? false, skillIds: skills?.items ?? [] }
   }

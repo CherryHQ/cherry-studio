@@ -11,11 +11,9 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { messageService } from '@data/services/MessageService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
-import { topicService } from '@data/services/TopicService'
 import { conversationPartEvidence } from '@main/ai/messages/conversationEvidence'
 import { readConversation } from '@main/ai/messages/readConversation'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
@@ -23,8 +21,8 @@ import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { defangSystemReminderTags, sanitizeUntrustedText } from '@main/ai/untrustedContent'
 import { logFileOverlaps, parseLogFileName } from '@main/core/logger/logFileName'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import type { TemporaryMessage } from '@shared/ai/temporaryChat'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
-import type { Message } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
 import { clampSurrogateBoundary } from '@shared/utils/text'
@@ -56,7 +54,7 @@ const ERROR_FIELDS = [
   'cause'
 ] as const
 
-export type IncidentMessage = Message | AgentSessionMessageEntity
+export type IncidentMessage = TemporaryMessage | AgentSessionMessageEntity
 
 export function truncateText(text: string, limit: number): string {
   if (text.length <= limit) return text
@@ -121,9 +119,8 @@ export function incidentErrors(message: IncidentMessage): unknown[] {
   )
 }
 
-function conversationKind(incident: DoctorAgentIncident): 'agent' | 'temporary' | 'topic' {
-  if (isAgentSessionTopic(incident.topicId)) return 'agent'
-  return temporaryChatService.hasTopic(incident.topicId) ? 'temporary' : 'topic'
+function conversationKind(incident: DoctorAgentIncident): 'agent' | 'temporary' {
+  return isAgentSessionTopic(incident.topicId) ? 'agent' : 'temporary'
 }
 
 function compactPart(part: Parameters<typeof conversationPartEvidence>[0]): unknown {
@@ -149,7 +146,7 @@ function compactMessage(message: IncidentMessage): unknown {
   }
 }
 
-/** Where the failed message lives, which Agent or assistant produced it, and its errors. */
+/** Where the failed message lives, which Agent produced it, and its errors. */
 export function incidentOverview(incident: DoctorAgentIncident): unknown {
   const kind = conversationKind(incident)
   const conversationId = conversationIdOf(incident.topicId)
@@ -169,8 +166,6 @@ export function incidentOverview(incident: DoctorAgentIncident): unknown {
           configuration: agent.configuration
         }
       }
-    } else if (kind === 'topic') {
-      owner = { assistantId: topicService.getById(conversationId).assistantId }
     }
   } catch {
     owner = { missing: true }
@@ -186,7 +181,6 @@ export function incidentOverview(incident: DoctorAgentIncident): unknown {
 function precedingMessages(incident: DoctorAgentIncident, count: number): IncidentMessage[] {
   const conversationId = conversationIdOf(incident.topicId)
   const kind = conversationKind(incident)
-  if (kind === 'topic') return messageService.getPathToNode(incident.messageId, { last: count + 1 })
   if (kind === 'agent') {
     const { items } = agentSessionMessageService.listSessionMessages(conversationId, {
       messageId: incident.messageId,

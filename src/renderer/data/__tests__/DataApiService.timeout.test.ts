@@ -32,7 +32,7 @@ function delayedResponse(delay: number, data: unknown) {
 }
 
 describe('DataApiService local read timeouts', () => {
-  it.each(['/topics', '/topics/topic-1', '/topics/topic-1/messages'] as const)(
+  it.each(['/agent-sessions', '/agent-sessions/session-1', '/agent-sessions/session-1/messages'] as const)(
     'recovers a delayed %s response without discarding it at three seconds',
     async (path) => {
       const service = await createService()
@@ -48,9 +48,9 @@ describe('DataApiService local read timeouts', () => {
 
   it('does not start another IPC read while a slow response is still pending', async () => {
     const service = await createService()
-    delayedResponse(5000, { id: 'topic-1' })
+    delayedResponse(5000, { id: 'session-1' })
 
-    const result = expect(service.get('/topics/topic-1')).resolves.toEqual({ id: 'topic-1' })
+    const result = expect(service.get('/agent-sessions/session-1')).resolves.toEqual({ id: 'session-1' })
     await vi.advanceTimersByTimeAsync(4500)
     expect(request).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(7500)
@@ -60,7 +60,7 @@ describe('DataApiService local read timeouts', () => {
   it('rejects a persistently stalled read within the existing total retry budget', async () => {
     const service = await createService()
     request.mockImplementation(() => new Promise(() => {}))
-    const result = expect(service.get('/topics')).rejects.toMatchObject({ code: 'TIMEOUT' })
+    const result = expect(service.get('/agent-sessions')).rejects.toMatchObject({ code: 'TIMEOUT' })
 
     await vi.advanceTimersByTimeAsync(12000)
     await result
@@ -70,12 +70,12 @@ describe('DataApiService local read timeouts', () => {
 
   it('still retries a completed retryable error response', async () => {
     const service = await createService()
-    const error = DataApiErrorFactory.timeout('/topics', 3000)
+    const error = DataApiErrorFactory.timeout('/agent-sessions', 3000)
     request
       .mockImplementationOnce(async (req) => ({ id: req.id, status: error.status, error: error.toJSON() }))
       .mockImplementationOnce(async (req) => ({ id: req.id, status: 200, data: { items: [] } }))
 
-    const result = expect(service.get('/topics')).resolves.toEqual({ items: [] })
+    const result = expect(service.get('/agent-sessions')).resolves.toEqual({ items: [] })
     await vi.advanceTimersByTimeAsync(1000)
     await result
     expect(request).toHaveBeenCalledTimes(2)
@@ -83,7 +83,7 @@ describe('DataApiService local read timeouts', () => {
 
   it('shares the read deadline with retries of completed error responses', async () => {
     const service = await createService()
-    const error = DataApiErrorFactory.timeout('/topics', 3000)
+    const error = DataApiErrorFactory.timeout('/agent-sessions', 3000)
     request
       .mockImplementationOnce(
         (req) =>
@@ -93,7 +93,7 @@ describe('DataApiService local read timeouts', () => {
       )
       .mockImplementation(() => new Promise(() => {}))
 
-    const result = expect(service.get('/topics')).rejects.toMatchObject({ code: 'TIMEOUT' })
+    const result = expect(service.get('/agent-sessions')).rejects.toMatchObject({ code: 'TIMEOUT' })
     await vi.advanceTimersByTimeAsync(12000)
     await result
     expect(request).toHaveBeenCalledTimes(2)
@@ -104,18 +104,18 @@ describe('DataApiService local read timeouts', () => {
     service.configureRetry({ maxRetries: 0 })
     request.mockImplementation(() => new Promise(() => {}))
 
-    const result = expect(service.get('/topics')).rejects.toMatchObject({ code: 'TIMEOUT' })
+    const result = expect(service.get('/agent-sessions')).rejects.toMatchObject({ code: 'TIMEOUT' })
     await vi.advanceTimersByTimeAsync(3000)
     await result
     expect(request).toHaveBeenCalledTimes(1)
   })
 
-  it('returns a deleted topic error without retrying', async () => {
+  it('returns a deleted session error without retrying', async () => {
     const service = await createService()
-    const error = DataApiErrorFactory.notFound('Topic', 'deleted')
+    const error = DataApiErrorFactory.notFound('Session', 'deleted')
     request.mockImplementation(async (req) => ({ id: req.id, status: error.status, error: error.toJSON() }))
 
-    await expect(service.get('/topics/deleted')).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(service.get('/agent-sessions/deleted')).rejects.toMatchObject({ code: 'NOT_FOUND' })
     expect(request).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -124,12 +124,12 @@ describe('DataApiService local read timeouts', () => {
     'preserves fast %s requests and clears completed timeout timers',
     async (method) => {
       const service = await createService()
-      delayedResponse(100, { id: 'created-topic' })
+      delayedResponse(100, { id: 'created-session' })
 
       const response =
-        method === 'GET' ? service.get('/topics') : service.post('/topics', { body: { name: 'New topic' } })
+        method === 'GET' ? service.get('/agent-sessions') : service.post('/tags', { body: { name: 'New tag' } })
       const result = expect(response).resolves.toEqual({
-        id: 'created-topic'
+        id: 'created-session'
       })
       await vi.advanceTimersByTimeAsync(100)
       await result

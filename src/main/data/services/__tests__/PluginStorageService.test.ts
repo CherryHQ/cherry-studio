@@ -8,7 +8,6 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginEntityStateTable, pluginKvTable, pluginSecretTable } from '@data/db/schemas/pluginStorage'
-import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { vaultSecretTable } from '@data/db/schemas/vault'
@@ -44,16 +43,6 @@ function seedSession(id: string, opts?: { workspaceId?: string; deletedAt?: numb
       orderKey: 'a0',
       ...(opts?.deletedAt !== undefined ? { deletedAt: opts.deletedAt } : {})
     })
-    .onConflictDoNothing()
-    .run()
-}
-
-function seedTopic(id: string): void {
-  application
-    .get('DbService')
-    .getDb()
-    .insert(topicTable)
-    .values({ id, name: id, orderKey: 'a0' })
     .onConflictDoNothing()
     .run()
 }
@@ -282,9 +271,9 @@ describe('PluginStorageService', () => {
     })
 
     it('purges plugin data while preserving secrets unless includeSecrets is true', () => {
-      seedTopic('t1')
+      seedSession('s-purge')
       pluginStorageService.setKv(PLUGIN_A, 'k1', 1)
-      pluginStorageService.setEntity(PLUGIN_A, 'topic', 't1', 'ns', 'k1', 1)
+      pluginStorageService.setEntity(PLUGIN_A, 'session', 's-purge', 'ns', 'k1', 1)
       pluginStorageService.setSecret(PLUGIN_A, 'token', 'secret-value')
       pluginStorageService.setKv(PLUGIN_B, 'k1', 2)
 
@@ -294,7 +283,7 @@ describe('PluginStorageService', () => {
       // Default purgeForPlugin keeps secrets and does not touch other plugins
       pluginStorageService.purgeForPlugin(PLUGIN_A)
       expect(pluginStorageService.getKv(PLUGIN_A, 'k1')).toBeUndefined()
-      expect(pluginStorageService.getEntity(PLUGIN_A, 'topic', 't1', 'ns', 'k1')).toBeUndefined()
+      expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 's-purge', 'ns', 'k1')).toBeUndefined()
       expect(pluginStorageService.getSecret(PLUGIN_A, 'token')).toBe('secret-value')
       expect(pluginStorageService.getKv(PLUGIN_B, 'k1')?.value).toBe(2)
 
@@ -313,9 +302,9 @@ describe('PluginStorageService', () => {
     })
 
     it('cascades plugin deletion to kv, entity state, and secrets via foreign keys', () => {
-      seedTopic('t-cascade')
+      seedSession('s-cascade')
       pluginStorageService.setKv(PLUGIN_A, 'k1', 1)
-      pluginStorageService.setEntity(PLUGIN_A, 'topic', 't-cascade', 'ns', 'k1', 1)
+      pluginStorageService.setEntity(PLUGIN_A, 'session', 's-cascade', 'ns', 'k1', 1)
       pluginStorageService.setSecret(PLUGIN_A, 'token', 'secret-value')
       pluginStorageService.setKv(PLUGIN_B, 'k1', 2)
 
@@ -446,7 +435,7 @@ describe('PluginStorageService', () => {
         pluginStorageService.listByEntities(PLUGIN_A, 'model', [longCanonicalId], 'caps', 'override')[longCanonicalId]
       ).toHaveLength(1)
 
-      expect(() => pluginStorageService.getEntity(PLUGIN_A, 'topic', '', 'ns', 'k')).toThrowError(PluginError)
+      expect(() => pluginStorageService.getEntity(PLUGIN_A, 'session', '', 'ns', 'k')).toThrowError(PluginError)
 
       seedSession('sess-trash', { deletedAt: Date.now() })
       pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-trash', 'ns', 'k', { inTrash: true })

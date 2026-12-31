@@ -112,9 +112,9 @@ describe('searchHandlers', () => {
       await searchHandlers['/search/contents'].GET({
         query: {
           q: 'needle',
-          sources: ['topic-message'],
-          cursors: { 'topic-message': '200:message-1' },
-          filters: { 'topic-message': { topicId: 'topic-1' } },
+          sources: ['session-message'],
+          cursors: { 'session-message': '200:message-1' },
+          filters: { 'session-message': { sessionId: 'session-1' } },
           createdAtFrom: '2026-05-01T00:00:00.000Z',
           limitPerSource: CONTENT_SEARCH_MAX_LIMIT_PER_SOURCE
         }
@@ -122,9 +122,9 @@ describe('searchHandlers', () => {
 
       expect(contentSearchMock).toHaveBeenCalledWith({
         q: 'needle',
-        sources: ['topic-message'],
-        cursors: { 'topic-message': '200:message-1' },
-        filters: { 'topic-message': { topicId: 'topic-1' } },
+        sources: ['session-message'],
+        cursors: { 'session-message': '200:message-1' },
+        filters: { 'session-message': { sessionId: 'session-1' } },
         createdAtFrom: '2026-05-01T00:00:00.000Z',
         limitPerSource: CONTENT_SEARCH_MAX_LIMIT_PER_SOURCE
       })
@@ -153,7 +153,7 @@ describe('searchHandlers', () => {
         searchHandlers['/search/contents'].GET({
           query: {
             q: 'needle',
-            filters: { 'topic-message': { sessionId: 'session-1' } }
+            filters: { 'session-message': { topicId: 'topic-1' } }
           }
         } as never)
       ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
@@ -162,7 +162,7 @@ describe('searchHandlers', () => {
         searchHandlers['/search/contents'].GET({
           query: {
             q: 'needle',
-            cursors: { 'topic-message': '' }
+            cursors: { 'session-message': '' }
           }
         })
       ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })

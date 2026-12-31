@@ -17,6 +17,7 @@ import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
 import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
+import { importConversations } from '@main/ai/agents/importConversations'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
@@ -31,6 +32,7 @@ import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/strea
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
+import { translateService } from '@main/services/translate/translateService'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentAccount, LocalAgentConfiguration } from '@shared/ai/localAgent'
@@ -275,17 +277,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     const dispatchRequest: MainDispatchRequest = { ...request, interactionWindowId: senderId }
     return exposeAiStreamAdmission(() => application.get('AiStreamManager').dispatchCommand(dispatchRequest))
   },
-  'ai.stream.attach': async (request, { senderId }) => {
-    const wc = senderWebContents(senderId)
-    if (!wc) throw new Error('ai.stream.attach requires a managed window')
-    return application.get('AiStreamManager').attach(wc, request)
-  },
-  'ai.stream.detach': async (request, { senderId }) => {
-    // Best-effort: a gone window has no listener to remove, so a missing WebContents is a no-op.
-    const wc = senderWebContents(senderId)
-    if (wc) application.get('AiStreamManager').detach(wc, request)
-  },
   'ai.stream.abort': async ({ topicId }) => {
+    if (translateService.abort(topicId)) return
     await application.get('AiStreamManager').abortAndDrain(topicId, 'user-requested')
   },
 
@@ -321,9 +314,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
 
   // ── Tool calls — deferred output lookup + approval decisions. ──
   'ai.tool.get_result': readToolResult,
-  // The continuation dispatch streams to the caller window, so it needs that window's WebContents.
-  'ai.tool.respond_approval': (payload, { senderId }) =>
-    application.get('AiService').respondToolApproval(payload, senderWebContents(senderId)),
+  'ai.tool.respond_approval': (payload) => application.get('AiService').respondToolApproval(payload),
 
   // ── Agent creation + session warm-connection lifecycle. ──
   'ai.local_agents.select_session_model': ({ sessionId, modelId }) =>
@@ -445,6 +436,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }
     return agent
   },
+  'ai.agent.import_conversations': (input) => importConversations(input),
   'ai.agent.preview_config_change': async ({ approvalId }) => previewAgentConfigChange(approvalId),
   'ai.agent.restore': async ({ agentId, launchSettings }) => {
     try {
@@ -559,6 +551,35 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, reason, { reason })
     }
   },
+  'ai.agent.session.multi_fork.start': async (input, { senderId }) =>
+    exposeAiStreamAdmission(async () => {
+      try {
+        const handle = await application.get('AgentSessionRuntimeService').startMultiModelForkRun({
+          ...input,
+          onEvent: (event) => {
+            if (!senderId) return
+            const wc = senderWebContents(senderId)
+            if (!wc || wc.isDestroyed()) return
+            application.get('IpcApiService').send(senderId, 'ai.agent.session.multi_fork.event', event)
+          }
+        })
+        return handle.snapshot()
+      } catch (error) {
+        if (error instanceof AgentSessionForkError || error instanceof AgentSessionForkSourceError) {
+          const reason = isAgentSessionForkFailureReason(error.reason) ? error.reason : 'operation_failed'
+          throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, reason, { reason })
+        }
+        throw error
+      }
+    }),
+  'ai.agent.session.multi_fork.get': async ({ runId }) =>
+    application.get('AgentSessionRuntimeService').getMultiModelForkRun(runId) ?? null,
+  'ai.agent.session.multi_fork.list': async ({ sourceSessionId }) =>
+    application.get('AgentSessionRuntimeService').listMultiModelForkRuns(sourceSessionId),
+  'ai.agent.session.multi_fork.cancel_branch': ({ runId, target }) =>
+    application.get('AgentSessionRuntimeService').cancelMultiModelForkBranch(runId, target),
+  'ai.agent.session.multi_fork.cancel': ({ runId }) =>
+    application.get('AgentSessionRuntimeService').cancelMultiModelForkRun(runId),
   'ai.agent.workspace.register': async ({ path, name, icon }) =>
     application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name, icon }),
   'ai.agent.workspace.get_create_defaults': () =>
@@ -657,8 +678,5 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.temporary_topic.create': async (dto) => temporaryChatService.createTopic(dto),
   'ai.temporary_topic.delete': async ({ id }) => {
     temporaryChatService.deleteTopic(id)
-  },
-  'ai.temporary_topic.persist': async ({ id }) => {
-    temporaryChatService.persist(id)
   }
 }

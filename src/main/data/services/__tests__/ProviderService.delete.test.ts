@@ -22,14 +22,12 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { PreferenceService } from '@data/PreferenceService'
 import { agentProviderService } from '@data/services/AgentProviderService'
-import { assistantDataService } from '@data/services/AssistantService'
 import { pinService } from '@data/services/PinService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/services/utils/orderKey'
 import { ErrorCode } from '@shared/data/api/errors'
 import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
-import { type Assistant, DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
 import type { Pin } from '@shared/data/types/pin'
 import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
@@ -523,8 +521,8 @@ describe('ProviderService.delete — preset protection boundary', () => {
     expect(() => providerService.delete('does-not-exist')).toThrow(/not found/i)
   })
 
-  it('clears only assistant compression models owned by the deleted provider', async () => {
-    const assistants: Assistant[] = []
+  it('clears only agent compression models owned by the deleted provider', async () => {
+    const agentIds: string[] = []
     for (const [providerId, orderKey] of [
       ['openai', 'a0'],
       ['openai-work', 'a1']
@@ -538,18 +536,27 @@ describe('ProviderService.delete — preset protection boundary', () => {
         presetModelId: 'gpt-4o',
         orderKey: 'a0'
       })
-      assistants.push(
-        assistantDataService.create({
-          name: providerId,
-          settings: { ...DEFAULT_ASSISTANT_SETTINGS, contextSettings: { compress: { modelId } } }
-        })
-      )
+      const agentId = `agent-compress-${providerId}`
+      await dbh.db.insert(agentTable).values({
+        id: agentId,
+        name: providerId,
+        type: 'pi-durable',
+        instructions: '',
+        model: modelId,
+        configuration: { context_settings: { compress: { modelId } } },
+        orderKey
+      })
+      agentIds.push(agentId)
     }
 
     providerService.delete('openai-work')
 
     expect(
-      assistants.map(({ id }) => assistantDataService.getById(id).settings.contextSettings?.compress?.modelId)
+      agentIds.map((id) => {
+        const row = dbh.db.select().from(agentTable).where(eq(agentTable.id, id)).get()
+        return (row?.configuration as { context_settings?: { compress?: { modelId?: string | null } } } | undefined)
+          ?.context_settings?.compress?.modelId
+      })
     ).toEqual(['openai::gpt-4o', null])
   })
 

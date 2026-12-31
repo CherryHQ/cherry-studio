@@ -3,13 +3,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { loggerService } from '@logger'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
-import type { Message } from '@shared/data/types/message'
+import type { MessageStatus } from '@shared/data/types/message'
 
 import { historyPageLayout, keepHistoryPageLayout } from './historyPageLayout'
 
 const logger = loggerService.withContext('historyRows')
 
-type Row = Pick<Message, 'id' | 'status'>
+type Row = { id: string; status: MessageStatus }
 export type HistorySlot = { page: number; item: number; sibling?: number }
 type HistoryRead = 'written' | 'pending' | 'not-found'
 type Read = { newer?: Promise<HistoryRead> }

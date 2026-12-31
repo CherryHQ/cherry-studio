@@ -50,6 +50,17 @@
       "@cherrystudio/ai-sdk-provider": ["./packages/ai-sdk-provider/src"],
       "@cherrystudio/ai-sdk-provider/*": ["./packages/ai-sdk-provider/src/*"],
       "@cherrystudio/cherry-avatar": ["./packages/cherry-avatar/src/index.ts"],
+      "@cherrystudio/model-runtime": ["./packages/model-runtime/src/index.ts"],
+      "@cherrystudio/model-runtime/host": ["./packages/model-runtime/src/host.ts"],
+      "@cherrystudio/model-runtime/errors": ["./packages/model-runtime/src/errors.ts"],
+      "@cherrystudio/model-runtime/usage": ["./packages/model-runtime/src/usage.ts"],
+      "@cherrystudio/model-runtime/tools": ["./packages/model-runtime/src/tools.ts"],
+      "@cherrystudio/model-runtime/wire": ["./packages/model-runtime/src/wire.ts"],
+      "@cherrystudio/model-runtime/middlewares": ["./packages/model-runtime/src/middlewares.ts"],
+      "@cherrystudio/model-runtime/providers": ["./packages/model-runtime/src/providers.ts"],
+      "@cherrystudio/model-runtime/types": ["./packages/model-runtime/src/types.ts"],
+      "@cherrystudio/model-runtime/retry": ["./packages/model-runtime/src/retry.ts"],
+      "@cherrystudio/model-runtime/runtime": ["./packages/model-runtime/src/runtime.ts"],
       "@test-helpers/*": ["./tests/helpers/*"],
       "@test-mocks/*": ["./tests/__mocks__/*"],
       "@cherrystudio/web-search": ["./packages/web-search/src/index.ts"],
@@ -90,6 +101,7 @@
     "packages/aiCore/src/**/*",
     "packages/ai-sdk-provider/src/**/*",
     "packages/cherry-avatar/src/**/*",
+    "packages/model-runtime/src/**/*",
     "src/shared/**/*",
     "tests/__mocks__/**/*",
     "tests/helpers/**/*",
@@ -102,5 +114,10 @@
     "plugins/*/src/contract/**/*",
     "plugins/*/src/server/**/*"
   ],
-  "exclude": ["packages/aiCore/src/**/__tests__", "packages/aiCore/test_utils", "tests/helpers/renderer/**/*"]
+  "exclude": [
+    "packages/aiCore/src/**/__tests__",
+    "packages/aiCore/test_utils",
+    "packages/model-runtime/src/**/__tests__",
+    "tests/helpers/renderer/**/*"
+  ]
 }

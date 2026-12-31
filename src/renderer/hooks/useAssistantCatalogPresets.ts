@@ -1,7 +1,5 @@
 import { readTextFile } from '@renderer/utils/file'
 import { matchesPinyinInitials } from '@renderer/utils/pinyin'
-import type { CreateAssistantDto } from '@shared/data/api/schemas/assistants'
-import { createUniqueModelId } from '@shared/data/types/model'
 
 import { useBundledCatalog } from './useBundledCatalog'
 
@@ -123,25 +121,6 @@ export function filterAssistantCatalogPresets(
 
 export function getAssistantPresetCatalogKey(preset: Pick<AssistantCatalogPreset, 'id'>) {
   return preset.id
-}
-
-export function toCreateAssistantDtoFromCatalogPreset(preset: AssistantCatalogPreset): CreateAssistantDto {
-  const dto: CreateAssistantDto = {
-    name: preset.name.trim(),
-    prompt: preset.prompt?.trim() || ''
-  }
-
-  const description = preset.description?.trim()
-  if (description) dto.description = description
-
-  const emoji = preset.emoji?.trim()
-  if (emoji) dto.emoji = emoji
-
-  if (preset.defaultModel?.provider && preset.defaultModel.id) {
-    dto.modelId = createUniqueModelId(preset.defaultModel.provider, preset.defaultModel.id)
-  }
-
-  return dto
 }
 
 async function loadCatalogPresets(resourcesPath: string, language: string) {

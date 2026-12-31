@@ -4,19 +4,23 @@ import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  readChatDraftCache,
-  getChatDraftCacheKey,
-  writeChatDraftCache
-} from '@renderer/components/composer/variants/chat/chatDraftCache'
+  getAgentDraftCacheKey,
+  readAgentDraftCache,
+  writeAgentDraftCache
+} from '@renderer/components/composer/variants/agent/agentDraftCache'
 import type { Tab } from '@renderer/hooks/tab'
 import { composerDraftService } from '@renderer/services/ComposerDraftService'
 
 import { SubWindowControls } from '../SubWindowControls'
 
+const DRAFT_SCOPE = { workspaceKey: '', agentId: '' }
+const sessionKey = (sessionId: string) => getAgentDraftCacheKey(sessionId)
+const readDraft = (sessionId: string) => readAgentDraftCache(sessionKey(sessionId), DRAFT_SCOPE)
+
 const tab: Tab = {
   id: 'detached-tab-1',
   type: 'route',
-  url: '/app/chat?topicId=topic-1',
+  url: '/app/agents?sessionId=session-1',
   title: 'Daily Standup',
   icon: 'emoji:🤖'
 }
@@ -87,8 +91,8 @@ describe('SubWindowControls', () => {
   })
 
   it('keeps the draft and detached window when returning is cancelled', () => {
-    const draft = { ...readChatDraftCache('topic-1'), text: 'Unsent child-window draft' }
-    writeChatDraftCache('topic-1', draft)
+    const draft = { ...readDraft('session-1'), text: 'Unsent child-window draft' }
+    writeAgentDraftCache(sessionKey('session-1'), draft)
     render(<SubWindowControls />)
 
     fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
@@ -98,18 +102,17 @@ describe('SubWindowControls', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(mocks.request).not.toHaveBeenCalled()
-    expect(readChatDraftCache('topic-1')).toEqual(draft)
+    expect(readDraft('session-1')).toEqual(draft)
   })
 
   it.each([
     { text: 'Unsent draft' },
     { files: [{ name: 'draft.pdf', path: '/tmp/draft.pdf' }] },
     { tokens: [{ id: 'quote-1', kind: 'quote', label: 'Quote', index: 0, textOffset: 0 }] },
-    { knowledgeBaseIds: ['knowledge-1'] },
-    { mentionedModelIds: ['provider::model'] }
+    { knowledgeBaseIds: ['knowledge-1'] }
   ])('requires explicit discard before returning with draft content %o', (content) => {
-    writeChatDraftCache('topic-1', { ...readChatDraftCache('topic-1'), ...content } as Parameters<
-      typeof writeChatDraftCache
+    writeAgentDraftCache(sessionKey('session-1'), { ...readDraft('session-1'), ...content } as Parameters<
+      typeof writeAgentDraftCache
     >[1])
     render(<SubWindowControls />)
 
@@ -124,12 +127,12 @@ describe('SubWindowControls', () => {
 
   it('requires confirmation for a temporary edit even after the ordinary draft expires', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
-    writeChatDraftCache('topic-1', { ...readChatDraftCache('topic-1'), text: 'Unsent draft' })
-    const release = composerDraftService.protectEdit(getChatDraftCacheKey('topic-1'))
+    writeAgentDraftCache(sessionKey('session-1'), { ...readDraft('session-1'), text: 'Unsent draft' })
+    const release = composerDraftService.protectEdit(sessionKey('session-1'))
     try {
       render(<SubWindowControls />)
       clock.mockReturnValue(1000 + 25 * 60 * 60 * 1000)
-      expect(readChatDraftCache('topic-1').text).toBe('')
+      expect(readDraft('session-1').text).toBe('')
       fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
       expect(screen.getByRole('dialog')).toBeInTheDocument()
       expect(mocks.request).not.toHaveBeenCalled()
@@ -141,20 +144,20 @@ describe('SubWindowControls', () => {
     }
   })
 
-  it('returns immediately when only another topic has a draft', () => {
-    writeChatDraftCache('other-topic', { ...readChatDraftCache('other-topic'), text: 'Other draft' })
+  it('returns immediately when only another session has a draft', () => {
+    writeAgentDraftCache(sessionKey('other-session'), { ...readDraft('other-session'), text: 'Other draft' })
     render(<SubWindowControls />)
 
     fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(mocks.request).toHaveBeenCalledExactlyOnceWith('tab.attach', tab)
-    expect(readChatDraftCache('other-topic').text).toBe('Other draft')
+    expect(readDraft('other-session').text).toBe('Other draft')
   })
 
   it('preserves the local draft when returning fails after confirmation', async () => {
-    const draft = { ...readChatDraftCache('topic-1'), text: 'Keep after IPC failure' }
-    writeChatDraftCache('topic-1', draft)
+    const draft = { ...readDraft('session-1'), text: 'Keep after IPC failure' }
+    writeAgentDraftCache(sessionKey('session-1'), draft)
     mocks.request.mockRejectedValueOnce(new Error('Main window unavailable'))
     render(<SubWindowControls />)
 
@@ -163,7 +166,7 @@ describe('SubWindowControls', () => {
       fireEvent.click(screen.getByRole('button', { name: 'common.discard_changes' }))
     })
 
-    expect(readChatDraftCache('topic-1')).toEqual(draft)
+    expect(readDraft('session-1')).toEqual(draft)
     fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })

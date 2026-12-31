@@ -2,16 +2,18 @@ import { readFile, writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-import { type BranchMessagesResponse, MessageSchema } from '@shared/data/types/message'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  readSessionMessages
+} from '../helpers/chat'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function dragDropPasteAttachments(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -85,59 +87,22 @@ export async function dragDropPasteAttachments(app: RegressionApp, page: Page, t
       { providerId, modelId: server.modelId }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp33-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp33-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: createUniqueModelId(providerId, server.modelId)
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, { agentId: agent.id, name: topicName })
+    const sessionId = session.id
 
-    const readMessages = async () => {
-      const response = await page.evaluate(
-        (topicId) =>
-          window.api.dataApi.request({
-            id: 'mp33-read',
-            method: 'GET',
-            path: `/topics/${topicId}/messages`
-          }),
-        topicId
-      )
-      expect(response.status).toBe(200)
-      const branch = response.data as BranchMessagesResponse
-      expect(branch.nextCursor).toBeUndefined()
-      return branch.items.map(({ message }) => MessageSchema.parse(message))
-    }
+    const readMessages = () => readSessionMessages(page, sessionId)
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    await expect(chat).toBeVisible({ timeout: 30_000 })
-    const assistantRow = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(assistantRow).toBeVisible({ timeout: 30_000 })
-    await assistantRow.hover()
-    const expandButton = assistantRow.getByRole('button', { name: 'Expand', exact: true })
-    if (await expandButton.isVisible().catch(() => false)) await expandButton.click()
-    const topicRow = chat.getByTestId('topic-list-row').filter({ hasText: topicName })
-    await expect(topicRow).toBeVisible({ timeout: 30_000 })
-    await topicRow.click()
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId,
+      sessionName: topicName
+    })
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
     const composer = chat.locator('[data-ui~="chat.composer"]')
     const editor = composer.locator('[contenteditable="true"]').first()
@@ -262,25 +227,18 @@ export async function dragDropPasteAttachments(app: RegressionApp, page: Page, t
     }
   } finally {
     await server.close()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
+      async ({ providerId, preferences }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': preferences.namingEnabled,
           'menu.presentation_mode': preferences.menuMode,
           'chat.input.paste_long_text_as_file': preferences.pasteEnabled,
           'chat.input.paste_long_text_threshold': preferences.pasteThreshold
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({ id: 'mp33-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { assistantId, providerId, preferences }
+      { providerId, preferences }
     )
   }
 }

@@ -14,7 +14,7 @@ test(...caseDefinition('APP-01'), async ({ mainWindow: page }) => {
   await expect(page.getByRole('button', { name: 'Go Back', exact: true })).toBeVisible({ timeout: 30_000 })
   await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible()
 
-  await selectSidebarApp(page, 'Chat')
+  await selectSidebarApp(page, 'Work')
   await page.getByRole('button', { name: 'Mini Apps', exact: true }).last().click()
   await miniApp.click()
   await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible({ timeout: 30_000 })
@@ -43,7 +43,7 @@ test(...caseDefinition('N-01'), async ({ app, mainWindow }) => {
     )
   }
 
-  await selectSidebarApp(page, 'Chat')
+  await selectSidebarApp(page, 'Work')
   await openLaunchpad(page)
   await page.locator('button').filter({ hasText: 'Notes' }).last().click()
   await page.getByText('Cherry Regression Note 31415', { exact: true }).click()

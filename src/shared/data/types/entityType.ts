@@ -26,8 +26,6 @@ import { UniqueModelIdSchema } from './model'
  *   of schema-level cross-field validation.
  */
 const ENTITY_TYPE_VALUES = [
-  'assistant',
-  'topic',
   'model',
   'agent',
   'knowledge',
@@ -47,11 +45,10 @@ export type EntityType = ProtocolEntityType
 /**
  * Canonical ID schema for any entity referenced polymorphically
  * (entity_tag, pin, group, ...). Accepts:
- * - UUID v4 — current default for assistant / topic / group / pin tables
- *   (`uuidPrimaryKey()` helper)
+ * - UUID v4 — current default for group / pin tables (`uuidPrimaryKey()` helper)
  * - UUID v5 — deterministic IDs generated for migrated agents and sessions
  * - UUID v7 — used by tables that benefit from time-ordered inserts
- *   (`uuidPrimaryKeyOrdered()` helper);
+ *   (`uuidPrimaryKeyOrdered()` helper)
  * - UniqueModelId — `providerId::modelId` composite for model pins
  * - Built-in Agent id — the fixed `cherry-support` slug (not a UUID)
  *

@@ -31,7 +31,7 @@ export const DOCTOR_TOOL_NAMES = [
 
 export type DoctorToolName = (typeof DOCTOR_TOOL_NAMES)[number]
 
-export const WORKSPACE_HOST_TOOL_NAMES = ['create_agent', 'create_assistant', 'update_agent'] as const
+export const WORKSPACE_HOST_TOOL_NAMES = ['create_agent', 'update_agent'] as const
 
 export type WorkspaceHostToolName = (typeof WORKSPACE_HOST_TOOL_NAMES)[number]
 

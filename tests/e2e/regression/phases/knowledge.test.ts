@@ -5,7 +5,6 @@ import { createServer } from 'node:http'
 import { basename, dirname, extname, join } from 'node:path'
 
 import type { KnowledgeBaseListResponse, KnowledgeItemListResponse } from '@shared/data/api/schemas/knowledges'
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { GroupSchema } from '@shared/data/types/group'
 import {
   type KnowledgeBase,
@@ -24,13 +23,15 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import { expect, test } from '../fixture'
+import { customAssistantName, ensureCustomAssistant, linkAssistantKnowledge } from '../helpers/assistants'
 import {
-  customAssistantName,
-  ensureCustomAssistant,
-  linkAssistantKnowledge,
-  openAssistantEditor
-} from '../helpers/assistants'
-import { submitChatMarker } from '../helpers/chat'
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  findAgentGroupHeader,
+  openRegressionSessionInSidebar,
+  submitChatMarker
+} from '../helpers/chat'
 import { EMBEDDING_PROVIDER, ensureEmbeddingProvider, ensureKnowledgeBase, knowledgeName } from '../helpers/knowledge'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
@@ -81,7 +82,9 @@ test(...caseDefinition('K-01'), async ({ app, mainWindow }) => {
 
   await test.step('Query the persisted knowledge base and verify the answer and citations', async () => {
     await ensureCustomAssistant(app, page)
-    await openAssistantEditor(page, customAssistantName(app))
+    const customGroup = findAgentGroupHeader(page.locator('[data-ui~="agent.view"]:visible'), customAssistantName(app))
+    await customGroup.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Edit Agent', exact: true }).click()
     await linkAssistantKnowledge(page, knowledgeName(app))
 
     const sendQuestion = async () => {
@@ -966,18 +969,23 @@ test(...caseDefinition('MP-66'), async ({ app, mainWindow }, testInfo) => {
     })
     const chatProviderId = await ensureCustomChatProvider(app, page)
     await closeSettings(page)
-    const assistant = await page.evaluate(
-      (body) => window.api.dataApi.request({ id: 'mp66-assistant', method: 'POST', path: '/assistants', body }),
-      { name: assistantName, modelId: createUniqueModelId(chatProviderId, app.config.customProvider.chatModel) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
+    const modelId = createUniqueModelId(chatProviderId, app.config.customProvider.chatModel)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: modelId })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: app.resourceName('MP-66 session'),
+      model: modelId
+    })
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const assistantRow = page.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await assistantRow.hover()
-    await assistantRow.getByRole('button', { name: 'New Chat', exact: true }).click()
-    await openAssistantEditor(page, assistantName)
+    const { view: agentView } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: session.id,
+      sessionName: session.name
+    })
+    const assistantRow = findAgentGroupHeader(agentView, assistantName)
+    await assistantRow.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Edit Agent', exact: true }).click()
     await linkAssistantKnowledge(page, name)
     await page
       .locator('[data-ui~="chat.composer"] [contenteditable="true"]')
@@ -988,7 +996,7 @@ test(...caseDefinition('MP-66'), async ({ app, mainWindow }, testInfo) => {
     await quickPanel.getByText('Retrieve from Knowledge Base', { exact: true }).click()
     await quickPanel.getByText(name, { exact: true }).click()
     await page.keyboard.press('Escape')
-    const messageId = await submitChatMarker(page, 'canary-seven', false)
+    const messageId = await submitChatMarker(page, 'canary-seven', false, session.id)
     const response = page.locator(`[data-ui~="chat.message"][data-message-id="${messageId}"]`)
     await expect(response.getByText(/\d+ citations?/i)).toBeVisible()
     await expect(response).toContainText('mp66-ground-truth.md')
@@ -1005,12 +1013,7 @@ test(...caseDefinition('MP-66'), async ({ app, mainWindow }, testInfo) => {
     const cleanupErrors: unknown[] = []
     if (assistantId) {
       try {
-        const removed = (await page.evaluate(
-          (assistantId) =>
-            window.api.ipcApi.request('trash.assistant.delete_permanently', { assistantId, deleteTopics: true }),
-          assistantId
-        )) as IpcResult<{ deleted: boolean }>
-        expect(removed.ok && removed.data.deleted, 'MP-66 removes its assistant and conversations').toBe(true)
+        await deleteRegressionAgentPermanently(page, assistantId)
       } catch (error) {
         cleanupErrors.push(error)
       }

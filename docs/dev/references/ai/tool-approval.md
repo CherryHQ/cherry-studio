@@ -5,7 +5,6 @@ sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/ai/agentSession/RootMessageProjection.ts
   - src/main/ipc/handlers/ai.ts
-  - src/renderer/pages/home/hooks/useToolApprovalBridge.ts
   - src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts
   - src/renderer/pages/extensions/mcp/McpSettings.tsx
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts

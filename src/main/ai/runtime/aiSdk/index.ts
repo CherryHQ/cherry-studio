@@ -27,3 +27,5 @@ export {
   resolveModelRetryPolicy,
   type RetryPolicy
 } from './retry/retryPolicy'
+export { runSingleStepStream, type SingleStepStreamParams } from './runSingleStepStream'
+export { runSingleStepText, type SingleStepTextParams } from './runSingleStepText'

@@ -1413,7 +1413,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           next.signature !== this.desktop!.snapshot.signature ||
           (input.reasoningEffort ?? 'default') !== (this.input.reasoningEffort ?? 'default') ||
           (input.serviceTier ?? 'standard') !== (this.input.serviceTier ?? 'standard') ||
-          Boolean(input.fastMode) !== Boolean(this.input.fastMode)
+          Boolean(input.fastMode) !== Boolean(this.input.fastMode) ||
+          input.temperature !== this.input.temperature ||
+          input.topP !== this.input.topP ||
+          input.maxOutputTokens !== this.input.maxOutputTokens ||
+          input.reasoningSummary !== this.input.reasoningSummary
         )
           return 'rebuild'
         // Recovery treats an absent headless flag as unattended, so persist an explicit false too.

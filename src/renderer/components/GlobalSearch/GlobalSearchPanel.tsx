@@ -32,7 +32,6 @@ import {
 import { useTabs } from '@renderer/hooks/tab'
 import { useConversationNavigation } from '@renderer/hooks/useConversationNavigation'
 import { useMinimalModePreference } from '@renderer/hooks/useMinimalMode'
-import { mapApiTopicToRendererTopic } from '@renderer/hooks/useTopic'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { emitResourceListReveal } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
@@ -48,7 +47,6 @@ import {
   getGlobalSearchRecentEntryId,
   type GlobalMessageSearchPanelItem,
   type GlobalMessageSearchResult,
-  type GlobalMessageSearchSourceFilter,
   type GlobalSearchFilter,
   type GlobalSearchPanelGroup,
   type GlobalSearchPanelGroupFooter,
@@ -66,9 +64,7 @@ import {
 } from './GlobalSearchResults'
 import type {
   GlobalSearchAgentSessionMessageSelectionPayload,
-  GlobalSearchAgentSessionSelectionPayload,
-  GlobalSearchTopicMessageSelectionPayload,
-  GlobalSearchTopicSelectionPayload
+  GlobalSearchAgentSessionSelectionPayload
 } from './globalSearchSelectionEvents'
 import {
   getGlobalSearchFooterItemId,
@@ -100,9 +96,7 @@ type GlobalSearchScope = 'all' | 'messages'
 // listbox id that the search input references via `aria-controls`.
 const GLOBAL_SEARCH_LISTBOX_ID = 'global-search-listbox'
 
-const SEARCH_FILTERS: Exclude<GlobalSearchFilter, 'all'>[] = ['topic', 'session', 'assistant', 'agent', 'knowledge']
-const MINIMAL_SEARCH_FILTERS = SEARCH_FILTERS.filter((filter) => filter !== 'assistant' && filter !== 'topic')
-const MESSAGE_SOURCE_FILTER_BUTTONS: Exclude<GlobalMessageSearchSourceFilter, 'all'>[] = ['topic', 'session']
+const SEARCH_FILTERS: Exclude<GlobalSearchFilter, 'all'>[] = ['session', 'agent', 'knowledge']
 const SEARCH_SCOPE_CONTROL_CLASS_NAME =
   'h-7 shrink-0 border-border-subtle bg-muted/40 p-0.5 [&_[role=radio]]:h-6 [&_[role=radio]]:px-2 [&_[role=radio]]:text-xs [&_[role=radio]]:leading-none'
 const logger = loggerService.withContext('GlobalSearchPanel')
@@ -110,16 +104,9 @@ const RECENT_ITEMS_REFRESH_THROTTLE_MS = 60 * 1000 // 1 minute throttle
 const recentRefreshCacheKey = (id: string) => `global-search:recent-refresh:${id}`
 const FILTER_LABEL_KEYS: Record<GlobalSearchFilter, string> = {
   all: 'globalSearch.filters.all',
-  topic: 'globalSearch.filters.topic',
   session: 'globalSearch.filters.session',
-  assistant: 'globalSearch.filters.assistant',
   agent: 'globalSearch.filters.agent',
   knowledge: 'globalSearch.filters.knowledge'
-}
-const MESSAGE_SOURCE_FILTER_LABEL_KEYS: Record<GlobalMessageSearchSourceFilter, string> = {
-  all: 'globalSearch.messageSearch.sources.all',
-  topic: 'globalSearch.messageSearch.sources.topic',
-  session: 'globalSearch.messageSearch.sources.session'
 }
 const TIME_FILTERS: GlobalSearchTimeFilter[] = ['any', 'today', 'week', 'month', 'quarter']
 const TIME_FILTER_LABEL_KEYS: Record<GlobalSearchTimeFilter, string> = {
@@ -142,20 +129,8 @@ function getTimeFilterAriaLabelKey(mode: GlobalSearchPanelMode) {
   return mode === 'message-search' ? 'globalSearch.timeFilters.messageLabel' : 'globalSearch.timeFilters.label'
 }
 
-function getMessageSourceFilterLabelKey(filter: GlobalMessageSearchSourceFilter) {
-  return MESSAGE_SOURCE_FILTER_LABEL_KEYS[filter]
-}
-
-function getAssistantTargetId(target: EntitySearchItem['target']) {
-  return 'assistantId' in target && typeof target.assistantId === 'string' ? target.assistantId : undefined
-}
-
 function getAgentTargetId(target: EntitySearchItem['target']) {
   return 'agentId' in target && typeof target.agentId === 'string' ? target.agentId : undefined
-}
-
-function getTopicTargetId(target: EntitySearchItem['target']) {
-  return 'topicId' in target && typeof target.topicId === 'string' ? target.topicId : undefined
 }
 
 function getSessionTargetId(target: EntitySearchItem['target']) {
@@ -166,29 +141,13 @@ function getKnowledgeBaseTargetId(target: EntitySearchItem['target']) {
   return 'knowledgeBaseId' in target && typeof target.knowledgeBaseId === 'string' ? target.knowledgeBaseId : undefined
 }
 
-type GlobalSearchMessageJumpTarget =
-  | {
-      sourceType: 'topic'
-      topicId: string
-      messageId: string
-    }
-  | {
-      sourceType: 'session'
-      sessionId: string
-      messageId: string
-    }
+type GlobalSearchMessageJumpTarget = {
+  sessionId: string
+  messageId: string
+}
 
 function getMessageSearchResultJumpTarget(result: GlobalMessageSearchResult): GlobalSearchMessageJumpTarget {
-  if (result.sourceType === 'topic') {
-    return {
-      sourceType: 'topic',
-      topicId: result.topicId,
-      messageId: result.messageId
-    }
-  }
-
   return {
-    sourceType: 'session',
     sessionId: result.sessionId,
     messageId: result.messageId
   }
@@ -198,16 +157,7 @@ function getPreviewMessageJumpTarget(
   target: GlobalSearchMessagePreviewTarget,
   messageId: string
 ): GlobalSearchMessageJumpTarget {
-  if (target.sourceType === 'topic') {
-    return {
-      sourceType: 'topic',
-      topicId: target.topicId,
-      messageId
-    }
-  }
-
   return {
-    sourceType: 'session',
     sessionId: target.sessionId,
     messageId
   }
@@ -314,7 +264,6 @@ function TimeFilterDropdown({
 export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const { t, i18n } = useTranslation()
   const { activeTab, openTab, replaceActiveRoute, setActiveTab, tabs, updateTab } = useTabs()
-  const chatNav = useConversationNavigation('assistants')
   const agentNav = useConversationNavigation('agents')
   const invalidateCache = useInvalidateCache()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -324,7 +273,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const [panelMode, setPanelMode] = useState<GlobalSearchPanelMode>('search')
   const [filter, setFilter] = useState<GlobalSearchFilter>('all')
   const [timeFilter, setTimeFilter] = useState<GlobalSearchTimeFilter>('any')
-  const [messageSourceFilter, setMessageSourceFilter] = useState<GlobalMessageSearchSourceFilter>('all')
   const [expandedSearchGroupIds, setExpandedSearchGroupIds] = useState<ReadonlySet<GlobalSearchPanelGroup['id']>>(
     () => new Set()
   )
@@ -346,7 +294,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const sanitizedRecentItems = useMemo(() => sanitizeGlobalSearchRecentEntries(recentItems ?? []), [recentItems])
   const minimal = useMinimalModePreference()
   const placeholder = t(minimal ? 'common.search' : 'globalSearch.placeholder')
-  const searchFilters = (minimal ? MINIMAL_SEARCH_FILTERS : SEARCH_FILTERS).map((filter) => ({
+  const searchFilters = SEARCH_FILTERS.map((filter) => ({
     filter,
     label: t(getFilterLabelKey(filter, minimal))
   }))
@@ -378,9 +326,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     deferredQuery,
     expandedMessageParentIds,
     expandedSearchGroupIds,
-    filter: minimal && (filter === 'topic' || filter === 'assistant') ? 'all' : filter,
-    messageSourceFilter: minimal ? 'session' : messageSourceFilter,
-    minimal,
+    filter,
     panelMode,
     recentItems: displayedRecentItems,
     timeFilter
@@ -420,7 +366,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   }, [recentItems, sanitizedRecentItems, setRecentItems])
 
   // On open: best-effort refresh of up to GLOBAL_SEARCH_DISPLAY_RECENT_LIMIT
-  // recent topic/session titles. Persisted snapshots may carry stale titles
+  // recent session titles. Persisted snapshots may carry stale titles
   // when the entity was renamed after the last visit; a single parallel
   // fetch per id corrects the snapshot in place. Failures (deleted entity,
   // network) silently fall back to the cached title. Runs once per mount
@@ -428,7 +374,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   // latest snapshot when the fetch resolves, so the effect doesn't re-run.
   useEffect(() => {
     const display = getDisplayGlobalSearchRecentEntries(displayedRecentItems)
-    type Refreshable = Extract<GlobalSearchRecentEntry, { kind: 'topic' | 'session' }>
+    type Refreshable = Extract<GlobalSearchRecentEntry, { kind: 'session' }>
     const refreshable: Refreshable[] = display.flatMap((entry): Refreshable[] => {
       if (entry.kind === 'route') return []
       return [entry]
@@ -449,9 +395,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         // after a fetch resolves (success or empty-name) so retries aren't
         // blocked for an entry we never actually refreshed.
         try {
-          const fetched = await dataApiService.get(
-            entry.kind === 'topic' ? `/topics/${entry.topicId}` : `/agent-sessions/${entry.sessionId}`
-          )
+          const fetched = await dataApiService.get(`/agent-sessions/${entry.sessionId}`)
           const name = (fetched as { name?: string })?.name?.trim()
           if (name) {
             cacheService.setCasual(recentRefreshCacheKey(refreshKey), true, RECENT_ITEMS_REFRESH_THROTTLE_MS)
@@ -508,36 +452,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     setMessagePreviewTarget(null)
   }, [])
 
-  const openTopic = useCallback(
-    async (topicId: string) => {
-      const apiTopic = await dataApiService.get(`/topics/${topicId}`)
-      const topic = mapApiTopicToRendererTopic(apiTopic)
-      const targetTabId = chatNav.navigateToConversation(topic.id)
-      if (!targetTabId) {
-        logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC, topicId })
-        onClose()
-        return
-      }
-      emitResourceListReveal({ source: 'assistants', tabId: targetTabId })
-      window.requestAnimationFrame(() => {
-        emitGlobalSearchSelection(
-          EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
-          {
-            targetTabId,
-            topic
-          } satisfies GlobalSearchTopicSelectionPayload,
-          {
-            eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
-            targetTabId,
-            topicId
-          }
-        )
-      })
-      onClose()
-    },
-    [onClose, chatNav]
-  )
-
   const getSessionTargetTabId = useCallback(
     (sessionId: string) => {
       // Let the mounted agent page handle selection through its unsaved-file guard.
@@ -548,7 +462,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     },
     [activeTab, agentNav, minimal]
   )
-
   const openSession = useCallback(
     (sessionId: string) => {
       const targetTabId = getSessionTargetTabId(sessionId)
@@ -575,49 +488,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       onClose()
     },
     [onClose, getSessionTargetTabId]
-  )
-
-  const openTopicMessageById = useCallback(
-    async (topicId: string, messageId: string) => {
-      const messagePathEndpoint = `/topics/${topicId}/path` as const
-      const [apiTopic, messagePath] = await Promise.all([
-        dataApiService.get(`/topics/${topicId}`),
-        dataApiService.get(messagePathEndpoint, { query: { nodeId: messageId } })
-      ])
-      const activeNodeId = Array.isArray(messagePath)
-        ? (messagePath[messagePath.length - 1]?.id ?? messageId)
-        : messageId
-      const topic = {
-        ...mapApiTopicToRendererTopic(apiTopic),
-        activeNodeId
-      }
-
-      if (apiTopic.activeNodeId !== activeNodeId) {
-        await dataApiService.put(`/topics/${topicId}/active-node`, { body: { nodeId: activeNodeId } })
-      }
-      await invalidateCache([`/topics/${topicId}/messages`, `/topics/${topicId}/tree`])
-      const targetTabId = chatNav.navigateToConversation(topic.id)
-      if (!targetTabId) {
-        logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE, messageId, topicId })
-        onClose()
-        return
-      }
-      emitResourceListReveal({ source: 'assistants', tabId: targetTabId })
-      window.requestAnimationFrame(() => {
-        emitGlobalSearchSelection(
-          EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE,
-          { messageId, targetTabId, topic } satisfies GlobalSearchTopicMessageSelectionPayload,
-          {
-            eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE,
-            messageId,
-            targetTabId,
-            topicId
-          }
-        )
-      })
-      onClose()
-    },
-    [invalidateCache, onClose, chatNav]
   )
 
   const openSessionMessageById = useCallback(
@@ -685,20 +555,12 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
 
   const jumpToMessage = useCallback(
     (target: GlobalSearchMessageJumpTarget) => {
-      if (target.sourceType === 'topic') {
-        void openTopicMessageById(target.topicId, target.messageId).catch((error) => {
-          logOpenFailure(error, target)
-          toast.error(t('globalSearch.open_failed'))
-        })
-        return
-      }
-
       void openSessionMessageById(target.sessionId, target.messageId).catch((error) => {
         logOpenFailure(error, target)
         toast.error(t('globalSearch.open_failed'))
       })
     },
-    [openSessionMessageById, openTopicMessageById, t]
+    [openSessionMessageById, t]
   )
 
   const openMessagePanelItem = useCallback((item: GlobalMessageSearchPanelItem) => {
@@ -707,19 +569,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         const next = new Set(current)
         next.add(item.parentId)
         return next
-      })
-      return
-    }
-
-    if (item.result.sourceType === 'topic') {
-      setMessagePreviewTarget({
-        sourceType: 'topic',
-        topicId: item.result.topicId,
-        title: item.result.topicName,
-        messageId: item.result.messageId,
-        assistantId: item.result.topicAssistantId,
-        createdAt: item.result.topicCreatedAt,
-        updatedAt: item.result.topicUpdatedAt
       })
       return
     }
@@ -765,7 +614,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       return
     }
 
-    setMessageSourceFilter('all')
     setMessagePreviewTarget(null)
     setPanelMode('message-search')
   }, [])
@@ -784,7 +632,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         }
 
         if (item.kind === 'message') {
-          setMessageSourceFilter('all')
           setPanelMode('message-search')
           openMessagePanelItem(item)
           return
@@ -798,9 +645,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               onClose()
               return
             }
-            case 'topic':
-              await openTopic(item.recent.topicId)
-              return
             case 'session':
               openSession(item.recent.sessionId)
               return
@@ -810,12 +654,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         const result = item.result
 
         switch (result.type) {
-          case 'assistant': {
-            const assistantId = getAssistantTargetId(result.target)
-            if (!assistantId) return
-            setEditDialogTarget({ kind: 'assistant', id: assistantId })
-            return
-          }
           case 'agent': {
             const agentId = getAgentTargetId(result.target)
             if (!agentId) return
@@ -830,12 +668,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               return
             }
             setEditDialogTarget({ kind: 'agent', id: agentId })
-            return
-          }
-          case 'topic': {
-            const topicId = getTopicTargetId(result.target)
-            if (!topicId) return
-            await openTopic(topicId)
             return
           }
           case 'session': {
@@ -867,7 +699,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       openSession,
       openTab,
       replaceActiveRoute,
-      openTopic,
       t
     ]
   )
@@ -947,12 +778,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
 
   const handleTimeFilterSelect = useCallback((nextFilter: GlobalSearchTimeFilter) => {
     setTimeFilter(nextFilter)
-    setMessagePreviewTarget(null)
-  }, [])
-
-  const handleMessageSourceFilterSelect = useCallback((nextFilter: Exclude<GlobalMessageSearchSourceFilter, 'all'>) => {
-    setMessageSourceFilter((current) => (current === nextFilter ? 'all' : nextFilter))
-    setExpandedMessageParentIds(new Set())
     setMessagePreviewTarget(null)
   }, [])
 
@@ -1120,27 +945,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               ]}
             />
             {isMessageSearchMode ? (
-              <>
-                {!minimal &&
-                  MESSAGE_SOURCE_FILTER_BUTTONS.map((filterOption) => (
-                    <Button
-                      key={filterOption}
-                      type="button"
-                      variant="ghost"
-                      aria-label={`${t('globalSearch.messageSearch.sourceLabel')}: ${t(
-                        getMessageSourceFilterLabelKey(filterOption)
-                      )}`}
-                      aria-pressed={messageSourceFilter === filterOption}
-                      onClick={() => handleMessageSourceFilterSelect(filterOption)}
-                      className={cn(
-                        'h-7 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground',
-                        messageSourceFilter === filterOption && 'bg-muted text-foreground hover:bg-muted'
-                      )}>
-                      {t(getMessageSourceFilterLabelKey(filterOption))}
-                    </Button>
-                  ))}
-                <TimeFilterDropdown timeFilter={timeFilter} panelMode={panelMode} onSelect={handleTimeFilterSelect} />
-              </>
+              <TimeFilterDropdown timeFilter={timeFilter} panelMode={panelMode} onSelect={handleTimeFilterSelect} />
             ) : (
               <>
                 {searchFilters.map(({ filter: filterOption, label }) => (

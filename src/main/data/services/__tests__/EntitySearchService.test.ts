@@ -4,17 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
-import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
-import { assistantDataService } from '@data/services/AssistantService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { EntitySearchService } from '@data/services/EntitySearchService'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
 import { ENTITY_SEARCH_MAX_LIMIT_PER_TYPE, EntitySearchQuerySchema } from '@shared/data/api/schemas/search'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
 
 describe('EntitySearchService', () => {
@@ -48,16 +45,6 @@ describe('EntitySearchService', () => {
   }
 
   async function seedEntitySearchRows() {
-    await dbh.db.insert(assistantTable).values({
-      id: '11111111-1111-4111-8111-111111111111',
-      name: 'Needle Assistant',
-      prompt: '',
-      emoji: '🌟',
-      description: 'Assistant result',
-      modelId: null,
-      settings: DEFAULT_ASSISTANT_SETTINGS,
-      orderKey: 'a0'
-    })
     await dbh.db.insert(agentTable).values({
       id: '22222222-2222-4222-8222-222222222222',
       type: 'claude-code',
@@ -73,12 +60,6 @@ describe('EntitySearchService', () => {
       name: 'Search workspace',
       path: '/tmp/workspace-search',
       type: 'user',
-      orderKey: 'a0'
-    })
-    await dbh.db.insert(topicTable).values({
-      id: '33333333-3333-4333-8333-333333333333',
-      name: 'Needle Topic',
-      assistantId: '11111111-1111-4111-8111-111111111111',
       orderKey: 'a0'
     })
     await dbh.db.insert(agentSessionTable).values({
@@ -113,62 +94,39 @@ describe('EntitySearchService', () => {
     expect(result.query).toBe('Needle')
     expect(result).not.toHaveProperty('messageItems')
 
-    expect(result.groups.map((group) => group.items)).toEqual(
-      expect.arrayContaining([
-        [
-          expect.objectContaining({
-            type: 'assistant',
-            id: '11111111-1111-4111-8111-111111111111',
-            title: 'Needle Assistant',
-            emoji: '🌟',
-            target: { assistantId: '11111111-1111-4111-8111-111111111111' }
-          })
-        ],
-        [
-          expect.objectContaining({
-            type: 'agent',
-            id: '22222222-2222-4222-8222-222222222222',
-            title: 'Needle Agent',
-            emoji: '🧠',
-            target: { agentId: '22222222-2222-4222-8222-222222222222' }
-          })
-        ],
-        [
-          expect.objectContaining({
-            type: 'topic',
-            id: '33333333-3333-4333-8333-333333333333',
-            title: 'Needle Topic',
-            subtitle: 'Needle Assistant',
-            target: {
-              topicId: '33333333-3333-4333-8333-333333333333',
-              assistantId: '11111111-1111-4111-8111-111111111111'
-            }
-          })
-        ],
-        [
-          expect.objectContaining({
-            type: 'session',
-            id: '44444444-4444-4444-8444-444444444444',
-            title: 'Needle Session',
-            subtitle: 'Needle Agent',
-            target: {
-              sessionId: '44444444-4444-4444-8444-444444444444',
-              agentId: '22222222-2222-4222-8222-222222222222'
-            }
-          })
-        ],
-        [
-          expect.objectContaining({
-            type: 'knowledge-base',
-            id: '55555555-5555-4555-8555-555555555555',
-            title: 'Needle Knowledge',
-            target: {
-              knowledgeBaseId: '55555555-5555-4555-8555-555555555555'
-            }
-          })
-        ]
-      ])
-    )
+    expect(result.groups.map((group) => group.items)).toEqual([
+      [
+        expect.objectContaining({
+          type: 'agent',
+          id: '22222222-2222-4222-8222-222222222222',
+          title: 'Needle Agent',
+          emoji: '🧠',
+          target: { agentId: '22222222-2222-4222-8222-222222222222' }
+        })
+      ],
+      [
+        expect.objectContaining({
+          type: 'session',
+          id: '44444444-4444-4444-8444-444444444444',
+          title: 'Needle Session',
+          subtitle: 'Needle Agent',
+          target: {
+            sessionId: '44444444-4444-4444-8444-444444444444',
+            agentId: '22222222-2222-4222-8222-222222222222'
+          }
+        })
+      ],
+      [
+        expect.objectContaining({
+          type: 'knowledge-base',
+          id: '55555555-5555-4555-8555-555555555555',
+          title: 'Needle Knowledge',
+          target: {
+            knowledgeBaseId: '55555555-5555-4555-8555-555555555555'
+          }
+        })
+      ]
+    ])
   })
 
   it('honors type filters and limitPerType', async () => {
@@ -190,67 +148,66 @@ describe('EntitySearchService', () => {
   })
 
   it('fails the full query with type context when one entity type fails', async () => {
-    vi.spyOn(assistantDataService, 'search').mockImplementationOnce(() => {
+    vi.spyOn(agentService, 'search').mockImplementationOnce(() => {
       throw new Error('database is busy')
     })
-    const agentSearch = vi.spyOn(agentService, 'search').mockReturnValueOnce([])
+    const sessionSearch = vi.spyOn(agentSessionService, 'search').mockReturnValueOnce([])
 
     let err: unknown
     try {
-      service.search(EntitySearchQuerySchema.parse({ q: 'Needle', types: ['assistant', 'agent'], limitPerType: 5 }))
+      service.search(EntitySearchQuerySchema.parse({ q: 'Needle', types: ['agent', 'session'], limitPerType: 5 }))
     } catch (e) {
       err = e
     }
     expect(err).toMatchObject({
       code: 'INTERNAL_SERVER_ERROR',
-      message: expect.stringContaining('entity search type assistant')
+      message: expect.stringContaining('entity search type agent')
     })
 
-    // Sync federated search fails fast: the first failing type (assistant) short-circuits
-    // the `types.map`, so later types are not attempted — the query still fails as a whole
-    // with type context, without wasting DB work on the remaining types.
-    expect(agentSearch).not.toHaveBeenCalled()
+    // Sync federated search fails fast: the first failing type short-circuits the `types.map`,
+    // so later types are not attempted — the query still fails as a whole with type context.
+    expect(sessionSearch).not.toHaveBeenCalled()
   })
 
   it('clamps direct service limitPerType above the maximum', async () => {
-    const assistantSearch = vi.spyOn(assistantDataService, 'search').mockReturnValueOnce([])
+    const agentSearch = vi.spyOn(agentService, 'search').mockReturnValueOnce([])
 
     service.search({
       q: 'Needle',
-      types: ['assistant'],
+      types: ['agent'],
       limitPerType: ENTITY_SEARCH_MAX_LIMIT_PER_TYPE + 1
     })
 
-    expect(assistantSearch).toHaveBeenCalledWith({
+    expect(agentSearch).toHaveBeenCalledWith({
       q: 'Needle',
       limit: ENTITY_SEARCH_MAX_LIMIT_PER_TYPE,
       updatedAtFrom: undefined
     })
   })
 
-  it('orders assistant matches by updatedAt', async () => {
+  it('orders agent matches by updatedAt', async () => {
     await seedEntitySearchRows()
     const oldUpdatedAt = Date.parse('2026-04-01T00:00:00.000Z')
     const freshUpdatedAt = Date.parse('2026-05-10T00:00:00.000Z')
 
-    await dbh.db.update(assistantTable).set({ updatedAt: oldUpdatedAt })
-    await dbh.db.insert(assistantTable).values({
+    await dbh.db.update(agentTable).set({ updatedAt: oldUpdatedAt })
+    await dbh.db.insert(agentTable).values({
       id: '77777777-7777-4777-8777-777777777777',
-      name: 'Needle Fresh Assistant',
-      prompt: '',
-      emoji: '✨',
-      description: 'Fresh assistant result',
-      modelId: null,
-      settings: DEFAULT_ASSISTANT_SETTINGS,
+      type: 'claude-code',
+      name: 'Needle Fresh Agent',
+      description: 'Fresh agent result',
+      instructions: 'Help',
+      model: null,
+      configuration: { avatar: '✨' },
       orderKey: 'a1',
       updatedAt: freshUpdatedAt
     })
 
-    const result = service.search(EntitySearchQuerySchema.parse({ q: 'Needle', types: ['assistant'], limitPerType: 5 }))
+    const result = service.search(EntitySearchQuerySchema.parse({ q: 'Needle', types: ['agent'], limitPerType: 5 }))
 
     expect(result.groups[0].items.map((item) => item.id)).toEqual([
       '77777777-7777-4777-8777-777777777777',
-      '11111111-1111-4111-8111-111111111111'
+      '22222222-2222-4222-8222-222222222222'
     ])
   })
 
@@ -259,15 +216,15 @@ describe('EntitySearchService', () => {
     const oldUpdatedAt = Date.parse('2026-04-01T00:00:00.000Z')
     const freshUpdatedAt = Date.parse('2026-05-10T00:00:00.000Z')
 
-    await dbh.db.update(assistantTable).set({ updatedAt: oldUpdatedAt })
-    await dbh.db.insert(assistantTable).values({
+    await dbh.db.update(agentTable).set({ updatedAt: oldUpdatedAt })
+    await dbh.db.insert(agentTable).values({
       id: '77777777-7777-4777-8777-777777777777',
-      name: 'Needle Fresh Assistant',
-      prompt: '',
-      emoji: '✨',
-      description: 'Fresh assistant result',
-      modelId: null,
-      settings: DEFAULT_ASSISTANT_SETTINGS,
+      type: 'claude-code',
+      name: 'Needle Fresh Agent',
+      description: 'Fresh agent result',
+      instructions: 'Help',
+      model: null,
+      configuration: { avatar: '✨' },
       orderKey: 'a1',
       updatedAt: freshUpdatedAt
     })
@@ -275,7 +232,7 @@ describe('EntitySearchService', () => {
     const result = service.search(
       EntitySearchQuerySchema.parse({
         q: 'Needle',
-        types: ['assistant'],
+        types: ['agent'],
         limitPerType: 5,
         updatedAtFrom: '2026-05-01T00:00:00.000Z'
       })
@@ -283,11 +240,11 @@ describe('EntitySearchService', () => {
 
     expect(result.groups).toEqual([
       {
-        type: 'assistant',
+        type: 'agent',
         items: [
           expect.objectContaining({
             id: '77777777-7777-4777-8777-777777777777',
-            title: 'Needle Fresh Assistant',
+            title: 'Needle Fresh Agent',
             updatedAt: '2026-05-10T00:00:00.000Z'
           })
         ]

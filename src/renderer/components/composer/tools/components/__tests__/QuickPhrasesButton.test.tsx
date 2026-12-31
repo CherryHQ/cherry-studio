@@ -36,23 +36,17 @@ vi.mock('@logger', () => ({
 
 vi.mock('@renderer/components/resourceCatalog/dialogs/edit', () => ({
   PromptEditDialog: ({
-    defaultVisibility,
     open,
     onCancel,
     onSave
   }: {
-    defaultVisibility?: 'global' | 'restricted'
     open: boolean
     onCancel: () => void
-    onSave: (data: { title: string; content: string; visibility: 'global' | 'restricted' }) => Promise<void>
+    onSave: (data: { title: string; content: string }) => Promise<void>
   }) =>
     open ? (
       <div data-testid="prompt-edit-dialog">
-        <button
-          type="button"
-          onClick={() =>
-            void onSave({ title: 'New prompt', content: 'New content', visibility: defaultVisibility ?? 'global' })
-          }>
+        <button type="button" onClick={() => void onSave({ title: 'New prompt', content: 'New content' })}>
           save prompt
         </button>
         <button type="button" onClick={onCancel}>
@@ -133,15 +127,13 @@ function getRegisteredFooterActions(launcher: ToolLauncherApi) {
 }
 import { installSyncRafMock } from '../../../../../../../tests/__mocks__/requestAnimationFrame'
 
-const ASSISTANT_ID = '550e8400-e29b-41d4-a716-446655440001'
-
 let restoreRequestAnimationFrame: (() => void) | undefined
 describe('QuickPhrasesToolRuntime', () => {
   beforeEach(() => {
     vi.clearAllMocks()
 
     mocks.useQuery.mockReturnValue({
-      data: [{ id: 'prompt-1', title: 'Prompt 1', content: 'Prompt content', visibility: 'global' }],
+      data: [{ id: 'prompt-1', title: 'Prompt 1', content: 'Prompt content' }],
       error: undefined,
       isLoading: false
     })
@@ -159,9 +151,8 @@ describe('QuickPhrasesToolRuntime', () => {
   // AC9: prompts are managed globally; the composer no longer opens a per-target binding view.
   it('offers only global prompt management next to adding a prompt', async () => {
     const launcher = createLauncherApi()
-    const assistantId = ASSISTANT_ID
 
-    render(<QuickPhrasesToolRuntime launcher={launcher} setInputValue={vi.fn()} assistantId={assistantId} />)
+    render(<QuickPhrasesToolRuntime launcher={launcher} setInputValue={vi.fn()} />)
 
     await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalled())
 
@@ -203,11 +194,10 @@ describe('QuickPhrasesToolRuntime', () => {
     expect(screen.queryByTestId('prompt-edit-dialog')).not.toBeInTheDocument()
   })
 
-  it('lists global and linked Assistant prompts and defaults new prompts to restricted', async () => {
+  it('creates a prompt from the quick panel add modal', async () => {
     const launcher = createLauncherApi()
-    const assistantId = ASSISTANT_ID
 
-    render(<QuickPhrasesToolRuntime launcher={launcher} setInputValue={vi.fn()} assistantId={assistantId} />)
+    render(<QuickPhrasesToolRuntime launcher={launcher} setInputValue={vi.fn()} />)
 
     await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalled())
 
@@ -233,9 +223,7 @@ describe('QuickPhrasesToolRuntime', () => {
       expect(mocks.createPrompt).toHaveBeenCalledWith({
         body: {
           title: 'New prompt',
-          content: 'New content',
-          visibility: 'restricted',
-          bindingTarget: { type: 'assistant', id: assistantId }
+          content: 'New content'
         }
       })
     )
@@ -276,38 +264,5 @@ describe('QuickPhrasesToolRuntime', () => {
     })
 
     expect(inputAdapter.focus).toHaveBeenCalledTimes(1)
-  })
-
-  it('creates a global prompt without a binding when no target context exists', async () => {
-    const launcher = createLauncherApi()
-
-    render(<QuickPhrasesToolRuntime launcher={launcher} setInputValue={vi.fn()} />)
-
-    await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalled())
-
-    const [quickPhrasesLauncher] = vi.mocked(launcher.registerLaunchers).mock.calls[0][0]
-    act(() => {
-      quickPhrasesLauncher.action?.({
-        parentPanel: { list: [], symbol: '/' },
-        queryAnchor: 0,
-        quickPanel: {} as never,
-        source: 'root-panel',
-        triggerInfo: { type: 'button' }
-      })
-    })
-
-    const footerActions = getRegisteredFooterActions(launcher)
-    const addItem = footerActions.find((item: { ariaLabel: string }) => item.ariaLabel === 'settings.prompts.add')!
-
-    act(() => {
-      addItem.action(actionOptions)
-    })
-    screen.getByRole('button', { name: 'save prompt' }).click()
-
-    await waitFor(() =>
-      expect(mocks.createPrompt).toHaveBeenCalledWith({
-        body: { title: 'New prompt', content: 'New content', visibility: 'global' }
-      })
-    )
   })
 })

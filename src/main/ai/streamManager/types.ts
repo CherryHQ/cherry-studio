@@ -22,9 +22,6 @@ import type { PersistedAssistant } from './persistence/PersistenceBackend'
 export type { CherryUIMessage }
 export type {
   AiStreamAbortRequest,
-  AiStreamAttachRequest,
-  AiStreamAttachResponse,
-  AiStreamDetachRequest,
   AiStreamOpenRequest,
   AiStreamOpenResponse,
   StreamChunkPayload,

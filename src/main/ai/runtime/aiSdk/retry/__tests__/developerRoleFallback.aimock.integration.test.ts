@@ -14,10 +14,7 @@ import { redactionAuditService } from '@data/services/RedactionAuditService'
 import { AiService } from '@main/ai/AiService'
 import { redactionService } from '@main/ai/redaction/RedactionService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
-import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle'
-import type { ApiGatewayService } from '@main/features/apiGateway/ApiGatewayService'
-import { createGatewayObjectTransports } from '@main/features/apiGateway/objectStream'
 import { processMessage } from '@main/features/apiGateway/proxyStream'
 import { ENDPOINT_TYPE, type EndpointType, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
@@ -25,7 +22,6 @@ import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 const mocks = vi.hoisted(() => ({
   internal: true,
   sessionId: 'aimock-agent-session',
-  manager: undefined as AiStreamManager | undefined,
   ai: undefined as AiService | undefined
 }))
 
@@ -33,27 +29,14 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
   const overrides = {
     ...defaultServiceInstances,
-    AiStreamManager: {
-      streamPrompt: (input: Parameters<AiStreamManager['streamPrompt']>[0]) => mocks.manager!.streamPrompt(input),
-      abort: (id: string) => mocks.manager!.abort(id, 'client disconnected')
+    AiService: {
+      streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input),
+      streamSingleStep: (input: Parameters<AiService['streamSingleStep']>[0]) => mocks.ai!.streamSingleStep(input)
     },
-    AiService: { streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input) },
     ApiGatewayService: {
       isInternalRequest: () => mocks.internal,
       getAgentSessionId: () => (mocks.internal ? mocks.sessionId : undefined),
       getCredentialScope: () => undefined,
-      createAgentObjectTransports: (input: Parameters<ApiGatewayService['createAgentObjectTransports']>[0]) =>
-        createGatewayObjectTransports({
-          requestHeaders: new Headers(),
-          agentContext: {
-            agentSessionId: mocks.sessionId,
-            replayRouteId: input.replayRouteId,
-            reasoningEffort: input.reasoningEffort ?? 'default',
-            serviceTier: input.serviceTier,
-            fastMode: input.fastMode === true,
-            resolveUsage: () => undefined
-          }
-        }),
       resolveAgentSessionUsage: () => undefined
     }
   }
@@ -160,7 +143,6 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
     rejection = undefined
     BaseService.resetInstances()
     mocks.internal = true
-    mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
 
     dbh.db
@@ -443,31 +425,23 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
     })
     ai.on({ model: 'o3' }, { content: 'Recovered Pi Responses' })
 
-    const transports = createGatewayObjectTransports({
-      agentContext: {
-        agentSessionId: mocks.sessionId,
-        reasoningEffort: 'default',
-        fastMode: false,
-        resolveUsage: () => undefined
-      }
+    const res = await mocks.ai!.streamSingleStep({
+      uniqueModelId: 'relay-pi::o3',
+      conversation: { id: mocks.sessionId, topicId: `agent:${mocks.sessionId}` },
+      agentSessionId: mocks.sessionId,
+      system: 'Pi system prompt',
+      messages: [
+        { role: 'user', content: 'Hi' },
+        { role: 'assistant', content: 'Working' },
+        { role: 'system', content: 'Shell command completed.' }
+      ],
+      reasoningEffort: 'default',
+      fastMode: false
     })
-    const res = await transports['openai-responses'](
-      {
-        model: 'relay-pi:o3',
-        input: [
-          { role: 'developer', content: 'Pi system prompt' },
-          { role: 'user', content: 'Hi' },
-          { role: 'assistant', content: 'Working' },
-          { role: 'system', content: 'Shell command completed.' }
-        ],
-        stream: true
-      } as never,
-      {}
-    )
 
     const deltas: string[] = []
-    for await (const event of res.events) {
-      if (event.type === 'response.output_text.delta') deltas.push(event.delta)
+    for await (const part of res.fullStream) {
+      if (part.type === 'text-delta') deltas.push(part.text)
     }
 
     expect(deltas.join('')).toBe('Recovered Pi Responses')

@@ -26,6 +26,7 @@ export type SearchFetchContext = {
   buildConditions: (textColumn: SQL, ftsColumn?: SQL) => SQL[]
   /** Legacy compatibility array targeting `fts.searchable_text`. */
   ftsConditions: SQL[]
+  usesFts: boolean
   cursor: SearchCursor | undefined
   createdAtFromMs: number | undefined
   offset: number
@@ -56,6 +57,7 @@ type SearchWithCursorOptions<Row, PublicItem> = {
   cursor?: string
   createdAtFrom?: string
   maxCandidates?: number
+  nonFtsTextColumn?: SQL
   cursorConfig: CursorConfig
   fetchRows: (context: SearchFetchContext) => Row[]
   /** When supplied, advances the keyset cursor between chunks instead of re-running with growing OFFSET. */
@@ -153,6 +155,7 @@ export function searchWithCursor<Row, PublicItem>({
   cursor: rawCursor,
   createdAtFrom,
   maxCandidates = FTS_SEARCH_MAX_CANDIDATES,
+  nonFtsTextColumn,
   cursorConfig,
   fetchRows,
   getRowCursor,
@@ -168,9 +171,10 @@ export function searchWithCursor<Row, PublicItem>({
   const regexes = buildKeywordRegexes(terms, { matchMode, flags: 'i' })
   const compiledTerms = terms.map((term, index) => compileTermCondition(term, regexes[index]))
   const hasIndexedFts = compiledTerms.some((t) => t.indexedFragment !== undefined)
-  const buildConditions = (textColumn: SQL, ftsColumn?: SQL) =>
-    buildSearchConditions(compiledTerms, textColumn, ftsColumn)
-  const ftsConditions = buildConditions(sql`fts.searchable_text`, sql`fts.searchable_text`)
+  const usesFts = hasIndexedFts
+  const textColumn = hasIndexedFts ? sql`fts.searchable_text` : (nonFtsTextColumn ?? sql`fts.searchable_text`)
+  const buildConditions = (textCol: SQL, ftsCol?: SQL) => buildSearchConditions(compiledTerms, textCol, ftsCol)
+  const ftsConditions = buildConditions(textColumn, sql`fts.searchable_text`)
   let scanCursor = rawCursor !== undefined ? decodeSearchCursor(rawCursor, cursorConfig) : undefined
   const createdAtFromMs = getCreatedAtFromMs(createdAtFrom)
   const results: Array<SearchMappedItem<PublicItem>> = []
@@ -185,6 +189,7 @@ export function searchWithCursor<Row, PublicItem>({
       hasIndexedFts,
       buildConditions,
       ftsConditions,
+      usesFts,
       cursor: scanCursor,
       createdAtFromMs,
       offset,

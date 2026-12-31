@@ -8,7 +8,7 @@ import { isVisionModel } from '@shared/utils/model'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { ensureCustomAssistant } from '../helpers/assistants'
-import { submitChatMarker } from '../helpers/chat'
+import { getActiveSessionId, submitChatMarker } from '../helpers/chat'
 import { closeSettings, openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -42,6 +42,7 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     await screenshot('MP-139 available file processor')
     await closeSettings(page)
     await expect(page.locator('[data-ui~="settings.view"]:visible')).toHaveCount(0)
+    const sessionId = await getActiveSessionId(page)
 
     const ocrModelId = createUniqueModelId(ocrProviderId, app.config.customProvider.chatModel)
     const seeded = await page.evaluate(
@@ -92,6 +93,10 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     // Since #27155 the search field lives in the selector shell header, outside the testid content area.
     await page.getByTestId('model-selector-search').last().fill('MP139 System OCR')
     await selector.getByTestId(`model-selector-item-${ocrModelId}`).click()
+    const switchDialog = page.getByRole('dialog').filter({ hasText: /^Switch to / })
+    if (await switchDialog.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await switchDialog.getByRole('button', { name: 'Switch model', exact: true }).click()
+    }
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText('MP139 System OCR')
     const effective = await page.evaluate(
       (id) => window.api.dataApi.request({ id: 'mp139-effective-model', method: 'GET', path: `/models/${id}` }),
@@ -121,19 +126,19 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
       element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
     })
     await expect(page.locator('[data-ui~="chat.composer"]:visible [data-composer-token-kind="file"]')).toHaveCount(1)
-    const messageId = await submitChatMarker(page, '58597', false)
+    const messageId = await submitChatMarker(page, '58597', false, sessionId)
     const answer = page.locator(`[data-ui~="chat.message"][data-message-id="${messageId}"]`)
     await expect(answer).toContainText('FILE PROCESSING')
     await expect
       .poll(async () => {
         const response = await page.evaluate(
-          (id) =>
+          ({ sessionId, id }) =>
             window.api.dataApi.request({
               id: 'MP-139-file-message',
               method: 'GET',
-              path: `/messages/${id}`
+              path: `/agent-sessions/${sessionId}/messages/${id}`
             }),
-          messageId
+          { sessionId, id: messageId }
         )
         expect(response.status).toBe(200)
         return (response.data as { status: string }).status

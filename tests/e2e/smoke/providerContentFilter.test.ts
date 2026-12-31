@@ -5,11 +5,17 @@ import path from 'node:path'
 import type { Locator } from '@playwright/test'
 
 import enUS from '../../../src/renderer/i18n/locales/en-us.json'
+import type { AgentSessionMessageEntity } from '../../../src/shared/data/api/schemas/agentSessionMessages'
 import type { UnifiedPreferenceType } from '../../../src/shared/data/preference/preferenceTypes'
-import type { Message } from '../../../src/shared/data/types/message'
 import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { expect, test } from './fixtures/electron.fixture'
+import {
+  createSmokeAgent,
+  createSmokeSession,
+  deleteSmokeAgentPermanently,
+  openAgentSessionRoute
+} from './utils/agentConversation'
 
 const contentMarker = 'ISSUE_22312_CONTENT_FILTER_PROBE'
 const genericMarker = 'ISSUE_22312_GENERIC_400_PROBE'
@@ -130,6 +136,7 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
     await testInfo.attach(filename, { path: output, contentType: 'application/json' })
   }
   let tracing = false
+  let agentId: string | undefined
   try {
     await page.context().tracing.start({ screenshots: true, snapshots: true, sources: true })
     tracing = true
@@ -159,10 +166,10 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
       .filter({ visible: true })
       .first()
     const privacy = page.getByRole('button', { name: /accept and continue|同意并继续/i })
-    const chatView = page.locator('[data-ui~="chat.view"]:visible')
+    const workView = page.locator('[data-ui~="agent.view"]:visible')
     let lastOnboardingControl = 'none observed'
     for (let step = 0; step < 6; step++) {
-      if (await chatView.isVisible()) break
+      if (await workView.isVisible()) break
       if (await privacy.isVisible()) {
         lastOnboardingControl = (await privacy.innerText()).trim()
         await privacy.click({ timeout: 5_000 })
@@ -170,32 +177,32 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
         lastOnboardingControl = (await later.innerText()).trim()
         await later.click({ timeout: 5_000 })
       }
-      if (await chatView.isVisible()) break
+      if (await workView.isVisible()) break
       await page.waitForTimeout(2_000)
     }
-    if (!(await chatView.isVisible())) {
+    if (!(await workView.isVisible())) {
       const visibleControls = await page
         .getByRole('button')
         .or(page.getByRole('combobox'))
         .filter({ visible: true })
         .allTextContents()
       throw new Error(
-        `Onboarding did not reach chat.view; visible controls: ${visibleControls.join(', ')}; last visible onboarding control: ${lastOnboardingControl}`
+        `Onboarding did not reach agent.view; visible controls: ${visibleControls.join(', ')}; last visible onboarding control: ${lastOnboardingControl}`
       )
     }
-    const ensureChatView = async () => {
-      const view = page.locator('[data-ui~="chat.view"]:visible')
-      const chat = page.getByRole('button', { name: 'Chat', exact: true }).first()
-      await expect(chat.or(privacy).filter({ visible: true }).first()).toBeVisible()
+    const ensureWorkView = async () => {
+      const view = page.locator('[data-ui~="agent.view"]:visible')
+      const work = page.getByRole('button', { name: 'Work', exact: true }).first()
+      await expect(work.or(privacy).filter({ visible: true }).first()).toBeVisible()
       if (await privacy.isVisible()) {
         await privacy.click()
         await expect(privacy).toBeHidden()
       }
-      await chat.click()
+      await work.click()
       await expect(view).toBeVisible()
       return view
     }
-    await ensureChatView()
+    await ensureWorkView()
     const suffix = `${Date.now()}`
     const providerId = `content-filter-${suffix}`
     const name = `Content filter diagnosis ${suffix}`
@@ -230,21 +237,14 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
       { providerId, baseUrl: `http://127.0.0.1:${address.port}/v1` }
     )
     expect(statuses).toEqual([201, 200, 201])
-    const created = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: name,
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name, modelId: createUniqueModelId(providerId, 'mock-chat') }
-    )
-    expect(created.status).toBe(201)
+    const agent = await createSmokeAgent(page, {
+      name,
+      model: createUniqueModelId(providerId, 'mock-chat'),
+      instructions: 'Answer briefly without using tools.'
+    })
+    agentId = agent.id
     await page.reload()
-    const view = await ensureChatView()
-    const row = view.locator('[data-ui~="chat.group-header"]:visible').filter({ hasText: name }).first()
-    await expect(row).toBeVisible()
+    const view = await ensureWorkView()
     for (const [marker, artifact, expectedHeader, expectedSettings, expectedCategory] of [
       [contentMarker, 'content-filter', enUS['error.diagnosis.content'], false, 'content'],
       [genericMarker, 'generic-400', enUS['error.diagnosis.bad_request'], true, 'bad_request'],
@@ -252,10 +252,10 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
     ] as const) {
       activeName = artifact
       activeBlock = undefined
-      await row.hover()
-      await row.getByRole('button', { name: 'New Chat', exact: true }).click()
+      const session = await createSmokeSession(page, { agentId: agent.id, name: `${name} ${artifact}` })
+      await openAgentSessionRoute(page, session.id)
+      await expect(view).toBeVisible()
       await expect(view.locator('[data-ui~="chat.message"]:visible')).toHaveCount(0)
-      await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText('mock-chat')
       const composer = view.locator('[data-ui~="chat.composer"]:visible')
       await expect(composer).toHaveCount(1)
       const editor = composer.locator('[data-ui~="part:composer-input"] [contenteditable="true"]').first()
@@ -299,15 +299,18 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
       await expect
         .poll(
           async () => {
-            observation.savedError = await page.evaluate(async (id) => {
-              const response = await window.api.dataApi.request({
-                id: `read-${id}`,
-                method: 'GET',
-                path: `/messages/${id}`
-              })
-              const saved = response.data as Message | undefined
-              return saved?.data.parts?.find((part) => part.type === 'data-error')?.data ?? null
-            }, messageId!)
+            observation.savedError = await page.evaluate(
+              async ({ sessionId, id }) => {
+                const response = await window.api.dataApi.request({
+                  id: `read-${id}`,
+                  method: 'GET',
+                  path: `/agent-sessions/${sessionId}/messages/${id}`
+                })
+                const saved = response.data as AgentSessionMessageEntity | undefined
+                return saved?.data.parts?.find((part) => part.type === 'data-error')?.data ?? null
+              },
+              { sessionId: session.id, id: messageId! }
+            )
             return observation.savedError !== null
           },
           { timeout: 10_000 }
@@ -335,6 +338,7 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
         }
       } finally {
         try {
+          if (agentId) await deleteSmokeAgentPermanently(page, agentId).catch(() => {})
           if (previous)
             await page.evaluate(async (values) => {
               await window.api.preference.set('app.language', values.language)

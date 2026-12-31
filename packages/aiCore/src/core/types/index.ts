@@ -1,1 +1,1 @@
-export type PlainObject = Record<string, any>
+export type { PlainObject } from '@cherrystudio/model-runtime/runtime'

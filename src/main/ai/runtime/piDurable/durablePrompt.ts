@@ -3,6 +3,7 @@ import type { PromptSection } from '@earendil-works/pi-durable'
 import { application } from '@application'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import type { BuiltinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
+import type { AgentPromptBlock } from '@main/ai/agents/prompt/buildAgentPrompt'
 import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import { piRoleSkillPaths } from '@main/ai/skills/piSessionSkills'
@@ -15,6 +16,7 @@ import {
   doctorInstructions,
   isBuiltinEnabled
 } from '@main/services/plugins/builtinAgentPlugins'
+import { replacePromptVariables } from '@main/utils/prompt'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -61,9 +63,50 @@ interface DurablePromptOptions {
   instructionsSlot?: string
 }
 
+export type PromptMode = 'composed' | 'instructions-only'
+
+export function resolvePromptMode(configuration: AgentEntity['configuration']): PromptMode {
+  const raw = configuration?.prompt_mode
+  return raw === 'instructions-only' ? 'instructions-only' : 'composed'
+}
+
 /** Cherry's part of a Pi Durable system prompt, shared by the runtime and the prompt preview. */
 export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOptions) {
   const { agent, cwd, agentDataPath } = options
+  if (resolvePromptMode(agent.configuration) === 'instructions-only') {
+    const resolvedInstructions = agent.instructions?.trim()
+      ? await replacePromptVariables(agent.instructions, options.modelName ?? agent.modelName ?? undefined)
+      : ''
+    const instructionsText = resolvedInstructions.trim()
+      ? (options.instructionsSlot ?? resolvedInstructions)
+      : options.instructionsSlot
+    const language = options.effectiveLanguage
+    const languageInstruction = language
+      ? `By default, respond in ${language}. If the Agent System Prompt specifies a different language, follow that instruction instead.`
+      : ''
+    const sections = (
+      options.mcpInstructions
+        ? [
+            {
+              key: 'mcp_instructions',
+              render: () => ({ text: options.mcpInstructions!, source: { kind: 'mcp-instructions' as const } })
+            }
+          ]
+        : []
+    ) satisfies PromptSection[]
+    const childSections: typeof sections = []
+    const blocks: AgentPromptBlock[] = []
+    if (instructionsText) blocks.push({ key: 'instructions', kind: 'instructions', text: instructionsText })
+    if (languageInstruction) blocks.push({ key: 'language', kind: 'setting', text: languageInstruction })
+    return {
+      sections,
+      childSections,
+      skillPaths: [] as string[],
+      instructions: [instructionsText, languageInstruction].filter(Boolean).join('\n\n'),
+      blocks
+    }
+  }
+
   const overrides = agent.configuration?.prompt_overrides
   const prompt = await buildPiAgentPrompt({
     workspacePath: cwd,

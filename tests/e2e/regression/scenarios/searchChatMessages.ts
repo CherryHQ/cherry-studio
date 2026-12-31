@@ -2,16 +2,18 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
-import { sendChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  sendChatMarker
+} from '../helpers/chat'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function searchChatMessages(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -78,43 +80,22 @@ export async function searchChatMessages(app: RegressionApp, page: Page, testInf
       { providerId, modelId: server.modelId }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'search-messages-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'search-messages-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const { id: _topicId } = TopicSchema.parse(topic.data)
+    const uniqueModelId = createUniqueModelId(providerId, server.modelId)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: uniqueModelId })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: topicName,
+      model: uniqueModelId
+    })
+    const topicId = session.id
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    await expect(chat).toBeVisible({ timeout: 30_000 })
-    const assistantRow = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(assistantRow).toBeVisible({ timeout: 30_000 })
-    await assistantRow.hover()
-    const expandButton = assistantRow.getByRole('button', { name: 'Expand', exact: true })
-    if (await expandButton.isVisible().catch(() => false)) await expandButton.click()
-    const topicRow = chat.getByTestId('topic-list-row').filter({ hasText: topicName })
-    await expect(topicRow).toBeVisible({ timeout: 30_000 })
-    await topicRow.click()
+    const { view: chat } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: topicId,
+      sessionName: topicName
+    })
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
     // Mock supplies deterministic content; all search behavior is exercised in the real application.
     const answerIds: string[] = []
@@ -129,7 +110,7 @@ export async function searchChatMessages(app: RegressionApp, page: Page, testInf
             `History paragraph ${index}.${paragraph}: sufficient conversation content to exercise scrolling and offscreen message navigation.`
         ).join('\n\n')
       const [id] = await Promise.all([
-        sendChatMarker(page, prompt, answer),
+        sendChatMarker(page, prompt, answer, true, topicId),
         (async () => {
           const request = await server.nextRequest()
           expect(request.body.model).toBe(server.modelId)
@@ -197,26 +178,19 @@ export async function searchChatMessages(app: RegressionApp, page: Page, testInf
   } finally {
     await server.close()
     await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
+      async ({ providerId, preferences }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': preferences.namingEnabled,
           'menu.presentation_mode': preferences.menuMode
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({
           id: `${providerId}-delete`,
           method: 'DELETE',
           path: `/providers/${providerId}`
         })
       },
-      { assistantId, providerId, preferences }
+      { providerId, preferences }
     )
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
   }
 }

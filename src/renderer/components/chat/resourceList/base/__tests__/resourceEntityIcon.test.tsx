@@ -1,10 +1,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import {
-  renderAgentEntityIcon,
-  renderAssistantEntityIcon
-} from '@renderer/components/chat/resourceList/base/resourceEntityIcon'
+import { renderAgentEntityIcon } from '@renderer/components/chat/resourceList/base/resourceEntityIcon'
 import { deriveCherryIpAvatar, parseCherryIpAvatarSpec } from '@shared/utils/cherryIpAvatar'
 
 describe('resourceEntityIcon', () => {
@@ -13,7 +10,7 @@ describe('resourceEntityIcon', () => {
     const { container } = render(
       <div>
         {renderAgentEntityIcon('emoji', { configuration: { avatar: 'cherry-ip:whale:cobalt' } }, null)}
-        {renderAssistantEntityIcon('emoji', { emoji: 'cherry-ip:fox:emerald' }, null)}
+        {renderAgentEntityIcon('emoji', { configuration: { avatar: 'cherry-ip:fox:emerald' } }, null)}
       </div>
     )
 

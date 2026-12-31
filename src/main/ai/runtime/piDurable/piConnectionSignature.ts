@@ -8,6 +8,7 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
+import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
 import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
@@ -15,9 +16,10 @@ import {
   MAX_AGENT_MCP_WARM_TIMEOUT_MS,
   type McpServerSnapshotMap,
   type NotifyChannel,
-  warmAgentMcpToolCatalogs,
+  resolveAgentMcpServerIds,
   resolveAgentNotificationContext,
-  resolveLinkedNotifyChannel
+  resolveLinkedNotifyChannel,
+  warmAgentMcpToolCatalogs
 } from '@main/ai/runtime/agentMcpServers'
 import { listPiSessionSkillSources, piRoleSkillPaths } from '@main/ai/skills/piSessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
@@ -30,8 +32,10 @@ import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
+import { resolveAgentCompactionPolicy } from '../agentConfigurationRuntime'
 import { resolveAgentContextWindow } from '../agentContextWindow'
 import { globalCompactionPercent } from '../taskCompaction'
+import { resolvePromptMode } from './durablePrompt'
 
 function stableValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stableValue)
@@ -113,7 +117,7 @@ export async function capturePiConnectionSnapshot(
         : hasLegacyDisabled
           ? MAX_AGENT_MCP_WARM_TIMEOUT_MS
           : DEFAULT_AGENT_MCP_WARM_TIMEOUT_MS
-    const warmed = await warmAgentMcpToolCatalogs(initial.agent.mcps ?? [], { timeoutMs })
+    const warmed = await warmAgentMcpToolCatalogs(resolveAgentMcpServerIds(initial.agent), { timeoutMs })
     pendingMcpServerIds = warmed.pendingServerIds
     mcpWarmPromises = warmed.warmPromises
   }
@@ -126,9 +130,13 @@ export async function capturePiConnectionSnapshot(
       ? { ...catalogModel, contextWindow: resolveAgentContextWindow(catalogModel) }
       : catalogModel
   const linkedChannel = resolveLinkedNotifyChannel(sessionId, agent.id)
-  const { enabledSkills, workspaceSkillPaths } = await listPiSessionSkillSources(agent, session, linkedChannel !== null)
+  const promptMode = resolvePromptMode(agent.configuration)
+  const { enabledSkills, workspaceSkillPaths } =
+    promptMode === 'instructions-only'
+      ? { enabledSkills: [], workspaceSkillPaths: [] }
+      : await listPiSessionSkillSources(agent, session, linkedChannel !== null)
   const mcpServerSnapshots = new Map<string, ReturnType<typeof mcpServerService.findByIdOrName>>()
-  const mcpServers = (agent.mcps ?? []).map((idOrName) => {
+  const mcpServers = resolveAgentMcpServerIds(agent).map((idOrName) => {
     const server = mcpServerService.findByIdOrName(idOrName)
     mcpServerSnapshots.set(idOrName, server)
     return server ?? { idOrName }
@@ -150,9 +158,17 @@ export async function capturePiConnectionSnapshot(
       : []
   )
   const apiKeys = providerService.getApiKeysForRuntime(parsed.providerId, { enabled: true })
-  const configuration = { ...agent.configuration, permission_mode: undefined }
+  const configuration = { ...agent.configuration, permission_mode: undefined, prompt_mode: promptMode }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
-  const compactionPercent = globalCompactionPercent()
+  const compactionPercent = globalCompactionPercent(agent)
+  const compactionPolicy =
+    agent.configuration?.context_settings != null
+      ? resolveAgentCompactionPolicy(
+          agent.configuration,
+          resolveGlobalContextSettings(),
+          resolveAgentContextWindow(model)
+        )
+      : undefined
   const taskRunResult = agentTaskRunService.isRunSession(session.id)
   const structuralFacts = {
     agent: { ...agent, updatedAt: undefined, configuration },
@@ -163,6 +179,7 @@ export async function capturePiConnectionSnapshot(
       environment: session.environment ?? null
     },
     compactionPercent,
+    compactionPolicy,
     taskRunResult,
     modelId,
     provider,

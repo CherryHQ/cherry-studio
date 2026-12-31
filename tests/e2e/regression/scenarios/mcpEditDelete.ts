@@ -6,16 +6,19 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
 import { createUniqueModelId } from '@shared/data/types/model'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
-import { sendChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  sendChatMarker
+} from '../helpers/chat'
 import { closeSettings, openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -77,7 +80,7 @@ export async function mcpEditDelete(app: RegressionApp, page: Page, testInfo: Te
   }
   const original = await page.evaluate(async () => ({
     naming: await window.api.preference.get('topic.naming.enabled'),
-    pinned: await window.api.preference.get('chat.input.toolbar.pinned_tools')
+    pinned: await window.api.preference.get('agent.input.toolbar.pinned_tools')
   }))
   const fixture = await startServer()
   const model = await startMockChatServer()
@@ -97,7 +100,7 @@ export async function mcpEditDelete(app: RegressionApp, page: Page, testInfo: Te
     await page.evaluate(() =>
       window.api.preference.setMultiple({
         'topic.naming.enabled': false,
-        'chat.input.toolbar.pinned_tools': ['composer:new-conversation', 'mcp-status']
+        'agent.input.toolbar.pinned_tools': ['composer:new-conversation', 'mcp-status']
       })
     )
     for (const [serverName, endpoint] of [
@@ -130,7 +133,7 @@ export async function mcpEditDelete(app: RegressionApp, page: Page, testInfo: Te
     const survivorBefore = await readServer(serverIds[1])
     expect(survivorBefore.status).toBe(200)
     const seeded = await page.evaluate(
-      async ({ providerId, baseUrl, modelId, uniqueModelId, name, serverIds }) => {
+      async ({ providerId, baseUrl, modelId }) => {
         const provider = await window.api.dataApi.request({
           id: 'mp136-provider',
           method: 'POST',
@@ -155,48 +158,37 @@ export async function mcpEditDelete(app: RegressionApp, page: Page, testInfo: Te
           path: '/models',
           body: [{ providerId, modelId, endpointTypes: ['openai-chat-completions'] }]
         })
-        const assistant = await window.api.dataApi.request({
-          id: 'mp136-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId: uniqueModelId, mcpServerIds: serverIds }
-        })
-        return { provider, enabled, models, assistant }
+        return { provider, enabled, models }
       },
       {
         providerId,
         baseUrl: model.baseUrl,
-        modelId,
-        uniqueModelId: createUniqueModelId(providerId, modelId),
-        name: assistantName,
-        serverIds
+        modelId
       }
     )
     expect(seeded.provider.status).toBe(201)
     expect(seeded.enabled.status).toBe(200)
     expect(seeded.models.status).toBe(201)
-    expect(seeded.assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(seeded.assistant.data).id
-    const topic = await page.evaluate(
-      ({ assistantId, name }) =>
-        window.api.dataApi.request({
-          id: 'mp136-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { assistantId, name }
-        }),
-      { assistantId, name: assistantName }
-    )
-    expect(topic.status).toBe(201)
+    const uniqueModelId = createUniqueModelId(providerId, modelId)
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: uniqueModelId,
+      mcps: serverIds,
+      configuration: { mcp_mode: 'manual' }
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: assistantName,
+      model: uniqueModelId
+    })
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(group).toBeVisible()
-    await group.hover()
-    const expand = group.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    await chat.getByTestId('topic-list-row').filter({ hasText: assistantName }).click()
+    const { row } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: session.id,
+      sessionName: assistantName
+    })
+    await row.click()
     const offeredTools = async (marker: string) => {
       const [, tools] = await Promise.all([
         sendChatMarker(page, marker, marker),
@@ -292,19 +284,11 @@ export async function mcpEditDelete(app: RegressionApp, page: Page, testInfo: Te
   } finally {
     fixture.setUnavailable(false)
     await page.evaluate(
-      async ({ assistantId, serverIds, providerId, original }) => {
+      async ({ serverIds, providerId, original }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': original.naming,
-          'chat.input.toolbar.pinned_tools': original.pinned
+          'agent.input.toolbar.pinned_tools': original.pinned
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         for (const serverId of serverIds) {
           const response = await window.api.dataApi.request({
             id: 'mp136-cleanup-check',
@@ -315,8 +299,9 @@ export async function mcpEditDelete(app: RegressionApp, page: Page, testInfo: Te
         }
         await window.api.dataApi.request({ id: 'mp136-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { assistantId, serverIds, providerId, original }
+      { serverIds, providerId, original }
     )
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await model.close()
     await fixture.close()
   }

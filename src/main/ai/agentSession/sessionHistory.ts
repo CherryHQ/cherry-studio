@@ -829,12 +829,12 @@ export async function readSessionHistoryWithManifest(
 ): Promise<ReadSessionHistoryResult | undefined> {
   const isDelta = options?.afterMessageId !== undefined
   if (!isDelta && contextId && messages.hasContextModelInput(sessionId, contextId)) return
+  const contextRow = contextId ? contexts.context(contextId) : undefined
+  if (!isDelta && contextRow?.handoffStatus === 'delivered') return
   const db = application.get('DbService').getDb()
   const path = readStoredAgentSessionPath(db, sessionId, beforeMessageId)
   const before = path.findIndex((row) => row.id === beforeMessageId)
   if (before < 0) return
-  const contextRow = contextId ? contexts.context(contextId) : undefined
-  if (!isDelta && contextRow?.handoffStatus === 'delivered') return
   const hasPendingHandoff =
     !isDelta && contextRow?.handoffStatus === 'pending' && contextRow.handoffCutoffMessageId !== null
   const maxEnd = before + Number(includeBoundary)

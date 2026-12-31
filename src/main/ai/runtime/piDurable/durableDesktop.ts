@@ -6,6 +6,7 @@ import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { formatShellTaskCompletionNotice, type ShellClaimToken } from '@main/ai/agentSession/shellCompletion'
+import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
 import {
   declaredUpstreamBodyLimit,
   outboundMediaBudgetFor,
@@ -22,6 +23,8 @@ import { isUniqueModelId } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
 
+import { resolveAgentCompactionPolicy, resolveAgentMaxTurns } from '../agentConfigurationRuntime'
+import { resolveAgentContextWindow } from '../agentContextWindow'
 import { buildAgentMcpServers } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { TerminalTools, terminalToolSchemas } from '../terminal/TerminalTools'
@@ -75,6 +78,10 @@ export async function prepareDurableDesktop(
       : configured
   }
   let disabled = new Set(disabledNames(agent).map(normalizePiDisabledToolId))
+  const shellDisabled = disabled.has('bash') && (process.platform !== 'win32' || disabled.has('powershell'))
+  const readDisabled = disabled.has('read')
+  const allCodingDisabled = readDisabled && disabled.has('write') && disabled.has('edit') && shellDisabled
+  const codemodeDisabled = disabled.has('codemode')
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const builtin = snapshot.builtinMcp
   const mountedServers = builtin.mounted
@@ -83,23 +90,23 @@ export async function prepareDurableDesktop(
     tools,
     { NodeExecutionEnv },
     { BACKGROUND_CONTEXT },
-    { createCodemodeExtension },
+    codemodeExtModule,
     { createToolSearchExtension },
-    { CodemodeSandbox },
+    codemodePkgModule,
     images,
     pi,
     env
   ] = await Promise.all([
     import('@earendil-works/pi-durable'),
-    import('@earendil-works/pi-durable/tools'),
+    allCodingDisabled ? Promise.resolve(undefined) : import('@earendil-works/pi-durable/tools'),
     import('@earendil-works/pi-durable/env/node'),
     import('@earendil-works/chord/context'),
-    import('@earendil-works/pi-durable/codemode'),
+    codemodeDisabled ? Promise.resolve(undefined) : import('@earendil-works/pi-durable/codemode'),
     import('@earendil-works/pi-durable/tool-search'),
-    import('@earendil-works/pi-codemode'),
-    import('@earendil-works/pi-durable/images/pi-images/node'),
+    codemodeDisabled ? Promise.resolve(undefined) : import('@earendil-works/pi-codemode'),
+    readDisabled ? Promise.resolve(undefined) : import('@earendil-works/pi-durable/images/pi-images/node'),
     loadPiSdk(),
-    getShellEnv()
+    shellDisabled ? Promise.resolve<Record<string, string>>({}) : getShellEnv()
   ])
   const prompt = await buildDurablePrompt(pi, {
     agent,
@@ -151,82 +158,104 @@ export async function prepareDurableDesktop(
       }
     }
   )
-  const shellEnv = mergePiShellExecutionEnv(env)
+  const shellEnv = shellDisabled ? {} : mergePiShellExecutionEnv(env)
   const terminalTools = new TerminalTools(input.sessionId, cwd, shellEnv)
   let sandbox: DurableSandbox | undefined
   try {
     disabled = resolvePiDisabledTools(disabledNames(agent), mcp.metadata)
-    sandbox = await prepareDurableSandbox({
-      overlay: resolveAgentCapabilities(agent).sandbox,
-      sessionId: input.sessionId,
-      cwd,
-      agentDataPath,
-      shellEnv
-    })
+    sandbox = shellDisabled
+      ? undefined
+      : await prepareDurableSandbox({
+          overlay: resolveAgentCapabilities(agent).sandbox,
+          sessionId: input.sessionId,
+          cwd,
+          agentDataPath,
+          shellEnv
+        })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
     const registry = native.createRegistry()
-    const coding = tools.createCodingTools({ images: await images.createNodePiImages() })
-    const loginPath = getPathFromEnvironment(env)
-    // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
-    const bashOptions = buildPiBashOptions(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
-    const canManage = () =>
-      !sandbox &&
-      !resolveAgentCapabilities(agent).hostTools?.doctor &&
-      !['shell_task_list', 'shell_task_read', 'shell_task_stop'].some(isDisabled)
-    const resolveShellWakeup = (call: { thread: string; toolCallId?: string }) => {
-      if (!canManage() || !root?.contextId || !call.toolCallId) return undefined
-      const rootThreadId = root.getRootThreadId?.()
-      if (!rootThreadId || call.thread !== rootThreadId) return undefined
-      const replyId = application
-        .get('AgentSessionRuntimeService')
-        .resolveOriginatingReplyId?.(input.sessionId, root.contextId, call.toolCallId)
-      if (!replyId) return undefined
-      return {
-        sessionId: terminalConversationId.parse(input.sessionId),
-        contextId: root.contextId,
-        nativeThreadId: call.thread,
-        replyId,
-        toolCallId: call.toolCallId
+    if (!allCodingDisabled && tools) {
+      const coding = tools.createCodingTools(
+        readDisabled || !images ? {} : { images: await images.createNodePiImages() }
+      )
+      if (shellDisabled) {
+        registry.install(
+          native.defineExtension({
+            ...coding,
+            tools: (coding.tools ?? []).filter((tool) => tool.name !== 'bash' && tool.name !== 'powershell')
+          })
+        )
+      } else {
+        const loginPath = getPathFromEnvironment(env)
+        // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
+        const bashOptions = buildPiBashOptions(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+        const canManage = () =>
+          !sandbox &&
+          !resolveAgentCapabilities(agent).hostTools?.doctor &&
+          !['shell_task_list', 'shell_task_read', 'shell_task_stop'].some(isDisabled)
+        const resolveShellWakeup = (call: { thread: string; toolCallId?: string }) => {
+          if (!canManage() || !root?.contextId || !call.toolCallId) return undefined
+          const rootThreadId = root.getRootThreadId?.()
+          if (!rootThreadId || call.thread !== rootThreadId) return undefined
+          const replyId = application
+            .get('AgentSessionRuntimeService')
+            .resolveOriginatingReplyId?.(input.sessionId, root.contextId, call.toolCallId)
+          if (!replyId) return undefined
+          return {
+            sessionId: terminalConversationId.parse(input.sessionId),
+            contextId: root.contextId,
+            nativeThreadId: call.thread,
+            replyId,
+            toolCallId: call.toolCallId
+          }
+        }
+        const bash = sandbox
+          ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool(bashOptions)))
+          : terminalTools.bindDurable(
+              withDurableShellTimeout(
+                tools.createBashTool({
+                  ...bashOptions,
+                  background: terminalTools.durableBackground(
+                    () => (canManage() ? PI_SHELL_TIMEOUT_SECONDS : undefined),
+                    resolveShellWakeup
+                  )
+                }),
+                canManage
+              )
+            )
+        registry.install(
+          native.defineExtension({
+            ...coding,
+            tools: [
+              ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
+              bash,
+              ...(process.platform === 'win32'
+                ? [
+                    sandbox
+                      ? withDurableShellTimeout(tools.createPowerShellTool())
+                      : terminalTools.bindDurable(withDurableShellTimeout(tools.createPowerShellTool()))
+                  ]
+                : []),
+              ...(sandbox || resolveAgentCapabilities(agent).hostTools?.doctor
+                ? []
+                : await terminalTools.durableTools())
+            ]
+          })
+        )
       }
     }
-    const bash = sandbox
-      ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool(bashOptions)))
-      : terminalTools.bindDurable(
-          withDurableShellTimeout(
-            tools.createBashTool({
-              ...bashOptions,
-              background: terminalTools.durableBackground(
-                () => (canManage() ? PI_SHELL_TIMEOUT_SECONDS : undefined),
-                resolveShellWakeup
-              )
-            }),
-            canManage
-          )
-        )
-    registry.install(
-      native.defineExtension({
-        ...coding,
-        tools: [
-          ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
-          bash,
-          ...(process.platform === 'win32'
-            ? [
-                sandbox
-                  ? withDurableShellTimeout(tools.createPowerShellTool())
-                  : terminalTools.bindDurable(withDurableShellTimeout(tools.createPowerShellTool()))
-              ]
-            : []),
-          ...(sandbox || resolveAgentCapabilities(agent).hostTools?.doctor ? [] : await terminalTools.durableTools())
-        ]
+    if (!codemodeDisabled && codemodeExtModule && codemodePkgModule) {
+      const codemode = codemodeExtModule.createCodemodeExtension({
+        sandbox: new codemodePkgModule.CodemodeSandbox(),
+        models: false
       })
-    )
-    const codemode = createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false })
-    // Scoped desktops share one DurableBackend registry that installs `cherry.codemode-tasks` once.
-    if (namespace && codemode.tasks?.length) {
-      const { tasks: _sharedTasks, ...scopedCodemode } = codemode
-      registry.install(native.defineExtension(scopedCodemode))
-    } else {
-      registry.install(codemode)
+      // Scoped desktops share one DurableBackend registry that installs `cherry.codemode-tasks` once.
+      if (namespace && codemode.tasks?.length) {
+        const { tasks: _sharedTasks, ...scopedCodemode } = codemode
+        registry.install(native.defineExtension(scopedCodemode))
+      } else {
+        registry.install(codemode)
+      }
     }
     const toolSearch = createToolSearchExtension()
     const toolSearchTools = (toolSearch.tools ?? []).map((tool) =>
@@ -381,7 +410,7 @@ export async function prepareDurableDesktop(
       .filter((tool) => isDisabled(tool.name))
     const environment = new NodeExecutionEnv({
       cwd,
-      shellPath: process.platform === 'win32' ? (autoDiscoverGitBash() ?? undefined) : undefined,
+      shellPath: !shellDisabled && process.platform === 'win32' ? (autoDiscoverGitBash() ?? undefined) : undefined,
       // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
       shellEnv
     })
@@ -390,7 +419,13 @@ export async function prepareDurableDesktop(
       extensions: rootExtensions,
       tools: { remove: disabledTools },
       cwd,
-      instructions: prompt.instructions
+      instructions: prompt.instructions,
+      maxTurns: resolveAgentMaxTurns(agent.configuration),
+      compaction: resolveAgentCompactionPolicy(
+        agent.configuration,
+        resolveGlobalContextSettings(),
+        resolveAgentContextWindow(snapshot.model)
+      )
     }
     // A child that inherits the parent's context answers its parent, not the task run.
     const inheritAgentConfig: AgentChange = {

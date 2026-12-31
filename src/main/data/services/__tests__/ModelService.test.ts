@@ -19,7 +19,6 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { LocalModelSeeder } from '@data/db/seeding/seeders/LocalModelSeeder'
 import { agentProviderService } from '@data/services/AgentProviderService'
-import { assistantDataService } from '@data/services/AssistantService'
 import { modelService, UPDATE_MODEL_FIELD_MAP } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import type * as ProviderRegistryServiceModule from '@data/services/ProviderRegistryService'
@@ -38,7 +37,6 @@ import {
   CHERRYAI_PROVIDER_ID
 } from '@shared/data/presets/cherryai'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import {
   createUniqueModelId,
   type EndpointType,
@@ -2637,29 +2635,39 @@ describe('ModelService — deleting the saved compression model', () => {
     ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
     ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
   ])(
-    '%s clears chat.context_settings.compress.model_id and matching assistant compression overrides',
+    '%s clears chat.context_settings.compress.model_id and matching agent compression overrides',
     async (_, deleteModel) => {
       await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
       await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }))
       await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: modelId })
-      const assistant = assistantDataService.create({
-        name: 'Editor',
-        settings: {
-          ...DEFAULT_ASSISTANT_SETTINGS,
-          contextSettings: { compress: { enabled: true, modelId, thresholdPercent: 65 } }
-        }
-      })
+      dbh.db
+        .insert(agentTable)
+        .values({
+          id: 'agent-compress-override',
+          name: 'Editor',
+          type: 'pi-durable',
+          instructions: '',
+          model: modelId,
+          configuration: {
+            context_settings: { compress: { enabled: true, modelId, thresholdPercent: 65 } }
+          },
+          orderKey: 'a0'
+        })
+        .run()
 
       deleteModel()
 
-      expect(assistantDataService.getById(assistant.id).settings.contextSettings?.compress).toEqual({
+      const agent = dbh.db.select().from(agentTable).where(eq(agentTable.id, 'agent-compress-override')).get()
+      expect(
+        (agent?.configuration as { context_settings?: { compress?: unknown } } | undefined)?.context_settings?.compress
+      ).toEqual({
         enabled: true,
         modelId: null,
         thresholdPercent: 65
       })
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
-        { endpoint: '/assistants', kind: 'projection', entityIds: [assistant.id] },
-        { endpoint: '/assistants/:id', entityIds: [assistant.id] }
+        { endpoint: '/agents', kind: 'projection' },
+        { endpoint: '/agents/:agentId' }
       ])
       const row = dbh.db
         .select({ value: preferenceTable.value })

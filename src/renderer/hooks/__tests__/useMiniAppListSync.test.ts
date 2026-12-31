@@ -37,7 +37,7 @@ it('leaves the launcher list alone when some other endpoint changes', () => {
   // launcher on every unrelated write, and the case above cannot tell.
   renderHook(() => useMiniAppListSync())
 
-  MockUseDataApiUtils.emitDataChange([{ endpoint: '/assistants', kind: 'membership' }])
+  MockUseDataApiUtils.emitDataChange([{ endpoint: '/agents', kind: 'membership' }])
 
   expect(invalidateSpy).not.toHaveBeenCalled()
 })

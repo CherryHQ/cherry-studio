@@ -1,16 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { listMock, getByIdMock, createMock, updateMock, bindToTargetMock, reorderMock, reorderBatchMock } = vi.hoisted(
-  () => ({
-    listMock: vi.fn(),
-    getByIdMock: vi.fn(),
-    createMock: vi.fn(),
-    updateMock: vi.fn(),
-    bindToTargetMock: vi.fn(),
-    reorderMock: vi.fn(),
-    reorderBatchMock: vi.fn()
-  })
-)
+const { listMock, getByIdMock, createMock, updateMock, reorderMock, reorderBatchMock } = vi.hoisted(() => ({
+  listMock: vi.fn(),
+  getByIdMock: vi.fn(),
+  createMock: vi.fn(),
+  updateMock: vi.fn(),
+  reorderMock: vi.fn(),
+  reorderBatchMock: vi.fn()
+}))
 
 vi.mock('@data/services/PromptService', () => ({
   promptService: {
@@ -18,7 +15,6 @@ vi.mock('@data/services/PromptService', () => ({
     getById: getByIdMock,
     create: createMock,
     update: updateMock,
-    bindToTarget: bindToTargetMock,
     reorder: reorderMock,
     reorderBatch: reorderBatchMock
   }
@@ -28,17 +24,20 @@ import { promptHandlers } from '../prompts'
 
 const PROMPT_ID = '550e8400-e29b-41d4-a716-446655440000'
 const OTHER_PROMPT_ID = '550e8400-e29b-41d4-a716-446655440001'
-const TARGET_ID = '550e8400-e29b-41d4-a716-446655440002'
 
 describe('promptHandlers', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  it('should not expose removed version or rollback endpoints', () => {
+  it('does not expose removed version or binding endpoints', () => {
     const handlers = promptHandlers as Record<string, unknown>
     expect(handlers['/prompts/:id/versions']).toBeUndefined()
     expect(handlers['/prompts/:id/rollback']).toBeUndefined()
+    expect(handlers['/prompt-bindings']).toBeUndefined()
+    expect(handlers['/prompts/:id/bindings']).toBeUndefined()
+    expect(handlers['/prompts/:id/bindings/:targetType/:targetId']).toBeUndefined()
+    expect(handlers['/prompt-bindings/:targetType/:targetId']).toBeUndefined()
   })
 
   describe('/prompts', () => {
@@ -51,46 +50,42 @@ describe('promptHandlers', () => {
     })
 
     it('should reject POST with empty fields before calling the service', async () => {
-      await expect(
-        promptHandlers['/prompts'].POST({ body: { title: '', content: 'c', visibility: 'global' } } as never)
-      ).rejects.toHaveProperty('name', 'ZodError')
-      await expect(
-        promptHandlers['/prompts'].POST({ body: { title: 't', content: '', visibility: 'global' } } as never)
-      ).rejects.toHaveProperty('name', 'ZodError')
+      await expect(promptHandlers['/prompts'].POST({ body: { title: '', content: 'c' } })).rejects.toHaveProperty(
+        'name',
+        'ZodError'
+      )
+      await expect(promptHandlers['/prompts'].POST({ body: { title: 't', content: '' } })).rejects.toHaveProperty(
+        'name',
+        'ZodError'
+      )
       expect(createMock).not.toHaveBeenCalled()
     })
 
     it('should reject POST with a missing required field', async () => {
-      await expect(
-        promptHandlers['/prompts'].POST({ body: { content: 'c', visibility: 'global' } } as never)
-      ).rejects.toHaveProperty('name', 'ZodError')
+      await expect(promptHandlers['/prompts'].POST({ body: { content: 'c' } } as never)).rejects.toHaveProperty(
+        'name',
+        'ZodError'
+      )
       expect(createMock).not.toHaveBeenCalled()
     })
 
     it('should reject POST with removed fields', async () => {
       await expect(
         promptHandlers['/prompts'].POST({
-          body: { title: 't', content: 'c', visibility: 'global', variables: [] }
+          body: { title: 't', content: 'c', visibility: 'global' }
         } as never)
       ).rejects.toHaveProperty('name', 'ZodError')
       await expect(
         promptHandlers['/prompts'].POST({
-          body: { title: 't', content: 'c', visibility: 'global', assistantId: OTHER_PROMPT_ID }
+          body: { title: 't', content: 'c', variables: [] }
+        } as never)
+      ).rejects.toHaveProperty('name', 'ZodError')
+      await expect(
+        promptHandlers['/prompts'].POST({
+          body: { title: 't', content: 'c', assistantId: OTHER_PROMPT_ID }
         } as never)
       ).rejects.toHaveProperty('name', 'ZodError')
       expect(createMock).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('/prompts/:id/bindings/:targetType/:targetId', () => {
-    it('should reject invalid binding params before calling the service', async () => {
-      await expect(
-        promptHandlers['/prompts/:id/bindings/:targetType/:targetId'].PUT({
-          params: { id: PROMPT_ID, targetType: 'painting', targetId: TARGET_ID }
-        } as never)
-      ).rejects.toHaveProperty('name', 'ZodError')
-
-      expect(bindToTargetMock).not.toHaveBeenCalled()
     })
   })
 
@@ -119,6 +114,12 @@ describe('promptHandlers', () => {
           params: { id: PROMPT_ID },
           body: { title: '' }
         })
+      ).rejects.toHaveProperty('name', 'ZodError')
+      await expect(
+        promptHandlers['/prompts/:id'].PATCH({
+          params: { id: PROMPT_ID },
+          body: { visibility: 'global' }
+        } as never)
       ).rejects.toHaveProperty('name', 'ZodError')
       await expect(
         promptHandlers['/prompts/:id'].PATCH({

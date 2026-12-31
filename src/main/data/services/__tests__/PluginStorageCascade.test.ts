@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import '@data/services/AgentGlobalSkillService'
 import '@data/services/AgentSessionMessageService'
 import '@data/services/AgentTaskService'
-import '@data/services/MessageService'
 import '@data/services/ProviderRegistryService'
 import { application } from '@application'
 import { pluginTable } from '@data/db/schemas/plugin'
@@ -15,12 +14,10 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { assistantDataService } from '@data/services/AssistantService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { modelService } from '@data/services/ModelService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { providerService } from '@data/services/ProviderService'
-import { topicService } from '@data/services/TopicService'
 import type { EntityType } from '@shared/data/types/entityType'
 import { ENDPOINT_TYPE, type UniqueModelId } from '@shared/data/types/model'
 
@@ -64,33 +61,6 @@ interface CascadeTestSpec {
  * permanent-delete cascade path is wired and verified against real SQLite.
  */
 const CASCADE_SPECS = {
-  assistant: {
-    createPair() {
-      const target = assistantDataService.create({ name: 'Target Assistant' })
-      const sibling = assistantDataService.create({ name: 'Sibling Assistant' })
-      return { targetId: target.id, siblingId: sibling.id }
-    },
-    softDelete(id) {
-      assistantDataService.delete(id)
-    },
-    permanentDelete(id) {
-      assistantDataService.delete(id, { permanent: true })
-    }
-  },
-  topic: {
-    createPair() {
-      const assistant = assistantDataService.create({ name: 'Topic Owner' })
-      const target = topicService.create({ name: 'Target Topic', assistantId: assistant.id })
-      const sibling = topicService.create({ name: 'Sibling Topic', assistantId: assistant.id })
-      return { targetId: target.id, siblingId: sibling.id }
-    },
-    softDelete(id) {
-      topicService.delete(id)
-    },
-    permanentDelete(id) {
-      topicService.delete(id, { permanent: true })
-    }
-  },
   model: {
     createPair() {
       const { modelUniqueIds } = seedCustomProviderAndModels(['target-model', 'sibling-model'])

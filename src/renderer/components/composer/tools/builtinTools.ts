@@ -1,6 +1,5 @@
 import attachmentTool from './definitions/attachmentTool'
 import dictationTool from './definitions/dictationTool'
-import generateImageTool from './definitions/generateImageTool'
 import knowledgeBaseTool from './definitions/knowledgeBaseTool'
 import mcpPromptTool from './definitions/mcpPromptTool'
 import mcpResourceTool from './definitions/mcpResourceTool'
@@ -9,7 +8,6 @@ import noteReferenceTool from './definitions/noteReferenceTool'
 import permissionModeTool from './definitions/permissionModeTool'
 import quickPhrasesTool from './definitions/quickPhrasesTool'
 import slashCommandsTool from './definitions/slashCommandsTool'
-import webSearchTool from './definitions/webSearchTool'
 import type { ComposerToolScope, ToolContext, ToolDefinition } from './types'
 
 /**
@@ -22,9 +20,7 @@ export const BUILTIN_COMPOSER_TOOLS: ToolDefinition<any, any>[] = [
   attachmentTool,
   dictationTool,
   quickPhrasesTool,
-  webSearchTool,
   knowledgeBaseTool,
-  generateImageTool,
   slashCommandsTool,
   permissionModeTool,
   mcpStatusTool,

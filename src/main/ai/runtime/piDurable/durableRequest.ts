@@ -3,7 +3,7 @@ import * as z from 'zod'
 
 import type { PiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
 import { AgentPermissionModeSchema } from '@shared/data/api/schemas/agents'
-import { ServiceTierSelectionSchema, UniqueModelIdSchema } from '@shared/data/types/model'
+import { ReasoningSummarySchema, ServiceTierSelectionSchema, UniqueModelIdSchema } from '@shared/data/types/model'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 
 import type { AgentRuntimeConnectInput } from '../types'
@@ -13,6 +13,10 @@ const requestSchema = z.object({
   reasoningEffort: ReasoningEffortOptionSchema.optional(),
   serviceTier: ServiceTierSelectionSchema.optional(),
   fastMode: z.boolean().optional(),
+  temperature: z.number().optional(),
+  topP: z.number().optional(),
+  maxOutputTokens: z.number().int().positive().optional(),
+  reasoningSummary: ReasoningSummarySchema.optional(),
   headless: z.boolean().optional(),
   permissionModeOverride: AgentPermissionModeSchema.optional(),
   knowledgeBaseIds: z.array(z.string()).optional()

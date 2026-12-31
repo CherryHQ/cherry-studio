@@ -7,15 +7,10 @@ import i18n from '@renderer/i18n/resolver'
 import type { ConversationListSort } from '@shared/data/types/conversationList'
 
 import { useSessions } from '../agent/useSession'
-import { useTopics } from '../useTopic'
 
 vi.unmock('@data/hooks/useDataApi')
 
 const sort = { by: 'name', direction: 'asc' } satisfies ConversationListSort
-
-function useLocalizedTopics() {
-  return useTopics({ sort, loadAll: true, pageSize: 2 }).topics
-}
 
 function useLocalizedSessions() {
   return useSessions(undefined, { sort, loadAll: true, pageSize: 2 }).sessions
@@ -43,12 +38,9 @@ describe('conversation language changes', () => {
   })
 
   // Reusing the old query key or page cursor would leave the previous language's order on screen.
-  it.each([
-    ['topics', useLocalizedTopics],
-    ['sessions', useLocalizedSessions]
-  ] as const)('starts a fresh localized page chain for %s', async (_name, useList) => {
+  it('starts a fresh localized page chain for sessions', async () => {
     const { Wrapper } = createSWRTestWrapper()
-    const { result } = renderHook<readonly { name: string }[], unknown>(useList, { wrapper: Wrapper })
+    const { result } = renderHook(useLocalizedSessions, { wrapper: Wrapper })
     await waitFor(() => expect(result.current.map((row) => row.name)).toEqual(['阿', '八', '中']))
     await act(async () => {
       await i18n.changeLanguage('zh-TW')

@@ -11,14 +11,13 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/agentRelations'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
-import { promptBindingTable, promptTable } from '@data/db/schemas/prompt'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 // Importing the singleton loads AgentGlobalSkillService so it self-registers in the
@@ -27,6 +26,7 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
+import { groupService } from '@data/services/GroupService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { mcpServerService } from '@data/services/McpServerService'
@@ -1697,38 +1697,6 @@ describe('AgentService', () => {
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([{ endpoint: '/pins', kind: 'membership' }])
     })
 
-    it('purges prompt bindings on permanent delete without deleting the global prompt', async () => {
-      const { id } = await insertAgent({ id: 'agent_with_prompt_001' })
-      const promptId = '550e8400-e29b-41d4-a716-446655440021'
-      await dbh.db
-        .insert(promptTable)
-        .values({ id: promptId, title: 'Bound', content: 'Body', visibility: 'restricted', orderKey: 'a0' })
-      await dbh.db.insert(promptBindingTable).values({ promptId, targetType: 'agent', targetId: id, orderKey: 'a0' })
-
-      agentService.deleteAgent(id)
-      agentService.deleteAgent(id, { permanent: true })
-
-      expect(await dbh.db.select().from(promptBindingTable)).toHaveLength(0)
-      expect(await dbh.db.select().from(promptTable)).toHaveLength(1)
-    })
-
-    it('keeps prompt bindings when moving to the Recycle Bin, so restore returns the agent fully bound', async () => {
-      const { id } = await insertAgent({ id: 'agent_with_prompt_002' })
-      const promptId = '550e8400-e29b-41d4-a716-446655440022'
-      await dbh.db
-        .insert(promptTable)
-        .values({ id: promptId, title: 'Bound', content: 'Body', visibility: 'restricted', orderKey: 'a0' })
-      await dbh.db.insert(promptBindingTable).values({ promptId, targetType: 'agent', targetId: id, orderKey: 'a0' })
-
-      agentService.deleteAgent(id)
-
-      // Unlike pins, bindings survive Delete — only a purge drops them.
-      expect(await dbh.db.select().from(promptBindingTable)).toHaveLength(1)
-
-      agentService.restoreAgent(id)
-      expect(await dbh.db.select().from(promptBindingTable)).toHaveLength(1)
-    })
-
     it('cascade-removes knowledge-base bindings when deleting an agent', async () => {
       await insertKnowledgeBase('kb_agent_delete')
       const { id } = await insertAgent({ id: 'agent_with_kb_001', knowledgeBaseIds: ['kb_agent_delete'] })
@@ -2360,6 +2328,59 @@ describe('AgentService', () => {
         code: ErrorCode.NOT_FOUND
       })
       expect(await listAgentIds()).toEqual(beforeRejectedMove)
+    })
+  })
+
+  describe('agent group validation', () => {
+    it('rejects non-existent or cross-entity groups on create and update while accepting agent groups', () => {
+      const agentGroup = groupService.create({ entityType: 'agent', name: 'Agent Group' })
+      const sessionGroup = groupService.create({ entityType: 'session', name: 'Session Group' })
+
+      expect(
+        captureError(() =>
+          createAgentForTest({
+            type: 'pi-durable',
+            name: 'Missing Group Agent',
+            model: TEST_MODEL_ID,
+            groupId: '00000000-0000-4000-8000-000000000001'
+          })
+        )
+      ).toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
+
+      expect(
+        captureError(() =>
+          createAgentForTest({
+            type: 'pi-durable',
+            name: 'Wrong Entity Group Agent',
+            model: TEST_MODEL_ID,
+            groupId: sessionGroup.id
+          })
+        )
+      ).toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
+
+      const created = createAgentForTest({
+        type: 'pi-durable',
+        name: 'Grouped Agent',
+        model: TEST_MODEL_ID,
+        groupId: agentGroup.id
+      })
+      expect(created.groupId).toBe(agentGroup.id)
+
+      expect(
+        captureError(() =>
+          agentService.updateAgent(created.id, {
+            groupId: sessionGroup.id
+          })
+        )
+      ).toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
+      expect(agentService.getAgent(created.id)?.groupId).toBe(agentGroup.id)
+
+      const ungrouped = agentService.updateAgent(created.id, { groupId: null })
+      expect(ungrouped).not.toBeNull()
+      expect(ungrouped?.groupId).toBeUndefined()
+
+      const regrouped = agentService.updateAgent(created.id, { groupId: agentGroup.id })
+      expect(regrouped?.groupId).toBe(agentGroup.id)
     })
   })
 })

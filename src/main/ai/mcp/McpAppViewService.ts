@@ -4,9 +4,9 @@ import { AppBridge, type McpUiHostContext } from '@modelcontextprotocol/ext-apps
 import { app, nativeTheme, session, webContents, type WebContents, type WebPreferences } from 'electron'
 
 import { application } from '@application'
-import { assistantDataService } from '@data/services/AssistantService'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
-import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
@@ -72,16 +72,20 @@ export class McpAppViewService extends BaseService {
     nativeTheme.on('updated', onThemeUpdated)
     this.registerDisposable(() => nativeTheme.removeListener('updated', onThemeUpdated))
     this.registerDisposable(
-      assistantDataService.onChanged((ids) => {
+      agentService.onAgentUpdated(({ agent }) => {
         for (const [id, view] of this.views) {
-          if (ids.includes(view.payload.assistantId)) this.canUseView(id, view)
+          if (view.payload.agentId === agent.id) {
+            this.canUseView(id, view)
+          }
         }
       })
     )
     this.registerDisposable(
-      topicService.onChanged((ids) => {
+      agentSessionService.onSessionUpdated(({ sessionId }) => {
         for (const [id, view] of this.views) {
-          if (ids.includes(view.payload.topicId)) this.canUseView(id, view)
+          if (view.payload.sessionId === sessionId) {
+            this.canUseView(id, view)
+          }
         }
       })
     )

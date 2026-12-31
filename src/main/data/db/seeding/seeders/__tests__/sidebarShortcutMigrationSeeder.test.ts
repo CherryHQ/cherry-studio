@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { appStateTable } from '@data/db/schemas/appState'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { miniAppTable } from '@data/db/schemas/miniApp'
 import { preferenceTable } from '@data/db/schemas/preference'
 import { seeders } from '@data/db/seeding/seederRegistry'
@@ -12,7 +11,6 @@ import { SidebarShortcutMigrationSeeder } from '@data/db/seeding/seeders/sidebar
 import { SeedRunner } from '@data/db/seeding/SeedRunner'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 describe('SidebarShortcutMigrationSeeder', () => {
   const dbh = setupTestDatabase()
@@ -35,11 +33,6 @@ describe('SidebarShortcutMigrationSeeder', () => {
       .values({ type: 'manual', name: 'Researcher', instructions: '', orderKey: 'a0' })
       .returning({ id: agentTable.id })
       .get()
-    const assistant = dbh.db
-      .insert(assistantTable)
-      .values({ name: 'Writer', emoji: '✍️', settings: DEFAULT_ASSISTANT_SETTINGS, orderKey: 'a0' })
-      .returning({ id: assistantTable.id })
-      .get()
     dbh.db
       .insert(miniAppTable)
       .values({ appId: 'mini-1', name: 'Calendar', url: 'https://example.com', orderKey: 'a0' })
@@ -52,7 +45,6 @@ describe('SidebarShortcutMigrationSeeder', () => {
         value: [
           { type: 'agent', id: agent.id },
           { type: 'mini_app', id: 'mini-1' },
-          { type: 'assistant', id: assistant.id },
           { type: 'app', id: 'translate' }
         ]
       })
@@ -71,10 +63,6 @@ describe('SidebarShortcutMigrationSeeder', () => {
       expect.objectContaining({
         fallbackLabel: 'Calendar',
         target: expect.objectContaining({ locator: { providerId: 'core.mini-app', resourceId: 'mini-1' } })
-      }),
-      expect.objectContaining({
-        fallbackLabel: 'Writer',
-        target: expect.objectContaining({ locator: { providerId: 'core.assistant', resourceId: assistant.id } })
       }),
       expect.objectContaining({
         target: expect.objectContaining({ locator: { providerId: 'core.app', resourceId: 'translate' } })

@@ -1,9 +1,11 @@
 import { expect } from '@playwright/test'
 
 import type { ScenarioContext } from '../../../../scripts/e2e/ondemand/steps'
-import type { Assistant } from '../../../../src/shared/data/types/assistant'
-import type { Topic } from '../../../../src/shared/data/types/topic'
-import type { IpcResult } from '../../../../src/shared/ipc/errors/IpcError'
+import {
+  deleteSmokeAgentPermanently,
+  openAgentSessionRoute,
+  seedAgentConversation
+} from '../../smoke/utils/agentConversation'
 
 declare global {
   interface Window {
@@ -19,29 +21,12 @@ export default async function codeBlockScroll(context: ScenarioContext): Promise
     'chat.code.wrappable': await window.api.preference.get('chat.code.wrappable')
   }))
   const name = `code-block-scroll-${Date.now()}`
-  let assistantId: string | undefined
+  let agentId: string | undefined
+  let sessionId: string | undefined
   try {
     await page.evaluate(() =>
       window.api.preference.setMultiple({ 'chat.code.collapsible': false, 'chat.code.wrappable': true })
     )
-    const assistant = await page.evaluate(
-      (name) =>
-        window.api.dataApi.request({ id: crypto.randomUUID(), method: 'POST', path: '/assistants', body: { name } }),
-      name
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = (assistant.data as Assistant).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name, assistantId }
-    )
-    expect(topic.status).toBe(201)
     const source = Array.from(
       { length: 12 },
       (_, block) =>
@@ -49,17 +34,18 @@ export default async function codeBlockScroll(context: ScenarioContext): Promise
         Array.from({ length: 8 }, (_, line) => `const value${line} = "block-${block}-line-${line}";`).join('\n') +
         '\n```'
     ).join('\n\n')
-    const message = await page.evaluate(
-      ({ topicId, source }) =>
-        window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: `/topics/${topicId}/messages`,
-          body: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: source }] } }
-        }),
-      { topicId: (topic.data as Topic).id, source }
-    )
-    expect(message.status).toBe(201)
+    const seeded = await seedAgentConversation(page, {
+      agent: { name },
+      conversations: [
+        {
+          name,
+          activeSourceId: 'a-1',
+          messages: [{ sourceId: 'a-1', role: 'assistant', parts: [{ type: 'text', text: source }] }]
+        }
+      ]
+    })
+    agentId = seeded.agentId
+    sessionId = seeded.sessionIds[0]
     await page.reload({ waitUntil: 'domcontentloaded' })
     // Track synchronous scroll callbacks separately from subsequent layout-observer notifications.
     await page.evaluate(() => {
@@ -126,8 +112,7 @@ export default async function codeBlockScroll(context: ScenarioContext): Promise
     })
     const back = page.getByRole('button', { name: '返回', exact: true })
     if (await back.isVisible()) await back.click()
-    await page.locator('button[aria-label="对话"]:not([data-tab-id])').click()
-    await page.locator('[data-ui~="chat.item-title"]').filter({ hasText: name }).click()
+    await openAgentSessionRoute(page, sessionId)
     await context.runSteps([{ verb: 'expectVisible', selector: '[data-ui~="part:code-block"] .code-viewer' }])
     const scroll = page.locator('[data-ui~="chat.message-virtual-list"] [data-message-virtual-list-scroller]')
     await scroll.hover()
@@ -171,20 +156,11 @@ export default async function codeBlockScroll(context: ScenarioContext): Promise
     expect(await page.evaluate(() => window.codeBlockScrollProbe?.reads)).toBe(0)
     await context.screenshot('code-block-scroll')
   } finally {
-    await page.evaluate(
-      async ({ preferences, assistantId }) => {
-        window.codeBlockScrollProbe?.restore()
-        await window.api.preference.setMultiple(preferences)
-        if (assistantId) {
-          const deleted = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<unknown>
-          if (!deleted.ok) throw new Error(deleted.error.message)
-        }
-      },
-      { preferences, assistantId }
-    )
+    await page.evaluate(async (preferences) => {
+      window.codeBlockScrollProbe?.restore()
+      await window.api.preference.setMultiple(preferences)
+    }, preferences)
+    if (agentId) await deleteSmokeAgentPermanently(page, agentId)
     await page.reload({ waitUntil: 'domcontentloaded' })
   }
 }

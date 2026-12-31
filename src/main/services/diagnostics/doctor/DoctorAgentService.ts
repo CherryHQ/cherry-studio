@@ -15,7 +15,6 @@ import { getAppLanguage } from '@main/i18n'
 import { appPlugin, isBuiltinEnabled, assertPluginEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorReport, DoctorScopeKey } from '@shared/types/doctor'
@@ -39,6 +38,7 @@ import {
   doctorStateCacheKey,
   projectDoctorReport
 } from '@shared/utils/doctor'
+import { isGatewayRoutableModel } from '@shared/utils/model'
 
 const logger = loggerService.withContext('DoctorAgentService')
 
@@ -285,7 +285,7 @@ export class DoctorAgentService extends BaseService {
       const { providerId, modelId: rawModelId } = parseUniqueModelId(modelId)
       const provider = providerService.getByProviderId(providerId)
       const model = modelService.getByKey(providerId, rawModelId)
-      return provider.isEnabled && model.isEnabled && isPiCompatibleModel(provider, model)
+      return provider.isEnabled && model.isEnabled && isGatewayRoutableModel(model, provider)
     } catch {
       return false
     }

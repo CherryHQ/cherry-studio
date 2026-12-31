@@ -16,7 +16,6 @@ const CONVERSATION_HISTORY_RETENTION = {
 
 type ConversationHistoryPath =
   | '/agent-sessions/:sessionId/children/:toolCallId/history'
-  | '/topics/:topicId/messages'
   | '/agent-sessions/:sessionId/messages'
 
 const conversationHistoryRetentionMiddleware = createInfiniteQueryRetentionMiddleware(CONVERSATION_HISTORY_RETENTION)

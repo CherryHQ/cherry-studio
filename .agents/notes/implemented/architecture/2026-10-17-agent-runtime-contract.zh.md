@@ -365,7 +365,7 @@ flowchart LR
 
 ##### 复用产品消息树
 
-既有[消息树](../../../../docs/dev/references/chat/message-tree.md)使用 `topic`、`message.parentId` 和 `topic.activeNodeId` 表达消息前序、编辑／重发和分支选择，普通聊天也沿选中路径构造模型历史。产品结构优先复用这套模型，不再建立第二棵 context 树。`agent_session_message` 现保留独立物理表，同时采用这套树语义：单个隐藏根、`parentId` 和 `agent_session.activeNodeId`。这不代表桌面执行已切换到公共 Runtime。
+既有消息树使用 `topic`、`message.parentId` 和 `topic.activeNodeId` 表达消息前序、编辑／重发和分支选择，普通聊天也沿选中路径构造模型历史。产品结构优先复用这套模型，不再建立第二棵 context 树。`agent_session_message` 现保留独立物理表，同时采用这套树语义：单个隐藏根、`parentId` 和 `agent_session.activeNodeId`。这不代表桌面执行已切换到公共 Runtime。
 
 | 关系 | 所有者与表达方式 |
 | --- | --- |

@@ -5,26 +5,34 @@ import { createDiagnosticBudgetSelector, toChatBudgetCandidate } from '../source
 
 describe('diagnostic source budget selection', () => {
   it('charges a shared chat context only once while selecting within budget', () => {
-    const topic = { archiveName: 'chats/topics.jsonl', bytes: 10, key: 'topic:1' } as const
+    const session = { archiveName: 'chats/agent-sessions.jsonl', bytes: 10, key: 'agent-session:1' } as const
     const newer: ChatRecordCandidate = {
       contextId: '1',
-      contextRecord: topic,
-      id: 'message:newer',
+      contextRecord: session,
+      id: 'agent-session-message:newer',
       kind: 'chatRecords',
       latestAt: 20,
       messageId: 'newer',
-      messageRecord: { archiveName: 'chats/messages.jsonl', bytes: 5, key: 'message:newer' },
-      source: 'normal-chat'
+      messageRecord: {
+        archiveName: 'chats/agent-session-messages.jsonl',
+        bytes: 5,
+        key: 'agent-session-message:newer'
+      },
+      source: 'agent-session'
     }
     const older: ChatRecordCandidate = {
       contextId: '1',
-      contextRecord: topic,
-      id: 'message:older',
+      contextRecord: session,
+      id: 'agent-session-message:older',
       kind: 'chatRecords',
       latestAt: 10,
       messageId: 'older',
-      messageRecord: { archiveName: 'chats/messages.jsonl', bytes: 5, key: 'message:older' },
-      source: 'normal-chat'
+      messageRecord: {
+        archiveName: 'chats/agent-session-messages.jsonl',
+        bytes: 5,
+        key: 'agent-session-message:older'
+      },
+      source: 'agent-session'
     }
     const selector = createDiagnosticBudgetSelector(20)
 

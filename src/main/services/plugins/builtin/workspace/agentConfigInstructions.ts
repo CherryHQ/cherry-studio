@@ -1,5 +1,5 @@
 import type { AgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
-import { AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
+import { AGENT_CREATE_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import type { ToolReferenceResolver } from '../guidance'
@@ -11,7 +11,6 @@ export function buildAgentConfigInstructions(
 ): string | undefined {
   const server = CHERRY_MCP_SERVER.WORKSPACE
   const createAgent = referenceTool(server, 'create_agent') ?? referenceTool(server, AGENT_CREATE_TOOL_NAME)
-  const createAssistant = referenceTool(server, 'create_assistant') ?? referenceTool(server, ASSISTANT_CREATE_TOOL_NAME)
   const updateAgent = referenceTool(server, 'update_agent')
   const listAgents = referenceTool(server, 'agent_list')
   const updateSelf = referenceTool(server, CONFIG_UPDATE_TOOL_NAME)
@@ -20,10 +19,8 @@ export function buildAgentConfigInstructions(
   const call = (tool: string, kind: AgentConfigToolKind) =>
     includeToolSignatures ? `${tool} with ${formatConfigToolArguments(kind)}` : tool
   const instructions = [
-    (createAgent || createAssistant) &&
-      'Only create an Agent or Assistant on explicit request. Propose the configuration first.',
+    createAgent && 'Only create an Agent on explicit request. Propose the configuration first.',
     createAgent && `Create an Agent using ${call(createAgent, 'create_agent')}.`,
-    createAssistant && `Create an Assistant using ${call(createAssistant, 'create_assistant')}.`,
     updateAgent &&
       listAgents &&
       `To edit a user-created Agent, find its ID with ${listAgents} and call ${call(updateAgent, 'update')}.`,

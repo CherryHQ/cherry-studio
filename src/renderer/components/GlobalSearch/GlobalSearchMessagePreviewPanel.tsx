@@ -17,30 +17,20 @@ import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/compon
 import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
 import { useConversationHistoryQuery } from '@renderer/hooks/useConversationHistoryQuery'
 import { type Topic, TopicType } from '@renderer/types/topic'
-import { sharedMessageToUIMessage, uiMessagesToPartsMap } from '@renderer/utils/message/messageProjection'
+import { uiMessagesToPartsMap } from '@renderer/utils/message/messageProjection'
 import { cn } from '@renderer/utils/style'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { buildKeywordRegexes, splitKeywordsToTerms } from '@shared/utils/keywordSearch'
 
-export type GlobalSearchMessagePreviewTarget =
-  | {
-      sourceType: 'topic'
-      topicId: string
-      title: string
-      messageId: string
-      assistantId?: string
-      createdAt?: string
-      updatedAt?: string
-    }
-  | {
-      sourceType: 'session'
-      sessionId: string
-      title: string
-      messageId: string
-      agentId?: string
-      createdAt?: string
-    }
+export type GlobalSearchMessagePreviewTarget = {
+  sourceType: 'session'
+  sessionId: string
+  title: string
+  messageId: string
+  agentId?: string
+  createdAt?: string
+}
 
 interface GlobalSearchMessagePreviewPanelProps {
   minimal?: boolean
@@ -62,18 +52,6 @@ const MESSAGE_BODY_SELECTOR = '[data-global-search-preview-message-body="true"]'
 const TEXT_NODE_PARENT_SKIP_SELECTOR = 'script, style, svg, mark'
 
 function getPreviewTopic(target: GlobalSearchMessagePreviewTarget): Topic {
-  if (target.sourceType === 'topic') {
-    return {
-      id: target.topicId,
-      assistantId: target.assistantId ?? '',
-      name: target.title,
-      lastActivityAt: target.updatedAt ?? target.createdAt ?? '',
-      createdAt: target.createdAt ?? '',
-      updatedAt: target.updatedAt ?? target.createdAt ?? '',
-      messages: []
-    }
-  }
-
   return {
     id: buildAgentSessionTopicId(target.sessionId),
     type: TopicType.Session,
@@ -261,67 +239,37 @@ export function GlobalSearchMessagePreviewPanel({
   // The active message id we have already auto-scrolled to, so prepending older pages does not yank back.
   const scrolledActiveMessageIdRef = useRef<string | null>(null)
   const [activeMessageId, setActiveMessageId] = useState(target.messageId)
-  const topicId = target.sourceType === 'topic' ? target.topicId : ''
-  const sessionId = target.sourceType === 'session' ? target.sessionId : ''
-  const {
-    pages: topicPages,
-    isLoading: isTopicLoading,
-    isRefreshing: isTopicRefreshing,
-    error: topicError,
-    hasNext: hasNextTopicPage,
-    loadNext: loadNextTopicPage
-  } = useConversationHistoryQuery('/topics/:topicId/messages', {
-    params: { topicId },
-    query: { includeSiblings: false, nodeId: target.sourceType === 'topic' ? target.messageId : undefined },
-    limit: PREVIEW_PAGE_SIZE,
-    enabled: target.sourceType === 'topic'
-  })
   const {
     pages: sessionPages,
-    isLoading: isSessionLoading,
+    isLoading,
     isRefreshing: isSessionRefreshing,
-    error: sessionError,
-    hasNext: hasNextSessionPage,
-    loadNext: loadNextSessionPage
+    error,
+    hasNext: hasMoreOlder,
+    loadNext: loadOlder
   } = useConversationHistoryQuery('/agent-sessions/:sessionId/messages', {
-    params: { sessionId },
+    params: { sessionId: target.sessionId },
     query: {
-      messageId: target.sourceType === 'session' ? target.messageId : undefined,
+      messageId: target.messageId,
       deferToolOutputs: true
     },
-    limit: PREVIEW_PAGE_SIZE,
-    enabled: target.sourceType === 'session'
+    limit: PREVIEW_PAGE_SIZE
   })
 
-  const topicBranchItems = useInfiniteFlatItems(topicPages, { reversePages: true })
   const sessionRows = useInfiniteFlatItems(sessionPages, { reversePages: true, reverseItems: true })
-  const messages = useMemo<CherryUIMessage[]>(() => {
-    if (target.sourceType === 'topic') {
-      return topicBranchItems.map((item) => sharedMessageToUIMessage(item.message))
-    }
-
-    return sessionRows.map(toAgentSessionUIMessage)
-  }, [sessionRows, target.sourceType, topicBranchItems])
+  const messages = useMemo<CherryUIMessage[]>(() => sessionRows.map(toAgentSessionUIMessage), [sessionRows])
   const partsByMessageId = useMemo(() => uiMessagesToPartsMap(messages), [messages])
   const previewTopic = useMemo(() => getPreviewTopic(target), [target])
   const messageItems = useMemo(
     () =>
       messages.map((message) =>
         toMessageListItem(message, {
-          assistantId: target.sourceType === 'topic' ? target.assistantId : target.agentId,
+          assistantId: target.agentId,
           topicId: previewTopic.id
         })
       ),
-    [messages, previewTopic.id, target]
+    [messages, previewTopic.id, target.agentId]
   )
-  const isLoading = target.sourceType === 'topic' ? isTopicLoading : isSessionLoading
-  const isLoadingMore =
-    target.sourceType === 'topic'
-      ? isTopicRefreshing && messages.length > 0
-      : isSessionRefreshing && messages.length > 0
-  const error = target.sourceType === 'topic' ? topicError : sessionError
-  const hasMoreOlder = target.sourceType === 'topic' ? hasNextTopicPage : hasNextSessionPage
-  const loadOlder = target.sourceType === 'topic' ? loadNextTopicPage : loadNextSessionPage
+  const isLoadingMore = isSessionRefreshing && messages.length > 0
   const highlightRegex = useMemo(() => buildPreviewHighlightRegex(searchQuery), [searchQuery])
   const activeMessageIndex = useMemo(
     () => messageItems.findIndex((message) => message.id === activeMessageId),
@@ -396,7 +344,7 @@ export function GlobalSearchMessagePreviewPanel({
     return () => window.cancelAnimationFrame(frame)
   }, [activeMessageId, activeMessageIndex])
 
-  const conversation = minimal || target.sourceType === 'topic'
+  const conversation = minimal
   return (
     <aside className={cn('relative flex min-h-0 flex-col bg-background', className)}>
       <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border-subtle px-5">

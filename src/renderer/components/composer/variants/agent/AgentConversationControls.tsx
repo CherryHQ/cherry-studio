@@ -19,7 +19,9 @@ import type { LocalAgentSessionView } from '@shared/ai/localAgent'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
+import { SelectedModelsTrigger } from '../SelectedModelsTrigger'
 import {
   COMPOSER_BELOW_SELECTOR_BUTTON_CLASS,
   COMPOSER_ICON_ONLY_LABEL_CLASS,
@@ -64,10 +66,17 @@ export interface AgentConversationControlsProps {
   showModelControl?: boolean
   agentTriggerMode: 'selector' | 'edit' | 'hidden'
   canChangeModel: boolean
+  showWorkspaceControl?: boolean
   onAgentChange: (agentId: string | null) => void | Promise<void>
   onModelSelect: (model: Model | undefined) => void
   onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
   modelFilter?: ModelSelectorFilter
+  providers?: Provider[]
+  multiForkModels?: Model[]
+  multiForkSelectMode?: boolean
+  onMultiForkModelsChange?: (models: Model[]) => void
+  onMultiForkSelectModeChange?: (enabled: boolean) => void
+  onMultiForkRestore?: () => void
   onAgentDialogCloseAutoFocus?: () => void
   hideWorkspace?: boolean
 }
@@ -191,15 +200,34 @@ function ModelControl({
   iconOnly = false,
   onModelSelect,
   modelFilter,
-  speedControl
+  speedControl,
+  providers,
+  multiForkModels,
+  multiForkSelectMode = false,
+  onMultiForkModelsChange,
+  onMultiForkSelectModeChange,
+  onMultiForkRestore
 }: Pick<
   AgentConversationControlsProps,
-  'model' | 'selectModelLabel' | 'canChangeModel' | 'side' | 'iconOnly' | 'onModelSelect' | 'modelFilter'
+  | 'model'
+  | 'selectModelLabel'
+  | 'canChangeModel'
+  | 'side'
+  | 'iconOnly'
+  | 'onModelSelect'
+  | 'modelFilter'
+  | 'providers'
+  | 'multiForkModels'
+  | 'multiForkSelectMode'
+  | 'onMultiForkModelsChange'
+  | 'onMultiForkSelectModeChange'
+  | 'onMultiForkRestore'
 > & {
   align?: ModelSelectorAlign
   compact?: boolean
   speedControl?: Omit<ModelSpeedControlProps, 'side'>
 }) {
+  const [selectorOpen, setSelectorOpen] = useState(false)
   const baseTriggerClassName = compact
     ? COMPOSER_COMPACT_MODEL_BUTTON_CLASS
     : side === 'bottom'
@@ -220,6 +248,92 @@ function ModelControl({
   const modelLabel = model ? `${model.name} | ${providerName}` : selectModelLabel
   const modelDisplayLabel = model ? (compact ? model.name : modelLabel) : selectModelLabel
   const avatarSize = 20
+
+  if (onMultiForkModelsChange) {
+    const selectedModels = multiForkModels && multiForkModels.length > 0 ? multiForkModels : model ? [model] : []
+    const multiTriggerClassName = cn(
+      baseTriggerClassName,
+      iconOnly && selectedModels.length > 0
+        ? COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS
+        : !compact && side === 'bottom' && COMPOSER_TOP_BAR_SHRINK_CLASS
+    )
+
+    const handleSelect = (nextModels: Model[]) => {
+      if (!multiForkSelectMode && nextModels.length <= 1) {
+        onMultiForkModelsChange([])
+        onModelSelect(nextModels[0])
+        return
+      }
+      onMultiForkModelsChange(nextModels)
+    }
+
+    const handleMultiSelectModeChange = (enabled: boolean) => {
+      if (enabled) {
+        if ((multiForkModels?.length ?? 0) === 0 && model) {
+          onMultiForkModelsChange([model])
+        }
+      } else if ((multiForkModels?.length ?? 0) <= 1) {
+        onMultiForkModelsChange([])
+      }
+      onMultiForkSelectModeChange?.(enabled)
+    }
+
+    const handleTriggerModelsChange = (nextModels: Model[]) => {
+      if (nextModels.length <= 1) {
+        onMultiForkSelectModeChange?.(false)
+        onMultiForkModelsChange([])
+        if (nextModels[0] && nextModels[0].id !== model?.id) {
+          onModelSelect(nextModels[0])
+        }
+        return
+      }
+      onMultiForkModelsChange(nextModels)
+    }
+
+    const handleTriggerRestore = () => {
+      onMultiForkSelectModeChange?.(false)
+      if (onMultiForkRestore) onMultiForkRestore()
+      else onMultiForkModelsChange([])
+    }
+
+    return (
+      <div className="inline-flex min-w-0 shrink-0 items-center gap-0.5">
+        <ModelSelector
+          allowPresentationSwitch
+          multiple
+          includeAgentOnlyModels
+          value={selectedModels}
+          onSelect={handleSelect}
+          open={selectorOpen}
+          onOpenChange={setSelectorOpen}
+          multiSelectMode={multiForkSelectMode}
+          onMultiSelectModeChange={handleMultiSelectModeChange}
+          filter={modelFilter}
+          shortcut={canChangeModel ? 'chat.model.select' : undefined}
+          side={side}
+          align={align}
+          mountStrategy="lazy-keep"
+          trigger={
+            <SelectedModelsTrigger
+              className={multiTriggerClassName}
+              disabled={!canChangeModel}
+              iconOnly={iconOnly}
+              models={selectedModels}
+              assistantModel={model}
+              providers={providers ?? []}
+              fallbackLabel={selectModelLabel}
+              suppressSelectionPopover={selectorOpen}
+              onModelsChange={handleTriggerModelsChange}
+              onRestore={handleTriggerRestore}
+            />
+          }
+        />
+        {speedControl && !iconOnly ? (
+          <ModelSpeedControl {...speedControl} side={side} align={align} compact={compact} />
+        ) : null}
+      </div>
+    )
+  }
   const trigger = (
     <Button
       variant="ghost"
@@ -280,6 +394,12 @@ export interface AgentModelControlProps extends Pick<
   | 'iconOnly'
   | 'onModelSelect'
   | 'modelFilter'
+  | 'providers'
+  | 'multiForkModels'
+  | 'multiForkSelectMode'
+  | 'onMultiForkModelsChange'
+  | 'onMultiForkSelectModeChange'
+  | 'onMultiForkRestore'
 > {
   align?: ModelSelectorAlign
   compact?: boolean
@@ -301,7 +421,13 @@ export function AgentModelControl({
   onModelSelect,
   modelFilter,
   speedControl,
-  thoughtControl
+  thoughtControl,
+  providers,
+  multiForkModels,
+  multiForkSelectMode,
+  onMultiForkModelsChange,
+  onMultiForkSelectModeChange,
+  onMultiForkRestore
 }: AgentModelControlProps) {
   if (agent?.type === 'local') {
     return (
@@ -336,6 +462,12 @@ export function AgentModelControl({
       onModelSelect={onModelSelect}
       modelFilter={modelFilter}
       speedControl={speedControl}
+      providers={providers}
+      multiForkModels={multiForkModels}
+      multiForkSelectMode={multiForkSelectMode}
+      onMultiForkModelsChange={onMultiForkModelsChange}
+      onMultiForkSelectModeChange={onMultiForkSelectModeChange}
+      onMultiForkRestore={onMultiForkRestore}
     />
   )
 }
@@ -525,7 +657,7 @@ export function AgentConversationControls({
     <>
       <AgentControl {...props} />
       {showModelControl ? <AgentModelControl {...props} /> : null}
-      {!hideWorkspace && <WorkspaceControl {...props} />}
+      {!hideWorkspace && props.showWorkspaceControl !== false && <WorkspaceControl {...props} />}
     </>
   )
 }

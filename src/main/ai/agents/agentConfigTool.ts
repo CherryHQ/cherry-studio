@@ -1,8 +1,8 @@
 /**
- * Create Agents and Assistants and configure Agents from a conversation. The one validate-and-apply
- * path behind Cherry Assistant's `create_agent` / `create_assistant` / `update_agent` and every
- * user-created Agent's `agent_create` / `assistant_create` / `config_update`, so each entry point
- * accepts the same fields and refuses the same values.
+ * Create and configure Agents from a conversation. The one validate-and-apply path behind
+ * Cherry Assistant's `create_agent` / `update_agent` and every user-created Agent's
+ * `agent_create` / `config_update`, so each entry point accepts the same fields and refuses
+ * the same values.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -13,7 +13,6 @@ import { application } from '@application'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { assistantDataService } from '@data/services/AssistantService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
@@ -23,16 +22,11 @@ import { type DispatchDecision, toolApprovalRegistry } from '@main/ai/toolApprov
 import { t } from '@main/i18n'
 import {
   CreateAgentToolInputSchema,
-  CreateAssistantToolInputSchema,
   SelfUpdateToolInputSchema,
   UpdateAgentToolInputSchema
 } from '@main/services/plugins/builtin/workspace/agentConfigToolSchemas'
 import { type AgentConfigToolKind, getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
-import type {
-  AgentConfigChangePreview,
-  AgentConfigToolOutput,
-  AssistantCreateToolOutput
-} from '@shared/ai/agentConfigToolOutput'
+import type { AgentConfigChangePreview, AgentConfigToolOutput } from '@shared/ai/agentConfigToolOutput'
 import { buildCreateAgentCommand, DEFAULT_AGENT_CREATE_AVATAR } from '@shared/ai/agentCreateCommand'
 import {
   type AgentFormState,
@@ -43,7 +37,6 @@ import {
 import { getAgentNativeTools } from '@shared/ai/agentNativeTools'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
-import { buildCreateAssistantDto, DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { BUILTIN_PLUGIN_TOOL_CATALOG } from '@shared/ai/builtinPluginTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
@@ -53,7 +46,6 @@ import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { type AgentEntity, type AgentPermissionMode, type AgentType } from '@shared/data/api/schemas/agents'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
-import type { AssistantReplyLanguage } from '@shared/data/types/assistant'
 import { type Model, parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
@@ -66,7 +58,6 @@ import {
 } from '@shared/utils/cherryIpAvatar'
 import { toAvatarEmoji } from '@shared/utils/emoji'
 import { canSelectMcpServer } from '@shared/utils/mcp'
-import { isNonChatModel } from '@shared/utils/model'
 
 import { createAgent } from './createAgent'
 
@@ -77,9 +68,6 @@ const NEW_AGENT_TYPE: AgentType = 'pi-durable'
 const SUMMARY_TEXT_MAX_LENGTH = 60
 export const CREATE_AGENT_TOOL_DESCRIPTION =
   'Create a new Agent (an autonomous worker with its own tools, skills and workspace) only when the user explicitly asks for a new Agent, e.g. "建一个 Agent". Never use it to carry out or schedule a task yourself; scheduled or recurring work goes to cron. Propose the configuration first. Omit model to use the default model.'
-
-export const CREATE_ASSISTANT_TOOL_DESCRIPTION =
-  'Create a new Assistant (a chat persona with a prompt, a model and optional knowledge bases, MCP servers and web search) only when the user explicitly asks for a new Assistant, e.g. "建一个助手". Never use it to carry out or schedule a task yourself. Propose the configuration first. Omit model to use the default model.'
 
 type SettingsInput = z.infer<typeof SelfUpdateToolInputSchema> & { name?: string }
 
@@ -109,16 +97,12 @@ function requireCapability(supported: boolean, field: string, agentType: AgentTy
   if (!supported) throw new Error(`'${field}' is not supported by ${agentType} Agents.`)
 }
 
-/** What the model has to drive: an Agent runtime, or a chat Assistant. */
-type ModelTarget = AgentType | 'assistant'
-
-function isModelUsableFor(target: ModelTarget, provider: Provider, model: Model): boolean {
-  if (target === 'assistant') return !isNonChatModel(model)
+function isModelUsableFor(target: AgentType, provider: Provider, model: Model): boolean {
   const isCompatible = AGENT_RUNTIME_CAPABILITIES[target].isModelCompatible
   return !isCompatible || isCompatible(provider, model)
 }
 
-function resolveModel(raw: string, target: ModelTarget): UniqueModelId {
+function resolveModel(raw: string, target: AgentType): UniqueModelId {
   const parsed = UniqueModelIdSchema.safeParse(raw.trim())
   if (!parsed.success) throw new Error(`'model' must be in the form "providerId::modelId" (got "${raw}").`)
   const { providerId, modelId } = parseUniqueModelId(parsed.data)
@@ -135,14 +119,12 @@ function resolveModel(raw: string, target: ModelTarget): UniqueModelId {
   }
   if (!model.isEnabled || !provider.isEnabled) throw new Error(`Model is disabled in Cherry Studio: ${parsed.data}`)
   if (!isModelUsableFor(target, provider, model)) {
-    throw new Error(
-      `Model ${parsed.data} cannot run ${target === 'assistant' ? 'an Assistant' : `a ${target} Agent`}. Choose another model.`
-    )
+    throw new Error(`Model ${parsed.data} cannot run a ${target} Agent. Choose another model.`)
   }
   return parsed.data
 }
 
-function tryResolveModel(raw: string | null | undefined, target: ModelTarget): UniqueModelId | undefined {
+function tryResolveModel(raw: string | null | undefined, target: AgentType): UniqueModelId | undefined {
   if (!raw) return undefined
   try {
     return resolveModel(raw, target)
@@ -194,7 +176,7 @@ function unique(ids: readonly string[]): string[] {
   return Array.from(new Set(ids))
 }
 
-function parseLanguage(raw: string): AssistantReplyLanguage {
+function parseLanguage(raw: string): { mode: 'inherit' | 'off' } | { mode: 'custom'; language: string } {
   const value = raw.trim()
   if (value === 'inherit' || value === 'off') return { mode: value }
   const parsed = AgentLanguageSchema.safeParse(value)
@@ -284,7 +266,6 @@ type SummaryField =
   | 'mcpServers'
   | 'disabledTools'
   | 'language'
-  | 'webSearch'
 
 const SUMMARY_FIELDS: readonly SummaryField[] = [
   'avatar',
@@ -315,8 +296,7 @@ const FIELD_LABEL: Record<SummaryField, () => string> = {
   knowledgeBases: () => t('agent.config_tool.field.knowledge_bases'),
   mcpServers: () => t('agent.config_tool.field.mcp_servers'),
   disabledTools: () => t('agent.config_tool.field.disabled_tools'),
-  language: () => t('agent.config_tool.field.language'),
-  webSearch: () => t('agent.config_tool.field.web_search')
+  language: () => t('agent.config_tool.field.language')
 }
 
 const PERMISSION_LABEL: Record<AgentPermissionMode, () => string> = {
@@ -369,8 +349,6 @@ function rawValue(field: SummaryField, form: AgentFormState): unknown {
       return form.disabledTools
     case 'language':
       return form.languageMode === 'custom' ? form.languageCustom : form.languageMode
-    case 'webSearch':
-      return false
   }
 }
 
@@ -477,8 +455,6 @@ function displayValue(field: SummaryField, form: AgentFormState): string {
       if (form.languageMode === 'inherit') return t('agent.config_tool.value.language_inherit')
       if (form.languageMode === 'off') return t('agent.config_tool.value.language_off')
       return form.languageCustom
-    case 'webSearch':
-      return t('agent.config_tool.value.enabled')
   }
 }
 
@@ -554,15 +530,6 @@ function agentHighlights(form: AgentFormState): string[] {
   return [displayValue('model', form), displayValue('permissionMode', form)]
 }
 
-function assistantHighlights(form: AgentFormState, webSearch: boolean | undefined): string[] {
-  return [
-    displayValue('model', form),
-    ...(webSearch ? [FIELD_LABEL.webSearch()] : []),
-    ...(form.knowledgeBaseIds.length ? [setLine('knowledgeBases', form)] : []),
-    ...(form.mcps.length ? [setLine('mcpServers', form)] : [])
-  ].slice(0, 3)
-}
-
 function setLine(field: SummaryField, form: AgentFormState): string {
   return t('agent.config_tool.summary.set', { field: FIELD_LABEL[field](), value: displayValue(field, form) })
 }
@@ -583,7 +550,7 @@ function toOutput(agent: AgentEntity, summary: string[]): AgentConfigToolOutput 
 // Entry points
 // ---------------------------------------------------------------------------
 
-function resolveDefaultModel(fallbackModel: string | undefined, target: ModelTarget): UniqueModelId {
+function resolveDefaultModel(fallbackModel: string | undefined, target: AgentType): UniqueModelId {
   const preferred = application.get('PreferenceService').get('chat.default_model_id')
   const model = tryResolveModel(preferred, target) ?? tryResolveModel(fallbackModel, target)
   if (!model) throw new Error("Neither the default model nor this Agent's model can be used. Pass 'model' explicitly.")
@@ -647,83 +614,6 @@ async function executeAgentCreate({
   return { ...toOutput(agent, describeCreated(blank, created)), highlights: agentHighlights(created) }
 }
 
-/**
- * Create an Assistant from tool input.
- * @param fallbackModel the calling Agent's model, used when the default model cannot chat
- */
-function planAssistantCreate(input: z.infer<typeof CreateAssistantToolInputSchema>, fallbackModel: string | undefined) {
-  const knowledgeBaseIds = unique(input.knowledgeBaseIds ?? [])
-  const mcpServerIds = unique(input.mcpServerIds ?? [])
-  assertKnownIds('knowledge base', knowledgeBaseIds, listKnowledgeBaseCatalog())
-  assertKnownIds('MCP server', mcpServerIds, listMcpServerCatalog('assistant'))
-  const replyLanguage = input.language === undefined ? undefined : parseLanguage(input.language)
-  const modelId = input.model ? resolveModel(input.model, 'assistant') : resolveDefaultModel(fallbackModel, 'assistant')
-  const emoji = (input.emoji && toAvatarEmoji(input.emoji)) || DEFAULT_ASSISTANT_CREATE_AVATAR
-  // Assistant fields shown in the Agent form's shape, so both share one summary formatter.
-  const form: AgentFormState = {
-    ...buildInitialAgentFormState(),
-    model: modelId,
-    instructions: input.prompt.trim(),
-    knowledgeBaseIds,
-    mcps: mcpServerIds,
-    languageMode: replyLanguage?.mode ?? 'off',
-    languageCustom: replyLanguage?.mode === 'custom' ? replyLanguage.language : ''
-  }
-  return { knowledgeBaseIds, mcpServerIds, replyLanguage, modelId, emoji, form }
-}
-
-export function createAssistantFromTool(
-  input: z.infer<typeof CreateAssistantToolInputSchema>,
-  { fallbackModel }: { fallbackModel?: string } = {}
-): AssistantCreateToolOutput {
-  const approved = takeApprovedConfigPlan('create_assistant', input.cherryApprovalExecution)
-  return executeAssistantCreate(approved?.input ?? input, approved?.plan ?? planAssistantCreate(input, fallbackModel))
-}
-
-function executeAssistantCreate(
-  input: z.infer<typeof CreateAssistantToolInputSchema>,
-  { knowledgeBaseIds, mcpServerIds, replyLanguage, modelId, emoji, form }: ReturnType<typeof planAssistantCreate>
-): AssistantCreateToolOutput {
-  resolveModel(modelId, 'assistant')
-  const assistant = assistantDataService.create(
-    buildCreateAssistantDto({
-      avatar: emoji,
-      name: input.name.trim(),
-      modelId,
-      description: input.description?.trim() ?? '',
-      prompt: input.prompt.trim(),
-      knowledgeBaseIds,
-      mcpServerIds,
-      enableWebSearch: input.webSearch,
-      replyLanguage
-    }),
-    // A create from a conversation goes to the top of the list, where the user can see it.
-    { position: 'first' }
-  )
-  // The renderer refreshes its own creates; one made in main must announce itself to the lists.
-  assistantDataService.notifyReadModelChange([assistant.id], 'membership')
-
-  const summary = [
-    setLine('model', form),
-    setLine('instructions', form),
-    ...(knowledgeBaseIds.length ? [setLine('knowledgeBases', form)] : []),
-    ...(mcpServerIds.length ? [setLine('mcpServers', form)] : []),
-    ...(input.webSearch ? [setLine('webSearch', form)] : []),
-    ...(replyLanguage ? [setLine('language', form)] : [])
-  ]
-  return {
-    ok: true,
-    kind: 'assistant',
-    assistantId: assistant.id,
-    name: assistant.name,
-    emoji: assistant.emoji || DEFAULT_ASSISTANT_CREATE_AVATAR,
-    description: assistant.description ?? '',
-    summary,
-    highlights: assistantHighlights(form, input.webSearch)
-  }
-}
-
-/** The model of the Agent that owns the Session, which a create falls back to like the tool does. */
 /** The fallback each server's create tools use: Cherry Assistant's captures the session's model, cherry-tools the Agent's. */
 function callerModel(sessionId: string, serverPart: string): string | undefined {
   const session = agentSessionService.getById(sessionId)
@@ -770,10 +660,6 @@ function planAgentUpdate(agentId: string, input: SettingsInput, { self }: { self
 
 type ConfigPlanData = {
   create_agent: ReturnType<typeof planAgentCreate>
-  create_assistant: {
-    input: z.infer<typeof CreateAssistantToolInputSchema>
-    plan: ReturnType<typeof planAssistantCreate>
-  }
   update: ReturnType<typeof planAgentUpdate>
   self_update: ReturnType<typeof planAgentUpdate>
 }
@@ -815,23 +701,6 @@ export function previewAgentConfigChange(approvalId: string): AgentConfigChangeP
             emoji: created.avatar,
             description: created.description,
             highlights: agentHighlights(created)
-          }
-        }
-      }
-    } else if (kind === 'create_assistant') {
-      const input = CreateAssistantToolInputSchema.parse(call.originalInput)
-      const plan = planAssistantCreate(input, callerModel(call.sessionId, name.serverPart))
-      prepared = {
-        kind,
-        data: { input, plan },
-        preview: {
-          ok: true,
-          resource: {
-            kind: 'assistant',
-            name: input.name.trim(),
-            emoji: plan.emoji,
-            description: input.description?.trim() ?? '',
-            highlights: assistantHighlights(plan.form, input.webSearch)
           }
         }
       }
@@ -921,6 +790,6 @@ export function updateAgentFromTool(
 }
 
 /** Structured tool result: the text copy is what a model without structured output reads. */
-export function toolOutput(output: AgentConfigToolOutput | AssistantCreateToolOutput) {
+export function toolOutput(output: AgentConfigToolOutput) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(output) }], structuredContent: output }
 }

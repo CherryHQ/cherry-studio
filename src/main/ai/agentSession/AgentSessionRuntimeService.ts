@@ -21,7 +21,15 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
-import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
+import {
+  AgentSessionForkOperations,
+  createDefaultMultiModelForkPorts,
+  type MultiModelForkRunHandle,
+  MultiModelForkScheduler,
+  readHistoryActions,
+  type SessionForkArgs,
+  type StartMultiModelForkRunInput
+} from '@main/ai/agentSession/fork'
 import {
   replaceMessagePartsWithDeferredToolMedia,
   saveCompletedMessagePartsWithDeferredToolMedia,
@@ -33,6 +41,7 @@ import {
   enqueueToolMediaBackfill,
   TOOL_MEDIA_BACKFILL_JOB
 } from '@main/ai/agentSession/tasks/toolMediaBackfillJobHandler'
+import { resolveAgentInferenceOverrides } from '@main/ai/runtime/agentConfigurationRuntime'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -118,6 +127,7 @@ import {
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
+import type { MultiModelForkRunSnapshot } from '@shared/ai/multiModelFork'
 import { supportsPromptSuggestion, type PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
@@ -138,6 +148,7 @@ import {
   ENDPOINT_TYPE,
   isUniqueModelId,
   parseUniqueModelId,
+  type ReasoningSummary,
   UniqueModelIdSchema,
   type ServiceTierSelection,
   type UniqueModelId
@@ -310,6 +321,10 @@ function sameConnectionTarget(
     current.reasoningEffort === target.reasoningEffort &&
     current.serviceTier === target.serviceTier &&
     current.fastMode === target.fastMode &&
+    current.temperature === target.temperature &&
+    current.topP === target.topP &&
+    current.maxOutputTokens === target.maxOutputTokens &&
+    current.reasoningSummary === target.reasoningSummary &&
     (current.headless === true) === (target.headless === true) &&
     (current.useAgentDefaultModel === true) === (target.useAgentDefaultModel === true) &&
     current.permissionModeOverride === target.permissionModeOverride &&
@@ -417,6 +432,10 @@ type AgentSessionRun = {
   serviceTier: ServiceTierSelection
   knowledgeBaseIds: readonly string[]
   fastMode: boolean
+  temperature?: number
+  topP?: number
+  maxOutputTokens?: number
+  reasoningSummary?: ReasoningSummary
   abortController: AbortController
   controller?: Pick<ReadableStreamDefaultController<AgentControlChunk>, 'enqueue' | 'error' | 'close'> & {
     message: (entries: readonly ExecutionPart[]) => void
@@ -461,6 +480,11 @@ type AgentSessionConnectionTarget = AgentSessionRuntimeConnectionTarget & {
   reasoningEffort: ReasoningEffortOption
   serviceTier: ServiceTierSelection
   fastMode: boolean
+  temperature?: number
+  topP?: number
+  maxOutputTokens?: number
+  reasoningSummary?: ReasoningSummary
+  /** The target turn's dispatch mode: headless turns resolve against the agent default. */
   headless?: boolean
   useAgentDefaultModel?: boolean
   permissionModeOverride?: AgentPermissionMode
@@ -731,8 +755,31 @@ export class AgentSessionRuntimeService extends BaseService {
     return this.forks.cancelOperation(operationId)
   }
 
-  cancelSessionForks(sourceSessionId: string): Promise<void> {
-    return this.forks.cancel(sourceSessionId)
+  startMultiModelForkRun(input: StartMultiModelForkRunInput): Promise<MultiModelForkRunHandle> {
+    if (this.failedClosures.has(input.sourceSessionId)) throw new AgentSessionEditError('close_failed')
+    this.assertSessionWritable(input.sourceSessionId)
+    if (this.isShuttingDown || this.isWriteQuiesced) return Promise.reject(new Error('Session writes are paused'))
+    return this.multiModelRuns.start(input)
+  }
+
+  getMultiModelForkRun(runId: string): MultiModelForkRunSnapshot | undefined {
+    return this.multiModelRuns.getRun(runId)
+  }
+
+  listMultiModelForkRuns(sourceSessionId?: string): MultiModelForkRunSnapshot[] {
+    return this.multiModelRuns.listRuns(sourceSessionId)
+  }
+
+  cancelMultiModelForkBranch(runId: string, target: { index: number } | { sessionId: string }): Promise<boolean> {
+    return this.multiModelRuns.cancelBranch(runId, target)
+  }
+
+  cancelMultiModelForkRun(runId: string): Promise<boolean> {
+    return this.multiModelRuns.cancelRun(runId)
+  }
+
+  async cancelSessionForks(sourceSessionId: string): Promise<void> {
+    await Promise.allSettled([this.multiModelRuns.cancelAll(sourceSessionId), this.forks.cancel(sourceSessionId)])
   }
 
   recoverSessionForks(): Promise<void> {
@@ -756,6 +803,12 @@ export class AgentSessionRuntimeService extends BaseService {
     this._onLocalSessionUpdated.event
   private runtimeActivity?: Disposable
   private readonly entries = new Map<string, AgentSessionRuntimeEntry>()
+  private readonly multiModelRuns = new MultiModelForkScheduler(
+    createDefaultMultiModelForkPorts(
+      (sourceSessionId, messageId, options) => this.forkSession(sourceSessionId, messageId, options),
+      () => this.syncRuntimeActivity()
+    )
+  )
   private readonly closingSessions = new Map<
     string,
     { promise: Promise<void>; resumeToken?: string; branchHead?: string; entry?: AgentSessionRuntimeEntry }
@@ -1196,6 +1249,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (
       this.hasBusySessions() ||
       this.forks.pending.size > 0 ||
+      this.multiModelRuns.activeCount > 0 ||
       [...this.entries.values()].some((entry) => hasAgentSessionRuntimeBackgroundWork(entry.runtimeState))
     ) {
       this.runtimeActivity ??= application.get('RuntimeActivityService').begin('agent:runtime')
@@ -1477,6 +1531,7 @@ export class AgentSessionRuntimeService extends BaseService {
       if (closing) closing.resumeToken = undefined
       this.closeConnectionAsync(existing)
     }
+    const agent = agentService.getAgent(input.agentId)
     const turn = createSessionRun({
       taskIds: input.userMessage ? [input.userMessage.id] : [],
       runId: input.assistantMessageId,
@@ -1488,6 +1543,7 @@ export class AgentSessionRuntimeService extends BaseService {
       serviceTier: input.serviceTier ?? 'standard',
       knowledgeBaseIds: getKnowledgeBaseIdsFromParts(userMessage.data.parts ?? []) ?? [],
       fastMode: input.fastMode === true,
+      ...resolveAgentInferenceOverrides(agent?.configuration),
       headless: input.headless === true,
       ...(input.headless === true && input.autoApproveHeadlessTools === true ? { autoApproveHeadlessTools: true } : {}),
       ...(input.headless === true && input.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
@@ -1712,6 +1768,10 @@ export class AgentSessionRuntimeService extends BaseService {
       serviceTier: source.serviceTier,
       knowledgeBaseIds: source.knowledgeBaseIds,
       fastMode: source.fastMode,
+      ...(source.temperature !== undefined && { temperature: source.temperature }),
+      ...(source.topP !== undefined && { topP: source.topP }),
+      ...(source.maxOutputTokens !== undefined && { maxOutputTokens: source.maxOutputTokens }),
+      ...(source.reasoningSummary !== undefined && { reasoningSummary: source.reasoningSummary }),
       headless: source.headless === true && inputs.every((item) => item.headless === true),
       trustedNotifyChannels: source.trustedNotifyChannels
     })
@@ -2962,7 +3022,10 @@ export class AgentSessionRuntimeService extends BaseService {
       if (this.isWriteQuiesced) return { busy: true, reason: 'write_quiesced' }
       if (this.closingSessions.has(sessionId)) return { busy: true, reason: 'closing' }
       if (entry && this.connectionAttempts.has(entry)) return { busy: true, reason: 'connecting' }
-      if ([...this.forks.pending.values()].some((operation) => operation.sourceSessionId === sessionId)) {
+      if (
+        [...this.forks.pending.values()].some((operation) => operation.sourceSessionId === sessionId) ||
+        this.multiModelRuns.listRuns(sessionId).length > 0
+      ) {
         return { busy: true, reason: 'fork_pending' }
       }
       if (toolApprovalRegistry.hasSession(sessionId)) return { busy: true, reason: 'pending_approval' }
@@ -3204,6 +3267,13 @@ export class AgentSessionRuntimeService extends BaseService {
         const remove = () => pending.delete(fork.promise)
         fork.promise.then(remove, remove)
       }
+      for (const run of this.multiModelRuns.pendingEntries()) {
+        if (seen.has(run.promise)) continue
+        seen.add(run.promise)
+        pending.set(run.promise, run.sourceSessionId)
+        const remove = () => pending.delete(run.promise)
+        run.promise.then(remove, remove)
+      }
       for (const [{ sessionId }, launch] of this.inFlightTurnStarts) {
         if (seen.has(launch)) continue
         seen.add(launch)
@@ -3306,6 +3376,12 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     for (const operation of this.forks.pending.values()) {
       work.push({ id: operation.sourceSessionId, summary: 'forking=true' })
+    }
+    for (const run of this.multiModelRuns.listRuns()) {
+      work.push({
+        id: run.sourceSessionId,
+        summary: `multi-model-fork=${run.runId} branches=${run.branches.length}`
+      })
     }
     for (const sessionId of new Set(this.inFlightSessionWrites.values())) {
       if (!activeSessionIds.has(sessionId)) work.push({ id: sessionId, summary: 'session-write=true' })
@@ -3501,7 +3577,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.publishTrackedSessionsReadiness()
     this.startupRecovery.resolve()
     await Promise.allSettled([...this.replyRecoveries, this.recovery])
-    await this.forks.cancel()
+    await Promise.allSettled([this.multiModelRuns.cancelAll(), this.forks.cancel()])
     const streamManager = application.get('AiStreamManager')
     for (const entry of this.allEntries()) {
       if (this.liveTurn(entry)) streamManager.abort(entry.topicId, 'agent-session-runtime-stop')
@@ -3521,7 +3597,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.publishTrackedSessionsReadiness()
     await Promise.allSettled([...this.replyRecoveries, this.recovery])
     childTimelines.subscriptions.dispose()
-    await this.forks.cancel()
+    await Promise.allSettled([this.multiModelRuns.cancelAll(), this.forks.cancel()])
     this._onApprovalRequested.dispose()
     await this.closeAll()
     try {
@@ -3653,6 +3729,10 @@ export class AgentSessionRuntimeService extends BaseService {
           serviceTier: turn.serviceTier,
           knowledgeBaseIds: turn.knowledgeBaseIds,
           fastMode: turn.fastMode,
+          ...(turn.temperature !== undefined && { temperature: turn.temperature }),
+          ...(turn.topP !== undefined && { topP: turn.topP }),
+          ...(turn.maxOutputTokens !== undefined && { maxOutputTokens: turn.maxOutputTokens }),
+          ...(turn.reasoningSummary !== undefined && { reasoningSummary: turn.reasoningSummary }),
           headless: turn.headless === true,
           useAgentDefaultModel: turn.headless === true && !turn.userMessage.delivery,
           ...(turn.permissionModeOverride ? { permissionModeOverride: turn.permissionModeOverride } : {}),
@@ -3663,9 +3743,10 @@ export class AgentSessionRuntimeService extends BaseService {
           ...(localPermissionMode ? { localPermissionMode } : {}),
           modelId: entry.modelId,
           reasoningEffort: agent?.configuration?.reasoning_effort ?? 'default',
-          serviceTier: 'standard',
+          serviceTier: agent?.configuration?.service_tier ?? 'standard',
           knowledgeBaseIds: [],
           fastMode: false,
+          ...resolveAgentInferenceOverrides(agent?.configuration),
           trustedNotifyChannels: undefined
         }
   }
@@ -3863,6 +3944,10 @@ export class AgentSessionRuntimeService extends BaseService {
       serviceTier: target.serviceTier,
       knowledgeBaseIds: target.knowledgeBaseIds,
       fastMode: target.fastMode,
+      ...(target.temperature !== undefined && { temperature: target.temperature }),
+      ...(target.topP !== undefined && { topP: target.topP }),
+      ...(target.maxOutputTokens !== undefined && { maxOutputTokens: target.maxOutputTokens }),
+      ...(target.reasoningSummary !== undefined && { reasoningSummary: target.reasoningSummary }),
       headless: target.headless,
       useAgentDefaultModel: target.useAgentDefaultModel,
       ...(target.localPermissionMode ? { localPermissionMode: target.localPermissionMode } : {}),
@@ -6291,6 +6376,7 @@ export class AgentSessionRuntimeService extends BaseService {
       serviceTier: pending.serviceTier,
       knowledgeBaseIds: pending.knowledgeBaseIds,
       fastMode: pending.fastMode,
+      ...resolveAgentInferenceOverrides(liveAgent?.configuration),
       headless: pending.headless,
       ...(pending.headless === true && pending.autoApproveHeadlessTools === true
         ? { autoApproveHeadlessTools: true }

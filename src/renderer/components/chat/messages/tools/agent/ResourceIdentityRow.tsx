@@ -5,21 +5,18 @@ import { EmojiAvatar } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { DEFAULT_AGENT_CREATE_AVATAR } from '@shared/ai/agentCreateCommand'
-import { DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 
-/** An Agent's or Assistant's avatar: its uploaded image, else its emoji, else the kind's default. */
+/** An Agent's avatar: its uploaded image, else its emoji, else the default. */
 export function ResourceAvatar({
-  kind,
   emoji,
   avatarSrc,
   size
 }: {
-  kind: 'agent' | 'assistant'
+  kind: 'agent'
   emoji: string
   avatarSrc?: string
   size: number
 }) {
-  const fallbackEmoji = kind === 'agent' ? DEFAULT_AGENT_CREATE_AVATAR : DEFAULT_ASSISTANT_CREATE_AVATAR
   return (
     <AssistantAvatarImage
       src={avatarSrc}
@@ -31,7 +28,7 @@ export function ResourceAvatar({
           size={size}
           fontSize={Math.round(size * 0.53)}
           className="shrink-0 cursor-default rounded-lg border border-border-subtle bg-background hover:opacity-100">
-          {emoji || fallbackEmoji}
+          {emoji || DEFAULT_AGENT_CREATE_AVATAR}
         </EmojiAvatar>
       }
     />
@@ -48,9 +45,9 @@ export function ResourceIdentityRow({
   badge,
   children
 }: {
-  kind: 'agent' | 'assistant'
+  kind: 'agent'
   name: string
-  /** Empty falls back to the kind's default avatar. */
+  /** Empty falls back to the default avatar. */
   emoji: string
   /** An uploaded avatar, shown instead of the emoji. */
   avatarSrc?: string
@@ -70,9 +67,7 @@ export function ResourceIdentityRow({
           <OverflowTitle title={name}>
             <span className="truncate text-[13px] leading-5 font-medium text-foreground">{name}</span>
           </OverflowTitle>
-          <span className="shrink-0 text-[11px] leading-5 text-foreground-tertiary">
-            {kind === 'agent' ? t('library.type.agent') : t('library.type.assistant')}
-          </span>
+          <span className="shrink-0 text-[11px] leading-5 text-foreground-tertiary">{t('library.type.agent')}</span>
           {badge}
         </div>
         {meta ? (

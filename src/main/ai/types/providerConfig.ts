@@ -23,18 +23,8 @@ export type ProviderConfig<T extends StringKeys<AppProviderSettingsMap> = String
   conversationHeader?: string
 }
 
-/**
- * Model capability flags computed from model properties and assistant settings.
- * Used by provider-specific option builders to decide which parameters to include.
- */
-export interface ProviderCapabilities {
-  /** Whether reasoning/thinking parameters should be sent to the provider. */
-  enableReasoning: boolean
-  /** Whether provider-native web search should be enabled. */
-  enableWebSearch: boolean
-  /** Whether the model should generate images inline. */
-  enableGenerateImage: boolean
-}
+/** Model capability flags computed from model properties and assistant settings. */
+export type { ProviderCapabilities } from '@cherrystudio/model-runtime/types'
 
 /**
  * Result of completions operation

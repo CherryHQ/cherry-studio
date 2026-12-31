@@ -33,9 +33,9 @@ describe('upgrade existing plugin packages and tool policies', () => {
                ('builtin.vcs','k2','"v2"',1,1,2),
                ('deleted-pkg','orphan','"gone"',1,1,2);
       INSERT INTO plugin_entity_state(plugin_id,entity_type,entity_id,namespace,key,value_json,revision,created_at,updated_at)
-        VALUES ('pkg','topic','t1','ns','k1','"ev1"',1,1,2),
-               ('builtin.vcs','topic','t1','ns','k2','"ev2"',1,1,2),
-               ('deleted-pkg','topic','t1','ns','orphan','"egone"',1,1,2);
+        VALUES ('pkg','session','s1','ns','k1','"ev1"',1,1,2),
+               ('builtin.vcs','session','s1','ns','k2','"ev2"',1,1,2),
+               ('deleted-pkg','session','s1','ns','orphan','"egone"',1,1,2);
       INSERT INTO plugin_secret(plugin_id,key,secret_value,created_at,updated_at)
         VALUES ('pkg','s1','sec1',1,2),
                ('builtin.vcs','s2','sec2',1,2),
@@ -68,9 +68,9 @@ describe('upgrade existing plugin packages and tool policies', () => {
     expect(pluginStorageService.getKv('pkg', 'k1')?.value).toBe('v1')
     expect(pluginStorageService.getKv('builtin.vcs', 'k2')?.value).toBe('v2')
     expect(pluginStorageService.getKv('deleted-pkg', 'orphan')).toBeUndefined()
-    expect(pluginStorageService.getEntity('pkg', 'topic', 't1', 'ns', 'k1')?.value).toBe('ev1')
-    expect(pluginStorageService.getEntity('builtin.vcs', 'topic', 't1', 'ns', 'k2')?.value).toBe('ev2')
-    expect(pluginStorageService.getEntity('deleted-pkg', 'topic', 't1', 'ns', 'orphan')).toBeUndefined()
+    expect(pluginStorageService.getEntity('pkg', 'session', 's1', 'ns', 'k1')?.value).toBe('ev1')
+    expect(pluginStorageService.getEntity('builtin.vcs', 'session', 's1', 'ns', 'k2')?.value).toBe('ev2')
+    expect(pluginStorageService.getEntity('deleted-pkg', 'session', 's1', 'ns', 'orphan')).toBeUndefined()
     expect(pluginStorageService.getSecret('pkg', 's1')).toBe('sec1')
     expect(pluginStorageService.getSecret('builtin.vcs', 's2')).toBe('sec2')
     expect(pluginStorageService.getSecret('deleted-pkg', 'orphan')).toBeUndefined()

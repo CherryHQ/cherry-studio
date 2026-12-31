@@ -1,15 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import type { CherryMessagePart, Message } from '@shared/data/types/message'
+import type { CherryMessagePart, MessageRole, MessageStatus } from '@shared/data/types/message'
 
 import { omitEmptyPausedTurns } from '../emptyPausedTurns'
 
-function message(
-  id: string,
-  role: Message['role'],
-  status: Message['status'] = 'success',
-  parts: CherryMessagePart[] = []
-) {
+function message(id: string, role: MessageRole, status: MessageStatus = 'success', parts: CherryMessagePart[] = []) {
   return { id, role, status, data: { parts } }
 }
 

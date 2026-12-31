@@ -9,7 +9,7 @@ import type { CreateAgentCommand } from '@shared/ipc/schemas/ai'
 import type { ResourceAdapter, ResourceListQuery, ResourceListResult } from './types'
 
 /**
- * List hook for agent resources — mirrors `assistantAdapter.useAssistantList`.
+ * List hook for agent resources.
  *
  * `search` is forwarded to `GET /agents` and evaluated server-side (see
  * `AgentService.listAgents`), so callers don't need to chain a client-side

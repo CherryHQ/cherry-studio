@@ -26,7 +26,7 @@ test('Work sends custom Pi chat without store to a strict endpoint', async ({ ma
       await window.api.preference.set('app.language', 'en-US')
     }, LATEST_PRIVACY_POLICY_VERSION)
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await expect(page.locator('[data-ui~="app.content"]').first()).toBeVisible()
     await page.evaluate(() => window.api.preference.set('topic.naming.enabled', false))
     const provider = await page.evaluate(
@@ -94,7 +94,6 @@ test('Work sends custom Pi chat without store to a strict endpoint', async ({ ma
     expect(response.status).toBe(201)
     const session = AgentSessionEntitySchema.parse(response.data)
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
     await selectSidebarApp(page, 'Work')
     const view = uiLocator(page, 'agent.view').filter({ visible: true }).first()
     await expect(view).toBeVisible()

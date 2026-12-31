@@ -45,16 +45,6 @@ vi.mock('../context/dispatch', () => ({
   dispatchStreamRequest: mockDispatchStreamRequest
 }))
 
-// Boot-sweep reconcile reads/writes through MessageService.
-const findPendingAssistantMessageIds = vi.fn<() => string[]>(() => [])
-const markMessagesError = vi.fn<(ids: string[]) => void>(() => undefined)
-vi.mock('@main/data/services/MessageService', () => ({
-  messageService: {
-    findPendingAssistantMessageIds: () => findPendingAssistantMessageIds(),
-    markMessagesError: (ids: string[]) => markMessagesError(ids)
-  }
-}))
-
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory()
@@ -184,7 +174,6 @@ describe('AiStreamManager pause / drainInFlight (write quiesce)', () => {
     vi.clearAllMocks()
     dispatchResolvers.length = 0
     namingWrites.clear()
-    findPendingAssistantMessageIds.mockReturnValue([])
     mgr = createManager()
     // `startAgentSessionRun` resolves the manager via the container.
     ;(application.get as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockImplementation((name: string) => {

@@ -1260,7 +1260,7 @@ class ProviderService {
     const defaultModelIds = getUserDefaultModelIds()
     const providerModelIds: string[] = []
     let affectedSessionIds: string[] = []
-    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
+    const compressionChanges: CompressionModelChanges = {}
     const preferences = application.get('PreferenceService')
     const { deletedModelCount, redactionSettings } = application.get('DbService').withWriteTx((tx) => {
       const [provider] = tx

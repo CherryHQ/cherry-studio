@@ -32,10 +32,6 @@ vi.mock('@main/data/services/McpServerService', () => ({
   mcpServerService: { list: () => listServers() }
 }))
 
-vi.mock('@data/services/AssistantService', () => ({
-  assistantDataService: { getById: () => null }
-}))
-
 import { createMcpResourceListToolEntry } from '../McpResourceListTool'
 import { createMcpResourceReadToolEntry, mcpResourceReadModelOutput } from '../McpResourceReadTool'
 

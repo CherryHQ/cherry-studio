@@ -1,11 +1,14 @@
 import { expect } from '@playwright/test'
 
 import type { ScenarioContext } from '../../../../scripts/e2e/ondemand/steps'
+import type { AgentSessionMessageEntity } from '../../../../src/shared/data/api/schemas/agentSessionMessages'
 import { ThemeMode } from '../../../../src/shared/data/preference/preferenceTypes'
-import type { Assistant } from '../../../../src/shared/data/types/assistant'
-import type { Message } from '../../../../src/shared/data/types/message'
-import type { Topic } from '../../../../src/shared/data/types/topic'
-import type { IpcResult } from '../../../../src/shared/ipc/errors/IpcError'
+import {
+  deleteSmokeAgentPermanently,
+  listSmokeSessionMessages,
+  openAgentSessionRoute,
+  seedAgentConversation
+} from '../../smoke/utils/agentConversation'
 
 export default async function htmlArtifactPopup(context: ScenarioContext): Promise<void> {
   const { page } = context
@@ -19,7 +22,8 @@ export default async function htmlArtifactPopup(context: ScenarioContext): Promi
   const name = `html-popup-${Date.now()}`
   const source = `<!doctype html>\n<html>\n<head><title>${name}</title></head>\n<body><h1>Popup 中文 🥟</h1></body>\n</html>  \n\n`
   const addition = '<!-- draft 中文 🥟 -->  '
-  let assistantId: string | undefined
+  let agentId: string | undefined
+  let sessionId: string | undefined
   try {
     await page.evaluate(
       async (theme) =>
@@ -30,48 +34,28 @@ export default async function htmlArtifactPopup(context: ScenarioContext): Promi
         }),
       ThemeMode.light
     )
-    const assistant = await page.evaluate(
-      (name) =>
-        window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: '/assistants',
-          body: { name }
-        }),
-      name
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = (assistant.data as Assistant).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const message = await page.evaluate(
-      ({ topicId, source }) =>
-        window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: `/topics/${topicId}/messages`,
-          body: {
-            role: 'assistant',
-            status: 'success',
-            data: { parts: [{ type: 'text', text: '```html\n' + source + '\n```' }] }
-          }
-        }),
-      { topicId: (topic.data as Topic).id, source }
-    )
-    expect(message.status).toBe(201)
-    const messageId = (message.data as Message).id
+    const seeded = await seedAgentConversation(page, {
+      agent: { name },
+      conversations: [
+        {
+          name,
+          activeSourceId: 'a-1',
+          messages: [
+            {
+              sourceId: 'a-1',
+              role: 'assistant',
+              parts: [{ type: 'text', text: '```html\n' + source + '\n```' }]
+            }
+          ]
+        }
+      ]
+    })
+    agentId = seeded.agentId
+    sessionId = seeded.sessionIds[0]
+    const { items } = await listSmokeSessionMessages(page, sessionId)
+    const messageId = items[0].id
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await page.locator('button[aria-label="对话"]:not([data-tab-id])').click()
-    await page.getByRole('button', { name, exact: true }).click()
+    await openAgentSessionRoute(page, sessionId)
     const open = page.getByRole('button', { name: `预览: ${name}`, exact: true })
     if (await open.isVisible()) await open.click()
     else {
@@ -128,10 +112,15 @@ export default async function htmlArtifactPopup(context: ScenarioContext): Promi
     await expect
       .poll(async () => {
         const response = await page.evaluate(
-          (id) => window.api.dataApi.request({ id: crypto.randomUUID(), method: 'GET', path: `/messages/${id}` }),
-          messageId
+          ({ sessionId, id }) =>
+            window.api.dataApi.request({
+              id: crypto.randomUUID(),
+              method: 'GET',
+              path: `/agent-sessions/${sessionId}/messages/${id}`
+            }),
+          { sessionId: sessionId!, id: messageId }
         )
-        return (response.data as Message).data.parts
+        return (response.data as AgentSessionMessageEntity).data.parts
       })
       .toEqual([{ type: 'text', text: '```html\n' + source + addition + '\n```' }])
     await editor.press('ControlOrMeta+z')
@@ -158,22 +147,16 @@ export default async function htmlArtifactPopup(context: ScenarioContext): Promi
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(source + addition)
   } finally {
     await page.evaluate(
-      async ({ originalPreferences, clipboard, assistantId }) => {
+      async ({ originalPreferences, clipboard }) => {
         await window.api.preference.setMultiple({
           'chat.code.fancy_block': originalPreferences.fancy,
           'ui.theme_mode': originalPreferences.theme,
           'chat.code.viewer.theme_light': originalPreferences.light
         })
         await navigator.clipboard.writeText(clipboard)
-        if (assistantId) {
-          const result = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<unknown>
-          if (!result.ok) throw new Error(result.error.message)
-        }
       },
-      { originalPreferences, clipboard, assistantId }
+      { originalPreferences, clipboard }
     )
+    if (agentId) await deleteSmokeAgentPermanently(page, agentId)
   }
 }

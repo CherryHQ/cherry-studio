@@ -1,4 +1,4 @@
-import { BrainCircuit, type LucideIcon, CodeXml, Folder, Globe, Network, NotebookPen, Workflow } from 'lucide-react'
+import { BrainCircuit, type LucideIcon, CodeXml, Folder, Globe, Network, NotebookPen } from 'lucide-react'
 import { type ReactNode, useId } from 'react'
 
 import { type IconRef, providerIconRef, useIcon } from '@cherrystudio/ui/icons'
@@ -68,11 +68,9 @@ function MarketplaceMark({ connector }: { connector: keyof typeof artwork }) {
 
 const connectorIcons = {
   browser: Globe,
-  fetch: Globe,
   filesystem: Folder,
   memory: BrainCircuit,
   python: CodeXml,
-  sequentialThinking: Workflow,
   hub: Network,
   flomo: NotebookPen
 } satisfies Partial<Record<McpConnector, LucideIcon>>

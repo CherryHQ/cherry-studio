@@ -1,17 +1,10 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import pictures from '@cherrystudio/gen-ui-protocol/fixtures/pictures.json'
 import { preferenceService } from '@data/PreferenceService'
 import { toast } from '@renderer/services/toast'
 import type { MessageExportView } from '@renderer/types/messageExport'
-import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 
-import {
-  exportMessageAsMarkdown,
-  exportTopicAsMarkdown,
-  messageToMarkdown,
-  messageToMarkdownWithReasoning
-} from '../ExportService'
+import { exportMessageAsMarkdown, messageToMarkdown, messageToMarkdownWithReasoning } from '../ExportService'
 import {
   collectExportableImages,
   hydrateDeferredImageOutputs,
@@ -33,10 +26,6 @@ beforeAll(() => {
     }
   }
 })
-
-vi.mock('@renderer/utils/message/getTopicMessages', () => ({
-  getTopicMessages: vi.fn()
-}))
 
 // The mode choice is an interactive boundary: pipeline tests inject the user's
 // decision through the same `chooseImageMode` hook the UI layer passes in.
@@ -1167,86 +1156,5 @@ describe('exportMessageAsMarkdown image pipeline', () => {
     } finally {
       await preferenceService.set('data.export.markdown.path', null)
     }
-  })
-})
-
-describe('exportTopicAsMarkdown image pipeline', () => {
-  const topic = { id: 't1', name: 'My Topic' } as Parameters<typeof exportTopicAsMarkdown>[0]
-
-  beforeEach(() => {
-    // Single snapshot for the whole export: collection and rendering must see
-    // the same rows even if the topic changes while the mode dialog is open.
-    const messages = [
-      view([{ type: 'text', text: 'user asks' }, imageFilePart(PNG_1PX, 'entry-a')], 'user'),
-      view([{ type: 'text', text: 'assistant answers' }], 'assistant')
-    ]
-    vi.mocked(getTopicMessages).mockResolvedValue(messages)
-  })
-
-  it('embeds images from the topic messages when the user picks embed', async () => {
-    chooseImageMode.mockResolvedValue('embed')
-    fileApi.save.mockResolvedValue('/tmp/x/t.md')
-
-    await exportTopicAsMarkdown(topic, false, undefined, chooseImageMode)
-
-    expect(chooseImageMode).toHaveBeenCalledWith(1)
-    const markdown = fileApi.save.mock.calls[0][1] as string
-    expect(markdown).toContain(`data:image/png;base64,${PNG_1PX_RAW}`)
-    expect(markdown).toContain('assistant answers')
-  })
-
-  it('keeps GenUI captions but omits remote images when another message prompts for export without images', async () => {
-    const answer = view(
-      [{ type: 'tool-render_ui', toolCallId: 'ui', input: pictures, state: 'output-available', output: {} }],
-      'assistant'
-    )
-    vi.mocked(getTopicMessages).mockResolvedValue([
-      view([{ type: 'text', text: 'Where to go?' }, imageFilePart(PNG_1PX, 'entry-a')]),
-      answer
-    ])
-    chooseImageMode.mockResolvedValue('none')
-    fileApi.save.mockResolvedValue('/tmp/x/t.md')
-
-    await exportTopicAsMarkdown(topic, false, undefined, chooseImageMode)
-
-    expect(chooseImageMode).toHaveBeenCalledWith(1)
-    const markdown = fileApi.save.mock.calls[0][1] as string
-    expect(markdown).toContain('Where to go?')
-    expect(markdown).toContain('**Moss garden**')
-    expect(markdown).toContain('A stone path through a moss garden')
-    expect(markdown).toContain('Quiet before 9 am.')
-    expect(markdown).not.toContain('moss-garden.jpg')
-    expect(markdown).not.toContain('![')
-    expect(fileApi.write).not.toHaveBeenCalled()
-    expect(await messageToMarkdown(answer)).toContain(
-      '![A stone path through a moss garden](https://example.com/photos/moss-garden.jpg)'
-    )
-  })
-
-  it('renders from the collected snapshot even if the topic changes while the dialog is open', async () => {
-    // First read (collection) returns the image message; any later read would
-    // see a mutated topic. The export must stay consistent with the snapshot.
-    const snapshot = [view([{ type: 'text', text: 'snapshot user text' }, imageFilePart(PNG_1PX, 'entry-a')], 'user')]
-    const mutated = [view([{ type: 'text', text: 'MUTATED DURING DIALOG' }], 'user')]
-    vi.mocked(getTopicMessages).mockReset()
-    vi.mocked(getTopicMessages).mockResolvedValueOnce(snapshot).mockResolvedValue(mutated)
-    chooseImageMode.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve('embed'), 20)))
-    fileApi.save.mockResolvedValue('/tmp/x/t.md')
-
-    await exportTopicAsMarkdown(topic, false, undefined, chooseImageMode)
-
-    const markdown = fileApi.save.mock.calls[0][1] as string
-    expect(markdown).toContain('snapshot user text')
-    expect(markdown).toContain(`data:image/png;base64,${PNG_1PX_RAW}`)
-    expect(markdown).not.toContain('MUTATED DURING DIALOG')
-  })
-
-  it('aborts the topic export when the mode choice is cancelled', async () => {
-    chooseImageMode.mockResolvedValue(null)
-
-    await exportTopicAsMarkdown(topic, false, undefined, chooseImageMode)
-
-    expect(fileApi.save).not.toHaveBeenCalled()
-    expect(fileApi.write).not.toHaveBeenCalled()
   })
 })

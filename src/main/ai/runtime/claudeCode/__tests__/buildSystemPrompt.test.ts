@@ -257,7 +257,7 @@ describe('buildSystemPrompt — report_artifacts prompt', () => {
   it('keeps an available configuration operation when another is disabled', async () => {
     const agent = makeAgent({ disabledTools: ['mcp__workspace__agent_create'] })
     const text = promptText(await buildSystemPrompt(agent, '/tmp/cwd'))
-    expect(text).toContain('mcp__workspace__assistant_create')
+    expect(text).toContain('mcp__workspace__config_update')
     expect(text).not.toContain('mcp__workspace__agent_create')
     expect(text).not.toContain('cherryApprovalExecution')
   })

@@ -3,6 +3,7 @@ import type { MessageBoxOptions } from 'electron'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { selectSidebarApp } from '../regression/navigation'
 import { expect, test } from './fixtures/electron.fixture'
+import { deleteSmokeAgentPermanently, openAgentSessionRow, seedAgentConversation } from './utils/agentConversation'
 
 type KnowledgeAppLinksRecorder = {
   dialogCalls: MessageBoxOptions[]
@@ -15,8 +16,8 @@ test('assistant markdown knowledge links retain hrefs and require confirmation b
   mainWindow: page,
   electronApp
 }, testInfo) => {
-  const topicName = `Knowledge app links ${Date.now()}`
-  let assistantId: string | undefined
+  const sessionName = `Knowledge app links ${Date.now()}`
+  let agentId: string | undefined
   let preferences: Awaited<ReturnType<typeof readPreferences>> | undefined
   async function readPreferences() {
     return page.evaluate(async () => ({
@@ -91,48 +92,26 @@ test('assistant markdown knowledge links retain hrefs and require confirmation b
         }),
       LATEST_PRIVACY_POLICY_VERSION
     )
-    assistantId = await page.evaluate(
-      async ({ topicName }) => {
-        const assistantResponse = await window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: '/assistants',
-          body: { name: topicName }
-        })
-        if (assistantResponse.error) throw new Error(assistantResponse.error.message)
-        const assistant = assistantResponse.data as { id: string }
-        const topicResponse = await window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: '/topics',
-          body: { name: topicName, assistantId: assistant.id }
-        })
-        if (topicResponse.error) throw new Error(topicResponse.error.message)
-        const topic = topicResponse.data as { id: string }
-        const text = [
-          'Open the PDF: [Zotero PDF](zotero://open-pdf/library/items/ABCD1234)',
-          'Open the note: [Obsidian note](obsidian://open?vault=Research&file=Note)',
-          'Open the block: [SiYuan block](siyuan://blocks/20221031001313-rk7sd0e)',
-          'Visit the website: [Example](https://example.com)'
-        ].join('\n')
-        const message = await window.api.dataApi.request({
-          id: crypto.randomUUID(),
-          method: 'POST',
-          path: `/topics/${topic.id}/messages`,
-          body: { role: 'assistant', data: { parts: [{ type: 'text', text }] }, status: 'success' }
-        })
-        if (message.error) throw new Error(message.error.message)
-        return assistant.id
-      },
-      { topicName }
-    )
+    const text = [
+      'Open the PDF: [Zotero PDF](zotero://open-pdf/library/items/ABCD1234)',
+      'Open the note: [Obsidian note](obsidian://open?vault=Research&file=Note)',
+      'Open the block: [SiYuan block](siyuan://blocks/20221031001313-rk7sd0e)',
+      'Visit the website: [Example](https://example.com)'
+    ].join('\n')
+    const seeded = await seedAgentConversation(page, {
+      agent: { name: sessionName },
+      conversations: [
+        {
+          name: sessionName,
+          activeSourceId: 'm0',
+          messages: [{ sourceId: 'm0', role: 'assistant', parts: [{ type: 'text', text }] }]
+        }
+      ]
+    })
+    agentId = seeded.agentId
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const row = page.getByRole('option').filter({ hasText: topicName })
-    if (!(await row.isVisible())) {
-      await page.getByRole('listbox').getByRole('button', { name: topicName, exact: true }).click()
-    }
-    await row.click()
+    await selectSidebarApp(page, 'Work')
+    await openAgentSessionRow(page, sessionName, sessionName)
     const message = page.locator('[data-ui~="chat.message"]').filter({ hasText: 'Open the PDF:' })
     await expect(message.getByRole('link', { name: 'Zotero PDF', exact: true })).toHaveAttribute(
       'href',
@@ -190,14 +169,7 @@ test('assistant markdown knowledge links retain hrefs and require confirmation b
         delete state.knowledgeAppLinksRecorder
       })
       .catch(() => {})
-    if (assistantId)
-      await page
-        .evaluate(
-          (assistantId) =>
-            window.api.ipcApi.request('trash.assistant.delete_permanently', { assistantId, deleteTopics: true }),
-          assistantId
-        )
-        .catch(() => {})
+    if (agentId) await deleteSmokeAgentPermanently(page, agentId).catch(() => {})
     if (preferences)
       await page.evaluate((values) => window.api.preference.setMultiple(values), preferences).catch(() => {})
   }

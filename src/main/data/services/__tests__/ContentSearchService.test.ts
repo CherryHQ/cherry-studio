@@ -5,19 +5,11 @@ import {
   CONTENT_SEARCH_MAX_LIMIT_PER_SOURCE,
   ContentSearchQuerySchema,
   contentSearchSourceTypes,
-  type SessionMessageContentSearchItem,
-  type TopicMessageContentSearchItem
+  type SessionMessageContentSearchItem
 } from '@shared/data/api/schemas/search'
 
-const { topicSearchMock, sessionSearchMock } = vi.hoisted(() => ({
-  topicSearchMock: vi.fn(),
+const { sessionSearchMock } = vi.hoisted(() => ({
   sessionSearchMock: vi.fn()
-}))
-
-vi.mock('@data/services/MessageService', () => ({
-  messageService: {
-    search: topicSearchMock
-  }
 }))
 
 vi.mock('@data/services/AgentSessionMessageService', () => ({
@@ -27,17 +19,6 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
 }))
 
 import { CONTENT_SEARCH_SOURCE_ADAPTERS, ContentSearchService } from '../ContentSearchService'
-
-const topicItem: TopicMessageContentSearchItem = {
-  messageId: 'topic-message-1',
-  topicId: 'topic-1',
-  topicName: 'Topic One',
-  role: 'assistant',
-  topicCreatedAt: '2026-05-01T00:00:00.000Z',
-  topicUpdatedAt: '2026-05-02T00:00:00.000Z',
-  snippet: 'needle topic',
-  createdAt: '2026-05-03T00:00:00.000Z'
-}
 
 const sessionItem: SessionMessageContentSearchItem = {
   messageId: 'session-message-1',
@@ -63,7 +44,6 @@ describe('ContentSearchService', () => {
   })
 
   it('runs every source by default and returns grouped cursors', async () => {
-    topicSearchMock.mockReturnValueOnce({ items: [topicItem], nextCursor: '200:topic-message-1' })
     sessionSearchMock.mockReturnValueOnce({ items: [sessionItem], nextCursor: '300:session-message-1' })
 
     const result = service.search(
@@ -74,12 +54,6 @@ describe('ContentSearchService', () => {
       })
     )
 
-    expect(topicSearchMock).toHaveBeenCalledWith({
-      q: 'needle',
-      cursor: undefined,
-      limit: 2,
-      createdAtFrom: '2026-05-01T00:00:00.000Z'
-    })
     expect(sessionSearchMock).toHaveBeenCalledWith({
       q: 'needle',
       cursor: undefined,
@@ -88,14 +62,11 @@ describe('ContentSearchService', () => {
     })
     expect(result).toEqual({
       query: 'needle',
-      groups: [
-        { sourceType: 'topic-message', items: [topicItem], nextCursor: '200:topic-message-1' },
-        { sourceType: 'session-message', items: [sessionItem], nextCursor: '300:session-message-1' }
-      ]
+      groups: [{ sourceType: 'session-message', items: [sessionItem], nextCursor: '300:session-message-1' }]
     })
   })
 
-  it('runs only the requested source for single-group load more', async () => {
+  it('forwards explicit source, cursor, filter, and limit options', async () => {
     sessionSearchMock.mockReturnValueOnce({ items: [sessionItem], nextCursor: undefined })
 
     const result = service.search(
@@ -108,7 +79,6 @@ describe('ContentSearchService', () => {
       })
     )
 
-    expect(topicSearchMock).not.toHaveBeenCalled()
     expect(sessionSearchMock).toHaveBeenCalledWith({
       q: 'needle',
       sessionId: 'session-1',
@@ -119,75 +89,16 @@ describe('ContentSearchService', () => {
     expect(result.groups).toEqual([{ sourceType: 'session-message', items: [sessionItem], nextCursor: undefined }])
   })
 
-  it('passes only the matching source filter to each adapter', async () => {
-    topicSearchMock.mockReturnValueOnce({ items: [topicItem], nextCursor: undefined })
-    sessionSearchMock.mockReturnValueOnce({ items: [sessionItem], nextCursor: undefined })
-
-    service.search(
-      ContentSearchQuerySchema.parse({
-        q: 'needle',
-        filters: {
-          'topic-message': { topicId: 'topic-1' },
-          'session-message': { sessionId: 'session-1' }
-        }
-      })
-    )
-
-    expect(topicSearchMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        q: 'needle',
-        topicId: 'topic-1',
-        cursor: undefined,
-        createdAtFrom: undefined
-      })
-    )
-    expect(sessionSearchMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        q: 'needle',
-        sessionId: 'session-1',
-        cursor: undefined,
-        createdAtFrom: undefined
-      })
-    )
-  })
-
-  it('passes only the matching per-source cursor to each adapter', async () => {
-    topicSearchMock.mockReturnValueOnce({ items: [topicItem], nextCursor: undefined })
-    sessionSearchMock.mockReturnValueOnce({ items: [sessionItem], nextCursor: undefined })
-
-    service.search(
-      ContentSearchQuerySchema.parse({
-        q: 'needle',
-        cursors: { 'topic-message': '200:topic-message-1' }
-      })
-    )
-
-    expect(topicSearchMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        q: 'needle',
-        cursor: '200:topic-message-1',
-        createdAtFrom: undefined
-      })
-    )
-    expect(sessionSearchMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        q: 'needle',
-        cursor: undefined,
-        createdAtFrom: undefined
-      })
-    )
-  })
-
   it('clamps direct service limitPerSource above the maximum', async () => {
-    topicSearchMock.mockReturnValueOnce({ items: [topicItem], nextCursor: undefined })
+    sessionSearchMock.mockReturnValueOnce({ items: [sessionItem], nextCursor: undefined })
 
     service.search({
       q: 'needle',
-      sources: ['topic-message'],
+      sources: ['session-message'],
       limitPerSource: CONTENT_SEARCH_MAX_LIMIT_PER_SOURCE + 1
     })
 
-    expect(topicSearchMock).toHaveBeenCalledWith({
+    expect(sessionSearchMock).toHaveBeenCalledWith({
       q: 'needle',
       cursor: undefined,
       limit: CONTENT_SEARCH_MAX_LIMIT_PER_SOURCE,
@@ -196,7 +107,7 @@ describe('ContentSearchService', () => {
   })
 
   it('reports malformed cursors on the source-specific cursor field', async () => {
-    topicSearchMock.mockImplementationOnce(() => {
+    sessionSearchMock.mockImplementationOnce(() => {
       throw DataApiErrorFactory.validation({ cursor: ['must be a valid message cursor'] }, 'Invalid message cursor')
     })
 
@@ -205,8 +116,8 @@ describe('ContentSearchService', () => {
       service.search(
         ContentSearchQuerySchema.parse({
           q: 'needle',
-          sources: ['topic-message'],
-          cursors: { 'topic-message': 'not-a-cursor' }
+          sources: ['session-message'],
+          cursors: { 'session-message': 'not-a-cursor' }
         })
       )
     } catch (e) {
@@ -217,17 +128,16 @@ describe('ContentSearchService', () => {
       message: 'Invalid message cursor',
       details: {
         fieldErrors: {
-          'cursors.topic-message': ['must be a valid message cursor']
+          'cursors.session-message': ['must be a valid message cursor']
         }
       }
     })
   })
 
   it('fails the full query with source context when a source has a non-cursor error', async () => {
-    topicSearchMock.mockImplementationOnce(() => {
+    sessionSearchMock.mockImplementationOnce(() => {
       throw new Error('database is busy')
     })
-    sessionSearchMock.mockReturnValueOnce({ items: [sessionItem], nextCursor: undefined })
 
     let err: unknown
     try {
@@ -241,12 +151,7 @@ describe('ContentSearchService', () => {
     }
     expect(err).toMatchObject({
       code: 'INTERNAL_SERVER_ERROR',
-      message: expect.stringContaining('content search source topic-message')
+      message: expect.stringContaining('content search source session-message')
     })
-
-    // Sync federated search fails fast: the first failing source (topic-message) short-circuits
-    // the source loop, so later sources are not attempted — the query still fails as a whole
-    // with source context, without wasting DB work on the remaining sources.
-    expect(sessionSearchMock).not.toHaveBeenCalled()
   })
 })

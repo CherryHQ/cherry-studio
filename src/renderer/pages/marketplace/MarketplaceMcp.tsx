@@ -7,16 +7,13 @@ import {
   ExternalLink,
   Film,
   Folder,
-  Globe,
   GraduationCap,
   Loader2,
   NotebookPen,
   PackagePlus,
   Plus,
-  Search,
   SearchCode,
   Settings2,
-  Workflow,
   Wrench
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -25,7 +22,6 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@cherrystudio/ui'
 import { Dify } from '@cherrystudio/ui/icons/providers'
-import braveLogo from '@renderer/assets/images/mcp/brave.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
 import supabirdLogo from '@renderer/assets/images/mcp/supabird.svg'
@@ -68,11 +64,8 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.klingCn]: Film,
   [BuiltinMcpServerNames.hypepaper]: GraduationCap,
   [BuiltinMcpServerNames.mcpAutoInstall]: PackagePlus,
-  [BuiltinMcpServerNames.sequentialThinking]: Workflow,
-  [BuiltinMcpServerNames.fetch]: Globe,
   [BuiltinMcpServerNames.memory]: BrainCircuit,
   [BuiltinMcpServerNames.filesystem]: Folder,
-  [BuiltinMcpServerNames.braveSearch]: Search,
   [BuiltinMcpServerNames.difyKnowledge]: BookOpen,
   [BuiltinMcpServerNames.python]: CodeXml,
   [BuiltinMcpServerNames.didiMcp]: Car,
@@ -81,7 +74,6 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
 
 const builtinMcpBrandAssets: Partial<Record<McpServerPreset['name'], string>> = {
   [BuiltinMcpServerNames.qveris]: qverisLogo,
-  [BuiltinMcpServerNames.braveSearch]: braveLogo,
   [BuiltinMcpServerNames.didiMcp]: didiLogo,
   [BuiltinMcpServerNames.supabird]: supabirdLogo
 }

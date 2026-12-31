@@ -2,17 +2,21 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
-import { type BranchMessagesResponse, MessageSchema } from '@shared/data/types/message'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
 import type { OutputFor } from '@shared/ipc/types'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
-import { sendChatMarker } from '../helpers/chat'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  readSessionMessages,
+  sendChatMarker
+} from '../helpers/chat'
 import { openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -85,59 +89,24 @@ export async function messageOperations(app: RegressionApp, page: Page, testInfo
       { providerId, modelId: server.modelId }
     )
     expect(models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp28-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp28-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    const topicId = TopicSchema.parse(topic.data).id
+    const uniqueModelId = createUniqueModelId(providerId, server.modelId)
+    const agent = await createRegressionAgent(page, { name: assistantName, model: uniqueModelId })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, {
+      agentId: assistantId,
+      name: topicName,
+      model: uniqueModelId
+    })
+    const topicId = session.id
 
-    const readMessages = async () => {
-      const response = await page.evaluate(
-        (topicId) =>
-          window.api.dataApi.request({
-            id: 'mp28-read',
-            method: 'GET',
-            path: `/topics/${topicId}/messages`
-          }),
-        topicId
-      )
-      expect(response.status).toBe(200)
-      const branch = response.data as BranchMessagesResponse
-      expect(branch.nextCursor).toBeUndefined()
-      return branch.items.map(({ message }) => MessageSchema.parse(message))
-    }
+    const readMessages = () => readSessionMessages(page, topicId)
 
     await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    await expect(chat).toBeVisible({ timeout: 30_000 })
-    const assistantRow = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await expect(assistantRow).toBeVisible({ timeout: 30_000 })
-    await assistantRow.hover()
-    const expandButton = assistantRow.getByRole('button', { name: 'Expand', exact: true })
-    if (await expandButton.isVisible().catch(() => false)) await expandButton.click()
-    const topicRow = chat.getByTestId('topic-list-row').filter({ hasText: topicName })
-    await expect(topicRow).toBeVisible({ timeout: 30_000 })
-    await topicRow.click()
+    const { view: chat, row: topicRow } = await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: topicId,
+      sessionName: topicName
+    })
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
     const messages = chat.locator('[data-ui~="chat.message"][data-message-id]:visible')
     const firstPrompt = 'Give me a short JavaScript example.'
@@ -146,10 +115,9 @@ export async function messageOperations(app: RegressionApp, page: Page, testInfo
     const lastAnswer = 'MP28 oranges are round.'
     const editedPrompt = 'Describe a blue bicycle instead.'
     const editedAnswer = 'MP28 a blue bicycle has two wheels.'
-    const regeneratedAnswer = 'MP28 regenerated bicycle response.'
     const reply = async (prompt: string, answer: string, marker = answer) => {
       await Promise.all([
-        sendChatMarker(page, prompt, marker),
+        sendChatMarker(page, prompt, marker, true, topicId),
         (async () => {
           const request = await server.nextRequest()
           expect(request.body.messages).toContainEqual(expect.objectContaining({ role: 'user', content: prompt }))
@@ -187,10 +155,10 @@ export async function messageOperations(app: RegressionApp, page: Page, testInfo
     await page.keyboard.press('ControlOrMeta+V')
     await expect(noteEditor).toContainText('MP28 original reply.')
     await expect(noteEditor).toContainText('const orchard = 28;')
-    expect(await noteEditor.innerText()).not.toMatch(/Regenerate|Read aloud|More|Copy/)
+    expect(await noteEditor.innerText()).not.toMatch(/Edit and resend|Read aloud|More|Copy/)
     await attachScreenshot('MP-28 reply copied and pasted into Notes')
 
-    await selectSidebarApp(page, 'Chat')
+    await selectSidebarApp(page, 'Work')
     await topicRow.click()
     const paragraph = firstReply.getByText('MP28 original reply.', { exact: true })
     await paragraph.click({ clickCount: 3 })
@@ -210,40 +178,18 @@ export async function messageOperations(app: RegressionApp, page: Page, testInfo
 
     const lastUser = messages.filter({ hasText: lastPrompt })
     await lastUser.hover()
-    await lastUser.getByRole('button', { name: 'Edit', exact: true }).click()
+    await lastUser.getByRole('button', { name: 'Edit and resend', exact: true }).click()
     await expect(composer).toContainText(lastPrompt)
-    await reply(editedPrompt, editedAnswer)
-    await expect(messages).toHaveCount(4)
-    await expect(messages.nth(0)).toContainText(firstPrompt)
-    await expect(messages.nth(1)).toContainText('MP28 original reply.')
-    await expect(messages.nth(2)).toContainText(editedPrompt)
-    await expect(messages.nth(3)).toContainText(editedAnswer)
-    const edited = await readMessages()
-    expect(edited.map(({ role }) => role)).toEqual(['user', 'assistant', 'user', 'assistant'])
-    expect(edited.slice(0, 2).map(({ id }) => id)).toEqual(original.slice(0, 2).map(({ id }) => id))
-    expect(edited[2].id).not.toBe(original[2].id)
-    expect(edited[2].parentId).toBe(original[1].id)
-    expect(edited[3].parentId).toBe(edited[2].id)
-    const retained = await page.evaluate(
-      (id) =>
-        window.api.dataApi.request({
-          id: 'mp28-original-branch',
-          method: 'GET',
-          path: `/messages/${id}`
-        }),
-      original[2].id
-    )
-    expect(retained.status).toBe(200)
-    expect(MessageSchema.parse(retained.data).searchableText).toBe(lastPrompt)
-    await attachScreenshot('MP-28 edited user message and new branch')
-
-    await messages.nth(3).hover()
+    await composer.fill(editedPrompt)
     await Promise.all([
-      messages.nth(3).getByRole('button', { name: 'Regenerate', exact: true }).click(),
+      (async () => {
+        await chat.getByRole('button', { name: 'Save and resend', exact: true }).click()
+        const confirmDialog = page.getByRole('dialog', { name: 'Save and resend', exact: true })
+        await expect(confirmDialog).toBeVisible()
+        await confirmDialog.getByRole('button', { name: 'Save and resend', exact: true }).click()
+      })(),
       (async () => {
         const request = await server.nextRequest()
-        // The endpoint adapter adds supported fields such as an empty `reasoning_content`,
-        // so compare the role and content the regenerated turn must send.
         const history = request.body.messages
           .filter((m) => (m as { role: string }).role !== 'system')
           .map((m) => {
@@ -255,78 +201,83 @@ export async function messageOperations(app: RegressionApp, page: Page, testInfo
           { role: 'assistant', content: firstAnswer },
           { role: 'user', content: editedPrompt }
         ])
-        request.complete(regeneratedAnswer)
+        request.complete(editedAnswer)
       })()
     ])
-    await expect(messages.nth(3)).toContainText(regeneratedAnswer)
     await expect(messages).toHaveCount(4)
-    await expect(messages.filter({ hasText: editedAnswer })).toHaveCount(0)
+    await expect(messages.nth(0)).toContainText(firstPrompt)
+    await expect(messages.nth(1)).toContainText('MP28 original reply.')
+    await expect(messages.nth(2)).toContainText(editedPrompt)
+    await expect(messages.nth(3)).toContainText(editedAnswer)
+    const edited = await readMessages()
+    expect(edited.map(({ role }) => role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+    expect(edited.slice(0, 2).map(({ id }) => id)).toEqual(original.slice(0, 2).map(({ id }) => id))
+    expect(edited[2].id).not.toBe(original[2].id)
     await expect
-      .poll(async () =>
-        (await readMessages()).map(({ role, searchableText, status }) => ({ role, searchableText, status }))
-      )
-      .toEqual([
-        { role: 'user', searchableText: firstPrompt, status: 'success' },
-        { role: 'assistant', searchableText: firstAnswer, status: 'success' },
-        { role: 'user', searchableText: editedPrompt, status: 'success' },
-        { role: 'assistant', searchableText: regeneratedAnswer, status: 'success' }
-      ])
+      .poll(async () => {
+        const removed = await page.evaluate(
+          ({ sessionId, id }) =>
+            window.api.dataApi.request({
+              id: 'mp28-original-branch',
+              method: 'GET',
+              path: `/agent-sessions/${sessionId}/messages/${id}`
+            }),
+          { sessionId: topicId, id: original[2].id }
+        )
+        return removed.status
+      })
+      .toBe(404)
+    await attachScreenshot('MP-28 edited user message and replaced turn')
+
     await messages.nth(3).hover()
     await messages.nth(3).getByRole('button', { name: 'Read aloud', exact: true }).click()
     await expect(page.getByText('Not supported on this system', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Open Voice Settings', exact: true })).toBeVisible()
-    await attachScreenshot('MP-28 regenerated reply and unsupported speech warning')
+    await attachScreenshot('MP-28 edited reply and unsupported speech warning')
 
     const beforeDelete = await readMessages()
-    const removedId = beforeDelete[3].id
-    await messages.nth(3).hover()
-    await messages.nth(3).getByRole('button', { name: 'Delete', exact: true }).click()
+    const removedId = beforeDelete[2].id
+    await messages.nth(2).hover()
+    await messages.nth(2).getByRole('button', { name: 'Delete', exact: true }).click()
     const confirmation = page.getByRole('dialog')
     await expect(confirmation).toContainText('Are you sure you want to delete this message?')
     await confirmation.getByRole('button', { name: 'Delete', exact: true }).click()
-    await expect(messages.filter({ hasText: regeneratedAnswer })).toHaveCount(0)
+    await expect(messages.filter({ hasText: editedPrompt })).toHaveCount(0)
     await expect
       .poll(async () => {
         const response = await page.evaluate(
-          (id) =>
+          ({ sessionId, id }) =>
             window.api.dataApi.request({
               id: 'mp28-deleted',
               method: 'GET',
-              path: `/messages/${id}`
+              path: `/agent-sessions/${sessionId}/messages/${id}`
             }),
-          removedId
+          { sessionId: topicId, id: removedId }
         )
         return response.status
       })
       .toBe(404)
     const afterDelete = await readMessages()
     expect(afterDelete.some(({ id }) => id === removedId)).toBe(false)
-    expect(afterDelete.slice(0, 3).map(({ id }) => id)).toEqual(beforeDelete.slice(0, 3).map(({ id }) => id))
-    await attachScreenshot('MP-28 regenerated reply deleted')
+    expect(afterDelete.map(({ id }) => id)).toEqual([beforeDelete[0].id, beforeDelete[1].id, beforeDelete[3].id])
+    await attachScreenshot('MP-28 user message deleted')
   } finally {
     await server.close()
     await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
+      async ({ providerId, preferences }) => {
         await window.api.preference.setMultiple({
           'topic.naming.enabled': preferences.namingEnabled,
           'menu.presentation_mode': preferences.menuMode,
           'feature.voice.speech.model_id': preferences.speechModel
         })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({
           id: `${providerId}-delete`,
           method: 'DELETE',
           path: `/providers/${providerId}`
         })
       },
-      { assistantId, providerId, preferences }
+      { providerId, preferences }
     )
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
   }
 }

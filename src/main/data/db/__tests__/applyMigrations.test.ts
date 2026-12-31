@@ -8,7 +8,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
-import { MESSAGE_FTS_STATEMENTS } from '@data/db/schemas/message'
+import { AGENT_SESSION_MESSAGE_FTS_STATEMENTS } from '@data/db/schemas/agentSessionMessage'
 import type { DbType } from '@data/db/types'
 
 /**
@@ -19,7 +19,7 @@ import type { DbType } from '@data/db/types'
 
 // Names of the FTS objects applyMigrations must create, extracted from the
 // statements themselves so a schema rename cannot silently defang the assertion.
-const ftsObjectNames = MESSAGE_FTS_STATEMENTS.flatMap((statement) => {
+const ftsObjectNames = AGENT_SESSION_MESSAGE_FTS_STATEMENTS.flatMap((statement) => {
   const match = statement.match(/CREATE (?:VIRTUAL TABLE IF NOT EXISTS|TRIGGER)\s+(\w+)/)
   return match ? [match[1]] : []
 })
@@ -83,7 +83,9 @@ describe('applyMigrations', () => {
     const masterNames = (sqlite.prepare('SELECT name FROM sqlite_master').all() as Array<{ name: string }>).map(
       (row) => row.name
     )
-    expect(masterNames).toContain('message')
+    expect(masterNames).toContain('agent_session_message')
+    expect(masterNames).not.toContain('message')
+    expect(masterNames).not.toContain('message_fts')
     expect(ftsObjectNames.length).toBeGreaterThan(0)
     for (const name of ftsObjectNames) {
       expect(masterNames).toContain(name)

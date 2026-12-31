@@ -178,8 +178,8 @@ describe('useReorder - move()', () => {
 
 describe('useReorder - template collection paths', () => {
   it('resolves collection params for cache access and reorder mutations', async () => {
-    const template = '/prompt-bindings/:targetType/:targetId' as const
-    const resolved = '/prompt-bindings/assistant/assistant-1'
+    const template = '/agents/:agentId/artifacts' as const
+    const resolved = '/agents/agent-1/artifacts'
     const initial: Item[] = [{ id: 'a' }, { id: 'b' }]
     const { Wrapper, cache } = createSWRTestWrapper([[[resolved], initial]])
     patchMock.mockResolvedValue({})
@@ -193,7 +193,7 @@ describe('useReorder - template collection paths', () => {
           revalidateOnReconnect: false
         })
         return useReorder(template, {
-          params: { targetType: 'assistant', targetId: 'assistant-1' },
+          params: { agentId: 'agent-1' },
           revalidateOnSuccess: false
         })
       },

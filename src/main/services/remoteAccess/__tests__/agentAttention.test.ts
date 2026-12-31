@@ -1321,8 +1321,8 @@ describe('Remote attention inbox and catalog sync (#30656)', () => {
       changedSessionIds: [sessionId]
     })
 
-    // Unrelated entity types (e.g. topic pins) do not bump agent/session catalog revisions.
-    pinService.pin({ entityType: 'topic', entityId: randomUUID() })
+    // Unrelated entity types (e.g. model pins) do not bump agent/session catalog revisions.
+    pinService.pin({ entityType: 'model', entityId: randomUUID() })
     const afterTopicPin = await call('agent.catalog.sync', {
       catalogEpoch: cursor.catalogEpoch,
       sinceRevision: cursor.catalogRevision

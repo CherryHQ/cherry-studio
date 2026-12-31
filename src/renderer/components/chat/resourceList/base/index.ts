@@ -15,7 +15,6 @@ export {
   buildResolvedIconTypeMenuAction,
   LocalAgentBadge,
   renderAgentEntityIcon,
-  renderAssistantEntityIcon,
   supportsAgentAvatarState,
   RESOURCE_ICON_TYPE_OPTIONS
 } from './resourceEntityIcon'
@@ -70,6 +69,5 @@ export {
 } from './resourceListLayout'
 export { ResourceListLeadingSlot } from './ResourceListLeadingSlot'
 export { SESSION_DISPLAY_LABEL_KEYS, SessionListOptionsMenu } from './SessionListOptionsMenu'
-export { TopicListOptionsMenu } from './TopicListOptionsMenu'
 export type { UseResourceListPinnedStateOptions, UseResourceListPinnedStateResult } from './useResourceListPinnedState'
 export { useResourceListPinnedState } from './useResourceListPinnedState'

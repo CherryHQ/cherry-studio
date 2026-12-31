@@ -2,18 +2,20 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
-import { sendChatMarker } from '../helpers/chat'
-import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
+import {
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  sendChatMarker
+} from '../helpers/chat'
+import { dismissOnboarding } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
-import { revealVirtualized } from '../helpers/virtualList'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function fontsAndZoom(app: RegressionApp, mainWindow: Page, testInfo: TestInfo): Promise<void> {
@@ -51,18 +53,13 @@ export async function fontsAndZoom(app: RegressionApp, mainWindow: Page, testInf
     await expect(slider).toHaveAttribute('aria-valuenow', String(size))
     await expect.poll(() => page.evaluate(() => window.api.preference.get('chat.message.font_size'))).toBe(size)
   }
+  let sessionId: string | undefined
   const openTopic = async () => {
-    await selectSidebarApp(page, 'Chat')
-    const chat = page.locator('[data-ui~="chat.view"]:visible')
-    const showSidebar = chat.getByRole('button', { name: 'Show Sidebar', exact: true })
-    if (await showSidebar.isVisible()) await showSidebar.click()
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
-    await revealVirtualized(page, chat.locator('[data-virtual-scrolling]').first(), group)
-    await expect(group).toBeVisible()
-    await group.hover()
-    const expand = group.getByRole('button', { name: 'Expand', exact: true })
-    if (await expand.isVisible()) await expand.click()
-    await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
+    await openRegressionSessionInSidebar(page, {
+      agentName: assistantName,
+      sessionId: sessionId!,
+      sessionName: topicName
+    })
   }
   const typography = async () => {
     const paragraph = page.getByText('MP106 typography preview 字体预览', { exact: true })
@@ -85,7 +82,7 @@ export async function fontsAndZoom(app: RegressionApp, mainWindow: Page, testInf
   }
   const assertLayout = async () => {
     await expect(page.locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()).toBeEditable()
-    const layout = await page.locator('[data-ui~="chat.view"]:visible').evaluate((element) => {
+    const layout = await page.locator('[data-ui~="agent.view"]:visible').evaluate((element) => {
       const rect = element.getBoundingClientRect()
       return {
         width: rect.width,
@@ -159,30 +156,13 @@ export async function fontsAndZoom(app: RegressionApp, mainWindow: Page, testInf
       { providerId, baseUrl: server.baseUrl, modelId: server.modelId }
     )
     expect(statuses).toEqual([201, 200, 201])
-    const assistant = await page.evaluate(
-      ({ name, modelId }) =>
-        window.api.dataApi.request({
-          id: 'mp106-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
-        }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({
-          id: 'mp106-topic',
-          method: 'POST',
-          path: '/topics',
-          body: { name, assistantId }
-        }),
-      { name: topicName, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    TopicSchema.parse(topic.data)
+    const agent = await createRegressionAgent(page, {
+      name: assistantName,
+      model: createUniqueModelId(providerId, server.modelId)
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, { agentId: agent.id, name: topicName })
+    sessionId = session.id
     await page.reload()
     await openSettingsSection(page, 'Appearance')
     await chooseFont('global', 'Default')
@@ -252,22 +232,15 @@ export async function fontsAndZoom(app: RegressionApp, mainWindow: Page, testInf
   } finally {
     await server.close()
     page = await app.mainWindow()
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ previous, assistantId, providerId }) => {
+      async ({ previous, providerId }) => {
         await window.api.preference.setMultiple(previous)
         await window.api.ipcApi.request('app.adjust_zoom', { reset: true, delta: 0 })
         await window.api.ipcApi.request('app.adjust_zoom', { delta: Number(previous['app.zoom_factor']) - 1 })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         await window.api.dataApi.request({ id: 'mp106-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { previous, assistantId, providerId }
+      { previous, providerId }
     )
   }
 }

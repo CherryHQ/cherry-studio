@@ -39,6 +39,7 @@ export const testProjects = [
   'shared',
   'provider-registry',
   'web-search',
+  'model-runtime',
   'scripts',
   'agent-runtime',
   'agent-runtime-pi',
@@ -67,6 +68,14 @@ export const checkTasks = {
   skills: { group: 'repository', args: ['skills:check'] },
   knowledge: { group: 'repository', args: ['build:builtin-knowledge:check'] },
   migrations: { group: 'repository', args: ['db:migrations:check'] },
+  'model-runtime-boundaries': {
+    group: 'repository',
+    args: ['--filter', '@cherrystudio/model-runtime', 'check:boundaries']
+  },
+  'model-runtime-migration': {
+    group: 'repository',
+    args: ['--filter', '@cherrystudio/model-runtime', 'check:migration']
+  },
   theme: { group: 'repository', args: ['--filter', '@cherrystudio/ui', 'theme:check'] },
   'css-compositor': {
     group: 'repository',
@@ -119,6 +128,7 @@ export const checkTasks = {
   'types-gen-ui-protocol': { group: 'types', args: ['--filter', '@cherrystudio/gen-ui-protocol', 'typecheck'] },
   'types-system-speech': { group: 'types', args: ['--filter', '@cherrystudio/system-speech', 'typecheck'] },
   'types-web-search': { group: 'types', args: ['--filter', '@cherrystudio/web-search', 'typecheck'] },
+  'types-model-runtime': { group: 'types', args: ['--filter', '@cherrystudio/model-runtime', 'typecheck'] },
   'types-file-preview': { group: 'types', args: ['--filter', '@cherrystudio/file-preview', 'typecheck'] },
   'types-cherry-avatar': { group: 'types', args: ['--filter', '@cherrystudio/cherry-avatar', 'typecheck'] },
   'types-protocol': { group: 'types', args: ['--filter', '@cherrystudio/protocol', 'typecheck'] },
@@ -159,6 +169,7 @@ const consumers = {
   'file-preview': ['file-preview', 'renderer'],
   'provider-registry': ['provider-registry', 'shared', 'scripts', 'main', 'preload', 'renderer'],
   'web-search': ['web-search', 'shared', 'main', 'preload', 'renderer'],
+  'model-runtime': ['model-runtime', 'aiCore', 'main', 'preload'],
   'extension-table-plus': ['renderer'],
   'remote-protocol': ['remote-protocol', 'remote-transport', 'shared', 'scripts', 'main', 'preload', 'renderer'],
   'remote-transport': ['remote-transport', 'main', 'preload', 'renderer'],
@@ -265,7 +276,10 @@ export function createPlan(files, fullReason) {
       add('css-compositor', file)
     }
     const affected = scope === 'preload' ? ['main', 'preload', 'renderer'] : consumers[scope]
-    if (affected.includes('main') && !/^packages\/(?:aiCore|ai-sdk-provider|web-search)\/src\/.*\.tsx?$/.test(file))
+    if (
+      affected.includes('main') &&
+      !/^packages\/(?:aiCore|ai-sdk-provider|model-runtime|web-search)\/src\/.*\.tsx?$/.test(file)
+    )
       platform = true
     for (const project of affected) projects.add(project)
     if (affected.some((project) => ['main', 'shared', 'scripts', 'provider-registry'].includes(project)))
@@ -289,6 +303,11 @@ export function createPlan(files, fullReason) {
     if (affected.includes('sandbox')) add('types-sandbox', file)
     if (affected.includes('system-speech')) add('types-system-speech', file)
     if (affected.includes('web-search')) add('types-web-search', file)
+    if (affected.includes('model-runtime')) {
+      add('model-runtime-boundaries', file)
+      add('model-runtime-migration', file)
+      add('types-model-runtime', file)
+    }
     if (affected.includes('file-preview')) add('types-file-preview', file)
     if (affected.includes('cherry-avatar')) add('types-cherry-avatar', file)
     if (affected.includes('protocol')) add('types-protocol', file)

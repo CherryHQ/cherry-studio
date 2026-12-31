@@ -641,3 +641,16 @@ describe('JobService.listRecentTerminalByScheduleId', () => {
     expect(recent.map((job) => job.id)).toEqual([failed3.id, failed2.id, failed1.id])
   })
 })
+
+describe('JobService.findActiveByIdempotencyKeyTx', () => {
+  setupTestDatabase()
+
+  it('finds non-terminal jobs by idempotency key and ignores terminal jobs', () => {
+    const db = application.get('DbService').getDb()
+    jobService.create(baseRow({ status: 'completed', idempotencyKey: 'key-terminal' }))
+    expect(jobService.findActiveByIdempotencyKeyTx(db, 'key-terminal')).toBeNull()
+
+    const active = jobService.create(baseRow({ status: 'delayed', idempotencyKey: 'key-active' }))
+    expect(jobService.findActiveByIdempotencyKeyTx(db, 'key-active')?.id).toBe(active.id)
+  })
+})

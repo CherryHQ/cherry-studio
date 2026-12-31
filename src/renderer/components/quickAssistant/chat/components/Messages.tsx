@@ -7,13 +7,12 @@ import { useMessagePlatformActions } from '@renderer/components/chat/messages/ho
 import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
 import type { MessageListActions, MessageListItem } from '@renderer/components/chat/messages/types'
 import { chat, writing, StreamFollow, StreamStyleContext, StreamWait } from '@renderer/components/StreamText'
-import type { Assistant } from '@renderer/types/assistant'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import MessageItem from './Message'
 
 interface Props {
-  assistant: Assistant | null
+  assistant: { id: string } | null
   route: string
   isOutputted: boolean
   messages: MessageListItem[]

@@ -2,7 +2,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { Check, ChevronDown, Info } from 'lucide-react'
 import type React from 'react'
 import type { FC } from 'react'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -34,7 +34,7 @@ import {
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
-import { useAssistants } from '@renderer/hooks/useAssistant'
+import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
@@ -44,8 +44,8 @@ import {
   settingsFlatGroupClassName
 } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
-import type { Assistant } from '@renderer/types/assistant'
 import { cn } from '@renderer/utils/style'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { Model } from '@shared/data/types/model'
 
 const QuickAssistantSettings: FC = () => {
@@ -61,14 +61,15 @@ const QuickAssistantSettings: FC = () => {
 
   const { t } = useTranslation()
   const { theme } = useTheme()
-  const { assistants, hasLoaded: haveAssistantsLoaded } = useAssistants()
+  const { agents, isLoading: isAgentsLoading } = useAgents()
   const { defaultModel } = useDefaultModel()
   const navigate = useNavigate()
   const [assistantSelectOpen, setAssistantSelectOpen] = useState(false)
   const usageMethodTitleId = useId()
   const configurationTitleId = useId()
 
-  const assistantOptions = assistants
+  const assistantOptions = useMemo(() => agents.filter((agent) => agent.type !== 'local'), [agents])
+  const haveAssistantsLoaded = !isAgentsLoading
   const firstAssistantId = assistantOptions[0]?.id
   const selectedAssistant = assistantOptions.find((assistant) => assistant.id === quickAssistantId)
   const isAssistantMode = Boolean(quickAssistantId && (!haveAssistantsLoaded || selectedAssistant))
@@ -276,7 +277,7 @@ const AssistantOption = ({
   firstAssistantId,
   defaultModel
 }: {
-  assistant: Assistant
+  assistant: Pick<AgentEntity, 'id' | 'name'>
   firstAssistantId?: string
   defaultModel: Model | undefined
 }) => {

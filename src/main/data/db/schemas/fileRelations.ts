@@ -3,11 +3,8 @@ import { check, index, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite
 
 import {
   agentAvatarRef,
-  assistantAvatarRef,
   agentSessionMessageRoles,
   agentSessionMessageSourceType,
-  chatMessageRoles,
-  chatMessageSourceType,
   type FileRefSourceType,
   jobRoles,
   jobSourceType,
@@ -23,10 +20,8 @@ import {
 import { createUpdateTimestamps, uuidPrimaryKey } from './_columnHelpers'
 import { agentTable } from './agent'
 import { agentSessionMessageTable } from './agentSessionMessage'
-import { assistantTable } from './assistant'
 import { fileEntryTable } from './file'
 import { jobTable } from './job'
-import { messageTable } from './message'
 import { miniAppTable } from './miniApp'
 import { paintingTable } from './painting'
 import { translateHistoryTable } from './translateHistory'
@@ -41,34 +36,6 @@ function roleCheck(column: SQLWrapper, roles: readonly string[]) {
 }
 
 export type PersistentFileRefSourceType = FileRefSourceType
-
-/**
- * Chat message file references.
- *
- * Replaces the old polymorphic `file_ref` rows with `sourceType='chat_message'`.
- * Both sides are FK-constrained so deleting either the message or file entry
- * cascades the association row.
- */
-export const chatMessageFileRefTable = sqliteTable(
-  'chat_message_file_ref',
-  {
-    id: uuidPrimaryKey(),
-    fileEntryId: text()
-      .notNull()
-      .references(() => fileEntryTable.id, { onDelete: 'cascade' }),
-    sourceId: text()
-      .notNull()
-      .references(() => messageTable.id, { onDelete: 'cascade' }),
-    role: text().notNull().$type<(typeof chatMessageRoles)[number]>(),
-    ...createUpdateTimestamps
-  },
-  (t) => [
-    index('cmfr_entry_id_idx').on(t.fileEntryId),
-    index('cmfr_source_id_idx').on(t.sourceId),
-    uniqueIndex('cmfr_unique_idx').on(t.fileEntryId, t.sourceId, t.role),
-    check('cmfr_role_check', roleCheck(t.role, chatMessageRoles))
-  ]
-)
 
 /** Agent-session message attachments; both owner and file deletion cascade the ref. */
 export const agentSessionMessageFileRefTable = sqliteTable(
@@ -185,26 +152,7 @@ export const translateHistoryFileRefTable = sqliteTable(
 )
 
 /**
- * Single-file entity-image refs (provider logo, mini-app logo).
- *
- * These model a single-file slot and are the **single source of truth** for an
- * owner's uploaded logo — the owner row keeps only `logo_key` (preset / URL
- * refs), never a duplicate `logo_file_id`. Writes go through the
- * `singleFileRef` helpers (`reconcileLogoSlotTx` / `clearSingleFileRefTx`),
- * each owner passing its own table; reads look the file id back up via
- * `getSingleFileRefId` (one indexed lookup on the unique `(sourceId)` index).
- * `sourceId` carries a **FK to the owner** (`onDelete: 'cascade'`) and
- * `fileEntryId` a FK to the file (`onDelete: 'cascade'`), matching the
- * collection ref tables (`chat_message`, `painting`): dropping a provider /
- * mini-app or its file drops the ref row, so orphan-counting stays exact.
- * Because both FKs are enforced, a write must order its inserts
- * `file_entry → owner row → ref row` (the ref's `fileEntryId` FK needs the file,
- * its `sourceId` FK needs the owner): the live `set_logo` path always updates an
- * existing owner, and the migrators sequence the inserts explicitly. There is
- * **no `role` column**: the slot's role is a constant ('logo') read by nothing,
- * so the unique `(sourceId)` index alone enforces at most one file per slot.
- * (The user avatar deliberately has no slot table — it is persisted only in the
- * `app.user.avatar` preference.)
+ * Single-file slot tables — the `sourceType → table` registry used by shared slot helpers.
  */
 export const providerLogoFileRefTable = sqliteTable(
   'provider_logo_file_ref',
@@ -235,20 +183,6 @@ export const miniAppLogoFileRefTable = sqliteTable(
   },
   (t) => [index('malfr_entry_id_idx').on(t.fileEntryId), uniqueIndex('malfr_source_id_idx').on(t.sourceId)]
 )
-export const assistantAvatarFileRefTable = sqliteTable(
-  'assistant_avatar_file_ref',
-  {
-    id: uuidPrimaryKey(),
-    fileEntryId: text()
-      .notNull()
-      .references(() => fileEntryTable.id, { onDelete: 'cascade' }),
-    sourceId: text()
-      .notNull()
-      .references(() => assistantTable.id, { onDelete: 'cascade' }),
-    ...createUpdateTimestamps
-  },
-  (t) => [index('aafr_entry_id_idx').on(t.fileEntryId), uniqueIndex('aafr_source_id_idx').on(t.sourceId)]
-)
 
 export const agentAvatarFileRefTable = sqliteTable(
   'agent_avatar_file_ref',
@@ -268,27 +202,19 @@ export const agentAvatarFileRefTable = sqliteTable(
 /** The roleless single-file slot source types. */
 export type SingleFileRefSourceType =
   | typeof agentAvatarRef.sourceType
-  | typeof assistantAvatarRef.sourceType
   | typeof providerLogoRef.sourceType
   | typeof miniAppLogoRef.sourceType
 
 /**
- * Single-file slot tables by source type — the `sourceType → table` bridge for
- * callers that carry a source type they cannot resolve statically (the v1
- * migrator). Service write paths pass their own table directly instead, which
- * is what keeps a service from reaching another owner's slot.
+ * Single-file slot tables by source type. Service write paths pass their own table directly.
  */
 export const singleFileRefTablesBySourceType = {
   [agentAvatarRef.sourceType]: agentAvatarFileRefTable,
-  [assistantAvatarRef.sourceType]: assistantAvatarFileRefTable,
   [providerLogoRef.sourceType]: providerLogoFileRefTable,
   [miniAppLogoRef.sourceType]: miniAppLogoFileRefTable
 } as const satisfies Record<
   SingleFileRefSourceType,
-  | typeof agentAvatarFileRefTable
-  | typeof assistantAvatarFileRefTable
-  | typeof providerLogoFileRefTable
-  | typeof miniAppLogoFileRefTable
+  typeof agentAvatarFileRefTable | typeof providerLogoFileRefTable | typeof miniAppLogoFileRefTable
 >
 
 /**
@@ -325,7 +251,6 @@ export const miniAppFileRefTable = sqliteTable(
  * assertion: adding a source type without its table fails typecheck right here.
  */
 export const persistentFileRefTablesBySourceType = {
-  [chatMessageSourceType]: chatMessageFileRefTable,
   [agentSessionMessageSourceType]: agentSessionMessageFileRefTable,
   [paintingSourceType]: paintingFileRefTable,
   [jobSourceType]: jobFileRefTable,
@@ -334,13 +259,11 @@ export const persistentFileRefTablesBySourceType = {
   [miniAppFileRef.sourceType]: miniAppFileRefTable
 } as const satisfies Record<
   PersistentFileRefSourceType,
-  | typeof chatMessageFileRefTable
   | typeof agentSessionMessageFileRefTable
   | typeof paintingFileRefTable
   | typeof jobFileRefTable
   | typeof translateHistoryFileRefTable
   | typeof agentAvatarFileRefTable
-  | typeof assistantAvatarFileRefTable
   | typeof providerLogoFileRefTable
   | typeof miniAppLogoFileRefTable
   | typeof miniAppFileRefTable
@@ -362,8 +285,6 @@ export function persistentRefAbsenceConditions(): SQL[] {
   )
 }
 
-export type ChatMessageFileRefRow = typeof chatMessageFileRefTable.$inferSelect
-export type InsertChatMessageFileRefRow = typeof chatMessageFileRefTable.$inferInsert
 export type AgentSessionMessageFileRefRow = typeof agentSessionMessageFileRefTable.$inferSelect
 export type InsertAgentSessionMessageFileRefRow = typeof agentSessionMessageFileRefTable.$inferInsert
 export type PaintingFileRefRow = typeof paintingFileRefTable.$inferSelect

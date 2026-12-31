@@ -44,8 +44,6 @@ import { loadGptO200kTokenizer } from '@main/ai/tokens/textTokenizer'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import type * as CustomFetch from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
-import type { ApiGatewayService } from '@main/features/apiGateway/ApiGatewayService'
-import { createGatewayObjectTransports } from '@main/features/apiGateway/objectStream'
 import { processMessage } from '@main/features/apiGateway/proxyStream'
 import { estimateAnthropicRequestTokens } from '@main/features/apiGateway/tokens/estimateAnthropicRequestTokens'
 import type * as ShellEnv from '@main/utils/shellEnv'
@@ -100,7 +98,6 @@ vi.mock('@application', async () => {
   const overrides = {
     ...defaultServiceInstances,
     AiStreamManager: {
-      streamPrompt: (input: Parameters<AiStreamManager['streamPrompt']>[0]) => mocks.manager!.streamPrompt(input),
       abort: (id: string) => mocks.manager!.abort(id, 'client disconnected'),
       getInteractionWindow: () => undefined,
       retireToolApproval: () => false,
@@ -111,7 +108,8 @@ vi.mock('@application', async () => {
       terminateHeldTopicStream: () => {}
     },
     AiService: {
-      streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input)
+      streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input),
+      streamSingleStep: (input: Parameters<AiService['streamSingleStep']>[0]) => mocks.ai!.streamSingleStep(input)
     },
     AgentSessionRuntimeService: {
       canCompactDurableStore: () => true,
@@ -137,27 +135,7 @@ vi.mock('@application', async () => {
       }),
       getAgentSessionUsageHeaders: () => ({}),
       captureAgentSessionUsage: () => ({ headers: {}, release: () => {} }),
-      resolveAgentSessionUsage: () => undefined,
-      createAgentObjectTransports: (input: Parameters<ApiGatewayService['createAgentObjectTransports']>[0]) => {
-        const requestHeaders = new Headers()
-        for (const [name, value] of Object.entries(input.headers ?? {})) {
-          if (value !== null) requestHeaders.set(name, value)
-        }
-        return createGatewayObjectTransports({
-          requestHeaders,
-          agentContext: {
-            agentSessionId: input.sessionId,
-            replayRouteId: input.replayRouteId,
-            omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
-            reasoningEffort: input.reasoningEffort ?? 'default',
-            serviceTier: input.serviceTier,
-            fastMode: input.fastMode === true,
-            onRetryEvent: input.onRetryEvent,
-            onModelTransportFailure: input.onModelTransportFailure,
-            resolveUsage: () => undefined
-          }
-        })
-      }
+      resolveAgentSessionUsage: () => undefined
     },
     PreferenceService: {
       ...basePref,

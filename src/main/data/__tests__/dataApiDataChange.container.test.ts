@@ -48,7 +48,7 @@ afterAll(async () => {
 })
 
 describe('notifyDataApiDataChange (real ServiceContainer semantics)', () => {
-  const effects: DataApiDataChangeEffect[] = [{ endpoint: '/topics', kind: 'projection', entityIds: ['topic_1'] }]
+  const effects: DataApiDataChangeEffect[] = [{ endpoint: '/agent-sessions', kind: 'projection', entityIds: ['s_1'] }]
 
   it('delivers through real container resolution of WindowManager', () => {
     notifyDataApiDataChange(effects)

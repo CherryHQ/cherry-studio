@@ -33,10 +33,6 @@ vi.mock('@renderer/services/toast', () => ({
   toast: { error: mocks.readerError }
 }))
 
-vi.mock('@renderer/utils/assistant', () => ({
-  isSupportedToolUse: () => true
-}))
-
 import { mcpResourceToComposerToken } from '../../../variants/shared/composerTokens'
 import { TopicType } from '../../types'
 import { isTextLikeMcpResource, MCP_RESOURCES_LAUNCHER_ID, McpResourceComposerRuntime } from '../mcpResourceTool'
@@ -54,23 +50,6 @@ const t = ((key: string) => key) as any
 function findResourceLauncher() {
   const launchers = mocks.registerLaunchers.mock.calls.at(-1)?.[0]
   return launchers?.find((launcher) => launcher.id === MCP_RESOURCES_LAUNCHER_ID)
-}
-
-function createChatRuntimeView(mcpMode = 'auto') {
-  return (
-    <McpResourceComposerRuntime
-      context={
-        {
-          actions: { onTextChange: vi.fn() },
-          assistant: { id: 'assistant-1', settings: { mcpMode } },
-          launcher: { registerLaunchers: mocks.registerLaunchers },
-          model: {},
-          scope: TopicType.Chat,
-          t
-        } as any
-      }
-    />
-  )
 }
 
 const createSessionRuntimeView = (mcpServerIds: string[], agentType: 'pi-durable' | 'claude-code' = 'claude-code') => (
@@ -193,32 +172,32 @@ describe('McpResourceComposerRuntime', () => {
 
   it('picks up a new catalog on reopen even when server bindings are unchanged', async () => {
     mocks.symbol = ComposerPanelSymbol.Root
-    const view = render(createChatRuntimeView())
+    const view = render(createSessionRuntimeView(['s1', 's2']))
     mocks.symbol = ComposerPanelSymbol.McpResources
-    view.rerender(createChatRuntimeView())
+    view.rerender(createSessionRuntimeView(['s1', 's2']))
     const labels = () => mocks.updateList.mock.calls.at(-1)?.[0].map((item: { label: string }) => item.label)
     await waitFor(() => expect(labels()).toContain('Report'))
 
     mocks.symbol = ''
-    view.rerender(createChatRuntimeView())
+    view.rerender(createSessionRuntimeView(['s1', 's2']))
     mocks.ipcRequest.mockImplementation(async (_route: string, { serverId }: { serverId: string }) =>
       serverId === 's1' ? [{ ...BINARY_RESOURCE, name: 'New report', uri: 'file:///new.pdf' }] : []
     )
     mocks.symbol = ComposerPanelSymbol.McpResources
-    view.rerender(createChatRuntimeView())
+    view.rerender(createSessionRuntimeView(['s1', 's2']))
     expect(findResourceLauncher()?.rootSearchLoading).toBe(true)
     expect(labels()).not.toContain('Report')
     await waitFor(() => expect(labels()).toEqual(['New report']))
     expect(findResourceLauncher()?.rootSearchLoading).toBe(false)
   })
 
-  it('does not wait for disabled MCP or keep waiting after rejected directory requests', async () => {
+  it('does not wait for unbound MCP or keep waiting after rejected directory requests', async () => {
     mocks.symbol = ''
-    const view = render(createChatRuntimeView('disabled'))
+    const view = render(createSessionRuntimeView([]))
     expect(findResourceLauncher()?.rootSearchLoading).toBe(false)
     mocks.ipcRequest.mockRejectedValue(new Error('offline'))
     mocks.symbol = ComposerPanelSymbol.Root
-    view.rerender(createChatRuntimeView())
+    view.rerender(createSessionRuntimeView(['s1', 's2']))
     expect(findResourceLauncher()?.rootSearchLoading).toBe(true)
     await waitFor(() => expect(findResourceLauncher()?.rootSearchLoading).toBe(false))
     expect(findResourceLauncher()?.rootSearchItems).toMatchObject([
@@ -286,7 +265,7 @@ describe('McpResourceComposerRuntime', () => {
   )
 
   it('lets users attach a binary resource as a deferred read without downloading it into the renderer', async () => {
-    render(createChatRuntimeView())
+    render(createSessionRuntimeView(['s1', 's2']))
 
     const launcher = findResourceLauncher()
     act(() => {
@@ -311,7 +290,7 @@ describe('McpResourceComposerRuntime', () => {
     expect(mocks.insertToken).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'mcp-resource:s1:file:///report.pdf',
-        promptText: expect.stringContaining('mcp_resource_read')
+        promptText: expect.stringContaining('file:///report.pdf')
       })
     )
     expect(mocks.focus).toHaveBeenCalled()

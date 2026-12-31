@@ -4,23 +4,19 @@ import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/Ag
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
-import { MessageServiceBackend } from '../../persistence/backends/MessageServiceBackend'
 import { TemporaryChatBackend } from '../../persistence/backends/TemporaryChatBackend'
 import { hasRenderableTurnContent } from '../../persistence/PersistenceBackend'
 import type { StreamDoneResult } from '../../types'
 import { PersistenceListener } from '../PersistenceListener'
 
-const { appendAssistantMessageMock, finalizeAssistantMock, saveAgentMessageMock, getSessionByIdMock } = vi.hoisted(
-  () => ({
-    appendAssistantMessageMock: vi.fn(),
-    finalizeAssistantMock: vi.fn((id: string) => ({ id })),
-    saveAgentMessageMock: vi.fn((input: { message: { id: string }; partBody?: MessagePartBody }) => ({
-      id: input.message.id,
-      updatedAt: '2026-01-01T00:00:00.000Z'
-    })),
-    getSessionByIdMock: vi.fn(() => ({ id: 'session-1', updatedAt: '2026-01-01T00:00:01.000Z' }))
-  })
-)
+const { appendAssistantMessageMock, saveAgentMessageMock, getSessionByIdMock } = vi.hoisted(() => ({
+  appendAssistantMessageMock: vi.fn(),
+  saveAgentMessageMock: vi.fn((input: { message: { id: string }; partBody?: MessagePartBody }) => ({
+    id: input.message.id,
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  })),
+  getSessionByIdMock: vi.fn(() => ({ id: 'session-1', updatedAt: '2026-01-01T00:00:01.000Z' }))
+}))
 
 vi.mock('@logger', () => ({
   loggerService: {
@@ -31,13 +27,6 @@ vi.mock('@logger', () => ({
 vi.mock('@main/data/services/TemporaryChatService', () => ({
   temporaryChatService: {
     appendAssistantMessage: appendAssistantMessageMock
-  }
-}))
-
-vi.mock('@main/data/services/MessageService', () => ({
-  messageService: {
-    finalizeAssistantMessage: finalizeAssistantMock,
-    markAssistantMessageTerminalError: vi.fn()
   }
 }))
 
@@ -198,35 +187,6 @@ describe('PersistenceListener empty-turn downgrade (P2)', () => {
         message: expect.objectContaining({ id: 'assistant-1', status: 'success' })
       }),
       expect.anything()
-    )
-  })
-
-  it('finalizes ordinary-chat placeholder as status=error with turn.no_content instead of stranding pending', async () => {
-    const afterPersist = vi.fn(async () => {})
-    const listener = new PersistenceListener({
-      topicId: 'topic-1',
-      backend: new MessageServiceBackend({ assistantMessageId: 'assistant-1', afterPersist }),
-      onPersistFailed: vi.fn()
-    })
-
-    const result: StreamDoneResult = { status: 'success', anchorMessageId: 'assistant-1' }
-    await listener.onDone(result)
-
-    expect(afterPersist).not.toHaveBeenCalled()
-    expect(result.downgradedError?.error).toMatchObject({ i18nKey: 'turn.no_content', errorSource: 'local' })
-    expect(finalizeAssistantMock).toHaveBeenCalledWith(
-      'assistant-1',
-      expect.objectContaining({
-        status: 'error',
-        data: {
-          parts: [
-            expect.objectContaining({
-              type: 'data-error',
-              data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
-            })
-          ]
-        }
-      })
     )
   })
 

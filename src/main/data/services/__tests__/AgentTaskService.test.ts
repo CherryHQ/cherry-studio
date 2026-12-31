@@ -305,8 +305,23 @@ describe('AgentTaskService (read side)', () => {
       })
       expect(result.tasks.find((task) => task.id === withoutJobs.id)?.runSummary).toBeNull()
     })
-  })
 
+    it('hydrates channelIds in batch during listAllTasks without per-task lookups', () => {
+      const task1 = makeSnapshot({ id: 'batch-1', name: 'batch-1' })
+      const task2 = makeSnapshot({ id: 'batch-2', name: 'batch-2' })
+      vi.mocked(jobScheduleService.listAll).mockReturnValueOnce([task1, task2])
+      vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReturnValueOnce(
+        new Map([['batch-1', ['ch-a', 'ch-b']]])
+      )
+
+      const result = agentTaskService.listAllTasks()
+
+      expect(agentChannelService.getSubscribedChannelIdsByTaskIds).toHaveBeenCalledWith(['batch-2', 'batch-1'])
+      expect(agentChannelService.getSubscribedChannels).not.toHaveBeenCalled()
+      expect(result.tasks.find((t) => t.id === 'batch-1')?.channelIds).toEqual(['ch-a', 'ch-b'])
+      expect(result.tasks.find((t) => t.id === 'batch-2')?.channelIds).toEqual([])
+    })
+  })
   describe('session reuse metadata', () => {
     it.each([
       ['absent', {}],

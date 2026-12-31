@@ -7,26 +7,14 @@ import * as React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUI from '@cherrystudio/ui'
-import type {
-  EntitySearchResponse,
-  SessionMessageContentSearchItem,
-  TopicMessageContentSearchItem
-} from '@shared/data/api/schemas/search'
+import type { EntitySearchResponse, SessionMessageContentSearchItem } from '@shared/data/api/schemas/search'
 import type { GlobalSearchRecentEntry, Tab } from '@shared/data/cache/cacheValueTypes'
 
 import { GLOBAL_SEARCH_MESSAGE_PREVIEW_LIMIT } from '../globalSearchGroups'
 
 type ReactModule = typeof React
 
-function createDeferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise
-  })
-  return { promise, resolve }
-}
-
-const SEARCH_INPUT_LABEL = 'Search conversations, tasks, assistants, agents, and knowledge...'
+const SEARCH_INPUT_LABEL = 'Search tasks, agents, and knowledge...'
 
 // Types into the search input and waits until the debounced query commits:
 // query-gated UI (filter controls, results) mounts only once a query is active.
@@ -40,7 +28,6 @@ const mocks = vi.hoisted(() => ({
   onClose: vi.fn(),
   useQuery: vi.fn(),
   queryResult: undefined as EntitySearchResponse | undefined,
-  messageQueryResult: undefined as { items: TopicMessageContentSearchItem[]; nextCursor?: string } | undefined,
   sessionMessageQueryResult: undefined as { items: SessionMessageContentSearchItem[]; nextCursor?: string } | undefined,
   keepStaleContentSearchData: false,
   // When true, the entities query reports itself as refreshing — the window in
@@ -424,12 +411,11 @@ vi.mock('@data/CacheService', () => ({
 }))
 
 vi.mock('@data/DataApiService', () => {
-  // Default: any `/topics/:id` or `/agent-sessions/:id` call returns a stub
-  // entity with empty name so the panel's mount-time recent-title refresh
-  // is a benign no-op. Tests override per-call with mockImplementation /
-  // mockResolvedValueOnce / mockRejectedValueOnce.
+  // Default: any `/agent-sessions/:id` call returns a stub entity with empty
+  // name so the panel's mount-time recent-title refresh is a benign no-op. Tests
+  // override per-call with mockImplementation / mockResolvedValueOnce /
+  // mockRejectedValueOnce.
   const defaultStub = (path: string) => {
-    if (path.startsWith('/topics/')) return { name: '' }
     if (path.startsWith('/agent-sessions/')) return { name: '' }
     return undefined
   }
@@ -448,20 +434,12 @@ vi.mock('@logger', () => ({
   }
 }))
 
-vi.mock('@renderer/hooks/useTopic', () => ({
-  useTopicById: () => ({}),
-  mapApiTopicToRendererTopic: (topic: unknown) => topic
-}))
-
-vi.mock('@renderer/hooks/useAssistant', () => ({ useAssistantApiById: () => ({}) }))
 vi.mock('@renderer/hooks/agent/useSession', () => ({ useSession: () => ({}) }))
 vi.mock('@renderer/hooks/agent/useAgent', () => ({ useAgent: () => ({}) }))
 
 vi.mock('@renderer/services/EventService', () => ({
   EVENT_NAMES: {
     LOCATE_MESSAGE: 'LOCATE_MESSAGE',
-    GLOBAL_SEARCH_SELECT_TOPIC: 'GLOBAL_SEARCH_SELECT_TOPIC',
-    GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE: 'GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE',
     GLOBAL_SEARCH_SELECT_AGENT_SESSION: 'GLOBAL_SEARCH_SELECT_AGENT_SESSION',
     GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE: 'GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE',
     GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE: 'GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE'
@@ -516,21 +494,15 @@ vi.mock('react-i18next', () => ({
     t: (key: string, options?: Record<string, string>) => {
       const label =
         {
-          'globalSearch.placeholder': 'Search conversations, tasks, assistants, agents, and knowledge...',
+          'globalSearch.placeholder': 'Search tasks, agents, and knowledge...',
           'globalSearch.clear': 'Clear search',
           'globalSearch.filters.label': 'Search type',
           'globalSearch.filters.all': 'All',
-          'globalSearch.filters.conversation': 'Conversation',
-          'globalSearch.filters.topic': 'Conversation',
           'globalSearch.filters.session': 'Task',
-          'globalSearch.filters.assistant': 'Assistant',
           'globalSearch.filters.agent': 'Agent',
           'globalSearch.filters.knowledge': 'Knowledge',
           'globalSearch.groups.recent': 'Recent',
-          'globalSearch.groups.assistant': 'Assistant',
-          'globalSearch.groups.conversation': 'Conversation',
           'globalSearch.groups.message': 'Messages',
-          'globalSearch.groups.topic': 'Conversation',
           'globalSearch.groups.session': 'Task',
           'globalSearch.groups.agent': 'Agent',
           'globalSearch.groups.knowledge-base': 'Knowledge',
@@ -558,7 +530,6 @@ vi.mock('react-i18next', () => ({
           'globalSearch.messageSearch.sourceLabel': 'Message source',
           'globalSearch.messageSearch.sources.all': 'All messages',
           'globalSearch.messageSearch.sources.session': 'Task messages',
-          'globalSearch.messageSearch.sources.topic': 'Conversation messages',
           'globalSearch.messageSearch.viewMore': 'View more in Messages',
           'globalSearch.quickApps.hide': 'Hide {{name}}',
           'globalSearch.quickApps.manage': 'Manage',
@@ -569,12 +540,10 @@ vi.mock('react-i18next', () => ({
           'globalSearch.quickApps.show': 'Show {{name}}',
           'globalSearch.quickApps.title': 'Quick apps',
           'globalSearch.no_recent': 'No recent routes',
-          'globalSearch.recent_hint': 'Type to search conversations, tasks, assistants, agents, and knowledge',
+          'globalSearch.recent_hint': 'Type to search tasks, agents, and knowledge',
           'globalSearch.error': 'Search failed',
           'globalSearch.open_failed': 'Failed to open search result',
-          'globalSearch.resultTypes.assistant': 'Assistant',
           'globalSearch.resultTypes.session': 'Task',
-          'globalSearch.resultTypes.topic': 'Conversation',
           'globalSearch.showMore': 'Show {{count}} more',
           'globalSearch.timeFilters.any': 'Any time',
           'globalSearch.timeFilters.label': 'Updated time',
@@ -629,9 +598,9 @@ describe('GlobalSearchPanel', () => {
     })
     mocks.recentItems = [
       {
-        kind: 'topic',
-        topicId: 'topic-1',
-        title: 'Topic recent',
+        kind: 'session',
+        sessionId: 'session-1',
+        title: 'Session recent',
         lastAccessTime: 20
       }
     ]
@@ -639,7 +608,6 @@ describe('GlobalSearchPanel', () => {
     mocks.openedMiniApps = []
     mocks.tabs = []
     mocks.queryResult = undefined
-    mocks.messageQueryResult = undefined
     mocks.sessionMessageQueryResult = undefined
     mocks.preferenceValues = {
       'app.user.name': 'JD',
@@ -684,21 +652,12 @@ describe('GlobalSearchPanel', () => {
         }
 
         if (path === '/search/contents') {
-          const sources = options?.query?.sources ?? ['topic-message', 'session-message']
+          const sources = options?.query?.sources ?? ['session-message']
           const effectiveSources =
             mocks.keepStaleContentSearchData && options?.swrOptions?.keepPreviousData !== false
-              ? ['topic-message', 'session-message']
+              ? ['session-message']
               : sources
           const groups = [
-            ...(effectiveSources.includes('topic-message') && mocks.messageQueryResult
-              ? [
-                  {
-                    sourceType: 'topic-message' as const,
-                    items: mocks.messageQueryResult.items,
-                    nextCursor: mocks.messageQueryResult.nextCursor
-                  }
-                ]
-              : []),
             ...(effectiveSources.includes('session-message') && mocks.sessionMessageQueryResult
               ? [
                   {
@@ -735,7 +694,7 @@ describe('GlobalSearchPanel', () => {
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Search conversations, tasks, assistants, agents, and knowledge...')).toHaveFocus()
+      expect(screen.getByLabelText(SEARCH_INPUT_LABEL)).toHaveFocus()
     })
   })
 
@@ -744,7 +703,7 @@ describe('GlobalSearchPanel', () => {
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
     const searchInput = screen.getByRole('combobox', {
-      name: 'Search conversations, tasks, assistants, agents, and knowledge...'
+      name: SEARCH_INPUT_LABEL
     })
     await user.type(searchInput, 'needle')
     await user.click(screen.getByRole('button', { name: 'Clear search' }))
@@ -758,16 +717,16 @@ describe('GlobalSearchPanel', () => {
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
     const searchInput = screen.getByRole('combobox', {
-      name: 'Search conversations, tasks, assistants, agents, and knowledge...'
+      name: SEARCH_INPUT_LABEL
     })
     const listbox = screen.getByRole('listbox')
-    const recentOption = screen.getByRole('option', { name: /Topic recent/ })
+    const recentOption = screen.getByRole('option', { name: /Session recent/ })
 
     await waitFor(() => {
       expect(searchInput).toHaveAttribute('aria-expanded', 'true')
       expect(searchInput).toHaveAttribute('aria-controls', listbox.id)
       expect(searchInput).toHaveAttribute('aria-activedescendant', recentOption.id)
-      expect(recentOption).toHaveAttribute('id', getGlobalSearchOptionDomId('topic:topic-1'))
+      expect(recentOption).toHaveAttribute('id', getGlobalSearchOptionDomId('session:session-1'))
     })
   })
 
@@ -775,18 +734,18 @@ describe('GlobalSearchPanel', () => {
     const user = userEvent.setup()
     const updatedAt = new Date(Date.now() - 2 * 60 * 1000).toISOString()
     mocks.queryResult = {
-      query: 'assistant',
+      query: 'agent',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-1',
-              title: 'Writing Assistant',
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Writing Agent',
               emoji: '🧪',
               updatedAt,
-              target: { assistantId: 'assistant-1' }
+              target: { agentId: 'agent-1' }
             }
           ]
         }
@@ -796,18 +755,18 @@ describe('GlobalSearchPanel', () => {
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
     expect(screen.queryByRole('heading', { name: 'Apps' })).not.toBeInTheDocument()
-    expect(screen.getByText('Topic recent')).toBeInTheDocument()
+    expect(screen.getByText('Session recent')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Manage' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Search type: Conversation' })).not.toBeInTheDocument()
 
-    await typeSearchQuery(user, 'assistant')
+    await typeSearchQuery(user, 'agent')
 
     await waitFor(() => {
       const searchInput = screen.getByRole('combobox', {
-        name: 'Search conversations, tasks, assistants, agents, and knowledge...'
+        name: SEARCH_INPUT_LABEL
       })
       const listbox = screen.getByRole('listbox')
-      const resultOption = screen.getByRole('option', { name: /Writing Assistant/ })
+      const resultOption = screen.getByRole('option', { name: /Writing Agent/ })
 
       expect(screen.queryByRole('heading', { name: 'Apps' })).not.toBeInTheDocument()
       expect(resultOption).toBeInTheDocument()
@@ -822,8 +781,8 @@ describe('GlobalSearchPanel', () => {
       expect.objectContaining({
         enabled: true,
         query: expect.objectContaining({
-          q: 'assistant',
-          types: ['topic', 'session', 'assistant', 'agent', 'knowledge-base']
+          q: 'agent',
+          types: ['session', 'agent', 'knowledge-base']
         })
       })
     )
@@ -834,18 +793,18 @@ describe('GlobalSearchPanel', () => {
     const lastActivityAt = new Date(Date.now() - 2 * 60 * 1000).toISOString()
     mocks.recentItems = []
     mocks.queryResult = {
-      query: 'topic',
+      query: 'session',
       groups: [
         {
-          type: 'topic',
+          type: 'session',
           items: [
             {
-              type: 'topic',
-              id: 'topic-1',
+              type: 'session',
+              id: 'session-1',
               title: 'Old conversation',
               lastActivityAt,
               updatedAt: new Date().toISOString(),
-              target: { topicId: 'topic-1' }
+              target: { sessionId: 'session-1', agentId: 'agent-1' }
             }
           ]
         }
@@ -853,7 +812,7 @@ describe('GlobalSearchPanel', () => {
     }
 
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
-    await typeSearchQuery(user, 'topic')
+    await typeSearchQuery(user, 'session')
 
     expect(await screen.findByRole('option', { name: /Old conversation/ })).toBeInTheDocument()
     expect(screen.getByText('2 minutes ago')).toBeInTheDocument()
@@ -862,22 +821,22 @@ describe('GlobalSearchPanel', () => {
   it('scrolls the visible virtual list when keyboard selection moves', async () => {
     const user = userEvent.setup()
     mocks.queryResult = {
-      query: 'assistant',
+      query: 'agent',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-1',
-              title: 'Writing Assistant',
-              target: { assistantId: 'assistant-1' }
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Writing Agent',
+              target: { agentId: 'agent-1' }
             },
             {
-              type: 'assistant',
-              id: 'assistant-2',
-              title: 'Review Assistant',
-              target: { assistantId: 'assistant-2' }
+              type: 'agent',
+              id: 'agent-2',
+              title: 'Review Agent',
+              target: { agentId: 'agent-2' }
             }
           ]
         }
@@ -886,12 +845,12 @@ describe('GlobalSearchPanel', () => {
 
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
-    const input = screen.getByLabelText('Search conversations, tasks, assistants, agents, and knowledge...')
-    await user.type(input, 'assistant')
-    const secondOption = await screen.findByRole('option', { name: /Review Assistant/ })
+    const input = screen.getByLabelText(SEARCH_INPUT_LABEL)
+    await user.type(input, 'agent')
+    const secondOption = await screen.findByRole('option', { name: /Review Agent/ })
 
     await waitFor(() => {
-      expect(input).toHaveAttribute('aria-activedescendant', getGlobalSearchOptionDomId('assistant:assistant-1'))
+      expect(input).toHaveAttribute('aria-activedescendant', getGlobalSearchOptionDomId('agent:agent-1'))
     })
 
     mocks.virtualListScrollToIndex.mockClear()
@@ -909,12 +868,12 @@ describe('GlobalSearchPanel', () => {
       query: 'plan',
       groups: [
         {
-          type: 'topic',
+          type: 'session',
           items: Array.from({ length: 6 }, (_, index) => ({
-            type: 'topic',
-            id: `topic-${index}`,
-            title: `Topic ${index}`,
-            target: { topicId: `topic-${index}` }
+            type: 'session',
+            id: `session-${index}`,
+            title: `Session ${index}`,
+            target: { sessionId: `session-${index}`, agentId: 'agent-1' }
           }))
         }
       ]
@@ -922,14 +881,14 @@ describe('GlobalSearchPanel', () => {
 
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
-    const input = screen.getByLabelText('Search conversations, tasks, assistants, agents, and knowledge...')
+    const input = screen.getByLabelText(SEARCH_INPUT_LABEL)
     await user.type(input, 'plan')
-    const firstOption = await screen.findByRole('option', { name: /Topic 0/ })
+    const firstOption = await screen.findByRole('option', { name: /Session 0/ })
     const footerOption = await screen.findByRole('option', { name: 'Show 1 more' })
     fireEvent.mouseEnter(firstOption)
 
     await waitFor(() => {
-      expect(input).toHaveAttribute('aria-activedescendant', getGlobalSearchOptionDomId('topic:topic-0'))
+      expect(input).toHaveAttribute('aria-activedescendant', getGlobalSearchOptionDomId('session:session-0'))
     })
 
     mocks.virtualListScrollToIndex.mockClear()
@@ -948,10 +907,10 @@ describe('GlobalSearchPanel', () => {
     await typeSearchQuery(user, 'plan')
 
     for (const [label, types] of [
-      ['Conversation', ['topic']],
       ['Task', ['session']],
+      ['Agent', ['agent']],
       ['Knowledge', ['knowledge-base']],
-      ['Knowledge', ['topic', 'session', 'assistant', 'agent', 'knowledge-base']]
+      ['Knowledge', ['session', 'agent', 'knowledge-base']]
     ] as const) {
       const filter = screen.getByRole('button', { name: `Search type: ${label}` })
       await user.click(filter)
@@ -966,85 +925,6 @@ describe('GlobalSearchPanel', () => {
         )
       })
     }
-  })
-
-  it('does not emit a topic selection when no target tab is opened', async () => {
-    const user = userEvent.setup()
-    mocks.recentItems = []
-    mocks.openTab.mockImplementationOnce(() => undefined)
-    mocks.dataApiGet.mockResolvedValueOnce({
-      id: 'topic-1',
-      name: 'Topic A',
-      assistantId: 'assistant-1',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      messages: []
-    })
-    mocks.queryResult = {
-      query: 'topic',
-      groups: [
-        {
-          type: 'topic',
-          items: [
-            {
-              type: 'topic',
-              id: 'topic-1',
-              title: 'Topic A',
-              target: { topicId: 'topic-1' }
-            }
-          ]
-        }
-      ]
-    }
-
-    render(<GlobalSearchPanel onClose={mocks.onClose} />)
-
-    await typeSearchQuery(user, 'topic')
-    await user.click(await screen.findByRole('option', { name: /Topic A/ }))
-
-    expect(mocks.openTab).toHaveBeenCalledWith('/app/chat?topicId=topic-1', { forceNew: true })
-    expect(mocks.emitResourceListReveal).not.toHaveBeenCalled()
-    expect(mocks.eventEmit).not.toHaveBeenCalledWith('GLOBAL_SEARCH_SELECT_TOPIC', expect.anything())
-    expect(mocks.onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it('reveals the assistant resource list when opening a topic result', async () => {
-    const user = userEvent.setup()
-    mocks.recentItems = []
-    mocks.dataApiGet.mockResolvedValueOnce({
-      id: 'topic-1',
-      name: 'Topic A',
-      assistantId: 'assistant-1',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      messages: []
-    })
-    mocks.queryResult = {
-      query: 'topic',
-      groups: [
-        {
-          type: 'topic',
-          items: [
-            {
-              type: 'topic',
-              id: 'topic-1',
-              title: 'Topic A',
-              target: { topicId: 'topic-1' }
-            }
-          ]
-        }
-      ]
-    }
-
-    render(<GlobalSearchPanel onClose={mocks.onClose} />)
-
-    await typeSearchQuery(user, 'topic')
-    await user.click(await screen.findByRole('option', { name: /Topic A/ }))
-
-    expect(mocks.emitResourceListReveal).toHaveBeenCalledWith({
-      source: 'assistants',
-      tabId: 'opened-chat-tab'
-    })
   })
 
   it('targets the current agent home when opening a different session in minimal mode', async () => {
@@ -1111,13 +991,12 @@ describe('GlobalSearchPanel', () => {
       query: 'needle',
       groups: []
     }
-    mocks.messageQueryResult = {
+    mocks.sessionMessageQueryResult = {
       items: Array.from({ length: 6 }, (_, index) => ({
         messageId: `message-${index}`,
-        topicId: 'topic-1',
-        topicName: 'Topic A',
-        topicCreatedAt: '2026-01-01T00:00:00.000Z',
-        topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+        sessionId: 'session-1',
+        sessionName: 'Session A',
+        agentId: 'agent-1',
         role: 'user' as const,
         snippet: `needle message ${index}`,
         createdAt: `2026-01-01T00:00:0${index}.000Z`
@@ -1128,8 +1007,8 @@ describe('GlobalSearchPanel', () => {
 
     await typeSearchQuery(user, 'needle')
 
-    expect(await screen.findByText('Topic A')).toBeInTheDocument()
-    expect(screen.getByText('Conversation messages')).toBeInTheDocument()
+    expect(await screen.findByText('Session A')).toBeInTheDocument()
+    expect(screen.getByText('Task messages')).toBeInTheDocument()
     expect(screen.getByRole('option', { name: /needle message 5/ })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: /needle message 1/ })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /needle message 0/ })).not.toBeInTheDocument()
@@ -1141,7 +1020,7 @@ describe('GlobalSearchPanel', () => {
           enabled: true,
           query: expect.objectContaining({
             q: 'needle',
-            sources: ['topic-message', 'session-message'],
+            sources: ['session-message'],
             limitPerSource: GLOBAL_SEARCH_MESSAGE_PREVIEW_LIMIT
           })
         })
@@ -1151,23 +1030,22 @@ describe('GlobalSearchPanel', () => {
     await user.click(screen.getByRole('option', { name: 'View more in Messages' }))
 
     expect(screen.getByRole('radio', { name: 'Messages' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByRole('button', { name: 'Message source: Conversation messages' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Message source: Conversation messages' })).not.toBeInTheDocument()
   })
 
-  it('opens a global message preview after source filters were changed in message search', async () => {
+  it('opens a global message preview from message search', async () => {
     const user = userEvent.setup()
     mocks.queryResult = {
       query: 'needle',
       groups: []
     }
-    mocks.messageQueryResult = {
+    mocks.sessionMessageQueryResult = {
       items: [
         {
           messageId: 'message-preview-target',
-          topicId: 'topic-1',
-          topicName: 'Topic A',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+          sessionId: 'session-1',
+          sessionName: 'Session A',
+          agentId: 'agent-1',
           role: 'user' as const,
           snippet: 'needle target message',
           createdAt: '2026-01-01T00:00:00.000Z'
@@ -1179,10 +1057,9 @@ describe('GlobalSearchPanel', () => {
 
     await typeSearchQuery(user, 'needle')
     await user.click(screen.getByRole('radio', { name: 'Messages' }))
-    await user.click(screen.getByRole('button', { name: 'Message source: Conversation messages' }))
     await user.click(screen.getByRole('radio', { name: 'All' }))
     const searchInput = screen.getByRole('combobox', {
-      name: 'Search conversations, tasks, assistants, agents, and knowledge...'
+      name: SEARCH_INPUT_LABEL
     })
     const messageOption = await screen.findByRole('option', { name: /needle target message/ })
 
@@ -1195,7 +1072,7 @@ describe('GlobalSearchPanel', () => {
     await user.click(messageOption)
 
     expect(await screen.findByLabelText('Message preview')).toBeInTheDocument()
-    expect(screen.getByText('Topic A')).toBeInTheDocument()
+    expect(screen.getByText('Session A')).toBeInTheDocument()
     expect(searchInput).toHaveAttribute('aria-expanded', 'false')
     expect(searchInput).not.toHaveAttribute('aria-controls')
     expect(searchInput).not.toHaveAttribute('aria-activedescendant')
@@ -1223,7 +1100,7 @@ describe('GlobalSearchPanel', () => {
           enabled: true,
           query: expect.objectContaining({
             q: 'needle',
-            sources: ['topic-message', 'session-message'],
+            sources: ['session-message'],
             limitPerSource: 50
           })
         })
@@ -1233,14 +1110,13 @@ describe('GlobalSearchPanel', () => {
 
   it('loads the next cursor page in message search mode', async () => {
     const user = userEvent.setup()
-    mocks.messageQueryResult = {
+    mocks.sessionMessageQueryResult = {
       items: [
         {
           messageId: 'message-page-1',
-          topicId: 'topic-1',
-          topicName: 'Topic A',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+          sessionId: 'session-1',
+          sessionName: 'Session A',
+          agentId: 'agent-1',
           role: 'user',
           snippet: 'needle first page',
           createdAt: '2026-01-01T00:00:01.000Z'
@@ -1253,18 +1129,20 @@ describe('GlobalSearchPanel', () => {
 
     await typeSearchQuery(user, 'needle')
     await user.click(screen.getByRole('radio', { name: 'Messages' }))
-    await user.click(screen.getByRole('button', { name: 'Message source: Conversation messages' }))
 
     expect(await screen.findByRole('option', { name: /needle first page/ })).toBeInTheDocument()
 
-    const input = screen.getByLabelText('Search conversations, tasks, assistants, agents, and knowledge...')
+    const input = screen.getByLabelText(SEARCH_INPUT_LABEL)
     const loadMoreOption = screen.getByRole('option', { name: 'Show 50 more' })
 
     expect(loadMoreOption).toHaveAttribute('id', getGlobalSearchOptionDomId(GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID))
     expect(screen.getByRole('listbox')).toContainElement(loadMoreOption)
 
     await waitFor(() => {
-      expect(input).toHaveAttribute('aria-activedescendant', getGlobalSearchOptionDomId('topic:topic-1:message-page-1'))
+      expect(input).toHaveAttribute(
+        'aria-activedescendant',
+        getGlobalSearchOptionDomId('session:session-1:message-page-1')
+      )
     })
     mocks.virtualListScrollToIndex.mockClear()
     input.focus()
@@ -1283,8 +1161,8 @@ describe('GlobalSearchPanel', () => {
           enabled: true,
           query: expect.objectContaining({
             q: 'needle',
-            sources: ['topic-message'],
-            cursors: { 'topic-message': 'cursor-1' }
+            sources: ['session-message'],
+            cursors: { 'session-message': 'cursor-1' }
           })
         })
       )
@@ -1310,7 +1188,7 @@ describe('GlobalSearchPanel', () => {
           query: expect.objectContaining({
             q: 'needle',
             createdAtFrom: expect.any(String),
-            sources: ['topic-message', 'session-message']
+            sources: ['session-message']
           })
         })
       )
@@ -1324,14 +1202,15 @@ describe('GlobalSearchPanel', () => {
 
     await typeSearchQuery(user, 'assistant')
     await user.click(screen.getByRole('radio', { name: 'Messages' }))
-    expect(screen.getByRole('button', { name: 'Message source: Conversation messages' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Message source: Conversation messages' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('radio', { name: 'All' }))
 
     expect(screen.queryByRole('button', { name: 'Message source: Conversation messages' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Search type: All' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Search type: Conversation' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Search type: Conversation' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Search type: Task' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Search type: Agent' })).toBeInTheDocument()
 
     await waitFor(() => {
       expect(mocks.useQuery).toHaveBeenCalledWith(
@@ -1346,124 +1225,40 @@ describe('GlobalSearchPanel', () => {
     })
   })
 
-  it('does not keep stale task results after filtering to conversation messages', async () => {
+  it('renders message search results as parent groups with expandable children', async () => {
     const user = userEvent.setup()
-    mocks.keepStaleContentSearchData = true
-    mocks.messageQueryResult = {
-      items: [
-        {
-          messageId: 'topic-message-1',
-          topicId: 'topic-1',
-          topicName: 'Topic A',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
-          snippet: 'needle topic reply',
-          createdAt: '2026-01-01T00:00:00.000Z'
-        }
-      ]
-    }
     mocks.sessionMessageQueryResult = {
       items: [
         {
-          messageId: 'session-message-1',
+          messageId: 'message-1',
           sessionId: 'session-1',
           sessionName: 'Session A',
-          snippet: 'needle session reply',
-          createdAt: '2026-01-01T00:00:01.000Z'
-        }
-      ]
-    }
-
-    render(<GlobalSearchPanel onClose={mocks.onClose} />)
-
-    await typeSearchQuery(user, 'needle')
-    await user.click(screen.getByRole('radio', { name: 'Messages' }))
-    expect(await screen.findByRole('option', { name: /needle session reply/ })).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Message source: Conversation messages' }))
-
-    await waitFor(() => {
-      expect(mocks.useQuery).toHaveBeenCalledWith(
-        '/search/contents',
-        expect.objectContaining({
-          swrOptions: { keepPreviousData: false },
-          query: expect.objectContaining({
-            q: 'needle',
-            sources: ['topic-message']
-          })
-        })
-      )
-      expect(screen.getByRole('option', { name: /needle topic reply/ })).toBeInTheDocument()
-      expect(screen.queryByRole('option', { name: /needle session reply/ })).not.toBeInTheDocument()
-      expect(screen.queryByText('Session A')).not.toBeInTheDocument()
-    })
-  })
-
-  it('updates message search sources when selecting or clearing the task filter', async () => {
-    const user = userEvent.setup()
-    render(<GlobalSearchPanel onClose={mocks.onClose} />)
-
-    await typeSearchQuery(user, 'report')
-    await user.click(screen.getByRole('radio', { name: 'Messages' }))
-    const taskFilter = screen.getByRole('button', { name: 'Message source: Task messages' })
-
-    for (const [pressed, sources] of [
-      [true, ['session-message']],
-      [false, ['topic-message', 'session-message']]
-    ] as const) {
-      mocks.useQuery.mockClear()
-      await user.click(taskFilter)
-      expect(taskFilter).toHaveAttribute('aria-pressed', String(pressed))
-      await waitFor(() => {
-        expect(mocks.useQuery).toHaveBeenCalledWith(
-          '/search/contents',
-          expect.objectContaining({
-            enabled: true,
-            query: expect.objectContaining({ q: 'report', sources })
-          })
-        )
-      })
-    }
-  })
-
-  it('renders message search results as parent groups with expandable children', async () => {
-    const user = userEvent.setup()
-    mocks.messageQueryResult = {
-      items: [
-        {
-          messageId: 'message-1',
-          topicId: 'topic-1',
-          topicName: 'Topic A',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+          agentId: 'agent-1',
           role: 'user',
           snippet: 'needle message one',
           createdAt: '2026-01-01T00:00:04.000Z'
         },
         {
           messageId: 'message-2',
-          topicId: 'topic-1',
-          topicName: 'Topic A',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+          sessionId: 'session-1',
+          sessionName: 'Session A',
+          agentId: 'agent-1',
           snippet: 'needle message two',
           createdAt: '2026-01-01T00:00:03.000Z'
         },
         {
           messageId: 'message-3',
-          topicId: 'topic-1',
-          topicName: 'Topic A',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+          sessionId: 'session-1',
+          sessionName: 'Session A',
+          agentId: 'agent-1',
           snippet: 'needle message three',
           createdAt: '2026-01-01T00:00:02.000Z'
         },
         {
           messageId: 'message-4',
-          topicId: 'topic-1',
-          topicName: 'Topic A',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+          sessionId: 'session-1',
+          sessionName: 'Session A',
+          agentId: 'agent-1',
           snippet: 'needle message four',
           createdAt: '2026-01-01T00:00:01.000Z'
         }
@@ -1475,7 +1270,7 @@ describe('GlobalSearchPanel', () => {
     await typeSearchQuery(user, 'needle')
     await user.click(screen.getByRole('radio', { name: 'Messages' }))
 
-    expect(await screen.findByText('Topic A')).toBeInTheDocument()
+    expect(await screen.findByText('Session A')).toBeInTheDocument()
     expect(screen.getAllByText('JD')).not.toHaveLength(0)
     expect(screen.queryByRole('option', { name: /needle message one/ })).not.toBeInTheDocument()
 
@@ -1484,34 +1279,16 @@ describe('GlobalSearchPanel', () => {
     expect(screen.getByRole('option', { name: /needle message one/ })).toBeInTheDocument()
   })
 
-  it('starts both topic message reads before locating the selected message', async () => {
+  it('locates the clicked session preview message instead of the original search hit', async () => {
     const user = userEvent.setup()
-    mocks.recentItems = []
-    const topic = {
-      id: 'topic-1',
-      name: 'Topic A',
-      assistantId: 'assistant-1',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      messages: []
-    }
-    const topicRequest = createDeferred<typeof topic>()
-    const messagePathRequest = createDeferred<Array<{ id: string }>>()
-    mocks.dataApiGet.mockImplementation((path: string) => {
-      if (path === '/topics/topic-1/path') {
-        return messagePathRequest.promise
-      }
-      return topicRequest.promise
-    })
-    mocks.messageQueryResult = {
+    mocks.sessionMessageQueryResult = {
       items: [
         {
           messageId: 'message-1',
-          topicId: 'topic-1',
-          topicName: 'Topic A',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
-          snippet: 'needle topic reply',
+          sessionId: 'session-1',
+          sessionName: 'Session A',
+          agentId: 'agent-1',
+          snippet: 'needle session reply',
           createdAt: new Date().toISOString()
         }
       ]
@@ -1521,209 +1298,21 @@ describe('GlobalSearchPanel', () => {
 
     await typeSearchQuery(user, 'needle')
     await user.click(screen.getByRole('radio', { name: 'Messages' }))
-    await user.click(await screen.findByRole('option', { name: /needle topic reply/ }))
+    await user.click(await screen.findByRole('option', { name: /needle session reply/ }))
+    await user.click(await screen.findByRole('button', { name: 'Open preview other message' }))
 
-    const preview = screen.getByRole('complementary', { name: 'Message preview' })
-    expect(preview).toBeInTheDocument()
-    expect(within(preview).getByText('Topic A')).toBeInTheDocument()
-    expect(mocks.dataApiPut).not.toHaveBeenCalled()
-    expect(mocks.openTab).not.toHaveBeenCalled()
-
-    await user.click(screen.getByRole('button', { name: 'Open preview target' }))
-
-    await waitFor(() => {
-      expect(mocks.dataApiGet).toHaveBeenNthCalledWith(1, '/topics/topic-1')
-      expect(mocks.dataApiGet).toHaveBeenNthCalledWith(2, '/topics/topic-1/path', {
-        query: { nodeId: 'message-1' }
-      })
-    })
-    expect(mocks.dataApiGet).toHaveBeenCalledTimes(2)
-
-    topicRequest.resolve(topic)
-    messagePathRequest.resolve([{ id: 'message-1' }, { id: 'message-leaf' }])
-
-    await waitFor(() => {
-      expect(mocks.dataApiPut).toHaveBeenCalledWith('/topics/topic-1/active-node', {
-        body: { nodeId: 'message-leaf' }
-      })
-      expect(mocks.invalidateCache).toHaveBeenCalledWith(['/topics/topic-1/messages', '/topics/topic-1/tree'])
-      expect(mocks.openTab).toHaveBeenCalledWith('/app/chat?topicId=topic-1', { forceNew: true })
-    })
     await waitFor(() => {
       expect(mocks.eventEmit).toHaveBeenCalledWith(
-        'GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE',
+        'GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE',
         expect.objectContaining({
-          messageId: 'message-1',
-          targetTabId: 'opened-chat-tab',
-          topic: expect.objectContaining({ activeNodeId: 'message-leaf', id: 'topic-1' })
+          sessionId: 'session-1',
+          messageId: 'preview-message-other',
+          targetTabId: 'opened-agent-tab'
         })
-      )
-    })
-    expect(mocks.dataApiPut.mock.invocationCallOrder[0]).toBeLessThan(mocks.invalidateCache.mock.invocationCallOrder[0])
-    expect(mocks.invalidateCache.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.eventEmit.mock.invocationCallOrder.at(-1) ?? Number.MAX_SAFE_INTEGER
-    )
-    expect(mocks.onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it('jumps directly from a topic message search row action', async () => {
-    const user = userEvent.setup()
-    const topic = {
-      id: 'topic-1',
-      name: 'Topic A',
-      assistantId: 'assistant-1',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      messages: []
-    }
-    mocks.dataApiGet.mockImplementation((path: string) => {
-      if (path === '/topics/topic-1/path') {
-        return Promise.resolve([{ id: 'message-1' }, { id: 'message-leaf' }])
-      }
-      return Promise.resolve(topic)
-    })
-    mocks.messageQueryResult = {
-      items: [
-        {
-          messageId: 'message-1',
-          topicId: 'topic-1',
-          topicName: 'Topic A',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
-          snippet: 'needle topic reply',
-          createdAt: new Date().toISOString()
-        }
-      ]
-    }
-
-    render(<GlobalSearchPanel onClose={mocks.onClose} />)
-
-    await typeSearchQuery(user, 'needle')
-    await user.click(screen.getByRole('radio', { name: 'Messages' }))
-    const messageOption = await screen.findByRole('option', { name: /needle topic reply/ })
-    expect(screen.queryByRole('button', { name: 'Jump to message' })).not.toBeInTheDocument()
-    fireEvent.mouseEnter(messageOption)
-    await user.click(await screen.findByRole('button', { name: 'Jump to message' }))
-
-    expect(screen.queryByRole('complementary', { name: 'Message preview' })).not.toBeInTheDocument()
-    await waitFor(() => {
-      expect(mocks.dataApiGet).toHaveBeenCalledWith('/topics/topic-1/path', { query: { nodeId: 'message-1' } })
-      expect(mocks.dataApiPut).toHaveBeenCalledWith('/topics/topic-1/active-node', {
-        body: { nodeId: 'message-leaf' }
-      })
-      expect(mocks.eventEmit).toHaveBeenCalledWith(
-        'GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE',
-        expect.objectContaining({
-          messageId: 'message-1',
-          targetTabId: 'opened-chat-tab',
-          topic: expect.objectContaining({ activeNodeId: 'message-leaf', id: 'topic-1' })
-        })
-      )
-    })
-    expect(mocks.onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it.each(['row action', 'preview'])(
-    'keeps the selected branch when jumping to a shared message from %s',
-    async (entry) => {
-      const user = userEvent.setup()
-      const topic = {
-        id: 'topic-1',
-        name: 'Topic A',
-        assistantId: 'assistant-1',
-        activeNodeId: 'older-leaf',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-        messages: []
-      }
-      mocks.dataApiGet.mockImplementation(async (path: string) =>
-        path === '/topics/topic-1/path' ? [{ id: 'message-1' }, { id: 'older-leaf' }] : topic
-      )
-      mocks.messageQueryResult = {
-        items: [
-          {
-            messageId: 'message-1',
-            topicId: 'topic-1',
-            topicName: 'Topic A',
-            snippet: 'needle shared ancestor',
-            topicCreatedAt: topic.createdAt,
-            topicUpdatedAt: topic.updatedAt,
-            createdAt: topic.createdAt
-          }
-        ]
-      }
-      render(<GlobalSearchPanel onClose={mocks.onClose} />)
-      await typeSearchQuery(user, 'needle')
-      await user.click(screen.getByRole('radio', { name: 'Messages' }))
-      const result = await screen.findByRole('option', { name: /needle shared ancestor/ })
-      if (entry === 'row action') {
-        fireEvent.mouseEnter(result)
-        await user.click(await screen.findByRole('button', { name: 'Jump to message' }))
-      } else {
-        await user.click(result)
-        await user.click(screen.getByRole('button', { name: 'Open preview target' }))
-      }
-      await waitFor(() =>
-        expect(mocks.eventEmit).toHaveBeenCalledWith(
-          'GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE',
-          expect.objectContaining({
-            messageId: 'message-1',
-            topic: expect.objectContaining({ activeNodeId: 'older-leaf' })
-          })
-        )
-      )
-      expect(mocks.dataApiPut).not.toHaveBeenCalled()
-    }
-  )
-
-  it('locates the clicked preview message instead of the original search hit', async () => {
-    const user = userEvent.setup()
-    const topic = {
-      id: 'topic-1',
-      name: 'Topic A',
-      assistantId: 'assistant-1',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      messages: []
-    }
-    mocks.dataApiGet.mockImplementation((path: string) => {
-      if (path === '/topics/topic-1/path') {
-        return Promise.resolve([{ id: 'preview-message-other' }, { id: 'preview-message-leaf' }])
-      }
-      return Promise.resolve(topic)
-    })
-    mocks.messageQueryResult = {
-      items: [
-        {
-          messageId: 'message-1',
-          topicId: 'topic-1',
-          topicName: 'Topic A',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
-          snippet: 'needle topic reply',
-          createdAt: new Date().toISOString()
-        }
-      ]
-    }
-
-    render(<GlobalSearchPanel onClose={mocks.onClose} />)
-
-    await typeSearchQuery(user, 'needle')
-    await user.click(screen.getByRole('radio', { name: 'Messages' }))
-    await user.click(await screen.findByRole('option', { name: /needle topic reply/ }))
-    await user.click(screen.getByRole('button', { name: 'Open preview other message' }))
-
-    await waitFor(() => {
-      expect(mocks.dataApiPut).toHaveBeenCalledWith('/topics/topic-1/active-node', {
-        body: { nodeId: 'preview-message-leaf' }
-      })
-      expect(mocks.eventEmit).toHaveBeenCalledWith(
-        'GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE',
-        expect.objectContaining({ messageId: 'preview-message-other', targetTabId: 'opened-chat-tab' })
       )
     })
     expect(mocks.eventEmit).not.toHaveBeenCalledWith(
-      'GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE',
+      'GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE',
       expect.objectContaining({ messageId: 'message-1' })
     )
   })
@@ -1867,7 +1456,6 @@ describe('GlobalSearchPanel', () => {
 
     await waitFor(() => {
       expect(mocks.loggerError).toHaveBeenCalledWith('Failed to open global search result', openError, {
-        sourceType: 'session',
         sessionId: 'session-1',
         messageId: 'session-message-1'
       })
@@ -1980,17 +1568,17 @@ describe('GlobalSearchPanel', () => {
   it('highlights matched query text in result titles and subtitles', async () => {
     const user = userEvent.setup()
     mocks.queryResult = {
-      query: 'assistant',
+      query: 'agent',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-1',
-              title: 'Writing Assistant',
-              subtitle: 'Assistant workspace',
-              target: { assistantId: 'assistant-1' }
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Writing Agent',
+              subtitle: 'Agent workspace',
+              target: { agentId: 'agent-1' }
             }
           ]
         }
@@ -1999,25 +1587,25 @@ describe('GlobalSearchPanel', () => {
 
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
-    await typeSearchQuery(user, 'assistant')
+    await typeSearchQuery(user, 'agent')
 
-    const highlights = await screen.findAllByText('Assistant', { selector: 'mark' })
+    const highlights = await screen.findAllByText('Agent', { selector: 'mark' })
     expect(highlights).toHaveLength(2)
   })
 
-  it('opens the active assistant result in the edit dialog with Enter', async () => {
+  it('opens the active agent result in the edit dialog with Enter', async () => {
     const user = userEvent.setup()
     mocks.queryResult = {
-      query: 'assistant',
+      query: 'agent',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-1',
-              title: 'Writing Assistant',
-              target: { assistantId: 'assistant-1' }
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Writing Agent',
+              target: { agentId: 'agent-1' }
             }
           ]
         }
@@ -2026,15 +1614,15 @@ describe('GlobalSearchPanel', () => {
 
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
-    const input = screen.getByLabelText('Search conversations, tasks, assistants, agents, and knowledge...')
-    await user.type(input, 'assistant')
-    await screen.findByRole('option', { name: /Writing Assistant/ })
+    const input = screen.getByLabelText(SEARCH_INPUT_LABEL)
+    await user.type(input, 'agent')
+    await screen.findByRole('option', { name: /Writing Agent/ })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-1')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'agent-1')
     expect(mocks.openTab).not.toHaveBeenCalledWith(
-      '/app/library?resourceType=assistant&action=edit&id=assistant-1',
+      '/app/library?resourceType=assistant&action=edit&id=agent-1',
       expect.anything()
     )
     expect(mocks.onClose).not.toHaveBeenCalled()
@@ -2043,16 +1631,16 @@ describe('GlobalSearchPanel', () => {
   it('does not open the active result when Enter confirms an IME candidate', async () => {
     const user = userEvent.setup()
     mocks.queryResult = {
-      query: 'assistant',
+      query: 'agent',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-1',
-              title: 'Writing Assistant',
-              target: { assistantId: 'assistant-1' }
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Writing Agent',
+              target: { agentId: 'agent-1' }
             }
           ]
         }
@@ -2061,9 +1649,9 @@ describe('GlobalSearchPanel', () => {
 
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
-    const input = screen.getByLabelText('Search conversations, tasks, assistants, agents, and knowledge...')
-    await user.type(input, 'assistant')
-    await screen.findByRole('option', { name: /Writing Assistant/ })
+    const input = screen.getByLabelText(SEARCH_INPUT_LABEL)
+    await user.type(input, 'agent')
+    await screen.findByRole('option', { name: /Writing Agent/ })
 
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
@@ -2075,16 +1663,16 @@ describe('GlobalSearchPanel', () => {
   it('does not open the active result when Enter lands during the debounce window', async () => {
     const user = userEvent.setup()
     mocks.queryResult = {
-      query: 'assistant',
+      query: 'agent',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-1',
-              title: 'Writing Assistant',
-              target: { assistantId: 'assistant-1' }
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Writing Agent',
+              target: { agentId: 'agent-1' }
             }
           ]
         }
@@ -2093,13 +1681,13 @@ describe('GlobalSearchPanel', () => {
 
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
-    const input = screen.getByLabelText('Search conversations, tasks, assistants, agents, and knowledge...')
-    await user.type(input, 'assistant')
-    await screen.findByRole('option', { name: /Writing Assistant/ })
+    const input = screen.getByLabelText(SEARCH_INPUT_LABEL)
+    await user.type(input, 'agent')
+    await screen.findByRole('option', { name: /Writing Agent/ })
 
     // Typing again leaves the rendered results stale for one debounce window;
     // Enter inside it must not activate the previous query's active item.
-    fireEvent.change(input, { target: { value: 'assistantx' } })
+    fireEvent.change(input, { target: { value: 'agentx' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
     expect(screen.queryByTestId('resource-edit-dialog-host')).not.toBeInTheDocument()
@@ -2112,29 +1700,29 @@ describe('GlobalSearchPanel', () => {
         '/search/entities',
         expect.objectContaining({
           enabled: true,
-          query: expect.objectContaining({ q: 'assistantx' })
+          query: expect.objectContaining({ q: 'agentx' })
         })
       )
     })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-1')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'agent-1')
   })
 
   it('does not open the active result when Enter lands during the deferred handoff', async () => {
     const user = userEvent.setup()
     mocks.queryResult = {
-      query: 'assistant',
+      query: 'agent',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-1',
-              title: 'Writing Assistant',
-              target: { assistantId: 'assistant-1' }
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Writing Agent',
+              target: { agentId: 'agent-1' }
             }
           ]
         }
@@ -2144,15 +1732,15 @@ describe('GlobalSearchPanel', () => {
     const view = render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
     const input = screen.getByLabelText(SEARCH_INPUT_LABEL)
-    await user.type(input, 'assistant')
-    await screen.findByRole('option', { name: /Writing Assistant/ })
+    await user.type(input, 'agent')
+    await screen.findByRole('option', { name: /Writing Agent/ })
 
     // Pin the deferred lane on the previous query: the debounce commit below
     // propagates to `debouncedQuery`, but the rendered list (and its active
-    // item) still belongs to 'assistant' — the frame React produces before
+    // item) still belongs to 'agent' — the frame React produces before
     // the deferred re-render lands.
     mocks.holdDeferredValue = true
-    fireEvent.change(input, { target: { value: 'assistantx' } })
+    fireEvent.change(input, { target: { value: 'agentx' } })
 
     // Let the debounce window elapse so the committed query catches up with
     // the input while the deferred value stays pinned behind.
@@ -2161,7 +1749,7 @@ describe('GlobalSearchPanel', () => {
     })
     expect(mocks.useQuery).not.toHaveBeenCalledWith(
       '/search/entities',
-      expect.objectContaining({ query: expect.objectContaining({ q: 'assistantx' }) })
+      expect.objectContaining({ query: expect.objectContaining({ q: 'agentx' }) })
     )
 
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -2179,29 +1767,29 @@ describe('GlobalSearchPanel', () => {
         '/search/entities',
         expect.objectContaining({
           enabled: true,
-          query: expect.objectContaining({ q: 'assistantx' })
+          query: expect.objectContaining({ q: 'agentx' })
         })
       )
     })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-1')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'agent-1')
   })
 
   it('does not open the active result when the input DOM value runs ahead of the committed query', async () => {
     const user = userEvent.setup()
     mocks.queryResult = {
-      query: 'assistant',
+      query: 'agent',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-1',
-              title: 'Writing Assistant',
-              target: { assistantId: 'assistant-1' }
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Writing Agent',
+              target: { agentId: 'agent-1' }
             }
           ]
         }
@@ -2211,8 +1799,8 @@ describe('GlobalSearchPanel', () => {
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
     const input = screen.getByLabelText(SEARCH_INPUT_LABEL)
-    await user.type(input, 'assistant')
-    await screen.findByRole('option', { name: /Writing Assistant/ })
+    await user.type(input, 'agent')
+    await screen.findByRole('option', { name: /Writing Agent/ })
 
     // The engine can write the next query into the input before React
     // processes the matching change event (the compositionend-before-change
@@ -2220,7 +1808,7 @@ describe('GlobalSearchPanel', () => {
     // actual DOM value — not the lagging `query` state — so Enter is
     // swallowed while the committed query still drives the rendered list.
     const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
-    setValue?.call(input, 'assistantx')
+    setValue?.call(input, 'agentx')
     fireEvent.keyDown(input, { key: 'Enter' })
 
     expect(screen.queryByTestId('resource-edit-dialog-host')).not.toBeInTheDocument()
@@ -2229,35 +1817,35 @@ describe('GlobalSearchPanel', () => {
 
     // Once the change event lands and the committed query catches up, Enter
     // activates the result again.
-    fireEvent.change(input, { target: { value: 'assistantx' } })
+    fireEvent.change(input, { target: { value: 'agentx' } })
     await waitFor(() => {
       expect(mocks.useQuery).toHaveBeenLastCalledWith(
         '/search/entities',
         expect.objectContaining({
           enabled: true,
-          query: expect.objectContaining({ q: 'assistantx' })
+          query: expect.objectContaining({ q: 'agentx' })
         })
       )
     })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-1')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'agent-1')
   })
 
   it('swallows Enter while the aligned query fetch is in flight and activates once the response lands', async () => {
     const user = userEvent.setup()
     mocks.queryResult = {
-      query: 'assistant',
+      query: 'agent',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-1',
-              title: 'Writing Assistant',
-              target: { assistantId: 'assistant-1' }
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Writing Agent',
+              target: { agentId: 'agent-1' }
             }
           ]
         }
@@ -2267,12 +1855,12 @@ describe('GlobalSearchPanel', () => {
     const view = render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
     const input = screen.getByLabelText(SEARCH_INPUT_LABEL)
-    await user.type(input, 'assistant')
-    await screen.findByRole('option', { name: /Writing Assistant/ })
+    await user.type(input, 'agent')
+    await screen.findByRole('option', { name: /Writing Agent/ })
 
     // Extend the query: the debounce commits, the deferred lane catches up, and
-    // the entities fetch for 'assistantx' starts — while the rendered results
-    // still belong to 'assistant' (keepPreviousData). Enter must be swallowed.
+    // the entities fetch for 'agentx' starts — while the rendered results
+    // still belong to 'agent' (keepPreviousData). Enter must be swallowed.
     mocks.entitiesSearchRefreshing = true
     await user.type(input, 'x')
     await waitFor(() => {
@@ -2280,7 +1868,7 @@ describe('GlobalSearchPanel', () => {
         '/search/entities',
         expect.objectContaining({
           enabled: true,
-          query: expect.objectContaining({ q: 'assistantx' })
+          query: expect.objectContaining({ q: 'agentx' })
         })
       )
     })
@@ -2290,45 +1878,45 @@ describe('GlobalSearchPanel', () => {
     expect(mocks.openTab).not.toHaveBeenCalled()
     expect(mocks.onClose).not.toHaveBeenCalled()
 
-    // The response for 'assistantx' lands: Enter activates the fresh result.
+    // The response for 'agentx' lands: Enter activates the fresh result.
     mocks.entitiesSearchRefreshing = false
     mocks.queryResult = {
-      query: 'assistantx',
+      query: 'agentx',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-2',
-              title: 'Refined Assistant',
-              target: { assistantId: 'assistant-2' }
+              type: 'agent',
+              id: 'agent-2',
+              title: 'Refined Agent',
+              target: { agentId: 'agent-2' }
             }
           ]
         }
       ]
     }
     view.rerender(<GlobalSearchPanel onClose={mocks.onClose} />)
-    await screen.findByRole('option', { name: /Refined Assistant/ })
+    await screen.findByRole('option', { name: /Refined Agent/ })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-2')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'agent-2')
   })
 
   it('swallows Enter after the aligned query fetch fails and activates once a response lands', async () => {
     const user = userEvent.setup()
     mocks.queryResult = {
-      query: 'assistant',
+      query: 'agent',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-1',
-              title: 'Writing Assistant',
-              target: { assistantId: 'assistant-1' }
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Writing Agent',
+              target: { agentId: 'agent-1' }
             }
           ]
         }
@@ -2338,12 +1926,12 @@ describe('GlobalSearchPanel', () => {
     const view = render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
     const input = screen.getByLabelText(SEARCH_INPUT_LABEL)
-    await user.type(input, 'assistant')
-    await screen.findByRole('option', { name: /Writing Assistant/ })
+    await user.type(input, 'agent')
+    await screen.findByRole('option', { name: /Writing Agent/ })
 
-    // Extend the query: the aligned fetch for 'assistantx' fails terminally —
+    // Extend the query: the aligned fetch for 'agentx' fails terminally —
     // isRefreshing has settled and the queries align, but keepPreviousData
-    // still renders the 'assistant' results. Enter must be swallowed.
+    // still renders the 'agent' results. Enter must be swallowed.
     mocks.entitiesSearchError = new Error('network unavailable')
     await user.type(input, 'x')
     await waitFor(() => {
@@ -2351,7 +1939,7 @@ describe('GlobalSearchPanel', () => {
         '/search/entities',
         expect.objectContaining({
           enabled: true,
-          query: expect.objectContaining({ q: 'assistantx' })
+          query: expect.objectContaining({ q: 'agentx' })
         })
       )
     })
@@ -2364,39 +1952,38 @@ describe('GlobalSearchPanel', () => {
     // A later attempt succeeds: Enter activates the fresh result.
     mocks.entitiesSearchError = undefined
     mocks.queryResult = {
-      query: 'assistantx',
+      query: 'agentx',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-2',
-              title: 'Refined Assistant',
-              target: { assistantId: 'assistant-2' }
+              type: 'agent',
+              id: 'agent-2',
+              title: 'Refined Agent',
+              target: { agentId: 'agent-2' }
             }
           ]
         }
       ]
     }
     view.rerender(<GlobalSearchPanel onClose={mocks.onClose} />)
-    await screen.findByRole('option', { name: /Refined Assistant/ })
+    await screen.findByRole('option', { name: /Refined Agent/ })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-2')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'agent-2')
   })
 
   it('swallows Enter while the message search shows its error state', async () => {
     const user = userEvent.setup()
-    mocks.messageQueryResult = {
+    mocks.sessionMessageQueryResult = {
       items: [
         {
           messageId: 'message-1',
-          topicId: 'topic-1',
-          topicName: 'Topic A',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+          sessionId: 'session-1',
+          sessionName: 'Session A',
+          agentId: 'agent-1',
           role: 'user' as const,
           snippet: 'needle message one',
           createdAt: '2026-01-01T00:00:00.000Z'
@@ -2474,7 +2061,7 @@ describe('GlobalSearchPanel', () => {
     expect(mocks.openTab).not.toHaveBeenCalled()
   })
 
-  it('opens the agent from minimal search without exposing assistant results or editing', async () => {
+  it('opens the agent from minimal search without exposing assistant filters or editing', async () => {
     const user = userEvent.setup()
     mocks.preferenceValues['ui.mode'] = 'minimal'
     mocks.recentItems = []
@@ -2482,17 +2069,12 @@ describe('GlobalSearchPanel', () => {
     mocks.queryResult = {
       query: 'writer',
       groups: [
-        {
-          type: 'assistant',
-          items: [{ type: 'assistant', id: 'a1', title: 'Writer Assistant', target: { assistantId: 'a1' } }]
-        },
         { type: 'agent', items: [{ type: 'agent', id: 'a2', title: 'Writer Agent', target: { agentId: 'a2' } }] }
       ]
     }
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
     await user.type(screen.getByRole('combobox'), 'writer')
     await user.click(await screen.findByRole('option', { name: /Writer Agent/ }))
-    expect(screen.queryByRole('option', { name: /Writer Assistant/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Search type: Assistant' })).toBeNull()
     expect(screen.queryByTestId('resource-edit-dialog-host')).toBeNull()
     await waitFor(() => expect(mocks.openTab).toHaveBeenCalledWith('/app/agents?sessionId=s1', { forceNew: false }))
@@ -2521,7 +2103,7 @@ describe('GlobalSearchPanel', () => {
 
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
-    const input = screen.getByLabelText('Search conversations, tasks, assistants, agents, and knowledge...')
+    const input = screen.getByLabelText(SEARCH_INPUT_LABEL)
     await user.type(input, 'docs')
     await screen.findByText('Docs')
     await user.keyboard('{Enter}')
@@ -2531,90 +2113,6 @@ describe('GlobalSearchPanel', () => {
       expect(mocks.eventEmit).toHaveBeenCalledWith('GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE', 'knowledge-1')
     })
     expect(mocks.onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it('refreshes recent topic titles from /topics/:id on open', async () => {
-    mocks.recentItems = [
-      {
-        kind: 'topic',
-        topicId: 'topic-1',
-        title: 'Stale snapshot',
-        lastAccessTime: 20
-      }
-    ]
-    mocks.dataApiGet.mockResolvedValueOnce({ name: 'Fresh name from server' })
-
-    render(<GlobalSearchPanel onClose={mocks.onClose} />)
-
-    await waitFor(() => {
-      expect(mocks.dataApiGet).toHaveBeenCalledWith('/topics/topic-1')
-    })
-    await waitFor(() => {
-      expect(mocks.recentItems).toEqual([
-        {
-          kind: 'topic',
-          topicId: 'topic-1',
-          title: 'Fresh name from server',
-          lastAccessTime: 20
-        }
-      ])
-    })
-  })
-
-  it('keeps the cached title when /topics/:id fetch fails', async () => {
-    mocks.recentItems = [
-      {
-        kind: 'topic',
-        topicId: 'topic-1',
-        title: 'Untitled',
-        lastAccessTime: 20
-      }
-    ]
-    mocks.dataApiGet.mockRejectedValueOnce(new Error('network'))
-
-    render(<GlobalSearchPanel onClose={mocks.onClose} />)
-
-    await waitFor(() => {
-      expect(mocks.dataApiGet).toHaveBeenCalledWith('/topics/topic-1')
-    })
-    expect(mocks.recentItems).toEqual([
-      {
-        kind: 'topic',
-        topicId: 'topic-1',
-        title: 'Untitled',
-        lastAccessTime: 20
-      }
-    ])
-  })
-
-  it('does not refetch when the cached title already matches', async () => {
-    mocks.recentItems = [
-      {
-        kind: 'topic',
-        topicId: 'topic-1',
-        title: 'Already fresh',
-        lastAccessTime: 20
-      }
-    ]
-    mocks.dataApiGet.mockResolvedValueOnce({ name: 'Already fresh' })
-
-    render(<GlobalSearchPanel onClose={mocks.onClose} />)
-
-    await waitFor(() => {
-      expect(mocks.dataApiGet).toHaveBeenCalledWith('/topics/topic-1')
-    })
-    // Let the .then() handler complete its state update
-    await waitFor(() => {
-      expect(mocks.recentItems[0]?.title).toBe('Already fresh')
-    })
-    expect(mocks.recentItems).toEqual([
-      {
-        kind: 'topic',
-        topicId: 'topic-1',
-        title: 'Already fresh',
-        lastAccessTime: 20
-      }
-    ])
   })
 
   it('refreshes recent session titles from /agent-sessions/:id on open', async () => {
@@ -2709,12 +2207,6 @@ describe('GlobalSearchPanel', () => {
         lastAccessTime: 30
       },
       {
-        kind: 'topic',
-        topicId: 'topic-1',
-        title: 'Assistant notes',
-        lastAccessTime: 25
-      },
-      {
         kind: 'session',
         sessionId: 'session-1',
         title: 'Budget notes',
@@ -2725,9 +2217,7 @@ describe('GlobalSearchPanel', () => {
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
     expect(screen.getByRole('option', { name: /Budget notes/ })).toBeVisible()
-    expect(screen.queryByRole('option', { name: /Assistant notes/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/tasks, assistants/)).not.toBeInTheDocument()
-    expect(mocks.recentItems.some((entry) => entry.kind === 'topic')).toBe(true)
     expect(screen.queryByRole('option', { name: /Settings/ })).not.toBeInTheDocument()
     expect(mocks.recentItems.some((entry) => entry.kind === 'route')).toBe(true)
   })
@@ -2772,8 +2262,8 @@ describe('GlobalSearchPanel', () => {
   it('does not update recent items state if the panel component is unmounted before the fetch completes', async () => {
     mocks.recentItems = [
       {
-        kind: 'topic',
-        topicId: 'topic-1',
+        kind: 'session',
+        sessionId: 'session-1',
         title: 'Stale',
         lastAccessTime: 20
       }
@@ -2787,7 +2277,7 @@ describe('GlobalSearchPanel', () => {
     const { unmount } = render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
     await waitFor(() => {
-      expect(mocks.dataApiGet).toHaveBeenCalledWith('/topics/topic-1')
+      expect(mocks.dataApiGet).toHaveBeenCalledWith('/agent-sessions/session-1')
     })
 
     unmount()
@@ -2799,8 +2289,8 @@ describe('GlobalSearchPanel', () => {
 
     expect(mocks.recentItems).toEqual([
       {
-        kind: 'topic',
-        topicId: 'topic-1',
+        kind: 'session',
+        sessionId: 'session-1',
         title: 'Stale',
         lastAccessTime: 20
       }
@@ -2810,8 +2300,8 @@ describe('GlobalSearchPanel', () => {
   it('does not refresh when the item has been refreshed within the throttle cooling time', async () => {
     mocks.recentItems = [
       {
-        kind: 'topic',
-        topicId: 'topic-1',
+        kind: 'session',
+        sessionId: 'session-1',
         title: 'Initial Title',
         lastAccessTime: 20
       }
@@ -2820,7 +2310,7 @@ describe('GlobalSearchPanel', () => {
 
     const { unmount } = render(<GlobalSearchPanel onClose={mocks.onClose} />)
     await waitFor(() => {
-      expect(mocks.dataApiGet).toHaveBeenCalledWith('/topics/topic-1')
+      expect(mocks.dataApiGet).toHaveBeenCalledWith('/agent-sessions/session-1')
     })
 
     mocks.dataApiGet.mockClear()
@@ -2836,8 +2326,8 @@ describe('GlobalSearchPanel', () => {
   it('bypasses refresh throttle when the item title is empty or default placeholder', async () => {
     mocks.recentItems = [
       {
-        kind: 'topic',
-        topicId: 'topic-1',
+        kind: 'session',
+        sessionId: 'session-1',
         title: 'Untitled',
         lastAccessTime: 20
       }
@@ -2846,7 +2336,7 @@ describe('GlobalSearchPanel', () => {
 
     const { unmount } = render(<GlobalSearchPanel onClose={mocks.onClose} />)
     await waitFor(() => {
-      expect(mocks.dataApiGet).toHaveBeenCalledWith('/topics/topic-1')
+      expect(mocks.dataApiGet).toHaveBeenCalledWith('/agent-sessions/session-1')
     })
 
     mocks.dataApiGet.mockClear()
@@ -2855,8 +2345,8 @@ describe('GlobalSearchPanel', () => {
     // Reset back to empty to trigger the bypass logic even inside the cooling window
     mocks.recentItems = [
       {
-        kind: 'topic',
-        topicId: 'topic-1',
+        kind: 'session',
+        sessionId: 'session-1',
         title: '',
         lastAccessTime: 20
       }
@@ -2865,7 +2355,7 @@ describe('GlobalSearchPanel', () => {
     render(<GlobalSearchPanel onClose={mocks.onClose} />)
 
     await waitFor(() => {
-      expect(mocks.dataApiGet).toHaveBeenCalledWith('/topics/topic-1')
+      expect(mocks.dataApiGet).toHaveBeenCalledWith('/agent-sessions/session-1')
     })
   })
 })

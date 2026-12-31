@@ -1,2 +1,1 @@
-export * from './factory'
-export * from './types'
+export { mergeProviderOptions, type TypedProviderOptions } from '@cherrystudio/model-runtime/runtime'

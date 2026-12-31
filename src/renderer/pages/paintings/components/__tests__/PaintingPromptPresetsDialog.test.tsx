@@ -49,17 +49,16 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 })
 
-const prompt = (index: number, visibility: Prompt['visibility'] = 'global'): Prompt => ({
+const prompt = (index: number): Prompt => ({
   id: `018f8f16-3540-7cc2-b3cc-11ef1e3f35a${index}`,
   title: `Preset ${index}`,
   content: `Content ${index}`,
-  visibility,
   orderKey: `a${index}`,
   createdAt: '2026-05-01T00:00:00.000Z',
   updatedAt: '2026-05-01T00:00:00.000Z'
 })
-const seeds = [prompt(1), prompt(2), prompt(3), prompt(4, 'restricted')]
-const globalPrompts = seeds.slice(0, 3)
+const seeds = [prompt(1), prompt(2), prompt(3)]
+const globalPrompts = seeds
 let cache: Map<string, { data?: unknown }>
 const get = vi.mocked(dataApiService.get)
 const post = vi.mocked(dataApiService.post)
@@ -93,12 +92,7 @@ async function openEditor(user: ReturnType<typeof userEvent.setup>, edit = false
 
 beforeEach(async () => {
   await i18n.changeLanguage('en-US')
-  get
-    .mockReset()
-    .mockImplementation(
-      async (_path, options) =>
-        seeds.filter((item) => !options?.query?.visibility || item.visibility === options.query.visibility) as never
-    )
+  get.mockReset().mockResolvedValue(seeds)
   post.mockReset().mockResolvedValue(prompt(5))
   patch.mockReset().mockResolvedValue(prompt(1))
   remove.mockReset().mockResolvedValue(undefined)
@@ -140,11 +134,10 @@ describe('PaintingPromptPresetsDialog', () => {
     }
   })
 
-  it('keeps restricted resources out of the global manager', async () => {
+  it('loads all prompts from /prompts without visibility filters', async () => {
     mount()
     await screen.findByRole('button', { name: 'Preset 1' })
-    expect(get).toHaveBeenCalledWith('/prompts', expect.objectContaining({ query: { visibility: 'global' } }))
-    expect(screen.queryByRole('button', { name: 'Preset 4' })).not.toBeInTheDocument()
+    expect(get).toHaveBeenCalledWith('/prompts', { query: undefined })
   })
 
   it('announces loading while the list request is unresolved', () => {
@@ -177,19 +170,18 @@ describe('PaintingPromptPresetsDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it('creates through POST and retains whitespace content and explicit restricted visibility', async () => {
+  it('creates through POST and retains whitespace content', async () => {
     const user = userEvent.setup()
     mount()
     const form = await openEditor(user)
     await user.type(within(form).getByRole('textbox', { name: 'Title' }), 'New title')
     await user.type(within(form).getByRole('textbox', { name: 'Content' }), '   ')
-    await user.click(within(form).getByRole('switch'))
     await user.click(within(form).getByRole('button', { name: 'Confirm' }))
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         '/prompts',
         expect.objectContaining({
-          body: { title: 'New title', content: '   ', visibility: 'restricted' }
+          body: { title: 'New title', content: '   ' }
         })
       )
     )
@@ -223,7 +215,7 @@ describe('PaintingPromptPresetsDialog', () => {
       expect(patch).toHaveBeenCalledWith(
         `/prompts/${seeds[0].id}`,
         expect.objectContaining({
-          body: { title: 'Edited', content: 'Content 1', visibility: 'global' }
+          body: { title: 'Edited', content: 'Content 1' }
         })
       )
     )
@@ -289,7 +281,7 @@ describe('PaintingPromptPresetsDialog', () => {
         })
       )
     )
-    const ordered = cache.get(unstable_serialize(['/prompts', { visibility: 'global' }]))?.data as Prompt[]
+    const ordered = cache.get(unstable_serialize(['/prompts']))?.data as Prompt[]
     expect(ordered.map((item) => item.id)).toEqual(globalPrompts.map((item) => item.id).reverse())
     expect(within(manager()).getByRole('button', { name: 'Add Prompt' })).toBeDisabled()
     resolve(undefined as never)
@@ -303,8 +295,6 @@ describe('PaintingPromptPresetsDialog', () => {
     await screen.findByRole('button', { name: 'Preset 1' })
     await user.click(screen.getByRole('button', { name: 'Reverse order' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Failed to reorder prompts')))
-    await waitFor(() =>
-      expect(cache.get(unstable_serialize(['/prompts', { visibility: 'global' }]))?.data).toEqual(globalPrompts)
-    )
+    await waitFor(() => expect(cache.get(unstable_serialize(['/prompts']))?.data).toEqual(globalPrompts))
   })
 })

@@ -72,7 +72,11 @@ export const agentSessionTable = sqliteTable(
     index('agent_session_deleted_at_id_idx')
       .on(desc(t.deletedAt), asc(t.id))
       .where(sql`${t.deletedAt} IS NOT NULL`),
-    index('agent_session_group_id_idx').on(t.groupId)
+    index('agent_session_group_id_idx').on(t.groupId),
+    index('agent_session_agent_order_idx').on(t.agentId, t.orderKey, t.id),
+    index('agent_session_ordinary_order_idx')
+      .on(t.taskId, t.orderKey, t.id)
+      .where(sql`${t.taskId} IS NULL AND ${t.deletedAt} IS NULL`)
   ]
 )
 

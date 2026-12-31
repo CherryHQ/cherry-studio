@@ -1,11 +1,18 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
 import useAvatar from '@renderer/hooks/useAvatar'
-import { DEFAULT_ASSISTANT_EMOJI } from '@shared/data/presets/defaultAssistant'
+import { DEFAULT_AGENT_AVATAR } from '@renderer/utils/agent'
+import { cn } from '@renderer/utils/style'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { ChatAssistantControl } from '../../composer/variants/chat/ChatConversationControls'
+import { AgentLabel } from '../../composer/variants/agent/AgentLabel'
+import {
+  COMPOSER_BELOW_SELECTOR_BUTTON_CLASS,
+  COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
+  COMPOSER_TOP_BAR_SHRINK_CLASS
+} from '../../composer/variants/shared/ComposerControlScaffolding'
 import MessageItem from '../messages/frame/MessageFrame'
 import { useMessageListRenderConfig } from '../messages/hooks/useMessageListRenderConfig'
 import { useMessagePlatformActions } from '../messages/hooks/useMessagePlatformActions'
@@ -19,7 +26,6 @@ const SAMPLE_TOPIC_ID = 'message-style-preview'
 const SAMPLE_USER_ID = `${SAMPLE_TOPIC_ID}-user`
 const SAMPLE_ASSISTANT_ID = `${SAMPLE_TOPIC_ID}-assistant`
 const SAMPLE_TIME = '2026-01-01T00:00:00.000Z'
-const noop = () => undefined
 const SAMPLE_MODEL = { id: 'qwen', name: 'Qwen', provider: 'cherryai' }
 
 /** Display-only sample conversation, rendered by the chat's own components so it follows every message setting. */
@@ -45,7 +51,7 @@ const MessageStylePreview = () => {
         messageSnapshot: {
           id: SAMPLE_TOPIC_ID,
           name: assistantName,
-          emoji: DEFAULT_ASSISTANT_EMOJI,
+          emoji: DEFAULT_AGENT_AVATAR,
           model: SAMPLE_MODEL
         }
       }
@@ -69,17 +75,21 @@ const MessageStylePreview = () => {
           headersHidden && (
             <ConversationIdentityCapsule name={assistantName} title={topicTitle}>
               {({ iconOnly, nameRef }) => (
-                <ChatAssistantControl
-                  assistantId={SAMPLE_ASSISTANT_ID}
-                  assistantName={assistantName}
-                  assistantEmoji={DEFAULT_ASSISTANT_EMOJI}
-                  assistantTriggerAction="edit"
-                  shouldAutoSelectCreatedAssistant={false}
-                  side="bottom"
-                  iconOnly={iconOnly}
-                  nameRef={nameRef}
-                  onAssistantChange={noop}
-                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={cn(
+                    COMPOSER_BELOW_SELECTOR_BUTTON_CLASS,
+                    iconOnly ? COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS : COMPOSER_TOP_BAR_SHRINK_CLASS
+                  )}>
+                  <AgentLabel
+                    agent={{ name: assistantName, configuration: { avatar: DEFAULT_AGENT_AVATAR } }}
+                    avatarSize={20}
+                    iconOnly={iconOnly}
+                    nameRef={nameRef}
+                    classNames={{ name: 'max-w-40 text-xs', container: 'gap-1.5' }}
+                  />
+                </Button>
               )}
             </ConversationIdentityCapsule>
           )

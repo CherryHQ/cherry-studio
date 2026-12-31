@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
-import { messageService } from '@data/services/MessageService'
-import { topicService } from '@data/services/TopicService'
+import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AiService } from '@main/ai/AiService'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import type { StreamListener } from '@main/ai/streamManager/types'
@@ -26,7 +25,14 @@ vi.mock('@application', async () => {
         services.manager!.admitLiveExecutionChange(...args)
     },
     AiService: {
-      streamText: (...args: Parameters<AiService['streamText']>) => services.ai!.streamText(...args)
+      streamText: (...args: Parameters<AiService['streamText']>) => services.ai!.streamText(...args),
+      streamSingleStep: (...args: Parameters<AiService['streamSingleStep']>) => services.ai!.streamSingleStep(...args)
+    },
+    ApiGatewayService: {
+      isInternalRequest: () => true,
+      captureAgentSessionUsage: () => ({ headers: {}, release: () => {} }),
+      resolveAgentSessionUsage: () => undefined,
+      resolveInProcessAgentUsage: (input: { sessionId: string }) => ({ agentSessionId: input.sessionId })
     }
   }
   return mockApplicationFactory(overrides)
@@ -94,47 +100,55 @@ describe('chat stop before first output and next turn (@copilotkit/aimock)', () 
   it.each([1, 2])(
     'persists an empty pause and delivers the next reply without resending the stopped instruction (conversation %s)',
     async () => {
-      const topic = topicService.create({ name: 'Stop before output' })
-      const subscriber: StreamListener = {
-        id: 'stop-test',
-        onChunk: vi.fn(),
-        onDone: vi.fn(),
-        onPaused: vi.fn(),
-        onError: vi.fn(),
-        isAlive: () => true
-      }
-      const manager = services.manager!
-      await manager._doInit()
-      await manager.dispatch(subscriber, {
-        trigger: 'submit-message',
-        topicId: topic.id,
-        mentionedModelIds: ['stop-test::test-model'],
-        userMessageParts: [{ type: 'text', text: stoppedPrompt }]
-      })
-      await vi.waitFor(() => expect(firstRequestReceived).toBe(true))
-      await manager.abortAndDrain(topic.id, 'user-requested')
-      stalled?.close()
-      stalled = undefined
-      const pausedId = topicService.getById(topic.id).activeNodeId!
-      const paused = messageService.getById(pausedId)
-      expect(paused).toMatchObject({ role: 'assistant', status: 'paused', data: { parts: [] } })
+      const topic = temporaryChatService.createTopic({ name: 'Stop before output' })
+      try {
+        const subscriber: StreamListener = {
+          id: 'stop-test',
+          onChunk: vi.fn(),
+          onDone: vi.fn(),
+          onPaused: vi.fn(),
+          onError: vi.fn(),
+          isAlive: () => true
+        }
+        const manager = services.manager!
+        await manager._doInit()
+        await manager.dispatch(subscriber, {
+          trigger: 'submit-message',
+          topicId: topic.id,
+          mentionedModelIds: ['stop-test::test-model'],
+          userMessageParts: [{ type: 'text', text: stoppedPrompt }]
+        })
+        await vi.waitFor(
+          () => {
+            expect(subscriber.onError).not.toHaveBeenCalled()
+            expect(firstRequestReceived).toBe(true)
+          },
+          { timeout: 5_000 }
+        )
+        await manager.abortAndDrain(topic.id, 'user-requested')
+        stalled?.close()
+        stalled = undefined
+        const paused = temporaryChatService.listMessages(topic.id).at(-1)!
+        expect(paused).toMatchObject({ role: 'assistant', status: 'paused', data: { parts: [] } })
 
-      ai.on({ model: 'test-model' }, { content: 'Hello!' })
-      await manager.dispatch(subscriber, {
-        trigger: 'submit-message',
-        topicId: topic.id,
-        parentAnchorId: paused.id,
-        mentionedModelIds: ['stop-test::test-model'],
-        userMessageParts: [{ type: 'text', text: nextPrompt }]
-      })
-      await vi.waitFor(() => expect(ai.wireRequests).toHaveLength(2))
-      expect(ai.wireRequests.at(-1)?.body.messages).toEqual([{ role: 'user', content: nextPrompt }])
-      await vi.waitFor(() => {
-        const reply = messageService.getById(topicService.getById(topic.id).activeNodeId!)
-        expect(reply.status).toBe('success')
-        expect(reply.data.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'Hello!' }))
-      })
-      expect(subscriber.onError).not.toHaveBeenCalled()
+        ai.on({ model: 'test-model' }, { content: 'Hello!' })
+        await manager.dispatch(subscriber, {
+          trigger: 'submit-message',
+          topicId: topic.id,
+          mentionedModelIds: ['stop-test::test-model'],
+          userMessageParts: [{ type: 'text', text: nextPrompt }]
+        })
+        await vi.waitFor(() => expect(ai.wireRequests).toHaveLength(2))
+        expect(ai.wireRequests.at(-1)?.body.messages).toEqual([{ role: 'user', content: nextPrompt }])
+        await vi.waitFor(() => {
+          const reply = temporaryChatService.listMessages(topic.id).at(-1)!
+          expect(reply.status).toBe('success')
+          expect(reply.data.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'Hello!' }))
+        })
+        expect(subscriber.onError).not.toHaveBeenCalled()
+      } finally {
+        if (temporaryChatService.hasTopic(topic.id)) temporaryChatService.deleteTopic(topic.id)
+      }
     }
   )
 })

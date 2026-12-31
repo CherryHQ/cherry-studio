@@ -35,7 +35,7 @@ import {
 } from '@main/services/plugins/builtinAgentPlugins'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
-import { AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
+import { AGENT_CREATE_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { AGENT_TYPES, type AgentEntity, type AgentType } from '@shared/data/api/schemas/agents'
@@ -61,7 +61,7 @@ export interface AgentCapabilities {
   environment: 'open' | 'sealed'
   /** Read every knowledge base, not just those bound to the Agent or picked in the composer. */
   allKnowledgeBases: boolean
-  /** Offer workspace `agent_create` / `assistant_create`. Cherry Assistant creates through its host tools. */
+  /** Offer workspace `agent_create`. Cherry Assistant creates through its host tools. */
   createResources: boolean
   /** Stop recovered turns when their authority was held only in the previous process. */
   resumeInterruptedTurns?: false
@@ -194,7 +194,7 @@ export function resolveAgentMcpToolExposure(
         case CHERRY_MCP_SERVER.WORKSPACE:
           if (WORKSPACE_HOST_TOOL_SET.has(name)) return hostWorkspaceTools.some((tool) => tool === name)
           if (name === CONFIG_UPDATE_TOOL_NAME) return selfConfigEnabled
-          if (name === AGENT_CREATE_TOOL_NAME || name === ASSISTANT_CREATE_TOOL_NAME) return resourceCreateEnabled
+          if (name === AGENT_CREATE_TOOL_NAME) return resourceCreateEnabled
           return access !== undefined
         case CHERRY_MCP_SERVER.FILES:
           if (HOST_FILE_TOOL_SET.has(name)) return hostFiles

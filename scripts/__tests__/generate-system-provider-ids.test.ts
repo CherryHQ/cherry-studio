@@ -3,7 +3,8 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { SystemProviderIds } from '../../src/shared/utils/systemProviderId'
+import { SystemProviderIds } from '../../packages/model-runtime/src/types/systemProviderId'
+import { SystemProviderIds as SharedSystemProviderIds } from '../../src/shared/utils/systemProviderId'
 import { CLI_ONLY_PROVIDER_IDS, extractSystemProviderIds } from '../generate-system-provider-ids'
 
 const providersJson = readFileSync(
@@ -21,6 +22,7 @@ describe('generate-system-provider-ids', () => {
     // Drift sentinel: the generated set must equal the committed enum (else run
     // `pnpm gen:system-provider-ids`). CI also enforces this via generate-and-diff.
     expect(ids).toEqual(Object.keys(SystemProviderIds).sort((a, b) => a.localeCompare(b)))
+    expect(SharedSystemProviderIds).toBe(SystemProviderIds)
   })
 
   it('throws when an exclude entry no longer exists in the registry', () => {

@@ -9,12 +9,7 @@ import {
   SESSION_DELIVERIES_TOOL_NAME,
   SESSION_SEND_TOOL_NAME
 } from '@shared/ai/agentSessionDelivery'
-import {
-  AGENT_CREATE_TOOL_NAME,
-  ASSISTANT_CREATE_TOOL_NAME,
-  CONFIG_TOOL_NAME,
-  CONFIG_UPDATE_TOOL_NAME
-} from '@shared/ai/builtinTools'
+import { AGENT_CREATE_TOOL_NAME, CONFIG_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import type { GuidanceContext } from '../guidance'
@@ -37,7 +32,6 @@ export const workspaceMcp = {
     AGENT_DELEGATE_TOOL_NAME,
     SESSION_SEND_TOOL_NAME,
     'create_agent',
-    'create_assistant',
     'update_agent'
   ],
   promptTools: [
@@ -46,12 +40,10 @@ export const workspaceMcp = {
     SESSION_SEND_TOOL_NAME,
     CONFIG_UPDATE_TOOL_NAME,
     AGENT_CREATE_TOOL_NAME,
-    ASSISTANT_CREATE_TOOL_NAME,
     'create_agent',
-    'create_assistant',
     'update_agent'
   ],
-  hostTools: ['create_agent', 'create_assistant', 'update_agent'],
+  hostTools: ['create_agent', 'update_agent'],
   tools: [
     SESSION_LIST_TOOL_NAME,
     AGENT_LIST_TOOL_NAME,
@@ -66,9 +58,7 @@ export const workspaceMcp = {
     CONFIG_TOOL_NAME,
     CONFIG_UPDATE_TOOL_NAME,
     AGENT_CREATE_TOOL_NAME,
-    ASSISTANT_CREATE_TOOL_NAME,
     'create_agent',
-    'create_assistant',
     'update_agent',
     MEMORY_TOOL_NAME
   ],
@@ -102,9 +92,7 @@ export const workspacePlugin = {
       CONFIG_TOOL_NAME,
       CONFIG_UPDATE_TOOL_NAME,
       AGENT_CREATE_TOOL_NAME,
-      ASSISTANT_CREATE_TOOL_NAME,
       'create_agent',
-      'create_assistant',
       'update_agent'
     ],
     'cherry-agent-collaboration': [

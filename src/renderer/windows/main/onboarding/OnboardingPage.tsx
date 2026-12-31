@@ -155,16 +155,7 @@ export default function OnboardingPage() {
 
   const updateSeededResourceModels = useCallback(
     async (model: Model) => {
-      const assistantUpdate = dataApiService
-        .get('/assistants', { query: { limit: 2 } })
-        .then(async ({ items, total }) => {
-          const assistant = total === 1 ? items[0] : undefined
-          if (assistant?.modelId && autoAssignedModelIdsRef.current.has(assistant.modelId)) {
-            await dataApiService.patch(`/assistants/${assistant.id}`, { body: { modelId: model.id } })
-          }
-        })
-
-      await Promise.all([assistantUpdate, updateSeededAgentModels(model.id)])
+      await updateSeededAgentModels(model.id)
     },
     [updateSeededAgentModels]
   )

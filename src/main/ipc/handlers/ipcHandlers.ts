@@ -7,7 +7,6 @@ import { aiHandlers } from './ai'
 import { analyticsHandlers } from './analytics'
 import { apiGatewayHandlers } from './apiGateway'
 import { appHandlers } from './app'
-import { assistantHandlers } from './assistant'
 import { backupHandlers } from './backup'
 import { binaryHandlers } from './binary'
 import { browserHandlers } from './browser'
@@ -118,7 +117,6 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...pdfjsHandlers,
   ...pluginHandlers,
   ...printHandlers,
-  ...assistantHandlers,
   ...profileHandlers,
   ...proxyHandlers,
   ...providerHandlers,

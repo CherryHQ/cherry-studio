@@ -13,7 +13,6 @@ import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { RESOURCE_TYPE_META } from '@renderer/utils/resourceCatalog'
 import { resolveSkillGlobalToggleDisabledReason } from '@renderer/utils/skillGlobalToggle'
 import { cn } from '@renderer/utils/style'
-import type { Group } from '@shared/data/types/group'
 import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
 import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
@@ -35,17 +34,14 @@ function activateCardOnKeyDown(event: KeyboardEvent<HTMLDivElement>, activate: (
 interface ResourceCardProps {
   resource: ResourceItem
   variant?: 'library' | 'settings'
-  allGroups: Group[]
   onDelete: (resource: ResourceItem) => void
-  onDuplicate: (resource: ResourceItem) => void
   onEdit: (resource: ResourceItem) => void
-  onExport: (resource: ResourceItem) => void
   onLaunchSkill?: (resource: ResourceItem) => void
   onManagePlugin?: (pluginId?: string) => void
 }
 
 function hasOverflowActions(resource: ResourceItem) {
-  return resource.type === 'assistant' || resource.type === 'agent' || resource.type === 'skill'
+  return resource.type === 'agent' || resource.type === 'skill'
 }
 
 function SkillGlobalToggle({
@@ -87,11 +83,8 @@ function SkillGlobalToggle({
 export function ResourceCard({
   resource: r,
   variant = 'library',
-  allGroups,
   onDelete,
-  onDuplicate,
   onEdit,
-  onExport,
   onLaunchSkill,
   onManagePlugin
 }: ResourceCardProps) {
@@ -113,7 +106,6 @@ export function ResourceCard({
   const showTypeIcon = r.type === 'skill'
   const TypeIcon = cfg.icon
   const showOverflowMenu = hasOverflowActions(r)
-  const visibleGroup = r.type === 'assistant' ? r.groupName : undefined
   const rawSkillVersion = r.type === 'skill' ? r.raw.version?.trim() : undefined
   const skillVersion = rawSkillVersion && rawSkillVersion !== '0.0.0' ? rawSkillVersion : undefined
   const ContentRow = isSkillSettings ? SettingRow : 'div'
@@ -198,15 +190,6 @@ export function ResourceCard({
                 </p>
               </Tooltip>
             )}
-            {visibleGroup && (
-              <div className="mt-1.5 flex min-w-0 items-center gap-1">
-                <Badge
-                  variant="secondary"
-                  className="max-w-24 truncate border-0 bg-secondary px-1.5 py-px text-xs text-muted-foreground">
-                  {visibleGroup}
-                </Badge>
-              </div>
-            )}
           </div>
           <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
             {r.type === 'skill' && isSettings ? (
@@ -227,22 +210,16 @@ export function ResourceCard({
                 />
                 <ResourceCardMenu
                   resource={r}
-                  onDuplicate={onDuplicate}
                   onDelete={onDelete}
-                  onExport={onExport}
                   onManagePlugin={onManagePlugin}
-                  allGroups={allGroups}
                   triggerClassName="size-8 text-muted-foreground hover:text-foreground"
                 />
               </div>
             ) : showOverflowMenu ? (
               <ResourceCardMenu
                 resource={r}
-                onDuplicate={onDuplicate}
                 onDelete={onDelete}
-                onExport={onExport}
                 onManagePlugin={onManagePlugin}
-                allGroups={allGroups}
                 triggerClassName="text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
               />
             ) : !isPluginSkill ? (

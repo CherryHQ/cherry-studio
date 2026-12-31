@@ -7,7 +7,6 @@ import type { SidebarIconPresentation } from '../../Sidebar'
 
 export interface SidebarNavigationSnapshot {
   url: string
-  assistantId?: string
   agentId?: string
 }
 

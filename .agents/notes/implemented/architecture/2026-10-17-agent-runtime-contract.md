@@ -365,7 +365,7 @@ flowchart LR
 
 ##### Reuse the product message tree
 
-The existing [message tree](../../../../docs/dev/references/chat/message-tree.md) uses `topic`, `message.parentId`, and `topic.activeNodeId` for message ancestry, edits/resends, and branch selection. Ordinary chat also builds model history from the selected path. Reuse that product structure rather than introduce a second tree of contexts. `agent_session_message` now retains its own physical table while sharing those tree semantics: one hidden root, `parentId`, and `agent_session.activeNodeId`. This does not switch desktop execution to the common Runtime.
+The legacy message tree used `topic`, `message.parentId`, and `topic.activeNodeId` for message ancestry, edits/resends, and branch selection. Ordinary chat also builds model history from the selected path. Reuse that product structure rather than introduce a second tree of contexts. `agent_session_message` now retains its own physical table while sharing those tree semantics: one hidden root, `parentId`, and `agent_session.activeNodeId`. This does not switch desktop execution to the common Runtime.
 
 | Relationship | Owner and representation |
 | --- | --- |

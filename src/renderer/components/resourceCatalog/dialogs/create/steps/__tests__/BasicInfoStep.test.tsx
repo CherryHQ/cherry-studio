@@ -52,13 +52,7 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/components/EditDialogShare
   }
 })
 
-function Harness({
-  modelId = null,
-  showAgentFields = false
-}: {
-  modelId?: UniqueModelId | null
-  showAgentFields?: boolean
-}) {
+function Harness({ modelId = null }: { modelId?: UniqueModelId | null }) {
   const form = useForm<ResourceCreateWizardFormValues>({
     defaultValues: {
       avatar: '💬',
@@ -81,7 +75,6 @@ function Harness({
         form={form}
         portalContainer={null}
         fallbackAvatar="💬"
-        showAgentFields={showAgentFields}
       />
       <output data-testid="permission-mode">{form.watch('permissionMode')}</output>
     </Form>

@@ -5,17 +5,15 @@ import { loggerService } from '@logger'
 import type { ToolContext } from '@renderer/components/composer/tools/types'
 import { useScopedMcpServers } from '@renderer/hooks/useMcpServer'
 import { TopicType } from '@renderer/types/topic'
-import { getEffectiveMcpMode, isHostedMcpServer } from '@shared/utils/mcp'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
 const logger = loggerService.withContext('useComposerMcpCatalog')
 const EMPTY: readonly never[] = []
 
 // A new agent subscription on first open would revalidate the entire conversation.
-function boundServerIds({ scope, assistant, session }: ToolContext): readonly string[] | 'all' | null {
-  if (scope === TopicType.Session) return session?.mcpServerIds ?? EMPTY
-  const mode = assistant ? getEffectiveMcpMode(assistant) : 'disabled'
-  if (mode === 'disabled') return null
-  return mode === 'auto' ? 'all' : (assistant?.mcpServerIds ?? EMPTY)
+function boundServerIds({ scope, session }: ToolContext): readonly string[] | null {
+  if (scope !== TopicType.Session) return null
+  return session?.mcpServerIds ?? EMPTY
 }
 
 /**
@@ -33,7 +31,7 @@ export function useComposerMcpCatalog<TItem>(
   // cached server list, but changes made while closed are not replayed.
   const [hasOpened, setHasOpened] = useState(isEnabled)
   const boundIds = boundServerIds(context)
-  const hasBoundServers = boundIds === 'all' || (boundIds !== null && boundIds.length > 0)
+  const hasBoundServers = boundIds !== null && boundIds.length > 0
   const { servers, isLoading } = useScopedMcpServers(hasBoundServers ? boundIds : null, {
     enabled: isEnabled || hasOpened,
     agentSession: !!owner

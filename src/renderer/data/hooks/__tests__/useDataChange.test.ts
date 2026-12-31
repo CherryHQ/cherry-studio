@@ -33,9 +33,9 @@ describe('useDataChange', () => {
 
   it('subscribes on mount and delivers matching effects', () => {
     const listener = vi.fn()
-    renderHook(() => useDataChange('/topics', listener))
+    renderHook(() => useDataChange('/agent-sessions', listener))
 
-    const effect: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'membership', entityIds: ['t1'] }
+    const effect: DataApiDataChangeEffect = { endpoint: '/agent-sessions', kind: 'membership', entityIds: ['s1'] }
     mockService._emitDataChange([effect])
 
     expect(listener).toHaveBeenCalledExactlyOnceWith([effect])
@@ -43,10 +43,10 @@ describe('useDataChange', () => {
 
   it('unsubscribes on unmount', () => {
     const listener = vi.fn()
-    const { unmount } = renderHook(() => useDataChange('/topics', listener))
+    const { unmount } = renderHook(() => useDataChange('/agent-sessions', listener))
 
     unmount()
-    mockService._emitDataChange([{ endpoint: '/topics', kind: 'projection' }])
+    mockService._emitDataChange([{ endpoint: '/agent-sessions', kind: 'projection' }])
 
     expect(listener).not.toHaveBeenCalled()
   })
@@ -60,12 +60,12 @@ describe('useDataChange', () => {
   it('invokes the latest listener without resubscribing', () => {
     const first = vi.fn()
     const second = vi.fn()
-    const { rerender } = renderHook(({ listener }) => useDataChange('/topics', listener), {
+    const { rerender } = renderHook(({ listener }) => useDataChange('/agent-sessions', listener), {
       initialProps: { listener: first }
     })
 
     rerender({ listener: second })
-    const effect: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'projection' }
+    const effect: DataApiDataChangeEffect = { endpoint: '/agent-sessions', kind: 'projection' }
     mockService._emitDataChange([effect])
 
     expect(mockService.onDataChanged).toHaveBeenCalledTimes(1)
@@ -75,17 +75,17 @@ describe('useDataChange', () => {
 
   it('delivers only effects matching the subscribed route parameters', () => {
     const listener = vi.fn()
-    renderHook(() => useDataChange('/topics/:id', listener, { routeParams: { id: 't1' } }))
+    renderHook(() => useDataChange('/agent-sessions/:sessionId', listener, { routeParams: { sessionId: 's1' } }))
 
     const matching: DataApiDataChangeEffect = {
-      endpoint: '/topics/:id',
-      routeParams: { id: 't1' },
-      entityIds: ['t1']
+      endpoint: '/agent-sessions/:sessionId',
+      routeParams: { sessionId: 's1' },
+      entityIds: ['s1']
     }
-    const unscoped: DataApiDataChangeEffect = { endpoint: '/topics/:id', entityIds: ['t1'] }
+    const unscoped: DataApiDataChangeEffect = { endpoint: '/agent-sessions/:sessionId', entityIds: ['s1'] }
     mockService._emitDataChange([
       matching,
-      { endpoint: '/topics/:id', routeParams: { id: 't2' }, entityIds: ['t2'] },
+      { endpoint: '/agent-sessions/:sessionId', routeParams: { sessionId: 's2' }, entityIds: ['s2'] },
       unscoped
     ])
 
@@ -94,15 +94,18 @@ describe('useDataChange', () => {
 
   it('uses the latest route parameters without resubscribing', () => {
     const listener = vi.fn()
-    const { rerender } = renderHook(({ id }) => useDataChange('/topics/:id', listener, { routeParams: { id } }), {
-      initialProps: { id: 't1' }
-    })
+    const { rerender } = renderHook(
+      ({ sessionId }) => useDataChange('/agent-sessions/:sessionId', listener, { routeParams: { sessionId } }),
+      {
+        initialProps: { sessionId: 's1' }
+      }
+    )
 
-    rerender({ id: 't2' })
+    rerender({ sessionId: 's2' })
     const effect: DataApiDataChangeEffect = {
-      endpoint: '/topics/:id',
-      routeParams: { id: 't2' },
-      entityIds: ['t2']
+      endpoint: '/agent-sessions/:sessionId',
+      routeParams: { sessionId: 's2' },
+      entityIds: ['s2']
     }
     mockService._emitDataChange([effect])
 

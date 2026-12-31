@@ -19,7 +19,7 @@ import {
 } from '@cherrystudio/remote-protocol/agent'
 import { createDeviceIdentity, deviceIdentityId, type SecureChannel } from '@cherrystudio/remote-transport'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
-import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/agentRelations'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'

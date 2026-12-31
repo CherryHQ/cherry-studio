@@ -7,10 +7,9 @@ import { isContextOverflowMessage } from '@cherrystudio/ai-core/contextOverflow'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { createPiInteractionPorts, type PiInteractionOptions } from '@main/ai/toolApproval/piToolGate'
-import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
-import { getRawModelId } from '@shared/utils/model'
+import { getRawModelId, isGatewayRoutableModel } from '@shared/utils/model'
 
 import type { AgentRuntimeConnectInput } from '../types'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
@@ -279,7 +278,7 @@ export function createPiBehaviorHost(options: HostOptions): {
         const candidates = modelService
           .list({ enabled: true })
           .map((model) => ({ model, provider: providerService.getByProviderId(model.providerId) }))
-          .filter(({ model, provider }) => provider.isEnabled && isPiCompatibleModel(provider, model))
+          .filter(({ model, provider }) => provider.isEnabled && isGatewayRoutableModel(model, provider))
         return candidates.flatMap(({ model, provider }) => {
           const raw = getRawModelId(model)
           const gatewayId = formatGatewayModelId(model.providerId, raw)

@@ -6,10 +6,7 @@ import { Activity, useLayoutEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@renderer/data/CacheService'
-import {
-  agentBrowserRuntimeService as runtime,
-  topicBrowserRuntimeService as topicRuntime
-} from '@renderer/services/AgentBrowserRuntimeService'
+import { agentBrowserRuntimeService as runtime } from '@renderer/services/AgentBrowserRuntimeService'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import type { BrowserCursorState } from '@shared/types/browserCursor'
 
@@ -87,7 +84,6 @@ function emitCursorState(state: BrowserCursorState): void {
 describe('AgentBrowserRuntimeHost', () => {
   beforeEach(() => {
     runtime.dispose()
-    topicRuntime.dispose()
     bridge.tabs = [{ id: 'tab-a', type: 'route', url: '/app/agents?sessionId=session-a', title: 'Agent' }]
     bridge.binding = undefined
     bridge.presented = false
@@ -114,107 +110,7 @@ describe('AgentBrowserRuntimeHost', () => {
     for (const key of ['getWebContentsId', 'isLoading', 'getTitle', 'getURL', 'loadURL'])
       Reflect.deleteProperty(HTMLElement.prototype, key)
     runtime.dispose()
-    topicRuntime.dispose()
     vi.unstubAllGlobals()
-  })
-
-  it('loads topic guests through src in separate tabs without calling loadURL', async () => {
-    const loadURL = vi.fn().mockResolvedValue(undefined)
-    Object.assign(HTMLElement.prototype, { isLoading: () => true, loadURL })
-    bridge.tabs = [{ id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }]
-    const firstUrl = 'https://example.com/'
-    const secondUrl = 'https://other.example/'
-    const view = render(<AgentBrowserRuntimeHost />)
-
-    act(() => {
-      topicRuntime.openPage('topic-a', firstUrl)
-    })
-    const guest = await view.findByTestId('webview-browser-guest')
-
-    await act(async () => {
-      guest.dispatchEvent(new Event('dom-ready'))
-    })
-
-    expect(guest).toHaveAttribute('src', firstUrl)
-    expect(loadURL).not.toHaveBeenCalled()
-
-    act(() => {
-      topicRuntime.openPage('topic-a', secondUrl)
-    })
-    const guests = await view.findAllByTestId('webview-browser-guest')
-    expect(guests).toHaveLength(2)
-    expect(guests[0]).toHaveAttribute('src', firstUrl)
-    expect(guests[1]).toHaveAttribute('src', secondUrl)
-    expect(loadURL).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    { type: 'route', url: '/app/chat' },
-    { type: 'route', url: '/app/chat?topicId=topic-b' },
-    { type: 'route', url: '/app/settings?topicId=topic-a' },
-    { type: 'webview', url: '/app/chat?topicId=topic-a' }
-  ] as const)('releases a topic guest when its tab retargets to $type $url', async (destination) => {
-    bridge.tabs = [{ id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }]
-    const view = render(<AgentBrowserRuntimeHost />)
-    act(() => bridge.listeners.get('browser.guest.ensure_requested')?.({ sessionId: 'topic-a', scope: 'topic' }))
-    await waitFor(() => expect(bridge.binding).toBe(42))
-    const guest = view.getByTestId('webview-browser-guest')
-
-    bridge.tabs = [{ ...bridge.tabs[0], ...destination }]
-    view.rerender(<AgentBrowserRuntimeHost />)
-
-    await waitFor(() => expect(bridge.binding).toBeUndefined())
-    expect(guest.isConnected).toBe(false)
-    expect(topicRuntime.get('topic-a')).toBeUndefined()
-    act(() => bridge.listeners.get('browser.guest.ensure_requested')?.({ sessionId: 'topic-a', scope: 'topic' }))
-    expect(topicRuntime.get('topic-a')).toBeUndefined()
-  })
-
-  it('retains a topic guest until its last owning tab leaves, including an atomic owner transfer', async () => {
-    const tab: Tab = { id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }
-    bridge.tabs = [tab]
-    const view = render(<AgentBrowserRuntimeHost />)
-    act(() => topicRuntime.ensure('topic-a'))
-    await waitFor(() => expect(bridge.binding).toBe(42))
-    const guest = view.getByTestId('webview-browser-guest')
-
-    bridge.tabs = [{ ...tab, id: 'tab-b' }]
-    view.rerender(<AgentBrowserRuntimeHost />)
-    expect(view.getByTestId('webview-browser-guest')).toBe(guest)
-    bridge.tabs = [tab, { ...tab, id: 'tab-b' }]
-    view.rerender(<AgentBrowserRuntimeHost />)
-    bridge.tabs = [
-      { ...tab, url: '/app/chat?topicId=topic-b' },
-      { ...tab, id: 'tab-b' }
-    ]
-    view.rerender(<AgentBrowserRuntimeHost />)
-    expect(view.getByTestId('webview-browser-guest')).toBe(guest)
-    expect(bridge.binding).toBe(42)
-
-    bridge.tabs = [bridge.tabs[0]]
-    view.rerender(<AgentBrowserRuntimeHost />)
-    await waitFor(() => expect(bridge.binding).toBeUndefined())
-    expect(guest.isConnected).toBe(false)
-  })
-
-  it('keeps a topic guest while its page is hidden by Activity and releases it when the tab closes', async () => {
-    bridge.tabs = [{ id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }]
-    const view = render(<Harness visible />)
-    act(() => topicRuntime.ensure('topic-a'))
-    await waitFor(() => expect(bridge.binding).toBe(42))
-    const guest = view.getByTestId('webview-browser-guest')
-
-    view.rerender(<Harness visible={false} />)
-    expect(livePresentation).toBe(0)
-    expect(view.getByTestId('webview-browser-guest')).toBe(guest)
-    expect(bridge.binding).toBe(42)
-    view.rerender(<Harness visible />)
-    expect(view.getByTestId('webview-browser-guest')).toBe(guest)
-
-    bridge.tabs = []
-    view.rerender(<Harness visible />)
-    await waitFor(() => expect(bridge.binding).toBeUndefined())
-    expect(guest.isConnected).toBe(false)
   })
 
   it('keeps the execution binding while Activity stops the view and releases it when the owner closes', async () => {
@@ -304,17 +200,12 @@ describe('AgentBrowserRuntimeHost', () => {
     expect(runtime.get('session-a')?.loading).toBe(false)
   })
 
-  it.each([
-    { scope: undefined, service: runtime, sessionId: 'session-a' },
-    { scope: 'topic', service: topicRuntime, sessionId: 'topic-a' }
-  ])('removes only the page that closed itself in $sessionId', async ({ scope, service, sessionId }) => {
-    if (scope) bridge.tabs = [{ id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }]
+  it('removes only the page that closed itself in session-a', async () => {
     const view = render(<AgentBrowserRuntimeHost />)
     for (const pageId of ['page-a', 'page-b'])
       act(() =>
         bridge.listeners.get('browser.guest.ensure_requested')?.({
-          sessionId,
-          scope,
+          sessionId: 'session-a',
           pageId,
           url: `https://example.com/${pageId}`,
           action: 'create',
@@ -327,8 +218,8 @@ describe('AgentBrowserRuntimeHost', () => {
       second.dispatchEvent(new Event('close'))
     })
 
-    expect(service.getPages(sessionId).map((page) => page.pageId)).toEqual(['page-a'])
-    expect(service.get(sessionId)?.pageId).toBe('page-a')
+    expect(runtime.getPages('session-a').map((page) => page.pageId)).toEqual(['page-a'])
+    expect(runtime.get('session-a')?.pageId).toBe('page-a')
     expect(view.getAllByTestId('webview-browser-guest')).toEqual([first])
     await act(async () => {})
   })

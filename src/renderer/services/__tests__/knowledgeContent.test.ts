@@ -1,12 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { processMessagesContent } from '@renderer/services/knowledgeContent'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { CONTENT_TYPES } from '@renderer/utils/knowledge'
-
-vi.mock('@renderer/utils/message/getTopicMessages', () => ({
-  getTopicMessages: vi.fn()
-}))
 
 const message = (role: 'user' | 'assistant', text: string): ExportableMessage => ({
   id: `message-${role}`,

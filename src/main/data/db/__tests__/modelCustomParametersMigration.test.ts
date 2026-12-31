@@ -4,7 +4,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { describe, expect, it } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
-import { assistantTable } from '@data/db/schemas/assistant'
+import { agentTable } from '@data/db/schemas/agent'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
@@ -34,35 +34,36 @@ describe('model custom parameters migrate-forward', () => {
     const second: CustomParameter = { name: 'stop', type: 'string', value: 'second' }
     const separate: CustomParameter = { name: 'stop', type: 'string', value: 'unrelated provider' }
     const assistants = [
-      { name: 'First', modelId: modelA, parameters: [shared, first] },
-      { name: 'Second', modelId: modelA, parameters: [{ ...shared, value: 1 }, shared, second] },
-      { name: 'Separate', modelId: modelB, parameters: [separate] },
-      { name: 'Unbound', modelId: null, parameters: [shared] },
-      { name: 'Managed', modelId: managedModel, parameters: [shared] }
+      { id: 'ast-1', name: 'First', modelId: modelA, parameters: [shared, first] },
+      { id: 'ast-2', name: 'Second', modelId: modelA, parameters: [{ ...shared, value: 1 }, shared, second] },
+      { id: 'ast-3', name: 'Separate', modelId: modelB, parameters: [separate] },
+      { id: 'ast-4', name: 'Unbound', modelId: null, parameters: [shared] },
+      { id: 'ast-5', name: 'Managed', modelId: managedModel, parameters: [shared] }
     ]
-    dbh.db
-      .insert(assistantTable)
-      .values(
-        assistants.map(({ name, modelId, parameters }, index) => ({
-          name,
-          modelId,
-          orderKey: `a${index}`,
-          emoji: '🌟',
-          settings: { ...DEFAULT_ASSISTANT_SETTINGS, customParameters: parameters, enableWebSearch: true }
-        }))
+    const insertAssistant = dbh.sqlite.prepare(
+      `INSERT INTO assistant (id, name, model_id, order_key, emoji, prompt, description, settings, created_at, updated_at)
+       VALUES (?, ?, ?, ?, '🌟', '', '', ?, 1, 1)`
+    )
+    assistants.forEach(({ id, name, modelId, parameters }, index) => {
+      insertAssistant.run(
+        id,
+        name,
+        modelId,
+        `a${index}`,
+        JSON.stringify({ ...DEFAULT_ASSISTANT_SETTINGS, customParameters: parameters, enableWebSearch: true })
       )
-      .run()
+    })
 
     const migrations = resolve('migrations/sqlite-drizzle')
     applyMigrations(dbh.db, migrations)
     expect(modelService.getByKey('provider-a', 'model').customParameters).toEqual([shared])
     expect(modelService.getByKey('provider-b', 'model').customParameters).toEqual([separate])
     expect(modelService.getByKey('cherryai-subscription', 'model').customParameters).toBeUndefined()
-    const upgraded = dbh.db.select().from(assistantTable).all()
+    const upgraded = dbh.db.select().from(agentTable).all()
     expect(upgraded.map(({ name }) => name).sort()).toEqual(assistants.map(({ name }) => name).sort())
-    for (const { settings } of upgraded) {
-      expect(settings.enableWebSearch).toBe(true)
-      expect(settings).not.toHaveProperty('customParameters')
+    for (const { configuration, disabledTools } of upgraded) {
+      expect(configuration as Record<string, unknown> | null).not.toHaveProperty('customParameters')
+      expect(disabledTools ?? []).not.toContain('builtin_web_search')
     }
     expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
 

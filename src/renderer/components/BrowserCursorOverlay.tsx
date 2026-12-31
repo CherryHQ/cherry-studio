@@ -18,7 +18,7 @@ export function BrowserCursorOverlay({
   onPressed,
   scope
 }: {
-  scope?: 'agent' | 'topic'
+  scope?: 'agent'
   sessionId: string
   tabId: string
   guest: WebviewTag

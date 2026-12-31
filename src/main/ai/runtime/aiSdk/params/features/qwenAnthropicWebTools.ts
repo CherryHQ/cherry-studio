@@ -1,36 +1,18 @@
-import type { LanguageModelMiddleware } from 'ai'
 import * as z from 'zod'
 
 import { definePlugin, type StreamTextParams, type StreamTextResult } from '@cherrystudio/ai-core'
+import { createQwenAnthropicWebToolsMiddleware } from '@cherrystudio/model-runtime/middlewares'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { matchesPreset } from '@shared/utils/provider'
 
 import type { RequestFeature } from '../feature'
 
-const CLIENT_IDENTIFIER = 'x-anthropic-billing-header: cc_entrypoint=cli;'
+export { createQwenAnthropicWebToolsMiddleware }
+
 const webFetchInputSchema = z.union([
   z.object({ url: z.string() }),
   z.object({ urls: z.array(z.string()).min(1), goal: z.string().optional() })
 ])
-
-/** Qwen requires its documented client identifier in the system body for native Anthropic web tools. */
-export function createQwenAnthropicWebToolsMiddleware(): LanguageModelMiddleware {
-  return {
-    specificationVersion: 'v3',
-    transformParams: async ({ params }) => {
-      const hasWebTool = params.tools?.some(
-        (tool) => tool.type === 'provider' && /^anthropic\.web_(search|fetch)_\d+$/.test(tool.id)
-      )
-      if (
-        !hasWebTool ||
-        params.prompt.some((message) => message.role === 'system' && message.content.includes(CLIENT_IDENTIFIER))
-      ) {
-        return params
-      }
-      return { ...params, prompt: [{ role: 'system', content: CLIENT_IDENTIFIER }, ...params.prompt] }
-    }
-  }
-}
 
 export const qwenAnthropicWebToolsFeature: RequestFeature = {
   name: 'qwen-anthropic-web-tools',

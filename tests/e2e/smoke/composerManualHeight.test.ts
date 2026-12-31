@@ -8,6 +8,7 @@ import type { OutputFor } from '../../../src/shared/ipc/types'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { startMockChatServer } from '../../helpers/http/mockChatServer'
 import { expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
+import { deleteSmokeAgentPermanently, openAgentSessionRoute, seedAgentConversation } from './utils/agentConversation'
 
 const longDraft = Array.from(
   { length: 80 },
@@ -125,137 +126,126 @@ test('manual composer height survives paste and typing while auto sizing still g
   await page.waitForSelector('#root')
 
   const referenceText = 'Reference message above the manually resized composer.'
-  const topicId = await page.evaluate(async (text) => {
-    const assistantResponse = await window.api.dataApi.request({
-      id: crypto.randomUUID(),
-      method: 'POST',
-      path: '/assistants',
-      body: { name: 'Composer manual height smoke' }
+  let agentId: string | undefined
+
+  try {
+    const seeded = await seedAgentConversation(page, {
+      agent: { name: 'Composer manual height smoke' },
+      conversations: [
+        {
+          name: 'Composer manual height smoke',
+          activeSourceId: 'm0',
+          messages: [{ sourceId: 'm0', role: 'assistant', parts: [{ type: 'text', text: referenceText }] }]
+        }
+      ]
     })
-    if (assistantResponse.error) throw new Error(assistantResponse.error.message)
-    const assistant = assistantResponse.data as { id: string }
-    const topicResponse = await window.api.dataApi.request({
-      id: crypto.randomUUID(),
-      method: 'POST',
-      path: '/topics',
-      body: { name: 'Composer manual height smoke', assistantId: assistant.id }
+    agentId = seeded.agentId
+    const sessionId = seeded.sessionIds[0]
+
+    await page.reload()
+    await page.waitForSelector('#root')
+    await openAgentSessionRoute(page, sessionId)
+    await page.bringToFront()
+
+    const composer = page.locator('[data-ui~="chat.composer"]').filter({ visible: true }).first()
+    const frame = composer.locator('[data-composer-editor-frame]')
+    const handle = composer.locator('[data-composer-resize-handle]')
+    const editor = frame.locator('[contenteditable="true"]')
+    const viewport = frame.locator('[data-slot="scroll-area-viewport"]')
+    const dock = frame.locator('xpath=ancestor::*[@data-composer-dock-surface][1]')
+    const stage = dock.locator('xpath=ancestor::*[@data-composer-stage][1]')
+    const reference = stage
+      .locator('[data-message-virtual-list-scroller]:visible')
+      .getByText(referenceText, { exact: true })
+    await expect(editor).toBeVisible()
+    await expect(reference).toBeVisible()
+
+    const initial = await settledBox(frame)
+    const { cap: expectedAutoCap, minHeight } = await measureAutoCap(frame, handle)
+    expect(Math.abs(initial.height - minHeight)).toBeLessThanOrEqual(2)
+    const targetHeight = Math.round((initial.height + expectedAutoCap) / 2)
+    const grip = await requireBox(handle)
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 - (targetHeight - initial.height), {
+      steps: 10
     })
-    if (topicResponse.error) throw new Error(topicResponse.error.message)
-    const topic = topicResponse.data as { id: string }
-    const messageResponse = await window.api.dataApi.request({
-      id: crypto.randomUUID(),
-      method: 'POST',
-      path: `/topics/${topic.id}/messages`,
-      body: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text }] } }
+    await page.mouse.up()
+    await expect(composer.getByRole('button', { name: 'Restore', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    const [f0, referenceBefore] = await Promise.all([settledBox(frame), settledBox(reference)])
+    expect(Math.abs(f0.height - targetHeight)).toBeLessThanOrEqual(1)
+    expect(f0.height).toBeGreaterThan(initial.height)
+    expect(f0.height).toBeLessThan(expectedAutoCap)
+
+    await editor.click()
+    await pasteLongDraft(electronApp, page, editor)
+    const [pasted, referenceAfter] = await Promise.all([settledBox(frame), settledBox(reference)])
+    expect(Math.abs(pasted.height - f0.height)).toBeLessThanOrEqual(1)
+    expect(Math.abs(pasted.y - f0.y)).toBeLessThanOrEqual(1)
+    expect(Math.abs(pasted.y - referenceAfter.y - (f0.y - referenceBefore.y))).toBeLessThanOrEqual(1)
+
+    await page.keyboard.type('\nTyped after paste\nand another line')
+    await expect(editor).toContainText('and another line')
+    const typed = await settledBox(frame)
+    expect(Math.abs(typed.height - f0.height)).toBeLessThanOrEqual(1)
+    expect(Math.abs(typed.y - f0.y)).toBeLessThanOrEqual(1)
+    await page.screenshot({ path: testInfo.outputPath('manual-height-after-paste.png') })
+
+    await expectInternalWheelScroll(page, viewport)
+    await page.screenshot({ path: testInfo.outputPath('manual-height-scrolled-inside.png') })
+
+    await composer.locator('[data-composer-expand-corner]').hover()
+    await composer.getByRole('button', { name: 'Restore', exact: true }).click()
+    await expect(composer.getByRole('button', { name: 'Expand', exact: true })).toHaveAttribute('aria-pressed', 'false')
+    await editor.click()
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A')
+    await page.keyboard.press('Backspace')
+    await expect(editor).toHaveText('')
+    const emptyAuto = await settledBox(frame)
+    expect(emptyAuto.height).toBeLessThan(f0.height)
+    expect(Math.abs(emptyAuto.height - initial.height)).toBeLessThanOrEqual(2)
+
+    await pasteLongDraft(electronApp, page, editor)
+    const auto = await settledBox(frame)
+    const maxHeight = Number(await handle.getAttribute('aria-valuemax'))
+    expect(Math.abs(auto.height - expectedAutoCap)).toBeLessThanOrEqual(2)
+    expect(auto.height + 2).toBeLessThan(maxHeight)
+    await page.keyboard.type('\nMore after reaching the cap\nand one more line')
+    await expect(editor).toContainText('and one more line')
+    expect(Math.abs((await settledBox(frame)).height - auto.height)).toBeLessThanOrEqual(1)
+    await expectReplyAboveDock(reference, dock)
+    await page.screenshot({ path: testInfo.outputPath('auto-fit-grows.png') })
+    await expectInternalWheelScroll(page, viewport)
+
+    const corner = composer.locator('[data-composer-expand-corner]')
+    await corner.hover()
+    await composer.getByRole('button', { name: 'Expand', exact: true }).click()
+    const expanded = await settledBox(frame)
+    expect(Math.abs(expanded.height - maxHeight)).toBeLessThanOrEqual(2)
+    expect(expanded.height).toBeGreaterThan(expectedAutoCap)
+    await corner.hover()
+    await composer.getByRole('button', { name: 'Restore', exact: true }).click()
+    await expect(composer.getByRole('button', { name: 'Expand', exact: true })).toHaveAttribute('aria-pressed', 'false')
+    expect(Math.abs((await settledBox(frame)).height - expectedAutoCap)).toBeLessThanOrEqual(2)
+
+    const beforeResize = await measureAutoCap(frame, handle)
+    const mainWindow = await electronApp.browserWindow(page)
+    await mainWindow.evaluate((window) => {
+      const [width, height] = window.getSize()
+      window.setSize(width, height - 160)
     })
-    if (messageResponse.error) throw new Error(messageResponse.error.message)
-    return topic.id
-  }, referenceText)
-
-  await page.reload()
-  await page.waitForSelector('#root')
-  await page.evaluate(
-    (id) => window.api.ipcApi.request('navigation.open_route_in_main', { path: `/app/chat?topicId=${id}` }),
-    topicId
-  )
-  await page.bringToFront()
-
-  const composer = page.locator('[data-ui~="chat.composer"]').filter({ visible: true }).first()
-  const frame = composer.locator('[data-composer-editor-frame]')
-  const handle = composer.locator('[data-composer-resize-handle]')
-  const editor = frame.locator('[contenteditable="true"]')
-  const viewport = frame.locator('[data-slot="scroll-area-viewport"]')
-  const dock = frame.locator('xpath=ancestor::*[@data-composer-dock-surface][1]')
-  const stage = dock.locator('xpath=ancestor::*[@data-composer-stage][1]')
-  const reference = stage
-    .locator('[data-message-virtual-list-scroller]:visible')
-    .getByText(referenceText, { exact: true })
-  await expect(editor).toBeVisible()
-  await expect(reference).toBeVisible()
-
-  const initial = await settledBox(frame)
-  const { cap: expectedAutoCap, minHeight } = await measureAutoCap(frame, handle)
-  expect(Math.abs(initial.height - minHeight)).toBeLessThanOrEqual(2)
-  const targetHeight = Math.round((initial.height + expectedAutoCap) / 2)
-  const grip = await requireBox(handle)
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 - (targetHeight - initial.height), {
-    steps: 10
-  })
-  await page.mouse.up()
-  await expect(composer.getByRole('button', { name: 'Restore', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  const [f0, referenceBefore] = await Promise.all([settledBox(frame), settledBox(reference)])
-  expect(Math.abs(f0.height - targetHeight)).toBeLessThanOrEqual(1)
-  expect(f0.height).toBeGreaterThan(initial.height)
-  expect(f0.height).toBeLessThan(expectedAutoCap)
-
-  await editor.click()
-  await pasteLongDraft(electronApp, page, editor)
-  const [pasted, referenceAfter] = await Promise.all([settledBox(frame), settledBox(reference)])
-  expect(Math.abs(pasted.height - f0.height)).toBeLessThanOrEqual(1)
-  expect(Math.abs(pasted.y - f0.y)).toBeLessThanOrEqual(1)
-  expect(Math.abs(pasted.y - referenceAfter.y - (f0.y - referenceBefore.y))).toBeLessThanOrEqual(1)
-
-  await page.keyboard.type('\nTyped after paste\nand another line')
-  await expect(editor).toContainText('and another line')
-  const typed = await settledBox(frame)
-  expect(Math.abs(typed.height - f0.height)).toBeLessThanOrEqual(1)
-  expect(Math.abs(typed.y - f0.y)).toBeLessThanOrEqual(1)
-  await page.screenshot({ path: testInfo.outputPath('manual-height-after-paste.png') })
-
-  await expectInternalWheelScroll(page, viewport)
-  await page.screenshot({ path: testInfo.outputPath('manual-height-scrolled-inside.png') })
-
-  await composer.locator('[data-composer-expand-corner]').hover()
-  await composer.getByRole('button', { name: 'Restore', exact: true }).click()
-  await expect(composer.getByRole('button', { name: 'Expand', exact: true })).toHaveAttribute('aria-pressed', 'false')
-  await editor.click()
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A')
-  await page.keyboard.press('Backspace')
-  await expect(editor).toHaveText('')
-  const emptyAuto = await settledBox(frame)
-  expect(emptyAuto.height).toBeLessThan(f0.height)
-  expect(Math.abs(emptyAuto.height - initial.height)).toBeLessThanOrEqual(2)
-
-  await pasteLongDraft(electronApp, page, editor)
-  const auto = await settledBox(frame)
-  const maxHeight = Number(await handle.getAttribute('aria-valuemax'))
-  expect(Math.abs(auto.height - expectedAutoCap)).toBeLessThanOrEqual(2)
-  expect(auto.height + 2).toBeLessThan(maxHeight)
-  await page.keyboard.type('\nMore after reaching the cap\nand one more line')
-  await expect(editor).toContainText('and one more line')
-  expect(Math.abs((await settledBox(frame)).height - auto.height)).toBeLessThanOrEqual(1)
-  await expectReplyAboveDock(reference, dock)
-  await page.screenshot({ path: testInfo.outputPath('auto-fit-grows.png') })
-  await expectInternalWheelScroll(page, viewport)
-
-  const corner = composer.locator('[data-composer-expand-corner]')
-  await corner.hover()
-  await composer.getByRole('button', { name: 'Expand', exact: true }).click()
-  const expanded = await settledBox(frame)
-  expect(Math.abs(expanded.height - maxHeight)).toBeLessThanOrEqual(2)
-  expect(expanded.height).toBeGreaterThan(expectedAutoCap)
-  await corner.hover()
-  await composer.getByRole('button', { name: 'Restore', exact: true }).click()
-  await expect(composer.getByRole('button', { name: 'Expand', exact: true })).toHaveAttribute('aria-pressed', 'false')
-  expect(Math.abs((await settledBox(frame)).height - expectedAutoCap)).toBeLessThanOrEqual(2)
-
-  const beforeResize = await measureAutoCap(frame, handle)
-  const mainWindow = await electronApp.browserWindow(page)
-  await mainWindow.evaluate((window) => {
-    const [width, height] = window.getSize()
-    window.setSize(width, height - 160)
-  })
-  await expect
-    .poll(async () => (await measureAutoCap(frame, handle)).stageHeight)
-    .toBeLessThan(beforeResize.stageHeight)
-  const resized = await settledBox(frame)
-  const afterResize = await measureAutoCap(frame, handle)
-  expect(afterResize.cap).toBeLessThan(beforeResize.cap)
-  expect(Math.abs(resized.height - afterResize.cap)).toBeLessThanOrEqual(2)
-  expect(resized.height).toBeLessThanOrEqual(afterResize.stageHeight - afterResize.chromeHeight)
-  await expectReplyAboveDock(reference, dock)
+    await expect
+      .poll(async () => (await measureAutoCap(frame, handle)).stageHeight)
+      .toBeLessThan(beforeResize.stageHeight)
+    const resized = await settledBox(frame)
+    const afterResize = await measureAutoCap(frame, handle)
+    expect(afterResize.cap).toBeLessThan(beforeResize.cap)
+    expect(Math.abs(resized.height - afterResize.cap)).toBeLessThanOrEqual(2)
+    expect(resized.height).toBeLessThanOrEqual(afterResize.stageHeight - afterResize.chromeHeight)
+    await expectReplyAboveDock(reference, dock)
+  } finally {
+    if (agentId) await deleteSmokeAgentPermanently(page, agentId).catch(() => {})
+  }
 })
 
 test('Work composer caps a long draft and keeps the assistant reply visible', async ({

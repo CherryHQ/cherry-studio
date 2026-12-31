@@ -263,8 +263,10 @@ describe.skipIf(process.platform === 'win32')(
         hasLiveStream: (topicId: string) => liveTopics.has(topicId),
         hasTerminalPersistenceInFlight: () => false,
         hasUnsettledTopicWork: (topicId: string) => liveTopics.has(topicId),
-        startRuntimeTurn: ({ topicId, request, abortController, listeners }: StartRuntimeTurnInput) =>
-          persist(topicId, request.messageId!, request.runtime!.turnId, abortController!.signal, listeners),
+        startRuntimeTurn: ({ topicId, request, abortController, listeners }: StartRuntimeTurnInput) => {
+          if (request.runtime?.kind !== 'agent-session') throw new Error('Expected agent-session runtime')
+          persist(topicId, request.messageId!, request.runtime.turnId, abortController!.signal, listeners)
+        },
         drainRuntimeReply: async (_topicId: string, id: string) => {
           await replies.get(id)
         },

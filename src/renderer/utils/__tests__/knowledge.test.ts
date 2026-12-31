@@ -9,10 +9,6 @@ import {
   selectKnowledgeFileBatchOutcome
 } from '../knowledgeFileEntry'
 
-vi.mock('@renderer/utils/message/getTopicMessages', () => ({
-  getTopicMessages: vi.fn()
-}))
-
 const message = (parts: unknown[]): ExportableMessage =>
   ({
     id: 'message-1',

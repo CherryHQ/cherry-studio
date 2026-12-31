@@ -10,10 +10,8 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { appStateTable } from '@data/db/schemas/appState'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { pluginEntityStateTable, pluginKvTable, pluginSecretTable } from '@data/db/schemas/pluginStorage'
-import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import type { DbOrTx } from '@data/db/types'
 import { type TransformVaultCredentials } from '@data/vault/vaultMigration'
@@ -38,8 +36,6 @@ const WRITE_INTENT_ENTITY_TYPE: Record<PluginEntityWriteIntent['target'], Entity
 }
 
 const ENTITY_EXISTENCE_TABLES = {
-  assistant: assistantTable,
-  topic: topicTable,
   model: userModelTable,
   agent: agentTable,
   knowledge: knowledgeBaseTable,

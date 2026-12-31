@@ -43,11 +43,9 @@ const SessionSearchInputSchema = z.object({
 })
 
 const SessionReadInputSchema = z.strictObject({
-  session_id: z.string().min(1).describe('Chat topic, Agent Session, or temporary conversation id.'),
+  session_id: z.string().min(1).describe('Agent Session or temporary conversation id.'),
   cursor: z.string().optional().describe('Opaque cursor returned by the previous page.'),
   limit: z.number().int().positive().optional().describe('Maximum messages to return.'),
-  node_id: z.string().optional().describe('Topic branch endpoint message id.'),
-  include_siblings: z.boolean().optional().describe('Include sibling replies for topic messages.'),
   message_id: z.string().min(1).optional().describe('Read one exact message in the conversation.'),
   tool_call_id: z.string().min(1).optional().describe('Restore the persisted output for message_id tool call.')
 })
@@ -249,8 +247,6 @@ async function readSession(args: z.output<typeof SessionReadInputSchema>): Promi
     sessionId,
     cursor: args.cursor,
     limit: args.limit,
-    nodeId: args.node_id,
-    includeSiblings: args.include_siblings,
     messageId: args.message_id
   }
   const conversation = conversationEvidence(readConversation(readInput))

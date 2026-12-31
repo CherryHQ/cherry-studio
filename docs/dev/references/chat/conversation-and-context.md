@@ -5,9 +5,7 @@ sources:
   - packages/aiCore/src/core/context
   - src/renderer/components/chat
   - src/renderer/components/composer
-  - src/renderer/pages/home/messages
   - src/renderer/pages/agents/messages
-  - src/main/data/services/MessageService.ts
   - scripts/data-classify/data/target-key-definitions.json
   - src/shared/data/preference/preferenceSchemas.ts
   - src/shared/data/types/contextSettings.ts
@@ -16,7 +14,6 @@ sources:
   - src/shared/data/types/model.ts
   - src/main/ai/constants.ts
   - src/main/ai/contextBuild
-  - src/main/ai/streamManager/context/PersistentChatContextProvider.ts
   - src/main/ai/runtime/aiSdk/params/features/contextBuild.ts
   - src/main/ai/runtime/aiSdk/params/features/inLoopCompaction.ts
   - src/main/ai/runtime/aiSdk/params/features/contextOverflowRecovery.ts
@@ -24,8 +21,6 @@ sources:
   - src/main/ai/messages/attachmentBudget.ts
   - src/main/ai/messages/attachmentRouting.ts
   - src/main/data/services/ModelService.ts
-  - src/renderer/pages/home/useChatRuntimeState.ts
-  - src/renderer/pages/home/hooks/useChatWriteActions.ts
   - src/renderer/utils/errorToast.ts
   - src/shared/utils/errorCategory.ts
 ---

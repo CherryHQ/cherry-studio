@@ -19,7 +19,6 @@ import '@data/services/ProviderRegistryService'
 import { AiService } from '@main/ai/AiService'
 import { CHERRY_REASONING_EFFORT_HEADER } from '@main/ai/constants'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
-import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import type * as CustomFetch from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
 import { ENDPOINT_TYPE, type EndpointType, MODEL_CAPABILITY } from '@shared/data/types/model'
@@ -32,7 +31,6 @@ vi.setConfig({ testTimeout: 90_000 })
 
 const mocks = vi.hoisted(() => ({
   sessionId: 'aimock-auto-classifier-session',
-  manager: undefined as AiStreamManager | undefined,
   ai: undefined as AiService | undefined,
   preferences: new Map<string, unknown>()
 }))
@@ -42,12 +40,9 @@ vi.mock('@application', async () => {
   const basePref = defaultServiceInstances.PreferenceService
   const overrides = {
     ...defaultServiceInstances,
-    AiStreamManager: {
-      streamPrompt: (input: Parameters<AiStreamManager['streamPrompt']>[0]) => mocks.manager!.streamPrompt(input),
-      abort: (id: string) => mocks.manager!.abort(id, 'client disconnected')
-    },
     AiService: {
-      streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input)
+      streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input),
+      streamSingleStep: (input: Parameters<AiService['streamSingleStep']>[0]) => mocks.ai!.streamSingleStep(input)
     },
     ApiGatewayService: {
       isInternalRequest: () => true,
@@ -203,7 +198,6 @@ describe('Claude Code auto-mode classifier end-to-end (@copilotkit/aimock + @ant
     mocks.preferences.set('chat.retry.backoff_enabled', false)
     mocks.preferences.set('chat.retry.max_attempts', 1)
     mocks.preferences.set('chat.retry.fallback_model_ids', [])
-    mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
 
     tempRoot = await mkdtemp(path.join(tmpdir(), 'cherry-auto-clf-e2e-'))

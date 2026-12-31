@@ -8,9 +8,7 @@ import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import {
   CREATE_AGENT_TOOL_DESCRIPTION,
-  CREATE_ASSISTANT_TOOL_DESCRIPTION,
   createAgentFromTool,
-  createAssistantFromTool,
   toolOutput,
   updateAgentFromTool
 } from '@main/ai/agents/agentConfigTool'
@@ -26,17 +24,11 @@ import {
 import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import {
   CreateAgentToolInputSchema,
-  CreateAssistantToolInputSchema,
   SelfUpdateToolInputSchema
 } from '@main/services/plugins/builtin/workspace/agentConfigToolSchemas'
 import { isPluginToolEnabled, workspacePlugin } from '@main/services/plugins/builtinAgentPlugins'
-import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
-import {
-  AGENT_CREATE_TOOL_NAME,
-  ASSISTANT_CREATE_TOOL_NAME,
-  CONFIG_TOOL_NAME,
-  CONFIG_UPDATE_TOOL_NAME
-} from '@shared/ai/builtinTools'
+import { AgentConfigToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
+import { AGENT_CREATE_TOOL_NAME, CONFIG_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { buildRawMcpToolName, CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { ChannelConfigSchema } from '@shared/data/types/channel'
 
@@ -572,19 +564,6 @@ export function registerAgentManagement(
       async (args) => {
         assertConfigMutationAuthorized(ctx)
         return toolOutput(await createAgentFromTool(args, { fallbackModel: fallbackModel() }))
-      }
-    )
-    server.registerTool(
-      ASSISTANT_CREATE_TOOL_NAME,
-      {
-        title: 'Create assistant',
-        description: CREATE_ASSISTANT_TOOL_DESCRIPTION,
-        inputSchema: CreateAssistantToolInputSchema,
-        outputSchema: AssistantCreateToolOutputSchema
-      },
-      (args) => {
-        assertConfigMutationAuthorized(ctx)
-        return toolOutput(createAssistantFromTool(args, { fallbackModel: fallbackModel() }))
       }
     )
   }

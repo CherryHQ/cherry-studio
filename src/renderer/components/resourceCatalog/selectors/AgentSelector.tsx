@@ -202,7 +202,6 @@ export function AgentSelector(props: AgentSelectorProps) {
 
   const createDialog = (
     <ResourceCreateWizard
-      kind="agent"
       open={createDialogOpen}
       isSubmitting={isCreatingAgent}
       onOpenChange={handleCreateDialogOpenChange}

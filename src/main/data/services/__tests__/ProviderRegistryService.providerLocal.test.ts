@@ -79,7 +79,7 @@ describe('ProviderRegistryService provider-owned model metadata', () => {
       const embeddings = models.filter(isEmbeddingModel)
       expect.soft(embeddings.map(getRawModelId).sort()).toEqual([...embeddingIds].sort())
       expect.soft(models.filter((m) => !isNonChatModel(m)).map((m) => m.apiModelId)).toEqual([chatId])
-      expect.soft(models.filter(isGatewayRoutableModel).map((m) => m.apiModelId)).toEqual([chatId])
+      expect.soft(models.filter((m) => isGatewayRoutableModel(m)).map((m) => m.apiModelId)).toEqual([chatId])
       for (const model of embeddings) {
         expect(model.presetModelId).toBeTruthy()
         expect(model.outputModalities).toEqual(['vector'])

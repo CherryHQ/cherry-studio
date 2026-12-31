@@ -55,16 +55,6 @@ export async function createBuiltinMcpEndpoint(
   switch (name) {
     case BuiltinMcpServerNames.memory:
       return (await import('./memory')).createMemoryEndpoint(envs.MEMORY_FILE_PATH)
-    case BuiltinMcpServerNames.sequentialThinking:
-      return (await import('./sequentialthinking')).createSequentialThinkingEndpoint()
-    case BuiltinMcpServerNames.braveSearch: {
-      const { createBraveSearchServer } = await import('./braveSearch')
-      return statelessEndpoint(() => createBraveSearchServer(envs.BRAVE_API_KEY))
-    }
-    case BuiltinMcpServerNames.fetch: {
-      const { createFetchServer } = await import('./fetch')
-      return statelessEndpoint(createFetchServer)
-    }
     case BuiltinMcpServerNames.filesystem: {
       const { createFileSystemServer, resolveFilesystemBaseDir } = await import('./filesystem')
       return statelessEndpoint(() => createFileSystemServer(resolveFilesystemBaseDir(args, envs)))
@@ -106,9 +96,6 @@ export function getBuiltinAutoInstallEnv(server: McpServer): Record<string, stri
 export function hasInMemoryImplementation(name: string): boolean {
   return [
     BuiltinMcpServerNames.memory,
-    BuiltinMcpServerNames.sequentialThinking,
-    BuiltinMcpServerNames.braveSearch,
-    BuiltinMcpServerNames.fetch,
     BuiltinMcpServerNames.filesystem,
     BuiltinMcpServerNames.difyKnowledge,
     BuiltinMcpServerNames.python,

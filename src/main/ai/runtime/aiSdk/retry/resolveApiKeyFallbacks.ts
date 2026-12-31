@@ -1,3 +1,4 @@
+import { resolveApiKeyFallbacks as resolvePortableApiKeyFallbacks } from '@cherrystudio/model-runtime/retry'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
@@ -7,11 +8,5 @@ export function resolveApiKeyFallbacks(
   credentialReceipt: ServingCredentialReceipt,
   apiKeyOverride?: string
 ): ApiKeyEntry[] {
-  if (apiKeyOverride !== undefined || !('id' in credentialReceipt)) return []
-
-  const enabledKeys = apiKeys.filter((key) => key.isEnabled)
-  const selectedIndex = enabledKeys.findIndex((key) => key.id === credentialReceipt.id)
-  if (selectedIndex < 0 || enabledKeys.length < 2) return []
-
-  return [...enabledKeys.slice(selectedIndex + 1), ...enabledKeys.slice(0, selectedIndex)]
+  return resolvePortableApiKeyFallbacks(apiKeys, credentialReceipt as { id?: string }, apiKeyOverride)
 }

@@ -7,8 +7,8 @@ import { Separator } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
-import { useAssistant } from '@renderer/hooks/useAssistant'
-import { useDefaultModel } from '@renderer/hooks/useModel'
+import { useAgent } from '@renderer/hooks/agent/useAgent'
+import { useDefaultModel, useModelById } from '@renderer/hooks/useModel'
 import { useProjectedStream } from '@renderer/hooks/useStreamCommands'
 import { useTemporaryTopic } from '@renderer/hooks/useTemporaryTopic'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -114,15 +114,14 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const inputRef = useRef<HTMLInputElement>(null)
   const featureMenusRef = useRef<FeatureMenusRef>(null)
 
-  const { quickModel: quickApiModel } = useDefaultModel()
-  const {
-    assistant: chosenAssistant,
-    model: chosenApiModel,
-    error: assistantError
-  } = useAssistant(quickAssistantId ?? '')
-  const isAssistantMode = Boolean(quickAssistantId) && !isDataApiResourceNotFoundError(assistantError, 'Assistant')
+  const { defaultModel, quickModel: quickApiModel } = useDefaultModel()
+  const { agent: chosenAssistant, error: assistantError } = useAgent(quickAssistantId || null)
+  const { model: chosenApiModel } = useModelById(chosenAssistant?.model ?? null)
+  const isAssistantMode = Boolean(quickAssistantId) && !isDataApiResourceNotFoundError(assistantError, 'Agent')
   const currentAssistant = isAssistantMode ? chosenAssistant : undefined
-  const currentModel = isAssistantMode ? chosenApiModel : quickApiModel
+  const currentModel = isAssistantMode
+    ? (chosenApiModel ?? (currentAssistant ? defaultModel : undefined))
+    : quickApiModel
 
   // Lease a temporary topic for the quick-assistant conversation.
   // Lifecycle is tied to this component; resetting the conversation drops and leases a new one.
@@ -130,7 +129,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     topicId: temporaryTopicId,
     ready: isTopicReady,
     reset: resetTemporaryTopic
-  } = useTemporaryTopic({ enabled: !isAssistantMode || !!currentAssistant, assistantId: currentAssistant?.id })
+  } = useTemporaryTopic({ enabled: !isAssistantMode || !!currentAssistant, agentId: currentAssistant?.id })
 
   const requestText = useMemo(() => {
     const trimmedUserInput = userInputText.trim()

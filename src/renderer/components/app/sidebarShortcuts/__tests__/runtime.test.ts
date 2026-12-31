@@ -145,7 +145,7 @@ describe('sidebar conversation navigation', () => {
   it('ignores a late ordinary activation after a newer shortcut was opened', async () => {
     let resolveFirst!: (value: unknown) => void
     MockDataApiUtils.setCustomResponse(
-      '/topics/latest',
+      '/agent-sessions/latest',
       'GET',
       new Promise((resolve) => {
         resolveFirst = resolve
@@ -162,7 +162,7 @@ describe('sidebar conversation navigation', () => {
     const first = result.current(assistant, createSidebarShortcutTarget('core.assistant', 'a'), resource)
     await act(async () => result.current(knowledge, createSidebarShortcutTarget('core.knowledge-base', 'b'), resource))
     await act(async () => {
-      resolveFirst({ topic: { id: 'late-topic' } })
+      resolveFirst({ session: { id: 'late-session' } })
       await first
     })
     expect(state.activeTabId).toBe('current')
@@ -174,7 +174,7 @@ describe('sidebar conversation navigation', () => {
   it.each(['switch', 'navigate', 'unmount'] as const)('discards a pending activation on %s', async (change) => {
     let resolveEntry!: (value: unknown) => void
     MockDataApiUtils.setCustomResponse(
-      '/topics/latest',
+      '/agent-sessions/latest',
       'GET',
       new Promise((resolve) => {
         resolveEntry = resolve
@@ -199,7 +199,7 @@ describe('sidebar conversation navigation', () => {
       rerender()
     }
     await act(async () => {
-      resolveEntry({ topic: { id: 'late-topic' } })
+      resolveEntry({ session: { id: 'late-session' } })
       await first
     })
     expect(state.activeTabId).toBe(change === 'switch' ? 'other' : 'current')
@@ -209,7 +209,13 @@ describe('sidebar conversation navigation', () => {
   })
 
   it.each([
-    ['core.assistant', '/topics/latest', 'topic', '/app/chat?extra=1&topicId=conversation-1', 'conversation-1'],
+    [
+      'core.assistant',
+      '/agent-sessions/latest',
+      'session',
+      '/app/agents?extra=1&sessionId=conversation-1',
+      'sessionId=conversation-1'
+    ],
     [
       'core.agent',
       '/agent-sessions/latest',
@@ -440,7 +446,7 @@ describe('sidebar conversation navigation', () => {
   })
 
   it.each([
-    ['core.topic', '/app/chat?topicId=conversation-1', '/app/chat?extra=1&topicId=conversation-1'],
+    ['core.topic', '/app/agents?sessionId=conversation-1', '/app/agents?extra=1&sessionId=conversation-1'],
     ['core.agent-session', '/app/agents?sessionId=conversation-1', '/app/agents?extra=1&sessionId=conversation-1']
   ] as const)(
     'keeps an already-active matching %s tab when an earlier duplicate exists',
@@ -535,9 +541,19 @@ describe('sidebar conversation navigation', () => {
   })
 
   it('drops the previous conversation owner as soon as the route changes', () => {
-    MockUseDataApiUtils.mockQueryData('/topics/topic-1', {
-      id: 'topic-1',
-      assistantId: 'assistant-1',
+    MockUseDataApiUtils.mockQueryData('/agent-sessions/:sessionId', {
+      id: 'session-1',
+      agentId: 'agent-1',
+      workspaceId: 'ws-1',
+      workspace: {
+        id: 'ws-1',
+        name: 'Workspace',
+        path: '/tmp/ws-1',
+        type: 'user',
+        orderKey: 'a0',
+        createdAt: '2026-09-15T00:00:00Z',
+        updatedAt: '2026-09-15T00:00:00Z'
+      },
       name: 'Conversation',
       isNameManuallyEdited: false,
       orderKey: 'a0',
@@ -545,13 +561,12 @@ describe('sidebar conversation navigation', () => {
       createdAt: '2026-09-15T00:00:00Z',
       updatedAt: '2026-09-15T00:00:00Z'
     })
-    const tabs = tabContext([{ id: 'chat', type: 'route', url: '/app/chat?topicId=topic-1', title: 'Chat' }])
+    const tabs = tabContext([{ id: 'work', type: 'route', url: '/app/agents?sessionId=session-1', title: 'Work' }])
     const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: tabs }, children)
     const { result, rerender } = renderHook(() => useSidebarNavigationSnapshot(), { wrapper })
-    expect(result.current.assistantId).toBe('assistant-1')
+    expect(result.current.agentId).toBe('agent-1')
     tabs.activeTab = { ...tabs.activeTab!, url: '/app/files' }
     rerender()
-    expect(result.current.assistantId).toBeUndefined()
     expect(result.current.agentId).toBeUndefined()
     MockUseDataApiUtils.resetMocks()
   })

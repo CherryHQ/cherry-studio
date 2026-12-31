@@ -2,8 +2,7 @@
 description: Browser session engine implementation, MCP contracts, and stacked delivery plan
 sources:
   - src/main/features/browser
-  - src/renderer/pages/home/messages
-  - src/renderer/pages/home/components/TopicRightPane.tsx
+  - src/renderer/pages/agents/messages
   - src/renderer/components/chat/shell/paneLayout.ts
 ---
 

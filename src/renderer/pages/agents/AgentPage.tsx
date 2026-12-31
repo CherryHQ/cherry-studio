@@ -83,22 +83,11 @@ import {
 } from './taskComposerLaunch'
 import type { CreateAgentSessionDefaults } from './types'
 import { useAgentConversationBootstrap } from './useAgentConversationBootstrap'
+import { isSystemWorkspaceSession, isUserWorkspaceSession, useAgentConversationMode } from './useAgentConversationMode'
 import { useMinimalAgentSessionNavigation } from './useMinimalAgentSessionNavigation'
 
 const logger = loggerService.withContext('AgentPage')
 const agentsRouteApi = getRouteApi('/app/agents')
-
-function isUserWorkspaceSession(session: AgentSessionEntity | null | undefined): boolean {
-  return !!session?.workspaceId && session.workspace?.type !== 'system'
-}
-
-function isSystemWorkspaceSession(session: AgentSessionEntity | null | undefined): boolean {
-  return (
-    !!session &&
-    (session.workspace?.type === AGENT_WORKSPACE_TYPE.SYSTEM ||
-      (!session.workspaceId && session.workspace?.type !== AGENT_WORKSPACE_TYPE.USER))
-  )
-}
 
 const AgentPage = () => {
   const minimalMode = useIsMinimalHome()
@@ -119,7 +108,7 @@ const AgentPage = () => {
   const agentPinPending = currentTab?.metadata?.agentPinPending === true
   const currentTabRef = useRef(currentTab)
   currentTabRef.current = currentTab
-  const { updateTab } = useTabs()
+  const { openTab, updateTab } = useTabs()
   const routeSessionId = routeSearch.sessionId
   const forkReturnSessionId = routeSearch.forkReturnSessionId
   const routeAgentId = routeSearch.agentId
@@ -876,8 +865,26 @@ const AgentPage = () => {
     }
   }, [visibleFeedbackComposerLaunch, visibleSkillComposerLaunch, visibleTaskComposerLaunch])
 
+  const {
+    conversationMode,
+    clearExplicitMode,
+    modeScopedSessions,
+    modeScopedSessionsSource,
+    handleConversationModeChange,
+    handleOpenConversationModeInNewTab
+  } = useAgentConversationMode({
+    routeMode: routeSearch.mode,
+    visibleSession,
+    agentSessionsSource,
+    openTab,
+    closeHistoryRecords,
+    activateSession,
+    createAndActivateEmptySession
+  })
+
   const setActiveSessionAndClearTransient = useCallback(
     (sessionId: string | null, session?: AgentSessionEntity | null) => {
+      clearExplicitMode()
       closeHistoryRecords()
       clearLocate()
       if (!sessionId) {
@@ -888,7 +895,7 @@ const AgentPage = () => {
       setPendingSessionDefaults(null)
       selectSession(sessionId, session)
     },
-    [clearLocate, closeHistoryRecords, reenterAgentRoute, selectSession]
+    [clearExplicitMode, clearLocate, closeHistoryRecords, reenterAgentRoute, selectSession]
   )
   const handleResourceSessionSelect = useCallback(
     (sessionId: string, session: AgentSessionEntity) => {
@@ -971,9 +978,9 @@ const AgentPage = () => {
   const panelSessions = useMemo(
     () =>
       isClassicSessionLayout && sessionListPosition === 'right' && activeResourceAgentId
-        ? agentSessions.filter((session) => session.agentId === activeResourceAgentId)
+        ? modeScopedSessions.filter((session) => session.agentId === activeResourceAgentId)
         : [],
-    [activeResourceAgentId, agentSessions, isClassicSessionLayout, sessionListPosition]
+    [activeResourceAgentId, isClassicSessionLayout, modeScopedSessions, sessionListPosition]
   )
   const panelStatusIds = useMemo(
     () => (hasSessionStatusFilter(panelFilters) ? panelSessions.map((session) => session.id) : []),
@@ -994,7 +1001,7 @@ const AgentPage = () => {
         const activeAgentId = visibleSession?.agentId
         const collapsedAgentGroupIds = Array.from(
           new Set(
-            agentSessions
+            modeScopedSessions
               .map((session) => session.agentId)
               .filter((agentId): agentId is string => !!agentId && agentId !== activeAgentId)
               .map((agentId) => `session:agent:${agentId}`)
@@ -1011,8 +1018,8 @@ const AgentPage = () => {
       setShellPaneOpen(true)
     },
     [
-      agentSessions,
       isWindowFrame,
+      modeScopedSessions,
       setPanePosition,
       setShellPaneOpen,
       setSessionDisplayMode,
@@ -1026,7 +1033,7 @@ const AgentPage = () => {
         activeAgentId={activeResourceAgentId}
         activeSessionId={visibleSession?.id ?? null}
         dataEnabled={shellPaneOpen}
-        agentSessionsSource={agentSessionsSource}
+        agentSessionsSource={modeScopedSessionsSource}
         onAddAgent={() => {
           setAgentCreateOpen(true)
         }}
@@ -1046,7 +1053,7 @@ const AgentPage = () => {
       <AgentSidePanel
         activeSessionId={activeSessionId}
         dataEnabled={shellPaneOpen}
-        agentSessionsSource={agentSessionsSource}
+        agentSessionsSource={modeScopedSessionsSource}
         onActiveAgentDeleted={handleActiveAgentDeleted}
         onAddAgent={() => {
           setAgentCreateOpen(true)
@@ -1071,7 +1078,7 @@ const AgentPage = () => {
           label: t('agent.session.list.title'),
           node: (
             <Sessions
-              agentSessionsSource={agentSessionsSource}
+              agentSessionsSource={modeScopedSessionsSource}
               dataEnabled={sessionPaneOpen}
               presentation="right-panel"
               activeSessionId={activeSessionId}
@@ -1106,7 +1113,6 @@ const AgentPage = () => {
         )
       }
     : null
-
   const sessionListLabel = t('minimal.session_list')
   const minimalSessionListButton = minimalMode && !historyRecordsActive && (
     <Tooltip content={sessionListLabel} placement="bottom" delay={600} asChild>
@@ -1124,6 +1130,9 @@ const AgentPage = () => {
       </Button>
     </Tooltip>
   )
+  const handleOpenForkedSession = (sessionId: string, sourceSessionId: string) => {
+    void navigate({ to: '/app/agents', search: { sessionId, forkReturnSessionId: sourceSessionId } })
+  }
 
   return (
     <>
@@ -1171,12 +1180,16 @@ const AgentPage = () => {
             onSessionPaneOpenChange={isClassicSessionLayout ? setSessionPaneOpen : undefined}
             sessionPaneUserOpenIntentSeq={sessionPaneUserOpenIntentSeq}
             composerLaunchOptions={composerLaunchOptions}
+            conversationMode={conversationMode}
+            onConversationModeChange={handleConversationModeChange}
+            onOpenConversationModeInNewTab={handleOpenConversationModeInNewTab}
+            onOpenForkedSession={handleOpenForkedSession}
           />
         </div>
         {minimalMode && (
           <MinimalAgentSessionDrawer
             agent={drawerAgent}
-            source={agentSessionsSource}
+            source={modeScopedSessionsSource}
             activeSessionId={activeSessionId}
             onClose={minimalNavigation.closeSessionList}
             onOpen={minimalNavigation.selectFromSessionList}

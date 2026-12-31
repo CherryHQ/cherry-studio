@@ -1,12 +1,14 @@
-import { setupTestDatabase } from '@test-helpers/db'
+import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq, getTableName } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
 import {
-  chatMessageFileRefTable,
+  agentSessionMessageFileRefTable,
   jobFileRefTable,
   miniAppLogoFileRefTable,
   paintingFileRefTable,
@@ -14,10 +16,8 @@ import {
   providerLogoFileRefTable
 } from '@data/db/schemas/fileRelations'
 import { jobTable } from '@data/db/schemas/job'
-import { messageTable } from '@data/db/schemas/message'
 import { miniAppTable } from '@data/db/schemas/miniApp'
 import { paintingTable } from '@data/db/schemas/painting'
-import { topicTable } from '@data/db/schemas/topic'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { ContentHash, FileEntryId } from '@shared/data/types/file'
@@ -1640,35 +1640,24 @@ describe('FileEntryService', () => {
   ): Promise<void> {
     const now = Date.now()
     const suffix = fileEntryId.slice(-12)
-    const topicId = `topic-${suffix}`
-    const rootId = `root-${suffix}`
+    const workspaceId = `workspace-${suffix}`
+    const sessionId = `session-${suffix}`
     const messageId = `message-${suffix}`
-    await dbh.db.insert(topicTable).values({ id: topicId, activeNodeId: messageId, orderKey: topicId })
-    await dbh.db.insert(messageTable).values([
-      {
-        id: rootId,
-        parentId: null,
-        topicId,
-        role: 'root',
-        data: { parts: [] },
-        status: 'success',
-        siblingsGroupId: 0,
-        createdAt: now,
-        updatedAt: now
-      },
-      {
-        id: messageId,
-        parentId: rootId,
-        topicId,
-        role: 'user',
-        data: { parts: [{ type: 'text', text: 'hello' }] },
-        status: 'success',
-        siblingsGroupId: 0,
-        createdAt: now,
-        updatedAt: now
-      }
-    ])
-    await dbh.db.insert(chatMessageFileRefTable).values({
+    await dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: workspaceId, name: workspaceId, path: `/tmp/${workspaceId}`, type: 'user', orderKey: workspaceId })
+    await dbh.db.insert(agentSessionTable).values({ id: sessionId, name: sessionId, workspaceId, orderKey: sessionId })
+    insertAgentSessionMessages(dbh.db, {
+      id: messageId,
+      parentId: seedSessionRoot(dbh.db, sessionId),
+      sessionId,
+      role: 'user',
+      data: { parts: [{ type: 'text', text: 'hello' }] },
+      status: 'success',
+      createdAt: now,
+      updatedAt: now
+    })
+    await dbh.db.insert(agentSessionMessageFileRefTable).values({
       id: `33333333-3333-4333-8333-${suffix}`,
       fileEntryId,
       sourceId: messageId,
@@ -1764,7 +1753,7 @@ describe('FileEntryService', () => {
       expect(ids).toEqual([orphan])
     })
 
-    it('excludes entries referenced only by chat_message_file_ref', async () => {
+    it('excludes entries referenced only by agent_session_message_file_ref', async () => {
       const referenced = '019606a0-0000-7000-8000-000000000d03' as FileEntryId
       const orphan = '019606a0-0000-7000-8000-000000000d04' as FileEntryId
       fileEntryService.create({
@@ -2291,25 +2280,20 @@ describe('FileEntryService', () => {
       const heldAtCutoff = '019606a0-0000-7000-8000-00000000ac03' as FileEntryId
       const heldActive = '019606a0-0000-7000-8000-00000000ac04' as FileEntryId
 
-      await dbh.db.insert(topicTable).values({ id: 'ref-topic', name: 'holder', orderKey: 'a0' })
-      await dbh.db.insert(messageTable).values([
-        {
-          id: 'vroot-ref-topic',
-          parentId: null,
-          topicId: 'ref-topic',
-          role: 'root',
-          data: { parts: [] },
-          status: 'success'
-        },
-        {
-          id: 'ref-msg-1',
-          parentId: 'vroot-ref-topic',
-          topicId: 'ref-topic',
-          role: 'user',
-          data: { parts: [] },
-          status: 'success'
-        }
-      ])
+      await dbh.db
+        .insert(agentWorkspaceTable)
+        .values({ id: 'ref-ws', name: 'ref-ws', path: '/tmp/ref-ws', type: 'user', orderKey: 'a0' })
+      await dbh.db
+        .insert(agentSessionTable)
+        .values({ id: 'ref-session', name: 'holder', workspaceId: 'ref-ws', orderKey: 'a0' })
+      insertAgentSessionMessages(dbh.db, {
+        id: 'ref-msg-1',
+        parentId: seedSessionRoot(dbh.db, 'ref-session'),
+        sessionId: 'ref-session',
+        role: 'user',
+        data: { parts: [] },
+        status: 'success'
+      })
       await dbh.db.insert(fileEntryTable).values([
         {
           id: heldBefore,
@@ -2356,7 +2340,7 @@ describe('FileEntryService', () => {
           updatedAt: cutoffMs - 20
         }
       ])
-      await dbh.db.insert(chatMessageFileRefTable).values([
+      await dbh.db.insert(agentSessionMessageFileRefTable).values([
         { id: 'cmfr-1', fileEntryId: heldBefore, sourceId: 'ref-msg-1', role: 'attachment' },
         { id: 'cmfr-2', fileEntryId: heldAtCutoff, sourceId: 'ref-msg-1', role: 'attachment' },
         { id: 'cmfr-3', fileEntryId: heldActive, sourceId: 'ref-msg-1', role: 'attachment' }

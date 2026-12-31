@@ -3,18 +3,18 @@ import { getToolName, isToolUIPart } from 'ai'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { assistantDataService } from '@data/services/AssistantService'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
-import { messageService } from '@data/services/MessageService'
-import { topicService } from '@data/services/TopicService'
 import { hydrateToolOutputMedia } from '@main/ai/contextBuild/toolMediaStore'
 import { resolvePersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
-import {
-  isMcpResourceAccessDisabled,
-  resolveServersForAssistant
-} from '@main/ai/tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'
+import { resolveAgentMcpServerIds } from '@main/ai/runtime/agentMcpServers'
+import { buildPiMcpToolName } from '@main/ai/runtime/piDurable/piMcpExtension'
+import { isMcpResourceAccessDisabled } from '@main/ai/tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
+import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { McpAppResultMetadataSchema } from '@shared/ai/mcpApp'
 import {
   forEachRecognizedToolMediaNode,
@@ -25,8 +25,10 @@ import {
   persistedToolVideoRefSchema
 } from '@shared/ai/toolMediaRef'
 import { blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
+import type { McpServer } from '@shared/data/types/mcpServer'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import type { InputFor } from '@shared/ipc/types'
-import { getEffectiveMcpMode } from '@shared/utils/mcp'
+import { isBrowserMcpServer } from '@shared/utils/mcp'
 
 import { prepareMcpAppResource } from './mcpAppResource'
 import { getMcpAppResourceUri, isMcpToolVisibleTo } from './mcpAppTool'
@@ -35,10 +37,20 @@ const appToolOutputSchema = CallToolResultSchema.and(z.object({ metadata: McpApp
 const appToolInputSchema = z.record(z.string(), z.unknown())
 const MAX_APP_RESULT_BYTES = 4 * 1024 * 1024
 
+function loadSourceMessage(
+  topicId: string,
+  messageId: string
+): { sessionId: string; parts: readonly CherryMessagePart[] | undefined } {
+  const sessionId = isAgentSessionTopic(topicId) ? extractAgentSessionId(topicId) : topicId
+  if (!sessionId) throw new Error('MCP App result is unavailable')
+  const message = agentSessionMessageService.getSessionMessage(sessionId, messageId)
+  if (message.role !== 'assistant') throw new Error('MCP App result is unavailable')
+  return { sessionId, parts: message.data.parts }
+}
+
 export async function loadMcpApp({ topicId, messageId, toolCallId }: InputFor<'mcp.app.open'>, signal: AbortSignal) {
-  const message = messageService.getById(messageId)
-  if (message.topicId !== topicId || message.role !== 'assistant') throw new Error('MCP App result is unavailable')
-  const part = message.data.parts?.find((part) => isToolUIPart(part) && part.toolCallId === toolCallId)
+  const source = loadSourceMessage(topicId, messageId)
+  const part = source.parts?.find((candidate) => isToolUIPart(candidate) && candidate.toolCallId === toolCallId)
   if (!part || !isToolUIPart(part) || part.state !== 'output-available' || part.preliminary) {
     throw new Error('MCP App result is unavailable')
   }
@@ -76,52 +88,78 @@ export async function loadMcpApp({ topicId, messageId, toolCallId }: InputFor<'m
   }
 
   const app = metadata.app
-  const assistantId = topicService.getById(topicId).assistantId
-  if (!assistantId) throw new Error('MCP App source is unavailable')
   const runtime = application.get('McpRuntimeService')
-  const verifySource = () => {
-    if (topicService.getById(topicId).assistantId !== assistantId) throw new Error('MCP App source changed')
-    const assistant = assistantDataService.getById(assistantId)
-    const mode = getEffectiveMcpMode(assistant)
-    const server = mcpServerService.getById(app.serverId)
+
+  const verifyServerCommon = (server: McpServer) => {
     if (
-      mode === 'disabled' ||
-      !resolveServersForAssistant(assistant, mode).some((source) => source.id === server.id) ||
       !server.isActive ||
+      isBrowserMcpServer(server) ||
       runtime.getTaskServerIdentity(server.id)?.serverKey !== app.serverKey ||
       isMcpResourceAccessDisabled(server) ||
       !mcpToolService.resolveExternal(server, { name: app.toolName }).enabled
     ) {
       throw new Error('MCP App source is unavailable')
     }
-    const partName = getToolName(part)
-    const wireName = partName === 'tool_invoke' ? appToolInputSchema.parse(part.input).name : partName
-    const expected = buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: app.toolName })
-    if (wireName !== expected) throw new Error('MCP App tool identity changed')
+  }
+
+  const partName = getToolName(part)
+  const wireName = partName === 'tool_invoke' ? appToolInputSchema.parse(part.input).name : partName
+  const verifyToolIdentity = (server: McpServer) => {
+    const legacyWireId = buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: app.toolName })
+    if (
+      wireName === legacyWireId ||
+      wireName === buildPiMcpToolName(server.name, app.toolName, false) ||
+      wireName === buildPiMcpToolName(server.name, app.toolName, true)
+    ) {
+      return
+    }
+    throw new Error('MCP App tool identity changed')
+  }
+
+  const fetchAndPrepare = async (verifySource: () => McpServer) => {
+    verifySource()
+    const tools = await runtime.listTools(app.serverId, 'refresh')
+    const tool = tools.find((candidate) => candidate.name === app.toolName)
+    if (!tool || !isMcpToolVisibleTo(tool, 'model') || getMcpAppResourceUri(tool) !== app.resourceUri) {
+      throw new Error('MCP App declaration changed')
+    }
+    signal.throwIfAborted()
+    verifySource()
+    const { contents } = await runtime.getResource({
+      serverId: app.serverId,
+      uri: app.resourceUri,
+      signal,
+      cacheMode: 'refresh'
+    })
+    verifySource()
+    return prepareMcpAppResource(contents, app.resourceUri)
+  }
+
+  const agentId = agentSessionService.getById(source.sessionId).agentId
+  if (!agentId) throw new Error('MCP App source is unavailable')
+  const verifySource = () => {
+    if (agentSessionService.getById(source.sessionId).agentId !== agentId) {
+      throw new Error('MCP App source changed')
+    }
+    const agent = agentService.getAgent(agentId)
+    if (!agent) throw new Error('MCP App source is unavailable')
+    const server = mcpServerService.getById(app.serverId)
+    verifyServerCommon(server)
+    if (!resolveAgentMcpServerIds(agent).includes(server.id)) {
+      throw new Error('MCP App source is unavailable')
+    }
+    verifyToolIdentity(server)
     return server
   }
 
-  verifySource()
-  const tools = await runtime.listTools(app.serverId, 'refresh')
-  const tool = tools.find((tool) => tool.name === app.toolName)
-  if (!tool || !isMcpToolVisibleTo(tool, 'model') || getMcpAppResourceUri(tool) !== app.resourceUri) {
-    throw new Error('MCP App declaration changed')
-  }
-  signal.throwIfAborted()
-  verifySource()
-  const { contents } = await runtime.getResource({
-    serverId: app.serverId,
-    uri: app.resourceUri,
-    signal,
-    cacheMode: 'refresh'
-  })
-  verifySource()
+  const resource = await fetchAndPrepare(verifySource)
   return {
-    assistantId,
-    topicId,
+    sourceKind: 'agent-session' as const,
+    agentId,
+    sessionId: source.sessionId,
     serverId: app.serverId,
     verifySource,
-    resource: prepareMcpAppResource(contents, app.resourceUri),
+    resource,
     args,
     result: { content, structuredContent, _meta }
   }

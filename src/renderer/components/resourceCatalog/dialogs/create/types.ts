@@ -5,11 +5,8 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentType } from '@shared/data/types/agent'
 import type { UniqueModelId } from '@shared/data/types/model'
 
-export type ResourceCreateWizardKind = 'assistant' | 'agent'
-
 /**
- * An uploaded avatar held until the resource exists. An Agent sends the bytes with its create command;
- * an Assistant saves them right after create.
+ * An uploaded avatar held until the Agent exists; sent with its create command.
  */
 export type AvatarImageDraft = {
   /** Prepared by `prepareAvatarImage`. */
@@ -22,8 +19,7 @@ export type AvatarImageDraft = {
  *
  * Field names are deliberately aligned with the shared edit-dialog field
  * components (`avatar`, `name`, `description`, `modelId`) so those components
- * can be reused as-is. `knowledgeBaseIds` is shared by both kinds, while
- * `skillIds` is set by the Agent capability step or by auto create.
+ * can be reused as-is.
  */
 export type ResourceCreateWizardFormValues = {
   avatar: string
@@ -31,20 +27,18 @@ export type ResourceCreateWizardFormValues = {
   avatarImage: AvatarImageDraft | null
   name: string
   description: string
-  /** Agent runtime driver. Ignored for the assistant kind. */
+  /** Agent runtime driver. */
   agentType: AgentType
-  /** Agent permission policy. Ignored for the assistant kind. */
+  /** Agent permission policy. */
   permissionMode: AgentPermissionMode
   modelId: UniqueModelId | null
   prompt: string
-  // assistant step 3 / agent step 4
+  // knowledge step
   knowledgeBaseIds: string[]
-  // agent step 3
+  // capability step
   skillIds: string[]
-  // agent MCP step, or auto create
+  // MCP step, or auto create
   mcpServerIds: string[]
-  // set only by auto create
-  enableWebSearch: boolean
   // agent tools step
   disabledTools: string[]
   // agent channels step
@@ -57,8 +51,8 @@ export type ResourceCreateWizardFormValues = {
  * guaranteed non-null (both the basic step and the entry view require a model).
  */
 export type ResourceCreateWizardValues = ResourceCreateValues & {
-  /** Agent runtime driver. Assistant callers ignore it. */
+  /** Agent runtime driver. */
   agentType: AgentType
-  /** Agent permission policy. Assistant callers ignore it. */
+  /** Agent permission policy. */
   permissionMode: AgentPermissionMode
 }

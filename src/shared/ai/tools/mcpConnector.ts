@@ -13,14 +13,11 @@ const hosted = {
 } as const
 
 const local = {
-  [BuiltinMcpServerNames.braveSearch]: 'brave',
   [BuiltinMcpServerNames.difyKnowledge]: 'dify',
   [BuiltinMcpServerNames.didiMcp]: 'didi',
-  [BuiltinMcpServerNames.fetch]: 'fetch',
   [BuiltinMcpServerNames.filesystem]: 'filesystem',
   [BuiltinMcpServerNames.memory]: 'memory',
   [BuiltinMcpServerNames.python]: 'python',
-  [BuiltinMcpServerNames.sequentialThinking]: 'sequentialThinking',
   [BuiltinMcpServerNames.browser]: 'browser',
   [BuiltinMcpServerNames.hub]: 'hub'
 } as const

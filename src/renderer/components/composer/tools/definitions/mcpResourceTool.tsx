@@ -11,7 +11,6 @@ import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import type { QuickPanelCallBackOptions, QuickPanelListItem } from '@renderer/components/QuickPanel'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import { isSupportedToolUse } from '@renderer/utils/assistant'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { InputFor } from '@shared/ipc/types'
 
@@ -41,7 +40,7 @@ export function isTextLikeMcpResource(mimeType?: string): boolean {
 }
 
 export const McpResourceComposerRuntime = ({ context }: { context: McpResourceToolContext }) => {
-  const { actions, launcher, model, scope, session, t } = context
+  const { actions, launcher, session, t } = context
   const { isOpen, isRootOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.McpResources)
   const { items: resources, owner } = useComposerMcpCatalog(context, isRootOpen || isOpen, listResources)
   // A pick fires an IPC read; the composer can unmount (or the user can pick again) before it lands,
@@ -63,18 +62,13 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
 
   const insertReferenceToken = useCallback(
     (resource: McpResource, options?: QuickPanelCallBackOptions) => {
-      const isSession = scope === TopicType.Session
-      const canRead = isSession
-        ? session?.agentType && AGENT_RUNTIME_CAPABILITIES[session.agentType].mcpResourceRead
-        : isSupportedToolUse(model)
+      const canRead = Boolean(session?.agentType && AGENT_RUNTIME_CAPABILITIES[session.agentType].mcpResourceRead)
       if (!canRead) {
         toast.error(t('chat.input.mcp_resources.reader_unavailable'))
         return
       }
       const inputAdapter = options?.inputAdapter
-      const token = mcpResourceToComposerToken(resource, {
-        reader: isSession ? 'runtime' : 'mcp_resource_read'
-      })
+      const token = mcpResourceToComposerToken(resource, { reader: 'runtime' })
       if (inputAdapter?.insertToken) {
         inputAdapter.insertToken(token)
         inputAdapter.focus()
@@ -83,7 +77,7 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
       // Composers without a token-capable adapter (plain textarea) still get the sentence.
       actions.onTextChange?.((prev) => `${prev}${token.promptText ?? ''}`)
     },
-    [actions, model, scope, session?.agentType, t]
+    [actions, session?.agentType, t]
   )
 
   const insertText = useCallback(

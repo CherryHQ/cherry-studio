@@ -1,19 +1,24 @@
+import type * as OpenAICompatible from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const innerDoGenerate = vi.fn()
 const InnerCtor = vi.fn()
 
-vi.mock('@ai-sdk/openai-compatible', () => ({
-  OpenAICompatibleImageModel: class {
-    constructor(modelId: string, config: unknown) {
-      InnerCtor(modelId, config)
-    }
-    doGenerate(options: unknown) {
-      return innerDoGenerate(options)
+vi.mock('@ai-sdk/openai-compatible', async (importOriginal) => {
+  const actual = await importOriginal<typeof OpenAICompatible>()
+  return {
+    ...actual,
+    OpenAICompatibleImageModel: class {
+      constructor(modelId: string, config: unknown) {
+        InnerCtor(modelId, config)
+      }
+      doGenerate(options: unknown) {
+        return innerDoGenerate(options)
+      }
     }
   }
-}))
+})
 
 vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
 
@@ -413,5 +418,27 @@ describe('AihubmixImageModel', () => {
         expect(result).toBe(innerResult)
       })
     }
+  })
+
+  describe('Desktop extensionRegistry override', () => {
+    it('preserves localized fallback error and Desktop logger for empty-body V_3 failures', async () => {
+      const { extensionRegistry } = await import('@cherrystudio/model-runtime/runtime')
+      await import('../../factory')
+      const { loggerService } = await import('@logger')
+      const errorSpy = vi.spyOn(loggerService, 'error').mockImplementation(() => {})
+
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 500 })))
+
+      const provider = await extensionRegistry.createProvider('aihubmix', {
+        apiKey: 'sk-test-desktop',
+        baseURL
+      })
+
+      await expect(provider.imageModel('V_3').doGenerate(callOptions())).rejects.toMatchObject({
+        code: 'REMOTE_ERROR',
+        message: 'paintings.generate_failed'
+      })
+      expect(errorSpy).toHaveBeenCalled()
+    })
   })
 })

@@ -2,17 +2,28 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import type { AsInProcessChat } from '@main/ai/AiService'
 import { isRoutedAnswerChunk, routedIdleTimeoutError, type RoutingAttempt } from '@main/ai/routing'
-import { SseListener, type StreamListener } from '@main/ai/streamManager'
+import { type AiStreamSource, SseListener, type StreamListener } from '@main/ai/streamManager'
+import type { AiStreamRequest } from '@main/ai/types'
+import { serializeError } from '@main/ai/utils/serializeError'
+import { isAbortError } from '@main/utils/error'
+import { StreamIdleTimeoutError, withIdleTimeout } from '@main/utils/withIdleTimeout'
+import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import type { SerializedError } from '@shared/types/error'
 
 import type { ISseFormatter, IStreamAdapter } from './adapters'
 import { StreamAdapterFactory } from './adapters'
 import { buildStreamErrorFrame, internalGatewayError } from './errors'
 import type { GatewayIncoming, MessageConfig } from './gatewayRequest'
-import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
+import { buildGatewayStreamRequest, prepareGatewayMessage } from './prepareGatewayMessage'
 import { AttemptSwitchError, runRoutedAttempts } from './routedGateway'
-import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
+import {
+  GATEWAY_STREAM_IDLE_TIMEOUT_MS,
+  isStartupCommitChunk,
+  requiresSemanticFrames,
+  streamInterruptedError
+} from './streamLifecycle'
 
 export type { MessageConfig } from './gatewayRequest'
 
@@ -54,12 +65,19 @@ async function startMessage(
     ? application.get('ApiGatewayService').resolveAgentSessionUsage(config.requestHeaders, adapter.getMessageId())
     : undefined
 
-  const promptOptions = gatewayPromptOptions(request, usageContext)
+  const abortController = new AbortController()
   const streamId = `gateway-${uuidv4()}`
+  const idleTimeoutMs = request.idleTimeoutMs ?? GATEWAY_STREAM_IDLE_TIMEOUT_MS
+  const streamRequest = buildGatewayStreamRequest(
+    request,
+    usageContext,
+    streamId,
+    abortController.signal,
+    idleTimeoutMs
+  )
   if (continuationAppended) {
     logger.info('Appended assistant-tail continuation for internal agent request', { ...logContext, streamId })
   }
-  const aiStreamManager = application.get('AiStreamManager')
   // An Auto attempt stays switchable until generated content, not just protocol scaffolding.
   const commitsStartup = attempt ? isRoutedAnswerChunk : isStartupCommitChunk
 
@@ -124,7 +142,7 @@ async function startMessage(
 
         const onAbort = () => {
           abandon()
-          aiStreamManager.abort(streamId, 'gateway client disconnected')
+          abortController.abort('gateway client disconnected')
           safeClose()
         }
         abortStream = onAbort
@@ -179,7 +197,7 @@ async function startMessage(
                 onError?.(error)
               } finally {
                 safeClose()
-                aiStreamManager.abort(streamId, 'gateway adapter rejected upstream output')
+                abortController.abort('gateway adapter rejected upstream output')
               }
             }
           },
@@ -245,20 +263,7 @@ async function startMessage(
         }
 
         if (closed) return
-        try {
-          aiStreamManager.streamPrompt({
-            ...promptOptions,
-            streamId,
-            listener
-          })
-        } catch (error) {
-          fail(error)
-          try {
-            onError?.(error)
-          } finally {
-            safeClose()
-          }
-        }
+        void runGatewayStream(streamRequest, abortController, idleTimeoutMs, listener)
       },
       cancel() {
         abortStream?.()
@@ -295,7 +300,7 @@ async function startMessage(
   let callbackError: SerializedError | undefined
   const onAbort = () => {
     aborted = true
-    aiStreamManager.abort(streamId, 'gateway client disconnected')
+    abortController.abort('gateway client disconnected')
     resolveDone()
   }
   if (signal) {
@@ -313,7 +318,7 @@ async function startMessage(
       } catch (error) {
         adapterFailed = true
         rejectDone(error)
-        aiStreamManager.abort(streamId, 'gateway adapter rejected upstream output')
+        abortController.abort('gateway adapter rejected upstream output')
       }
     },
     onDone: () => resolveDone(),
@@ -352,11 +357,7 @@ async function startMessage(
 
   try {
     if (!aborted) {
-      aiStreamManager.streamPrompt({
-        ...promptOptions,
-        streamId,
-        listener
-      })
+      void runGatewayStream(streamRequest, abortController, idleTimeoutMs, listener)
     }
 
     await done
@@ -382,4 +383,105 @@ async function startMessage(
     signal?.removeEventListener('abort', onAbort)
     if (!switching) release?.()
   }
+}
+
+async function runGatewayStream(
+  streamRequest: AsInProcessChat<AiStreamRequest>,
+  abortController: AbortController,
+  idleTimeoutMs: number,
+  listener: StreamListener
+): Promise<void> {
+  const signal = abortController.signal
+  const modelId = streamRequest.uniqueModelId
+  let source: AiStreamSource
+
+  try {
+    source = await application.get('AiService').streamText(streamRequest)
+  } catch (error) {
+    if (signal.aborted && (error === signal.reason || isAbortError(error))) {
+      await listener.onPaused({ status: 'paused', modelId, isTopicDone: true })
+      return
+    }
+    await listener.onError({ status: 'error', modelId, error: serializeError(error), isTopicDone: true }, error)
+    return
+  }
+
+  if (source.kind !== 'chunks') {
+    const error = new Error('Gateway stream requires a chunk source')
+    await listener.onError({ status: 'error', modelId, error: serializeError(error), isTopicDone: true }, error)
+    return
+  }
+
+  const { stream: idleStream } = withIdleTimeout(source.stream, abortController, idleTimeoutMs)
+  const reader = idleStream.getReader()
+  const cancelReader = () => {
+    void reader.cancel(signal.reason).catch(() => {})
+  }
+  if (signal.aborted) cancelReader()
+  else signal.addEventListener('abort', cancelReader, { once: true })
+
+  let streamErrorText: string | undefined
+  let threw: { error: unknown } | undefined
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value.type === 'error') streamErrorText ??= value.errorText
+      listener.onChunk(value)
+    }
+  } catch (error) {
+    threw = { error }
+  } finally {
+    signal.removeEventListener('abort', cancelReader)
+    reader.releaseLock()
+  }
+
+  if (threw !== undefined) {
+    if (
+      threw.error instanceof StreamIdleTimeoutError ||
+      (signal.aborted && (threw.error === signal.reason || isAbortError(threw.error)))
+    ) {
+      await listener.onPaused({ status: 'paused', modelId, isTopicDone: true })
+      return
+    }
+    const fromThrow = serializeError(threw.error)
+    const serialized =
+      streamErrorText !== undefined &&
+      !signal.aborted &&
+      fromThrow.statusCode == null &&
+      fromThrow.responseBody == null &&
+      !fromThrow.providerErrorCategory &&
+      !fromThrow.i18nKey
+        ? {
+            name: 'StreamError',
+            message: getSafeProviderErrorMessage({ message: streamErrorText }),
+            stack: null,
+            streamStage: 'response-stream'
+          }
+        : fromThrow
+    await listener.onError({ status: 'error', modelId, error: serialized, isTopicDone: true }, threw.error)
+    return
+  }
+
+  if (signal.aborted) {
+    await listener.onPaused({ status: 'paused', modelId, isTopicDone: true })
+    return
+  }
+
+  if (streamErrorText !== undefined) {
+    await listener.onError({
+      status: 'error',
+      modelId,
+      error: {
+        name: 'StreamError',
+        message: getSafeProviderErrorMessage({ message: streamErrorText }),
+        stack: null,
+        streamStage: 'response-stream'
+      },
+      isTopicDone: true
+    })
+    return
+  }
+
+  await listener.onDone({ status: 'success', modelId, isTopicDone: true })
 }

@@ -6,6 +6,7 @@ import type { AiPlugin } from '@cherrystudio/ai-core'
 
 import { Agent } from '../../Agent'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
+import { runSingleStepText } from '../../runSingleStepText'
 import type { AgentLoopParams } from '../types'
 
 const wireSchema = z.object({
@@ -29,8 +30,7 @@ function fixture(contextOwner: AgentLoopParams['contextOwner'], invalidInput = f
       ]
     }
   }
-  const agent = new Agent({
-    contextOwner,
+  const baseParams: Omit<AgentLoopParams, 'contextOwner'> = {
     providerId: 'openai',
     modelId: 'gpt-4.1',
     providerSettings: {
@@ -94,8 +94,9 @@ function fixture(contextOwner: AgentLoopParams['contextOwner'], invalidInput = f
         }
       }
     ]
-  })
-  return { agent, requests, effects }
+  }
+  const agent = new Agent({ contextOwner, ...baseParams })
+  return { agent, baseParams, requests, effects }
 }
 
 async function stream(agent: Agent, signal = new AbortController().signal): Promise<UIMessageChunk[]> {
@@ -121,7 +122,7 @@ describe('caller-owned single model invocation', () => {
   it.each(['stream', 'generate'] as const)(
     '%s returns tool calls without local execution or continuation',
     async (mode) => {
-      const { agent, requests, effects } = fixture('caller')
+      const { agent, baseParams, requests, effects } = fixture('caller')
       if (mode === 'stream') {
         const chunks = await stream(agent)
         expect(chunks).toContainEqual(
@@ -129,7 +130,7 @@ describe('caller-owned single model invocation', () => {
         )
         expect(requests[0].input.map((message) => message.role)).toEqual(['system', 'user'])
       } else {
-        expect((await agent.generate({ prompt: 'Which skills?' })).finishReason).toBe('tool-calls')
+        expect((await runSingleStepText(baseParams, { prompt: 'Which skills?' })).finishReason).toBe('tool-calls')
       }
       expect(requests).toHaveLength(1)
       expect(requests[0].temperature).toBe(0.125)
@@ -137,13 +138,9 @@ describe('caller-owned single model invocation', () => {
     }
   )
 
-  it.each(['stream', 'generate'] as const)('%s keeps the Cherry tool loop for ordinary chat', async (mode) => {
+  it('keeps the Cherry tool loop for ordinary chat stream', async () => {
     const { agent, requests, effects } = fixture(undefined)
-    if (mode === 'stream') {
-      expect(await stream(agent)).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'Done' }))
-    } else {
-      expect((await agent.generate({ prompt: 'Which skills?' })).text).toBe('Done')
-    }
+    expect(await stream(agent)).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'Done' }))
     expect(requests).toHaveLength(2)
     expect(effects.filter((effect) => effect === 'execute')).toEqual(['execute'])
   })
@@ -165,13 +162,20 @@ describe('caller-owned single model invocation', () => {
   })
 
   it.each(['stream', 'generate'] as const)('%s applies ai-retry without stacking SDK retries', async (mode) => {
-    const { agent, requests, effects } = fixture('caller', false, 503)
-    agent.params.options!.maxRetries = 3
-    agent.params.wrapModel = createRetryableWrap({
+    const { agent, baseParams, requests, effects } = fixture('caller', false, 503)
+    const wrapModel = createRetryableWrap({
       retryPolicy: { enabled: true, maxAttempts: 1, backoffEnabled: false, fallbackModelIds: [] },
       fallbacks: []
     })
-    const result = mode === 'stream' ? stream(agent) : agent.generate({ prompt: 'Which skills?' })
+    agent.params.options!.maxRetries = 3
+    agent.params.wrapModel = wrapModel
+    const result =
+      mode === 'stream'
+        ? stream(agent)
+        : runSingleStepText(
+            { ...baseParams, options: { ...baseParams.options, maxRetries: 3 }, wrapModel },
+            { prompt: 'Which skills?' }
+          )
     await expect(result).rejects.toThrow('Unavailable')
     expect(requests).toHaveLength(2)
     expect(effects).toEqual([])

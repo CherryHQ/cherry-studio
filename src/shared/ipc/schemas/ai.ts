@@ -25,9 +25,10 @@ import {
   type LocalAgentDetection
 } from '@shared/ai/localAgent'
 import type { ProjectionNotification, MessageProjectionView, ProjectionTarget } from '@shared/ai/messageProjection'
+import type { MultiModelForkRunEvent, MultiModelForkRunSnapshot } from '@shared/ai/multiModelFork'
 import { ProfileStarterModeSchema, ProfileStartersSchema } from '@shared/ai/profileStarters'
+import { CreateTemporaryTopicSchema, TemporaryTopicSchema } from '@shared/ai/temporaryChat'
 import type {
-  AiStreamAttachResponse,
   AiStreamOpenResponse,
   AiToolApprovalRespondRequest,
   AiToolApprovalRespondResponse,
@@ -41,6 +42,7 @@ import { AgentChannelDraftSchema } from '@shared/data/api/schemas/agentChannels'
 import {
   AgentBaseSchema,
   AgentEntitySchema,
+  AgentNameAtomSchema,
   AgentSkillIdSetSchema,
   CreateLocalAgentBindingSchema,
   ScheduledTaskEntitySchema,
@@ -51,7 +53,8 @@ import {
 import {
   AgentSessionEntitySchema,
   type ReusableAgentSessionPlaceholdersResponse,
-  ReuseOrCreateAgentSessionSchema
+  ReuseOrCreateAgentSessionSchema,
+  SessionNameEntitySchema
 } from '@shared/data/api/schemas/agentSessions'
 import {
   AgentSessionWorkspaceSourceSchema,
@@ -61,21 +64,24 @@ import {
   RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
-import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { CleanupPolicySchema, type FileEntry, FileEntryIdSchema, FileEntrySchema } from '@shared/data/types/file'
-import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
+import {
+  type CherryMessagePart,
+  ContentMessageRoleSchema,
+  type FileUIPart,
+  ModelSnapshotSchema
+} from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
   ModelSchema,
   ServiceTierSelectionSchema,
   UniqueModelIdSchema
 } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
-import { readCherryMeta } from '@shared/data/types/uiParts'
 import {
   ContextHandoffAgentSchema,
   ContextHandoffFromAgentSchema,
-  ContextHandoffModeSchema
+  ContextHandoffModeSchema,
+  readCherryMeta
 } from '@shared/data/types/uiParts'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 import { AbsoluteFilePathSchema, FileTypeSchema } from '@shared/types/file'
@@ -134,6 +140,33 @@ export const CreateAgentCommandSchema = AgentBaseSchema.extend({
   { message: 'Local agents require localRuntime; provider agents require a model' }
 )
 export type CreateAgentCommand = z.infer<typeof CreateAgentCommandSchema>
+
+export const ImportConversationsCommandSchema = z.strictObject({
+  agent: z.strictObject({
+    name: AgentNameAtomSchema,
+    emoji: z.string().optional()
+  }),
+  conversations: z.array(
+    z.strictObject({
+      name: SessionNameEntitySchema,
+      createdAt: z.iso.datetime({ offset: true }).optional(),
+      lastActivityAt: z.iso.datetime({ offset: true }).optional(),
+      activeSourceId: z.string().min(1).optional(),
+      messages: z.array(
+        z.strictObject({
+          sourceId: z.string().min(1),
+          parentSourceId: z.string().min(1).optional(),
+          role: ContentMessageRoleSchema,
+          parts: z.array(z.custom<CherryMessagePart>()),
+          createdAt: z.iso.datetime({ offset: true }).optional(),
+          updatedAt: z.iso.datetime({ offset: true }).optional(),
+          model: ModelSnapshotSchema.optional()
+        })
+      )
+    })
+  )
+})
+export type ImportConversationsCommand = z.infer<typeof ImportConversationsCommandSchema>
 
 /**
  * Agent scheduled-task command DTOs. The task *command* surface lives here on
@@ -547,14 +580,6 @@ export const aiRequestSchemas = {
     ),
     output: z.custom<AiStreamOpenResponse>()
   }),
-  'ai.stream.attach': defineRoute({
-    input: z.strictObject({ topicId: z.string().min(1) }),
-    output: z.custom<AiStreamAttachResponse>()
-  }),
-  'ai.stream.detach': defineRoute({
-    input: z.strictObject({ topicId: z.string().min(1) }),
-    output: z.void()
-  }),
   'ai.stream.abort': defineRoute({
     input: z.strictObject({ topicId: z.string().min(1) }),
     output: z.void()
@@ -818,6 +843,14 @@ export const aiRequestSchemas = {
     input: CreateAgentCommandSchema,
     output: AgentEntitySchema
   }),
+  'ai.agent.import_conversations': defineRoute({
+    input: ImportConversationsCommandSchema,
+    output: z.strictObject({
+      agent: AgentEntitySchema,
+      sessionIds: z.array(z.string()),
+      messagesCount: z.number().int().nonnegative()
+    })
+  }),
   /** What a pending Agent or Assistant create or settings call would do, for its approval card. */
   'ai.agent.preview_config_change': defineRoute({
     input: z.strictObject({ approvalId: z.string().min(1) }),
@@ -870,6 +903,38 @@ export const aiRequestSchemas = {
   }),
   'ai.agent.session.fork.cancel': defineRoute({
     input: z.strictObject({ operationId: z.uuid() }),
+    output: z.boolean()
+  }),
+  'ai.agent.session.multi_fork.start': defineRoute({
+    input: z.strictObject({
+      sourceSessionId: z.uuid(),
+      anchorMessageId: z.uuid().nullable().optional(),
+      models: z.array(UniqueModelIdSchema).min(1),
+      userParts: z.array(z.custom<CherryMessagePart>()).min(1),
+      maxConcurrency: z.int().min(1).max(16).optional(),
+      reasoningEffort: ReasoningEffortOptionSchema.optional(),
+      serviceTier: ServiceTierSelectionSchema.optional(),
+      fastMode: z.boolean().optional()
+    }),
+    output: z.custom<MultiModelForkRunSnapshot>()
+  }),
+  'ai.agent.session.multi_fork.get': defineRoute({
+    input: z.strictObject({ runId: z.string().min(1) }),
+    output: z.custom<MultiModelForkRunSnapshot>().nullable()
+  }),
+  'ai.agent.session.multi_fork.list': defineRoute({
+    input: z.strictObject({ sourceSessionId: z.uuid().optional() }),
+    output: z.array(z.custom<MultiModelForkRunSnapshot>())
+  }),
+  'ai.agent.session.multi_fork.cancel_branch': defineRoute({
+    input: z.strictObject({
+      runId: z.string().min(1),
+      target: z.union([z.strictObject({ index: z.int().nonnegative() }), z.strictObject({ sessionId: z.uuid() })])
+    }),
+    output: z.boolean()
+  }),
+  'ai.agent.session.multi_fork.cancel': defineRoute({
+    input: z.strictObject({ runId: z.string().min(1) }),
     output: z.boolean()
   }),
   'ai.agent.session.edit_target': defineRoute({
@@ -1062,9 +1127,8 @@ export const aiRequestSchemas = {
     input: agentTaskRefSchema,
     output: z.void()
   }),
-  'ai.temporary_topic.create': defineRoute({ input: CreateTopicSchema, output: TopicSchema }),
-  'ai.temporary_topic.delete': defineRoute({ input: z.strictObject({ id: z.string().min(1) }), output: z.void() }),
-  'ai.temporary_topic.persist': defineRoute({ input: z.strictObject({ id: z.string().min(1) }), output: z.void() })
+  'ai.temporary_topic.create': defineRoute({ input: CreateTemporaryTopicSchema, output: TemporaryTopicSchema }),
+  'ai.temporary_topic.delete': defineRoute({ input: z.strictObject({ id: z.string().min(1) }), output: z.void() })
 }
 
 /**
@@ -1094,10 +1158,10 @@ export type AiEventSchemas = {
   'ai.stream.error': StreamErrorPayload
   // Directed `send` to the caller of a streamed one-shot `ai.text.generate`, keyed by its requestId.
   'ai.text.delta': { requestId: string; delta: string }
-  // Auto-rename push (broadcast): a background job renamed a topic / agent session; any
+  // Auto-rename push (broadcast): a background job renamed an agent session; any
   // window showing it should invalidate its cache.
-  'ai.topic.auto_renamed': { topicId: string }
   'ai.agent.session.auto_renamed': { sessionId: string }
+  'ai.agent.session.multi_fork.event': MultiModelForkRunEvent
   // Auto-rename failure (broadcastToType Main): a background naming job's summarization call
   // failed (e.g. the naming model returned an auth error). Delivered to the main window only
   // — the job has no origin window — which surfaces it as a toast so the failure isn't silent.

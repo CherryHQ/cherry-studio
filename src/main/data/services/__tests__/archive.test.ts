@@ -6,34 +6,13 @@ import { archiveHandlers } from '@data/api/handlers/archives'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { assistantTable } from '@data/db/schemas/assistant'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { paintingTable } from '@data/db/schemas/painting'
-import { topicTable } from '@data/db/schemas/topic'
 import { listArchives } from '@data/services/archive'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 const dbh = setupTestDatabase()
 
 function seedArchive() {
-  dbh.db
-    .insert(assistantTable)
-    .values({
-      id: 'same',
-      name: 'Assistant',
-      emoji: '',
-      settings: DEFAULT_ASSISTANT_SETTINGS,
-      orderKey: 'a0',
-      deletedAt: 200
-    })
-    .run()
-  dbh.db
-    .insert(topicTable)
-    .values([
-      { id: 'same', name: 'Topic', orderKey: 'a0', deletedAt: 600 },
-      { id: 'active', name: 'Active topic', orderKey: 'a1' }
-    ])
-    .run()
   dbh.db
     .insert(agentTable)
     .values({ id: 'same', name: 'Agent', type: 'claude-code', instructions: '', orderKey: 'a0', deletedAt: 400 })
@@ -44,7 +23,10 @@ function seedArchive() {
     .run()
   dbh.db
     .insert(agentSessionTable)
-    .values({ id: 'same', name: 'Session', workspaceId: 'workspace', orderKey: 'a0', deletedAt: 500 })
+    .values([
+      { id: 'same', name: 'Session', workspaceId: 'workspace', orderKey: 'a0', deletedAt: 500 },
+      { id: 'active', name: 'Active session', workspaceId: 'workspace', orderKey: 'a1' }
+    ])
     .run()
   dbh.db
     .insert(paintingTable)
@@ -60,7 +42,7 @@ function seedArchive() {
 }
 
 describe('archive list', () => {
-  it('pages across all six domains without including active content or background sessions', () => {
+  it('pages across all four unified domains without including active content or background sessions', () => {
     seedArchive()
     dbh.db
       .insert(agentSessionTable)
@@ -69,48 +51,45 @@ describe('archive list', () => {
         type: 'background',
         name: 'Heartbeat',
         workspaceId: 'workspace',
-        orderKey: 'a1',
+        orderKey: 'a2',
         deletedAt: 550
       })
       .run()
     const first = listArchives({ limit: 2 })
     const second = listArchives({ limit: 2, cursor: first.nextCursor })
-    const third = listArchives({ limit: 2, cursor: second.nextCursor })
-    expect([...first.items, ...second.items, ...third.items].map(({ id, name }) => [id, name])).toEqual([
-      ['topics:same', 'Topic'],
+    expect([...first.items, ...second.items].map(({ id, name }) => [id, name])).toEqual([
       ['sessions:same', 'Session'],
       ['agents:same', 'Agent'],
       ['paintings:same', 'Painting'],
-      ['assistants:same', 'Assistant'],
       ['files:same', 'File.txt']
     ])
-    expect(third.nextCursor).toBeUndefined()
+    expect(second.nextCursor).toBeUndefined()
   })
 
   it('does not skip same-time entries when the cursor row is restored between pages', () => {
     seedArchive()
-    dbh.db.update(topicTable).set({ deletedAt: 400 }).where(eq(topicTable.id, 'same')).run()
-    dbh.db.update(agentSessionTable).set({ deletedAt: 400 }).run()
+    dbh.db.update(agentSessionTable).set({ deletedAt: 400 }).where(eq(agentSessionTable.id, 'same')).run()
+    dbh.db.update(paintingTable).set({ deletedAt: 400 }).run()
     const first = listArchives({ limit: 1 })
     expect(first.items[0].id).toBe('agents:same')
     dbh.db.update(agentTable).set({ deletedAt: null }).run()
     const second = listArchives({ limit: 2, cursor: first.nextCursor })
-    expect(second.items.map(({ id }) => id)).toEqual(['sessions:same', 'topics:same'])
+    expect(second.items.map(({ id }) => id)).toEqual(['paintings:same', 'sessions:same'])
   })
 
-  it('rejects invalid page limits before querying', async () => {
+  it('rejects invalid page limits and retired legacy domains before querying', async () => {
     await expect(archiveHandlers['/archives'].GET({ query: { limit: 0 } })).rejects.toThrow()
     await expect(archiveHandlers['/archives'].GET({ query: { limit: 201 } })).rejects.toThrow()
+    await expect(archiveHandlers['/archives'].GET({ query: { domain: 'topics' as never } })).rejects.toThrow()
+    await expect(archiveHandlers['/archives'].GET({ query: { domain: 'assistants' as never } })).rejects.toThrow()
   })
 
-  it('attributes archived sessions and topics to their owner and filters by domain', () => {
+  it('attributes archived sessions to their owning agent and filters by domain', () => {
     seedArchive()
-    dbh.db.update(topicTable).set({ assistantId: 'same' }).where(eq(topicTable.id, 'same')).run()
     dbh.db.update(agentSessionTable).set({ agentId: 'same' }).where(eq(agentSessionTable.id, 'same')).run()
 
     const byId = new Map(listArchives({ limit: 10 }).items.map((entry) => [entry.id, entry]))
     expect(byId.get('sessions:same')).toMatchObject({ parentName: 'Agent' })
-    expect(byId.get('topics:same')).toMatchObject({ parentName: 'Assistant' })
     expect(byId.get('agents:same')).toMatchObject({ parentName: null })
 
     expect(listArchives({ domain: 'sessions', limit: 10 }).items.map(({ domain }) => domain)).toEqual(['sessions'])

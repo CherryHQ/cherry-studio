@@ -46,7 +46,6 @@ export function AgentCreateDialog({
 
   return (
     <ResourceCreateWizard
-      kind="agent"
       initialModelId={initialModelId}
       open={open}
       isSubmitting={isCreatingAgent}

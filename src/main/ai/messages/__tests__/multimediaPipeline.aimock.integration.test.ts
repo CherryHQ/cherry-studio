@@ -27,7 +27,6 @@ import {
   createDurableMediaTasksExtension,
   type PiDurableMediaPolicy
 } from '@main/ai/runtime/piDurable/durableMediaExtension'
-import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 async function createNoisyPngBase64(width: number, height: number, seedOffset = 0): Promise<string> {
@@ -169,7 +168,8 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
       }
     })
 
-    const nativeStream = await loadPiApiStreamSimple('anthropic-messages')
+    const nativeStream = (await import('@earendil-works/pi-ai/api/anthropic-messages'))
+      .streamSimple as unknown as NonNullable<Parameters<ModelRuntime['registerProvider']>[1]['streamSimple']>
     const modelRuntime = await ModelRuntime.create({
       credentials: new InMemoryCredentialStore(),
       modelsPath: null,

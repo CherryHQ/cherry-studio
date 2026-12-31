@@ -49,12 +49,14 @@ import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalo
 import { useCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
+import { useAgentSessionMultiForkRuns } from '@renderer/hooks/agent/useAgentSessionMultiForkRuns'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
 import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
 import { useLocalAgentSessionInfoSelector } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { useIsMinimalHome, useMinimalHome } from '@renderer/hooks/useMinimalMode'
+import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { registerAgentSessionTurnTarget } from '@renderer/services/agentSessionTurnGate'
 import {
@@ -80,6 +82,7 @@ import { getLocalRuntimeCapabilities, isAcpLocalAgentProtocol } from '@shared/ai
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
 import AgentChatMain from './AgentChatMain'
 import AgentComposerSlot from './AgentComposerSlot'
@@ -93,12 +96,15 @@ import {
   useOptionalAgentRightPaneActions,
   useOptionalAgentWorkbench
 } from './components/AgentRightPane'
+import { ConversationModeSwitch } from './components/ConversationModeSwitch'
+import { MultiModelForkPanel } from './components/MultiModelForkPanel'
 import {
   getUserWorkspaceId,
   useWorkspaceEnvironmentBarData,
   WorkspaceEnvironmentComposerBar
 } from './components/WorkspaceEnvironmentAction'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
+import type { AgentConversationMode } from './routeSearch'
 import type { CreateAgentSessionDefaults } from './types'
 import {
   type AgentChatRuntimeState,
@@ -109,6 +115,7 @@ import type { AgentConversationBootstrap } from './useAgentConversationBootstrap
 
 const EMPTY_MESSAGES: CherryUIMessage[] = []
 const EMPTY_PARTS: Record<string, CherryMessagePart[]> = {}
+const EMPTY_PROVIDERS: Provider[] = []
 const logger = loggerService.withContext('AgentChat')
 
 function AgentPermissionRequestComposer(props: PermissionRequestComposerProps) {
@@ -185,6 +192,10 @@ interface AgentChatProps {
   sessionPaneUserOpenIntentSeq?: number
   composerLaunchOptions?: AgentComposerLaunchOptions
   hideRightPane?: boolean
+  conversationMode?: AgentConversationMode
+  onConversationModeChange?: (mode: AgentConversationMode) => void
+  onOpenConversationModeInNewTab?: (mode: AgentConversationMode) => void
+  onOpenForkedSession?: (sessionId: string, sourceSessionId: string) => void
 }
 
 interface AgentChatLayoutProps {
@@ -227,6 +238,32 @@ interface AgentChatLayoutProps {
   topRightTool?: ReactNode
 }
 
+function useMultiForkSelection(
+  agentId: string | undefined,
+  agentType: string | undefined,
+  sessionId: string | null | undefined
+) {
+  const [multiForkModels, setMultiForkModels] = useState<Model[]>([])
+  const [multiForkSelectMode, setMultiForkSelectMode] = useState(false)
+
+  const clearMultiForkModels = useCallback(() => {
+    setMultiForkModels([])
+    setMultiForkSelectMode(false)
+  }, [])
+
+  useEffect(() => {
+    clearMultiForkModels()
+  }, [agentId, agentType, clearMultiForkModels, sessionId])
+
+  return {
+    multiForkModels,
+    setMultiForkModels,
+    multiForkSelectMode,
+    setMultiForkSelectMode,
+    clearMultiForkModels
+  }
+}
+
 const AgentChat = ({
   getPageContext,
   conversationToolbar,
@@ -263,7 +300,11 @@ const AgentChat = ({
   onSessionPaneOpenChange,
   sessionPaneUserOpenIntentSeq,
   composerLaunchOptions,
-  hideRightPane = false
+  hideRightPane = false,
+  conversationMode,
+  onConversationModeChange,
+  onOpenConversationModeInNewTab,
+  onOpenForkedSession
 }: AgentChatProps) => {
   const { t } = useTranslation()
   const minimalHome = useIsMinimalHome()
@@ -280,6 +321,8 @@ const AgentChat = ({
   const visibleAgentId = sessionSnapshot?.agentId ?? null
   const visibleWorkspace = sessionSnapshot?.workspace ?? null
   const activeAgent = conversationBootstrap.resources.agent
+  const { multiForkModels, setMultiForkModels, multiForkSelectMode, setMultiForkSelectMode, clearMultiForkModels } =
+    useMultiForkSelection(activeAgent?.id, activeAgent?.type, sessionSnapshot?.id)
   const localRuntime = activeAgent?.localRuntime
   const localMeta = useLocalAgentSessionInfoSelector(
     sessionSnapshot?.id ?? '',
@@ -311,6 +354,8 @@ const AgentChat = ({
   const isActiveAgentLoading = conversationBootstrap.resources.agentLoading
   const activeModel = conversationBootstrap.resources.model
   const isActiveModelLoading = conversationBootstrap.resources.modelLoading
+  const { providers: rawProviders } = useProviders()
+  const providers = Array.isArray(rawProviders) ? rawProviders : EMPTY_PROVIDERS
   const { updateSession, reassignSessionAgent } = useUpdateSession()
   const { updateAgent } = useUpdateAgent()
   const agentModelFilter = useAgentModelFilter(activeAgent?.type)
@@ -659,6 +704,14 @@ const AgentChat = ({
   let center: ReactNode
   let sidePanel: ReactNode
   let centerClassName = centerSurface?.className
+  const modeSwitcher =
+    conversationMode && onConversationModeChange ? (
+      <ConversationModeSwitch
+        value={conversationMode}
+        onValueChange={onConversationModeChange}
+        onOpenInNewTab={onOpenConversationModeInNewTab}
+      />
+    ) : undefined
 
   if (centerSurface) {
     center = centerSurface.content
@@ -666,6 +719,7 @@ const AgentChat = ({
     topBar = (
       <AgentChatNavbar
         activeAgent={null}
+        centerControls={modeSwitcher}
         showSidebarControls={showResourceListControls}
         sidebarOpen={sidebarOpen}
         onSidebarToggle={onSidebarToggle}
@@ -686,6 +740,7 @@ const AgentChat = ({
     topBar = (
       <AgentChatNavbar
         activeAgent={null}
+        centerControls={modeSwitcher}
         showSidebarControls={showResourceListControls}
         sidebarOpen={sidebarOpen}
         onSidebarToggle={onSidebarToggle}
@@ -696,6 +751,7 @@ const AgentChat = ({
     topBar = (
       <AgentChatNavbar
         activeAgent={null}
+        centerControls={modeSwitcher}
         showSidebarControls={showResourceListControls}
         sidebarOpen={sidebarOpen}
         onSidebarToggle={onSidebarToggle}
@@ -717,9 +773,16 @@ const AgentChat = ({
       canChangeModel: true,
       showModelControl: false,
       hideWorkspace: true,
+      showWorkspaceControl: conversationMode !== 'chat',
       onAgentChange: handleSessionAgentChange,
       onModelSelect: (model) => handleAgentModelChange(model, true),
       modelFilter: agentModelFilter,
+      providers,
+      multiForkModels: activeAgent?.type !== 'local' ? multiForkModels : undefined,
+      multiForkSelectMode: activeAgent?.type !== 'local' ? multiForkSelectMode : false,
+      onMultiForkModelsChange: activeAgent?.type !== 'local' ? setMultiForkModels : undefined,
+      onMultiForkSelectModeChange: activeAgent?.type !== 'local' ? setMultiForkSelectMode : undefined,
+      onMultiForkRestore: activeAgent?.type !== 'local' ? clearMultiForkModels : undefined,
       onAgentDialogCloseAutoFocus: handleRestoreComposerFocus
     } satisfies Omit<AgentTopBarControlsProps, 'agentTriggerMode'>
     topBarCenter =
@@ -740,6 +803,7 @@ const AgentChat = ({
       <AgentChatNavbar
         className="min-w-0"
         activeAgent={activeAgent ?? null}
+        centerControls={modeSwitcher}
         conversationControls={
           activeAgent ? (
             <div className="flex min-w-0 items-center gap-1">
@@ -797,6 +861,7 @@ const AgentChat = ({
         composerLaunchOptions={composerLaunchOptions}
         openDiagnosticReport={canReviewDiagnosticReport ? openDiagnosticReport : undefined}
         canChangeWorkspace={canChangeWorkspace}
+        showWorkspaceControl={conversationMode !== 'chat'}
         workspaceChanging={replacingSessionWorkspace}
         onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
         environmentBusy={environmentBusy}
@@ -807,6 +872,9 @@ const AgentChat = ({
         onWorkspaceModeChange={handleWorkspaceModeChange}
         onSelectEnvironment={handleSelectEnvironment}
         onCancelProvision={handleCancelProvision}
+        multiForkModels={multiForkModels}
+        onClearMultiForkModels={clearMultiForkModels}
+        onOpenForkedSession={onOpenForkedSession}
       />
     )
   }
@@ -883,6 +951,7 @@ interface AgentChatSessionCenterProps {
   composerLaunchOptions?: AgentComposerLaunchOptions
   openDiagnosticReport?: (description?: string) => void
   canChangeWorkspace?: boolean
+  showWorkspaceControl?: boolean
   workspaceChanging?: boolean
   onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
   environmentBusy?: boolean
@@ -893,6 +962,9 @@ interface AgentChatSessionCenterProps {
   onWorkspaceModeChange?: (next: PendingEnvironmentProvision | null) => void
   onSelectEnvironment: (environmentId: string | null) => void | Promise<void>
   onCancelProvision: () => void
+  multiForkModels: readonly Model[]
+  onClearMultiForkModels: () => void
+  onOpenForkedSession?: (sessionId: string, sourceSessionId: string) => void
 }
 
 const AgentChatSessionCenter = ({
@@ -919,6 +991,7 @@ const AgentChatSessionCenter = ({
   composerLaunchOptions,
   openDiagnosticReport,
   canChangeWorkspace = false,
+  showWorkspaceControl = true,
   workspaceChanging = false,
   onWorkspaceChange,
   environmentBusy = false,
@@ -928,7 +1001,10 @@ const AgentChatSessionCenter = ({
   onPendingProvisionChange,
   onWorkspaceModeChange,
   onSelectEnvironment,
-  onCancelProvision
+  onCancelProvision,
+  multiForkModels,
+  onClearMultiForkModels,
+  onOpenForkedSession
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
   const minimalHome = useIsMinimalHome()
@@ -974,6 +1050,38 @@ const AgentChatSessionCenter = ({
   const sessionId = session.id
   const workspacePath = getSessionWorkingDirectory(session)
   const { sendMessage } = runtime
+  const supportsMultiFork = activeAgent?.type !== 'local' && !historyOnly
+  const {
+    runs: multiForkRuns,
+    startRun,
+    cancelBranch,
+    cancelRun,
+    dismissRun
+  } = useAgentSessionMultiForkRuns(sessionId, { enabled: supportsMultiFork })
+  const handleSendMessage = useCallback<AgentChatRuntimeState['sendMessage']>(
+    async (message, options) => {
+      const body = options?.body
+      const userParts = body?.userMessageParts
+      if (supportsMultiFork && multiForkModels.length >= 2 && !runtime.editing && body && userParts?.length) {
+        try {
+          await startRun({
+            models: multiForkModels.map((model) => model.id),
+            userParts,
+            reasoningEffort: body.reasoningEffort,
+            serviceTier: body.serviceTier,
+            ...(body.fastMode ? { fastMode: true } : {})
+          })
+          onClearMultiForkModels()
+          return true
+        } catch (error) {
+          toast.errorFromException(error)
+          return false
+        }
+      }
+      return sendMessageWithProvision(message, options)
+    },
+    [multiForkModels, onClearMultiForkModels, runtime.editing, sendMessageWithProvision, startRun, supportsMultiFork]
+  )
   const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
   const usesSessionLease = localRuntime?.enabled === true && isAcpLocalAgentProtocol(localPresetId)
   const turnGateRef = useRef({
@@ -1052,7 +1160,7 @@ const AgentChatSessionCenter = ({
       ? t('chat.profile_pane.open', { name: activeAgent.name })
       : undefined
   const workspaceControls =
-    canChangeWorkspace && !provisioning.activity ? (
+    showWorkspaceControl && canChangeWorkspace && !provisioning.activity ? (
       <WorkspaceEnvironmentComposerBar
         session={session}
         leadingControl={
@@ -1114,6 +1222,15 @@ const AgentChatSessionCenter = ({
           onOpenToolFlow={rightPaneActions?.canOpenAgentToolFlow ? rightPaneActions.openAgentToolFlow : undefined}
         />
       )}
+      {!isMultiSelectMode && supportsMultiFork && multiForkRuns.length > 0 && (
+        <MultiModelForkPanel
+          runs={multiForkRuns}
+          onCancelBranch={cancelBranch}
+          onCancelRun={cancelRun}
+          onDismissRun={dismissRun}
+          onOpenSession={onOpenForkedSession}
+        />
+      )}
       {checkingRestore ? (
         <p className="px-4 py-3 text-center text-sm text-muted-foreground" role="status">
           {t('common.loading')}
@@ -1149,7 +1266,7 @@ const AgentChatSessionCenter = ({
             agentType={activeAgent?.type}
             isMultiSelectMode={isMultiSelectMode}
             sessionId={runtime.sessionId}
-            sendMessage={sendMessageWithProvision}
+            sendMessage={handleSendMessage}
             stop={runtime.stop}
             isStreaming={runtime.isPending}
             sendDisabled={composerPending || environmentBusy}

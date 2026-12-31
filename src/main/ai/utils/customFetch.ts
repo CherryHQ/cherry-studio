@@ -1,18 +1,10 @@
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { net, session } from 'electron'
 
+import { ProviderTransportError } from '@cherrystudio/model-runtime/errors'
 import { classifyErrorCategory } from '@shared/utils/errorCategory'
 
-/** A transport failure identified at Electron's provider network boundary. */
-export class ProviderTransportError extends Error {
-  constructor(
-    public readonly reason: 'network' | 'stream' | 'proxy',
-    cause: Error
-  ) {
-    super(cause.message, { cause })
-    this.name = 'ProviderTransportError'
-  }
-}
+export { ProviderTransportError }
 
 export function toProviderTransportError(error: Error): ProviderTransportError | undefined {
   if (error.name !== 'Error' || !/^net::ERR_[A-Z0-9_]+$/.test(error.message)) return undefined

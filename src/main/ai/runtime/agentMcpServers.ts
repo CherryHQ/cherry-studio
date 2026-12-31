@@ -30,7 +30,12 @@ import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/dat
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
-import { BuiltinMcpServerNames, isHostedMcpServer, isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
+import {
+  BuiltinMcpServerNames,
+  isBrowserMcpServer,
+  isHostedMcpServer,
+  isInMemoryBuiltinMcpServer
+} from '@shared/utils/mcp'
 
 import {
   type AgentNotificationContext,
@@ -97,6 +102,17 @@ export {
   type NotifyChannel
 } from './linkedNotifyChannel'
 
+/** Resolve effective user MCP server IDs from `configuration.mcp_mode` and `agent.mcps`. */
+export function resolveAgentMcpServerIds(agent: Pick<AgentEntity, 'mcps' | 'configuration'>): string[] {
+  const mode = agent.configuration?.mcp_mode
+  if (mode === 'disabled') return []
+  if (mode === 'auto') {
+    const { items } = mcpServerService.list({ isActive: true })
+    return items.filter((server) => !isBrowserMcpServer(server)).map((server) => server.id)
+  }
+  return agent.mcps ?? []
+}
+
 /** Build the complete MCP server set exposed by an agent session, independent of runtime transport. */
 export function buildAgentMcpServers(
   session: AgentSessionEntity,
@@ -130,8 +146,15 @@ export function buildAgentMcpServers(
     linkedChannelSnapshot === undefined ? notificationContext.sourceChannel !== null : linkedChannelSnapshot !== null
   const exposure = builtin?.exposure ?? resolveBuiltinMcpExposure(agent, channelLinked)
 
+  const effectiveMcpIds =
+    agent.configuration?.mcp_mode === 'disabled'
+      ? []
+      : mcpServerSnapshots && agent.configuration?.mcp_mode === 'auto'
+        ? [...mcpServerSnapshots.keys()]
+        : resolveAgentMcpServerIds(agent)
+
   const mountedMcpServerIds = new Map<string, string>()
-  for (const mcpId of agent.mcps ?? []) {
+  for (const mcpId of effectiveMcpIds) {
     try {
       const serverSnapshot = mcpServerSnapshots?.get(mcpId)
       const legacyServer = mcpServerSnapshots ? serverSnapshot : mcpServerService.findByIdOrName(mcpId)

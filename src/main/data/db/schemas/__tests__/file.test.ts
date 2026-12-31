@@ -13,11 +13,12 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
-import { chatMessageFileRefTable, paintingFileRefTable } from '@data/db/schemas/fileRelations'
-import { messageTable } from '@data/db/schemas/message'
+import { agentSessionMessageFileRefTable, paintingFileRefTable } from '@data/db/schemas/fileRelations'
 import { paintingTable } from '@data/db/schemas/painting'
-import { topicTable } from '@data/db/schemas/topic'
 
 const TS = 1700000000000
 
@@ -168,26 +169,36 @@ describe('fileEntryTable — content hash invariants', () => {
   })
 })
 
-describe('chatMessageFileRefTable — CASCADE FK', () => {
+describe('agentSessionMessageFileRefTable — CASCADE FK', () => {
   const dbh = setupTestDatabase()
 
   async function seedMessage(id = randomUUID()) {
-    const topicId = randomUUID()
+    const workspaceId = randomUUID()
+    const sessionId = randomUUID()
     const rootId = randomUUID()
-    await dbh.db.insert(topicTable).values({
-      id: topicId,
+    await dbh.db.insert(agentWorkspaceTable).values({
+      id: workspaceId,
+      name: 'ws',
+      path: `/tmp/${workspaceId}`,
+      type: 'user',
+      orderKey: workspaceId
+    })
+    await dbh.db.insert(agentSessionTable).values({
+      id: sessionId,
+      workspaceId,
+      name: 'Session',
       activeNodeId: id,
-      orderKey: topicId,
+      orderKey: sessionId,
       createdAt: TS,
       updatedAt: TS
     })
-    await dbh.db.insert(messageTable).values([
+    await dbh.db.insert(agentSessionMessageTable).values([
       {
         id: rootId,
         parentId: null,
-        topicId,
+        sessionId,
         role: 'root',
-        data: { parts: [] },
+        data: {},
         status: 'success',
         siblingsGroupId: 0,
         createdAt: TS,
@@ -196,9 +207,9 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
       {
         id,
         parentId: rootId,
-        topicId,
+        sessionId,
         role: 'user',
-        data: { parts: [{ type: 'text', text: 'hello' }] },
+        data: {},
         status: 'success',
         siblingsGroupId: 0,
         createdAt: TS,
@@ -208,12 +219,12 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
     return id
   }
 
-  it('deleting a file_entry removes chat_message_file_ref rows via CASCADE', async () => {
+  it('deleting a file_entry removes agent_session_message_file_ref rows via CASCADE', async () => {
     const entry = baseInternal()
     const messageId = await seedMessage()
     await dbh.db.insert(fileEntryTable).values(entry)
 
-    await dbh.db.insert(chatMessageFileRefTable).values({
+    await dbh.db.insert(agentSessionMessageFileRefTable).values({
       id: randomUUID(),
       fileEntryId: entry.id,
       sourceId: messageId,
@@ -224,24 +235,24 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
 
     const beforeDelete = await dbh.db
       .select()
-      .from(chatMessageFileRefTable)
-      .where(eq(chatMessageFileRefTable.fileEntryId, entry.id))
+      .from(agentSessionMessageFileRefTable)
+      .where(eq(agentSessionMessageFileRefTable.fileEntryId, entry.id))
     expect(beforeDelete).toHaveLength(1)
 
     await dbh.db.delete(fileEntryTable).where(eq(fileEntryTable.id, entry.id))
 
     const afterDelete = await dbh.db
       .select()
-      .from(chatMessageFileRefTable)
-      .where(eq(chatMessageFileRefTable.fileEntryId, entry.id))
+      .from(agentSessionMessageFileRefTable)
+      .where(eq(agentSessionMessageFileRefTable.fileEntryId, entry.id))
     expect(afterDelete).toHaveLength(0)
   })
 
-  it('deleting a message removes chat_message_file_ref rows via CASCADE', async () => {
+  it('deleting a message removes agent_session_message_file_ref rows via CASCADE', async () => {
     const entry = baseInternal()
     const messageId = await seedMessage()
     await dbh.db.insert(fileEntryTable).values(entry)
-    await dbh.db.insert(chatMessageFileRefTable).values({
+    await dbh.db.insert(agentSessionMessageFileRefTable).values({
       id: randomUUID(),
       fileEntryId: entry.id,
       sourceId: messageId,
@@ -250,16 +261,16 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
       updatedAt: TS
     })
 
-    await dbh.db.delete(messageTable).where(eq(messageTable.id, messageId))
+    await dbh.db.delete(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, messageId))
 
-    const remaining = await dbh.db.select().from(chatMessageFileRefTable)
+    const remaining = await dbh.db.select().from(agentSessionMessageFileRefTable)
     expect(remaining).toHaveLength(0)
   })
 
-  it('rejects chat_message_file_ref pointing to a non-existent file_entry', async () => {
+  it('rejects agent_session_message_file_ref pointing to a non-existent file_entry', async () => {
     const messageId = await seedMessage()
     await expect(
-      dbh.db.insert(chatMessageFileRefTable).values({
+      dbh.db.insert(agentSessionMessageFileRefTable).values({
         id: randomUUID(),
         fileEntryId: uuidv7(),
         sourceId: messageId,
@@ -270,11 +281,11 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
     ).rejects.toThrow()
   })
 
-  it('rejects chat_message_file_ref pointing to a non-existent message', async () => {
+  it('rejects agent_session_message_file_ref pointing to a non-existent message', async () => {
     const entry = baseInternal()
     await dbh.db.insert(fileEntryTable).values(entry)
     await expect(
-      dbh.db.insert(chatMessageFileRefTable).values({
+      dbh.db.insert(agentSessionMessageFileRefTable).values({
         id: randomUUID(),
         fileEntryId: entry.id,
         sourceId: randomUUID(),
@@ -285,13 +296,13 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
     ).rejects.toThrow()
   })
 
-  it('rejects unsupported chat_message_file_ref roles', async () => {
+  it('rejects unsupported agent_session_message_file_ref roles', async () => {
     const entry = baseInternal()
     const messageId = await seedMessage()
-    const invalidRole = 'source' as unknown as (typeof chatMessageFileRefTable.$inferInsert)['role']
+    const invalidRole = 'source' as unknown as (typeof agentSessionMessageFileRefTable.$inferInsert)['role']
     await dbh.db.insert(fileEntryTable).values(entry)
     await expect(
-      dbh.db.insert(chatMessageFileRefTable).values({
+      dbh.db.insert(agentSessionMessageFileRefTable).values({
         id: randomUUID(),
         fileEntryId: entry.id,
         sourceId: messageId,
@@ -307,7 +318,7 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
     const messageId = await seedMessage()
     await dbh.db.insert(fileEntryTable).values(entry)
 
-    await dbh.db.insert(chatMessageFileRefTable).values({
+    await dbh.db.insert(agentSessionMessageFileRefTable).values({
       id: randomUUID(),
       fileEntryId: entry.id,
       sourceId: messageId,
@@ -316,9 +327,8 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
       updatedAt: TS
     })
 
-    // Same triple again: plain insert violates the unique index …
     await expect(
-      dbh.db.insert(chatMessageFileRefTable).values({
+      dbh.db.insert(agentSessionMessageFileRefTable).values({
         id: randomUUID(),
         fileEntryId: entry.id,
         sourceId: messageId,
@@ -328,9 +338,8 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
       })
     ).rejects.toThrow()
 
-    // … while onConflictDoNothing makes the provisional-ref write idempotent.
     await dbh.db
-      .insert(chatMessageFileRefTable)
+      .insert(agentSessionMessageFileRefTable)
       .values({
         id: randomUUID(),
         fileEntryId: entry.id,
@@ -343,8 +352,8 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
 
     const rows = await dbh.db
       .select()
-      .from(chatMessageFileRefTable)
-      .where(eq(chatMessageFileRefTable.fileEntryId, entry.id))
+      .from(agentSessionMessageFileRefTable)
+      .where(eq(agentSessionMessageFileRefTable.fileEntryId, entry.id))
     expect(rows).toHaveLength(1)
     expect(rows[0].role).toBe('tool_output')
   })
@@ -354,7 +363,7 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
     const messageId = await seedMessage()
     await dbh.db.insert(fileEntryTable).values(entry)
 
-    await dbh.db.insert(chatMessageFileRefTable).values([
+    await dbh.db.insert(agentSessionMessageFileRefTable).values([
       {
         id: randomUUID(),
         fileEntryId: entry.id,
@@ -375,8 +384,8 @@ describe('chatMessageFileRefTable — CASCADE FK', () => {
 
     const rows = await dbh.db
       .select()
-      .from(chatMessageFileRefTable)
-      .where(eq(chatMessageFileRefTable.fileEntryId, entry.id))
+      .from(agentSessionMessageFileRefTable)
+      .where(eq(agentSessionMessageFileRefTable.fileEntryId, entry.id))
     expect(rows.map((r) => r.role).sort()).toEqual(['attachment', 'tool_output'])
   })
 })

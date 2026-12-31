@@ -46,7 +46,6 @@ function chatCandidate(
   latestAt: number,
   [messageRecord, contextRecord]: [ChatRecordReference, ChatRecordReference]
 ): ChatRecordCandidate {
-  const source = id.startsWith('agent-session-message:') ? 'agent-session' : 'normal-chat'
   return {
     contextId: contextRecord.key.slice(contextRecord.key.indexOf(':') + 1),
     contextRecord,
@@ -55,7 +54,7 @@ function chatCandidate(
     latestAt,
     messageId: id.slice(id.indexOf(':') + 1),
     messageRecord,
-    source
+    source: 'agent-session'
   }
 }
 
@@ -67,24 +66,30 @@ describe('DiagnosticBundleService inspection scheduling', () => {
   })
 
   it('reports unique chat-record bytes and message count with collection warnings', async () => {
-    const topic = {
-      archiveName: 'chats/topics.jsonl',
+    const sharedSession = {
+      archiveName: 'chats/agent-sessions.jsonl',
       bytes: 10,
-      key: 'topic:1'
+      key: 'agent-session:1'
     } as const
     const candidates = [
-      chatCandidate('message:1', 2, [{ archiveName: 'chats/messages.jsonl', bytes: 5, key: 'message:1' }, topic]),
-      chatCandidate('message:2', 1, [{ archiveName: 'chats/messages.jsonl', bytes: 7, key: 'message:2' }, topic]),
-      chatCandidate('agent-session-message:1', 0, [
+      chatCandidate('agent-session-message:1', 2, [
+        { archiveName: 'chats/agent-session-messages.jsonl', bytes: 5, key: 'agent-session-message:1' },
+        sharedSession
+      ]),
+      chatCandidate('agent-session-message:2', 1, [
+        { archiveName: 'chats/agent-session-messages.jsonl', bytes: 7, key: 'agent-session-message:2' },
+        sharedSession
+      ]),
+      chatCandidate('agent-session-message:3', 0, [
         {
           archiveName: 'chats/agent-session-messages.jsonl',
           bytes: 11,
-          key: 'agent-session-message:1'
+          key: 'agent-session-message:3'
         },
         {
           archiveName: 'chats/agent-sessions.jsonl',
           bytes: 13,
-          key: 'agent-session:1'
+          key: 'agent-session:2'
         }
       ])
     ]

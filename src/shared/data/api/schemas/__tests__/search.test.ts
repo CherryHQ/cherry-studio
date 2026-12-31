@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
-import { type AgentSessionMessageSearchRole, type TopicMessageSearchRole } from '@shared/data/types/message'
+import { type AgentSessionMessageSearchRole } from '@shared/data/types/message'
 
 import {
   CONTENT_SEARCH_MAX_LIMIT_PER_SOURCE,
@@ -10,14 +10,13 @@ import {
   type EntitySearchGroup,
   type EntitySearchItem,
   EntitySearchQuerySchema,
-  type SessionMessageContentSearchItem,
-  type TopicMessageContentSearchItem
+  type SessionMessageContentSearchItem
 } from '../search'
 
 describe('EntitySearchQuerySchema', () => {
   it('trims q without applying a default limit', () => {
-    expect(EntitySearchQuerySchema.parse({ q: '  assistant  ' })).toEqual({
-      q: 'assistant'
+    expect(EntitySearchQuerySchema.parse({ q: '  agent  ' })).toEqual({
+      q: 'agent'
     })
   })
 
@@ -37,8 +36,10 @@ describe('EntitySearchQuerySchema', () => {
     })
   })
 
-  it('rejects blank q, invalid updatedAtFrom, out-of-range limits, and message flags', () => {
+  it('rejects blank q, legacy types, invalid updatedAtFrom, out-of-range limits, and message flags', () => {
     expect(() => EntitySearchQuerySchema.parse({ q: '   ' })).toThrow()
+    expect(() => EntitySearchQuerySchema.parse({ q: 'agent', types: ['assistant'] })).toThrow()
+    expect(() => EntitySearchQuerySchema.parse({ q: 'agent', types: ['topic'] })).toThrow()
     expect(() => EntitySearchQuerySchema.parse({ q: 'agent', updatedAtFrom: 'today' })).toThrow()
     expect(() => EntitySearchQuerySchema.parse({ q: 'agent', limitPerType: 0 })).toThrow()
     expect(() =>
@@ -49,26 +50,26 @@ describe('EntitySearchQuerySchema', () => {
 
   it('narrows target by result type at compile time', () => {
     const assertItemNarrowing = (item: EntitySearchItem) => {
-      if (item.type === 'assistant') {
-        expectTypeOf(item.target).toEqualTypeOf<{ assistantId: string }>()
-      }
-      if (item.type === 'topic') {
-        expectTypeOf(item.target).toEqualTypeOf<{ topicId: string; assistantId?: string }>()
+      if (item.type === 'agent') {
+        expectTypeOf(item.target).toEqualTypeOf<{ agentId: string }>()
       }
       if (item.type === 'session') {
         expectTypeOf(item.target).toEqualTypeOf<{ sessionId: string; agentId: string | null }>()
       }
+      if (item.type === 'knowledge-base') {
+        expectTypeOf(item.target).toEqualTypeOf<{ knowledgeBaseId: string }>()
+      }
     }
 
     const assertGroupNarrowing = (group: EntitySearchGroup) => {
-      if (group.type === 'assistant') {
-        expectTypeOf(group.items).toEqualTypeOf<Array<Extract<EntitySearchItem, { type: 'assistant' }>>>()
-      }
-      if (group.type === 'topic') {
-        expectTypeOf(group.items).toEqualTypeOf<Array<Extract<EntitySearchItem, { type: 'topic' }>>>()
+      if (group.type === 'agent') {
+        expectTypeOf(group.items).toEqualTypeOf<Array<Extract<EntitySearchItem, { type: 'agent' }>>>()
       }
       if (group.type === 'session') {
         expectTypeOf(group.items).toEqualTypeOf<Array<Extract<EntitySearchItem, { type: 'session' }>>>()
+      }
+      if (group.type === 'knowledge-base') {
+        expectTypeOf(group.items).toEqualTypeOf<Array<Extract<EntitySearchItem, { type: 'knowledge-base' }>>>()
       }
     }
 
@@ -88,10 +89,9 @@ describe('ContentSearchQuerySchema', () => {
     expect(
       ContentSearchQuerySchema.parse({
         q: 'needle',
-        sources: ['topic-message', 'session-message'],
-        cursors: { 'topic-message': '200:message-1' },
+        sources: ['session-message'],
+        cursors: { 'session-message': '200:message-1' },
         filters: {
-          'topic-message': { topicId: 'topic-1' },
           'session-message': { sessionId: 'session-1' }
         },
         createdAtFrom: '2026-05-01T00:00:00.000Z',
@@ -99,10 +99,9 @@ describe('ContentSearchQuerySchema', () => {
       })
     ).toEqual({
       q: 'needle',
-      sources: ['topic-message', 'session-message'],
-      cursors: { 'topic-message': '200:message-1' },
+      sources: ['session-message'],
+      cursors: { 'session-message': '200:message-1' },
       filters: {
-        'topic-message': { topicId: 'topic-1' },
         'session-message': { sessionId: 'session-1' }
       },
       createdAtFrom: '2026-05-01T00:00:00.000Z',
@@ -112,11 +111,12 @@ describe('ContentSearchQuerySchema', () => {
 
   it('rejects blank q, invalid sources, invalid filters, invalid createdAtFrom, and out-of-range limits', () => {
     expect(() => ContentSearchQuerySchema.parse({ q: '   ' })).toThrow()
+    expect(() => ContentSearchQuerySchema.parse({ q: 'message', sources: ['topic-message'] })).toThrow()
     expect(() => ContentSearchQuerySchema.parse({ q: 'message', sources: ['topic'] })).toThrow()
     expect(() => ContentSearchQuerySchema.parse({ q: 'message', cursors: { topic: '1:m1' } })).toThrow()
-    expect(() => ContentSearchQuerySchema.parse({ q: 'message', cursors: { 'topic-message': '' } })).toThrow()
+    expect(() => ContentSearchQuerySchema.parse({ q: 'message', cursors: { 'session-message': '' } })).toThrow()
     expect(() =>
-      ContentSearchQuerySchema.parse({ q: 'message', filters: { 'topic-message': { sessionId: 'session-1' } } })
+      ContentSearchQuerySchema.parse({ q: 'message', filters: { 'topic-message': { topicId: 'topic-1' } } })
     ).toThrow()
     expect(() =>
       ContentSearchQuerySchema.parse({ q: 'message', filters: { 'session-message': { topicId: 'topic-1' } } })
@@ -133,9 +133,6 @@ describe('ContentSearchQuerySchema', () => {
 
   it('narrows grouped response items by their source type', () => {
     const assertNarrowing = (group: ContentSearchGroup) => {
-      if (group.sourceType === 'topic-message') {
-        expectTypeOf(group.items).toEqualTypeOf<TopicMessageContentSearchItem[]>()
-      }
       if (group.sourceType === 'session-message') {
         expectTypeOf(group.items).toEqualTypeOf<SessionMessageContentSearchItem[]>()
       }
@@ -145,7 +142,6 @@ describe('ContentSearchQuerySchema', () => {
   })
 
   it('derives result role types from shared search role allowlists', () => {
-    expectTypeOf<TopicMessageContentSearchItem['role']>().toEqualTypeOf<TopicMessageSearchRole | undefined>()
     expectTypeOf<SessionMessageContentSearchItem['role']>().toEqualTypeOf<AgentSessionMessageSearchRole | undefined>()
   })
 })

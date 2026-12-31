@@ -43,32 +43,40 @@ describe('DataApiService.onDataChanged', () => {
   it('attaches the underlying fixed channel once, at construction', () => {
     expect(onDataChangedBridge).toHaveBeenCalledTimes(1)
 
-    service.onDataChanged('/topics', vi.fn())
+    service.onDataChanged('/agent-sessions', vi.fn())
     service.onDataChanged('/tags', vi.fn())
 
     expect(onDataChangedBridge).toHaveBeenCalledTimes(1)
   })
 
   it('routes by exact endpoint match and always delivers an array', () => {
-    const topicsListener = vi.fn()
+    const sessionsListener = vi.fn()
     const tagsListener = vi.fn()
-    service.onDataChanged('/topics', topicsListener)
+    service.onDataChanged('/agent-sessions', sessionsListener)
     service.onDataChanged('/tags', tagsListener)
 
-    const effect: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'projection', entityIds: ['t1'] }
+    const effect: DataApiDataChangeEffect = { endpoint: '/agent-sessions', kind: 'projection', entityIds: ['s1'] }
     emit([effect])
 
-    expect(topicsListener).toHaveBeenCalledExactlyOnceWith([effect])
+    expect(sessionsListener).toHaveBeenCalledExactlyOnceWith([effect])
     expect(tagsListener).not.toHaveBeenCalled()
   })
 
   it('merges all matching entries of one notification into a single callback', () => {
     const listener = vi.fn()
-    service.onDataChanged(['/topics', '/topics/latest'], listener)
+    service.onDataChanged(['/agent-sessions', '/agent-sessions/latest'], listener)
 
-    const membership: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'membership', entityIds: ['t1'] }
-    const order: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'order', dimension: 'lastActivityAt' }
-    const latest: DataApiDataChangeEffect = { endpoint: '/topics/latest' }
+    const membership: DataApiDataChangeEffect = {
+      endpoint: '/agent-sessions',
+      kind: 'membership',
+      entityIds: ['s1']
+    }
+    const order: DataApiDataChangeEffect = {
+      endpoint: '/agent-sessions',
+      kind: 'order',
+      dimension: 'lastActivityAt'
+    }
+    const latest: DataApiDataChangeEffect = { endpoint: '/agent-sessions/latest' }
     const unrelated: DataApiDataChangeEffect = { endpoint: '/tags', kind: 'projection' }
     emit([membership, order, latest, unrelated])
 
@@ -77,10 +85,10 @@ describe('DataApiService.onDataChanged', () => {
 
   it('does not aggregate across notifications', () => {
     const listener = vi.fn()
-    service.onDataChanged('/topics', listener)
+    service.onDataChanged('/agent-sessions', listener)
 
-    const first: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'projection' }
-    const second: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'membership' }
+    const first: DataApiDataChangeEffect = { endpoint: '/agent-sessions', kind: 'projection' }
+    const second: DataApiDataChangeEffect = { endpoint: '/agent-sessions', kind: 'membership' }
     emit([first])
     emit([second])
 
@@ -92,10 +100,10 @@ describe('DataApiService.onDataChanged', () => {
   it('accepts a single endpoint and an endpoint array equivalently', () => {
     const single = vi.fn()
     const asArray = vi.fn()
-    service.onDataChanged('/topics', single)
-    service.onDataChanged(['/topics'], asArray)
+    service.onDataChanged('/agent-sessions', single)
+    service.onDataChanged(['/agent-sessions'], asArray)
 
-    const effect: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'projection' }
+    const effect: DataApiDataChangeEffect = { endpoint: '/agent-sessions', kind: 'projection' }
     emit([effect])
 
     expect(single).toHaveBeenCalledExactlyOnceWith([effect])
@@ -104,9 +112,9 @@ describe('DataApiService.onDataChanged', () => {
 
   it('does not double-deliver for a duplicated endpoint within one subscription', () => {
     const listener = vi.fn()
-    service.onDataChanged(['/topics', '/topics'], listener)
+    service.onDataChanged(['/agent-sessions', '/agent-sessions'], listener)
 
-    const effect: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'projection' }
+    const effect: DataApiDataChangeEffect = { endpoint: '/agent-sessions', kind: 'projection' }
     emit([effect])
 
     expect(listener).toHaveBeenCalledExactlyOnceWith([effect])
@@ -114,11 +122,11 @@ describe('DataApiService.onDataChanged', () => {
 
   it('keeps registrations of the same listener function independent', () => {
     const listener = vi.fn()
-    const unsubscribeFirst = service.onDataChanged('/topics', listener)
-    service.onDataChanged('/topics', listener)
+    const unsubscribeFirst = service.onDataChanged('/agent-sessions', listener)
+    service.onDataChanged('/agent-sessions', listener)
 
     unsubscribeFirst()
-    const effect: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'projection' }
+    const effect: DataApiDataChangeEffect = { endpoint: '/agent-sessions', kind: 'projection' }
     emit([effect])
 
     // The second registration must survive the first registration's unsubscribe.
@@ -127,12 +135,12 @@ describe('DataApiService.onDataChanged', () => {
 
   it('is not affected by the caller mutating its endpoints array after subscribing', () => {
     const listener = vi.fn()
-    const endpoints: GetMethodApiPaths[] = ['/topics']
+    const endpoints: GetMethodApiPaths[] = ['/agent-sessions']
     const unsubscribe = service.onDataChanged(endpoints, listener)
     endpoints.length = 0
 
     unsubscribe()
-    emit([{ endpoint: '/topics', kind: 'projection' }])
+    emit([{ endpoint: '/agent-sessions', kind: 'projection' }])
 
     expect(listener).not.toHaveBeenCalled()
   })
@@ -140,11 +148,11 @@ describe('DataApiService.onDataChanged', () => {
   it('stops delivering after unsubscribe without affecting other subscribers', () => {
     const unsubscribed = vi.fn()
     const remaining = vi.fn()
-    const unsubscribe = service.onDataChanged('/topics', unsubscribed)
-    service.onDataChanged('/topics', remaining)
+    const unsubscribe = service.onDataChanged('/agent-sessions', unsubscribed)
+    service.onDataChanged('/agent-sessions', remaining)
 
     unsubscribe()
-    const effect: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'projection' }
+    const effect: DataApiDataChangeEffect = { endpoint: '/agent-sessions', kind: 'projection' }
     emit([effect])
 
     expect(unsubscribed).not.toHaveBeenCalled()
@@ -156,10 +164,10 @@ describe('DataApiService.onDataChanged', () => {
       throw new Error('bad consumer')
     })
     const good = vi.fn()
-    service.onDataChanged('/topics', bad)
-    service.onDataChanged('/topics', good)
+    service.onDataChanged('/agent-sessions', bad)
+    service.onDataChanged('/agent-sessions', good)
 
-    const effect: DataApiDataChangeEffect = { endpoint: '/topics', kind: 'projection' }
+    const effect: DataApiDataChangeEffect = { endpoint: '/agent-sessions', kind: 'projection' }
     expect(() => emit([effect])).not.toThrow()
 
     expect(good).toHaveBeenCalledExactlyOnceWith([effect])

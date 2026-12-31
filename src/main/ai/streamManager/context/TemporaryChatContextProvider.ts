@@ -1,20 +1,21 @@
 /**
- * In-memory temporary topics — append-only, no tree, no siblings.
- * Routing is state-based (`hasTopic`): after `persist()`, the topic
- * moves out of the in-memory map and the persistent provider takes over.
+ * In-memory temporary topics — append-only, no tree, no siblings, strictly ephemeral.
  */
 
 import { v7 as uuidv7 } from 'uuid'
 
-import { assistantDataService } from '@data/services/AssistantService'
+import { application } from '@application'
+import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
-import { resolveContextSettings } from '@main/ai/contextBuild/resolveContextSettings'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
+import { resolveAgentInferenceOverrides } from '@main/ai/runtime/agentConfigurationRuntime'
+import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { toContentRole } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
+import { resolveEffectiveContextSettings } from '@shared/utils/contextSettings'
 
 import type { AiStreamRequest } from '../../types'
 import { PersistenceListener } from '../listeners/PersistenceListener'
@@ -23,7 +24,20 @@ import type { CherryUIMessage, StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
 import { omitEmptyPausedTurns } from './emptyPausedTurns'
-import { resolveAssistantModelId, resolveModels } from './modelResolution'
+import { resolveModels } from './modelResolution'
+
+function resolveTemporaryAgentModelId(agent: AgentEntity): UniqueModelId {
+  if (agent.model) return agent.model
+  const defaultModelId = application.get('PreferenceService').get('chat.default_model_id') as UniqueModelId | null
+  if (!defaultModelId) throw new Error(`No model configured for agent ${agent.id}`)
+  return defaultModelId
+}
+
+function resolveTemporaryDefaultModelId(): UniqueModelId {
+  const defaultModelId = application.get('PreferenceService').get('chat.default_model_id') as UniqueModelId | null
+  if (!defaultModelId) throw new Error('No default model configured for temporary topic')
+  return defaultModelId
+}
 
 const logger = loggerService.withContext('TemporaryChatContextProvider')
 
@@ -64,11 +78,14 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
     const topic = temporaryChatService.getTopic(req.topicId)
     if (!topic) throw new Error(`Temporary topic not found: ${req.topicId}`)
 
+    const agent = topic.agentId ? agentService.getAgent(topic.agentId) : null
+    if (topic.agentId && !agent) {
+      throw new Error(`Agent not found for temporary topic: ${topic.agentId}`)
+    }
     const selectedModelId = req.mentionedModelIds?.[0]
-    const { assistantId, defaultModelId } =
-      !topic.assistantId && selectedModelId
-        ? { assistantId: undefined, defaultModelId: selectedModelId }
-        : resolveAssistantModelId(topic.assistantId)
+    const assistantId = agent?.id
+    const defaultModelId =
+      selectedModelId ?? (agent ? resolveTemporaryAgentModelId(agent) : resolveTemporaryDefaultModelId())
 
     let resolveWith: UniqueModelId[] | undefined
     if (req.mentionedModelIds?.length) {
@@ -84,14 +101,12 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
     const model = models[0]
     const { modelId: rawModelId, providerId } = parseUniqueModelId(model.id)
     const modelSnap = { id: model.apiModelId ?? rawModelId, name: model.name, provider: providerId }
-    // The assistant owns the model — snapshot it (model nested) onto the assistant reply.
-    const assistant = assistantId ? assistantDataService.getById(assistantId) : undefined
-    const messageSnapshot = assistant
+    const messageSnapshot = agent
       ? {
-          id: assistant.id,
-          name: assistant.name,
-          emoji: assistant.emoji,
-          ...(assistant.avatarFileId ? { avatarFileId: assistant.avatarFileId } : {}),
+          id: agent.id,
+          name: agent.name,
+          ...(agent.configuration?.avatar ? { emoji: agent.configuration.avatar } : {}),
+          ...(agent.avatarFileId ? { avatarFileId: agent.avatarFileId } : {}),
           model: modelSnap
         }
       : undefined
@@ -106,10 +121,10 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
 
     // Same scope rule as the persistent provider, and likewise independent of
     // the `enabled` kill-switch, which owns the overflow policy instead.
-    const contextSettings = resolveContextSettings({
-      globals: resolveGlobalContextSettings(),
-      assistant: assistant?.settings?.contextSettings
-    })
+    const contextSettings = resolveEffectiveContextSettings(
+      resolveGlobalContextSettings(),
+      agent?.configuration?.context_settings
+    )
     const history: CherryUIMessage[] = omitEmptyPausedTurns(
       temporaryChatService.listMessages(req.topicId, contextSettings.maxMessages)
     ).map((m) => ({
@@ -130,6 +145,25 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       })
     ]
 
+    const oneShot = req.trigger === 'submit-message' && req.oneShot === true
+    const reasoningEffort =
+      (req.trigger === 'submit-message' ? req.reasoningEffort : undefined) ?? agent?.configuration?.reasoning_effort
+    const serviceTier =
+      (req.trigger === 'submit-message' ? req.serviceTier : undefined) ?? agent?.configuration?.service_tier
+
+    const runtime = agent
+      ? (() => {
+          const agentOverrides = resolveAgentInferenceOverrides(agent.configuration)
+          const effectiveLanguage = getEffectiveAgentLanguage(agent)
+          return {
+            kind: 'ephemeral-pi-durable' as const,
+            ...(agent.instructions ? { instructions: agent.instructions } : {}),
+            ...agentOverrides,
+            ...(effectiveLanguage !== null ? { effectiveLanguage } : {})
+          }
+        })()
+      : { kind: 'ephemeral-pi-durable' as const }
+
     const streamRequest: AiStreamRequest = {
       conversation: { id: req.topicId, topicId: req.topicId },
       trigger: 'submit-message',
@@ -137,11 +171,11 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       uniqueModelId: model.id,
       messageId,
       messages: history,
-      knowledgeBaseIds: getKnowledgeBaseIdsFromParts(req.userMessageParts),
-      reasoningEffort: req.trigger === 'submit-message' ? req.reasoningEffort : undefined,
-      serviceTier: req.trigger === 'submit-message' ? req.serviceTier : undefined,
+      reasoningEffort,
+      serviceTier,
       ...(req.trigger === 'submit-message' && req.fastMode ? { fastMode: true } : {}),
-      ...(req.trigger === 'submit-message' && req.oneShot ? { oneShot: true } : {})
+      ...(oneShot ? { oneShot: true } : {}),
+      runtime
     }
 
     temporaryChatService.retainAvatar(req.topicId, messageSnapshot?.avatarFileId)

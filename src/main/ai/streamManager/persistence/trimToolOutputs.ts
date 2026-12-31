@@ -24,7 +24,6 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
-import { resolveContextSettings } from '@main/ai/contextBuild/resolveContextSettings'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
 import {
   externalizeToolOutputMediaInParts,
@@ -44,6 +43,7 @@ import {
 } from '@shared/ai/transport'
 import type { ContextSettingsOverride } from '@shared/data/types/contextSettings'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { resolveEffectiveContextSettings } from '@shared/utils/contextSettings'
 
 const logger = loggerService.withContext('TrimToolOutputs')
 
@@ -118,7 +118,7 @@ export async function trimOversizedToolOutputs(
   // Same layering as the in-flight middleware's gate (`contextBuild.ts`):
   // persist-time globals + the turn's assistant override snapshot, so both
   // lanes trim at the same effective threshold.
-  const settings = resolveContextSettings({ globals: resolveGlobalContextSettings(), assistant: assistantOverride })
+  const settings = resolveEffectiveContextSettings(resolveGlobalContextSettings(), assistantOverride)
   if (!settings.enabled) return mediaExternalized
   const threshold = settings.truncateThreshold
 

@@ -12,9 +12,7 @@ import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import {
   CREATE_AGENT_TOOL_DESCRIPTION,
-  CREATE_ASSISTANT_TOOL_DESCRIPTION,
   createAgentFromTool,
-  createAssistantFromTool,
   toolOutput,
   updateAgentFromTool
 } from '@main/ai/agents/agentConfigTool'
@@ -28,13 +26,12 @@ import {
 import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
 import {
   CreateAgentToolInputSchema,
-  CreateAssistantToolInputSchema,
   UpdateAgentToolInputSchema
 } from '@main/services/plugins/builtin/workspace/agentConfigToolSchemas'
 import { isAppToolEnabled, isWorkspaceHostToolEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { readTailLines } from '@main/utils/file'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
-import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
+import { AgentConfigToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorRunTier } from '@shared/types/doctor'
@@ -701,19 +698,6 @@ ${Object.values(APPLY_SETTING_REGISTRY)
       },
       async (args) => {
         return toolOutput(await createAgentFromTool(args, { fallbackModel: defaultModel }))
-      }
-    ),
-  create_assistant: (server, defaultModel) =>
-    server.registerTool(
-      'create_assistant',
-      {
-        title: 'Create assistant',
-        description: CREATE_ASSISTANT_TOOL_DESCRIPTION,
-        inputSchema: CreateAssistantToolInputSchema,
-        outputSchema: AssistantCreateToolOutputSchema
-      },
-      async (args) => {
-        return toolOutput(createAssistantFromTool(args, { fallbackModel: defaultModel }))
       }
     ),
   update_agent: (server) =>

@@ -1,0 +1,233 @@
+{
+  "name": "@cherrystudio/model-runtime",
+  "version": "0.1.0",
+  "description": "Portable pure model and provider request runtime for Cherry Studio Desktop and Mobile",
+  "license": "MIT",
+  "author": "Cherry Studio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/model-runtime"
+  },
+  "files": [
+    "dist/**/*",
+    "LICENSE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "dist/index.cjs",
+  "module": "dist/index.mjs",
+  "types": "dist/index.d.cts",
+  "exports": {
+    ".": {
+      "react-native": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      },
+      "default": "./dist/index.mjs"
+    },
+    "./host": {
+      "react-native": {
+        "types": "./dist/host.d.mts",
+        "default": "./dist/host.mjs"
+      },
+      "import": {
+        "types": "./dist/host.d.mts",
+        "default": "./dist/host.mjs"
+      },
+      "require": {
+        "types": "./dist/host.d.cts",
+        "default": "./dist/host.cjs"
+      },
+      "default": "./dist/host.mjs"
+    },
+    "./errors": {
+      "react-native": {
+        "types": "./dist/errors.d.mts",
+        "default": "./dist/errors.mjs"
+      },
+      "import": {
+        "types": "./dist/errors.d.mts",
+        "default": "./dist/errors.mjs"
+      },
+      "require": {
+        "types": "./dist/errors.d.cts",
+        "default": "./dist/errors.cjs"
+      },
+      "default": "./dist/errors.mjs"
+    },
+    "./usage": {
+      "react-native": {
+        "types": "./dist/usage.d.mts",
+        "default": "./dist/usage.mjs"
+      },
+      "import": {
+        "types": "./dist/usage.d.mts",
+        "default": "./dist/usage.mjs"
+      },
+      "require": {
+        "types": "./dist/usage.d.cts",
+        "default": "./dist/usage.cjs"
+      },
+      "default": "./dist/usage.mjs"
+    },
+    "./tools": {
+      "react-native": {
+        "types": "./dist/tools.d.mts",
+        "default": "./dist/tools.mjs"
+      },
+      "import": {
+        "types": "./dist/tools.d.mts",
+        "default": "./dist/tools.mjs"
+      },
+      "require": {
+        "types": "./dist/tools.d.cts",
+        "default": "./dist/tools.cjs"
+      },
+      "default": "./dist/tools.mjs"
+    },
+    "./wire": {
+      "react-native": {
+        "types": "./dist/wire.d.mts",
+        "default": "./dist/wire.mjs"
+      },
+      "import": {
+        "types": "./dist/wire.d.mts",
+        "default": "./dist/wire.mjs"
+      },
+      "require": {
+        "types": "./dist/wire.d.cts",
+        "default": "./dist/wire.cjs"
+      },
+      "default": "./dist/wire.mjs"
+    },
+    "./middlewares": {
+      "react-native": {
+        "types": "./dist/middlewares.d.mts",
+        "default": "./dist/middlewares.mjs"
+      },
+      "import": {
+        "types": "./dist/middlewares.d.mts",
+        "default": "./dist/middlewares.mjs"
+      },
+      "require": {
+        "types": "./dist/middlewares.d.cts",
+        "default": "./dist/middlewares.cjs"
+      },
+      "default": "./dist/middlewares.mjs"
+    },
+    "./providers": {
+      "react-native": {
+        "types": "./dist/providers.d.mts",
+        "default": "./dist/providers.mjs"
+      },
+      "import": {
+        "types": "./dist/providers.d.mts",
+        "default": "./dist/providers.mjs"
+      },
+      "require": {
+        "types": "./dist/providers.d.cts",
+        "default": "./dist/providers.cjs"
+      },
+      "default": "./dist/providers.mjs"
+    },
+    "./types": {
+      "react-native": {
+        "types": "./dist/types.d.mts",
+        "default": "./dist/types.mjs"
+      },
+      "import": {
+        "types": "./dist/types.d.mts",
+        "default": "./dist/types.mjs"
+      },
+      "require": {
+        "types": "./dist/types.d.cts",
+        "default": "./dist/types.cjs"
+      },
+      "default": "./dist/types.mjs"
+    },
+    "./retry": {
+      "react-native": {
+        "types": "./dist/retry.d.mts",
+        "default": "./dist/retry.mjs"
+      },
+      "import": {
+        "types": "./dist/retry.d.mts",
+        "default": "./dist/retry.mjs"
+      },
+      "require": {
+        "types": "./dist/retry.d.cts",
+        "default": "./dist/retry.cjs"
+      },
+      "default": "./dist/retry.mjs"
+    },
+    "./runtime": {
+      "react-native": {
+        "types": "./dist/runtime.d.mts",
+        "default": "./dist/runtime.mjs"
+      },
+      "import": {
+        "types": "./dist/runtime.d.mts",
+        "default": "./dist/runtime.mjs"
+      },
+      "require": {
+        "types": "./dist/runtime.d.cts",
+        "default": "./dist/runtime.cjs"
+      },
+      "default": "./dist/runtime.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check:migration": "node scripts/check-migration.mjs",
+    "clean": "rm -rf dist",
+    "prepack": "pnpm build",
+    "test": "vitest run",
+    "test:package": "pnpm typecheck && pnpm build && pnpm check:boundaries",
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/model-runtime/tsconfig.json"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "^3.0.125",
+    "@ai-sdk/azure": "^3.0.116",
+    "@ai-sdk/deepseek": "2.0.79",
+    "@ai-sdk/gateway": "^3.0.104",
+    "@ai-sdk/google": "3.0.146",
+    "@ai-sdk/openai": "^3.0.137",
+    "@ai-sdk/openai-compatible": "^2.0.72",
+    "@ai-sdk/provider": "^3.0.15",
+    "@ai-sdk/provider-utils": "^4.0.48",
+    "@ai-sdk/xai": "^3.0.126",
+    "@cherrystudio/ai-sdk-provider": "workspace:*",
+    "@cherrystudio/provider-registry": "workspace:*",
+    "@openrouter/ai-sdk-provider": "^2.10.0",
+    "ai-retry": "^1.11.0",
+    "ollama-ai-provider-v2": "3.3.1",
+    "tokenx": "^1.1.0",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.4",
+    "ai": "6.0.185",
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "ai": "^6.0.116"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

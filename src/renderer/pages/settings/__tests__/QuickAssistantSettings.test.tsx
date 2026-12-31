@@ -12,8 +12,8 @@ import QuickAssistantSettings from '../QuickAssistantSettings'
 
 const assistantState = vi.hoisted(() => ({
   assistants: [
-    { id: 'assistant-1', name: 'Assistant 1' },
-    { id: 'assistant-2', name: 'Assistant 2' }
+    { id: 'assistant-1', name: 'Assistant 1', type: 'pi-durable' as const },
+    { id: 'assistant-2', name: 'Assistant 2', type: 'pi-durable' as const }
   ],
   hasLoaded: true
 }))
@@ -108,10 +108,10 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 })
 
-vi.mock('@renderer/hooks/useAssistant', () => ({
-  useAssistants: () => ({
-    assistants: assistantState.assistants,
-    hasLoaded: assistantState.hasLoaded
+vi.mock('@renderer/hooks/agent/useAgent', () => ({
+  useAgents: () => ({
+    agents: assistantState.assistants,
+    isLoading: !assistantState.hasLoaded
   })
 }))
 
@@ -154,8 +154,8 @@ describe('QuickAssistantSettings', () => {
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('feature.quick_assistant.enabled', true)
     assistantState.assistants = [
-      { id: 'assistant-1', name: 'Assistant 1' },
-      { id: 'assistant-2', name: 'Assistant 2' }
+      { id: 'assistant-1', name: 'Assistant 1', type: 'pi-durable' },
+      { id: 'assistant-2', name: 'Assistant 2', type: 'pi-durable' }
     ]
     assistantState.hasLoaded = true
     modelState.defaultModel = undefined
@@ -193,7 +193,7 @@ describe('QuickAssistantSettings', () => {
 
     expect(screen.getByRole('radio', { name: 'settings.models.use_assistant' })).toHaveAttribute('aria-checked', 'true')
 
-    assistantState.assistants = [{ id: 'assistant-2', name: 'Assistant 2' }]
+    assistantState.assistants = [{ id: 'assistant-2', name: 'Assistant 2', type: 'pi-durable' }]
     rerender(<QuickAssistantSettings />)
 
     expect(screen.getByRole('radio', { name: 'settings.models.use_model' })).toHaveAttribute('aria-checked', 'true')
@@ -233,5 +233,19 @@ describe('QuickAssistantSettings', () => {
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.quick_assistant.assistant_id')).toBe('assistant-2')
     })
     expect(screen.queryByTestId('assistant-popover')).not.toBeInTheDocument()
+  })
+
+  it('excludes local CLI agents from the quick assistant selector', () => {
+    assistantState.assistants = [
+      { id: 'assistant-1', name: 'Assistant 1', type: 'pi-durable' },
+      { id: 'local-1', name: 'Claude CLI', type: 'local' as 'pi-durable' }
+    ]
+    MockUsePreferenceUtils.setPreferenceValue('feature.quick_assistant.assistant_id', 'assistant-1')
+    render(<QuickAssistantSettings />)
+
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    const popover = screen.getByTestId('assistant-popover')
+    expect(within(popover).getByRole('button', { name: /Assistant 1/ })).toBeInTheDocument()
+    expect(within(popover).queryByRole('button', { name: /Claude CLI/ })).not.toBeInTheDocument()
   })
 })

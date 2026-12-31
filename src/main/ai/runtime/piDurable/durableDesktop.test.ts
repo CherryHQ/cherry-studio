@@ -32,7 +32,6 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { assistantDataService } from '@data/services/AssistantService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
@@ -479,12 +478,12 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         const prompt = JSON.stringify(messages)
         const named = [...prompt.matchAll(/await tools\.(mcp__\w+)\(/g)].map((match) => match[1])
         const find = (suffix: string) => named.find((name) => name.endsWith(suffix))
-        const create = find('__assistant_create')
+        const create = find('__agent_create')
         const update = find('__config_update')
-        if (!create || !update || !find('__agent_create')) return fauxAssistantMessage('No call form in the prompt.')
+        if (!create || !update) return fauxAssistantMessage('No call form in the prompt.')
         const code = [
           `for (const name of ${JSON.stringify(named)}) if (!(await describeTool(name))) throw new Error('unknown ' + name)`,
-          `await tools.${create}({ name: '翻译小助手', prompt: 'Translate Chinese into idiomatic English.' })`,
+          `await tools.${create}({ name: '翻译小助手', instructions: 'Translate Chinese into idiomatic English.' })`,
           `await tools.${update}({ description: 'Writes weekly reports' })`
         ].join('\n')
         return fauxAssistantMessage(fauxToolCall('codemode', { code }), { stopReason: 'toolUse' })
@@ -526,9 +525,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         .flatMap((entry) => entry.model ?? [])
         .find((message) => message.role === 'toolResult' && message.toolName === 'codemode')
       expect(result, 'the model made no codemode call').toMatchObject({ isError: false })
-      expect(assistantDataService.list({ page: 1, limit: 100 }).items.map((assistant) => assistant.name)).toContain(
-        '翻译小助手'
-      )
+      expect(agentService.listAgents().agents.map((created) => created.name)).toContain('翻译小助手')
       expect(agentService.getAgent(agent.id)?.description).toBe('Writes weekly reports')
     } finally {
       await native.close(BACKGROUND_CONTEXT)
@@ -843,6 +840,155 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(syncSpy).toHaveBeenCalledTimes(2)
     } finally {
       await desktop.close()
+    }
+  })
+
+  it('wires maxTurns and compaction settings from unified agent configuration and clears when unset', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.enabled', true)
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.enabled', true)
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.threshold_percent', 80)
+
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const configured = agentService.createAgentWithId('configured-durable', {
+      type: 'pi-durable',
+      name: 'Configured',
+      model: MODEL,
+      configuration: {
+        enable_max_tool_calls: true,
+        max_tool_calls: 7,
+        context_settings: {
+          compress: { thresholdPercent: 75 }
+        }
+      }
+    })
+    const configuredSession = agentSessionService.create({
+      agentId: configured.id,
+      name: 'Configured Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const configuredDesktop = await prepareDurableDesktop({
+      sessionId: configuredSession.id,
+      agentId: configured.id,
+      modelId: MODEL
+    })
+    try {
+      expect(configuredDesktop.agentConfig.maxTurns).toBe(7)
+      // DEFAULT_AGENT_CONTEXT_WINDOW is 256_000 -> 25% reserveTokens = 64_000
+      expect(configuredDesktop.agentConfig.compaction).toEqual({
+        enabled: true,
+        reserveTokens: 64_000
+      })
+      expect(configuredDesktop.childAgentConfig.maxTurns).toBeUndefined()
+      expect(configuredDesktop.childAgentConfig.compaction).toBeUndefined()
+    } finally {
+      await configuredDesktop.close()
+    }
+
+    const plain = agentService.createAgentWithId('unconfigured-durable', {
+      type: 'pi-durable',
+      name: 'Plain',
+      model: MODEL,
+      configuration: {}
+    })
+    const plainSession = agentSessionService.create({
+      agentId: plain.id,
+      name: 'Plain Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const plainDesktop = await prepareDurableDesktop({
+      sessionId: plainSession.id,
+      agentId: plain.id,
+      modelId: MODEL
+    })
+    try {
+      expect(plainDesktop.agentConfig.maxTurns).toBeNull()
+      expect(plainDesktop.agentConfig.compaction).toBeNull()
+    } finally {
+      await plainDesktop.close()
+    }
+  })
+
+  it('mounts active non-browser MCP tools deferred behind tool_search when mcp_mode is auto and omits them when disabled', async () => {
+    const activeServer = mcpServerService.create({ name: 'Auto Server', isActive: true })
+    const inactiveServer = mcpServerService.create({ name: 'Inactive Server', isActive: false })
+    catalogTools = [
+      {
+        id: buildMcpToolWireId({ serverId: activeServer.id, serverName: activeServer.name, toolName: 'auto_tool' }),
+        name: 'auto_tool',
+        serverId: activeServer.id,
+        serverName: activeServer.name,
+        type: 'mcp',
+        inputSchema: { type: 'object', properties: {} }
+      },
+      {
+        id: buildMcpToolWireId({
+          serverId: inactiveServer.id,
+          serverName: inactiveServer.name,
+          toolName: 'inactive_tool'
+        }),
+        name: 'inactive_tool',
+        serverId: inactiveServer.id,
+        serverName: inactiveServer.name,
+        type: 'mcp',
+        inputSchema: { type: 'object', properties: {} }
+      }
+    ]
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+
+    const autoAgent = agentService.createAgentWithId('mcp-auto-agent', {
+      type: 'pi-durable',
+      name: 'Auto MCP Agent',
+      model: MODEL,
+      mcps: [],
+      configuration: { mcp_mode: 'auto' }
+    })
+    const autoSession = agentSessionService.create({
+      agentId: autoAgent.id,
+      name: 'Auto MCP Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const autoDesktop = await prepareDurableDesktop({
+      sessionId: autoSession.id,
+      agentId: autoAgent.id,
+      modelId: MODEL
+    })
+    try {
+      const autoToolName = buildPiMcpToolName(activeServer.id, 'auto_tool')
+      const inactiveToolName = buildPiMcpToolName(inactiveServer.id, 'inactive_tool')
+      const registered = autoDesktop.mcp.extension.tools ?? []
+      expect(registered.find((t) => t.name === autoToolName)).toMatchObject({ deferred: true })
+      expect(registered.find((t) => t.name === inactiveToolName)).toBeUndefined()
+      expect(
+        (Array.isArray(autoDesktop.agentConfig.extensions) ? autoDesktop.agentConfig.extensions : []).flatMap((ext) =>
+          (ext.tools ?? []).map((t) => t.name)
+        )
+      ).toContain('tool_search')
+    } finally {
+      await autoDesktop.close()
+    }
+
+    const disabledAgent = agentService.createAgentWithId('mcp-disabled-agent', {
+      type: 'pi-durable',
+      name: 'Disabled MCP Agent',
+      model: MODEL,
+      mcps: [activeServer.id],
+      configuration: { mcp_mode: 'disabled' }
+    })
+    const disabledSession = agentSessionService.create({
+      agentId: disabledAgent.id,
+      name: 'Disabled MCP Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const disabledDesktop = await prepareDurableDesktop({
+      sessionId: disabledSession.id,
+      agentId: disabledAgent.id,
+      modelId: MODEL
+    })
+    try {
+      const autoToolName = buildPiMcpToolName(activeServer.id, 'auto_tool')
+      expect((disabledDesktop.mcp.extension.tools ?? []).find((t) => t.name === autoToolName)).toBeUndefined()
+    } finally {
+      await disabledDesktop.close()
     }
   })
 })

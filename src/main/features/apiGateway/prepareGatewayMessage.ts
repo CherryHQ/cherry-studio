@@ -3,6 +3,7 @@ import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import type { AsInProcessChat } from '@main/ai/AiService'
 import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import {
   resolveAiSdkProviderId,
@@ -10,7 +11,7 @@ import {
   resolveEndpointProviderOptionsKey
 } from '@main/ai/provider/endpoint'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
-import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
+import type { AiStreamRequest, CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
 import { isCodexProviderId } from '@shared/data/presets/codex'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
@@ -298,18 +299,25 @@ export async function prepareGatewayMessage(
   }
 }
 
-export function gatewayPromptOptions(
+export function buildGatewayStreamRequest(
   request: Awaited<ReturnType<typeof prepareGatewayMessage>>,
   usageContext: InProcessUsageContext | undefined,
+  streamId: string,
+  signal: AbortSignal,
   idleTimeoutMs = request.idleTimeoutMs ?? GATEWAY_STREAM_IDLE_TIMEOUT_MS
-) {
+): AsInProcessChat<AiStreamRequest> {
   return {
     ...request.turnOptions,
+    conversation: {
+      id: request.conversationId ?? usageContext?.agentSessionId ?? streamId,
+      topicId: streamId
+    },
+    trigger: 'submit-message',
     uniqueModelId: request.uniqueModelId,
-    resolvedModel: request.resolvedModel,
+    ...(request.resolvedModel ? { resolvedModel: request.resolvedModel } : {}),
     messages: request.messages,
     callOverrides: request.callOverrides,
-    contextOwner: 'caller' as const,
+    contextOwner: 'caller',
     ...(request.adapterOptions.captureReplay && { replayProviderState: true }),
     ...(request.internal && request.agentSessionId && { repairRejectedRequest: true }),
     ...(request.allowCallerFallbacks && { allowCallerFallbacks: true }),
@@ -317,11 +325,13 @@ export function gatewayPromptOptions(
     ...(request.agentSessionId
       ? {
           verifiedAgentSessionId: request.agentSessionId,
-          conversationId: request.conversationId,
           tokenUsageSource: 'agent' as const
         }
       : {}),
-    idleTimeoutMs,
-    maxRetries: request.maxRetries ?? (0 as const)
+    requestOptions: {
+      timeout: idleTimeoutMs,
+      maxRetries: request.maxRetries ?? 0,
+      signal
+    }
   }
 }

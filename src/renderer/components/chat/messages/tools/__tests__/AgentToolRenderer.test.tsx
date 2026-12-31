@@ -1,4 +1,3 @@
-import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -960,13 +959,6 @@ describe('AgentExecutionTimeline', () => {
       summary: ['System Prompt: Review the diff.', 'Model: Other Model', 'Permission mode: Ask Before Acting'],
       highlights: ['Other Model', 'Ask Before Acting']
     }
-    const createdAssistant = {
-      ...createdAgent,
-      kind: 'assistant',
-      agentId: undefined,
-      assistantId: 'assistant-created',
-      name: 'Translator'
-    }
 
     it('shows a new Agent as an Agent, with its highlighted settings instead of the full summary', () => {
       render(<ToolPartRenderer view={configToolResponse('assistant', 'create_agent', structured(createdAgent))} />)
@@ -979,16 +971,6 @@ describe('AgentExecutionTimeline', () => {
       expect(within(card).getByText('Other Model · Ask Before Acting')).toBeInTheDocument()
       expect(within(card).queryByText('System Prompt: Review the diff.')).not.toBeInTheDocument()
       expect(within(card).queryByText('Updated')).not.toBeInTheDocument()
-    })
-
-    it('shows a new Assistant as an Assistant', () => {
-      render(
-        <ToolPartRenderer view={configToolResponse('cherry-tools', 'assistant_create', structured(createdAssistant))} />
-      )
-
-      const card = screen.getByTestId('resource-identity-card')
-      expect(within(card).getByText('Assistant')).toBeInTheDocument()
-      expect(within(card).queryByText('Agent')).not.toBeInTheDocument()
     })
 
     // A create result saved before the tools reported highlights must still show what was set.
@@ -1076,28 +1058,6 @@ describe('AgentExecutionTimeline', () => {
       selection.mockRestore()
 
       expect(navigateToRoute).not.toHaveBeenCalled()
-    })
-
-    // The chat page renders nothing for a bare `?assistantId=` entry, so the card must land on a topic.
-    it.each([
-      ['an empty topic for a created Assistant without one', null, 'topic-placeholder'],
-      ["a created Assistant's latest topic", { id: 'topic-latest' }, 'topic-latest']
-    ])('opens %s', async (_name, latest, topicId) => {
-      const user = userEvent.setup()
-      const navigateToRoute = vi.fn()
-      mockMessageListActions.mockReturnValue({ navigateToRoute })
-      MockDataApiUtils.setCustomResponse('/topics/latest', 'GET', { topic: latest })
-      MockDataApiUtils.setCustomResponse('/topics/reusable-placeholder', 'POST', {
-        topic: { id: 'topic-placeholder' },
-        created: true
-      })
-      render(
-        <ToolPartRenderer view={configToolResponse('cherry-tools', 'assistant_create', structured(createdAssistant))} />
-      )
-
-      await user.click(screen.getByRole('button', { name: 'Start conversation: Translator' }))
-
-      await waitFor(() => expect(navigateToRoute).toHaveBeenCalledWith({ path: '/app/chat', query: { topicId } }))
     })
 
     it('opens the edit dialog for the changed resource without also navigating', async () => {

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import { agentRequestSchemas } from '@shared/ipc/schemas/agent'
-import { assistantRequestSchemas } from '@shared/ipc/schemas/assistant'
 import { CherryIpColorIdSchema, CherryIpOutfitIdSchema } from '@shared/ipc/schemas/entityImage'
 import {
   CHERRY_IP_AVATAR_PREFIX,
@@ -97,9 +96,8 @@ describe('cherryIpAvatar', () => {
     }
   })
 
-  it('validates agent.set_avatar and assistant.set_avatar IPC schemas for minimal-face preset payloads', () => {
+  it('validates agent.set_avatar IPC schema for minimal-face preset payloads', () => {
     const agentSchema = agentRequestSchemas['agent.set_avatar'].input
-    const assistantSchema = assistantRequestSchemas['assistant.set_avatar'].input
 
     expect(agentSchema.safeParse({ agentId: 'a1', avatar: { kind: 'preset', preset: 'sprout' } }).success).toBe(true)
     expect(
@@ -109,14 +107,5 @@ describe('cherryIpAvatar', () => {
       agentSchema.safeParse({ agentId: 'a1', avatar: { kind: 'preset', preset: 'whale', color: 'rainbow' } }).success
     ).toBe(false)
     expect(agentSchema.safeParse({ agentId: 'a1', avatar: { kind: 'preset', preset: 'not-real' } }).success).toBe(false)
-
-    const validAssistantId = '00000000-0000-4000-8000-000000000001'
-    expect(
-      assistantSchema.safeParse({ assistantId: validAssistantId, avatar: { kind: 'preset', preset: 'orbit' } }).success
-    ).toBe(true)
-    expect(
-      assistantSchema.safeParse({ assistantId: validAssistantId, avatar: { kind: 'preset', preset: 'invalid' } })
-        .success
-    ).toBe(false)
   })
 })

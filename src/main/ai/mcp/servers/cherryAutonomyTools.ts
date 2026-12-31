@@ -25,7 +25,7 @@ export interface AutonomyToolsContext {
   trustedNotifyChannels: readonly NotifyChannel[]
   /** Source-channel turns may explicitly select another live channel owned by this Agent. */
   allowAnyOwnedNotifyChannel: boolean
-  /** Offer `agent_create` and `assistant_create`; see the `createResources` Agent capability. */
+  /** Offer `agent_create`; see the `createResources` Agent capability. */
   resourceCreateEnabled?: boolean
   /** Offer `config_update`; built-in Agents cannot change these settings. */
   selfConfigEnabled?: boolean
@@ -88,14 +88,11 @@ async function cancelSessionMcpTask(
     return {
       isError: true,
       content: [
-        {
-          type: 'text',
-          text: JSON.stringify({ ok: false, error: `MCP task not found or already finished: ${args.task_id}` })
-        }
+        { type: 'text', text: JSON.stringify({ ok: false, error: `MCP task cannot be cancelled: ${args.task_id}` }) }
       ]
     }
   }
-  return { content: [{ type: 'text', text: JSON.stringify({ ok: true, taskId: args.task_id }) }] }
+  return { content: [{ type: 'text', text: JSON.stringify({ ok: true, task: cancelled }) }] }
 }
 
 export function registerMcpTasks(server: McpServer, ctx: AutonomyToolsContext): void {
@@ -103,7 +100,7 @@ export function registerMcpTasks(server: McpServer, ctx: AutonomyToolsContext): 
     MCP_TASK_LIST_TOOL_NAME,
     {
       title: 'List MCP tasks',
-      description: 'List background MCP tasks belonging to this Session.',
+      description: 'List background MCP tasks created during this Session.',
       inputSchema: McpTaskListInputSchema
     },
     (args) => {

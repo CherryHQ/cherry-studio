@@ -212,7 +212,7 @@ describe('previewAgentSystemPrompt', () => {
     )
 
     const config = block(preview, 'config_tools')?.text
-    expect(config).toContain('`mcp__workspace__assistant_create`')
+    expect(config).toContain('`mcp__workspace__config_update`')
     expect(config).toContain('`tool_search`')
     expect(config).not.toContain('permissionMode?')
     expect(block(preview, 'report_artifacts')?.text).not.toContain('`tool_search`')

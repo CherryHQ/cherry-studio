@@ -1,4 +1,3 @@
-import '@data/services/TopicService'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -20,11 +19,9 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionToolOutputTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
-import { agentSessionMessageFileRefTable, chatMessageFileRefTable } from '@data/db/schemas/fileRelations'
-import { topicTable } from '@data/db/schemas/topic'
+import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { fileEntryService } from '@data/services/FileEntryService'
-import { messageService } from '@data/services/MessageService'
 import { registerMcpToolResources, type McpToolResource } from '@main/ai/messages/mcpToolResources'
 import { resolveToolResultMediaCapabilities, routeToolResultMedia } from '@main/ai/messages/messageCapabilities'
 import { toModelMessages } from '@main/ai/messages/messageRules'
@@ -36,6 +33,7 @@ import { mcpResultToModelOutput } from '@main/ai/tools/adapters/aiSdk/mcp/utils'
 import { BaseService } from '@main/core/lifecycle'
 import { ENTRY_CLEANUP_GRACE_MS } from '@main/services/file/internal/entryCleanup'
 import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { type CherryMessagePart, toContentRole } from '@shared/data/types/message'
 
 const electronMocks = vi.hoisted(() => ({
@@ -452,63 +450,6 @@ describe('toolMediaStore', () => {
     expect(existsSync(blobPath)).toBe(false)
   })
 
-  it('reclaims externalized chat-message tool media blobs after message deletion and grace window', async () => {
-    dbh.db.insert(topicTable).values({ id: 'topic-gc', activeNodeId: null, orderKey: 'a0' }).run()
-    messageService.createRootMessageTx(dbh.db, 'topic-gc')
-
-    const pdfBytes = Buffer.from('%PDF-1.7-cleanup')
-    const parts = await externalizeToolOutputMediaInParts([
-      {
-        type: 'dynamic-tool',
-        toolCallId: 'call_chat_pdf',
-        toolName: 'mcp_fetch',
-        state: 'output-available',
-        input: {},
-        output: {
-          content: [
-            {
-              type: 'resource',
-              resource: { uri: 'memory://gc.pdf', mimeType: 'application/pdf', blob: pdfBytes.toString('base64') }
-            }
-          ]
-        }
-      }
-    ])
-    const [fileEntryId] = collectToolOutputMediaRefIds(parts)
-    const saved = messageService.create('topic-gc', { role: 'assistant', data: { parts }, status: 'success' })
-
-    const refs = dbh.db
-      .select()
-      .from(chatMessageFileRefTable)
-      .where(eq(chatMessageFileRefTable.sourceId, saved.id))
-      .all()
-    expect(refs.map((r) => [r.fileEntryId, r.role])).toEqual([[fileEntryId, 'tool_output']])
-
-    const blobPath = path.join(internalRoot, `${fileEntryId}.pdf`)
-    expect(existsSync(blobPath)).toBe(true)
-
-    dbh.db
-      .update(fileEntryTable)
-      .set({ createdAt: Date.now() - ENTRY_CLEANUP_GRACE_MS - 60_000 })
-      .where(eq(fileEntryTable.id, fileEntryId))
-      .run()
-
-    // Protected while chat_message_file_ref exists
-    expect(await fm.runEntryCleanup()).toMatchObject({ outcome: 'completed', deleted: 0 })
-    expect(existsSync(blobPath)).toBe(true)
-
-    // Deleting chat message cascades chat_message_file_ref -> next cleanup deletes DB row and .pdf blob
-    messageService.delete(saved.id)
-    expect(await fm.runEntryCleanup()).toMatchObject({
-      outcome: 'completed',
-      candidates: 1,
-      deleted: 1,
-      unlinkFailures: 0
-    })
-    expect(fileEntryService.findById(fileEntryId)).toBeNull()
-    expect(existsSync(blobPath)).toBe(false)
-  })
-
   it('externalizes early saveCompletedMessageParts offloads even when caller passes no live payload (Finding #1)', async () => {
     dbh.db
       .insert(agentWorkspaceTable)
@@ -802,12 +743,21 @@ describe('toolMediaStore', () => {
       await generateText({ model, messages, maxRetries: 0 })
     }
 
-    const topicId = 'topic-shot'
-    dbh.db.insert(topicTable).values({ id: topicId, activeNodeId: null, orderKey: 'a0' }).run()
-    messageService.createRootMessageTx(dbh.db, topicId)
+    const sessionId = 'session-shot'
+    const topicId = buildAgentSessionTopicId(sessionId)
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-shot', name: 'Workspace', path: '/tmp/ws-shot', type: 'user', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, workspaceId: 'ws-shot', name: 'Shot', orderKey: 'a0' })
+      .run()
     const question = { type: 'text', text: 'Take a screenshot' } as const
-    messageService.create(topicId, { role: 'user', data: { parts: [question] }, status: 'success' })
-    const assistant = messageService.create(topicId, { role: 'assistant', data: { parts: [] }, status: 'pending' })
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', data: { parts: [question] }, status: 'success' }
+    })
     const live = await convertToModelMessages(
       [
         { role: 'user', parts: [question] },
@@ -818,22 +768,26 @@ describe('toolMediaStore', () => {
     await send(routeToolResultMedia(live, caps, toolCaps), question.text)
 
     const parts = await trimOversizedToolOutputs([shot, { type: 'text', text: 'OK' }])
-    messageService.finalizeAssistantMessage(assistant.id, { data: { parts }, status: 'success' })
-    const followUp = 'What color was it?'
-    const next = messageService.create(topicId, {
-      role: 'user',
-      data: { parts: [{ type: 'text', text: followUp }] },
-      status: 'success'
+    const assistant = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'assistant', data: { parts }, status: 'success' }
     })
-    const history = messageService.getPathToNode(next.id).map(({ id, role, data }) => ({
-      id,
-      role: toContentRole(role),
-      parts: data.parts ?? []
-    }))
+    const followUp = 'What color was it?'
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: followUp }] }, status: 'success' }
+    })
+    const history = agentSessionMessageService
+      .listSessionMessages(sessionId, { limit: 10 })
+      .items.map(({ id, role, data }) => ({
+        id,
+        role: toContentRole(role),
+        parts: data.parts ?? []
+      }))
     const refs = dbh.db
       .select()
-      .from(chatMessageFileRefTable)
-      .where(eq(chatMessageFileRefTable.sourceId, assistant.id))
+      .from(agentSessionMessageFileRefTable)
+      .where(eq(agentSessionMessageFileRefTable.sourceId, assistant.id))
       .all()
     expect(refs).toMatchObject([{ role: 'tool_output', fileEntryId: expect.any(String) }])
     expect(history[1].parts[0]).toMatchObject({
@@ -1198,31 +1152,39 @@ describe('toolMediaStore', () => {
     const caps = { image: true, audio: false, video: false }
     const toolCaps = resolveToolResultMediaCapabilities(caps, 'openai')
 
-    const topicId = 'topic-moved-shot'
-    dbh.db.insert(topicTable).values({ id: topicId, activeNodeId: null, orderKey: 'a0' }).run()
-    messageService.createRootMessageTx(dbh.db, topicId)
-    messageService.create(topicId, {
-      role: 'user',
-      data: { parts: [{ type: 'text', text: 'Inspect chart' }] },
-      status: 'success'
+    const sessionId = 'session-moved-shot'
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-moved-shot', name: 'Workspace', path: '/tmp/ws-moved-shot', type: 'user', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, workspaceId: 'ws-moved-shot', name: 'Moved Shot', orderKey: 'a0' })
+      .run()
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Inspect chart' }] }, status: 'success' }
     })
-    const assistant = messageService.create(topicId, { role: 'assistant', data: { parts: [] }, status: 'pending' })
     const parts = await trimOversizedToolOutputs([shot, { type: 'text', text: 'Done' }])
-    messageService.finalizeAssistantMessage(assistant.id, { data: { parts }, status: 'success' })
-    const next = messageService.create(topicId, {
-      role: 'user',
-      data: { parts: [{ type: 'text', text: 'Explain the chart again' }] },
-      status: 'success'
+    const assistant = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'assistant', data: { parts }, status: 'success' }
     })
-    const history = messageService.getPathToNode(next.id).map(({ id, role, data }) => ({
-      id,
-      role: toContentRole(role),
-      parts: data.parts ?? []
-    }))
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Explain the chart again' }] }, status: 'success' }
+    })
+    const history = agentSessionMessageService
+      .listSessionMessages(sessionId, { limit: 10 })
+      .items.map(({ id, role, data }) => ({
+        id,
+        role: toContentRole(role),
+        parts: data.parts ?? []
+      }))
     const [{ fileEntryId }] = dbh.db
       .select()
-      .from(chatMessageFileRefTable)
-      .where(eq(chatMessageFileRefTable.sourceId, assistant.id))
+      .from(agentSessionMessageFileRefTable)
+      .where(eq(agentSessionMessageFileRefTable.sourceId, assistant.id))
       .all()
     const physicalPath = fm.getPhysicalPath(fileEntryId)
     const movedPath = path.join(tmp, 'moved-away.png')

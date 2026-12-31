@@ -5,7 +5,6 @@ import { type AiEventSchemas, aiRequestSchemas } from './ai'
 import { analyticsRequestSchemas } from './analytics'
 import { type ApiGatewayEventSchemas, apiGatewayRequestSchemas } from './apiGateway'
 import { type AppEventSchemas, appRequestSchemas } from './app'
-import { assistantRequestSchemas } from './assistant'
 import { type BackupEventSchemas, backupRequestSchemas } from './backup'
 import { type BinaryEventSchemas, binaryRequestSchemas } from './binary'
 import { type BrowserEventSchemas, browserRequestSchemas } from './browser'
@@ -115,7 +114,6 @@ export const ipcRequestSchemas = {
   ...pdfjsRequestSchemas,
   ...pluginRequestSchemas,
   ...printRequestSchemas,
-  ...assistantRequestSchemas,
   ...profileRequestSchemas,
   ...proxyRequestSchemas,
   ...providerRequestSchemas,

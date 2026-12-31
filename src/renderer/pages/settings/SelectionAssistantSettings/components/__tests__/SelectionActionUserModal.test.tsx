@@ -41,18 +41,18 @@ vi.mock('@renderer/components/resourceCatalog/WorkspaceSelector', () => ({
 vi.mock('@renderer/hooks/agent/useAgent', () => ({
   useAgents: () => ({
     agents: [
-      { id: 'agent-2', name: 'Researcher', model: 'openai::gpt-5', modelName: 'GPT-5', configuration: { avatar: '🔬' } }
+      { id: 'assistant-1', name: 'Writer', type: 'pi-durable' },
+      { id: 'assistant-2', name: 'Editor', type: 'pi-durable' },
+      {
+        id: 'agent-2',
+        name: 'Researcher',
+        type: 'pi-durable',
+        model: 'openai::gpt-5',
+        modelName: 'GPT-5',
+        configuration: { avatar: '🔬' }
+      }
     ],
     isLoading: false
-  })
-}))
-
-vi.mock('@renderer/hooks/useAssistant', () => ({
-  useAssistants: () => ({
-    assistants: [
-      { id: 'assistant-1', name: 'Writer' },
-      { id: 'assistant-2', name: 'Editor' }
-    ]
   })
 }))
 

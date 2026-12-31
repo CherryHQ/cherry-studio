@@ -23,7 +23,6 @@ const mocks = vi.hoisted(() => ({
   registerLaunchers: vi.fn<(launchers: unknown[], footerActions?: unknown[]) => () => void>(() => () => undefined),
   toastError: vi.fn(),
   updateAgent: vi.fn(),
-  updateAssistant: vi.fn(),
   updateList: vi.fn()
 }))
 
@@ -50,8 +49,7 @@ vi.mock('@renderer/hooks/useMcpServer', () => ({
 }))
 
 vi.mock('@renderer/hooks/resourceCatalog', () => ({
-  useAgentMutationsById: () => ({ updateAgent: mocks.updateAgent }),
-  useAssistantMutationsById: () => ({ updateAssistant: mocks.updateAssistant })
+  useAgentMutationsById: () => ({ updateAgent: mocks.updateAgent })
 }))
 
 vi.mock('@renderer/components/QuickPanel', () => ({
@@ -75,8 +73,6 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHos
   openResourceEditDialog: editDialogMocks.openResourceEditDialog
 }))
 
-import type { Assistant } from '@renderer/types/assistant'
-
 import { TopicType } from '../../types'
 import {
   buildMcpConfigFooterItem,
@@ -95,18 +91,12 @@ const translations: Record<string, string> = {
   'settings.mcp.runtimeStatus.disabled': 'Disabled',
   'settings.mcp.runtimeStatus.error': 'Error',
   'settings.mcp.shortTitle': 'MCP',
-  'library.config.tools.mode.auto.label': 'Auto',
-  'library.config.tools.mode.disabled.label': 'Disabled',
-  'library.config.tools.mode.manual.label': 'Manual',
   'agent.settings.tooling.mcp.toggle': 'Toggle MCP server',
   'common.enabled': 'Enabled',
   'common.save_failed': 'Save failed',
-  'settings.quickPanel.mcp.disabled': 'MCP is disabled for this assistant',
   'settings.quickPanel.mcp.manageCurrentAgent': 'Manage current Agent MCP servers',
-  'settings.quickPanel.mcp.manageCurrentAssistant': 'Manage current Assistant MCP servers',
   'settings.quickPanel.mcp.manageGlobal': 'Manage global MCP servers',
   'settings.quickPanel.scope.currentAgent': 'Current Agent',
-  'settings.quickPanel.scope.currentAssistant': 'Current Assistant',
   'settings.quickPanel.scope.global': 'Global'
 }
 
@@ -154,10 +144,9 @@ describe('mcpStatusTool', () => {
     mocks.mcpServers = []
     mocks.mcpServerOptions = []
     mocks.updateAgent.mockResolvedValue({})
-    mocks.updateAssistant.mockResolvedValue({})
   })
 
-  it('offers installed review tools to Agent sessions but never to manual or auto chats', () => {
+  it('offers installed review tools to Agent sessions', () => {
     const options = {
       mcpServers: [
         server({ id: 'review', name: 'GitHub', type: 'inMemory', sourcePluginId: 'cherry.github', isActive: true }),
@@ -169,33 +158,6 @@ describe('mcpStatusTool', () => {
     const rows = buildMcpStatusItems({ ...options, scope: TopicType.Session })
     expect(rows.map((item) => item.id)).toEqual(['mcp-status:review', 'mcp-status:local'])
     expect(rows[0].description).toBe('Enabled')
-    for (const mcpMode of ['auto', 'manual'] as const) {
-      const assistant = { settings: { mcpMode }, mcpServerIds: ['review'] } as Assistant
-      const items = buildMcpStatusItems({ ...options, scope: TopicType.Chat, assistant })
-      expect(items.map((item) => item.id)).toEqual(['mcp-status:local'])
-    }
-  })
-
-  it('builds chat manual mode rows from all installed servers and marks assistant bindings', () => {
-    const onToggleBinding = vi.fn()
-    const items = buildMcpStatusItems({
-      assistant: {
-        settings: { mcpMode: 'manual' },
-        mcpServerIds: ['active']
-      } as Assistant,
-      mcpServers: [
-        server({ id: 'active', name: 'filesystem', isActive: true }),
-        server({ id: 'inactive', name: 'search', isActive: false })
-      ],
-      mcpStatuses: { active: status('connecting'), inactive: status('connected') },
-      canEditBindings: true,
-      onToggleBinding,
-      scope: TopicType.Chat,
-      t
-    })
-
-    items[0].action?.({} as any)
-    expect(onToggleBinding).toHaveBeenCalledWith('active', false)
   })
 
   it('builds session rows from all installed servers even when the current agent has no bindings', () => {
@@ -217,26 +179,8 @@ describe('mcpStatusTool', () => {
     expect(onToggleBinding).toHaveBeenCalledWith('active', true)
   })
 
-  it('updates only the assistant or agent MCP binding field for the active scope', async () => {
-    const updateAssistant = vi.fn().mockResolvedValue({})
+  it('updates agent MCP bindings for the session scope', async () => {
     const updateAgent = vi.fn().mockResolvedValue({})
-    const assistant = {
-      settings: { mcpMode: 'manual' },
-      mcpServerIds: ['existing']
-    } as Assistant
-
-    await expect(
-      updateMcpBinding({
-        assistant,
-        enabled: true,
-        scope: TopicType.Chat,
-        serverId: 'new-server',
-        updateAgent,
-        updateAssistant
-      })
-    ).resolves.toBe(true)
-    expect(updateAssistant).toHaveBeenCalledWith({ mcpServerIds: ['existing', 'new-server'] })
-    expect(updateAgent).not.toHaveBeenCalled()
 
     await expect(
       updateMcpBinding({
@@ -244,30 +188,21 @@ describe('mcpStatusTool', () => {
         enabled: false,
         scope: TopicType.Session,
         serverId: 'remove-me',
-        updateAgent,
-        updateAssistant
+        updateAgent
       })
     ).resolves.toBe(true)
     expect(updateAgent).toHaveBeenCalledWith({ mcps: ['existing'] })
-    expect(updateAssistant).toHaveBeenCalledTimes(1)
-  })
-
-  it.each(['auto', 'disabled'] as const)('does not mutate chat bindings in %s mode', async (mcpMode) => {
-    const updateAssistant = vi.fn().mockResolvedValue({})
-    const updateAgent = vi.fn().mockResolvedValue({})
 
     await expect(
       updateMcpBinding({
-        assistant: { settings: { mcpMode }, mcpServerIds: [] } as unknown as Assistant,
+        agent: undefined,
         enabled: true,
-        scope: TopicType.Chat,
-        serverId: 'server',
-        updateAgent,
-        updateAssistant
+        scope: TopicType.Session,
+        serverId: 'new-server',
+        updateAgent
       })
     ).resolves.toBe(false)
-    expect(updateAssistant).not.toHaveBeenCalled()
-    expect(updateAgent).not.toHaveBeenCalled()
+    expect(updateAgent).toHaveBeenCalledTimes(1)
   })
 
   it('registers a root-panel-only launcher that opens a read-only MCP panel and clears typed query text', () => {
@@ -276,7 +211,7 @@ describe('mcpStatusTool', () => {
       label: mcpServer.name,
       icon: 'mcp'
     }))
-    const launcher = createMcpStatusLauncher(items, t, 'auto')
+    const launcher = createMcpStatusLauncher(items, t, false)
     const quickPanel = { open: vi.fn() }
     const inputAdapter = {
       deleteTriggerRange: vi.fn(),
@@ -295,51 +230,27 @@ describe('mcpStatusTool', () => {
     } as any)
 
     expect(quickPanel.open).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'MCP / Auto', footerTitle: 'MCP', readOnly: true })
+      expect.objectContaining({ title: 'MCP', footerTitle: 'MCP', readOnly: true })
     )
     expect(inputAdapter.deleteTriggerRange).toHaveBeenCalledWith({ from: 0, to: 4 })
   })
 
   // Catches #20198: toolbar consumers need a pure activation contract so the MCP shortcut
   // can highlight when tools are enabled without opening the status panel.
-  it('reports MCP toolbar activation from assistant mode or agent bindings', () => {
-    expect(
-      isMcpToolbarActive({
-        scope: TopicType.Chat,
-        assistant: { settings: { mcpMode: 'disabled' }, mcpServerIds: [] }
-      })
-    ).toBe(false)
-    expect(
-      isMcpToolbarActive({
-        scope: TopicType.Chat,
-        assistant: { settings: { mcpMode: 'auto' }, mcpServerIds: [] }
-      })
-    ).toBe(true)
-    expect(
-      isMcpToolbarActive({
-        scope: TopicType.Chat,
-        assistant: { settings: { mcpMode: 'manual' }, mcpServerIds: [] }
-      })
-    ).toBe(false)
-    expect(
-      isMcpToolbarActive({
-        scope: TopicType.Chat,
-        assistant: { settings: { mcpMode: 'manual' }, mcpServerIds: ['server-1'] }
-      })
-    ).toBe(true)
+  it('reports MCP toolbar activation from agent bindings', () => {
     expect(isMcpToolbarActive({ scope: TopicType.Session, agent: { mcps: [] } })).toBe(false)
     expect(isMcpToolbarActive({ scope: TopicType.Session, agent: { mcps: ['server-1'] } })).toBe(true)
   })
 
   it('marks the MCP launcher active when the conversation has enabled MCP tools', () => {
-    expect(createMcpStatusLauncher([], t, 'auto', false, undefined, true)).toMatchObject({ active: true })
-    expect(createMcpStatusLauncher([], t, 'disabled', false, undefined, false)).toMatchObject({ active: false })
+    expect(createMcpStatusLauncher([], t, false, undefined, true)).toMatchObject({ active: true })
+    expect(createMcpStatusLauncher([], t, false, undefined, false)).toMatchObject({ active: false })
   })
 
   it('registers scoped MCP management actions alongside its launcher', async () => {
     renderMcpRuntime({
-      assistant: { id: 'assistant-1', settings: { mcpMode: 'manual' }, mcpServerIds: [] },
-      scope: TopicType.Chat
+      scope: TopicType.Session,
+      session: { agentId: 'agent-1' }
     })
     await waitFor(() => expect(mocks.registerLaunchers).toHaveBeenCalled())
 
@@ -356,15 +267,11 @@ describe('mcpStatusTool', () => {
 
   it('shows saving state and ignores rapid repeated binding toggles', async () => {
     let resolveUpdate: (value: unknown) => void = () => undefined
-    mocks.updateAssistant.mockImplementationOnce(() => new Promise((resolve) => (resolveUpdate = resolve)))
+    mocks.updateAgent.mockImplementationOnce(() => new Promise((resolve) => (resolveUpdate = resolve)))
     mocks.mcpServers = [server({ id: 'filesystem', name: 'filesystem', isActive: true })]
-    const assistant = {
-      id: 'assistant-1',
-      settings: { mcpMode: 'manual' },
-      mcpServerIds: []
-    } as unknown as Assistant
+    mocks.agent = { mcps: [] }
 
-    renderMcpRuntime({ assistant, scope: TopicType.Chat })
+    renderMcpRuntime({ scope: TopicType.Session, session: { agentId: 'agent-1' } })
     await waitFor(() => expect(mocks.registerLaunchers).toHaveBeenCalled())
 
     let items: ReturnType<typeof openLatestRegisteredPanel> = []
@@ -376,8 +283,8 @@ describe('mcpStatusTool', () => {
       items[0].action?.({})
     })
 
-    expect(mocks.updateAssistant).toHaveBeenCalledTimes(1)
-    expect(mocks.updateAssistant).toHaveBeenCalledWith({ mcpServerIds: ['filesystem'] })
+    expect(mocks.updateAgent).toHaveBeenCalledTimes(1)
+    expect(mocks.updateAgent).toHaveBeenCalledWith({ mcps: ['filesystem'] })
     await waitFor(() => {
       const pendingItems = openLatestRegisteredPanel()
       expect(pendingItems[0]).toMatchObject({ disabled: true })
@@ -395,15 +302,11 @@ describe('mcpStatusTool', () => {
   })
 
   it('reports a failed binding update and keeps server-backed selection state', async () => {
-    mocks.updateAssistant.mockRejectedValueOnce(new Error('Network down'))
+    mocks.updateAgent.mockRejectedValueOnce(new Error('Network down'))
     mocks.mcpServers = [server({ id: 'filesystem', name: 'filesystem', isActive: true })]
-    const assistant = {
-      id: 'assistant-1',
-      settings: { mcpMode: 'manual' },
-      mcpServerIds: []
-    } as unknown as Assistant
+    mocks.agent = { mcps: [] }
 
-    renderMcpRuntime({ assistant, scope: TopicType.Chat })
+    renderMcpRuntime({ scope: TopicType.Session, session: { agentId: 'agent-1' } })
     await waitFor(() => expect(mocks.registerLaunchers).toHaveBeenCalled())
 
     act(() => {
@@ -416,20 +319,13 @@ describe('mcpStatusTool', () => {
     expect(settledItems[0]).toMatchObject({ disabled: false })
   })
 
-  it('resolves the MCP config target from the conversation scope', () => {
+  it('resolves the MCP config target from the session scope', () => {
     expect(resolveMcpConfigTarget({ scope: TopicType.Session, agentId: 'agent-1' })).toEqual({
       kind: 'agent',
       id: 'agent-1',
       initialTab: 'tools.mcp'
     })
-    expect(resolveMcpConfigTarget({ scope: TopicType.Chat, assistantId: 'assistant-1' })).toEqual({
-      kind: 'assistant',
-      id: 'assistant-1',
-      initialTab: 'tools.mcp'
-    })
-    // Session ignores the assistant id and vice versa; missing id yields no target.
-    expect(resolveMcpConfigTarget({ scope: TopicType.Session, assistantId: 'assistant-1' })).toBeNull()
-    expect(resolveMcpConfigTarget({ scope: TopicType.Chat })).toBeNull()
+    expect(resolveMcpConfigTarget({ scope: TopicType.Session })).toBeNull()
   })
 
   it('keeps an unmatched draft when Enter is pressed in the MCP toolbar panel', async () => {
@@ -448,7 +344,7 @@ describe('mcpStatusTool', () => {
         return () => listeners.delete(listener)
       }
     }
-    const current = buildMcpConfigFooterItem({ kind: 'assistant', id: 'assistant-1', initialTab: 'tools.mcp' }, t)!
+    const current = buildMcpConfigFooterItem({ kind: 'agent', id: 'agent-1', initialTab: 'tools.mcp' }, t)!
     const global = buildMcpGlobalConfigFooterItem(t)
     let panel: QuickPanelContextType
     function Harness() {
@@ -463,7 +359,6 @@ describe('mcpStatusTool', () => {
     const launcher = createMcpStatusLauncher(
       [{ id: 'filesystem', label: 'Filesystem', icon: 'mcp', action: vi.fn() }],
       t,
-      'manual',
       true
     )
     act(() => {

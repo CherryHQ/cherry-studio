@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { Bot, Check, Monitor } from 'lucide-react'
+import { Check, Monitor } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -37,48 +37,6 @@ function buildModelAvatarModel(uniqueModelId: unknown, modelName: string | null 
 }
 
 const RESOURCE_ICON_SIZE = 28
-const RESOURCE_GLYPH_SIZE = 16
-
-function renderFallbackAssistantIcon(emoji: string | null | undefined, size: number, glyphSize: number) {
-  return emoji ? (
-    <EmojiIcon emoji={emoji} size={size} />
-  ) : (
-    <span
-      className="flex items-center justify-center rounded-full bg-background-subtle"
-      style={{ width: size, height: size }}>
-      <Bot size={glyphSize} />
-    </span>
-  )
-}
-
-/**
- * @param size - Rendered icon size; the sidebar renders smaller rows than the rails.
- */
-export function renderAssistantEntityIcon(
-  iconType: AssistantIconType,
-  assistant: { emoji?: string | null; avatarSrc?: string; modelId?: string | null; modelName?: string | null },
-  fallbackModelId?: string | null,
-  size: number = RESOURCE_ICON_SIZE,
-  fallbackGlyphSize: number = RESOURCE_GLYPH_SIZE
-) {
-  if (iconType === 'none') return undefined
-
-  const modelAvatarModel = buildModelAvatarModel(assistant.modelId ?? fallbackModelId, assistant.modelName)
-  if (iconType === 'model' && modelAvatarModel) {
-    return <ModelAvatar model={modelAvatarModel} size={size} className="border border-border-subtle" />
-  }
-
-  return (
-    <AssistantAvatarImage
-      src={assistant.avatarSrc}
-      alt=""
-      size={size}
-      animated={false}
-      className="rounded-full object-cover"
-      fallback={renderFallbackAssistantIcon(assistant.emoji, size, fallbackGlyphSize)}
-    />
-  )
-}
 
 type AgentEntityIconAgent =
   | (Partial<Pick<AgentEntity, 'id' | 'avatarSrc' | 'configuration' | 'localRuntime' | 'modelName'>> & {

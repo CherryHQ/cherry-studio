@@ -24,6 +24,7 @@ import {
 import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
 import {
   type AgentNotificationContext,
+  resolveAgentMcpServerIds,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
@@ -609,7 +610,8 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
     notificationContext
   )
-  const mcpServerSnapshots = captureMcpServerSnapshots(agent.mcps)
+  const effectiveMcpIds = resolveAgentMcpServerIds(agent)
+  const mcpServerSnapshots = captureMcpServerSnapshots(effectiveMcpIds)
 
   const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
   const provider = providerService.getByProviderId(providerId)
@@ -694,7 +696,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     selectedKnowledgeBaseIds,
     {
       route: toConnectionRouteFacts(route),
-      mcp: deriveMcpDefinitionFacts(agent.id, agent.mcps, mcpServerSnapshots),
+      mcp: deriveMcpDefinitionFacts(agent.id, effectiveMcpIds, mcpServerSnapshots),
       skills: settings.skills ?? [],
       // Agent data is the first additional directory; the remaining entries are the skill scope.
       skillRoots: settings.additionalDirectories?.slice(1) ?? [],

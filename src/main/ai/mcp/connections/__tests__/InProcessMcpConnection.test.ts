@@ -283,61 +283,6 @@ serveStdio(() => {
     await connection.close()
   })
 
-  it('isolates interleaved thinking chains and releases completed chains', async () => {
-    const endpoint = await createBuiltinMcpEndpoint(BuiltinMcpServerNames.sequentialThinking)
-    const closeEndpoint = vi.spyOn(endpoint, 'close')
-    const connection = await createInProcessMcpConnection({
-      appVersion: 'test',
-      endpoint,
-      events,
-      connectTimeoutMs: 10_000
-    })
-
-    const first = await connection.callTool(
-      'sequentialthinking',
-      { thought: 'first', thoughtNumber: 1, totalThoughts: 2, nextThoughtNeeded: true },
-      callOptions()
-    )
-    const chainId = JSON.parse((first.content[0] as { text: string }).text).chainId
-    const unrelated = await connection.callTool(
-      'sequentialthinking',
-      {
-        thought: 'unrelated',
-        thoughtNumber: 1,
-        totalThoughts: 1,
-        nextThoughtNeeded: false,
-        branchFromThought: 1,
-        branchId: 'other'
-      },
-      callOptions()
-    )
-    expect(JSON.parse((unrelated.content[0] as { text: string }).text).thoughtHistoryLength).toBe(1)
-    const second = await connection.callTool(
-      'sequentialthinking',
-      { chainId, thought: 'second', thoughtNumber: 2, totalThoughts: 2, nextThoughtNeeded: false },
-      callOptions()
-    )
-    expect(JSON.parse((second.content[0] as { text: string }).text).branches).toEqual([])
-    const stale = await connection.callTool(
-      'sequentialthinking',
-      { chainId, thought: 'stale', thoughtNumber: 3, totalThoughts: 3, nextThoughtNeeded: false },
-      callOptions()
-    )
-    expect(stale.isError).toBe(true)
-
-    expect(second.content).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'text',
-          text: expect.stringContaining('"thoughtHistoryLength": 2')
-        })
-      ])
-    )
-    await connection.close()
-    await connection.close()
-    expect(closeEndpoint).toHaveBeenCalledOnce()
-  })
-
   it('auto-fulfills embedded requests and isolates concurrent interaction contexts', async () => {
     const connection = await createInProcessMcpConnection({
       appVersion: 'test',

@@ -1,6 +1,7 @@
 /**
- * Generates `src/shared/utils/systemProviderId.ts` from the provider-registry
- * catalog so the SystemProviderId enum can never drift from the shipped set.
+ * Generates `packages/model-runtime/src/types/systemProviderId.ts` from the
+ * provider-registry catalog so the SystemProviderId enum can never drift from
+ * the shipped set.
  *
  * Source of truth: `packages/provider-registry/data/providers.json`. Every
  * registry provider id becomes a SystemProviderId EXCEPT the agent/CLI-only
@@ -16,7 +17,7 @@ import * as path from 'path'
 
 const ROOT_DIR = path.join(__dirname, '..')
 const PROVIDERS_JSON = path.join(ROOT_DIR, 'packages', 'provider-registry', 'data', 'providers.json')
-const OUTPUT_FILE = path.join(ROOT_DIR, 'src', 'shared', 'utils', 'systemProviderId.ts')
+const OUTPUT_FILE = path.join(ROOT_DIR, 'packages', 'model-runtime', 'src', 'types', 'systemProviderId.ts')
 
 /**
  * Registry provider ids that are agent/CLI auth backends, NOT user-configurable

@@ -7,20 +7,15 @@ import { Button, Dialog, DialogContent, DialogTitle, Form, MenuItem, ScrollArea 
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { toAgentChannelDraft } from '@renderer/components/channel/channelDraft'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
-import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
-import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useIsCherryCloudModelSelectable } from '@renderer/hooks/cherryCloud/useIsCherryCloudModelSelectable'
 import { type AutoConfigProgressView, useResourceAutoConfigure } from '@renderer/hooks/resourceCatalog'
 import { useDefaultModel, useModels } from '@renderer/hooks/useModel'
 import { useProviderById } from '@renderer/hooks/useProvider'
-import { ipcApi } from '@renderer/ipc'
-import { toast } from '@renderer/services/toast'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 import { formatErrorMessageWithPrefix, getErrorMessage } from '@renderer/utils/error'
 import type { AutoConfigDraft } from '@renderer/utils/resourceCatalog'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
-import { DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { pickRandomCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
@@ -39,11 +34,10 @@ import { CapabilityStep } from './steps/CapabilityStep'
 import { ChannelsStep } from './steps/ChannelsStep'
 import { KnowledgeStep } from './steps/KnowledgeStep'
 import { McpStep } from './steps/McpStep'
-import { SystemPromptStep } from './steps/SystemPromptStep'
 import { ToolsStep } from './steps/ToolsStep'
-import type { ResourceCreateWizardFormValues, ResourceCreateWizardKind, ResourceCreateWizardValues } from './types'
+import type { ResourceCreateWizardFormValues, ResourceCreateWizardValues } from './types'
 
-export type { ResourceCreateWizardKind, ResourceCreateWizardValues } from './types'
+export type { ResourceCreateWizardValues } from './types'
 
 // Lazy so the edit dialog's form deps load only when "Adjust settings" is used.
 const ResourceEditDialogHost = lazy(() =>
@@ -51,17 +45,15 @@ const ResourceEditDialogHost = lazy(() =>
 )
 
 type ResourceCreateWizardProps = {
-  kind: ResourceCreateWizardKind
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Creates the resource and resolves to its ID, which the result page acts on. */
+  /** Creates the agent and resolves to its ID, which the result page acts on. */
   onSubmit: (values: ResourceCreateWizardValues) => Promise<string> | string
   /**
    * The caller's "Start conversation" action; the wizard has already closed when it runs. A picker
    * leaves it out because it picks the new resource itself, so the result page offers Close instead.
    */
   onStartConversation?: (id: string) => void
-  modelFilter?: ModelSelectorFilter
   isSubmitting?: boolean
   /** Seeds the name field when the caller already knows it (e.g. the picker's search query). */
   initialName?: string
@@ -69,37 +61,34 @@ type ResourceCreateWizardProps = {
   initialValues?: Partial<Pick<ResourceCreateWizardFormValues, 'name' | 'description' | 'avatar' | 'prompt'>>
 }
 
-type StepId = 'basic' | 'system-prompt' | 'tools' | 'capability' | 'knowledge' | 'mcp' | 'channels' | 'advanced'
+type StepId = 'basic' | 'tools' | 'capability' | 'knowledge' | 'mcp' | 'channels' | 'advanced'
 type WizardView = 'entry' | 'steps' | 'working' | 'result'
 
 const AUTO_CREATE_TIMEOUT_MS = 60_000
 
-/** The avatar a brand-new resource starts with; each call gives an Agent a new random Cherry IP avatar. */
-export function getResourceCreateDefaultAvatar(kind: ResourceCreateWizardKind) {
-  return kind === 'assistant' ? DEFAULT_ASSISTANT_CREATE_AVATAR : pickRandomCherryIpAvatar()
+/** The avatar a brand-new agent starts with; each call gives an Agent a new random Cherry IP avatar. */
+export function getResourceCreateDefaultAvatar() {
+  return pickRandomCherryIpAvatar()
 }
 
 function getDefaultValues(
-  kind: ResourceCreateWizardKind,
   defaultAvatar: string,
   initialName = '',
   initialValues: ResourceCreateWizardProps['initialValues'] = {}
 ): ResourceCreateWizardFormValues {
-  const agentType = kind === 'agent' ? 'pi-durable' : 'claude-code'
+  const agentType = 'pi-durable'
   return {
     avatar: defaultAvatar,
     avatarImage: null,
     name: initialName,
     description: '',
     agentType,
-    permissionMode:
-      kind === 'agent' ? 'bypassPermissions' : AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
+    permissionMode: 'bypassPermissions',
     modelId: null,
     prompt: '',
     knowledgeBaseIds: [],
     skillIds: [],
     mcpServerIds: [],
-    enableWebSearch: false,
     disabledTools: [],
     channels: [],
     languageMode: 'inherit',
@@ -128,8 +117,7 @@ function applyAutoConfigDraft(
     prompt: draft.prompt,
     knowledgeBaseIds: draft.knowledgeBaseIds,
     mcpServerIds: draft.mcpServerIds,
-    skillIds: draft.skillIds,
-    enableWebSearch: draft.enableWebSearch
+    skillIds: draft.skillIds
   }
 }
 
@@ -140,14 +128,12 @@ type AutoConfigure = Pick<ReturnType<typeof useResourceAutoConfigure>, 'generate
  * so field edits and catalog loads skip the shell, and nothing is fetched while it is closed.
  */
 function EntryFooter({
-  kind,
   form,
   isSubmitting,
   imagePending,
   onManual,
   onAuto
 }: {
-  kind: ResourceCreateWizardKind
   form: UseFormReturn<ResourceCreateWizardFormValues>
   isSubmitting: boolean
   imagePending: boolean
@@ -155,7 +141,7 @@ function EntryFooter({
   onAuto: (autoConfigure: AutoConfigure) => void
 }) {
   const { t } = useTranslation()
-  const { ready: catalogsReady, generate, installFeaturedMcpServers } = useResourceAutoConfigure(kind)
+  const { ready: catalogsReady, generate, installFeaturedMcpServers } = useResourceAutoConfigure()
   const [name, modelId] = useWatch({ control: form.control, name: ['name', 'modelId'] })
   const busy = isSubmitting || form.formState.isSubmitting || imagePending
   const rootError = form.formState.errors.root?.message
@@ -258,47 +244,40 @@ function WizardFooter({
 }
 
 /**
- * Create flow shared by assistant + agent. It opens on an entry view (avatar, name, purpose,
- * model) where Auto create generates the configuration once and submits it, and Manual create
- * continues into the steps; callers that seed a prompt (catalog templates) start on the steps.
- * Every successful create ends on a result page whose actions open the edit dialog or run the
- * caller's `onStartConversation`.
+ * Agent create flow. It opens on an entry view (avatar, name, purpose, model) where Auto create
+ * generates the configuration once and submits it, and Manual create continues into the steps;
+ * callers that seed a prompt (catalog templates) start on the steps. Every successful create ends
+ * on a result page whose actions open the edit dialog or run the caller's `onStartConversation`.
  *
- * In the steps, Assistants go basic → System Prompt → knowledge; Agents go basic → tools → skills →
- * knowledge → MCP → channels → advanced (System Prompt, language, env vars), each shown only when
- * the runtime supports it. A left rail tracks step progress
- * (completed and current steps keep their numbers); the right pane swaps the active
- * step's form as the footer drives navigation. One form collects every field
- * and hands the validated payload to `onSubmit`. Replaces the former
- * single-page ResourceCreateDialog.
+ * In the steps, Agents go basic → tools → skills → knowledge → MCP → channels → advanced
+ * (System Prompt, language, heartbeat, env vars), each shown only when the runtime supports it.
+ * A left rail tracks step progress (completed and current steps keep their numbers); the right
+ * pane swaps the active step's form as the footer drives navigation. One form collects every
+ * field and hands the validated payload to `onSubmit`.
  *
  * The shell intentionally does NOT subscribe to form values — avatar/footer
  * watching lives in leaf components — so ordinary field edits do not re-render
  * DialogContent. This preserves the ref stability required by the dialog body.
  */
 export function ResourceCreateWizard({
-  kind,
   open,
   onOpenChange,
   onSubmit,
   onStartConversation,
-  modelFilter,
   isSubmitting = false,
   initialName,
   initialModelId,
   initialValues
 }: ResourceCreateWizardProps) {
   const { t } = useTranslation()
-  const invalidate = useInvalidateCache()
   // Picked once per open so the preview and the created resource agree across re-renders.
-  const [defaultAvatar, setDefaultAvatar] = useState(() => getResourceCreateDefaultAvatar(kind))
+  const [defaultAvatar, setDefaultAvatar] = useState(() => getResourceCreateDefaultAvatar())
   const form = useForm<ResourceCreateWizardFormValues>({
-    defaultValues: getDefaultValues(kind, defaultAvatar, initialName, initialValues)
+    defaultValues: getDefaultValues(defaultAvatar, initialName, initialValues)
   })
   const agentType = form.watch('agentType')
-  const agentModelFilter = useAgentModelFilter(kind === 'agent' ? agentType : undefined)
-  const activeModelFilter = kind === 'agent' ? agentModelFilter : modelFilter
-  const isModelSelectable = useIsCherryCloudModelSelectable({ includeAgentOnlyModels: kind === 'agent', enabled: open })
+  const activeModelFilter = useAgentModelFilter(agentType)
+  const isModelSelectable = useIsCherryCloudModelSelectable({ includeAgentOnlyModels: true, enabled: open })
   const { models: availableModels } = useModels({ enabled: true }, { fetchEnabled: open })
   const { defaultModel, isDefaultModelLoading } = useDefaultModel({ enabled: open })
   const preferredModel = initialModelId ? availableModels.find((model) => model.id === initialModelId) : defaultModel
@@ -344,12 +323,9 @@ export function ResourceCreateWizard({
 
   const steps = useMemo<{ id: StepId; label: string }[]>(() => {
     const basic = { id: 'basic' as const, label: t('library.config.dialogs.create.step.basic') }
-    const systemPrompt = { id: 'system-prompt' as const, label: t('library.config.prompt.label') }
-    const knowledge = { id: 'knowledge' as const, label: t('library.config.dialogs.create.step.knowledge') }
-    if (kind === 'assistant') return [basic, systemPrompt, knowledge]
-
     const tools = { id: 'tools' as const, label: t('library.config.dialogs.edit.tools_tab') }
     const capability = { id: 'capability' as const, label: t('library.config.dialogs.create.step.capability') }
+    const knowledge = { id: 'knowledge' as const, label: t('library.config.dialogs.create.step.knowledge') }
     const mcp = { id: 'mcp' as const, label: t('library.config.agent.section.tools.tab.mcp') }
     const channels = { id: 'channels' as const, label: t('settings.channels.title') }
     const advanced = { id: 'advanced' as const, label: t('library.config.dialogs.edit.advanced_tab') }
@@ -363,7 +339,7 @@ export function ResourceCreateWizard({
       channels,
       advanced
     ]
-  }, [agentType, kind, t])
+  }, [agentType, t])
 
   useEffect(() => {
     setStepIndex((index) => Math.min(index, steps.length - 1))
@@ -374,9 +350,9 @@ export function ResourceCreateWizard({
   // user is already filling in — the shared wizard has five callers and a comment would not hold them.
   const resetForOpen = useEffectEvent(() => {
     autoSelectedDefaultModelIdRef.current = null
-    const avatar = getResourceCreateDefaultAvatar(kind)
+    const avatar = getResourceCreateDefaultAvatar()
     setDefaultAvatar(avatar)
-    form.reset(getDefaultValues(kind, avatar, initialName, initialValues))
+    form.reset(getDefaultValues(avatar, initialName, initialValues))
     form.clearErrors()
     setMcpInstallPending(false)
     setStepIndex(0)
@@ -385,22 +361,21 @@ export function ResourceCreateWizard({
     setConfirmDiscard(false)
   })
 
-  /** Last `(kind, open)` pair this wizard already initialised for. <Activity> destroys the
+  /** Last `open` state this wizard already initialised for. <Activity> destroys the
    * effects of a hidden tab and re-creates them when the tab is shown again, so a re-show
-   * with an unchanged pair must not be treated as a fresh open — that would wipe the draft
+   * with an unchanged `open` must not be treated as a fresh open — that would wipe the draft
    * (name / description / prompt) and jump back to step 1. */
-  const lastHandledResetKeyRef = useRef<{ kind: ResourceCreateWizardKind; open: boolean } | null>(null)
+  const lastHandledOpenRef = useRef<boolean | null>(null)
 
   useEffect(() => {
-    const previous = lastHandledResetKeyRef.current
-    if (previous?.kind === kind && previous.open === open) return
+    if (lastHandledOpenRef.current === open) return
 
-    lastHandledResetKeyRef.current = { kind, open }
+    lastHandledOpenRef.current = open
     mcpInstallDraft.current = { pending: 0 }
     if (!open) return
 
     resetForOpen()
-  }, [kind, open])
+  }, [open])
 
   // Preference/model/provider hydration may finish after the dialog opens. Seed only an
   // empty field, and retract only a value that this effect auto-selected if it
@@ -432,7 +407,7 @@ export function ResourceCreateWizard({
 
     autoSelectedDefaultModelIdRef.current = selectableDefaultModelId
     form.setValue('modelId', selectableDefaultModelId, { shouldDirty: false, shouldTouch: false })
-  }, [agentType, form, kind, open, selectableDefaultModelId])
+  }, [agentType, form, open, selectableDefaultModelId])
 
   const isLast = stepIndex === steps.length - 1
 
@@ -493,20 +468,7 @@ export function ResourceCreateWizard({
     return () => window.cancelAnimationFrame(frameId)
   }, [open, runPendingCloseAction])
 
-  /** Saves an uploaded Assistant avatar onto the new Assistant; resolves whether it was saved. */
-  const saveAssistantAvatar = async (id: string, data: Uint8Array<ArrayBuffer>): Promise<boolean> => {
-    try {
-      await ipcApi.request('assistant.set_avatar', { assistantId: id, avatar: { kind: 'image', data } })
-      await invalidate([`/assistants/${id}`, '/assistants'])
-      return true
-    } catch (error) {
-      // The resource already exists with its emoji, so this is reported without failing the create.
-      toast.error(formatErrorMessageWithPrefix(error, t('library.config.dialogs.create.avatar_save_failed')))
-      return false
-    }
-  }
-
-  /** Resolves whether the resource was created; on success the dialog moves to the result page. */
+  /** Resolves whether the agent was created; on success the dialog moves to the result page. */
   const submitValues = async (values: ResourceCreateWizardFormValues, generated = false): Promise<boolean> => {
     if (!values.modelId) return false
     form.clearErrors('root')
@@ -517,8 +479,7 @@ export function ResourceCreateWizard({
     }
     const payload: ResourceCreateWizardValues = {
       avatar: values.avatar,
-      // An Agent's image is created with it in one transaction; an Assistant's is saved after.
-      ...(kind === 'agent' && values.avatarImage ? { avatarImage: values.avatarImage.data } : {}),
+      ...(values.avatarImage ? { avatarImage: values.avatarImage.data } : {}),
       agentType: values.agentType,
       permissionMode: values.permissionMode,
       name: values.name.trim(),
@@ -528,7 +489,6 @@ export function ResourceCreateWizard({
       knowledgeBaseIds: values.knowledgeBaseIds,
       skillIds: values.skillIds,
       mcpServerIds: values.mcpServerIds,
-      enableWebSearch: values.enableWebSearch,
       disabledTools: values.disabledTools,
       channels: channels.filter((channel) => channel !== null),
       agentSettings: {
@@ -542,9 +502,7 @@ export function ResourceCreateWizard({
     }
     try {
       const id = await onSubmit(payload)
-      const image = values.avatarImage
-      const saved = image && (kind === 'agent' || (await saveAssistantAvatar(id, image.data)))
-      const avatarSrc = saved ? image.previewUrl : undefined
+      const avatarSrc = values.avatarImage?.previewUrl
       setCreated({ id, values: payload, generated, avatarSrc })
       setView('result')
       return true
@@ -662,16 +620,8 @@ export function ResourceCreateWizard({
     view === 'working'
       ? t('library.config.dialogs.create.result.working_title')
       : view === 'result'
-        ? t(
-            kind === 'assistant'
-              ? 'library.config.dialogs.create.result.assistant_title'
-              : 'library.config.dialogs.create.result.agent_title'
-          )
-        : t(
-            kind === 'assistant'
-              ? 'library.config.dialogs.create.assistant_title'
-              : 'library.config.dialogs.create.agent_title'
-          )
+        ? t('library.config.dialogs.create.result.agent_title')
+        : t('library.config.dialogs.create.agent_title')
   const currentStep = steps[Math.min(stepIndex, steps.length - 1)]
 
   return (
@@ -709,26 +659,23 @@ export function ResourceCreateWizard({
                 <>
                   <div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
                     <AutoCreateEntry
-                      kind={kind}
                       form={form}
                       portalContainer={dialogContentElement}
                       fallbackAvatar={defaultAvatar}
                       modelFilter={activeModelFilter}
-                      includeAgentOnlyModels={kind === 'agent'}
                       disabled={submitting}
                       onImagePendingChange={setImagePending}
                       onSettingsNavigate={closeBeforeAction}
                     />
                   </div>
                   <EntryFooter
-                    kind={kind}
                     form={form}
                     isSubmitting={isSubmitting}
                     imagePending={imagePending}
                     onManual={() => {
                       form.clearErrors('root')
                       const { description, prompt } = form.getValues()
-                      if (kind === 'agent' && !prompt.trim() && description.trim()) {
+                      if (!prompt.trim() && description.trim()) {
                         form.setValue('prompt', description.trim(), { shouldDirty: true })
                       }
                       setView('steps')
@@ -737,12 +684,11 @@ export function ResourceCreateWizard({
                   />
                 </>
               ) : view === 'working' ? (
-                <ResourceCreateWorkingView kind={kind} form={form} progress={autoProgress} />
+                <ResourceCreateWorkingView form={form} progress={autoProgress} />
               ) : view === 'result' && created ? (
                 <ResourceCreateResultView
-                  kind={kind}
                   created={created}
-                  onAdjust={() => closeThen(() => setEditTarget({ kind, id: created.id }))}
+                  onAdjust={() => closeThen(() => setEditTarget({ kind: 'agent', id: created.id }))}
                   onStart={onStartConversation ? () => closeThen(() => onStartConversation(created.id)) : undefined}
                   onClose={() => onOpenChange(false)}
                 />
@@ -783,9 +729,7 @@ export function ResourceCreateWizard({
                     </ol>
 
                     {/* Active step */}
-                    <ScrollArea
-                      contentProps={{ className: cn('px-5 py-4', currentStep.id === 'system-prompt' && 'h-full') }}
-                      className="min-w-0 flex-1">
+                    <ScrollArea contentProps={{ className: 'px-5 py-4' }} className="min-w-0 flex-1">
                       {currentStep.id === 'basic' ? (
                         <BasicInfoStep
                           disabled={submitting}
@@ -794,12 +738,8 @@ export function ResourceCreateWizard({
                           portalContainer={dialogContentElement}
                           fallbackAvatar={defaultAvatar}
                           modelFilter={activeModelFilter}
-                          showAgentFields={kind === 'agent'}
                           onSettingsNavigate={closeBeforeAction}
                         />
-                      ) : null}
-                      {currentStep.id === 'system-prompt' ? (
-                        <SystemPromptStep form={form} portalContainer={dialogContentElement} />
                       ) : null}
                       {currentStep.id === 'knowledge' ? (
                         <KnowledgeStep form={form} isSubmitting={submitting} portalContainer={dialogContentElement} />

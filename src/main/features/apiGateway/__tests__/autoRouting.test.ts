@@ -1,19 +1,22 @@
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { APICallError } from 'ai'
+import { APICallError, type UIMessageChunk } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { StreamListener } from '@main/ai/streamManager/types'
-import { serializeError } from '@main/ai/utils/serializeError'
+import { StreamIdleTimeoutError } from '@main/utils/withIdleTimeout'
 import { createUniqueModelId, ENDPOINT_TYPE } from '@shared/data/types/model'
 
+interface MockStreamHandle {
+  controller: ReadableStreamDefaultController<UIMessageChunk>
+  signal?: AbortSignal
+}
+
 const mocks = vi.hoisted(() => ({
-  streamPrompt: vi.fn(),
-  abort: vi.fn(),
+  streamText: vi.fn(),
   getProvider: vi.fn(),
   listModels: vi.fn(),
   route: vi.fn(),
   commit: vi.fn(),
-  listeners: [] as StreamListener[],
+  streams: [] as MockStreamHandle[],
   replay: new Map<string, Record<string, unknown>>()
 }))
 
@@ -30,7 +33,6 @@ vi.mock('@data/services/AgentSessionContextService', () => ({
 const { modelRouterRegistry } = await import('@main/ai/routing')
 const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('@shared/data/presets/cherryai')
 const { saveClaudeCodeReplay } = await import('../claudeCodeReplay')
-const { createGatewayObjectTransports } = await import('../objectStream')
 const { processMessage } = await import('../proxyStream')
 
 const CLOUD = 'cherryai-subscription'
@@ -52,32 +54,24 @@ function upstreamFailure(code: string, statusCode = 502) {
   })
 }
 
-const failBeforeContent = (listener: StreamListener, error: unknown) =>
-  void listener.onError({ status: 'error', error: serializeError(error) } as never, error)
+const failBeforeContent = (handle: MockStreamHandle, error: unknown) => handle.controller.error(error)
 
-const answer = async (listener: StreamListener, text: string) => {
-  listener.onChunk({ type: 'text-start', id: 't' })
-  listener.onChunk({ type: 'text-delta', id: 't', delta: text })
-  listener.onChunk({ type: 'text-end', id: 't' })
-  listener.onChunk({ type: 'finish', finishReason: 'stop' })
-  await listener.onDone({ status: 'success' } as never)
+const answer = (handle: MockStreamHandle, text: string) => {
+  handle.controller.enqueue({ type: 'text-start', id: 't' })
+  handle.controller.enqueue({ type: 'text-delta', id: 't', delta: text })
+  handle.controller.enqueue({ type: 'text-end', id: 't' })
+  handle.controller.enqueue({ type: 'finish', finishReason: 'stop' })
+  handle.controller.close()
 }
 
 const streamedModels = () =>
-  mocks.streamPrompt.mock.calls.map(([options]) => (options as { uniqueModelId: string }).uniqueModelId)
+  mocks.streamText.mock.calls.map(([options]) => (options as { uniqueModelId: string }).uniqueModelId)
 
-const nextListener = (count: number) => vi.waitFor(() => expect(mocks.listeners).toHaveLength(count))
-
-const agentContext = {
-  agentSessionId: 'session-1',
-  reasoningEffort: 'default' as const,
-  fastMode: false,
-  resolveUsage: () => undefined
-}
+const nextStream = (count: number) => vi.waitFor(() => expect(mocks.streams).toHaveLength(count))
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.listeners.length = 0
+  mocks.streams.length = 0
   mocks.replay.clear()
   mocks.getProvider.mockReturnValue({ id: CLOUD, name: 'Cherry Cloud', isEnabled: true })
   mocks.listModels.mockReturnValue([cloudModel('flash'), cloudModel('reserve')])
@@ -96,10 +90,17 @@ beforeEach(() => {
     agentConversationId: (sessionId: string) => `agent-session:${sessionId}`,
     route: mocks.route
   })
-  mocks.streamPrompt.mockImplementation((options: { listener: StreamListener }) => {
-    mocks.listeners.push(options.listener)
+  mocks.streamText.mockImplementation(async (options: { requestOptions?: { signal?: AbortSignal } }) => {
+    let controller!: ReadableStreamDefaultController<UIMessageChunk>
+    const stream = new ReadableStream<UIMessageChunk>({
+      start(c) {
+        controller = c
+      }
+    })
+    mocks.streams.push({ controller, signal: options.requestOptions?.signal })
+    return { kind: 'chunks' as const, stream }
   })
-  MockApplicationUtils.setService('AiStreamManager', { streamPrompt: mocks.streamPrompt, abort: mocks.abort })
+  MockApplicationUtils.setService('AiService', { streamText: mocks.streamText })
 })
 
 afterEach(() => {
@@ -130,12 +131,12 @@ describe('Cherry Cloud Auto on the Claude Code HTTP gateway', () => {
     const onError = vi.fn()
     const pending = processMessage(autoRequest({ onError }), release)
 
-    await nextListener(1)
-    failBeforeContent(mocks.listeners[0], upstreamFailure('UPSTREAM_UNAVAILABLE'))
-    await nextListener(2)
+    await nextStream(1)
+    failBeforeContent(mocks.streams[0], upstreamFailure('UPSTREAM_UNAVAILABLE'))
+    await nextStream(2)
     // The next attempt still holds the request slot.
     expect(release).not.toHaveBeenCalled()
-    await answer(mocks.listeners[1], 'From reserve')
+    answer(mocks.streams[1], 'From reserve')
     const response = await pending
 
     expect(response.status).toBe(200)
@@ -152,8 +153,8 @@ describe('Cherry Cloud Auto on the Claude Code HTTP gateway', () => {
     const onError = vi.fn()
     const pending = processMessage(autoRequest({ onError }), release)
 
-    await nextListener(1)
-    failBeforeContent(mocks.listeners[0], upstreamFailure('AUTH_REQUIRED', 401))
+    await nextStream(1)
+    failBeforeContent(mocks.streams[0], upstreamFailure('AUTH_REQUIRED', 401))
 
     await expect(pending).rejects.toBeDefined()
     expect(streamedModels()).toEqual([createUniqueModelId(CLOUD, 'flash')])
@@ -164,12 +165,12 @@ describe('Cherry Cloud Auto on the Claude Code HTTP gateway', () => {
   it('moves on when only a start marker arrived before the failure', async () => {
     const pending = processMessage(autoRequest())
 
-    await nextListener(1)
-    mocks.listeners[0].onChunk({ type: 'text-start', id: 't' })
-    mocks.listeners[0].onChunk({ type: 'text-delta', id: 't', delta: '' })
-    failBeforeContent(mocks.listeners[0], upstreamFailure('UPSTREAM_UNAVAILABLE'))
-    await nextListener(2)
-    await answer(mocks.listeners[1], 'From reserve')
+    await nextStream(1)
+    mocks.streams[0].controller.enqueue({ type: 'text-start', id: 't' })
+    mocks.streams[0].controller.enqueue({ type: 'text-delta', id: 't', delta: '' })
+    failBeforeContent(mocks.streams[0], upstreamFailure('UPSTREAM_UNAVAILABLE'))
+    await nextStream(2)
+    answer(mocks.streams[1], 'From reserve')
 
     expect(await (await pending).text()).toContain('From reserve')
   })
@@ -177,10 +178,10 @@ describe('Cherry Cloud Auto on the Claude Code HTTP gateway', () => {
   it('moves on when the first model goes idle before any content', async () => {
     const pending = processMessage(autoRequest())
 
-    await nextListener(1)
-    void mocks.listeners[0].onPaused({ status: 'paused' } as never)
-    await nextListener(2)
-    await answer(mocks.listeners[1], 'From reserve')
+    await nextStream(1)
+    failBeforeContent(mocks.streams[0], new StreamIdleTimeoutError())
+    await nextStream(2)
+    answer(mocks.streams[1], 'From reserve')
 
     expect(await (await pending).text()).toContain('From reserve')
   })
@@ -189,7 +190,7 @@ describe('Cherry Cloud Auto on the Claude Code HTTP gateway', () => {
     const controller = new AbortController()
     const pending = processMessage({ ...autoRequest(), signal: controller.signal })
 
-    await nextListener(1)
+    await nextStream(1)
     controller.abort()
     await pending
 
@@ -211,8 +212,8 @@ describe('Cherry Cloud Auto on the Claude Code HTTP gateway', () => {
     ] as never
     const pending = processMessage(request)
 
-    await nextListener(1)
-    failBeforeContent(mocks.listeners[0], upstreamFailure('UPSTREAM_UNAVAILABLE'))
+    await nextStream(1)
+    failBeforeContent(mocks.streams[0], upstreamFailure('UPSTREAM_UNAVAILABLE'))
 
     await expect(pending).rejects.toBeDefined()
     expect(mocks.route).not.toHaveBeenCalled()
@@ -229,50 +230,5 @@ describe('Cherry Cloud Auto on the Claude Code HTTP gateway', () => {
 
     await expect(processMessage(autoRequest())).rejects.toMatchObject({ status: 400 })
     expect(mocks.route).not.toHaveBeenCalled()
-  })
-})
-
-describe('Cherry Cloud Auto attempts on the in-process object gateway', () => {
-  const objectRequest = (model: string) =>
-    createGatewayObjectTransports({
-      agentContext: {
-        ...agentContext,
-        routingAttempt: { canSwitch: attempt.canSwitch, started: attempt.started }
-      }
-    })['anthropic-messages']({ model, max_tokens: 1024, messages: [], stream: true }, {})
-  const attempt = { canSwitch: vi.fn(), started: vi.fn() }
-
-  it('reports a switchable failure before content to the Agent instead of an upstream error', async () => {
-    attempt.canSwitch.mockReturnValue(true)
-    const failure = upstreamFailure('UPSTREAM_UNAVAILABLE')
-    const pending = objectRequest(`${CLOUD}:flash`)
-
-    await nextListener(1)
-    failBeforeContent(mocks.listeners[0], failure)
-
-    await expect(pending).rejects.toMatchObject({ name: 'AttemptSwitchError', failure })
-    expect(attempt.canSwitch).toHaveBeenCalledWith(failure, `${CLOUD}:flash`)
-  })
-
-  it('still moves on when a start marker preceded the failure', async () => {
-    attempt.canSwitch.mockReturnValue(true)
-    const pending = objectRequest(`${CLOUD}:flash`)
-
-    await nextListener(1)
-    mocks.listeners[0].onChunk({ type: 'text-start', id: 't' })
-    failBeforeContent(mocks.listeners[0], upstreamFailure('UPSTREAM_UNAVAILABLE'))
-
-    await expect(pending).rejects.toMatchObject({ name: 'AttemptSwitchError' })
-  })
-
-  it('reports the model that started answering', async () => {
-    const pending = objectRequest(`${CLOUD}:flash`)
-
-    await nextListener(1)
-    mocks.listeners[0].onChunk({ type: 'text-start', id: 't' })
-    mocks.listeners[0].onChunk({ type: 'text-delta', id: 't', delta: 'Hi' })
-    await pending
-
-    expect(attempt.started).toHaveBeenCalledWith(`${CLOUD}:flash`)
   })
 })

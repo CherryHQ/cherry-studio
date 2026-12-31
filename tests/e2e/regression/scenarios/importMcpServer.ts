@@ -2,16 +2,18 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
-import type { IpcResult } from '@shared/ipc/errors/IpcError'
-
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { AssistantSchema } from '../../../../src/shared/data/types/assistant'
 import { createUniqueModelId } from '../../../../src/shared/data/types/model'
-import { TopicSchema } from '../../../../src/shared/data/types/topic'
 import { startMcpImportServer } from '../fixtures/mcpImportServer'
-import { sendChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import {
+  CHAT_MODE_DISABLED_TOOLS,
+  createRegressionAgent,
+  createRegressionSession,
+  deleteRegressionAgentPermanently,
+  openRegressionSessionInSidebar,
+  sendChatMarker
+} from '../helpers/chat'
 import { openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -126,34 +128,22 @@ export async function importMcpServer(app: RegressionApp, page: Page, testInfo: 
     expect(seeded.provider.status).toBe(201)
     expect(seeded.enabled.status).toBe(200)
     expect(seeded.models.status).toBe(201)
-    const assistant = await page.evaluate(
-      ({ name, modelId, serverId }) =>
-        window.api.dataApi.request({
-          id: 'mp134-assistant',
-          method: 'POST',
-          path: '/assistants',
-          body: { name, modelId, mcpServerIds: [serverId] }
-        }),
-      { name, modelId: createUniqueModelId(providerId, 'mp134-chat'), serverId }
-    )
-    expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
-    const topic = await page.evaluate(
-      ({ name, assistantId }) =>
-        window.api.dataApi.request({ id: 'mp134-topic', method: 'POST', path: '/topics', body: { name, assistantId } }),
-      { name, assistantId }
-    )
-    expect(topic.status).toBe(201)
-    TopicSchema.parse(topic.data)
+    const agent = await createRegressionAgent(page, {
+      name,
+      model: createUniqueModelId(providerId, 'mp134-chat'),
+      mcps: [serverId!],
+      disabledTools: CHAT_MODE_DISABLED_TOOLS,
+      configuration: { mcp_mode: 'manual' }
+    })
+    assistantId = agent.id
+    const session = await createRegressionSession(page, { agentId: agent.id, name })
     const openChat = async () => {
       await page.reload()
-      await selectSidebarApp(page, 'Chat')
-      const group = page.locator('[data-ui~="chat.group-header"]').filter({ hasText: name }).first()
-      await expect(group).toBeVisible()
-      await group.hover()
-      const expand = group.getByRole('button', { name: 'Expand', exact: true })
-      if (await expand.isVisible()) await expand.click()
-      await page.getByTestId('topic-list-row').filter({ hasText: name }).click()
+      await openRegressionSessionInSidebar(page, {
+        agentName: name,
+        sessionId: session.id,
+        sessionName: name
+      })
     }
     await openChat()
     await Promise.all([
@@ -161,7 +151,7 @@ export async function importMcpServer(app: RegressionApp, page: Page, testInfo: 
       (async () => {
         await expect.poll(() => fixture.chats.length, { timeout: 10000 }).toBeGreaterThan(0)
         expect(fixture.chats[0].tools?.map((tool) => tool.function.name)).toEqual(
-          expect.arrayContaining([expect.stringMatching(/__mp134Echo_[a-f0-9]{20}$/)])
+          expect.arrayContaining([expect.stringMatching(/(__mp134Echo_[a-f0-9]{20}|mp134_echo)$/i)])
         )
       })()
     ])
@@ -182,9 +172,7 @@ export async function importMcpServer(app: RegressionApp, page: Page, testInfo: 
     await expect(page.getByText('Disabled', { exact: true })).toBeVisible()
     await openChat()
     await sendChatMarker(page, 'Is the MCP echo tool available now?', 'MCP unavailable')
-    expect(fixture.chats.at(-1)?.tools?.some((tool) => tool.function.name.includes('__mp134Echo_')) ?? false).toBe(
-      false
-    )
+    expect(fixture.chats.at(-1)?.tools?.some((tool) => /mp134_?echo/i.test(tool.function.name)) ?? false).toBe(false)
     expect(fixture.calls).toEqual([fixture.marker])
 
     page = await app.restart()
@@ -198,21 +186,14 @@ export async function importMcpServer(app: RegressionApp, page: Page, testInfo: 
     await expect(page.getByRole('radio', { name: /Tools/ })).toHaveCount(0)
     await screenshot('MP-134 disabled state persisted after restart')
   } finally {
+    if (assistantId) await deleteRegressionAgentPermanently(page, assistantId)
     await page.evaluate(
-      async ({ assistantId, serverId, providerId, naming }) => {
+      async ({ serverId, providerId, naming }) => {
         await window.api.preference.set('topic.naming.enabled', naming)
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-            assistantId,
-            deleteTopics: true
-          })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
         if (serverId) await window.api.ipcApi.request('mcp.server.remove', { serverId })
         await window.api.dataApi.request({ id: 'mp134-cleanup', method: 'DELETE', path: `/providers/${providerId}` })
       },
-      { assistantId, serverId, providerId, naming }
+      { serverId, providerId, naming }
     )
     await fixture.close()
   }

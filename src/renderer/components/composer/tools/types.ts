@@ -6,7 +6,6 @@ import type {
   ComposerToolLauncher,
   ComposerToolLauncherKind
 } from '@renderer/components/composer/toolLauncher'
-import type { Assistant } from '@renderer/types/assistant'
 import { TopicType } from '@renderer/types/topic'
 import type { LocalAgentConfigOption, LocalAgentSelection, LocalAgentSessionView } from '@shared/ai/localAgent'
 import type { SlashCommand } from '@shared/ai/slashCommands'
@@ -57,8 +56,6 @@ export interface ToolDependencies {
 
 export interface ToolContext {
   scope: ComposerToolScope
-  /** Absent in Agent Session scope — Sessions have an `agentId` (see `session`), not an assistant row. */
-  assistant?: Assistant
   model?: Model
   // Session data for Agent Session scope (only available when scope is TopicType.Session).
   // Note: config fields (model/instructions/...) live on the parent agent — fetch via

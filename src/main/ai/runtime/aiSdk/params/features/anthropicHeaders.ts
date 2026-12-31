@@ -4,6 +4,7 @@
  */
 
 import { type AiPlugin, definePlugin, type StreamTextParams, type StreamTextResult } from '@cherrystudio/ai-core'
+import { mergeAnthropicBetaHeader } from '@cherrystudio/model-runtime/wire'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -27,17 +28,11 @@ const createAnthropicHeadersPlugin = ({
     name: 'anthropic-headers',
     enforce: 'pre',
     transformParams: (params) => {
-      const betas = addAnthropicHeaders(model, provider, serverWebSearch)
-      if (betas.length === 0) return params
-
-      const existingHeaders = (params.headers ?? {}) as Record<string, string>
-      return {
-        ...params,
-        headers: {
-          ...existingHeaders,
-          'anthropic-beta': betas.join(',')
-        }
-      }
+      const headers = mergeAnthropicBetaHeader(
+        params.headers as Record<string, string> | undefined,
+        addAnthropicHeaders(model, provider, serverWebSearch)
+      )
+      return headers === params.headers ? params : { ...params, headers }
     }
   })
 

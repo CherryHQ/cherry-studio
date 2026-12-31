@@ -75,11 +75,11 @@ function record(log: DeliveryLog, name: string) {
 describe('DataApiService mock parity (fan-out semantics)', () => {
   it('matches on routing, batch merge, and unmatched-entry drop', () => {
     expectParity((surface, log) => {
-      surface.subscribe(['/topics', '/topics/latest'], record(log, 'multi'))
+      surface.subscribe(['/agent-sessions', '/agent-sessions/latest'], record(log, 'multi'))
       surface.subscribe('/tags', record(log, 'tags'))
       surface.emit([
-        { endpoint: '/topics', kind: 'membership', entityIds: ['t1'] },
-        { endpoint: '/topics/latest' },
+        { endpoint: '/agent-sessions', kind: 'membership', entityIds: ['s1'] },
+        { endpoint: '/agent-sessions/latest' },
         { endpoint: '/pins', kind: 'projection' }
       ])
     })
@@ -87,21 +87,21 @@ describe('DataApiService mock parity (fan-out semantics)', () => {
 
   it('matches on per-notification delivery without cross-notification aggregation', () => {
     expectParity((surface, log) => {
-      surface.subscribe('/topics', record(log, 'topics'))
-      surface.emit([{ endpoint: '/topics', kind: 'projection' }])
-      surface.emit([{ endpoint: '/topics', kind: 'order', dimension: 'lastActivityAt' }])
+      surface.subscribe('/agent-sessions', record(log, 'sessions'))
+      surface.emit([{ endpoint: '/agent-sessions', kind: 'projection' }])
+      surface.emit([{ endpoint: '/agent-sessions', kind: 'order', dimension: 'lastActivityAt' }])
     })
   })
 
   it('matches on registration shape: duplicate endpoints, duplicate listener, unsubscribe', () => {
     expectParity((surface, log) => {
       const shared = record(log, 'shared')
-      const unsubscribeFirst = surface.subscribe('/topics', shared)
-      surface.subscribe('/topics', shared)
+      const unsubscribeFirst = surface.subscribe('/agent-sessions', shared)
+      surface.subscribe('/agent-sessions', shared)
       surface.subscribe(['/tags', '/tags'], record(log, 'dedup'))
       unsubscribeFirst()
       surface.emit([
-        { endpoint: '/topics', kind: 'projection' },
+        { endpoint: '/agent-sessions', kind: 'projection' },
         { endpoint: '/tags', kind: 'membership' }
       ])
     })
@@ -109,11 +109,11 @@ describe('DataApiService mock parity (fan-out semantics)', () => {
 
   it('matches on listener error isolation', () => {
     expectParity((surface, log) => {
-      surface.subscribe('/topics', () => {
+      surface.subscribe('/agent-sessions', () => {
         throw new Error('bad consumer')
       })
-      surface.subscribe('/topics', record(log, 'good'))
-      surface.emit([{ endpoint: '/topics', kind: 'projection' }])
+      surface.subscribe('/agent-sessions', record(log, 'good'))
+      surface.emit([{ endpoint: '/agent-sessions', kind: 'projection' }])
     })
   })
 })
