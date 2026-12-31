@@ -850,6 +850,21 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       })
     ]
   })
+  /** Configure the thread and let behavior reconcile it: the same step recovery applies to a hosted root. */
+  async function reopenThread(thread: ThreadId) {
+    const id = conversationId(thread)
+    if (options.owns && !options.owns(thread)) return
+    const facts = await read(thread)
+    if (facts.lineage.kind === 'subagent') {
+      const change = await options.configureChild(thread, facts.lineage.parent, facts.lineage.origin)
+      await harness.commit((tx) => configure(tx, id, change), context)
+    } else if (options.configureRoot) {
+      const change = await options.configureRoot(thread)
+      await harness.commit((tx) => configure(tx, id, change), context)
+    }
+    await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: true }, ports))
+  }
+
   return {
     extension,
     withCall,
@@ -864,19 +879,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       recovering = true
       for (const task of work.abandoned) abandoned.add(task)
       const threads = [...work.roots.keys()]
-      for (const thread of threads) {
-        const id = conversationId(thread)
-        if (options.owns && !options.owns(thread)) continue
-        const facts = await read(thread)
-        if (facts.lineage.kind === 'subagent') {
-          const change = await options.configureChild(thread, facts.lineage.parent, facts.lineage.origin)
-          await harness.commit((tx) => configure(tx, id, change), context)
-        } else if (options.configureRoot) {
-          const change = await options.configureRoot(thread)
-          await harness.commit((tx) => configure(tx, id, change), context)
-        }
-        await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: true }, ports))
-      }
+      for (const thread of threads) await reopenThread(thread)
       if (work.needsInventory)
         await harness.commit(async (tx) => {
           const index = await tx.doc(recoveryIndex)
@@ -913,6 +916,15 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     },
     async open(thread: ThreadId) {
       await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: false }, ports))
+    },
+    /** Reconcile threads whose product host is back (resume excluded them) before any of their native work runs. */
+    async reopen(threads: readonly ThreadId[]) {
+      recovering = true
+      try {
+        for (const thread of threads) await reopenThread(thread)
+      } finally {
+        recovering = false
+      }
     },
     async close() {
       unsubscribe?.()

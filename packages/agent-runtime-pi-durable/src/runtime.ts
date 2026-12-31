@@ -560,6 +560,32 @@ function hideExcludedWork(storage: Storage, excluded: ReadonlySet<ConversationId
   }
 }
 
+type DurableTaskRecord = Awaited<ReturnType<Storage['scanTasks']>>['items'][number]
+
+/**
+ * The record as `Scheduler.open` leaves it on a normal open: an `abandonOnRestart` record is abort-marked `restart`
+ * instead of running again, and a surviving `running` record returns to pending with its restart counted.
+ */
+function reopenedRecord(record: DurableTaskRecord): DurableTaskRecord {
+  const state = record.state as { status: string } & Record<string, unknown>
+  if (record.abandonOnRestart === true && !record.abortRequested) {
+    const { abortReason: _abortReason, restarts: _restarts, ...rest } = record
+    return {
+      ...rest,
+      abortRequested: true,
+      abortReason: 'restart',
+      ...(state.status === 'running' ? { state: { ...state, status: 'pending' } } : {})
+    } as unknown as DurableTaskRecord
+  }
+  if (state.status === 'running')
+    return {
+      ...record,
+      state: { ...state, status: 'pending' },
+      restarts: (record.restarts ?? 0) + 1
+    } as unknown as DurableTaskRecord
+  return record
+}
+
 export async function createPiDurableRuntime(
   options: PiDurableRuntimeOptions
 ): Promise<OperationResult<PiDurableRuntime>> {
@@ -1742,9 +1768,13 @@ export async function createPiDurableRuntime(
       try {
         const admitted = await excludedConversations(committedStorage, roots)
         for (const id of admitted) excluded.delete(id)
-        // The scheduler only scanned the store at open, while these records were hidden from its view. Re-announce the
-        // live tasks in one commit so the commit listener loads them, then enable scheduling.
-        const records: Awaited<ReturnType<Storage['scanTasks']>>['items'][number][] = []
+        // Reconcile the admitted roots the way recovery does before any of their native work runs: configure and
+        // `lifecycle.onOpen(thread, { reopened: true })`, the step `behavior.bind` applies to a hosted root.
+        if (behavior) await behavior.reopen([...admitted].map((id) => runtimeId<'thread'>(String(id))))
+        // The scheduler scanned the store at open while these records were hidden from its view. Open them here with
+        // the recovery semantics `Scheduler.open` gives a live record: a surviving `running` task returns to pending
+        // with its restart counted, and an `abandonOnRestart` task is abort-marked `restart` instead of running again.
+        const records: DurableTaskRecord[] = []
         for (const status of nonterminalTaskStates) {
           let cursor: Cursor | undefined
           do {
@@ -1755,10 +1785,10 @@ export async function createPiDurableRuntime(
         }
         if (!records.length) return { status: 'confirmed', value: undefined }
         await native.commit(async (tx) => {
-          // Rewrite each record as it stands: `setTask` is the write the scheduler's own commit listener expects for a
-          // task it has not tracked yet, but it is not part of the public `Tx` surface.
-          const writer = tx as unknown as { setTask(record: (typeof records)[number]): void }
-          for (const record of records) writer.setTask(record)
+          // `setTask` is the write the scheduler's own commit listener expects for a task it has not tracked yet, but it
+          // is not part of the public `Tx` surface.
+          const writer = tx as unknown as { setTask(record: DurableTaskRecord): void }
+          for (const record of records) writer.setTask(reopenedRecord(record))
         }, context)
         native.resume()
         return { status: 'confirmed', value: undefined }
