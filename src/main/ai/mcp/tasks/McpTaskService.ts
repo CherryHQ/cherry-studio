@@ -114,6 +114,14 @@ function mergeRemoteUpdatedAtMs(prev: number | null | undefined, next: number | 
   return Math.max(validPrev, validNext)
 }
 
+function resolveTerminalStatusMessage(next: string | undefined, previous: string | null): string | null {
+  const normalizedNext = next?.trim() || null
+  if (!normalizedNext) return null
+  const normalizedPrev = previous?.trim() || null
+  if (normalizedNext === normalizedPrev) return null
+  return normalizedNext
+}
+
 /**
  * Coordinates durable MCP background tasks (`io.modelcontextprotocol/tasks`, SEP-2663)
  * backed by `job` rows (`type = 'mcp.task'`) and `CacheService` live progress:
@@ -1172,7 +1180,10 @@ export class McpTaskService extends BaseService {
       if (current.hostedMountKey && !this.hasValidServerKey(current)) return this.revokeHostedTask(taskId)
       const updated = this.writeTerminalUpdate(taskId, {
         status: terminalStatus,
-        statusMessage: detailed.statusMessage ?? null,
+        statusMessage:
+          terminalStatus === 'failed'
+            ? errorText
+            : resolveTerminalStatusMessage(detailed.statusMessage, current.statusMessage),
         result: terminalStatus === 'completed' ? (result ?? null) : null,
         errorText
       })
@@ -1205,7 +1216,7 @@ export class McpTaskService extends BaseService {
     if (detailed.status === 'cancelled') {
       const updated = this.writeTerminalUpdate(taskId, {
         status: 'cancelled',
-        statusMessage: detailed.statusMessage ?? 'MCP task was cancelled'
+        statusMessage: resolveTerminalStatusMessage(detailed.statusMessage, current.statusMessage)
       })
       if (updated) {
         this.stopMonitor(taskId)

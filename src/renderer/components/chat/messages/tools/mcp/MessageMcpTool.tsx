@@ -119,7 +119,15 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
   }
 
   const active = status === 'working' || status === 'input_required'
-  const detailText = errorText ?? statusMessage
+  const normalizedStatusMessage = statusMessage?.trim() || null
+  const isStaleTerminalStatusMessage =
+    !active &&
+    status !== 'failed' &&
+    Boolean(detail?.statusMessage) &&
+    normalizedStatusMessage !== null &&
+    normalizedStatusMessage === (initial.statusMessage?.trim() || null)
+  const displayStatusMessage = isStaleTerminalStatusMessage ? null : statusMessage
+  const detailText = errorText ?? displayStatusMessage
 
   return (
     <>

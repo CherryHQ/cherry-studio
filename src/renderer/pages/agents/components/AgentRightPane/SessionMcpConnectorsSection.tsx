@@ -424,7 +424,10 @@ export function SessionMcpConnectorsList({
               <div className="mt-0.5 space-y-1 pb-1">
                 {connector.tasks.map((task) => {
                   const activeTask = isActiveTaskStatus(task.status)
-                  const subtitle = task.statusMessage?.trim() || t(taskStatusLabelKey(task.status))
+                  const subtitle =
+                    activeTask || task.status === 'failed'
+                      ? task.statusMessage?.trim() || t(taskStatusLabelKey(task.status))
+                      : t(taskStatusLabelKey(task.status))
                   return (
                     <div key={task.id}>
                       <div className="flex min-w-0 items-center justify-between gap-1.5">

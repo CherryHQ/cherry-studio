@@ -571,4 +571,113 @@ describe('MessageMcpTool', () => {
     })
     expect(screen.getByText(/Own topic A/)).toBeInTheDocument()
   })
+
+  it('hides stale working statusMessage on completed and cancelled detached MCP task rows', async () => {
+    const defaultQueryImpl = mockUseQuery.getMockImplementation()
+    mockTopicId.mockReturnValue('agent-session:sess-1/context/branch')
+    let currentDetail: any = {
+      id: 'task-img-1',
+      serverId: 'image-generation',
+      serverName: 'Image Generation',
+      remoteTaskId: 'rem-img-1',
+      toolName: 'generate_image',
+      agentId: null,
+      sessionId: 'sess-1',
+      topicId: null,
+      status: 'working',
+      statusMessage: 'Generating image...',
+      pollIntervalMs: 1000,
+      ttlMs: 30000,
+      expiresAt: null,
+      detached: true,
+      questionDigest: null,
+      pendingInputRequests: null,
+      result: null,
+      errorText: null,
+      createdAt: 1,
+      updatedAt: 1
+    }
+
+    try {
+      mockUseQuery.mockImplementation((path: any) => {
+        const [, bump] = useState(0)
+        if (path === '/mcp-tasks/:id') {
+          return {
+            data: currentDetail,
+            isLoading: false,
+            isRefreshing: false,
+            error: undefined,
+            refetch: vi.fn(async () => {
+              bump((n) => n + 1)
+              return currentDetail
+            }),
+            mutate: vi.fn()
+          }
+        }
+        return defaultQueryImpl ? defaultQueryImpl(path) : ({ data: undefined, isLoading: false } as any)
+      })
+
+      render(
+        <MessageMcpTool
+          view={createMcpToolView({
+            serverName: 'Image Generation',
+            toolName: 'generate_image',
+            rawOutput: {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    mcpTask: {
+                      taskId: 'task-img-1',
+                      serverName: 'Image Generation',
+                      toolName: 'generate_image',
+                      status: 'working',
+                      statusMessage: 'Generating image...',
+                      detached: true
+                    }
+                  })
+                }
+              ]
+            }
+          })}
+        />
+      )
+
+      const statusBar = await screen.findByTestId('detached-mcp-task-task-img-1')
+      expect(within(statusBar).getByText('Generating image...')).toBeInTheDocument()
+
+      // Completed with cleared statusMessage
+      currentDetail = { ...currentDetail, status: 'completed', statusMessage: null }
+      await act(async () => {
+        MockUseDataApiUtils.emitDataChange([
+          { endpoint: '/mcp-tasks/:id', routeParams: { id: 'task-img-1' }, entityIds: ['task-img-1'] }
+        ])
+      })
+      expect(within(statusBar).getByText('settings.mcp.tasks.completed')).toBeInTheDocument()
+      expect(within(statusBar).queryByText('Generating image...')).not.toBeInTheDocument()
+
+      // Completed with legacy dirty statusMessage matching initial snapshot (with surrounding whitespace)
+      currentDetail = { ...currentDetail, status: 'completed', statusMessage: '  Generating image...  ' }
+      await act(async () => {
+        MockUseDataApiUtils.emitDataChange([
+          { endpoint: '/mcp-tasks/:id', routeParams: { id: 'task-img-1' }, entityIds: ['task-img-1'] }
+        ])
+      })
+      expect(within(statusBar).getByText('settings.mcp.tasks.completed')).toBeInTheDocument()
+      expect(within(statusBar).queryByText(/Generating image\.\.\./)).not.toBeInTheDocument()
+
+      // Cancelled with legacy dirty statusMessage matching initial snapshot
+      currentDetail = { ...currentDetail, status: 'cancelled', statusMessage: 'Generating image...' }
+      await act(async () => {
+        MockUseDataApiUtils.emitDataChange([
+          { endpoint: '/mcp-tasks/:id', routeParams: { id: 'task-img-1' }, entityIds: ['task-img-1'] }
+        ])
+      })
+      expect(within(statusBar).getByText('settings.mcp.tasks.cancelled')).toBeInTheDocument()
+      expect(within(statusBar).queryByText(/Generating image\.\.\./)).not.toBeInTheDocument()
+    } finally {
+      if (defaultQueryImpl) mockUseQuery.mockImplementation(defaultQueryImpl)
+      MockUseDataApiUtils.resetMocks()
+    }
+  })
 })

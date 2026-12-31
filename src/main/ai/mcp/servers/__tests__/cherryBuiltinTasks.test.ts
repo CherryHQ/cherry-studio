@@ -134,6 +134,7 @@ describe('cherry-tools internal MCP Tasks dogfooding', () => {
     )
     expect(initial.kind).toBe('task')
     if (initial.kind !== 'task') return
+    expect(initial.task.statusMessage).toBe('Generating image...')
 
     let finalTask = await connection.getTask(initial.task.taskId)
     for (let i = 0; i < 20 && finalTask.status === 'working'; i++) {
@@ -142,6 +143,8 @@ describe('cherry-tools internal MCP Tasks dogfooding', () => {
     }
     expect(finalTask.status).toBe('completed')
     if (finalTask.status !== 'completed') return
+    expect(finalTask.statusMessage).toBeUndefined()
+    expect(finalTask).not.toHaveProperty('statusMessage')
     expect(finalTask.result).toMatchObject({
       content: [
         { type: 'text', text: 'Generated 1 image' },
@@ -225,6 +228,7 @@ describe('cherry-tools internal MCP Tasks dogfooding', () => {
     )
     expect(outcome.kind).toBe('task')
     if (outcome.kind !== 'task') return
+    expect(outcome.task.statusMessage).toBe('Running OCR on scanned PDF...')
 
     await vi.waitFor(() => expect(mocks.startTask).toHaveBeenCalledTimes(1))
     await connection.cancelTask(outcome.task.taskId)
@@ -232,5 +236,7 @@ describe('cherry-tools internal MCP Tasks dogfooding', () => {
     await vi.waitFor(() => expect(mocks.cancelTask).toHaveBeenCalledWith('ocr-task-99'))
     const status = await connection.getTask(outcome.task.taskId)
     expect(status.status).toBe('cancelled')
+    expect(status.statusMessage).toBeUndefined()
+    expect(status).not.toHaveProperty('statusMessage')
   })
 })
