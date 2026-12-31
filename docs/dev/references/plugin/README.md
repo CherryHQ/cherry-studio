@@ -42,6 +42,7 @@ sources:
   - src/main/services/plugins/SurfacePublication.ts
   - src/renderer/services/SurfaceWorker.ts
   - src/renderer/components/plugins/versionControl/addVersionControls.tsx
+  - src/main/features/plugins/package/official/legacyBuiltins.ts
   - plugins/vcs/plugin.json
   - plugins/vcs/src/server/surfaces.ts
   - plugins/vcs/vite.config.ts
@@ -83,7 +84,7 @@ Declare dependencies in `package.json`, entries and permissions in `plugin.json`
 
 ## What the host loads
 
-Git and GitHub install separately via the [signed catalog](publishing.md) with SDK `^1.0.0`. Remote PR pages work without Git. Enable Git for branches, changes, worktrees and diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) preserves paths and sessions, transferring unambiguous worktree ownership to `cherry.git`. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) retries pending rollbacks with the same checks when Git activates. Reconfigure Git after installation.
+Git and GitHub install separately via the [signed catalog](publishing.md) with SDK `^1.0.0`. Profiles upgrading from `v2.2.12` with built-in Git or GitHub enabled auto-install and enable their official successors on startup (offline retries; uninstall stays settled). Remote PR pages work without Git. Enable Git for branches, changes, worktrees and diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) preserves paths and sessions, transferring unambiguous worktree ownership to `cherry.git`. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) retries pending rollbacks on activation. Reconfigure Git after installation.
 
 **Discover → Plugins** lists [compatible releases](../../../../src/main/features/plugins/PluginManagerService.ts). Plugin details include author, license, permission summary, **README** and **Release history**. Unknown permissions stay visible. **Technical details** shows version requirements and permission IDs. Before installing, check the name (or ID if unnamed), version and permissions. Plugins start disabled. Select **Check for updates** in settings. See [update recovery](publishing.md#verify-an-update).
 

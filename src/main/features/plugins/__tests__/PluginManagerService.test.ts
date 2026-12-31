@@ -1233,6 +1233,242 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('auto-downloads, verifies and enables official Git and GitHub for v2.2.12 enabled built-ins without re-installing after uninstall', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await fixture.publish(2, {
+      revocations: [{ pluginId: 'cherry.github', integrity: fixture.releases[2].integrity }]
+    })
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'builtin.github', source: 'builtin', enabled: true }
+    ])
+    pluginStorageService.setKv('builtin.vcs', 'legacy', 'kept')
+    pluginStorageService.setKv('builtin.github', 'legacy', 'kept')
+
+    const prepared: string[] = []
+    const prepare: PrepareOfficialPlugin = vi.fn(async (pkg) => {
+      prepared.push(`${pkg.release.pluginId}@${pkg.release.version}`)
+      return { mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }
+    })
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(prepared).toEqual(['cherry.git@1.0.0', 'cherry.github@1.1.0'])
+      expect(pluginInstallationService.getById('cherry.git')).toMatchObject({
+        source: 'official',
+        version: '1.0.0',
+        installState: 'installed-enabled'
+      })
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        source: 'official',
+        version: '1.1.0',
+        installState: 'installed-enabled'
+      })
+      expect(manager.listPlugins()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'cherry.git', installState: 'installed-enabled', runtimeState: 'active' }),
+          expect.objectContaining({ id: 'cherry.github', installState: 'installed-enabled', runtimeState: 'active' })
+        ])
+      )
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        'plugin.state_changed',
+        expect.objectContaining({ id: 'cherry.git', installState: 'installed-enabled', runtimeState: 'active' })
+      )
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        'plugin.state_changed',
+        expect.objectContaining({ id: 'cherry.github', installState: 'installed-enabled', runtimeState: 'active' })
+      )
+      const legacyRows = dbh.db
+        .select()
+        .from(pluginTable)
+        .all()
+        .filter((row) => row.id === 'builtin.vcs' || row.id === 'builtin.github')
+      expect(legacyRows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'builtin.vcs', source: 'builtin', enabled: false }),
+          expect.objectContaining({ id: 'builtin.github', source: 'builtin', enabled: false })
+        ])
+      )
+      expect(pluginStorageService.getKv('builtin.vcs', 'legacy')?.value).toBe('kept')
+      expect(pluginStorageService.getKv('builtin.github', 'legacy')?.value).toBe('kept')
+
+      await manager.uninstall('cherry.git')
+      await manager.uninstall('cherry.github')
+      await manager._doStop()
+      await manager._doDestroy()
+
+      fixture.fetch.mockClear()
+      BaseService.resetInstances()
+      manager = new PluginManagerService()
+      manager.configureOfficialPlugins(fixture.client(), prepare)
+      await manager._doInit()
+      await manager._doAllReady()
+      expect(fixture.fetch).not.toHaveBeenCalled()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toBeNull()
+    } finally {
+      if (manager.isReady) await manager._doStop()
+      if (!manager.isDestroyed) await manager._doDestroy()
+    }
+  })
+
+  it('skips automatic official download when retired built-ins are disabled or owned by a non-builtin source', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: false },
+      { id: 'builtin.github', source: 'local', enabled: true }
+    ])
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(fixture.fetch).not.toHaveBeenCalled()
+      expect(prepare).not.toHaveBeenCalled()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toBeNull()
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
+  it('retries retired built-in migration after offline startup and settles manual installs across uninstall', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'builtin.github', source: 'builtin', enabled: true }
+    ])
+    let offline = true
+    const originalFetch = fixture.fetch.getMockImplementation()!
+    fixture.fetch.mockImplementation(async (...args) => {
+      if (offline) throw new Error('Network offline')
+      return originalFetch(...args)
+    })
+
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toBeNull()
+
+      offline = false
+      await manager.refreshOfficialCatalog()
+      const gitPreview = await manager.previewOfficialInstall('cherry.git', '1.0.0', 'first')
+      await manager.confirmOfficialInstall(gitPreview.previewId, 'first', gitPreview.capabilityDigest)
+      await manager.uninstall('cherry.git')
+      await manager._doStop()
+      await manager._doDestroy()
+
+      BaseService.resetInstances()
+      manager = new PluginManagerService()
+      manager.configureOfficialPlugins(fixture.client(), prepare)
+      await manager._doInit()
+      await manager._doAllReady()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        source: 'official',
+        version: '1.2.0',
+        installState: 'installed-enabled'
+      })
+      expect(prepare).toHaveBeenCalledOnce()
+    } finally {
+      if (manager.isReady) await manager._doStop()
+      if (!manager.isDestroyed) await manager._doDestroy()
+    }
+  })
+
+  it('respects existing disabled official installations and non-official conflicts without overwriting or fetching', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall('cherry.github', '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.github', source: 'builtin', enabled: true },
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'cherry.git', source: 'local', enabled: false }
+    ])
+    fixture.fetch.mockClear()
+
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(fixture.fetch).not.toHaveBeenCalled()
+      expect(prepare).not.toHaveBeenCalled()
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        version: '1.0.0',
+        installState: 'installed-disabled'
+      })
+      expect(dbh.db.select().from(pluginTable).all()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'builtin.github', source: 'builtin', enabled: false }),
+          expect.objectContaining({ id: 'builtin.vcs', source: 'builtin', enabled: true }),
+          expect.objectContaining({ id: 'cherry.git', source: 'local', enabled: false })
+        ])
+      )
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
+  it('isolates per-plugin migration download failure so the other retired built-in still migrates', async () => {
+    const fixture = await officialFixture(undefined, 'cherry.git')
+    await dbh.db.insert(pluginTable).values([
+      { id: 'builtin.vcs', source: 'builtin', enabled: true },
+      { id: 'builtin.github', source: 'builtin', enabled: true }
+    ])
+    const gitRelease = fixture.releases.find((release) => release.pluginId === 'cherry.git')!
+    const originalFetch = fixture.fetch.getMockImplementation()!
+    fixture.fetch.mockImplementation(async (url, init) => {
+      if (String(url) === gitRelease.assetUrl) return new Response(null, { status: 404 })
+      return originalFetch(url, init)
+    })
+
+    const prepare: PrepareOfficialPlugin = vi.fn(async () => ({
+      mcpKeys: [],
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
+    manager.configureOfficialPlugins(fixture.client(), prepare)
+    await manager._doInit()
+    try {
+      await manager._doAllReady()
+      expect(pluginInstallationService.getById('cherry.git')).toBeNull()
+      expect(pluginInstallationService.getById('cherry.github')).toMatchObject({
+        source: 'official',
+        version: '1.2.0',
+        installState: 'installed-enabled'
+      })
+      expect(dbh.db.select().from(pluginTable).all()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'builtin.vcs', source: 'builtin', enabled: true }),
+          expect.objectContaining({ id: 'builtin.github', source: 'builtin', enabled: false })
+        ])
+      )
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
   async function approvedUpdate(enabled = true) {
     const fixture = await officialInstall()
     const { id } = fixture

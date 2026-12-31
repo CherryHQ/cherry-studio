@@ -14,6 +14,8 @@ The [first-release contract](../simplification/2026-12-28-official-plugin-contra
 
 The [official Git decision](2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
 
+The [retired built-in migration decision](2026-12-31-retired-builtin-official-migration.md) automatically downloads, verifies, installs and enables `cherry.git` and `cherry.github` on startup for profiles upgrading from `v2.2.12` with `builtin.vcs` or `builtin.github` enabled. Fresh profiles and profiles where they were disabled still require explicit installation from Discover.
+
 ## Problem
 
 The first packaged GitHub build showed a puzzle piece above Git in Create project. The sidebar showed a PR badge before the user opted in. The independent package must preserve the intended layout without requiring the desktop to ship a second GitHub implementation.
