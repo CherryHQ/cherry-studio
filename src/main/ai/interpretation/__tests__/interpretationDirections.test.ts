@@ -115,6 +115,48 @@ describe('changing direction and keeping time', () => {
     expect(engine.requests[0].signal.aborted).toBe(true)
   })
 
+  it('restarts an engine that never finishes switching in place, and still controls the new run', async () => {
+    canSwitchInPlace().mockReturnValueOnce(new Promise(() => {}))
+    const id = await running()
+    await service.setDirections(id, [ZH_EN])
+    await vi.advanceTimersByTimeAsync(4_900)
+    expect(phase()).toBe('switching')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(snapshot().state).toMatchObject({ phase: 'running', directions: [ZH_EN] })
+    expect(engine.requests.map(({ signal }) => signal.aborted)).toEqual([true, false])
+    expect(engine.requests[1].directions).toEqual([ZH_EN])
+
+    service.pause(id)
+    await settle()
+    expect(engine.run.pause).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['reports a failure', () => engine.emit({ type: 'failed', reason: 'connection_lost' }, 0)],
+    ['rejects what it was still doing', (reject: () => void) => reject()]
+  ])('is not disturbed by a replaced run that %s when it is aborted', async (_case, react) => {
+    const pending = Promise.withResolvers<void>()
+    canSwitchInPlace().mockReturnValueOnce(pending.promise)
+    const id = await running()
+    engine.requests[0].signal.addEventListener('abort', () => react(() => pending.reject(new Error('aborted'))))
+    await service.setDirections(id, [ZH_EN])
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(phase()).toBe('running')
+    expect(engine.requests.map(({ signal }) => signal.aborted)).toEqual([true, false])
+  })
+
+  it('leaves no engine running when a replaced run fails as it is aborted', async () => {
+    const id = await running()
+    engine.requests[0].signal.addEventListener('abort', () =>
+      engine.emit({ type: 'failed', reason: 'connection_lost' }, 0)
+    )
+    await service.setDirections(id, [ZH_EN])
+    await settle()
+    expect(phase()).toBe('running')
+    await service.stop(id)
+    expect(engine.requests.map(({ signal }) => signal.aborted)).toEqual([true, true])
+  })
+
   it.each([
     ['lacks the direction', () => (engine.info = { ...engine.info, languages: [EN_ZH] }), 'language_unsupported'],
     ['is no longer ready', () => (engine.info = { ...engine.info, status: 'needs-key' }), 'key_required']
