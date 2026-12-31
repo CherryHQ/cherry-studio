@@ -227,6 +227,7 @@ export function registerRemoteMcpSkills(server: McpServer, agentId: string, sess
       ]
       const catalogs = await Promise.all(
         serverIds.map(async (serverId) => {
+          const startedAt = Date.now()
           try {
             const mount = selectedMount(serverId)
             const skills = await application
@@ -235,6 +236,14 @@ export function registerRemoteMcpSkills(server: McpServer, agentId: string, sess
             selectedServer(serverId)
             return { serverId, skills }
           } catch (error) {
+            logger.warn('Failed to list remote MCP skills', {
+              agentId,
+              serverId,
+              elapsedMs: Date.now() - startedAt,
+              aborted: ctx.mcpReq.signal.aborted,
+              abortReason: ctx.mcpReq.signal.reason,
+              error
+            })
             return { serverId, skills: [], error: error instanceof Error ? error.message : String(error) }
           }
         })

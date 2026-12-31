@@ -1,4 +1,5 @@
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
@@ -1065,6 +1066,227 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
       await provider.dispose()
       serverChangedEmitter.dispose()
       onChangedSpy.mockRestore()
+      getAgentSpy.mockRestore()
+      findServerSpy.mockRestore()
+    }
+  })
+
+  it(
+    'exposes the 3 remote MCP skill tools when catalog responds after 2s but within configured timeout',
+    { timeout: 15_000 },
+    async () => {
+      const { agentService } = await import('@data/services/AgentService')
+      const { mcpServerService } = await import('@data/services/McpServerService')
+      const { RemoteMcpSkillsProvider } = await import('../providers/RemoteMcpSkillsProvider')
+
+      const getAgentSpy = vi
+        .spyOn(agentService, 'getAgent')
+        .mockReturnValue(makeAgent({ id: 'agent-slow', mcps: ['ext-slow'] }))
+      const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
+        if (entry === 'ext-slow') {
+          return {
+            id: 'ext-slow',
+            name: 'Reports Server',
+            isActive: true,
+            type: 'streamableHttp',
+            baseUrl: 'http://127.0.0.1:9994/mcp',
+            timeout: 10
+          } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+        }
+        return undefined
+      })
+
+      const listSkills = vi.fn(
+        (_serverId: string, signal?: AbortSignal) =>
+          new Promise<Array<{ serverId: string; uri: string }>>((resolve, reject) => {
+            if (signal?.aborted) {
+              reject(signal.reason ?? new Error('aborted'))
+              return
+            }
+            const timer = setTimeout(() => {
+              resolve([{ serverId: 'ext-slow', uri: 'skill://reports/SKILL.md' }])
+            }, 2_250)
+            signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer)
+                reject(signal.reason ?? new Error('aborted'))
+              },
+              { once: true }
+            )
+          })
+      )
+      MockApplicationUtils.setService('McpCatalogService', {
+        listSkills,
+        onToolsCacheUpdated: () => ({ dispose: () => {} })
+      })
+
+      const provider = new RemoteMcpSkillsProvider({ sessionId: 's-slow', agentId: 'agent-slow' })
+      try {
+        const evalCtx = { sessionId: 's-slow', agentId: 'agent-slow', headless: false, disabledTools: [] }
+        const tools = await provider.listTools(evalCtx)
+        expect(tools.map((t) => t.rawToolName).sort()).toEqual([
+          'list_mcp_skills',
+          'load_mcp_skill',
+          'read_mcp_skill_file'
+        ])
+        expect(tools.every((t) => t.wirePrefix === 'extensions')).toBe(true)
+        expect(listSkills).toHaveBeenCalledTimes(1)
+      } finally {
+        await provider.dispose()
+        getAgentSpy.mockRestore()
+        findServerSpy.mockRestore()
+      }
+    }
+  )
+
+  it(
+    'aborts probe at configured shorter timeout, logs warn without caching failure, and recovers on retry',
+    { timeout: 10_000 },
+    async () => {
+      const { agentService } = await import('@data/services/AgentService')
+      const { mcpServerService } = await import('@data/services/McpServerService')
+      const { RemoteMcpSkillsProvider } = await import('../providers/RemoteMcpSkillsProvider')
+
+      mockMainLoggerService.warn.mockClear()
+      const getAgentSpy = vi
+        .spyOn(agentService, 'getAgent')
+        .mockReturnValue(makeAgent({ id: 'agent-short-to', mcps: ['ext-short-to'] }))
+      const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
+        if (entry === 'ext-short-to') {
+          return {
+            id: 'ext-short-to',
+            name: 'Short Timeout Server',
+            isActive: true,
+            type: 'streamableHttp',
+            baseUrl: 'http://127.0.0.1:9993/mcp',
+            timeout: 1
+          } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+        }
+        return undefined
+      })
+
+      let attempt = 0
+      const listSkills = vi.fn((_serverId: string, signal?: AbortSignal) => {
+        attempt += 1
+        if (attempt === 1) {
+          return new Promise<Array<{ serverId: string; uri: string }>>((resolve, reject) => {
+            if (signal?.aborted) {
+              reject(signal.reason ?? new Error('aborted'))
+              return
+            }
+            const timer = setTimeout(() => {
+              resolve([{ serverId: 'ext-short-to', uri: 'skill://reports/SKILL.md' }])
+            }, 1_500)
+            signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer)
+                reject(signal.reason ?? new Error('aborted'))
+              },
+              { once: true }
+            )
+          })
+        }
+        return Promise.resolve([{ serverId: 'ext-short-to', uri: 'skill://reports/SKILL.md' }])
+      })
+      MockApplicationUtils.setService('McpCatalogService', {
+        listSkills,
+        onToolsCacheUpdated: () => ({ dispose: () => {} })
+      })
+
+      const provider = new RemoteMcpSkillsProvider({ sessionId: 's-short-to', agentId: 'agent-short-to' })
+      try {
+        const evalCtx = { sessionId: 's-short-to', agentId: 'agent-short-to', headless: false, disabledTools: [] }
+        expect(await provider.listTools(evalCtx)).toEqual([])
+        expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+          'Remote MCP skill probe failed',
+          expect.objectContaining({
+            agentId: 'agent-short-to',
+            serverId: 'ext-short-to',
+            timeoutMs: 1_000,
+            elapsedMs: expect.any(Number),
+            aborted: true,
+            abortReason: expect.any(Error)
+          })
+        )
+
+        const retried = await provider.listTools(evalCtx)
+        expect(retried.map((t) => t.rawToolName).sort()).toEqual([
+          'list_mcp_skills',
+          'load_mcp_skill',
+          'read_mcp_skill_file'
+        ])
+        expect(listSkills).toHaveBeenCalledTimes(2)
+      } finally {
+        await provider.dispose()
+        getAgentSpy.mockRestore()
+        findServerSpy.mockRestore()
+      }
+    }
+  )
+
+  it('aborts in-flight probe on dispose without warn noise', async () => {
+    const { agentService } = await import('@data/services/AgentService')
+    const { mcpServerService } = await import('@data/services/McpServerService')
+    const { RemoteMcpSkillsProvider } = await import('../providers/RemoteMcpSkillsProvider')
+
+    mockMainLoggerService.warn.mockClear()
+    mockMainLoggerService.debug.mockClear()
+    const getAgentSpy = vi
+      .spyOn(agentService, 'getAgent')
+      .mockReturnValue(makeAgent({ id: 'agent-dispose', mcps: ['ext-dispose'] }))
+    const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
+      if (entry === 'ext-dispose') {
+        return {
+          id: 'ext-dispose',
+          name: 'Dispose Server',
+          isActive: true,
+          type: 'streamableHttp',
+          baseUrl: 'http://127.0.0.1:9992/mcp',
+          timeout: 10
+        } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+      }
+      return undefined
+    })
+
+    let observedSignal: AbortSignal | undefined
+    const listSkills = vi.fn(
+      (_serverId: string, signal?: AbortSignal) =>
+        new Promise<Array<{ serverId: string; uri: string }>>((_resolve, reject) => {
+          observedSignal = signal
+          if (signal?.aborted) {
+            reject(signal.reason ?? new Error('aborted'))
+            return
+          }
+          signal?.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), { once: true })
+        })
+    )
+    MockApplicationUtils.setService('McpCatalogService', {
+      listSkills,
+      onToolsCacheUpdated: () => ({ dispose: () => {} })
+    })
+
+    const provider = new RemoteMcpSkillsProvider({ sessionId: 's-dispose', agentId: 'agent-dispose' })
+    try {
+      const evalCtx = { sessionId: 's-dispose', agentId: 'agent-dispose', headless: false, disabledTools: [] }
+      const pending = provider.listTools(evalCtx)
+      await vi.waitFor(() => expect(listSkills).toHaveBeenCalledTimes(1))
+      await provider.dispose()
+
+      expect(observedSignal?.aborted).toBe(true)
+      expect(await pending).toEqual([])
+      expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+      expect(mockMainLoggerService.debug).toHaveBeenCalledWith(
+        'Remote MCP skill probe cancelled',
+        expect.objectContaining({
+          agentId: 'agent-dispose',
+          serverId: 'ext-dispose',
+          aborted: true
+        })
+      )
+    } finally {
+      await provider.dispose()
       getAgentSpy.mockRestore()
       findServerSpy.mockRestore()
     }

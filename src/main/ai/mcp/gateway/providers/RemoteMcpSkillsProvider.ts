@@ -5,6 +5,7 @@ import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { bindHostedMount } from '@main/ai/mcp/hostedMount'
+import { resolveMcpRequestOptions } from '@main/ai/mcp/mcpRequestOptions'
 import { registerRemoteMcpSkills } from '@main/ai/mcp/servers/skills'
 import { buildRawMcpToolName, CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
@@ -19,7 +20,6 @@ import type {
 import { callInProcessTool, connectInProcessMcpServer, listInProcessTools } from './inProcessMcpProvider'
 
 const logger = loggerService.withContext('RemoteMcpSkillsProvider')
-const SKILL_PROBE_TIMEOUT_MS = 2_000
 const REMOTE_SKILL_TOOL_SET = new Set<string>(Object.values(remoteSkillTools))
 
 export interface RemoteMcpSkillsProviderInput {
@@ -35,6 +35,7 @@ export interface RemoteMcpSkillsProviderInput {
 export class RemoteMcpSkillsProvider implements SessionMcpCapabilityProvider {
   readonly id = 'remote-mcp-skills'
   private readonly skillPresenceByServer = new Map<string, boolean>()
+  private readonly activeProbeControllers = new Set<AbortController>()
   private generation = 0
   private connection?: Awaited<ReturnType<typeof connectInProcessMcpServer>>
   private connectInFlight?: Promise<void>
@@ -42,24 +43,37 @@ export class RemoteMcpSkillsProvider implements SessionMcpCapabilityProvider {
 
   constructor(private readonly input: RemoteMcpSkillsProviderInput) {}
 
+  private abortActiveProbes(reason: Error): void {
+    for (const controller of this.activeProbeControllers) {
+      controller.abort(reason)
+    }
+    this.activeProbeControllers.clear()
+  }
+
   private resolveAttachedExternalServers(options?: { readonly bindHosted?: boolean }) {
     const agent = agentService.getAgent(this.input.agentId)
     if (!agent?.mcps?.length) return []
     const bindHosted = options?.bindHosted !== false
-    const result: Array<{ id: string; isHosted: boolean; mount?: ReturnType<typeof bindHostedMount> }> = []
+    const result: Array<{
+      id: string
+      isHosted: boolean
+      timeoutMs: number
+      mount?: ReturnType<typeof bindHostedMount>
+    }> = []
     const seen = new Set<string>()
     for (const entry of agent.mcps) {
       const server = mcpServerService.findByIdOrName(entry)
       if (!server || !server.isActive || isBrowserMcpServer(server) || seen.has(server.id)) continue
       seen.add(server.id)
       const isHosted = isHostedMcpServer(server)
+      const timeoutMs = resolveMcpRequestOptions(server).timeout
       if (isHosted && !bindHosted) {
-        result.push({ id: server.id, isHosted })
+        result.push({ id: server.id, isHosted, timeoutMs })
         continue
       }
       const mount = isHosted ? bindHostedMount(server, this.input.sessionId, this.input.agentId) : undefined
       if (isHosted && !mount) continue
-      result.push({ id: server.id, isHosted, mount })
+      result.push({ id: server.id, isHosted, timeoutMs, mount })
     }
     return result
   }
@@ -89,7 +103,11 @@ export class RemoteMcpSkillsProvider implements SessionMcpCapabilityProvider {
           return
         }
         const probeController = new AbortController()
-        const timer = setTimeout(() => probeController.abort(), SKILL_PROBE_TIMEOUT_MS)
+        this.activeProbeControllers.add(probeController)
+        const startedAt = Date.now()
+        const timer = setTimeout(() => {
+          probeController.abort(new Error(`Remote MCP skill probe timed out after ${server.timeoutMs}ms`))
+        }, server.timeoutMs)
         timer.unref?.()
         try {
           const skills = await catalog.listSkills(server.id, probeController.signal, false, server.mount)
@@ -98,14 +116,24 @@ export class RemoteMcpSkillsProvider implements SessionMcpCapabilityProvider {
           this.skillPresenceByServer.set(server.id, hasSkills)
           if (hasSkills) found = true
         } catch (error) {
-          logger.debug('Remote MCP skill probe failed', {
+          const meta = {
             agentId: this.input.agentId,
             serverId: server.id,
+            timeoutMs: server.timeoutMs,
+            elapsedMs: Date.now() - startedAt,
+            aborted: probeController.signal.aborted,
+            abortReason: probeController.signal.reason,
             error
-          })
+          }
+          if (this.disposed || startGen !== this.generation) {
+            logger.debug('Remote MCP skill probe cancelled', meta)
+          } else {
+            logger.warn('Remote MCP skill probe failed', meta)
+          }
           // Leave uncached so transient errors or cold-starting servers can succeed on retry.
         } finally {
           clearTimeout(timer)
+          this.activeProbeControllers.delete(probeController)
         }
       })
     )
@@ -181,6 +209,7 @@ export class RemoteMcpSkillsProvider implements SessionMcpCapabilityProvider {
       ) {
         this.generation += 1
         this.skillPresenceByServer.delete(serverId)
+        this.abortActiveProbes(new Error(`Remote MCP skill probe invalidated for server ${serverId}`))
         onChanged()
       }
     }
@@ -201,6 +230,7 @@ export class RemoteMcpSkillsProvider implements SessionMcpCapabilityProvider {
       if (event.agentId === this.input.agentId) {
         this.generation += 1
         this.skillPresenceByServer.clear()
+        this.abortActiveProbes(new Error(`Remote MCP skill probe invalidated for agent ${this.input.agentId}`))
         onChanged()
       }
     })
@@ -214,6 +244,7 @@ export class RemoteMcpSkillsProvider implements SessionMcpCapabilityProvider {
     if (this.disposed) return
     this.disposed = true
     this.generation += 1
+    this.abortActiveProbes(new Error('RemoteMcpSkillsProvider disposed'))
     this.skillPresenceByServer.clear()
     const connection = this.connection
     this.connection = undefined

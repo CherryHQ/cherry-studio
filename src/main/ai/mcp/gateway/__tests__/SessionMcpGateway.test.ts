@@ -1856,4 +1856,87 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
       findServerSpy.mockRestore()
     }
   })
+
+  it(
+    'returns all 3 remote MCP skill tools via tools/list when catalog responds after 2s within configured timeout',
+    { timeout: 15_000 },
+    async () => {
+      MockApplicationUtils.resetServices()
+      const { agentService } = await import('@data/services/AgentService')
+      const { mcpServerService } = await import('@data/services/McpServerService')
+      const { RemoteMcpSkillsProvider } = await import('../providers/RemoteMcpSkillsProvider')
+
+      const getAgentSpy = vi.spyOn(agentService, 'getAgent').mockReturnValue({
+        id: 'a-remote-slow',
+        mcps: ['srv-slow-skill'],
+        disabledTools: []
+      } as unknown as ReturnType<typeof agentService.getAgent>)
+      const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
+        if (entry === 'srv-slow-skill') {
+          return {
+            id: 'srv-slow-skill',
+            name: 'Slow Remote Skill Server',
+            isActive: true,
+            type: 'streamableHttp',
+            baseUrl: 'http://127.0.0.1:9991/mcp',
+            timeout: 10
+          } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+        }
+        return undefined
+      })
+
+      MockApplicationUtils.setService('McpCatalogService', {
+        listSkills: vi.fn(
+          (_serverId: string, signal?: AbortSignal) =>
+            new Promise<Array<{ serverId: string; uri: string }>>((resolve, reject) => {
+              if (signal?.aborted) {
+                reject(signal.reason ?? new Error('aborted'))
+                return
+              }
+              const timer = setTimeout(() => {
+                resolve([{ serverId: 'srv-slow-skill', uri: 'skill://reports/SKILL.md' }])
+              }, 2_250)
+              signal?.addEventListener(
+                'abort',
+                () => {
+                  clearTimeout(timer)
+                  reject(signal.reason ?? new Error('aborted'))
+                },
+                { once: true }
+              )
+            })
+        ),
+        onToolsCacheUpdated: () => ({ dispose: () => {} })
+      })
+
+      const provider = new RemoteMcpSkillsProvider({ sessionId: 's-remote-slow', agentId: 'a-remote-slow' })
+      const gateway = new SessionMcpGateway({
+        leaseId: 'lease-remote-slow',
+        sessionId: 's-remote-slow',
+        agentId: 'a-remote-slow',
+        headless: false,
+        signal: new AbortController().signal,
+        permissionMode: () => 'default',
+        providers: [provider],
+        disabledTools: () => [],
+        interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+        presentApproval: vi.fn()
+      })
+
+      try {
+        const mcpSessionId = await initSession(gateway)
+        const listed = await postJsonRpc(gateway, mcpSessionId, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+        expect(listed.status).toBe(200)
+        expect(listed.json.result.tools.map((t: { name: string }) => t.name).sort()).toEqual([
+          'extensions__list_mcp_skills',
+          'extensions__load_mcp_skill',
+          'extensions__read_mcp_skill_file'
+        ])
+      } finally {
+        await gateway.dispose()
+        getAgentSpy.mockRestore()
+        findServerSpy.mockRestore()
+      }
+    }
+  )
 })

@@ -5,6 +5,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { createMcpSkillsFixture } from '@test-helpers/mcpSkills'
 import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -373,15 +374,58 @@ describe('remote skills MCP tools', () => {
   })
 
   it('reports a failed catalog separately from an empty successful catalog', async () => {
+    mockMainLoggerService.warn.mockClear()
     fixture.repeatCursor(true)
     expect(payload(await client.callTool({ name: 'list_mcp_skills', arguments: {} }))).toMatchObject([
       { serverId, skills: [], error: expect.stringContaining('Repeated') }
     ])
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        agentId,
+        serverId,
+        elapsedMs: expect.any(Number),
+        aborted: false,
+        error: expect.any(Error)
+      })
+    )
+    mockMainLoggerService.warn.mockClear()
     fixture.repeatCursor(false)
     fixture.advertise(false)
     await runtime.stopServer(serverId)
     expect(payload(await client.callTool({ name: 'list_mcp_skills', arguments: {} }))).toEqual([
       { serverId, skills: [] }
     ])
+    expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+  })
+
+  it('rejects list_mcp_skills when the outer signal aborts instead of returning an empty list', async () => {
+    mockMainLoggerService.warn.mockClear()
+    const catalog = application.get('McpCatalogService')
+    const listSkillsSpy = vi.spyOn(catalog, 'listSkills').mockImplementation(
+      (_id, signal) =>
+        new Promise((_resolve, reject) => {
+          if (signal?.aborted) {
+            reject(signal.reason ?? new Error('aborted'))
+            return
+          }
+          signal?.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), { once: true })
+        })
+    )
+    const abortController = new AbortController()
+    const pending = client.callTool({ name: 'list_mcp_skills', arguments: {} }, { signal: abortController.signal })
+    await vi.waitFor(() => expect(listSkillsSpy).toHaveBeenCalledTimes(1))
+    abortController.abort(new Error('caller cancelled'))
+    await expect(pending).rejects.toThrow()
+    await vi.waitFor(() =>
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          agentId,
+          serverId,
+          aborted: true
+        })
+      )
+    )
   })
 })
