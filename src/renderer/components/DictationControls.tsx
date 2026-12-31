@@ -73,7 +73,9 @@ export function DictationControls({
           </span>
         </span>
       )}
-      {isProcessing && <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin text-muted-foreground" />}
+      {isProcessing && (
+        <LoaderCircle aria-hidden className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin" />
+      )}
       {snapshot.phase !== 'idle' && (
         <span role="status" className="text-xs text-muted-foreground">
           {t(

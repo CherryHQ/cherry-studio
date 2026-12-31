@@ -154,7 +154,7 @@ const InputBar = ({
         </Button>
       )}
       {enabled && ['stopping', 'transcribing'].includes(dictation.phase) && (
-        <LoaderCircle aria-hidden className="size-4 animate-spin text-muted-foreground" />
+        <LoaderCircle aria-hidden className="size-4 text-muted-foreground motion-safe:animate-spin" />
       )}
       {enabled && ['starting', 'recording', 'stopping', 'transcribing'].includes(dictation.phase) && (
         <Button

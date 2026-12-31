@@ -1,18 +1,11 @@
-import {
-  animate,
-  motion,
-  type MotionValue,
-  type Transition,
-  useMotionValue,
-  useReducedMotion,
-  useTransform
-} from 'motion/react'
-import { type ComponentProps, useEffect } from 'react'
+import { animate, motion, type MotionValue, type Transition, useMotionValue, useTransform } from 'motion/react'
+import { type ComponentProps, useEffect, useSyncExternalStore } from 'react'
 
 import { cn } from '../../lib/utils'
 
 const MORPH_TRANSITION: Transition = { duration: 0.68, ease: [0.65, 0, 0.35, 1] }
 const MAX_FRAME_DELTA_MS = 100
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 interface WaveBarSpec {
   readonly x: number
@@ -36,6 +29,14 @@ const smoothstep = (t: number) => t * t * (3 - 2 * t)
 const windowProgress = (value: number, from: number, to: number) => smoothstep(clamp01((value - from) / (to - from)))
 const roundCoord = (value: number) => Math.round(value * 1000) / 1000
 const strokeOpacity = (length: number) => clamp01(length * 6)
+
+// Motion's `useReducedMotion` reads the preference only on mount, so a mounted icon would miss later changes.
+function subscribeReducedMotion(onChange: () => void) {
+  const query = window.matchMedia?.(REDUCED_MOTION_QUERY)
+  query?.addEventListener('change', onChange)
+  return () => query?.removeEventListener('change', onChange)
+}
+const getReducedMotion = () => window.matchMedia?.(REDUCED_MOTION_QUERY).matches ?? false
 
 function waveScale(
   progress: number,
@@ -86,7 +87,7 @@ export function VoiceInputIcon({
   className,
   ...props
 }: VoiceInputIconProps) {
-  const reducedMotion = useReducedMotion() ?? false
+  const reducedMotion = useSyncExternalStore(subscribeReducedMotion, getReducedMotion, () => false)
   const progress = useMotionValue(listening ? 1 : 0)
   const clockMs = useMotionValue(0)
 

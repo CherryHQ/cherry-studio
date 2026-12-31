@@ -1,20 +1,17 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { render } from '@testing-library/react'
-import type * as MotionReact from 'motion/react'
+import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const reducedMotionState = vi.hoisted(() => ({ value: false }))
-
-vi.mock('motion/react', async (importOriginal) => {
-  const actual = await importOriginal<typeof MotionReact>()
-  return {
-    ...actual,
-    useReducedMotion: () => reducedMotionState.value
-  }
-})
-
 import { VoiceInputIcon } from '../voice-input-icon'
+
+let prefersReducedMotion = false
+let mediaListeners: Set<() => void>
+
+function setReducedMotion(reduced: boolean) {
+  prefersReducedMotion = reduced
+  act(() => mediaListeners.forEach((listener) => listener()))
+}
 
 function setDocumentHidden(hidden: boolean) {
   Object.defineProperty(document, 'hidden', {
@@ -36,7 +33,15 @@ describe('VoiceInputIcon', () => {
   beforeEach(() => {
     rafCallbacks = new Map()
     nextFrameId = 1
-    reducedMotionState.value = false
+    prefersReducedMotion = false
+    mediaListeners = new Set()
+    vi.stubGlobal('matchMedia', () => ({
+      get matches() {
+        return prefersReducedMotion
+      },
+      addEventListener: (_type: string, listener: () => void) => mediaListeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) => mediaListeners.delete(listener)
+    }))
     setDocumentHidden(false)
     requestAnimationFrameSpy = vi.fn((callback: FrameRequestCallback) => {
       const id = nextFrameId++
@@ -58,6 +63,7 @@ describe('VoiceInputIcon', () => {
     } else {
       Reflect.deleteProperty(document, 'hidden')
     }
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -104,12 +110,30 @@ describe('VoiceInputIcon', () => {
   })
 
   it('suppresses the breathing RAF loop when prefers-reduced-motion is enabled', () => {
-    reducedMotionState.value = true
+    prefersReducedMotion = true
     const { container } = render(<VoiceInputIcon listening />)
     const svg = container.querySelector('svg')
 
     expect(svg).toHaveAttribute('data-state', 'listening')
     expect(requestAnimationFrameSpy).not.toHaveBeenCalled()
+  })
+
+  it('follows prefers-reduced-motion changes while mounted', () => {
+    const { rerender, unmount } = render(<VoiceInputIcon listening />)
+    expect(rafCallbacks.size).toBeGreaterThan(0)
+
+    setReducedMotion(true)
+    expect(rafCallbacks.size).toBe(0)
+
+    rerender(<VoiceInputIcon listening={false} />)
+    rerender(<VoiceInputIcon listening />)
+    expect(rafCallbacks.size).toBe(0)
+
+    setReducedMotion(false)
+    expect(rafCallbacks.size).toBeGreaterThan(0)
+
+    unmount()
+    expect(mediaListeners.size).toBe(0)
   })
 
   it('forwards custom size, strokeWidth, and className', () => {

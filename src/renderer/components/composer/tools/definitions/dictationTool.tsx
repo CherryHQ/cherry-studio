@@ -99,7 +99,7 @@ export function useDictationLauncher(t: TFunction) {
                 ? t('settings.voice.action.retry')
                 : t('chat.input.dictation.action.start')
     const icon = processing ? (
-      <LoaderCircle className="animate-spin" />
+      <LoaderCircle className="motion-safe:animate-spin" />
     ) : phase === 'failed' && retryAvailable ? (
       <RotateCcw />
     ) : phase === 'recovery' ? (
