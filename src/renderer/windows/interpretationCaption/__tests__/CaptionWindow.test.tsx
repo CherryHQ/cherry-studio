@@ -942,7 +942,12 @@ describe('CaptionWindow', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'Reset to default' }))
       const caption = 'feature.interpretation.caption'
       expect(storedPreferences.values).toEqual({
-        ...Object.fromEntries(Object.entries(DefaultPreferences.default).filter(([key]) => key.startsWith(caption))),
+        ...Object.fromEntries(
+          // The width is part of the place, not of the style.
+          Object.entries(DefaultPreferences.default).filter(
+            ([key]) => key.startsWith(caption) && key !== `${caption}.width`
+          )
+        ),
         [`${caption}.content`]: 'translation'
       })
       expect(within(screen.getByRole('listitem')).getByText('嗨')).toHaveStyle({ color: '#ffffff', fontSize: '28px' })

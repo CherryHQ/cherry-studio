@@ -123,6 +123,7 @@ beforeEach(async () => {
   storedPreferences.values = {}
   preferenceService.clearCache()
   captionIpc.reset()
+  captionIpc.answer('system.get_fonts', () => [])
   const item = () => ({
     id: LIVE_INTERPRETER_PLUGIN_ID,
     version: '0.0.1',
@@ -402,6 +403,68 @@ describe('captions', () => {
     await userEvent.click(await button('Reset to default: Position'))
     expect(places().at(-1)).toEqual({ box: null, width: null })
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Reset to default/ })).toBeNull())
+  })
+})
+
+describe('font, colors and edge', () => {
+  const swatches = (name: string) => within(screen.getByRole('group', { name }))
+  const preset = (name: string) =>
+    within(screen.getByRole('group', { name: 'Background' })).getByRole('radio', { name })
+  const colors = () => [
+    read('feature.interpretation.caption.translation_color'),
+    read('feature.interpretation.caption.original_color'),
+    read('feature.interpretation.caption.background_color')
+  ]
+
+  it('offers only fonts that this computer has and names the others', async () => {
+    captionIpc.answer('system.get_fonts', () => ['Songti SC', '幼圆'])
+    openAt(CAPTIONS)
+    const font = async (name: string) =>
+      within(await screen.findByRole('radiogroup', { name: 'Font' })).getByRole('radio', { name })
+    expect(await screen.findByText('Not installed: Kai')).toBeVisible()
+    expect(await font('Kai')).toBeDisabled()
+    await userEvent.click(await font('Rounded'))
+    expect(read('feature.interpretation.caption.font')).toBe('rounded')
+    expect(await font('Serif')).toBeEnabled()
+  })
+
+  it('takes a color that is offered, and another preset brings its own colors back', async () => {
+    openAt(CAPTIONS)
+    await button('Move the captions')
+    await userEvent.click(swatches('Translation color').getByRole('radio', { name: 'Yellow' }))
+    await userEvent.click(swatches('Original color').getByRole('radio', { name: 'Blue' }))
+    await userEvent.click(swatches('Background color').getByRole('radio', { name: 'Navy' }))
+    expect(colors()).toEqual(['#ffe45c', '#bfe3ff', '#12324a'])
+    // With colors of one's own, the preset in use leads back as well.
+    expect(preset('Dark')).not.toBeChecked()
+
+    await userEvent.click(await button('Reset to default: Original color'))
+    expect(colors()).toEqual(['#ffe45c', '', '#12324a'])
+    await userEvent.click(preset('Light'))
+    expect(colors()).toEqual(['', '', ''])
+  })
+
+  it('saves a color from the picker once, also when the picker closes at once', async () => {
+    openAt(CAPTIONS)
+    const saved = vi.spyOn(storedPreferences.api, 'setMultiple')
+    await userEvent.click(await button('Custom: Translation color'))
+    const plane = await screen.findByRole('slider', { name: 'Color saturation and brightness' })
+    plane.focus()
+    await userEvent.keyboard('{Shift>}{ArrowDown}{ArrowDown}{ArrowDown}{/Shift}')
+    expect(saved).not.toHaveBeenCalled()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(read('feature.interpretation.caption.translation_color')).toBe('#b3b3b3'))
+    expect(saved).toHaveBeenCalledTimes(1)
+    expect(await button('Custom: Translation color')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('draws the chosen edge', async () => {
+    openAt(CAPTIONS)
+    const edges = within(await screen.findByRole('radiogroup', { name: 'Edge' }))
+    await userEvent.click(edges.getByRole('radio', { name: 'Shadow' }))
+    expect(read('feature.interpretation.caption.edge')).toBe('shadow')
+    await userEvent.click(await button('Reset to default: Edge'))
+    expect(read('feature.interpretation.caption.edge')).toBe('none')
   })
 })
 
