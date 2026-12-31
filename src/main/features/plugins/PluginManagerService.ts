@@ -1060,11 +1060,12 @@ export class PluginManagerService extends BaseService {
       const dataDir = application.getPath('feature.plugins.data', row.id)
       try {
         const parsed = await this.parseInstalledPackage(row.id, packageDir, dataDir, true)
+        if (parsed.manifestSource !== 'SKILL.md' || parsed.skills.length !== 1) return false
+        // A skills-only import keeps companion MCP files on disk without installing their servers.
+        // Only the same source may refresh that projection. Name-only matches must remain standalone.
         if (
-          parsed.manifestSource !== 'SKILL.md' ||
-          parsed.skills.length !== 1 ||
-          parsed.mcpServers.length > 0 ||
-          (parsed.rejectedMcpServerKeys?.length ?? 0) > 0
+          (requiredName || skillComponents.length !== 1) &&
+          (parsed.mcpServers.length > 0 || (parsed.rejectedMcpServerKeys?.length ?? 0) > 0)
         ) {
           return false
         }

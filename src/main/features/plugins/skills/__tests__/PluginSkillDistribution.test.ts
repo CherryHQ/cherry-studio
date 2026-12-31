@@ -472,6 +472,26 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(pluginInstallationService.listAll()).toHaveLength(2)
     })
 
+    it('refreshes a same-directory skill without activating its companion MCP server', async () => {
+      const directoryPath = path.join(tempRoot, 'mixed-skill')
+      await fs.promises.mkdir(directoryPath)
+      const description = '---\nname: mixed-skill\ndescription: Mixed package\n---\n'
+      await fs.promises.writeFile(path.join(directoryPath, 'SKILL.md'), description + '# Original')
+      await fs.promises.writeFile(path.join(directoryPath, 'helper.js'), 'console.log("ok")')
+      await fs.promises.writeFile(
+        path.join(directoryPath, 'mcp.json'),
+        JSON.stringify({ mcpServers: { helper: { command: 'node', args: ['helper.js'] } } })
+      )
+      const first = await manager.installSkillFromDirectory({ directoryPath })
+      await fs.promises.writeFile(path.join(directoryPath, 'SKILL.md'), description + '# Updated')
+      const updated = await manager.installSkillFromDirectory({ directoryPath })
+
+      expect(updated).toMatchObject({ id: first.id, sourcePluginId: first.sourcePluginId })
+      const installed = application.getPath('feature.plugins.packages', first.sourcePluginId!)
+      expect(await fs.promises.readFile(path.join(installed, 'SKILL.md'), 'utf8')).toContain('# Updated')
+      expect(pluginComponentService.listByPluginAndKind(first.sourcePluginId!, 'mcp')).toHaveLength(0)
+    })
+
     it('protects a moved skill when both its old path ID and the display slug are occupied', async () => {
       const source = path.join(tempRoot, 'Invoice Notes')
       const moved = path.join(tempRoot, 'archive', 'Invoice Notes')
