@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import { isToolUIPart } from 'ai'
 import * as z from 'zod'
 
@@ -71,11 +73,13 @@ function* assistantMessages(sessionId: string) {
   } while (cursor)
 }
 
-/** The lists of old and new places that `apply` wrote in this conversation. */
-export const readFileTasksLists = (guide: Guide): string[] =>
+/** The plans and records in `store` that belong to this conversation, and the lists that `apply` wrote in it. */
+export const readFileTasksFiles = (guide: Guide, store: string): string[] =>
   [...assistantMessages(guide.sessionId)].flatMap(({ data }) =>
     (data.parts ?? []).flatMap((part) => {
       const result = resultOf(part, guide)
+      if (result?.command === 'plan')
+        return [path.join(store, 'plans', `${result.plan}.json`), path.join(store, 'records', `${result.plan}.jsonl`)]
       return result?.command === 'apply' && result.list ? [result.list] : []
     })
   )

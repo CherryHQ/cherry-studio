@@ -244,15 +244,14 @@ describe('the content rule of the new-user guide', () => {
       const requests = path.join(agentData, 'file-tasks', 'requests')
       const converted = path.join(agentData, 'tmp', 'to-markdown')
       for (const directory of [store, requests, converted]) mkdirSync(directory, { recursive: true })
-      const plan = path.join(store, 'plan.json')
       const own = path.join(converted, `${convertedAttachmentPrefix(SESSION_ID)}1.md`)
       const elsewhere = path.join(converted, `${convertedAttachmentPrefix('other')}1.md`)
       const list = inWorkspace('Tidy list.csv')
-      for (const name of [plan, own, elsewhere, list]) writeFileSync(name, 'x')
+      for (const name of [path.join(store, 'plan.json'), own, elsewhere, list]) writeFileSync(name, 'x')
       save('user', [file(inWorkspace('attached.pdf')), file(inWorkspace('folder')), stored('entry-1')])
       const call = openGate(mode)
 
-      for (const name of [path.join(SKILL, 'SKILL.md'), plan, own, 'attached.pdf'])
+      for (const name of [path.join(SKILL, 'SKILL.md'), own, 'attached.pdf'])
         expect([name, await call('read', { path: name })]).toEqual([name, 'allow'])
       // Ask Before Acting has its own card for a write, without the sentence about contents.
       expect(await call('write', { path: path.join(requests, '1.json'), content: '{}' })).toEqual(
@@ -364,6 +363,52 @@ describe('the content rule of the new-user guide', () => {
   it('keeps the warning of another rule on the same card', async () => {
     expect(await openGate('auto')('bash', { command: 'npm install -g left-pad' })).toMatchObject({
       text: `${ANY} ${t('command_approval.dependency_install')}`
+    })
+  })
+
+  it.each(['auto', 'bypassPermissions'] as const)(
+    'asks before the files of a task from another conversation in %s',
+    async (mode) => {
+      const call = openGate(mode)
+      const store = (...names: string[]) => path.join(agentData, 'file-tasks', ...names)
+      for (const kind of ['requests', 'plans', 'records']) mkdirSync(store(kind), { recursive: true })
+      const finish = async (command: string, result: object) => {
+        await call('bash', { command: `bun '${SCRIPT}' ${command}` })
+        save('assistant', [
+          {
+            type: 'dynamic-tool',
+            toolName: 'bash',
+            toolCallId: lastCallId,
+            state: 'output-available',
+            input: { command },
+            output: { content: [{ type: 'text', text: JSON.stringify({ ok: true, ...result }) }] }
+          }
+        ])
+      }
+      await finish('scan --downloads', { command: 'scan', scan: '0123abcd' })
+      await finish('sheet', { command: 'sheet', sheet: '4567abcd' })
+      await finish('plan --scan 0123abcd', { command: 'plan', plan: PLAN, task: 'tidy' })
+
+      const own = ['0123abcd', '4567abcd'].map((id) => store('requests', `${id}.json`))
+      const foreign = store('requests', '89abcdef.json')
+      for (const file of [foreign, store('plans', `${PLAN}.json`), store('plans', 'f.json')]) writeFileSync(file, '{}')
+      for (const file of own) {
+        expect(await call('write', { path: file, content: '{}' })).toBe('allow')
+        writeFileSync(file, '{}')
+        expect(await call('read', { path: file })).toBe('allow')
+        expect(await call('write', { path: file, content: '{ }' })).toBe('allow')
+      }
+      expect(await call('read', { path: store('plans', `${PLAN}.json`) })).toBe('allow')
+
+      expect(await call('read', { path: foreign })).toMatchObject({ text: read('89abcdef.json') })
+      expect(await call('write', { path: foreign, content: '{}' })).toMatchObject({ text: ANY })
+      expect(await call('read', { path: store('plans', 'f.json') })).toMatchObject({ text: read('f.json') })
+    }
+  )
+
+  it.each(['git status && (', '"$TOOL" status'])('keeps saying that %s could not be checked', async (command) => {
+    expect(await openGate('auto')('bash', { command })).toMatchObject({
+      text: `${ANY} ${t('command_approval.incomplete')}`
     })
   })
 

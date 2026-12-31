@@ -25,6 +25,8 @@ const progressSchema = z.object({
   isTaskSent: z.boolean(),
   /** IDs of the tool calls that Main let run as the script of the file tasks. Only their results count. */
   fileTasksCalls: z.array(z.string()).optional(),
+  /** Names of the request files that this conversation wrote for the script. */
+  fileTasksRequests: z.array(z.string()).optional(),
   /** A call ran that may have moved or renamed files, so a path can lead to another file than before. */
   mayHaveMovedFiles: z.boolean().optional()
 })
@@ -70,6 +72,17 @@ export function writeNewUserGuideProgressTx(
     .values({ key: KEY, value })
     .onConflictDoUpdate({ target: appStateTable.key, set: { value, updatedAt: Date.now() } })
     .run()
+}
+
+/** Leaves `step` alone, because the choices on the screen do not change. */
+export function recordFileTasksRequestTx(tx: DbOrTx, sessionId: string, name: string): void {
+  const progress = readNewUserGuideProgress(tx)
+  if (progress?.sessionId !== sessionId) return
+  const value: NewUserGuideProgress = {
+    ...progress,
+    fileTasksRequests: [...new Set([...(progress.fileTasksRequests ?? []), name])]
+  }
+  tx.update(appStateTable).set({ value, updatedAt: Date.now() }).where(eq(appStateTable.key, KEY)).run()
 }
 
 /** Leaves `step` alone, because the choices on the screen do not change. */

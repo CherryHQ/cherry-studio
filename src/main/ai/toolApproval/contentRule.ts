@@ -1,11 +1,16 @@
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 
 import { application } from '@application'
-import { isPromisedNoContents, readNewUserGuideProgress } from '@data/services/newUserGuideProgress'
+import {
+  isPromisedNoContents,
+  readNewUserGuideProgress,
+  recordFileTasksRequestTx
+} from '@data/services/newUserGuideProgress'
 import { loggerService } from '@logger'
 import { listConvertedAttachments } from '@main/ai/mcp/servers/convertedDocuments'
 import { listAgentSessionAttachments, listAttachedFilePaths } from '@main/ai/messages/agentSessionAttachments'
-import { readFileTasksLists } from '@main/ai/newUserGuide/fileTasksOutcome'
+import { readFileTasksFiles } from '@main/ai/newUserGuide/fileTasksOutcome'
 import { t } from '@main/i18n'
 import { isSameOrInside } from '@main/utils/file'
 import { READ_FILE_TOOL_NAME, REPORT_ARTIFACTS_TOOL_NAME, TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -92,11 +97,21 @@ function isOwnHandle(sessionId: string, handle: unknown): boolean {
   }
 }
 
-const storeOf = (agentDataPath: string) => path.join(agentDataPath, 'file-tasks')
+const storeOf = (agentDataPath: string, ...names: string[]) => path.join(agentDataPath, 'file-tasks', ...names)
 
-/** The plans that the script asks for. A file anywhere else could change what a later call without a card runs. */
-const isRequestOfTask = ({ agentDataPath, workspacePath }: ContentRuleSession, file: string) =>
-  isOneOf(workspacePath, file, () => [], [path.join(storeOf(agentDataPath), 'requests')], true)
+/**
+ * The plans and rows that the script asks for. A file anywhere else could change what a later call without a card
+ * runs, and one that another conversation wrote can hold contents, such as the rows of invoices.
+ */
+async function isRequestOfTask({ agentDataPath, sessionId, workspacePath }: ContentRuleSession, file: string) {
+  const requests = storeOf(agentDataPath, 'requests')
+  if (!(await isOneOf(workspacePath, file, () => [], [requests], true))) return false
+  const name = path.relative(requests, path.resolve(workspacePath, file))
+  if (readGuide(sessionId)?.fileTasksRequests?.includes(name)) return true
+  if (existsSync(path.join(requests, name))) return false
+  application.get('DbService').withWriteTx((tx) => recordFileTasksRequestTx(tx, sessionId, name))
+  return true
+}
 
 function readGuide(sessionId: string) {
   const guide = readNewUserGuideProgress(application.get('DbService').getDb())
@@ -115,7 +130,7 @@ function listAttachedFiles({ sessionId, workspacePath }: Pick<ContentRuleSession
 export const isAttachedByUser = (session: Pick<ContentRuleSession, 'sessionId' | 'workspacePath'>, file: string) =>
   isOneOf(session.workspacePath, file, () => listAttachedFiles(session))
 
-/** Also holds for the files of the skill, the plans, records and lists of the task, and converted attachments. */
+/** Also holds for the files of the skill, the requests, plans, records and lists of the task, and converted attachments. */
 const isPartOfTask = (session: ContentRuleSession, file: string) =>
   isOneOf(
     session.workspacePath,
@@ -125,10 +140,11 @@ const isPartOfTask = (session: ContentRuleSession, file: string) =>
       return [
         ...listAttachedFiles(session),
         ...listConvertedAttachments(session.agentDataPath, session.sessionId),
-        ...(guide ? readFileTasksLists(guide) : [])
+        ...(guide?.fileTasksRequests ?? []).map((name) => storeOf(session.agentDataPath, 'requests', name)),
+        ...(guide ? readFileTasksFiles(guide, storeOf(session.agentDataPath)) : [])
       ]
     },
-    [session.skillPath, storeOf(session.agentDataPath)]
+    [session.skillPath]
   )
 
 /** A file that cannot be looked up is none of them. */
