@@ -79,6 +79,55 @@ describe('caption stage', () => {
     expect(at(stage, stage.wakeAt!, long, next).leaving).toEqual([])
   })
 
+  it.each([
+    ['a short translation', 'y'.repeat(15), 1_000],
+    ['a longer translation', 'y'.repeat(40), 2_400],
+    ['as many Chinese characters, which take twice as long', '字'.repeat(20), 2_400],
+    ['a very long translation', 'y'.repeat(200), 3_000]
+  ])('leaves %s as long as it takes to read, up to three seconds', (_name, translation, stay) => {
+    const long = done('long', 'x'.repeat(15), translation)
+    const next = say('next', 'next')
+    const stage = at(at(EMPTY, 0, long), 400, long, next)
+    expect(ids(stage)).toEqual(['long'])
+    expect(stage.wakeAt).toBe(stay)
+    expect(ids(at(stage, stay, long, next))).toEqual(['next'])
+  })
+
+  it('goes by the length of the original when only that is shown', () => {
+    const layout = { ...LAYOUT, lineHeight: { source: 20, translation: 0 }, height: 45 }
+    const long = done('long', 'x'.repeat(40), 'y')
+    const next = say('next', 'next')
+    let stage = advanceStage(openStage([], layout, 0), [long], layout, 0)
+    stage = advanceStage(stage, [long, next], layout, 100)
+    expect(stage.wakeAt).toBe(2_400)
+  })
+
+  it('does not let the empty line of a translation push out what people still read', () => {
+    const a = done('a', 'a', 'y'.repeat(20))
+    const b = say('b', 'b')
+    let stage = at(at(EMPTY, 0, a), 100, a, b)
+    expect(stage.groups).toMatchObject([
+      { segment: { id: 'a' }, y: 0 },
+      { segment: { id: 'b' }, y: 55, lines: { source: 1, translation: 0 } }
+    ])
+    // Nor does it get that line while only the original grows.
+    stage = at(stage, 200, a, say('b', 'b b'))
+    expect(group(stage, 'b')).toMatchObject({ segment: { source: { settled: 'b b' } }, lines: { translation: 0 } })
+
+    const translated = say('b', 'b b', 'z')
+    stage = at(stage, 300, a, translated)
+    expect(ids(stage)).toEqual(['a', 'b'])
+    expect(stage.wakeAt).toBe(1_200)
+    stage = at(stage, 1_200, a, translated)
+    expect(stage.groups).toMatchObject([{ segment: { id: 'b' }, y: 35, lines: { source: 1, translation: 1 } }])
+  })
+
+  it('reserves the line of a translation once nobody has to read the previous group any more', () => {
+    const a = done('a', 'a', 'y'.repeat(20))
+    const stage = at(at(EMPTY, 0, a), 1_200, a, say('b', 'b'))
+    expect(stage.groups).toMatchObject([{ segment: { id: 'b' }, lines: { source: 1, translation: 1 } }])
+  })
+
   it('holds back a new line that would push out a group nobody had time to read', () => {
     const a = done('a')
     let stage = at(at(EMPTY, 0, a), 100, a, say('b', 'short'))

@@ -1,7 +1,14 @@
+import { clamp } from 'es-toolkit'
+
 import type { CaptionSegment, CaptionText } from '@shared/ai/interpretation'
 
-/** A complete group stays at least this long before newer words push it out. */
-const DWELL_MS = 1_000
+/** A complete group stays as long as it takes to read, within these limits, before newer words push it out. */
+const MIN_STAY_MS = 1_000
+const MAX_STAY_MS = 3_000
+/** About 17 letters a second, as in subtitles. */
+const READ_LETTER_MS = 60
+/** Characters that take as long to read as two letters. */
+const WIDE_CHARACTERS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu
 /** The next group waits this long for a translation that does not come. */
 const HOLD_MS = 3_000
 export const LEAVE_MS = 220
@@ -53,9 +60,18 @@ const hasText = (segment: CaptionSegment, { lineHeight }: StageLayout) =>
 const heightOf = ({ lines }: StageGroup, { lineHeight }: StageLayout) =>
   SIDES.reduce((height, side) => height + lines[side] * lineHeight[side], 0)
 
-function write(segment: CaptionSegment, layout: StageLayout, now: number, previous?: StageGroup): StageGroup {
-  const count = (side: CaptionSide) =>
-    layout.lineHeight[side] ? Math.max(1, layout.countLines(side, segment[side])) : 0
+function write(
+  segment: CaptionSegment,
+  layout: StageLayout,
+  now: number,
+  previous?: StageGroup,
+  reservesTranslation = previous?.lines.translation !== 0
+): StageGroup {
+  const count = (side: CaptionSide) => {
+    if (!layout.lineHeight[side]) return 0
+    const awaited = side === 'translation' && !segment.final && !textOf(segment.translation)
+    return awaited && !reservesTranslation ? 0 : Math.max(1, layout.countLines(side, segment[side]))
+  }
   const textLines = { source: count('source'), translation: count('translation') }
   const room = (side: CaptionSide) => Math.min(layout.maxLines, Math.max(textLines[side], previous?.lines[side] ?? 0))
   return {
@@ -85,9 +101,21 @@ function split(groups: readonly StageGroup[], layout: StageLayout) {
   return { pushedOut: placed.slice(0, last + 1), fitting: placed.slice(last + 1) }
 }
 
-/** An unfinished group has nothing complete to read, so it does not hold anyone up. */
-const dwelledAt = (groups: readonly StageGroup[]) =>
-  Math.max(-Infinity, ...groups.map(({ completeAt }) => (completeAt === undefined ? -Infinity : completeAt + DWELL_MS)))
+/** The translation is what people read. Without one, or while it is hidden, it is the original. */
+function readingTime({ source, translation }: CaptionSegment, { lineHeight }: StageLayout): number {
+  const text = (lineHeight.translation > 0 && textOf(translation)) || textOf(source)
+  const letters = text.length + (text.match(WIDE_CHARACTERS)?.length ?? 0)
+  return clamp(letters * READ_LETTER_MS, MIN_STAY_MS, MAX_STAY_MS)
+}
+
+/** When all of them have stayed long enough. An unfinished one has nothing complete to read and holds nobody up. */
+const stayedAt = (groups: readonly StageGroup[], layout: StageLayout) =>
+  Math.max(
+    -Infinity,
+    ...groups.map(({ segment, completeAt }) =>
+      completeAt === undefined ? -Infinity : completeAt + readingTime(segment, layout)
+    )
+  )
 
 /** Shows the end of a transcript at once, for a window that opens in the middle of a session. */
 export function openStage(segments: readonly CaptionSegment[], layout: StageLayout, now: number): CaptionStage {
@@ -134,10 +162,10 @@ export function advanceStage(
     else if (index < groups.length - 1) {
       // People already read on below: keep the height and show the end of the text in it.
       groups = groups.with(index, { ...written, lines: group.lines })
-    } else if (dwelledAt(pushedOut) <= now) accept(next)
+    } else if (stayedAt(pushedOut, layout) <= now) accept(next)
     else {
       held = true
-      wakeAt = dwelledAt(pushedOut)
+      wakeAt = stayedAt(pushedOut, layout)
     }
   }
 
@@ -149,12 +177,14 @@ export function advanceStage(
       break
     }
     if (waiting?.id !== segment.id) waiting = { id: segment.id, since: now }
-    const next = [...groups, write(segment, layout, now)]
+    const pushedOutAt = (candidate: readonly StageGroup[]) => stayedAt(split(candidate, layout).pushedOut, layout)
+    let next = [...groups, write(segment, layout, now)]
+    // The empty line of a translation that is still to come is no reason to push out what people read.
+    if (pushedOutAt(next) > now) next = [...groups, write(segment, layout, now, undefined, false)]
     const previous = groups.at(-1)
     if (previous) {
       if (held) break
-      const readyAt =
-        previous.completeAt === undefined ? waiting.since + HOLD_MS : dwelledAt(split(next, layout).pushedOut)
+      const readyAt = previous.completeAt === undefined ? waiting.since + HOLD_MS : pushedOutAt(next)
       if (readyAt > now) {
         wakeAt = Math.min(wakeAt, readyAt)
         break
