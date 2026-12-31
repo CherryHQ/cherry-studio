@@ -442,6 +442,22 @@ describe('resolveModelSwitchSettings (#23582)', () => {
 
       expect(patch?.enableWebSearch).toBe(true)
     })
+
+    it('keeps the restored flag when only a client fetch route serves it', () => {
+      // The flag carries client fetch as well as search: with the builtin search
+      // route withdrawn, dropping it would also drop a fetch that still works.
+      const patch = resolveModelSwitchSettings({
+        next: gemini25(),
+        nextProvider: geminiProvider,
+        currentModelId: 'openai::gpt-4o',
+        currentSettings: { enableWebSearch: false },
+        remembered: { enableWebSearch: true },
+        hasFunctionToolSignals: true,
+        clientFetchAvailable: true
+      })
+
+      expect(patch?.enableWebSearch).toBe(true)
+    })
   })
 
   it('returns undefined for the same model with nothing to restore or reconcile', () => {

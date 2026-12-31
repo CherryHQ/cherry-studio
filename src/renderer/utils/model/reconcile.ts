@@ -84,9 +84,14 @@ export function reconcileWebSearchForModel(
   // pair either: keep the flag from staying active without a route. The
   // withdrawal only covers the builtin route — a ready client search
   // provider still serves it, so the flag survives then.
+  // The flag also carries client URL FETCH (the router derives both client routes
+  // from it), so clearing it over a withdrawn builtin SEARCH route would throw away
+  // a fetch that can still serve the request. Keep it then, and let the toolbar name
+  // the fetch-only state instead of claiming search works.
   if (
     isBuiltinWebSearchFunctionToolConflicted(nextModel, provider, options?.hasFunctionToolSignals === true) &&
-    !(options?.clientSearchAvailable && isFunctionCallingModel(nextModel))
+    !(options?.clientSearchAvailable && isFunctionCallingModel(nextModel)) &&
+    !(options?.clientFetchAvailable && isFunctionCallingModel(nextModel))
   ) {
     return { enableWebSearch: false }
   }

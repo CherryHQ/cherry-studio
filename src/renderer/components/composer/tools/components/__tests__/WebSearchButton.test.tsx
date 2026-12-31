@@ -253,6 +253,32 @@ describe('WebSearchButton', () => {
     expect(screen.getByRole('button', { name: 'chat.input.web_search.label' }).hasAttribute('disabled')).toBe(true)
   })
 
+  it('names the fetch-only state when the flag stays on without a search route', () => {
+    // A ready client fetch keeps the saved flag alive over the Gemini function-tool
+    // conflict, so the control must say that only fetch is being served.
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_fetch_urls_provider', 'exa-mcp')
+    mocks.assistant.knowledgeBaseIds = []
+    mocks.assistant.settings = { ...mocks.assistant.settings, enableWebSearch: true }
+    mocks.provider = {
+      id: 'gemini',
+      serverTools: [{ id: 'web-search', modelScope: 'model-dependent', vendors: ['gemini'] }]
+    }
+    mocks.model = {
+      ...mocks.model!,
+      providerId: 'gemini',
+      apiModelId: 'gemini-2.5-pro',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    MockUseDataApiUtils.mockQueryData('/knowledge-bases', { total: 1, items: [] })
+    render(
+      <WebSearchButton assistantId="assistant-1" launcher={launcherApi} composerKnowledgeBaseIds={['kb-composer']} />
+    )
+    const [launcher] = vi.mocked(launcherApi.registerLaunchers).mock.lastCall![0]
+    expect(launcher.active).toBe(true)
+    expect(launcher.disabled).toBe(false)
+    expect(launcher.tooltip).toBe('chat.input.web_search.route.fetch_only')
+  })
+
   it.each([true, false])('uses submitted search eligibility when Astra is selected = %s', (selected) => {
     MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'exa-mcp')
     const unsupported = mocks.model!
@@ -266,9 +292,12 @@ describe('WebSearchButton', () => {
     mocks.model = selected ? unsupported : astra
     const model = selected ? astra : unsupported
     const Runtime = webSearchTool.composer!.runtime!
-    const context = { assistant: mocks.assistant, model, launcher: launcherApi } as React.ComponentProps<
-      typeof Runtime
-    >['context']
+    const context = {
+      assistant: mocks.assistant,
+      model,
+      launcher: launcherApi,
+      state: { selectedKnowledgeBases: [] }
+    } as unknown as React.ComponentProps<typeof Runtime>['context']
     render(<Runtime context={context} />)
 
     const [launcher] = vi.mocked(launcherApi.registerLaunchers).mock.lastCall![0]

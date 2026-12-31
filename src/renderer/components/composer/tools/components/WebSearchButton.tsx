@@ -106,18 +106,21 @@ const useWebSearchToolController = ({
   const clientSearchAvailable = Boolean(effectiveSearchProvider)
   const clientFetchAvailable = Boolean(effectiveFetchProvider)
   // Predict the request's persistent MCP and scoped KB function tools.
-  const { webSearch: webSearchRoute, reasons } =
-    model && assistant
-      ? resolveWebToolRoutes(model, modelProvider, {
-          webSearchEnabled: true,
-          clientSearchAvailable,
-          clientFetchAvailable,
-          modelToolsPreferred,
-          endpointType: modelProvider ? resolveSearchEndpointType(modelProvider, model) : undefined,
-          hasFunctionToolSignals: getEffectiveMcpMode(assistant) !== 'disabled' || scopedKnowledgeTools,
-          reasoningEffort: assistant.settings.reasoning_effort
-        })
-      : { webSearch: 'none' as const, reasons: undefined }
+  const {
+    webSearch: webSearchRoute,
+    webFetch: webFetchRoute,
+    reasons
+  } = model && assistant
+    ? resolveWebToolRoutes(model, modelProvider, {
+        webSearchEnabled: true,
+        clientSearchAvailable,
+        clientFetchAvailable,
+        modelToolsPreferred,
+        endpointType: modelProvider ? resolveSearchEndpointType(modelProvider, model) : undefined,
+        hasFunctionToolSignals: getEffectiveMcpMode(assistant) !== 'disabled' || scopedKnowledgeTools,
+        reasoningEffort: assistant.settings.reasoning_effort
+      })
+    : { webSearch: 'none' as const, reasons: undefined }
   const searchUnavailableReason = webSearchRoute === 'none' ? (reasons?.webSearch ?? 'no-backend') : undefined
   const activeProviderId = effectiveSearchProvider?.id
   const activeProviderName = effectiveSearchProvider?.name
@@ -194,7 +197,13 @@ const useWebSearchToolController = ({
               })
             : t('chat.input.web_search.route.client', { provider: effectiveSearchProvider.name })
         : undefined
-  const tooltipTitle = disabledReason ?? routeHint ?? false
+  // The flag can stay on while only fetch is served (a withdrawn builtin search route
+  // over a conflict, with a ready client fetch): say so instead of implying search works.
+  const fetchOnlyHint =
+    enableWebSearch && webSearchRoute === 'none' && webFetchRoute !== 'none'
+      ? t('chat.input.web_search.route.fetch_only')
+      : undefined
+  const tooltipTitle = disabledReason ?? fetchOnlyHint ?? routeHint ?? false
 
   const icon = useMemo(
     () => <WebSearchProviderIcon iconRef={providerIconRef} providerName={activeProviderName} />,
