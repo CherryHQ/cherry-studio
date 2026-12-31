@@ -1,6 +1,15 @@
 import { isEmpty } from 'es-toolkit/compat'
 import type { FC } from 'react'
-import React, { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Separator } from '@cherrystudio/ui'
@@ -152,7 +161,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   }, [clipboardText, requestClipboard, userInputText])
 
   const [isPreparing, setIsPreparing] = useState(false)
-  const { flowError, reportFlowError, clearFlowError, rememberSentModel, openReplyErrorDetail } =
+  const { flowError, reportFlowError, clearFlowError, rememberSentModel, openReplyErrorDetail, syncReplyAttempts } =
     useQuickAssistantFailure(currentModel)
 
   const [inputs, setInputs] = useState<{ topicId: string; messages: CherryUIMessage[] }>()
@@ -266,7 +275,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     handleExecutionFinish(executionId, event)
   })
 
-  const { allAssistants, activeMessageId } = useMemo(() => {
+  const { allAssistants, activeMessageId, replyAttempts } = useMemo(() => {
     const replies = new Map(transcript?.topicId === topicId ? transcript.replies : undefined)
     let activeMessageId: string | undefined
     for (const { execution, message } of projectedReplies(projection, activeExecutions)) {
@@ -278,8 +287,14 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       })
       if (execution.status === 'active') activeMessageId = message.id
     }
-    return { allAssistants: Array.from(replies.values(), ({ message }) => message), activeMessageId }
+    return {
+      allAssistants: Array.from(replies.values(), ({ message }) => message),
+      activeMessageId,
+      replyAttempts: new Map(Array.from(replies, ([id, { attemptId }]) => [id, attemptId]))
+    }
   }, [transcript, topicId, projection, activeExecutions, clearedThrough])
+
+  useLayoutEffect(() => syncReplyAttempts(replyAttempts), [replyAttempts, syncReplyAttempts])
 
   useEffect(() => {
     if (isPending) setIsPreparing(false)

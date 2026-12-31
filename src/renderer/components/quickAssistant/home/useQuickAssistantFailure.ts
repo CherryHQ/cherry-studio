@@ -6,6 +6,7 @@ import { getMessageListItemModel } from '@renderer/components/chat/messages/util
 import { useProviders } from '@renderer/hooks/useProvider'
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import { openLoadedErrorDetail, showDetailOpenFailed } from '@renderer/services/appErrorDetailOpen'
+import type { AppErrorDetailRequest } from '@renderer/services/AppErrorDetailService'
 import { classifyError, getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
 import { serializeToastError } from '@renderer/utils/errorToast'
 import { type Model, parseUniqueModelId } from '@shared/data/types/model'
@@ -56,18 +57,35 @@ export function useQuickAssistantFailure(currentModel: Model | undefined) {
     [providerDisplayName, t]
   )
 
+  // One request per failed part of a reply attempt: reopening keeps the incident its Doctor analysis is cached under.
+  const replyRequestsRef = useRef(
+    new Map<string, { messageId: string; attemptId?: number; request: AppErrorDetailRequest }>()
+  )
+  const replyAttemptsRef = useRef<ReadonlyMap<string, number>>(new Map())
+  /** Takes the attempt shown for each reply and releases the requests of replaced or cleared ones. */
+  const syncReplyAttempts = useCallback((attempts: ReadonlyMap<string, number>) => {
+    for (const [key, { messageId, attemptId }] of replyRequestsRef.current) {
+      if (attempts.get(messageId) !== attemptId) replyRequestsRef.current.delete(key)
+    }
+    replyAttemptsRef.current = attempts
+  }, [])
+
   // The reply's error card records the same quick-assistant occurrence as the flow notice.
   const openReplyErrorDetail = useCallback<NonNullable<MessageListActions['openErrorDetail']>>(
-    ({ message, error, localizedErrorMessage }) => {
+    ({ message, partId, error, localizedErrorMessage }) => {
       // Main may resolve the model itself, so the reply's own model outranks the send-time snapshot.
       const replyModel = getMessageListItemModel(message)
       const failedModel = replyModel
         ? { providerId: replyModel.provider, modelId: replyModel.id }
         : sentModelRef.current
+      const attemptId = replyAttemptsRef.current.get(message.id)
+      const key = [message.id, partId, attemptId].join('\0')
       const open = () => {
         void import('@renderer/services/AppErrorDetailService')
-          .then(({ buildInlineErrorDetailRequest }) =>
-            openLoadedErrorDetail(
+          .then(({ buildInlineErrorDetailRequest }) => {
+            const known = replyRequestsRef.current.get(key)
+            const request =
+              known?.request ??
               buildInlineErrorDetailRequest({
                 error,
                 source: 'quickAssistant',
@@ -76,8 +94,9 @@ export function useQuickAssistantFailure(currentModel: Model | undefined) {
                 ...failedModel,
                 recordId: message.id
               })
-            )
-          )
+            if (!known) replyRequestsRef.current.set(key, { messageId: message.id, attemptId, request })
+            openLoadedErrorDetail(localizedErrorMessage ? { ...request, localizedErrorMessage } : request)
+          })
           .catch(() => showDetailOpenFailed(open))
       }
       open()
@@ -90,5 +109,12 @@ export function useQuickAssistantFailure(currentModel: Model | undefined) {
     sentModelRef.current = failedModel
   }, [failedModel])
 
-  return { flowError, reportFlowError, clearFlowError, rememberSentModel, openReplyErrorDetail }
+  return {
+    flowError,
+    reportFlowError,
+    clearFlowError,
+    rememberSentModel,
+    openReplyErrorDetail,
+    syncReplyAttempts
+  }
 }
