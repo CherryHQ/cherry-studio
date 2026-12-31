@@ -11,7 +11,7 @@ import { formKey, type SurfaceViews, type SurfaceGesture } from '@renderer/servi
 import { formatWorkspaceEnvironmentName } from '@renderer/utils/agentPluginSlots'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
-import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
+import { badgeSummaryActionRef, type PublishedDeclaration } from '@shared/utils/pluginSurfaces'
 
 import { PluginStatusIcon } from './PluginIcon'
 import { SurfaceDocument, SurfaceGenUi } from './SurfaceDocument'
@@ -102,7 +102,7 @@ export function SurfaceBadge({
   const { reading, current, source } = useReading(props, 'badge')
   const badge = reading?.badge
   if (!badge) return null
-  const ref = badge.actionRef
+  const ref = badge.actionRef ?? (badge.opensSummary ? badgeSummaryActionRef : undefined)
   const activate =
     !reading.failed && ref && onActivate
       ? () => {
@@ -111,6 +111,7 @@ export function SurfaceBadge({
           )
         }
       : undefined
+  const isSecondarySurface = Boolean(badge.content) || badge.tone === 'neutral'
   const content = (
     <>
       {badge.icon && <PluginStatusIcon icon={badge.icon} className="size-3" />}
@@ -130,7 +131,12 @@ export function SurfaceBadge({
           ? 'rounded border-0 font-normal tabular-nums'
           : badge.tone === 'success' && 'bg-success-subtle text-success-subtle-foreground',
         activate &&
-          'cursor-pointer hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring'
+          cn(
+            'group/badge cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+            isSecondarySurface
+              ? 'hover:bg-secondary-hover hover:text-foreground focus-visible:bg-secondary-hover focus-visible:text-foreground active:bg-secondary-active'
+              : 'hover:opacity-85 focus-visible:opacity-85 active:opacity-75'
+          )
       )}>
       {activate ? (
         <button
