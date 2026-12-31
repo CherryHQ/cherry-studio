@@ -523,6 +523,86 @@ describe('uploadNotes', () => {
     })
     expect(saved.get('/notes/good.md')).toBe('# OK\n')
   })
+
+  it('keeps sibling .NET, _.NET, and Other directories separate in fallback uploads', async () => {
+    const saved = new Map<string, string>()
+    const createdDirs: string[] = []
+    const file = {
+      mkdir: vi.fn(async (dir: string) => {
+        createdDirs.push(dir)
+      }),
+      checkFileName: async (_dir: string, name: string) => ({ safeName: name }),
+      write: async (filePath: string, content: string) => saved.set(filePath, content)
+    }
+    vi.stubGlobal('api', { file })
+
+    const makeRelFile = (relPath: string, body: string) => {
+      const name = relPath.slice(relPath.lastIndexOf('/') + 1)
+      const data = new TextEncoder().encode(body).buffer
+      return Object.assign(new File([data], name), {
+        arrayBuffer: async () => data,
+        webkitRelativePath: relPath
+      })
+    }
+
+    const inputs = [
+      makeRelFile('bundle/.NET/note.md', '# from dot'),
+      makeRelFile('bundle/_.NET/note.md', '# from underscore'),
+      makeRelFile('bundle/Other/note.md', '# from other')
+    ]
+    const { uploadNotes } = await import('../NotesService')
+
+    await expect(uploadNotes(inputs, '/notes')).resolves.toMatchObject({
+      fileCount: 3,
+      failedFiles: 0,
+      skippedFiles: 0,
+      folderCount: 4
+    })
+    expect(saved.get('/notes/bundle/_.NET/note.md')).toBe('# from underscore')
+    expect(saved.get('/notes/bundle/_.NET1/note.md')).toBe('# from dot')
+    expect(saved.get('/notes/bundle/Other/note.md')).toBe('# from other')
+    expect(createdDirs).toEqual(
+      expect.arrayContaining(['/notes/bundle', '/notes/bundle/_.NET', '/notes/bundle/_.NET1', '/notes/bundle/Other'])
+    )
+  })
+
+  it('continues importing remaining notes in fallback uploads when one directory fails to create', async () => {
+    const saved = new Map<string, string>()
+    const file = {
+      mkdir: vi.fn(async (dir: string) => {
+        if (dir.endsWith('/Blocked')) {
+          throw new Error('ENAMETOOLONG: name too long')
+        }
+      }),
+      checkFileName: async (_dir: string, name: string) => ({ safeName: name }),
+      write: async (filePath: string, content: string) => saved.set(filePath, content)
+    }
+    vi.stubGlobal('api', { file })
+
+    const makeRelFile = (relPath: string, body: string) => {
+      const name = relPath.slice(relPath.lastIndexOf('/') + 1)
+      const data = new TextEncoder().encode(body).buffer
+      return Object.assign(new File([data], name), {
+        arrayBuffer: async () => data,
+        webkitRelativePath: relPath
+      })
+    }
+
+    const inputs = [
+      makeRelFile('bundle/Blocked/deep/note.md', '# blocked'),
+      makeRelFile('bundle/Healthy/note.md', '# healthy')
+    ]
+    const { uploadNotes } = await import('../NotesService')
+
+    await expect(uploadNotes(inputs, '/notes')).resolves.toMatchObject({
+      fileCount: 1,
+      failedFiles: 1,
+      skippedFiles: 0,
+      folderCount: 2
+    })
+    expect(saved.size).toBe(1)
+    expect(saved.get('/notes/bundle/Healthy/note.md')).toBe('# healthy')
+  })
 })
 
 describe('resolveNotesPath', () => {

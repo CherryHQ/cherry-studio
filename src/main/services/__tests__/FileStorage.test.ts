@@ -387,6 +387,111 @@ describe('FileStorage', () => {
     }
   })
 
+  it('keeps sibling .NET, _.NET, and Other directories separate regardless of input order', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-collision-'))
+    try {
+      const dotFile = path.join(root, 'bundle', '.NET', 'note.md')
+      const underscoreFile = path.join(root, 'bundle', '_.NET', 'note.md')
+      const otherFile = path.join(root, 'bundle', 'Other', 'note.md')
+      for (const [filePath, body] of [
+        [dotFile, '# from dot'],
+        [underscoreFile, '# from underscore'],
+        [otherFile, '# from other']
+      ] as const) {
+        fs.mkdirSync(path.dirname(filePath), { recursive: true })
+        fs.writeFileSync(filePath, body)
+      }
+
+      for (const [label, sources] of [
+        ['dot-first', [dotFile, underscoreFile, otherFile]],
+        ['underscore-first', [underscoreFile, dotFile, otherFile]]
+      ] as const) {
+        const target = path.join(root, `notes-${label}`)
+        const result = await fileStorage.batchUploadMarkdownFiles(event, [...sources], target)
+        expect(result).toMatchObject({ fileCount: 3, failedFiles: 0, skippedFiles: 0 })
+
+        const files = fs.readdirSync(target, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+        expect(files).toHaveLength(3)
+
+        const byDir = new Map(
+          files.map((entry) => [
+            path.basename(entry.parentPath),
+            fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')
+          ])
+        )
+        expect(byDir.size).toBe(3)
+        expect(byDir.get('_.NET')).toBe('# from underscore')
+        expect(byDir.get('_.NET1')).toBe('# from dot')
+        expect(byDir.get('Other')).toBe('# from other')
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('imports a 255-byte dot-prefixed directory alongside a regular note without ENAMETOOLONG', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-255-'))
+    try {
+      const longDotDir = `.${'a'.repeat(FILE_NAME_MAX_LENGTH - 1)}`
+      const longNote = path.join(root, 'bundle', longDotDir, 'deep.md')
+      const regularNote = path.join(root, 'bundle', 'Other', 'regular.md')
+      fs.mkdirSync(path.dirname(longNote), { recursive: true })
+      fs.mkdirSync(path.dirname(regularNote), { recursive: true })
+      fs.writeFileSync(longNote, '# long dot folder')
+      fs.writeFileSync(regularNote, '# regular folder')
+      const target = path.join(root, 'notes')
+
+      const result = await fileStorage.batchUploadMarkdownFiles(event, [longNote, regularNote], target)
+      expect(result).toMatchObject({ fileCount: 2, failedFiles: 0, skippedFiles: 0 })
+
+      const files = fs.readdirSync(target, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+      expect(files).toHaveLength(2)
+      expect(files.every((entry) => Buffer.byteLength(path.basename(entry.parentPath), 'utf8') <= 255)).toBe(true)
+      expect(files.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()).toEqual([
+        '# long dot folder',
+        '# regular folder'
+      ])
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('counts folder creation failures accurately and continues importing remaining notes', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-mkdir-fail-'))
+    try {
+      const badNote = path.join(root, 'bundle', 'Blocked', 'blocked.md')
+      const goodNote = path.join(root, 'bundle', 'Healthy', 'healthy.md')
+      fs.mkdirSync(path.dirname(badNote), { recursive: true })
+      fs.mkdirSync(path.dirname(goodNote), { recursive: true })
+      fs.writeFileSync(badNote, '# blocked')
+      fs.writeFileSync(goodNote, '# healthy')
+      const target = path.join(root, 'notes')
+
+      const originalMkdir = fs.promises.mkdir.bind(fs.promises)
+      const mkdirSpy = vi.spyOn(fs.promises, 'mkdir').mockImplementation(async (dirPath, options) => {
+        if (String(dirPath).endsWith(`${path.sep}Blocked`)) {
+          const err = Object.assign(new Error('ENAMETOOLONG: name too long'), { code: 'ENAMETOOLONG' })
+          throw err
+        }
+        return originalMkdir(dirPath, options)
+      })
+
+      try {
+        const result = await fileStorage.batchUploadMarkdownFiles(event, [badNote, goodNote], target)
+        expect(result).toMatchObject({ fileCount: 1, failedFiles: 1, skippedFiles: 0 })
+        expect(result.folderCount).toBe(3) // root basename, bundle, Healthy (excluding Blocked)
+
+        const files = fs.readdirSync(target, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+        expect(files).toHaveLength(1)
+        expect(files[0].name).toBe('healthy.md')
+      } finally {
+        mkdirSpy.mockRestore()
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('shortens deduplicated note filenames to the filesystem limit instead of failing', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-length-'))
     try {

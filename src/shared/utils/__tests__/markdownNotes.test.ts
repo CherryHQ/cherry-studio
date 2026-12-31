@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { decodeMarkdownNote, MarkdownNoteEncodingError } from '../markdownNotes'
+import { decodeMarkdownNote, MarkdownNoteEncodingError, resolveMarkdownImportFolderPaths } from '../markdownNotes'
 
 function encodeUtf16(text: string, bigEndian = false): Uint8Array {
   const bytes = new Uint8Array(2 + text.length * 2)
@@ -58,5 +58,62 @@ describe('decodeMarkdownNote', () => {
     expect(() => decodeMarkdownNote(truncatedUtf16, 'gb18030')).toThrow()
     expect(() => decodeMarkdownNote(truncatedUtf16)).not.toThrow(MarkdownNoteEncodingError)
     expect(() => decodeMarkdownNote(nulBytes, 'gb18030')).toThrow('Unexpected NUL in Markdown note')
+  })
+})
+
+describe('resolveMarkdownImportFolderPaths', () => {
+  it('separates colliding .NET and _.NET siblings deterministically regardless of input order', () => {
+    expect(resolveMarkdownImportFolderPaths([['.NET'], ['_.NET'], ['Other']])).toEqual([
+      ['_.NET1'],
+      ['_.NET'],
+      ['Other']
+    ])
+    expect(resolveMarkdownImportFolderPaths([['_.NET'], ['.NET'], ['Other']])).toEqual([
+      ['_.NET'],
+      ['_.NET1'],
+      ['Other']
+    ])
+  })
+
+  it('preserves shared parent mapping for nested files and avoids case-insensitive collisions', () => {
+    expect(
+      resolveMarkdownImportFolderPaths([
+        ['bundle', '.NET', 'sub'],
+        ['bundle', '.NET', 'other'],
+        ['bundle', '_.NET', 'sub'],
+        ['bundle', '.net']
+      ])
+    ).toEqual([
+      ['bundle', '_.NET1', 'sub'],
+      ['bundle', '_.NET1', 'other'],
+      ['bundle', '_.NET', 'sub'],
+      ['bundle', '_.net2']
+    ])
+  })
+
+  it('clamps 255-byte dot-prefixed segments and deduplicates colliding truncated siblings within the byte limit', () => {
+    const encoder = new TextEncoder()
+    const a = `.${'a'.repeat(253)}x`
+    const b = `.${'a'.repeat(253)}y`
+    const emoji = `.${'😀'.repeat(63)}z` // 1 + 252 + 1 = 254 UTF-8 bytes; prefixed becomes 255 bytes
+    const emojiOverflow = `.${'😀'.repeat(63)}zz` // 255 UTF-8 bytes; prefixed overflows to 256 bytes
+
+    const resolved = resolveMarkdownImportFolderPaths([[a], [b], [emoji], [emojiOverflow]])
+    const names = resolved.map((segments) => segments[0])
+
+    expect(new Set(names).size).toBe(4)
+    for (const name of names) {
+      expect(name.startsWith('.')).toBe(false)
+      expect(name.length).toBeLessThanOrEqual(255)
+      expect(encoder.encode(name).length).toBeLessThanOrEqual(255)
+    }
+  })
+
+  it('avoids merging transformed dot-prefixed folders into pre-existing target folders while preserving unchanged folders', () => {
+    const occupied = new Set(['_.NET', 'Other'])
+    const resolved = resolveMarkdownImportFolderPaths([['.NET'], ['Other']], {
+      isTargetOccupied: (_parent, candidate) => occupied.has(candidate)
+    })
+    expect(resolved).toEqual([['_.NET1'], ['Other']])
   })
 })
