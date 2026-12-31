@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 
 import { runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
 
+import { chatArgs } from '../src/configuration'
 import { CodexSession, listCodexBuiltinCommands, type CodexSessionEvent } from '../src/session'
 import { createPeer } from './peer'
 
@@ -1517,5 +1518,155 @@ it('marks /fork thread-changed events as preservesHistory and omits it on /clear
     })
   } finally {
     peer.close()
+  }
+})
+
+it('serializes stdio MCP servers in chatArgs as a TOML inline env table, envVars, and thread/start config', async () => {
+  const args = chatArgs({
+    headless: false,
+    mcp: {
+      name: 'cherry_studio',
+      command: '/usr/bin/node',
+      args: ['-e', 'console.log(1)'],
+      env: { ELECTRON_RUN_AS_NODE: '1', NODE_USE_ENV_PROXY: '0', 'ProgramFiles(x86)': 'C:\\x86', 'MY.KEY': 'v' },
+      envVars: ['CHERRY_MCP_TOKEN'],
+      approvedTools: ['knowledge__kb_search']
+    }
+  })
+  expect(args).toEqual([
+    '-c',
+    'mcp_servers.cherry_studio.command="/usr/bin/node"',
+    '-c',
+    'mcp_servers.cherry_studio.args=["-e","console.log(1)"]',
+    '-c',
+    'mcp_servers.cherry_studio.env={ELECTRON_RUN_AS_NODE="1", NODE_USE_ENV_PROXY="0", "ProgramFiles(x86)"="C:\\\\x86", "MY.KEY"="v"}',
+    '-c',
+    'mcp_servers.cherry_studio.env_vars=["CHERRY_MCP_TOKEN"]',
+    '-c',
+    'mcp_servers.cherry_studio.enabled=true',
+    '-c',
+    'mcp_servers.cherry_studio.tools.knowledge__kb_search.approval_mode="approve"'
+  ])
+
+  const { parse: parseToml } = await import('smol-toml')
+  const envOverride = args.find((arg) => arg.startsWith('mcp_servers.cherry_studio.env='))
+  expect(envOverride).toBeDefined()
+  const parsedConfig = parseToml(envOverride!) as {
+    mcp_servers: { cherry_studio: { env: Record<string, string> } }
+  }
+  expect(parsedConfig.mcp_servers.cherry_studio.env).toEqual({
+    ELECTRON_RUN_AS_NODE: '1',
+    NODE_USE_ENV_PROXY: '0',
+    'ProgramFiles(x86)': 'C:\\x86',
+    'MY.KEY': 'v'
+  })
+
+  const peer = createPeer()
+  const opened = CodexSession.open(
+    {
+      cwd: '/workspace',
+      headless: false,
+      signal: new AbortController().signal,
+      threadMcp: {
+        name: 'cherry_studio',
+        command: '/usr/bin/node',
+        args: ['-e', '1'],
+        env: { NODE_USE_ENV_PROXY: '0' },
+        envVars: ['CHERRY_MCP_TOKEN'],
+        approvedTools: ['skills__read_skill']
+      }
+    },
+    {
+      connect: (_args, handlers) => peer.connect(handlers),
+      approve: async () => ({ approved: false }),
+      emit: () => {}
+    }
+  )
+  try {
+    await peer.handshake()
+    const models = await peer.read()
+    peer.send({ id: models.id, result: { data: [] } })
+    const start = await peer.read()
+    expect(start).toMatchObject({
+      method: 'thread/start',
+      params: {
+        config: {
+          'mcp_servers.cherry_studio.command': '/usr/bin/node',
+          'mcp_servers.cherry_studio.args': ['-e', '1'],
+          'mcp_servers.cherry_studio.env': { NODE_USE_ENV_PROXY: '0' },
+          'mcp_servers.cherry_studio.env_vars': ['CHERRY_MCP_TOKEN'],
+          'mcp_servers.cherry_studio.enabled': true,
+          'mcp_servers.cherry_studio.tools.skills__read_skill.approval_mode': 'approve'
+        }
+      }
+    })
+    peer.send({ id: start.id, result: { thread: { id: 'stdio-thread' } } })
+    await opened
+  } finally {
+    peer.close()
+  }
+})
+
+it('serializes process-level stdio MCP servers in openThread for both headless and interactive sessions', async () => {
+  for (const headless of [true, false]) {
+    const peer = createPeer()
+    const opened = CodexSession.open(
+      {
+        cwd: '/workspace',
+        headless,
+        signal: new AbortController().signal,
+        mcp: {
+          name: 'cherry_studio',
+          command: '/usr/bin/node',
+          args: ['/tmp/shim.cjs'],
+          env: { NODE_USE_ENV_PROXY: '0' },
+          envVars: ['CHERRY_MCP_TOKEN'],
+          approvedTools: ['knowledge__kb_search']
+        }
+      },
+      {
+        connect: (_args, handlers) => peer.connect(handlers),
+        approve: async () => ({ approved: false }),
+        emit: () => {}
+      }
+    )
+    try {
+      await peer.handshake()
+      if (headless) {
+        const configRead = await peer.read()
+        expect(configRead.method).toBe('config/read')
+        peer.send({ id: configRead.id, result: { config: { mcp_servers: { legacy: {} } } } })
+      } else {
+        const models = await peer.read()
+        peer.send({ id: models.id, result: { data: [] } })
+      }
+      const start = await peer.read()
+      expect(start).toMatchObject({
+        method: 'thread/start',
+        params: {
+          config: {
+            'mcp_servers.cherry_studio.command': '/usr/bin/node',
+            'mcp_servers.cherry_studio.args': ['/tmp/shim.cjs'],
+            'mcp_servers.cherry_studio.env': { NODE_USE_ENV_PROXY: '0' },
+            'mcp_servers.cherry_studio.env_vars': ['CHERRY_MCP_TOKEN'],
+            'mcp_servers.cherry_studio.enabled': true,
+            ...(headless ? { 'mcp_servers.legacy.enabled': false } : {})
+          }
+        }
+      })
+      peer.send({
+        id: start.id,
+        result: {
+          thread: {
+            id: headless ? 'headless-stdio' : 'interactive-stdio',
+            approvalPolicy: headless ? 'never' : 'on-request',
+            sandbox: { type: headless ? 'readOnly' : 'workspaceWrite' }
+          }
+        }
+      })
+      await opened
+    } finally {
+      peer.close()
+    }
   }
 })

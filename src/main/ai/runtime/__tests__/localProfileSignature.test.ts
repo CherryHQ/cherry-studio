@@ -62,11 +62,12 @@ describe('local profile split signatures and D2 hot-reload', () => {
       ...overrides
     }) as AgentEntity
 
-  it('excludes memory/FACT.md and disabledTools from both signatures while tracking persona and env changes', async () => {
+  it('excludes SOUL.md, USER.md, memory/FACT.md, and disabledTools from signatures while tracking env and instructions', async () => {
     const agent = makeAgent()
     const agentDir = agentDataDirectoryPath(agentsRoot, agent.id)
     await fs.mkdir(path.join(agentDir, 'memory'), { recursive: true })
     await fs.writeFile(path.join(agentDir, 'SOUL.md'), 'initial soul')
+    await fs.writeFile(path.join(agentDir, 'USER.md'), 'initial user')
     await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'fact v1')
 
     const base = await computeLocalAgentSignaturesAsync(agent)
@@ -75,6 +76,12 @@ describe('local profile split signatures and D2 hot-reload', () => {
     const afterFact = await computeLocalAgentSignaturesAsync(agent)
     expect(afterFact.launchProfileSignature).toBe(base.launchProfileSignature)
     expect(afterFact.gatewayCapabilitySignature).toBe(base.gatewayCapabilitySignature)
+
+    await fs.writeFile(path.join(agentDir, 'SOUL.md'), 'updated soul content')
+    await fs.writeFile(path.join(agentDir, 'USER.md'), 'updated user content')
+    const afterPersona = await computeLocalAgentSignaturesAsync(agent)
+    expect(afterPersona.launchProfileSignature).toBe(base.launchProfileSignature)
+    expect(afterPersona.gatewayCapabilitySignature).toBe(base.gatewayCapabilitySignature)
 
     const afterDisabled = await computeLocalAgentSignaturesAsync(
       makeAgent({ disabledTools: ['mcp__workspace__memory'] })
@@ -88,12 +95,11 @@ describe('local profile split signatures and D2 hot-reload', () => {
     expect(afterEnv.launchProfileSignature).not.toBe(base.launchProfileSignature)
     expect(afterEnv.gatewayCapabilitySignature).toBe(base.gatewayCapabilitySignature)
 
-    await fs.writeFile(path.join(agentDir, 'SOUL.md'), 'updated soul content')
-    const afterSoul = await computeLocalAgentSignaturesAsync(agent)
-    expect(afterSoul.launchProfileSignature).not.toBe(base.launchProfileSignature)
+    const afterInstructions = await computeLocalAgentSignaturesAsync(makeAgent({ instructions: 'Be terse' }))
+    expect(afterInstructions.launchProfileSignature).not.toBe(base.launchProfileSignature)
 
     const afterKb = await computeLocalAgentSignaturesAsync(makeAgent({ knowledgeBaseIds: ['kb-1'] }))
-    expect(afterKb.launchProfileSignature).toBe(afterSoul.launchProfileSignature)
+    expect(afterKb.launchProfileSignature).toBe(base.launchProfileSignature)
     expect(afterKb.gatewayCapabilitySignature).not.toBe(base.gatewayCapabilitySignature)
   })
 
@@ -237,33 +243,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
     expect(await connection.reconcile({ headless: false })).toBe('current')
     expect(refreshSpy).toHaveBeenCalledTimes(1)
     expect(notifySpy).toHaveBeenCalledTimes(1)
-  })
-
-  it('produces identical launchProfileSignature regardless of persona fs.stat completion order', async () => {
-    const agent = makeAgent()
-    const statSpy = vi.spyOn(fs, 'stat')
-
-    // Run 1: SOUL.md resolves before USER.md.
-    statSpy.mockImplementation(async (target) => {
-      const name = path.basename(String(target))
-      if (name === 'USER.md') await new Promise((resolve) => setTimeout(resolve, 15))
-      return { isFile: () => true, size: name === 'SOUL.md' ? 10 : 20, mtimeMs: 1000 } as Awaited<
-        ReturnType<typeof fs.stat>
-      >
-    })
-    const soulFirst = await computeLocalAgentSignaturesAsync(agent)
-
-    // Run 2: USER.md resolves before SOUL.md.
-    statSpy.mockImplementation(async (target) => {
-      const name = path.basename(String(target))
-      if (name === 'SOUL.md') await new Promise((resolve) => setTimeout(resolve, 15))
-      return { isFile: () => true, size: name === 'SOUL.md' ? 10 : 20, mtimeMs: 1000 } as Awaited<
-        ReturnType<typeof fs.stat>
-      >
-    })
-    const userFirst = await computeLocalAgentSignaturesAsync(agent)
-
-    expect(userFirst.launchProfileSignature).toBe(soulFirst.launchProfileSignature)
   })
 
   it('updates live ephemeral KB selection across consecutive turns and rebuilds only when gateway/tools are absent (F3)', async () => {

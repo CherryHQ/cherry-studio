@@ -119,6 +119,7 @@ import {
   isHostBrowserControlReadOnly,
   isSessionMcpGatewayAvailable
 } from '../LocalSessionCapabilityHost'
+import { buildStdioHttpMcpShimConfig } from '../stdioHttpMcpShim'
 import type {
   AgentRuntimeInput,
   AgentRuntimeReconcileResult,
@@ -162,7 +163,6 @@ import {
   type WarmAcpProcessScope
 } from './AcpWarmProcessPool'
 import { sharedCallbacks } from './sharedCallbacks'
-import { buildStdioHttpMcpShimConfig } from './stdioHttpMcpShim'
 
 function requireAcpControl(result: OperationResult<void>): void {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -1100,7 +1100,13 @@ export class AcpConnection extends LocalConnection {
     const pendingGatewayLease =
       !canShare && preset?.sessionMcp !== 'unsupported'
         ? acquireGateway().catch((error) => {
-            logger.debug('Parallel session MCP gateway acquisition failed', { error })
+            if (!this.abort.signal.aborted) {
+              logger.warn('Parallel session MCP gateway acquisition failed', {
+                sessionId: this.sessionId,
+                agentId: this.agentId,
+                error
+              })
+            }
             return undefined
           })
         : undefined

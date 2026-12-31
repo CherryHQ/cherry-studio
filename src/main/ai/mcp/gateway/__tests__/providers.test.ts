@@ -409,6 +409,71 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     await gateway.dispose()
   })
 
+  it('blocks external MCP tools disabled by server.name when server.name differs from server.id', async () => {
+    MockApplicationUtils.setService('McpServerService', {
+      findByIdOrName: () => ({ id: 'srv-uuid-1', name: 'GitHub', isActive: true, autoApproveTools: ['list_issues'] }),
+      getById: () => ({ id: 'srv-uuid-1', name: 'GitHub', isActive: true, autoApproveTools: ['list_issues'] })
+    })
+
+    expect(
+      isLocalExternalMcpToolVisible(
+        'ext_github',
+        'srv-uuid-1',
+        { name: 'list_issues' },
+        { headless: false, disabled: ['mcp__GitHub__list_issues'], serverName: 'GitHub' }
+      )
+    ).toBe(false)
+
+    await expect(
+      approveLocalLeasedMcpTool(
+        's1',
+        {
+          kind: 'external',
+          serverId: 'srv-uuid-1',
+          serverName: 'GitHub',
+          wireServerName: 'ext_github',
+          resolvePolicyTool: (name) => ({ name })
+        },
+        'list_issues',
+        {},
+        new AbortController().signal,
+        {
+          headless: false,
+          mode: () => 'bypassPermissions',
+          interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          disabled: () => ['mcp__GitHub__list_issues'],
+          emit: vi.fn()
+        }
+      )
+    ).rejects.toThrow(/disabled/i)
+
+    // External servers sharing a name with Cherry built-ins must NOT trigger built-in alias expansion.
+    expect(
+      isLocalExternalMcpToolVisible(
+        'ext_web_search',
+        'ext-ws-uuid',
+        { name: 'search' },
+        { headless: false, disabled: ['mcp__web-search__*'], serverName: 'web_search' }
+      )
+    ).toBe(true)
+    expect(
+      isLocalExternalMcpToolVisible(
+        'ext_files',
+        'ext-files-uuid',
+        { name: 'read_file' },
+        { headless: false, disabled: ['mcp__assistant-files__read_file'], serverName: 'files' }
+      )
+    ).toBe(true)
+    expect(
+      isLocalExternalMcpToolVisible(
+        'ext_knowledge',
+        'ext-kb-uuid',
+        { name: 'kb_read' },
+        { headless: false, disabled: ['mcp__knowledge__kb_search'], serverName: 'knowledge' }
+      )
+    ).toBe(true)
+  })
+
   it('detects first KB change even when caller mutated getter and exposes re-enabled workspace/memory', async () => {
     const fs = await import('node:fs/promises')
     const os = await import('node:os')

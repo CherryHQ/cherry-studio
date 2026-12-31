@@ -7,6 +7,7 @@ import type { SessionMcpCapabilityProvider } from '@main/ai/mcp/gateway/types'
 import type { InternalCredentialScope } from '../ApiGatewayService'
 import { buildApp } from '../app'
 import { OPENAPI_PATH } from '../openapiDocs'
+import { MAX_INTERNAL_MCP_BODY_BYTES } from '../routes/internalMcp'
 
 describe('Internal Session MCP Gateway HTTP routes', () => {
   const disposables: Array<() => Promise<void> | void> = []
@@ -167,5 +168,104 @@ describe('Internal Session MCP Gateway HTTP routes', () => {
     expect(initRes.status).toBe(200)
     expect(initRes.headers.get('mcp-session-id')).toBeTruthy()
     expect(leaseB.leaseId).not.toBe(leaseA.leaseId)
+
+    // Oversized POST with declared content-length is rejected with 413.
+    const declaredTooLarge = await internalApp.handle(
+      new Request(`http://127.0.0.1/v1/internal/mcp/${leaseA.leaseId}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${mcpTokenA}`,
+          'content-type': 'application/json',
+          'content-length': String(MAX_INTERNAL_MCP_BODY_BYTES + 1)
+        },
+        body: '{}'
+      })
+    )
+    expect(declaredTooLarge.status).toBe(413)
+
+    // Oversized POST without content-length header is rejected with 413.
+    const oversizedPayload = JSON.stringify({ data: 'x'.repeat(MAX_INTERNAL_MCP_BODY_BYTES + 16) })
+    const rawTooLarge = await internalApp.handle(
+      new Request(`http://127.0.0.1/v1/internal/mcp/${leaseA.leaseId}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${mcpTokenA}`,
+          'content-type': 'application/json'
+        },
+        body: oversizedPayload
+      })
+    )
+    expect(rawTooLarge.status).toBe(413)
+
+    // Empty POST body must not throw 500 TypeError: unusable.
+    const emptyPost = await internalApp.handle(
+      new Request(`http://127.0.0.1/v1/internal/mcp/${leaseA.leaseId}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${mcpTokenA}`,
+          'content-type': 'application/json'
+        },
+        body: ''
+      })
+    )
+    expect(emptyPost.status).toBeGreaterThanOrEqual(400)
+    expect(emptyPost.status).toBeLessThan(500)
+
+    // Invalid JSON must yield JSON-RPC Parse error (-32700), not 500 or -32602.
+    const invalidJson = await internalApp.handle(
+      new Request(`http://127.0.0.1/v1/internal/mcp/${leaseA.leaseId}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${mcpTokenA}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream'
+        },
+        body: '{bad'
+      })
+    )
+    expect(invalidJson.status).toBe(400)
+    expect(await invalidJson.text()).toContain('-32700')
+
+    // Case-insensitive Content-Type: Application/JSON parses properly for modern 2026-07-28 requests.
+    const uppercaseCt = await internalApp.handle(
+      new Request(`http://127.0.0.1/v1/internal/mcp/${leaseA.leaseId}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${mcpTokenA}`,
+          'content-type': 'Application/JSON; charset=utf-8',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'tools/list'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 99,
+          method: 'tools/list',
+          params: {
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientCapabilities': {}
+            }
+          }
+        })
+      })
+    )
+    expect(uppercaseCt.status).toBe(200)
+    expect(await uppercaseCt.text()).toContain('"tools"')
+
+    // DELETE with non-JSON or large body bypasses Elysia's unbounded default body parser.
+    const deleteWithNonJson = await internalApp.handle(
+      new Request(`http://127.0.0.1/v1/internal/mcp/${leaseA.leaseId}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${mcpTokenA}`,
+          'content-type': 'application/json',
+          'mcp-session-id': initRes.headers.get('mcp-session-id')!
+        },
+        body: 'not-json-body'
+      })
+    )
+    expect(deleteWithNonJson.status).not.toBe(400)
+    expect(await deleteWithNonJson.text()).not.toContain('PARSE')
   })
 })

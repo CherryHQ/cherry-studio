@@ -9,18 +9,46 @@ import type { responses } from './responses'
 
 export type CodexThreadRestore = { threadId: string; kind: 'required' | 'empty-prewarm' }
 
-export interface CodexMcpServerConfig {
+export interface CodexHttpMcpServerConfig {
   name: string
   url: string
   tokenEnv: string
   approvedTools: readonly string[]
 }
 
-export interface CodexThreadMcpServerConfig {
+export interface CodexStdioMcpServerConfig {
+  name: string
+  command: string
+  args: readonly string[]
+  env?: Readonly<Record<string, string>>
+  envVars?: readonly string[]
+  approvedTools: readonly string[]
+}
+
+function formatTomlKeySegment(key: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key)
+}
+
+function formatTomlInlineTable(record: Readonly<Record<string, string>>): string {
+  const entries = Object.entries(record).map(([key, value]) => `${formatTomlKeySegment(key)}=${JSON.stringify(value)}`)
+  return `{${entries.join(', ')}}`
+}
+
+export type CodexMcpServerConfig = CodexHttpMcpServerConfig | CodexStdioMcpServerConfig
+
+export interface CodexThreadHttpMcpServerConfig {
   name: string
   url: string
   headers: Readonly<Record<string, string>>
   approvedTools: readonly string[]
+}
+
+export type CodexThreadMcpServerConfig = CodexThreadHttpMcpServerConfig | CodexStdioMcpServerConfig
+
+function isStdioMcpServer(
+  server: CodexMcpServerConfig | CodexThreadMcpServerConfig
+): server is CodexStdioMcpServerConfig {
+  return 'command' in server
 }
 
 export interface SessionOptions {
@@ -33,7 +61,7 @@ export interface SessionOptions {
   signal: AbortSignal
   mcp?: CodexMcpServerConfig
   mcps?: readonly CodexMcpServerConfig[]
-  /** HTTP MCP scoped to this thread. Mutually exclusive with process-level MCP. */
+  /** HTTP or stdio MCP scoped to this thread. Mutually exclusive with process-level MCP. */
   threadMcp?: CodexThreadMcpServerConfig
   threadMcps?: readonly CodexThreadMcpServerConfig[]
   /** JSON Schema object the final answer of every prompt turn must match; slash commands are exempt. */
@@ -142,11 +170,25 @@ export function chatArgs({ headless, mcp, mcps }: Pick<SessionOptions, 'headless
   const servers = [...(mcp ? [mcp] : []), ...(mcps ?? [])]
   const mcpArgs = servers.flatMap((server) => {
     const prefix = `mcp_servers.${server.name}`
+    const transportArgs = isStdioMcpServer(server)
+      ? [
+          '-c',
+          `${prefix}.command=${JSON.stringify(server.command)}`,
+          '-c',
+          `${prefix}.args=${JSON.stringify(server.args)}`,
+          ...(server.env && Object.keys(server.env).length > 0
+            ? ['-c', `${prefix}.env=${formatTomlInlineTable(server.env)}`]
+            : []),
+          ...(server.envVars?.length ? ['-c', `${prefix}.env_vars=${JSON.stringify(server.envVars)}`] : [])
+        ]
+      : [
+          '-c',
+          `${prefix}.url=${JSON.stringify(server.url)}`,
+          '-c',
+          `${prefix}.bearer_token_env_var=${JSON.stringify(server.tokenEnv)}`
+        ]
     return [
-      '-c',
-      `${prefix}.url=${JSON.stringify(server.url)}`,
-      '-c',
-      `${prefix}.bearer_token_env_var=${JSON.stringify(server.tokenEnv)}`,
+      ...transportArgs,
       '-c',
       `${prefix}.enabled=true`,
       ...server.approvedTools.flatMap((name) => ['-c', `${prefix}.tools.${name}.approval_mode="approve"`])
@@ -186,6 +228,31 @@ export async function openThread(
     ...(modelProvider && { modelProvider }),
     ...(developerInstructions?.trim() && { developerInstructions })
   }
+  const assignMcpServerConfig = (
+    target: Record<string, JsonValue>,
+    entry: CodexMcpServerConfig | CodexThreadMcpServerConfig,
+    options?: { readonly includeApprovedTools?: boolean }
+  ) => {
+    const prefix = `mcp_servers.${entry.name}`
+    if (isStdioMcpServer(entry)) {
+      target[`${prefix}.command`] = entry.command
+      target[`${prefix}.args`] = [...entry.args]
+      if (entry.env && Object.keys(entry.env).length > 0) target[`${prefix}.env`] = { ...entry.env }
+      if (entry.envVars?.length) target[`${prefix}.env_vars`] = [...entry.envVars]
+    } else if ('headers' in entry) {
+      target[`${prefix}.url`] = entry.url
+      target[`${prefix}.http_headers`] = { ...entry.headers }
+    } else {
+      target[`${prefix}.url`] = entry.url
+      target[`${prefix}.bearer_token_env_var`] = entry.tokenEnv
+    }
+    target[`${prefix}.enabled`] = true
+    if (options?.includeApprovedTools && 'approvedTools' in entry) {
+      for (const tool of entry.approvedTools) {
+        target[`${prefix}.tools.${tool}.approval_mode`] = 'approve'
+      }
+    }
+  }
   if (headless) {
     options.signal.throwIfAborted()
     const { config } = await server.request('config/read', { cwd })
@@ -195,35 +262,17 @@ export async function openThread(
         .filter((name) => !processMcpNames.has(name))
         .map((name) => [`mcp_servers.${name}.enabled`, false])
     )
-    for (const entry of processMcps) {
-      const prefix = `mcp_servers.${entry.name}`
-      nextConfig[`${prefix}.url`] = entry.url
-      nextConfig[`${prefix}.bearer_token_env_var`] = entry.tokenEnv
-      nextConfig[`${prefix}.enabled`] = true
-    }
+    for (const entry of processMcps) assignMcpServerConfig(nextConfig, entry)
     params.approvalPolicy = 'never'
     params.sandbox = 'read-only'
     params.config = nextConfig
   } else if (scopedThreadMcps.length > 0) {
     const config: Record<string, JsonValue> = {}
-    for (const entry of scopedThreadMcps) {
-      const prefix = `mcp_servers.${entry.name}`
-      config[prefix + '.url'] = entry.url
-      config[prefix + '.enabled'] = true
-      config[prefix + '.http_headers'] = { ...entry.headers }
-      for (const tool of entry.approvedTools) {
-        config[`${prefix}.tools.${tool}.approval_mode`] = 'approve'
-      }
-    }
+    for (const entry of scopedThreadMcps) assignMcpServerConfig(config, entry, { includeApprovedTools: true })
     params.config = config
   } else if (processMcps.length > 0) {
     const config: Record<string, JsonValue> = {}
-    for (const entry of processMcps) {
-      const prefix = `mcp_servers.${entry.name}`
-      config[prefix + '.url'] = entry.url
-      config[prefix + '.bearer_token_env_var'] = entry.tokenEnv
-      config[prefix + '.enabled'] = true
-    }
+    for (const entry of processMcps) assignMcpServerConfig(config, entry)
     params.config = config
   }
   options.signal.throwIfAborted()
