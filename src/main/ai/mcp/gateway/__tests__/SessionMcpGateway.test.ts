@@ -1743,4 +1743,117 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
       await gateway.dispose()
     }
   })
+
+  it('pushes tools/list_changed and updates tools/list on an open session when remote MCP skill permissions toggle (#31469)', async () => {
+    MockApplicationUtils.resetServices()
+    const { agentService } = await import('@data/services/AgentService')
+    const { mcpServerService } = await import('@data/services/McpServerService')
+    const { Emitter } = await import('@main/core/lifecycle')
+    const { RemoteMcpSkillsProvider } = await import('../providers/RemoteMcpSkillsProvider')
+
+    const serverChangedEmitter = new Emitter<{ serverId: string; kind: 'updated' | 'projected' | 'deleted' }>()
+    let enabledSkills: Array<{ serverId: string; uri: string }> = []
+
+    const getAgentSpy = vi
+      .spyOn(agentService, 'getAgent')
+      .mockReturnValue({ id: 'a-remote-skill', mcps: ['srv-skill'], disabledTools: [] } as unknown as ReturnType<
+        typeof agentService.getAgent
+      >)
+    const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
+      if (entry === 'srv-skill') {
+        return {
+          id: 'srv-skill',
+          name: 'Remote Skill Server',
+          isActive: true,
+          type: 'streamableHttp',
+          baseUrl: 'http://127.0.0.1:9995/mcp'
+        } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+      }
+      return undefined
+    })
+    const onChangedSpy = vi
+      .spyOn(mcpServerService, 'onChanged')
+      .mockImplementation((listener) => serverChangedEmitter.event(listener))
+
+    MockApplicationUtils.setService('McpCatalogService', {
+      listSkills: vi.fn().mockImplementation(async () => enabledSkills),
+      onToolsCacheUpdated: () => ({ dispose: () => {} })
+    })
+
+    const controller = new AbortController()
+    const provider = new RemoteMcpSkillsProvider({ sessionId: 's-remote-skill', agentId: 'a-remote-skill' })
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-remote-skill',
+      sessionId: 's-remote-skill',
+      agentId: 'a-remote-skill',
+      headless: false,
+      signal: controller.signal,
+      permissionMode: () => 'default',
+      providers: [provider],
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      presentApproval: vi.fn()
+    })
+
+    const sseAbort = new AbortController()
+    try {
+      const mcpSessionId = await initSession(gateway)
+      const initialList = await postJsonRpc(gateway, mcpSessionId, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+      expect(initialList.status).toBe(200)
+      expect(initialList.json.result.tools).toEqual([])
+
+      const sseRes = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-remote-skill', {
+          method: 'GET',
+          headers: { accept: 'text/event-stream', 'mcp-session-id': mcpSessionId },
+          signal: sseAbort.signal
+        })
+      )
+      expect(sseRes.status).toBe(200)
+      const reader = sseRes.body!.getReader()
+      const decoder = new TextDecoder()
+      let received = ''
+      const readLoop = (async () => {
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          if (value) received += decoder.decode(value, { stream: true })
+        }
+      })().catch(() => undefined)
+
+      // Enable the remote skill -> open session must receive list_changed and see all 3 skill tools.
+      enabledSkills = [{ serverId: 'srv-skill', uri: 'skill://demo/SKILL.md' }]
+      serverChangedEmitter.fire({ serverId: 'srv-skill', kind: 'updated' })
+
+      await vi.waitFor(() => expect(received.split('notifications/tools/list_changed').length - 1).toBe(1), {
+        timeout: 1_000
+      })
+      const afterEnable = await postJsonRpc(gateway, mcpSessionId, { jsonrpc: '2.0', id: 3, method: 'tools/list' })
+      expect(afterEnable.json.result.tools.map((t: { name: string }) => t.name).sort()).toEqual([
+        'extensions__list_mcp_skills',
+        'extensions__load_mcp_skill',
+        'extensions__read_mcp_skill_file'
+      ])
+
+      // Disable the last skill -> open session must receive another list_changed and return [].
+      enabledSkills = []
+      serverChangedEmitter.fire({ serverId: 'srv-skill', kind: 'updated' })
+
+      await vi.waitFor(() => expect(received.split('notifications/tools/list_changed').length - 1).toBe(2), {
+        timeout: 1_000
+      })
+      const afterDisable = await postJsonRpc(gateway, mcpSessionId, { jsonrpc: '2.0', id: 4, method: 'tools/list' })
+      expect(afterDisable.json.result.tools).toEqual([])
+
+      sseAbort.abort()
+      await readLoop
+    } finally {
+      sseAbort.abort()
+      await gateway.dispose()
+      serverChangedEmitter.dispose()
+      onChangedSpy.mockRestore()
+      getAgentSpy.mockRestore()
+      findServerSpy.mockRestore()
+    }
+  })
 })

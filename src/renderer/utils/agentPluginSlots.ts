@@ -7,7 +7,7 @@ import type {
   LabeledSlot,
   PanelSlot,
   WorkspaceSourceSlot
-} from '@cherrystudio/protocol/domain/plugin-slots'
+} from '@cherrystudio/protocol/plugin/surfaces'
 import type {
   DiffFileContent,
   DiffFileFullContents,
@@ -90,12 +90,17 @@ export interface AgentSessionSidebarBadgeSlotContribution extends AgentSessionLi
   readonly svgIcon?: PluginSvgIcon
 }
 
+export type AgentOverviewReplaceableSectionId = 'changes'
+
 /** Return null for empty data. Use renderSection for host layout once data is available. */
 export interface AgentSessionDetailsSectionContribution extends LabeledSlot {
   readonly icon?: PluginIconComponent
+  /** Replaces a host Overview section while this plugin has content, falling back when empty. */
+  readonly replacesSection?: AgentOverviewReplaceableSectionId
   readonly component: ComponentType<{
     readonly scope: AgentSessionScope
     readonly renderSection?: (body: ReactNode, count?: ReactNode) => ReactNode
+    readonly fallback?: ReactNode
   }>
 }
 

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { Activity, type ReactElement, useEffect, useEffectEvent } from 'react'
@@ -452,19 +452,18 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(screen.getByText('fixture.server-only')).toBeInTheDocument()
       expect(screen.queryByText('Orphan Ui Only')).not.toBeInTheDocument()
 
-      const configureButtons = screen.getAllByRole('button', { name: /(Configure|Details)/i })
-      expect(configureButtons).toHaveLength(2)
-      fireEvent.click(configureButtons[0])
+      const remotePlugin = screen.getByRole('button', { name: 'Fixture Remote' })
+      fireEvent.click(within(remotePlugin).getByRole('button', { name: 'Configure' }))
       expect(navigateMock).toHaveBeenCalledWith({
         to: '/app/marketplace/plugins/$pluginId',
         params: { pluginId: 'fixture.remote' }
       })
 
-      const switches = screen.getAllByRole('switch')
-      expect(switches[0]).toBeChecked()
+      const remoteSwitch = within(remotePlugin).getByRole('switch', { name: 'Fixture Remote' })
+      expect(remoteSwitch).toBeChecked()
 
       await act(async () => {
-        fireEvent.click(switches[0])
+        fireEvent.click(remoteSwitch)
       })
 
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.set_enabled', {
@@ -485,7 +484,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       })
 
       await waitFor(() => {
-        expect(switches[0]).toBeChecked()
+        expect(remoteSwitch).toBeChecked()
       })
     } finally {
       bridge.dispose()
@@ -1761,7 +1760,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     })
   })
 
-  it('filters out standalone single-skill wrappers, hides synthetic v0.0.0, and supports search without component tabs', async () => {
+  it('places externally installed plugins first, excludes single-skill wrappers, and filters the list', async () => {
     const registry = new UiPluginRegistry()
     const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
@@ -1775,7 +1774,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
             runtimeState: 'active' as const,
             generation: 1,
             source: 'builtin' as const,
-            display: { displayName: 'Builtin Plugin' },
+            display: { displayName: 'Builtin Plugin', shortDescription: 'Developer utilities' },
             skills: [{ id: 's1', name: 'Builtin Skill', relativeDir: 'skills/s1' }],
             mcpServers: [],
             diagnostics: []
@@ -1789,7 +1788,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
             generation: 1,
             source: 'remote' as const,
             manifestSource: 'plugin.json',
-            display: { displayName: 'Full Bundle' },
+            display: { displayName: 'Full Bundle', shortDescription: 'Developer utilities' },
             skills: [{ id: 's2', name: 'Bundled Skill', relativeDir: 'skills/s2' }],
             mcpServers: [{ key: 'm1', name: 'Bundled MCP', type: 'stdio' as const, sourceFile: 'mcp.json' }],
             diagnostics: []
@@ -1848,13 +1847,19 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(screen.queryByRole('button', { name: 'Standalone Skill' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Full Bundle' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Skill Pack' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'DXT Server' })).toBeInTheDocument()
+    const listedPluginNames = () =>
+      screen
+        .getAllByRole('button', { name: /^(Full Bundle|Skill Pack|DXT Server|Builtin Plugin)$/ })
+        .map((row) => row.getAttribute('aria-label'))
+    expect(listedPluginNames()).toEqual(['Full Bundle', 'Skill Pack', 'DXT Server', 'Builtin Plugin'])
     expect(screen.queryByText('v0.0.0')).not.toBeInTheDocument()
     expect(screen.getByText('v1.2.0')).toBeInTheDocument()
 
-    // Search yielding empty filtered state
     await user.click(screen.getByRole('button', { name: /(search|搜索)/i }))
     const searchInput = await screen.findByRole('searchbox')
+    await user.type(searchInput, 'Developer utilities')
+    await waitFor(() => expect(listedPluginNames()).toEqual(['Full Bundle', 'Builtin Plugin']))
+
     fireEvent.change(searchInput, { target: { value: 'nonexistent-keyword' } })
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'DXT Server' })).not.toBeInTheDocument()

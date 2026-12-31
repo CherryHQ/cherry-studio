@@ -4,6 +4,7 @@ import path from 'node:path'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { RuntimeForkAnchorSchema } from '@data/services/agentSessionForkContract'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -314,6 +315,7 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
     }
     application.get('DbService').withWriteTx((tx) => {
       agentWorkspaceService.relocateSystemWorkspaceTx(tx, workspace.id, workspace.path, newPath)
+      agentSessionContextService.relocateWorkspaceContextsTx(tx, workspace.id, oldDataRoot)
       agentSessionMessageService.relocateCheckpointsTx(tx, workspace.id, checkpoints)
     })
     await recover(root, directory, journal)

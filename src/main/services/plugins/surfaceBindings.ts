@@ -1,8 +1,22 @@
 import * as z from 'zod'
 
 import { workerSlots, type WorkerSlot } from '@cherrystudio/agent-plugin-format/workerSlots'
-import { collectGenUiIssues, type GenUiFieldNode, readGenUi } from '@cherrystudio/gen-ui-protocol'
-import type { SurfaceAction, SurfaceCommand, SurfaceHostAction, SurfaceSlot } from '@cherrystudio/plugin-sdk/server'
+import {
+  collectGenUiIssues,
+  type GenUiFieldNode,
+  type GenUiInput,
+  type genUiIconSymbol,
+  readGenUi
+} from '@cherrystudio/gen-ui-protocol'
+import type {
+  SurfaceAction,
+  SurfaceCommand,
+  SurfaceHostAction,
+  SurfaceIcon,
+  SurfacePageTab,
+  SurfaceSlot,
+  SurfaceSnapshot
+} from '@cherrystudio/plugin-sdk/server'
 import {
   type PublishedDeclaration,
   type SurfaceBindingInfo,
@@ -26,6 +40,27 @@ const surfaceSnapshot = surfaceReading.omit({ revision: true, bindings: true, se
     )
     .max(1024)
 })
+
+type HostIconSymbol = z.infer<typeof genUiIconSymbol>
+type HostSurfaceIcon = Omit<SurfaceIcon, 'symbol'> & { symbol: HostIconSymbol }
+type HostSurfacePageTab = Omit<SurfacePageTab, 'icon'> & { icon?: HostSurfaceIcon }
+type HostSurfaceAction = Omit<SurfaceAction, 'tab'> & { tab?: HostSurfacePageTab }
+type HostSurfaceSnapshot = Omit<SurfaceSnapshot<HostSurfaceAction | SurfaceHostAction | SurfaceCommand>, 'badge'> & {
+  badge?: Omit<NonNullable<SurfaceSnapshot['badge']>, 'icon'> & { icon?: HostSurfaceIcon }
+}
+type DeepMutable<T> = T extends GenUiInput | ((...args: never[]) => unknown)
+  ? T
+  : T extends readonly (infer U)[]
+    ? DeepMutable<U>[]
+    : T extends object
+      ? { -readonly [K in keyof T]: DeepMutable<T[K]> }
+      : T
+type IsExact<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+type AssertTrue<T extends true> = T
+export type SurfaceSnapshotContractChecks = [
+  AssertTrue<IsExact<DeepMutable<z.output<typeof surfaceSnapshot>>, DeepMutable<HostSurfaceSnapshot>>>,
+  AssertTrue<z.output<typeof surfaceSnapshot> extends SurfaceSnapshot ? true : false>
+]
 
 export type Binding =
   | { slot: SurfaceSlot; kind: 'page'; action: SurfaceAction }

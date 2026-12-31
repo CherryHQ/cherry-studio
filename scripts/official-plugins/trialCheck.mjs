@@ -66,17 +66,17 @@ async function checkArtwork(image, file, build = 'build') {
 
 async function discover(page, name, metadata = 'metadata.json') {
   const before = requests()
-  await button(page.getByRole('navigation', { name: 'Resource types' }), 'Plugins').click()
+  await selectPluginView(page, 'Get More')
   const card = page.getByRole('article', { name, exact: true })
-  await expect(button(card, 'README')).toBeVisible()
-  await expect(button(card, 'Release history')).toBeVisible()
   await expect(card.getByText('Official', { exact: true })).toBeVisible()
+  await expect(card.getByText(/\d+\.\d+\.\d+/)).toBeVisible()
+  await expect(button(card, 'README')).toHaveCount(0)
+  await expect(button(card, 'Release history')).toHaveCount(0)
   await expect(card.getByText(/^cherry\./)).toHaveCount(0)
   await checkArtwork(card.getByRole('img', { name, exact: true }), 'icon.svg', name === 'Git' ? 'git' : 'build')
   expect(requests().slice(before.length).sort()).toEqual(
     [
       'catalog.json',
-      'approvals.json',
       metadata,
       'git/metadata.json',
       'cherry.github/plugin.json',
@@ -90,13 +90,26 @@ async function discover(page, name, metadata = 'metadata.json') {
   return card
 }
 
+function pluginsEntry(page) {
+  return page.getByRole('complementary', { name: 'Extensions' }).getByRole('button', { name: /^Plugins\s+\d+$/ })
+}
+
+async function selectPluginView(page, name) {
+  await pluginsEntry(page).click()
+  await page.getByRole('radio', { name, exact: true }).click()
+}
+
+async function openInstalledPlugins(page) {
+  await selectPluginView(page, 'Installed')
+}
+
 async function installPackage({ api, open }, name, archive) {
   const pluginId = 'cherry.' + name.toLowerCase()
   const installed = () => packageState(api, pluginId)
   const prefix = name === 'Git' ? 'git-' : ''
   const settings = await open(prefix + 'install', '/app/marketplace')
   await settings.bringToFront()
-  await expect(button(settings.getByRole('navigation', { name: 'Resource types' }), 'Plugins')).toBeVisible()
+  await expect(pluginsEntry(settings)).toBeVisible()
   expect(await installed()).toBeUndefined()
   await snap(settings, prefix + 'discover')
   const offer = await discover(settings, name)
@@ -107,6 +120,8 @@ async function installPackage({ api, open }, name, archive) {
   await button(offer, name).click()
   const details = settings.getByRole('dialog', { name, exact: true })
   await expect(details).toContainText('Share relevant information with the agent')
+  await expect(button(details, 'README')).toHaveCount(0)
+  await expect(button(details, 'Release history')).toHaveCount(0)
   await expect(details.getByText('agent.context.provide', { exact: true })).toBeHidden()
   await expect(details.getByText('Plugin SDK', { exact: true })).toBeHidden()
   await expect(details).toHaveCSS('opacity', '1')
@@ -139,6 +154,9 @@ async function installPackage({ api, open }, name, archive) {
   const confirmation = await download(offer)
   await confirmation.getByRole('button', { name: 'Install', exact: true }).click()
   await expect(settings.getByText('Installed ' + name, { exact: true })).toBeVisible()
+  await expect(confirmation).toHaveCount(0)
+  await expect(button(offer, 'Manage')).toBeVisible()
+  await openInstalledPlugins(settings)
   const toggle = settings.getByRole('switch', { name, exact: true })
   await expect(toggle).toBeVisible()
   await expect(toggle).not.toBeChecked()
@@ -227,8 +245,7 @@ async function launch(run) {
                 .first()
                 .isVisible()) ||
                 (url.startsWith('/app/agents?') && (await button(p, 'Overview').isVisible())) ||
-                (url === '/app/marketplace' &&
-                  (await p.getByRole('navigation', { name: 'Resource types' }).isVisible())) ||
+                (url === '/app/marketplace' && (await pluginsEntry(p).isVisible())) ||
                 (url === '/app/marketplace/plugins' &&
                   ((await button(p, 'Back to Plugins').isVisible()) ||
                     (await button(p, 'Install Plugin').isVisible()))) ||
@@ -1195,9 +1212,6 @@ async function verifyUpdates(model) {
     async function update(sequence, version, reason, source = settings) {
       const dir = join(resources, 'trial')
       renameSync(join(dir, 'catalog-' + sequence + '.json'), join(dir, 'catalog.json'))
-      // Delay live approval until the new version has already started after restart.
-      if (sequence !== restartUpdate)
-        renameSync(join(dir, 'approvals-' + sequence + '.json'), join(dir, 'approvals.json'))
       await source.bringToFront()
       const before = requests()
       const dialog = source.getByRole('dialog')
@@ -1207,7 +1221,7 @@ async function verifyUpdates(model) {
         await button(source, 'Check for updates').click()
         offer = dialog.getByRole('listitem')
         await expect(offer).toHaveCount(1)
-        expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json'])
+        expect(requests()).toEqual([...before, 'catalog.json'])
         await expect(offer.getByText('GitHub', { exact: true })).toBeVisible()
       }
       await expect(offer).toContainText((await githubState(api)).version + ' → ' + version)
@@ -1227,6 +1241,9 @@ async function verifyUpdates(model) {
       official: { pending: { version: firstUpdate, timing: 'busy' } }
     })
     assert.equal(await selected(), 'true')
+    const updatedOffer = settings.getByRole('article', { name: 'GitHub', exact: true })
+    await expect(button(updatedOffer, 'Manage')).toBeVisible()
+    await openInstalledPlugins(settings)
     const pending = settings.getByText('Update pending', { exact: false }).filter({ hasText: firstUpdate })
     await expect(pending.first()).toBeVisible()
     await pending.last().scrollIntoViewIfNeeded()
@@ -1340,7 +1357,6 @@ async function verifyUpdates(model) {
     await expect(button(p, 'Failed only')).toHaveCount(0)
     await expect.poll(() => pluginWorkers(p)).toEqual([restartUpdate])
     const [{ worker: activeWorker }] = await pluginWorkerEntries(p)
-    renameSync(join(resources, 'trial/approvals-' + restartUpdate + '.json'), join(resources, 'trial/approvals.json'))
     await api('plugin.official.list')
     await expect(review17(p)).toBeEnabled()
     await expect.poll(() => pluginWorkers(p)).toEqual([restartUpdate])

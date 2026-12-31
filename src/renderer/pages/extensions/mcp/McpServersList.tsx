@@ -292,7 +292,6 @@ const McpServersList: FC = () => {
       innerClassName="flex min-h-0 flex-1 flex-col">
       <SettingsPageHeader
         title={t('settings.mcp.shortTitle')}
-        help={t('settings.mcp.subtitle')}
         className="mb-0"
         actionLayout="toolbar"
         action={
@@ -370,7 +369,7 @@ const McpServersList: FC = () => {
       {/* The top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
       <ScrollArea
         viewportProps={{ ref: scrollRef }}
-        className="-mt-[3px] min-h-0 flex-1"
+        className="extensions-page-scroll -mt-[3px] min-h-0 flex-1"
         contentProps={{ className: 'pt-[3px]' }}>
         {filteredMcpServers.length === 0 ? (
           <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
