@@ -243,8 +243,12 @@ export async function checkApi(
   options?: { apiKey?: string; timeout?: number; signal?: AbortSignal }
 ): Promise<{ latency: number }> {
   options?.signal?.throwIfAborted()
+  // An empty key is not a credential: sending `''` makes main resolve an override that matches
+  // no stored key, so bearer-key providers (Bedrock) fall back to another auth route instead of
+  // the credential the user saved. Omit the override so provider authentication is used.
+  const apiKeyOverride = options?.apiKey?.trim() || undefined
   return await ipcApi.request('ai.provider.model.check', {
-    apiKeyOverride: options?.apiKey,
+    apiKeyOverride,
     uniqueModelId,
     timeout: options?.timeout ?? 15000
   })

@@ -53,14 +53,14 @@ describe('checkModelWithMultipleKeys', () => {
     vi.clearAllMocks()
   })
 
-  it('uses provider authentication with an explicit empty API-key override', async () => {
+  it('uses provider authentication without an empty API-key override', async () => {
     ipcRequestMock.mockResolvedValueOnce({ latency: 12 })
     const credential = { kind: 'provider-auth', id: 'provider-auth', key: '' } as const
 
     const results = await checkModelWithMultipleKeys(createModel('chat', []), [credential], 9000)
 
     expect(ipcRequestMock).toHaveBeenCalledWith('ai.provider.model.check', {
-      apiKeyOverride: '',
+      apiKeyOverride: undefined,
       uniqueModelId: 'openai::chat',
       timeout: 9000
     })
