@@ -42,7 +42,7 @@ Downloading the tarball transfers code before user intent. The default branch ca
 
 ## Decision
 
-In **Discover → Plugins**, search the flat list by name, ID, summary, developer or keyword. The official source supplies the badge on each card. Select a card to inspect its manifest. The [details view](../../../../src/renderer/pages/marketplace/MarketplacePluginDetails.tsx) accepts display fields, engine requirements and requested permissions independently of any install action. The manual dialog retains URL, folder and file installation.
+The flat list in **Get Extensions → Plugins** shows the cached catalog while refreshing in the background on entry. The official source supplies the badge on each card. Select a card to inspect its manifest. The [details view](../../../../src/renderer/pages/marketplace/MarketplacePluginDetails.tsx) accepts display fields, engine requirements and requested permissions independently of any install action. The manual dialog retains URL, folder and file installation.
 
 The manifest supplies the display name. The README supplies a fallback heading and a short introduction. Chinese locales use `README.zh.md` and `CHANGELOG.zh.md`. Other locales use English. Each document links to its counterpart. Both histories cover the same versions in descending order, starting at the manifest version. Only Download requests the archive. The permission review uses the downloaded package’s display name when available. New installations start disabled.
 

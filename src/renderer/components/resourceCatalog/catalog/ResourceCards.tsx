@@ -121,7 +121,7 @@ export function ResourceCard({
   return (
     <div
       className={cn(
-        'group relative cursor-pointer border bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring',
+        'group relative cursor-pointer border bg-[var(--resource-card-background,var(--card))] transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring',
         isSettings
           ? 'rounded-xl border-border hover:border-border-strong'
           : 'rounded-lg border-border-subtle hover:border-border-subtle',

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { Dialog } from '@cherrystudio/ui'
 import { Route as MarketplaceRoute } from '@renderer/routes/app/marketplace.index'
+import type { MarketplaceSearchParams } from '@renderer/types/marketplace'
 import * as fileUtils from '@renderer/utils/file'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 
@@ -73,6 +74,12 @@ async function renderMarketplace() {
   return router
 }
 
+function openCatalog(router: Awaited<ReturnType<typeof renderMarketplace>>, search: MarketplaceSearchParams = {}) {
+  return act(async () => {
+    await router.navigate({ to: '/app/marketplace', search })
+  })
+}
+
 it('shows a standalone plugin manifest without an official badge, download action or catalog access', async () => {
   const user = userEvent.setup()
   const repository = 'https://github.com/example/reader'
@@ -132,10 +139,9 @@ it('summarizes exactly the requested access before revealing the technical names
   expect(marketplaceState.request).not.toHaveBeenCalled()
 })
 
-it('browses localized plugin guides on demand and filters them locally without downloading a package', async () => {
+it('shows localized plugin metadata and details without catalog toolbar buttons', async () => {
   const user = userEvent.setup()
   const router = await renderMarketplace()
-  const nav = within(await screen.findByRole('navigation'))
   const { request } = marketplaceState
   const path = 'https://github.com/CherryHQ/cherry-studio/blob/' + 'b'.repeat(40) + '/plugins/vcs/'
   const introduction = {
@@ -165,17 +171,22 @@ it('browses localized plugin guides on demand and filters them locally without d
     await i18next.changeLanguage('zh-cn')
   })
   request.mockResolvedValueOnce([target, { pluginId: 'cherry.other', version: '1.0.0', tarballLength: 128 }])
-  await user.click(nav.getByRole('button', { name: '插件' }))
+  await openCatalog(router, { type: 'plugin' })
   const git = within(await screen.findByRole('article', { name: 'Git' }))
   expect(git.getByRole('img', { name: 'Git' })).toHaveAttribute('src', logoDataUrl)
   fireEvent.error(git.getByRole('img', { name: 'Git' }))
   expect(git.queryByRole('img')).toBeNull()
   expect(git.getByText('官方')).toBeVisible()
+  expect(git.getByText(/1\.1\.0/)).toBeVisible()
+  expect(git.queryByRole('button', { name: '使用说明' })).not.toBeInTheDocument()
+  expect(git.queryByRole('button', { name: '版本历史' })).not.toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: '官方目录' })).toBeNull()
   expect(screen.queryByText(target.pluginId)).toBeNull()
   await user.click(git.getByRole('button', { name: 'Git' }))
   const detail = await screen.findByRole('dialog', { name: 'Git' })
   const dialog = within(detail)
+  expect(dialog.queryByRole('button', { name: '使用说明' })).not.toBeInTheDocument()
+  expect(dialog.queryByRole('button', { name: '版本历史' })).not.toBeInTheDocument()
   for (const field of ['CherryHQ', 'MIT', 'branches', '向智能体提供相关信息', '未识别的权限', 'unsupported.example']) {
     expect(dialog.getByText(field)).toBeVisible()
   }
@@ -195,55 +206,68 @@ it('browses localized plugin guides on demand and filters them locally without d
   expect(git.getByRole('button', { name: '管理' })).toBeEnabled()
   expect(git.queryByRole('button', { name: '下载' })).toBeNull()
   expect(screen.getByText('cherry.other')).toBeVisible()
-  const search = screen.getByPlaceholderText(i18next.t('marketplace.search_placeholder'))
-  await user.type(search, '工作树')
-  await waitFor(() => expect(screen.queryByText('cherry.other')).toBeNull())
-  expect(git.getByText('Git')).toBeVisible()
-  await user.click(git.getByRole('button', { name: '使用说明' }))
-  await user.click(git.getByRole('button', { name: '版本历史' }))
-  expect(request.mock.calls).toEqual([
-    ['plugin.official.list', { language: 'zh' }],
-    ['system.shell.open_external_website', introduction.readme],
-    ['system.shell.open_external_website', introduction.changelog]
-  ])
-  await user.clear(search)
-  expect(await screen.findByText('cherry.other')).toBeVisible()
-  await user.type(search, 'cherry.git')
-  await waitFor(() => expect(screen.queryByText('cherry.other')).toBeNull())
-  expect(git.getByText('Git')).toBeVisible()
-  await user.clear(search)
-  request.mockResolvedValueOnce([target])
-  await user.click(screen.getByRole('button', { name: '刷新' }))
-  await waitFor(() => expect(request).toHaveBeenCalledTimes(4))
-  expect(request).toHaveBeenLastCalledWith('plugin.official.list', { language: 'zh' })
+  const content = within(screen.getByRole('main'))
+  expect(content.queryByRole('button', { name: '搜索资源' })).not.toBeInTheDocument()
+  expect(content.queryByRole('button', { name: '刷新' })).not.toBeInTheDocument()
+  expect(request.mock.calls).toEqual([['plugin.official.list', { language: 'zh' }]])
 })
 
-it('keeps the plugin catalog across category switches and while a manual refresh is pending', async () => {
+it('expands search on demand and restores each catalog’s filter', async () => {
   const user = userEvent.setup()
+  const router = await renderMarketplace()
+  const content = within(screen.getByRole('main'))
+  const search = () => content.getByRole('searchbox', { name: 'Search resources' })
+  const openSearch = () => user.click(content.getByRole('button', { name: 'Search resources' }))
+  expect(content.queryByRole('searchbox')).not.toBeInTheDocument()
+  await openSearch()
+  expect(search()).toHaveFocus()
+  await user.type(search(), 'notes')
+  await openCatalog(router, { mcpView: 'curated' })
+  expect(content.queryByRole('searchbox')).not.toBeInTheDocument()
+  await openSearch()
+  expect(search()).toHaveValue('')
+  await user.type(search(), 'cherry')
+  await openCatalog(router)
+  expect(search()).toHaveValue('notes')
+  expect(search()).not.toHaveFocus()
+  await openCatalog(router, { mcpView: 'curated' })
+  expect(search()).toHaveValue('cherry')
+  await user.click(content.getByRole('button', { name: 'Clear' }))
+  expect(content.queryByRole('searchbox')).not.toBeInTheDocument()
+  expect(content.getByRole('button', { name: 'Search resources' })).toHaveFocus()
+})
+
+it('refreshes the plugin catalog on entry while keeping cached cards usable', async () => {
   const { request } = marketplaceState
   const release = { pluginId: 'cherry.git', version: '1.0.0', tarballLength: 2048 }
-  await renderMarketplace()
-  const nav = within(await screen.findByRole('navigation'))
-  const plugins = nav.getByRole('button', { name: 'Plugins' })
+  const router = await renderMarketplace()
   const first = Promise.withResolvers<unknown>()
   request.mockReturnValueOnce(first.promise)
-  await user.click(plugins)
+  await openCatalog(router, { type: 'plugin' })
   expect(await screen.findByRole('status', { name: i18next.t('common.loading') })).toBeVisible()
   await act(async () => first.resolve([release]))
   expect(await screen.findByRole('article', { name: release.pluginId })).toBeVisible()
-  await user.click(nav.getByRole('button', { name: 'Skill' }))
-  await user.click(plugins)
-  expect(request.mock.calls.filter(([method]) => method === 'plugin.official.list')).toHaveLength(1)
+
+  await openCatalog(router)
   const refresh = Promise.withResolvers<unknown>()
   request.mockReturnValueOnce(refresh.promise)
-  await user.click(screen.getByRole('button', { name: 'Refresh' }))
-  expect(screen.getByRole('article', { name: release.pluginId })).toHaveTextContent('1.0.0')
-  await act(async () => refresh.resolve([{ ...release, version: '1.1.0' }]))
+  await openCatalog(router, { type: 'plugin' })
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  const card = screen.getByRole('article', { name: release.pluginId })
+  expect(card).toHaveTextContent('1.0.0')
+  expect(within(card).getByRole('button', { name: 'Download' })).toBeEnabled()
+  await act(async () => refresh.reject(new Error('offline')))
+  expect(card).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+  await openCatalog(router)
+  request.mockResolvedValueOnce([{ ...release, version: '1.1.0' }])
+  await openCatalog(router, { type: 'plugin' })
   expect(await screen.findByText(/1\.1\.0/)).toBeVisible()
+  expect(request).toHaveBeenCalledTimes(3)
 })
 
-it('defers both catalogs and keeps resource labels count-free while switching tabs', async () => {
-  const user = userEvent.setup()
+it('defers both agent catalogs until opening the agent catalog', async () => {
   MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')
   const assistants = Promise.withResolvers<string>()
   const title = { en: 'Task Planner', zh: '任务规划师' }
@@ -265,24 +289,16 @@ it('defers both catalogs and keeps resource labels count-free while switching ta
         : assistants.promise
     )
 
-  await renderMarketplace()
-  const navigation = within(await screen.findByRole('navigation'))
-  const agentTab = navigation.getByRole('button', { name: 'Agent' })
+  const router = await renderMarketplace()
   expect(readTextFile).not.toHaveBeenCalled()
 
-  await user.click(agentTab)
+  await openCatalog(router, { type: 'agent' })
   await waitFor(() => expect(readTextFile).toHaveBeenCalledTimes(2))
-  expect(agentTab).toHaveAccessibleName('Agent')
 
   await act(async () => {
     assistants.resolve(JSON.stringify([{ id: 'writer', name: 'Writer' }]))
   })
   expect(await screen.findByText('Task Planner')).toBeVisible()
-  expect(agentTab).toHaveAccessibleName('Agent')
-
-  await user.click(navigation.getByRole('button', { name: 'Skill' }))
-  expect(agentTab).toHaveAttribute('aria-pressed', 'false')
-  expect(agentTab).toHaveAccessibleName('Agent')
 })
 
 it.each([
@@ -304,11 +320,13 @@ it.each([
     )
   )
 
-  await renderMarketplace()
-  await user.click(await screen.findByRole('button', { name: i18next.t('marketplace.type.agent') }))
+  const router = await renderMarketplace()
+  await openCatalog(router, { type: 'agent' })
   expect(await screen.findByRole('button', { name: label })).toBeVisible()
   expect(screen.getByText('Task Planner')).toBeVisible()
-  await user.type(screen.getByRole('textbox'), label)
+  const content = within(screen.getByRole('main'))
+  await user.click(content.getByRole('button', { name: i18next.t('marketplace.search_placeholder') }))
+  await user.type(content.getByRole('searchbox'), label)
   await waitFor(() => expect(screen.queryByText('Task Planner')).not.toBeInTheDocument())
   expect(screen.getByText('Key Points Condensation')).toBeVisible()
 })
@@ -359,9 +377,7 @@ it('ranks curated skill categories, folds small ones into Other, and filters by 
     ...fillers('Web Development', 4)
   ]
   const router = await renderMarketplace()
-  const navigation = within(await screen.findByRole('navigation'))
-  expect(navigation.queryByRole('button', { name: /^All / })).not.toBeInTheDocument()
-  expect(navigation.getByRole('button', { name: 'Skill' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.queryByRole('radiogroup', { name: 'Resource types' })).not.toBeInTheDocument()
   const categories = within(screen.getByRole('group', { name: 'Categories' }))
   expect(
     categories
@@ -376,12 +392,13 @@ it('ranks curated skill categories, folds small ones into Other, and filters by 
   await user.click(categories.getByRole('button', { name: 'Documentation' }))
   expect(screen.getByRole('button', { name: /Document helper Read files/ })).toBeVisible()
   expect(screen.queryByRole('button', { name: /Code helper Read files/ })).not.toBeInTheDocument()
-  await user.type(screen.getByRole('textbox'), 'Code')
+  await user.click(screen.getByRole('button', { name: 'Search resources' }))
+  await user.type(screen.getByRole('searchbox'), 'Code')
   expect(screen.getByText('No resources found')).toBeVisible()
   expect(categories.getByRole('button', { name: 'Documentation' })).toHaveAttribute('aria-pressed', 'true')
   await user.click(categories.getByRole('button', { name: 'Developer Tools' }))
   expect(screen.getByRole('button', { name: /Code helper Read files/ })).toBeVisible()
-  await user.clear(screen.getByRole('textbox'))
+  await user.clear(screen.getByRole('searchbox'))
   await user.click(categories.getByRole('button', { name: 'All' }))
   expect(screen.getByRole('button', { name: /Document helper Read files/ })).toBeVisible()
   expect(screen.getByRole('button', { name: /Code helper Read files/ })).toBeVisible()
@@ -427,14 +444,6 @@ it('keeps resource and MCP source choices in sync with the route when reopened',
   })
   await router.load()
   render(<RouterProvider router={router} />)
-  const navigation = within(await screen.findByRole('navigation'))
-
-  await user.click(navigation.getByRole('button', { name: 'Skill' }))
-  await waitFor(() => expect(router.state.location.search).toEqual({}))
-  await act(async () => {
-    await router.navigate({ to: '/app/marketplace', search: { mcpView: 'sources' } })
-  })
-  expect(navigation.getByRole('button', { name: /MCP$/ })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByRole('button', { name: 'More sources' })).toHaveAttribute('aria-pressed', 'true')
 
   await user.click(screen.getByRole('button', { name: 'Picks' }))
@@ -444,15 +453,9 @@ it('keeps resource and MCP source choices in sync with the route when reopened',
   })
   expect(screen.getByRole('button', { name: 'More sources' })).toHaveAttribute('aria-pressed', 'true')
 
-  await user.click(navigation.getByRole('button', { name: 'Agent' }))
-  await waitFor(() => expect(router.state.location.search).toEqual({ type: 'agent' }))
-  await act(async () => {
-    await router.navigate({ to: '/app/marketplace', search: { type: 'skill', source: 'skills.sh' } })
-  })
-  expect(navigation.getByRole('button', { name: 'Skill' })).toHaveAttribute('aria-pressed', 'true')
+  await openCatalog(router, { type: 'skill', source: 'skills.sh' })
   await user.click(screen.getByRole('button', { name: 'Skill source: skills.sh' }))
   await user.click(screen.getByRole('menuitemradio', { name: 'Picks' }))
   await waitFor(() => expect(router.state.location.search).toEqual({}))
-  expect(navigation.getByRole('button', { name: 'Skill' })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByRole('button', { name: 'Skill source: Picks' })).toBeVisible()
 })

@@ -93,7 +93,6 @@ interface Props {
   variant?: 'library' | 'settings'
   /** Page heading for the settings layout. */
   title?: ReactNode
-  description?: ReactNode
   headerActions?: ReactNode
   addActions?: ReactNode
   toolbarFooter?: ReactNode
@@ -150,24 +149,25 @@ interface AssistantAddActionsProps {
  */
 function AssistantAddActions({ onNew, onImport, onExportAssistants, onOpenLibrary }: AssistantAddActionsProps) {
   const { t } = useTranslation()
+  const buttonClassName = 'h-7 shrink-0'
 
   return (
     <>
-      <Button variant="default" size="sm" onClick={onNew} className="shrink-0">
+      <Button variant="default" size="sm" onClick={onNew} className={buttonClassName}>
         <Plus size={12} className="lucide-custom" />
         <span>{t('library.create_menu.create', { type: t(RESOURCE_TYPE_META.assistant.labelKey) })}</span>
       </Button>
       {onOpenLibrary ? (
-        <Button variant="outline" size="sm" onClick={onOpenLibrary} className="shrink-0">
+        <Button variant="outline" size="sm" onClick={onOpenLibrary} className={buttonClassName}>
           <Library size={12} />
           <span>{t('library.assistant_catalog.title')}</span>
         </Button>
       ) : null}
-      <Button variant="outline" size="sm" onClick={onImport} className="shrink-0">
+      <Button variant="outline" size="sm" onClick={onImport} className={buttonClassName}>
         <Import size={12} />
         <span>{t('assistants.presets.import.action')}</span>
       </Button>
-      <Button variant="outline" size="sm" onClick={onExportAssistants} className="shrink-0">
+      <Button variant="outline" size="sm" onClick={onExportAssistants} className={buttonClassName}>
         <Download size={12} />
         <span>{t('assistants.presets.export.action')}</span>
       </Button>
@@ -255,7 +255,6 @@ export const ResourceGrid: FC<Props> = ({
   toolbarLeading,
   variant = 'library',
   title,
-  description,
   headerActions,
   addActions: customAddActions,
   toolbarFooter,
@@ -434,7 +433,6 @@ export const ResourceGrid: FC<Props> = ({
           <>
             <SettingsPageHeader
               title={title}
-              help={description}
               className={toolbarFooter ? 'mb-3' : 'mb-0'}
               actionLayout="toolbar"
               action={
@@ -592,7 +590,7 @@ export const ResourceGrid: FC<Props> = ({
       {/* In settings, the top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
       <ScrollArea
         viewportProps={{ ref: scrollRef }}
-        className={cn('min-h-0 flex-1', isSettings && '-mt-[3px]')}
+        className={cn('min-h-0 flex-1', isSettings && 'extensions-page-scroll -mt-[3px]')}
         contentProps={{ className: isSettings ? 'pt-[3px] pb-4' : 'px-5 py-4' }}>
         <div ref={contentRef} className={cn(isSettings && 'mx-auto w-full max-w-5xl px-4')}>
           {isLoading ? (
@@ -688,7 +686,10 @@ function ResourceGridLoadingState({
       {Array.from({ length: count }, (_, index) => (
         <div
           key={index}
-          className={cn(!isSkillList && 'rounded-lg border border-border-subtle bg-card p-3.5')}
+          className={cn(
+            !isSkillList &&
+              'rounded-lg border border-border-subtle bg-[var(--resource-card-background,var(--card))] p-3.5'
+          )}
           style={
             resourceType === 'skill' && !isSkillList
               ? { backgroundColor: 'var(--settings-group-background, var(--card))' }

@@ -9,6 +9,10 @@ export const Route = createFileRoute('/app/marketplace/agents')({
 
 function AgentsPage() {
   return (
-    <ResourceCatalogView resourceType="agent" onOpenAgentChat={(agentId) => openRoute('/app/agents', { agentId })} />
+    <ResourceCatalogView
+      resourceType="agent"
+      className="[--resource-card-background:transparent]"
+      onOpenAgentChat={(agentId) => openRoute('/app/agents', { agentId })}
+    />
   )
 }

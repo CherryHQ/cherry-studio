@@ -127,7 +127,6 @@ export function SkillsSettings() {
             resourceType="skill"
             variant="settings"
             title={t('settings.skills.title')}
-            description={t('settings.skills.description')}
             headerActions={
               extensionsCtx ? undefined : (
                 <Dialog>

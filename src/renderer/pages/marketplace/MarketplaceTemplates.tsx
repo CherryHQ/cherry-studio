@@ -1,5 +1,5 @@
 import { Check, Copy, FileText, Plus } from 'lucide-react'
-import { memo, type MouseEvent, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type MouseEvent, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Dialog, EmojiIcon } from '@cherrystudio/ui'
@@ -122,7 +122,8 @@ export function MarketplaceTemplates({
   active,
   category,
   categories,
-  onCategoryChange
+  onCategoryChange,
+  toolbarActions
 }: {
   items: MarketplaceTemplate[]
   query: string
@@ -134,6 +135,7 @@ export function MarketplaceTemplates({
   category?: string
   categories?: string[]
   onCategoryChange?: (category: string) => void
+  toolbarActions?: ReactNode
 }) {
   const { t } = useTranslation()
   const { createAgent, isCreatingAgent } = useAgentMutations()
@@ -210,7 +212,7 @@ export function MarketplaceTemplates({
     <div className={preview ? '' : 'flex h-full min-h-0 flex-col'}>
       {!preview && categories && onCategoryChange ? (
         <div className="shrink-0 pr-4">
-          <MarketplaceFilterBar>
+          <MarketplaceFilterBar actions={toolbarActions}>
             <MarketplaceCategoryFilter
               categories={categories}
               category={category ?? ''}

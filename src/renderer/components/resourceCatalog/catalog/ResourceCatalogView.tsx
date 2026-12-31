@@ -28,7 +28,6 @@ export type ResourceCatalogViewProps = {
   /** `settings` swaps the full-bleed toolbar for a settings page header (title + add button + search row). */
   variant?: 'library' | 'settings'
   title?: ReactNode
-  description?: ReactNode
   headerActions?: ReactNode
   addActions?: ReactNode
   toolbarFooter?: ReactNode
@@ -50,7 +49,6 @@ export function ResourceCatalogView({
   toolbarLeading,
   variant = 'library',
   title,
-  description,
   headerActions,
   addActions,
   toolbarFooter,
@@ -130,7 +128,6 @@ export function ResourceCatalogView({
             toolbarLeading={toolbarLeading}
             variant={variant}
             title={title}
-            description={description}
           />
         )}
       </div>

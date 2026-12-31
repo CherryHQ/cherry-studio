@@ -359,7 +359,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
 
       {/* The top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
       <ScrollArea
-        className="-mt-[3px] min-h-0 flex-1"
+        className="extensions-page-scroll -mt-[3px] min-h-0 flex-1"
         viewportProps={{ ref: setScrollElement }}
         contentProps={{ className: 'pt-[3px]' }}>
         <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>

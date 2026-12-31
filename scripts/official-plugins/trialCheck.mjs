@@ -66,11 +66,15 @@ async function checkArtwork(image, file, build = 'build') {
 
 async function discover(page, name, metadata = 'metadata.json') {
   const before = requests()
-  await button(page.getByRole('navigation', { name: 'Resource types' }), 'Plugins').click()
+  await page
+    .getByRole('group', { name: 'Get Extensions' })
+    .getByRole('button', { name: 'Plugins', exact: true })
+    .click()
   const card = page.getByRole('article', { name, exact: true })
-  await expect(button(card, 'README')).toBeVisible()
-  await expect(button(card, 'Release history')).toBeVisible()
   await expect(card.getByText('Official', { exact: true })).toBeVisible()
+  await expect(card.getByText(/\d+\.\d+\.\d+/)).toBeVisible()
+  await expect(button(card, 'README')).toHaveCount(0)
+  await expect(button(card, 'Release history')).toHaveCount(0)
   await expect(card.getByText(/^cherry\./)).toHaveCount(0)
   await checkArtwork(card.getByRole('img', { name, exact: true }), 'icon.svg', name === 'Git' ? 'git' : 'build')
   expect(requests().slice(before.length).sort()).toEqual(
@@ -93,6 +97,7 @@ async function discover(page, name, metadata = 'metadata.json') {
 async function openInstalledPlugins(page) {
   await page
     .getByRole('complementary', { name: 'Extensions' })
+    .getByRole('group', { name: 'My Extensions' })
     .getByRole('button', { name: /^Plugins\b/ })
     .click()
 }
@@ -103,7 +108,9 @@ async function installPackage({ api, open }, name, archive) {
   const prefix = name === 'Git' ? 'git-' : ''
   const settings = await open(prefix + 'install', '/app/marketplace')
   await settings.bringToFront()
-  await expect(button(settings.getByRole('navigation', { name: 'Resource types' }), 'Plugins')).toBeVisible()
+  await expect(
+    settings.getByRole('group', { name: 'Get Extensions' }).getByRole('button', { name: 'Plugins', exact: true })
+  ).toBeVisible()
   expect(await installed()).toBeUndefined()
   await snap(settings, prefix + 'discover')
   const offer = await discover(settings, name)
@@ -114,6 +121,8 @@ async function installPackage({ api, open }, name, archive) {
   await button(offer, name).click()
   const details = settings.getByRole('dialog', { name, exact: true })
   await expect(details).toContainText('Share relevant information with the agent')
+  await expect(button(details, 'README')).toHaveCount(0)
+  await expect(button(details, 'Release history')).toHaveCount(0)
   await expect(details.getByText('agent.context.provide', { exact: true })).toBeHidden()
   await expect(details.getByText('Plugin SDK', { exact: true })).toBeHidden()
   await expect(details).toHaveCSS('opacity', '1')
@@ -237,8 +246,7 @@ async function launch(run) {
                 .first()
                 .isVisible()) ||
                 (url.startsWith('/app/agents?') && (await button(p, 'Overview').isVisible())) ||
-                (url === '/app/marketplace' &&
-                  (await p.getByRole('navigation', { name: 'Resource types' }).isVisible())) ||
+                (url === '/app/marketplace' && (await p.getByRole('group', { name: 'Get Extensions' }).isVisible())) ||
                 (url === '/app/marketplace/plugins' &&
                   ((await button(p, 'Back to Plugins').isVisible()) ||
                     (await button(p, 'Install Plugin').isVisible()))) ||
