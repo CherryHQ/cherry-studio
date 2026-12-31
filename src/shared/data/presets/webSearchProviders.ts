@@ -188,7 +188,7 @@ export const PRESETS_WEB_SEARCH_PROVIDERS: readonly WebSearchProviderPreset[] = 
 }))
 
 export const WEB_SEARCH_FALLBACK_PROVIDER_IDS_BY_CAPABILITY = {
-  searchKeywords: ['exa-mcp'],
+  searchKeywords: ['exa-mcp', 'duckduckgo'],
   fetchUrls: ['fetch', 'jina'],
   searchImages: []
 } as const satisfies Record<WebSearchCapability, readonly WebSearchProviderId[]>
