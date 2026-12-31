@@ -95,7 +95,7 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 3. Add the session clock to the snapshot and to each `state` event.
 4. Tell the main process about session states, and add a caption window that opens, stops and pauses with the session.
 5. Show captions in groups with fixed height, steady lines and the waiting rules above. Show starting, listening, switching, paused, reconnecting, failed and stopped, each with its next step.
-6. Add a toolbar on hover or keyboard focus with pause, resume, stop, language, content and style. Offer presets, size, text opacity and background opacity within the readable limits, and outline the text when the background is faint.
+6. Add a toolbar that shows on hover, on keyboard focus and while the session is paused, with pause, resume, stop, language, content and style. Offer presets, size, text opacity and background opacity within the readable limits, and outline the text when the background is faint.
 
 Click-through, locking, export, saving and viewing the transcript, and settings stay out of this change.
 
@@ -118,7 +118,7 @@ The session types change shape before anything outside their own layer uses them
 - AC11 — Speaker, original and translation appear, move and leave as one group; the next group waits for the previous translation, but no longer than three seconds if it does not come, and leaves a complete group on the screen for one second before pushing it out. (verification: renderer)
 - AC12 — The caption area keeps its height while text arrives; a long utterance keeps its last lines, lines never shrink, and tentative text looks different from settled text. (verification: renderer)
 - AC13 — Starting, listening without speech, switching, each pause reason, reconnecting, a gap, failure and stopped are each shown with their next step. (verification: renderer)
-- AC14 — The toolbar appears on hover and keyboard focus, offers only commands that fit the current state, and always says where the audio goes. (verification: renderer)
+- AC14 — The toolbar appears on hover and keyboard focus, stays while the session is paused, offers only commands that fit the current state, and always says where the audio goes. (verification: renderer)
 - AC15 — Presets, size and both opacities stay within their limits and survive a restart, and text on a faint background is outlined. (verification: renderer)
 - AC16 — With reduced motion nothing slides, and the toolbar, notices and cards follow the light and dark themes. (verification: renderer)
 
