@@ -90,8 +90,9 @@ describe('DictationControls', () => {
     emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false })
     const startingIcon = document.querySelector('[data-slot="voice-input-icon"]')
     expect(startingIcon).toBe(idleIcon)
-    expect(startingIcon).toHaveAttribute('data-state', 'listening')
+    expect(startingIcon).toHaveAttribute('data-state', 'idle')
     expect(screen.getByRole('button', { name: 'chat.input.dictation.title' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'chat.input.dictation.title' })).toHaveAttribute('data-active', 'true')
     expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
 
     emitSnapshot({ phase: 'recording', elapsedMs: 2_000, recoveryAvailable: false })
@@ -114,8 +115,11 @@ describe('DictationControls', () => {
     expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
   })
 
-  it('shows a spinner instead of the listening wave while speech files are being prepared', () => {
+  it('goes from the microphone to a spinner to the wave when speech files have to be prepared', () => {
     render(<DictationControls targetId="notes:test" disabled={false} focusInput={vi.fn()} />)
+
+    emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'idle')
 
     emitSnapshot({ phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false })
     expect(screen.getByRole('status')).toHaveTextContent('settings.voice.dictation.phase.preparing')
@@ -124,6 +128,10 @@ describe('DictationControls', () => {
     expect(screen.getByRole('button', { name: 'chat.input.dictation.action.cancel' })).toBeEnabled()
 
     emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
+    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+
+    emitSnapshot({ phase: 'recording', elapsedMs: 0, recoveryAvailable: false })
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
     expect(document.querySelector('.lucide-loader-circle')).toBeNull()
   })

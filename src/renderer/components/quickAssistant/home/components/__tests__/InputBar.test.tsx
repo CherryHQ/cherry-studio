@@ -342,7 +342,8 @@ describe('InputBar', () => {
 
     act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
-    expect(idleIcon).toHaveAttribute('data-state', 'listening')
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
+    expect(screen.getByRole('button', { name: 'Dictate' })).toHaveAttribute('data-active', 'true')
 
     act(() => emitSnapshot({ phase: 'recording', elapsedMs: 1_000, recoveryAvailable: false }))
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
@@ -353,7 +354,7 @@ describe('InputBar', () => {
     expect(idleIcon).toHaveAttribute('data-state', 'idle')
   })
 
-  it('shows a spinner instead of the listening wave while speech files are being prepared', () => {
+  it('goes from the microphone to a spinner to the wave when speech files have to be prepared', () => {
     render(
       <InputBar
         text=""
@@ -365,6 +366,9 @@ describe('InputBar', () => {
       />
     )
 
+    act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'idle')
+
     act(() => emitSnapshot({ phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false }))
     expect(screen.getByRole('status')).toHaveTextContent('settings.voice.dictation.phase.preparing')
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
@@ -372,6 +376,10 @@ describe('InputBar', () => {
     expect(screen.getByRole('button', { name: 'Cancel dictation' })).toBeEnabled()
 
     act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
+    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+
+    act(() => emitSnapshot({ phase: 'recording', elapsedMs: 0, recoveryAvailable: false }))
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
     expect(document.querySelector('.lucide-loader-circle')).toBeNull()
   })

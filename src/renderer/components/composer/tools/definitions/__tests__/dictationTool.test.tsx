@@ -277,7 +277,8 @@ describe('dictationTool', () => {
       mocks.listener?.()
     })
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
-    expect(idleIcon).toHaveAttribute('data-state', 'listening')
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
+    expect(idleIcon?.closest('button')).toHaveAttribute('data-active', 'true')
 
     act(() => {
       mocks.snapshot = { phase: 'recording', elapsedMs: 1200, recoveryAvailable: false }
@@ -294,8 +295,14 @@ describe('dictationTool', () => {
     expect(idleIcon).toHaveAttribute('data-state', 'idle')
   })
 
-  it('shows a spinner instead of the listening wave while speech files are being prepared', () => {
+  it('goes from the microphone to a spinner to the wave when speech files have to be prepared', () => {
     const rendered = renderRuntime()
+
+    act(() => {
+      mocks.snapshot = { phase: 'starting', elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'idle')
 
     act(() => {
       mocks.snapshot = { phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false }
@@ -307,6 +314,13 @@ describe('dictationTool', () => {
 
     act(() => {
       mocks.snapshot = { phase: 'starting', elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
+    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+
+    act(() => {
+      mocks.snapshot = { phase: 'recording', elapsedMs: 0, recoveryAvailable: false }
       mocks.listener?.()
     })
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')

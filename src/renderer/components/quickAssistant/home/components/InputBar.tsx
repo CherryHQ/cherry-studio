@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Input, VoiceInputIcon } from '@cherrystudio/ui'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
+import { useDictationBusy } from '@renderer/hooks/useDictationBusy'
 import { useDictationEnabled } from '@renderer/hooks/useDictationEnabled'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
@@ -78,6 +79,7 @@ const InputBar = ({
   const { t } = useTranslation()
   const { setTimeoutTimer } = useTimer()
   const dictation = useSyncExternalStore(dictationService.subscribe, dictationService.getSnapshot)
+  const isBusy = useDictationBusy(dictation)
   useEffect(() => {
     if (loading) return undefined
     return setTimeoutTimer('focus', () => resolvedInputRef.current?.focus(), 0)
@@ -113,8 +115,8 @@ const InputBar = ({
   const dictationError = dictation.error
     ? t(errorTranslationKeys[dictation.error] ?? 'settings.voice.status.failed')
     : ''
-  const isListening = (dictation.phase === 'starting' && !dictation.preparing) || dictation.phase === 'recording'
-  const showVoiceButton = enabled && ((dictation.phase === 'idle' && Boolean(dictationTargetId)) || isListening)
+  const isActive = !isBusy && (dictation.phase === 'starting' || dictation.phase === 'recording')
+  const showVoiceButton = enabled && ((dictation.phase === 'idle' && Boolean(dictationTargetId)) || isActive)
 
   return (
     <div ref={ref} className="mt-2.5 flex items-center gap-2 [-webkit-app-region:no-drag]">
@@ -143,20 +145,20 @@ const InputBar = ({
           variant="ghost"
           size="icon-sm"
           className={cn(
-            isListening
-              ? 'rounded-full bg-accent text-primary hover:text-primary focus-visible:text-primary'
+            isActive
+              ? 'rounded-full bg-accent text-primary hover:text-primary focus-visible:text-primary disabled:opacity-100'
               : 'text-muted-foreground'
           )}
           aria-label={t(
             dictation.phase === 'recording' ? 'settings.voice.action.stop_recording' : 'chat.input.dictation.title'
           )}
-          data-active={isListening || undefined}
+          data-active={isActive || undefined}
           disabled={dictation.phase === 'idle' ? loading : dictation.phase === 'starting'}
           onClick={dictation.phase === 'recording' ? () => void dictationService.stop() : startDictation}>
-          <VoiceInputIcon listening={isListening} className="size-4" />
+          <VoiceInputIcon listening={dictation.phase === 'recording'} className="size-4" />
         </Button>
       )}
-      {enabled && (dictation.preparing || ['stopping', 'transcribing'].includes(dictation.phase)) && (
+      {enabled && isBusy && (
         <LoaderCircle aria-hidden className="size-4 text-muted-foreground motion-safe:animate-spin" />
       )}
       {enabled && ['starting', 'recording', 'stopping', 'transcribing'].includes(dictation.phase) && (

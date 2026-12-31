@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, NormalTooltip, VoiceInputIcon } from '@cherrystudio/ui'
+import { useDictationBusy } from '@renderer/hooks/useDictationBusy'
 import { useDictationEnabled } from '@renderer/hooks/useDictationEnabled'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { DICTATION_RESTART_ERRORS, dictationService, voiceTargetManager } from '@renderer/services/voice'
@@ -52,9 +53,9 @@ export function DictationControls({
   const snapshot = useSyncExternalStore(dictationService.subscribe, dictationService.getSnapshot)
   const target = useSyncExternalStore(voiceTargetManager.subscribe, voiceTargetManager.getSnapshot)
   const capturing = ['starting', 'recording', 'stopping', 'transcribing'].includes(snapshot.phase)
-  const isListening = (snapshot.phase === 'starting' && !snapshot.preparing) || snapshot.phase === 'recording'
-  const isProcessing = snapshot.preparing || snapshot.phase === 'stopping' || snapshot.phase === 'transcribing'
-  const showVoiceButton = snapshot.phase === 'idle' || isListening
+  const isBusy = useDictationBusy(snapshot)
+  const isActive = !isBusy && (snapshot.phase === 'starting' || snapshot.phase === 'recording')
+  const showVoiceButton = snapshot.phase === 'idle' || isActive
   const run = (action: () => Promise<unknown>) => {
     void action()
       .catch(() => undefined)
@@ -83,7 +84,7 @@ export function DictationControls({
           </span>
         </span>
       )}
-      {isProcessing && (
+      {isBusy && (
         <LoaderCircle aria-hidden className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin" />
       )}
       {snapshot.phase !== 'idle' && (
@@ -111,17 +112,17 @@ export function DictationControls({
             variant="ghost"
             size="icon-sm"
             className={cn(
-              isListening
-                ? 'rounded-full bg-accent text-primary hover:text-primary focus-visible:text-primary'
+              isActive
+                ? 'rounded-full bg-accent text-primary hover:text-primary focus-visible:text-primary disabled:opacity-100'
                 : 'text-muted-foreground'
             )}
             aria-label={t(
               snapshot.phase === 'recording' ? 'settings.voice.action.stop_recording' : 'chat.input.dictation.title'
             )}
-            data-active={isListening || undefined}
+            data-active={isActive || undefined}
             disabled={snapshot.phase === 'idle' ? disabled : snapshot.phase === 'starting'}
             onClick={snapshot.phase === 'recording' ? () => run(() => dictationService.stop()) : start}>
-            <VoiceInputIcon listening={isListening} className="size-4" />
+            <VoiceInputIcon listening={snapshot.phase === 'recording'} className="size-4" />
           </Button>
         </NormalTooltip>
       )}
