@@ -20,6 +20,7 @@ import {
 } from '@cherrystudio/plugin-sdk/server'
 import { linkPluginEntry, serverHostModules } from '@main/features/plugins/package/official/link'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
+import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
 import { pluginPaths } from '../pluginPaths'
 import { createServerPluginApi } from '../serverPluginApi'
@@ -142,6 +143,7 @@ function resolveGitExecutable(): string {
 
 describe('Official GitHub + official Git real-Git integration', () => {
   let githubServerPlugin: ServerPluginModule
+  let githubWorkers: SurfaceWorkers | undefined
   let gitServerPlugin: ServerPluginModule
 
   async function loadPackage(directory: string, id: string) {
@@ -151,21 +153,43 @@ describe('Official GitHub + official Git real-Git integration', () => {
         cwd: directory,
         env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: output, NODE_ENV: 'production' }
       })
+      const manifest = JSON.parse(await readFile(path.join(output, 'plugin.json'), 'utf8')) as {
+        extensions: {
+          'com.cherryai.studio': {
+            workers?: { protocol: 2; views: Array<{ id: string; entry: string }> }
+          }
+        }
+      }
       const source = await readFile(path.join(output, 'com.cherryai.studio/server/index.mjs'), 'utf8')
       const entry = instantiatePluginModule(
         linkPluginEntry(source),
         new Map(Object.entries(serverHostModules))
       ) as ServerPluginModule
       if (!isDefinedServerPlugin(entry) || entry.id !== id) throw new Error('Wrong server identity')
-      return entry
+      const manifestWorkers = manifest.extensions['com.cherryai.studio'].workers
+      const workers: SurfaceWorkers | undefined = manifestWorkers
+        ? {
+            protocol: 2,
+            digest: '0'.repeat(128),
+            views: await Promise.all(
+              manifestWorkers.views.map(async (view) => ({
+                id: view.id,
+                source: await readFile(path.join(output, view.entry), 'utf8')
+              }))
+            )
+          }
+        : undefined
+      return { entry, workers }
     } finally {
       await rm(output, { recursive: true, force: true })
     }
   }
 
   beforeAll(async () => {
-    githubServerPlugin = await loadPackage('plugins/github', 'cherry.github')
-    gitServerPlugin = await loadPackage('plugins/vcs', 'cherry.git')
+    const github = await loadPackage('plugins/github', 'cherry.github')
+    githubServerPlugin = github.entry
+    githubWorkers = github.workers
+    gitServerPlugin = (await loadPackage('plugins/vcs', 'cherry.git')).entry
   }, 60000)
 
   const tempRoots: string[] = []
@@ -262,7 +286,7 @@ describe('Official GitHub + official Git real-Git integration', () => {
         events: { emit: () => {} },
         hooks: { tap: () => noopDispose },
         registerSurfaces(provider) {
-          if (pluginId === 'cherry.github') surfaces = new SurfacePublication(provider, '<html></html>')
+          if (pluginId === 'cherry.github') surfaces = new SurfacePublication(provider, '<html></html>', githubWorkers)
         },
         registerMcpServer: () => noopDispose,
         registerRpcRouter: (router) => {

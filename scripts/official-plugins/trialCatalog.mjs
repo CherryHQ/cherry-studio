@@ -55,6 +55,11 @@ if (mode === '--static') {
   delete extension.workers
   extension.hostAccess = extension.hostAccess.filter((key) => key !== 'ui.worker')
   rmSync(join(githubBuild, 'com.cherryai.studio/workers'), { recursive: true })
+  const serverPath = join(githubBuild, extension.native.server)
+  const serverSource = readFileSync(serverPath, 'utf8')
+  const viewBinding = 'viewId: reviewListView.id'
+  assert.equal(serverSource.split(viewBinding).length, 2)
+  writeFileSync(serverPath, serverSource.replace(viewBinding, 'viewId: void 0'))
   writeFileSync(githubManifest, JSON.stringify(manifest, null, 2) + '\n')
 }
 cpSync(githubManifest, join(folder, 'plugin.json'))
