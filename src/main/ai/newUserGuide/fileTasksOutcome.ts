@@ -61,6 +61,7 @@ export function noteFileTasksCall(sessionId: string, toolCallId: string, kind: F
 }
 
 export function readFileTasksOutcome(guide: Guide): FileTasksOutcome {
+  if (!guide.fileTasksCalls?.length) return { kind: 'other' }
   for (const message of assistantMessages(guide.sessionId)) {
     const outcome = outcomeOf(message, guide)
     if (outcome) return outcome
