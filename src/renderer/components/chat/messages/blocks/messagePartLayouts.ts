@@ -7,6 +7,7 @@ import { CHERRY_CUSTOM_TOOL_TYPE, stripCherryBuiltinPrefixes } from '@shared/ai/
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { agentInlineResultPresentationRegistry } from '../tools/agent/agentInlineResultPresentationRegistry'
+import { isCodemodeMediaResultPart } from '../tools/agent/codemodeMedia'
 import { isReadImageResultPart } from '../tools/agent/readToolImages'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
 import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
@@ -150,7 +151,8 @@ export function isInlineResultToolPart(part: CherryMessagePart): boolean {
     agentInlineResultPresentationRegistry.isResultPart(part) ||
     isGeneratedImageResultPart(part) ||
     isGenUiResultPart(part) ||
-    isReadImageResultPart(part)
+    isReadImageResultPart(part) ||
+    isCodemodeMediaResultPart(part)
   )
 }
 
