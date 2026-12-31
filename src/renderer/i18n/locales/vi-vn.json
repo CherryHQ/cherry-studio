@@ -2259,6 +2259,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "Tạo phiên",
   "extensions.install.official.permissions.agent.sessions.get": "Đọc chi tiết phiên",
   "extensions.install.official.permissions.agent.turns.submit": "Gửi yêu cầu đến tác nhân",
+  "extensions.install.official.permissions.model.generate": "Gửi văn bản đến mô hình mặc định hoặc mô hình nhanh",
+  "extensions.install.official.permissions.model.image.generate": "Tạo hình ảnh bằng mô hình tạo ảnh của bạn",
   "extensions.install.official.permissions.ui.worker": "Chạy giao diện tương tác trong Worker được phê duyệt riêng",
   "extensions.install.official.permissions.workspace.list": "Liệt kê không gian làm việc",
   "extensions.install.official.permissions.workspace.register": "Đăng ký không gian làm việc",

@@ -46,7 +46,7 @@ export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortS
     throw new Error('Unexpected server identity')
   const page = files[officialPagePath]
   const pageHtml = page && new TextDecoder('utf-8', { fatal: true }).decode(page)
-  const access = officialAccess(pluginId, extension.hostAccess)
+  const access = { ...officialAccess(pluginId, extension.hostAccess), displayName: pkg.archive.manifest.displayName }
   let workers: SurfaceWorkers | undefined
   if (extension.workers) {
     workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }

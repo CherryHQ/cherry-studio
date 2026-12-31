@@ -2259,6 +2259,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "Oturum oluşturma",
   "extensions.install.official.permissions.agent.sessions.get": "Oturum ayrıntılarını oku",
   "extensions.install.official.permissions.agent.turns.submit": "Ajana istek gönderme",
+  "extensions.install.official.permissions.model.generate": "Varsayılan veya hızlı modelinize metin gönderme",
+  "extensions.install.official.permissions.model.image.generate": "Görsel modelinizle görsel oluşturma",
   "extensions.install.official.permissions.ui.worker": "Etkileşimli arayüzü ayrıca onaylanan bir Worker içinde çalıştırma",
   "extensions.install.official.permissions.workspace.list": "Çalışma alanlarını listele",
   "extensions.install.official.permissions.workspace.register": "Çalışma alanlarını kaydetme",

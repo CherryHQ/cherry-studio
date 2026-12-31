@@ -28,6 +28,20 @@ Register a surface with `ctx.registerSurfaces` during Server setup. A [GitHub su
 
 The provider publishes its event names with the slots. `changes.status` returns the current target and available actions. The native form sends the selected ID, original target and any user input to `changes.execute`. Check that the action still applies before writing. Return a partial result when a local change succeeded but synchronization failed. Both controls use typed RPC. The [Git Server](../../plugins/vcs/src/server/index.ts) shares concurrent status reads and invalidates the affected checkout before notifying its controls, even after a partial write. The host owns file selection, the commit draft and navigation to the diff.
 
+## Generate text and images
+
+Declare the needed `hostAccess` grant in an official package, then call the Server API in response to a user action.
+
+| Grant | Server call | Result |
+| --- | --- | --- |
+| `model.generate` | `await ctx.model.generateText({ model: 'default', prompt, system, signal })` | Text from the default chat model |
+| `model.generate` | `await ctx.model.generateText({ model: 'quick', prompt, signal })` | Text from the quick model, or default chat when the quick preference is unset |
+| `model.image.generate` | `await ctx.model.generateImage({ prompt, signal })` | A list of `{ mimeType, base64 }` images from the default painting model |
+
+The host owns credentials and model selection. Keep the prompt within 16,384 characters and the optional system instruction within 4,096. Send only the information the user intends to share. A plugin can run one generation at a time. Image results contain up to four PNG, JPEG, WebP, GIF or AVIF images and 16 MiB in total. Each must decode within 67,108,864 pixels, counting all frames. They carry no durable file references.
+
+Pass the call’s abort signal. Handle a missing model, denied access or provider failure locally. Discard a late reply after the user edits or dismisses a suggestion. A suggestion never authorizes a write.
+
 ## Share reads and save snapshots
 
 Use `ctx.query` to read current data, whether it comes from a local command or a remote service. Use `ctx.cache` to keep an explicit disposable value, such as the count at startup. The [example](tests/boundary/query.consumer.ts) requires the `workspace.list` permission. The observer and the startup read share one request.

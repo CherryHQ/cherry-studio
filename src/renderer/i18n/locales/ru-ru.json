@@ -2299,6 +2299,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "Создавать сеансы",
   "extensions.install.official.permissions.agent.sessions.get": "Читать сведения о сеансе",
   "extensions.install.official.permissions.agent.turns.submit": "Отправлять запросы агенту",
+  "extensions.install.official.permissions.model.generate": "Отправлять текст основной или быстрой модели",
+  "extensions.install.official.permissions.model.image.generate": "Создавать изображения с помощью модели для рисования",
   "extensions.install.official.permissions.ui.worker": "Запускать интерактивный интерфейс в отдельно одобренном Worker",
   "extensions.install.official.permissions.workspace.list": "Просматривать список рабочих пространств",
   "extensions.install.official.permissions.workspace.register": "Регистрировать рабочие пространства",

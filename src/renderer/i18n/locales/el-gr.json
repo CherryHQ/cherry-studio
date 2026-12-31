@@ -2259,6 +2259,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "Δημιουργία συνεδριών",
   "extensions.install.official.permissions.agent.sessions.get": "Ανάγνωση λεπτομερειών συνεδρίας",
   "extensions.install.official.permissions.agent.turns.submit": "Αποστολή αιτημάτων στον πράκτορα",
+  "extensions.install.official.permissions.model.generate": "Αποστολή κειμένου στο προεπιλεγμένο ή το γρήγορο μοντέλο σας",
+  "extensions.install.official.permissions.model.image.generate": "Δημιουργία εικόνων με το μοντέλο εικόνων σας",
   "extensions.install.official.permissions.ui.worker": "Εκτέλεση διαδραστικής διεπαφής σε Worker με ξεχωριστή έγκριση",
   "extensions.install.official.permissions.workspace.list": "Προβολή λίστας χώρων εργασίας",
   "extensions.install.official.permissions.workspace.register": "Καταχώριση χώρων εργασίας",

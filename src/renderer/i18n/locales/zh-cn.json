@@ -2259,6 +2259,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "创建会话",
   "extensions.install.official.permissions.agent.sessions.get": "读取会话详情",
   "extensions.install.official.permissions.agent.turns.submit": "向智能体发送请求",
+  "extensions.install.official.permissions.model.generate": "向默认模型或快速模型发送文本",
+  "extensions.install.official.permissions.model.image.generate": "使用绘图模型生成图片",
   "extensions.install.official.permissions.ui.worker": "在单独获批的 Worker 中运行交互界面",
   "extensions.install.official.permissions.workspace.list": "查看工作区列表",
   "extensions.install.official.permissions.workspace.register": "注册工作区",
