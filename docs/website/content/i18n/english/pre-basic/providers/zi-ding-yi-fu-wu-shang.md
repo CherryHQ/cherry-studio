@@ -167,6 +167,13 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → Anthropic:** `https://api.oaklm.com/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `glm-5.3`. See [all models and prices](https://oaklm.com/models).
 
+## Using MaxRouter as a Custom AI Service Provider
+
+1. Sign in to [MaxRouter](https://www.maxrouter.ai/docs), create an API key in the console, and check that you have credits available.
+2. In Cherry Studio, add a custom provider named `MaxRouter`. Paste your API key and set **Endpoint settings → OpenAI** to `https://api.maxrouter.ai/v1`. Leave off the `/chat/completions` suffix.
+3. Save the provider and click **Sync models**. Select an available chat model. To add one manually, copy its full ID from the [model catalog](https://www.maxrouter.ai/models). For example, keep the initial `qwen-` in `qwen-qwen3-coder-next`.
+4. Select the model in a new chat, send a short message, and check usage in the MaxRouter console.
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
