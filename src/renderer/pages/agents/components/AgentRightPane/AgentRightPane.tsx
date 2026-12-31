@@ -168,6 +168,7 @@ import {
   isAgentPreviewUrlSourceAfterFrontier,
   resolveAgentTaskFlowKind
 } from './agentRightPaneProjection'
+import { AgentSessionChangesSummary } from './AgentSessionChangesSummary'
 import { AgentSessionDetailsProvider } from './AgentSessionDetails'
 import {
   AgentPlanTaskList,
@@ -521,7 +522,10 @@ const AgentWorkbenchRenderContext = createContext<{
     options: { readonly active: boolean; readonly group: WorkbenchDockGroup; readonly resizeSuspended: boolean }
   ) => ReactNode
 } | null>(null)
-const AgentRightPaneDiffRequestContext = createContext<DiffReviewTargetRequest | null>(null)
+const AgentRightPaneDiffRequestContext = createContext<{
+  readonly request: DiffReviewTargetRequest | null
+  readonly consume: (seq: number) => void
+}>({ request: null, consume: () => {} })
 
 function useAgentRightPaneMeta(): AgentRightPaneMeta {
   const value = use(AgentRightPaneMetaContext)
@@ -1176,17 +1180,31 @@ function AgentRightPaneStateProvider({
   } | null>(null)
   const diffReviewRequest =
     diffReviewRequestState && diffReviewRequestState.sessionId === sessionId ? diffReviewRequestState.request : null
+  const diffReviewRequestSeqRef = useRef(0)
   const requestDiffReviewTarget = useCallback(
     (target?: DiffReviewTarget) => {
-      setDiffReviewRequestState((prev) => ({
+      const seq = ++diffReviewRequestSeqRef.current
+      setDiffReviewRequestState({
         sessionId,
         request: {
-          seq: (prev?.request.seq ?? 0) + 1,
+          seq,
           target
         }
-      }))
+      })
     },
     [sessionId]
+  )
+  const consumeDiffReviewTarget = useCallback(
+    (seq: number) => {
+      setDiffReviewRequestState((prev) =>
+        prev && prev.sessionId === sessionId && prev.request.seq === seq ? null : prev
+      )
+    },
+    [sessionId]
+  )
+  const diffReviewRequestContextValue = useMemo(
+    () => ({ request: diffReviewRequest, consume: consumeDiffReviewTarget }),
+    [diffReviewRequest, consumeDiffReviewTarget]
   )
   const [browserUrlState, setBrowserUrlState] = useState<{
     sessionId?: string
@@ -1759,7 +1777,7 @@ function AgentRightPaneStateProvider({
               messages={messages}
               partsByMessageId={partsByMessageId}
               hasOlder={hasOlder}>
-              <AgentRightPaneDiffRequestContext value={diffReviewRequest}>
+              <AgentRightPaneDiffRequestContext value={diffReviewRequestContextValue}>
                 <RightPanelProvider
                   capabilities={capabilities}
                   scope={scope}
@@ -2242,7 +2260,7 @@ function AgentChangesRightPanel({
 }: RightPanelComponentProps<AgentRightPanelScope> & { readonly group?: WorkbenchDockGroup }) {
   const { t } = useTranslation()
   const actions = useAgentRightPaneActions()
-  const diffReviewRequest = use(AgentRightPaneDiffRequestContext)
+  const { request: diffReviewRequest, consume: consumeDiffReviewTarget } = use(AgentRightPaneDiffRequestContext)
   const sessionId = scope.meta.sessionId
   const workspacePath = scope.meta.workspacePath
 
@@ -2346,6 +2364,7 @@ function AgentChangesRightPanel({
       scope={pluginScope}
       builtInSource={builtInSource}
       targetRequest={diffReviewRequest}
+      onTargetRequestConsumed={consumeDiffReviewTarget}
       paneActions={group ? undefined : <RightPanelHeaderControls canMaximize />}
       renderHeaderMenu={
         group
@@ -3108,6 +3127,7 @@ function AgentDetailsContent() {
   const cost = useAgentSessionCost(sessionId)
   const sessionStats = useAgentSessionStats(sessionId)
   const compaction = useAgentSessionCompaction(sessionId)
+  const turnDiffModel = useSessionChanges(sessionId)
   const desktopControls = use(DesktopControlsContext)
   const mcpActivity = useOptionalSessionMcpActivity()
   const taskConversations = useTaskConversations(!!sessionId)
@@ -3146,6 +3166,21 @@ function AgentDetailsContent() {
         onPauseMcpWatch={(subscriptionId) => void mcpActivity?.pauseWatch(subscriptionId)}
         onResumeMcpWatch={(subscriptionId) => void mcpActivity?.resumeWatch(subscriptionId)}
         onDeleteMcpWatch={(subscriptionId) => void mcpActivity?.deleteWatch(subscriptionId)}
+        changesSummary={
+          turnDiffModel && turnDiffModel.sessionFiles.length > 0 ? (
+            <AgentSessionChangesSummary
+              model={turnDiffModel}
+              onOpenChanges={
+                actions.canOpenDiffReview
+                  ? () => {
+                      actions.openDiffReview()
+                      details.dismissPopup()
+                    }
+                  : undefined
+              }
+            />
+          ) : null
+        }
         contextUsage={
           usage?.used || hasAgentSessionStats(sessionStats) || cost ? (
             <AgentContextUsageSummary

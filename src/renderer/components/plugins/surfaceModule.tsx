@@ -72,7 +72,8 @@ function useSurfaceAction(
           return
         }
         const { scopeId, filePath } = result.request
-        openDiffReview({ kind: 'scope', scopeId, filePath })
+        const preferSaved = gesture.slot === 'summary' && !filePath
+        openDiffReview({ kind: 'scope', scopeId, filePath, ...(preferSaved ? { preferSaved: true } : undefined) })
       }
       return
     }
@@ -185,21 +186,36 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       labelKey: summary.labelKey,
       order: summary.order,
       defaultVisible: summary.defaultVisible,
+      ...(vcs?.diff ? { replacesSection: 'changes' as const } : undefined),
       ...artwork(summary),
       component: vcs?.diff
-        ? function VersionControlSummary({ scope, renderSection }) {
+        ? function VersionControlSummary({ scope, renderSection, fallback }) {
             const { openDialog, dialog } = useCommitDialog(scope)
             const open = useSurfaceAction(views, scope, panelId, vcs.diff?.id, openDialog)
             return (
               <>
-                <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
+                <SurfaceContent
+                  scope={scope}
+                  views={views}
+                  renderSection={renderSection}
+                  open={open}
+                  fallback={fallback}
+                />
                 {dialog}
               </>
             )
           }
-        : function Summary({ scope, renderSection }) {
+        : function Summary({ scope, renderSection, fallback }) {
             const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
-            return <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
+            return (
+              <SurfaceContent
+                scope={scope}
+                views={views}
+                renderSection={renderSection}
+                open={open}
+                fallback={fallback}
+              />
+            )
           }
     })
   if (header) {

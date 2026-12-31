@@ -696,3 +696,65 @@ it('opens a native file from a summary with no page and discards a late diff fro
   expect(request.mock.calls.some(([method]) => method === 'plugin.page.open')).toBe(false)
   host.releaseInstallations()
 })
+
+it('marks version-control summary as replacing host changes, falls back when empty, and opens with preferSaved when no filePath is set', async () => {
+  const host = new UiPluginRegistry()
+  on.mockReturnValue(() => () => {})
+  let summaryPayload: unknown = { revision: 1, bindings: [] }
+  request.mockImplementation(async (name) => {
+    if (name === 'plugin.ui_manifest')
+      return {
+        ...publication,
+        declaration: {
+          summary: { id: 'git-changes', labelKey: 'Changes' },
+          versionControl: { version: 1, diff: { id: 'vcs.changes' } }
+        }
+      }
+    if (name === 'plugin.surface.read') return summaryPayload
+    if (name === 'plugin.surface.invoke')
+      return { kind: 'host', request: { type: 'openDiffReview', sourceId: 'vcs.changes', scopeId: 'vcs:target:main' } }
+    return undefined
+  })
+  await host.sync(active, false, loadSurfaces)
+  const extension = host.getExtensions(agentSessionDetailsSlot)[0]
+  expect(extension.contribution.replacesSection).toBe('changes')
+  const Summary = extension.contribution.component
+  const actions = { openDiffReview: vi.fn(), openRightPanel: vi.fn() }
+  const renderSummary = (sessionId: string) => {
+    const current = { ...scope, sessionId }
+    return (
+      <CherryPluginUiHostProvider registry={host}>
+        <AgentSessionPluginProvider scope={current} actions={actions}>
+          <PluginScopeProvider pluginId={active.id}>
+            <Summary scope={current} fallback={<div data-testid="host-fallback">Host session edits</div>} />
+          </PluginScopeProvider>
+        </AgentSessionPluginProvider>
+      </CherryPluginUiHostProvider>
+    )
+  }
+
+  // Empty plugin summary falls back to host session edits.
+  const view = render(renderSummary('empty-git'))
+  expect(await view.findByTestId('host-fallback')).toBeVisible()
+
+  // Once the plugin publishes a summary, it replaces the host fallback and clicks open with preferSaved.
+  summaryPayload = {
+    revision: 2,
+    bindings: [{ kind: 'host', slot: 'summary', ref: 'review' }],
+    summaryInline: {},
+    summary: { elements: [{ type: 'Button', id: 'open', props: { label: 'Changes vs main', actionRef: 'review' } }] }
+  }
+  view.rerender(renderSummary('active-git'))
+  const button = await view.findByRole('button', { name: 'Changes vs main' })
+  expect(view.queryByTestId('host-fallback')).toBeNull()
+  fireEvent.click(button)
+  await waitFor(() =>
+    expect(actions.openDiffReview).toHaveBeenCalledExactlyOnceWith({
+      kind: 'scope',
+      scopeId: 'vcs:target:main',
+      filePath: undefined,
+      preferSaved: true
+    })
+  )
+  host.releaseInstallations()
+})

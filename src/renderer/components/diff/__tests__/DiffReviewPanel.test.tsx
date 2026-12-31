@@ -2167,4 +2167,123 @@ describe('DiffReviewPanel', () => {
     expect(getCachedSessionFiles(cache, 'sess:0', 'vcs:working')).toBeUndefined()
     expect(getCachedSessionFiles(cache, 'sess:11', 'vcs:working')).toBeDefined()
   })
+
+  it('calls onTargetRequestConsumed for tool-call targets and honors preferSaved requests over stale tool-call views', async () => {
+    const user = userEvent.setup()
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.vcs.pref',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'vcs.git',
+            order: 10,
+            listScopes: async () => [
+              {
+                id: 'vcs:target:main',
+                kind: 'comparison',
+                group: 'workspace',
+                triggerLabel: 'Compare branch',
+                label: 'Compare main'
+              },
+              {
+                id: 'vcs:working',
+                kind: 'workspace',
+                group: 'workspace',
+                label: 'Working tree'
+              }
+            ],
+            listFiles: async (_ctx, scopeId) => [
+              {
+                path: scopeId === 'vcs:working' ? 'src/working.ts' : 'src/branch.ts',
+                previousPath: null,
+                kind: 'modified',
+                additions: 1,
+                deletions: 0,
+                binary: false,
+                contentDigest: `${scopeId}-1`
+              }
+            ],
+            loadFileDiff: async (_ctx, scopeId, file) => ({
+              format: 'patch',
+              path: file.path,
+              previousPath: null,
+              kind: file.kind,
+              binary: false,
+              patch: `@@ -1 +1 @@\n-old\n+${scopeId}`,
+              truncated: false
+            })
+          })
+        }
+      })
+    )
+
+    const builtIn = makeTurnBuiltInSource()
+    const onConsumed = vi.fn()
+    const view = render(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={builtIn}
+        registry={registry}
+        targetRequest={{ seq: 1, target: { kind: 'scope', scopeId: 'vcs:working', preferSaved: true } }}
+        onTargetRequestConsumed={onConsumed}
+      />
+    )
+
+    // With no saved preference yet, preferSaved falls back to the overview-supplied scopeId.
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree'))
+    expect(onConsumed).toHaveBeenCalledWith(1)
+
+    // Manually pick "Working tree" to persist the preference, then open an explicit tool-call target.
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /Working tree/ }))
+
+    view.rerender(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={builtIn}
+        registry={registry}
+        targetRequest={{ seq: 2, target: { kind: 'tool-call', toolCallId: 'tc-1', filePath: 'src/a.ts' } }}
+        onTargetRequestConsumed={onConsumed}
+      />
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.tool_call_scope_label')
+    )
+    expect(onConsumed).toHaveBeenCalledWith(2)
+
+    // Clicking the Overview changes row (preferSaved with comparison fallback) exits tool-call and restores saved "Working tree".
+    view.rerender(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={builtIn}
+        registry={registry}
+        targetRequest={{ seq: 3, target: { kind: 'scope', scopeId: 'vcs:target:main', preferSaved: true } }}
+        onTargetRequestConsumed={onConsumed}
+      />
+    )
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree'))
+    expect(onConsumed).toHaveBeenCalledWith(3)
+
+    // Selecting an individual turn in the Turns submenu must not clobber the global last_scope_preference.
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByTestId('diff-scope-latest-turn'))
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Turn 1 (1)'))
+
+    view.unmount()
+
+    // In a new session, global preference still resolves to Working tree rather than recorded session edits.
+    render(
+      <DiffReviewPanel
+        active
+        scope={{ ...baseSessionScope, sessionId: 'session-new-pref' }}
+        builtInSource={builtIn}
+        registry={registry}
+      />
+    )
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree'))
+  })
 })

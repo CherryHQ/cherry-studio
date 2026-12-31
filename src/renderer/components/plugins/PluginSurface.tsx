@@ -138,11 +138,13 @@ export function SurfaceContent({
   scope,
   open,
   slot = 'summary',
-  renderSection
+  renderSection,
+  fallback
 }: Props & {
   open: (gesture: SurfaceGesture) => Promise<void>
   slot?: WorkerSlot
   renderSection?: (content: ReactNode, count?: ReactNode) => ReactNode
+  fallback?: ReactNode
 }) {
   const { reading, current, source } = useReading({ views, scope }, slot)
   const windowApi = useWindow()
@@ -154,7 +156,7 @@ export function SurfaceContent({
       active.current = undefined
     }
   }, [source])
-  if (!reading?.[slot]) return null
+  if (!reading?.[slot]) return fallback ?? null
   const body = (
     <SurfaceDocument
       key={JSON.stringify([reading.owner.instance, slot, formKey(reading, slot)])}
