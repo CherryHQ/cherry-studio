@@ -62,9 +62,11 @@ caption window (`useInterpretationCapture` and `InterpretationCapture`), which r
 16 kHz mono AudioWorklet and drops chunks beyond ten seconds of unacknowledged audio while keeping frame
 counters moving so lost audio is reported as an `audio-lost` gap.
 
-- Start capturing when the phase becomes `running`, `reconnecting`, or `switching`, and stop when it becomes
-  `paused`, `stopping`, `stopped`, or `failed`. While an engine restarts to change direction, `writeAudio`
-  returns false and records that audio as a gap, so do not send it again.
+- The microphone is open only while the phase is `running`, `reconnecting`, or `switching` **and** the clock from
+  `getClock(sessionId)` runs. A paused session that changes direction is `switching` with a stopped clock, and a
+  locked screen during a change reports `switching` again with a stopped clock.
+- While an engine restarts to change direction, `writeAudio` returns false and records that audio as a gap, so do
+  not send it again.
 - `startFrame` counts captured frames on the main-process `CaptureTimeline`, continuing monotonically after
   pauses and device replacements because `startFrame / 16` is the session time that captions refer to.
 - Preferences: `feature.interpretation.microphone.device_id` (`null` follows the system default) and
@@ -75,10 +77,12 @@ counters moving so lost audio is reported as an `audio-lost` gap.
   (pre-gain, 0–1), and caption-window-only `ai.interpretation.capture.attach`, `report`, `write`, `requested`.
 - `VoiceSessionService.grantReservedMicrophone(webContents)` authorizes only the caption window while audio is
   reserved for interpretation; dictation's lease rules and `PcmCapture` stay unchanged.
-- Speech detection plugs into `InterpretationMicrophoneService.registerSpeechDetector(factory, threshold)`.
-  Without a registered detector, no `listening` state is reported.
-- A cloud engine expects continuous audio, silence included. Voice detection may hold back silence only for a
-  `local` engine, and must keep `startFrame` on the captured timeline.
+- `reportGap` and `getClock` also accept the session that ended last, so audio that never arrived before a stop or
+  a failure is still reported.
+- `connectSpeechDetector(detector)` connects a speech detector. It gets the same chunks as the engine, in session
+  frames, and only listens along. The `listening` state comes from its `reading.speaking` and the level before
+  gain. Without a detector, no `listening` state is reported; one that throws is disconnected.
+- Every engine gets continuous audio, silence included. Never hold audio back because nobody seems to speak.
 
 ## React in the main process
 
