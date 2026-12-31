@@ -10,6 +10,7 @@ import {
   changedFiles,
   checkTasks,
   createPlan,
+  isLocalPrTestScope,
   isRendererTranslationValueOnly,
   selectedGroups,
   testProjects
@@ -28,10 +29,32 @@ const { values } = parseArgs({
     'format-checked': { type: 'boolean' },
     'no-tests': { type: 'boolean' },
     'github-output': { type: 'boolean' },
+    'pr-tests': { type: 'boolean' },
     'preview-locale-fast-path': { type: 'boolean' }
   }
 })
 const root = fileURLToPath(new URL('../../', import.meta.url))
+if (values['pr-tests']) {
+  if (Object.keys(values).some((key) => !['base', 'head', 'pr-tests', 'plan'].includes(key)) || values.head !== 'HEAD')
+    throw new Error('Use pnpm check --pr-tests --base <target> [--plan]')
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+  if (git('status', '--porcelain', '--untracked-files=normal')) throw new Error('PR tests require a clean working tree')
+  const target = git('rev-parse', '--verify', '--end-of-options', values.base + '^{commit}')
+  const head = git('rev-parse', 'HEAD')
+  const base = git('merge-base', target, head)
+  console.log(`PR tests: head=${head} target=${target} base=${base}`)
+  if (!isLocalPrTestScope(changedFiles(root, base, head, false))) {
+    console.log('Outside local PR test scope. Follow the standard validation plan.')
+    process.exit(0)
+  }
+  if (values.plan) {
+    console.log('Local affected tests required for same-repository development PRs.')
+    process.exit(0)
+  }
+  if (process.env.VALIDATION_WORKSPACE_PREPARED !== 'true') run(['run', 'postinstall'])
+  run(['exec', 'vitest', 'run', '--changed', base])
+  process.exit(0)
+}
 if (values['preview-locale-fast-path']) {
   console.log(isRendererTranslationValueOnly(root, values.base, values.head) ? 'candidate' : 'standard')
   process.exit(0)
@@ -55,7 +78,21 @@ if (process.env.VALIDATION_PLAN) {
   plan = createPlan([], 'Explicit full validation')
 } else {
   try {
-    plan = createPlan(changedFiles(root, values.base, values.head, !values.committed))
+    const files = changedFiles(root, values.base, values.head, !values.committed)
+    plan = createPlan(files)
+    const { GITHUB_EVENT_NAME, GITHUB_BASE_REF, PR_HEAD_REPO, GITHUB_REPOSITORY } = process.env
+    if (
+      values['github-output'] &&
+      values.committed &&
+      GITHUB_EVENT_NAME === 'pull_request' &&
+      GITHUB_BASE_REF &&
+      !GITHUB_BASE_REF.startsWith('release/') &&
+      PR_HEAD_REPO &&
+      PR_HEAD_REPO === GITHUB_REPOSITORY &&
+      isLocalPrTestScope(files)
+    ) {
+      plan.localTests = true
+    }
   } catch {
     plan = createPlan([], `Full validation: comparison history unavailable (${values.base})`)
   }
@@ -69,7 +106,9 @@ if (values['github-output']) {
     .digest('hex')
   appendFileSync(
     process.env.GITHUB_OUTPUT,
-    `scope=${scope}\nplan=${JSON.stringify(plan)}\n${Object.entries(selectedGroups(plan))
+    `scope=${scope}\nlocal_tests=${plan.localTests === true}\nplan=${JSON.stringify(plan)}\n${Object.entries(
+      selectedGroups(plan)
+    )
       .map(([key, value]) => `${key}=${value}`)
       .join('\n')}\n`
   )

@@ -503,7 +503,7 @@ describe('CI validation planning', () => {
     expect(job.steps.some((step: Record<string, unknown>) => step['continue-on-error'])).toBe(false)
   })
 
-  it('runs every Linux test project and sandbox acceptance for release, nightly and manual CI', () => {
+  it('selects a manual branch diff and retains full main, release and nightly validation', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-plan-'))
     directories.push(cwd)
     const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -527,7 +527,7 @@ describe('CI validation planning', () => {
     git('checkout', 'main')
     git('-c', 'commit.gpgsign=false', 'merge', '--no-ff', 'feature', '-m', 'merge')
     const script = workflow.jobs.changes.steps.find((step: { id?: string }) => step.id === 'plan').run
-    const run = (event: string, ref = 'refs/heads/main') => {
+    const run = (event: string, ref = 'refs/heads/main', scope = 'affected', target = 'main') => {
       const output = join(cwd, '.git', 'validation-output')
       writeFileSync(output, '')
       execFileSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
@@ -537,6 +537,8 @@ describe('CI validation planning', () => {
           VALIDATION_PLAN: '',
           EVENT_NAME: event,
           MAIN_BASE_SHA: '',
+          SCOPE: scope,
+          TARGET_BRANCH: target,
           GITHUB_REF: ref,
           GITHUB_OUTPUT: output
         }
@@ -560,6 +562,17 @@ describe('CI validation planning', () => {
     for (const plan of [run('push', releaseRef), run('schedule'), run('workflow_dispatch')]) {
       expect(plan).toMatchObject({ tasks: full.tasks, projects: full.projects, platform: true })
     }
+    git('update-ref', 'refs/remotes/origin/parent', base)
+    const branch = 'refs/heads/feature'
+    expect(run('workflow_dispatch', branch, 'affected', 'parent')).toMatchObject({
+      tasks: expect.arrayContaining(['lint', 'types-web']),
+      projects: [],
+      platform: false
+    })
+    for (const plan of [run('workflow_dispatch', branch, 'full'), run('workflow_dispatch', releaseRef)]) {
+      expect(plan.projects).toEqual(full.projects)
+    }
+    expect(() => run('workflow_dispatch', branch, 'affected', 'missing')).toThrow()
     const fallback = run('push')
     expect(fallback.tasks).toContain('types-node')
     expect(fallback.projects).toEqual([])
@@ -769,17 +782,113 @@ esac
 })
 
 describe('affected PR test shards', () => {
-  it('starts the matrix only for pull requests that select lint', () => {
+  it('keeps static checks and skips shards only for internal renderer changes tested against the stack parent', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-local-pr-'))
+    directories.push(cwd)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+    const commit = () => {
+      git('add', '.')
+      git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+    }
+    git('init', '-q', '-b', 'parent')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    cpSync('scripts/validation', join(cwd, 'scripts/validation'), { recursive: true })
+    mkdirSync(join(cwd, 'src/renderer/pages'), { recursive: true })
+    writeFileSync(join(cwd, 'shared.ts'), 'export const value = 1')
+    commit()
+    const base = git('rev-parse', 'HEAD')
+    git('checkout', '-qb', 'feature')
+    writeFileSync(join(cwd, 'src/renderer/pages/Page.tsx'), 'export const Page = () => null')
+    commit()
+    writeFileSync(join(cwd, 'README.md'), 'docs')
+    commit()
+
+    const output = join(cwd, '.git', 'output')
+    const repo = 'CherryHQ/cherry-studio'
+    const classify = (head = repo, target = 'parent') => {
+      writeFileSync(output, '')
+      execFileSync(
+        process.execPath,
+        ['scripts/validation/run.mjs', '--base', base, '--committed', '--no-tests', '--github-output'],
+        {
+          cwd,
+          env: {
+            ...process.env,
+            VALIDATION_PLAN: '',
+            GITHUB_OUTPUT: output,
+            GITHUB_EVENT_NAME: 'pull_request',
+            GITHUB_REPOSITORY: repo,
+            PR_HEAD_REPO: head,
+            GITHUB_BASE_REF: target
+          }
+        }
+      )
+      return Object.fromEntries(
+        readFileSync(output, 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => line.split(/=(.*)/))
+      )
+    }
+    const outputs = classify()
+    expect(outputs.lint).toBe('true')
+    expect(outputs.types).toBe('true')
+    expect(outputs.local_tests).toBe('true')
+    const jobs = {
+      changes: { result: 'success', outputs },
+      'affected-test-shard': { result: 'skipped' },
+      'renderer-test-shard': { result: 'skipped' },
+      'main-test-shard': { result: 'skipped' },
+      'package-test': { result: 'skipped' },
+      'platform-test': { result: 'skipped' }
+    }
+    expect(verify('general', jobs, undefined, 'pull_request')).toBe(0)
+    jobs['affected-test-shard'].result = 'failure'
+    expect(verify('general', jobs, undefined, 'pull_request')).not.toBe(0)
+    for (const other of [
+      classify('fork/cherry-studio'),
+      classify(''),
+      classify(repo, ''),
+      classify(repo, 'release/v2')
+    ]) {
+      expect(other.local_tests).toBe('false')
+    }
+
+    git('checkout', '-q', 'parent')
+    writeFileSync(join(cwd, 'upstream.ts'), 'export {}')
+    commit()
+    git('checkout', '-q', 'feature')
+    const pnpm = join(cwd, '.git', 'pnpm.cjs')
+    writeFileSync(pnpm, 'console.log(JSON.stringify(process.argv.slice(2)));process.exit(7)')
+    const local = () =>
+      spawnSync(process.execPath, ['scripts/validation/run.mjs', '--pr-tests', '--base', 'parent'], {
+        cwd,
+        encoding: 'utf8',
+        env: { ...process.env, npm_execpath: pnpm, VALIDATION_WORKSPACE_PREPARED: 'true' }
+      })
+    const result = local()
+    expect(result.stdout).toContain(JSON.stringify(['exec', 'vitest', 'run', '--changed', base]))
+    expect(result.status).toBe(7)
+    git('mv', 'shared.ts', 'src/renderer/pages/moved.ts')
+    expect(local().stderr).toContain('clean working tree')
+    commit()
+    expect(classify().local_tests).toBe('false')
+  })
+
+  it('starts the matrix for incremental dispatches and lint-selected PRs without a local test plan', () => {
     const job = workflow.jobs['affected-test-shard']
     const selected = new Function('github', 'needs', `return (${job.if})`)
-    const runsOn = (event_name: string, lint: boolean) =>
-      selected({ event_name }, { changes: { outputs: { lint: String(lint) } } })
+    const runsOn = (event_name: string, lint: boolean, local_tests?: string, test_base = '') =>
+      selected({ event_name }, { changes: { outputs: { lint: String(lint), local_tests, test_base } } })
+    expect(runsOn('workflow_dispatch', true, 'false', 'abc')).toBe(true)
     expect(runsOn('pull_request', true)).toBe(true)
+    expect(runsOn('pull_request', true, 'true')).toBe(false)
     expect(runsOn('pull_request', false)).toBe(false)
     for (const event of ['push', 'schedule', 'workflow_dispatch']) expect(runsOn(event, true)).toBe(false)
   })
 
-  it('chooses the matrix from inserted and deleted lines relative to the checked-out commit’s first parent', () => {
+  it('sizes shards against the first parent for PRs and the selected merge base for manual runs', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-shards-'))
     directories.push(cwd)
     const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
@@ -806,12 +915,18 @@ describe('affected PR test shards', () => {
       git('checkout', '--detach', '--quiet', base)
       writeFileSync(source, '// new line\n'.repeat(lines - 1))
       commit()
-      writeFileSync(output, '')
-      execFileSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
-        cwd,
-        env: { ...process.env, GITHUB_OUTPUT: output }
-      })
-      expect(readFileSync(output, 'utf8').trim()).toBe(`shards=${shards}`)
+      const selectShards = (testBase: string) => {
+        writeFileSync(output, '')
+        execFileSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
+          cwd,
+          env: { ...process.env, GITHUB_OUTPUT: output, TEST_BASE: testBase }
+        })
+        return readFileSync(output, 'utf8').trim()
+      }
+      expect(selectShards('')).toBe(`shards=${shards}`)
+      git('-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'follow-up')
+      expect(selectShards('')).toBe('shards=[1]')
+      expect(selectShards(base)).toBe(`shards=${shards}`)
     }
   })
 
@@ -822,6 +937,7 @@ describe('affected PR test shards', () => {
         outputs: { plan: JSON.stringify({ tasks: ['lint'], projects: [], platform: false }) }
       },
       'affected-test-shard': { result: 'success' as string | undefined },
+      'renderer-test-shard': { result: 'skipped' },
       'main-test-shard': { result: 'skipped' },
       'package-test': { result: 'skipped' },
       'platform-test': { result: 'skipped' }
@@ -833,6 +949,11 @@ describe('affected PR test shards', () => {
     }
     jobs['affected-test-shard'].result = 'skipped'
     expect(verify('general', jobs)).toBe(0)
+    const manual = { ...jobs, changes: { ...jobs.changes, outputs: { ...jobs.changes.outputs, test_base: 'abc' } } }
+    expect(verify('general', manual, undefined, 'workflow_dispatch')).not.toBe(0)
+    jobs['affected-test-shard'].result = 'success'
+    expect(verify('general', manual, undefined, 'workflow_dispatch')).toBe(0)
+    jobs['affected-test-shard'].result = 'skipped'
     jobs.changes.outputs.plan = JSON.stringify(createPlan(['README.md']))
     expect(verify('general', jobs, undefined, 'pull_request')).toBe(0)
   })
@@ -908,12 +1029,101 @@ describe('required gate scheduling', () => {
     for (const name of ['basic-checks', 'general-test', 'render-test']) {
       const condition = workflow.jobs[name].if.replace(/^\$\{\{\s*|\s*\}\}$/g, '')
       expect(condition).toContain('!cancelled()')
-      const selected = new Function('github', 'cancelled', 'success', `return (${condition})`)(
+      const selected = new Function('github', 'needs', 'cancelled', 'success', `return (${condition})`)(
         { event_name: event, event: { pull_request: { draft } } },
+        { changes: { outputs: { test_base: '' } } },
         () => cancelled,
         () => dependency === 'success'
       )
-      expect(selected).toBe(expected)
+      expect(selected).toBe(expected && !(name === 'render-test' && event === 'pull_request'))
+    }
+  })
+})
+
+describe('CI runner allocation', () => {
+  it('sends one signed card without installing dependencies and rejects Feishu errors', () => {
+    const script = workflow.jobs.notify.steps.find(
+      (step: { env?: { FEISHU_WEBHOOK_URL?: string } }) => step.env?.FEISHU_WEBHOOK_URL
+    ).run
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-notify-'))
+    directories.push(cwd)
+    const stub = join(cwd, 'stub.cjs')
+    writeFileSync(
+      stub,
+      `global.fetch = async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (body.sign !== require('node:crypto').createHmac('sha256',body.timestamp+'\\nfixture').digest('base64')) throw Error('unsigned')
+      console.log(body.card.elements[0].text.content)
+      return {ok:true,json:async()=>({code:Number(process.env.CODE)})}
+    }`
+    )
+    const run = (code: string) =>
+      spawnSync('bash', ['-eo', 'pipefail', '-c', script], {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          NODE_OPTIONS: '--require=./stub.cjs',
+          CODE: code,
+          FEISHU_WEBHOOK_SECRET: 'fixture',
+          FEISHU_WEBHOOK_URL: 'https://example.invalid',
+          RUN_URL: 'https://example.invalid/run',
+          COMMIT_SHA: '0123456789',
+          COMMIT_MSG: '$(exit 42)'
+        }
+      })
+    const success = run('0')
+    expect(success.status, success.stderr).toBe(0)
+    expect(success.stdout).toContain('$(exit 42)')
+    expect(success.stdout).toContain('0123456')
+    expect(run('999').status).toBe(1)
+  })
+  it('verifies renderer outcomes inside the general gate for PRs', () => {
+    const gate = workflow.jobs['general-test']
+    expect(gate.needs).toContain('renderer-test-shard')
+    const renderer = workflow.jobs['render-test']
+    const eligible = new Function(
+      'github',
+      'needs',
+      'cancelled',
+      'return (' + renderer.if.replace(/^\$\{\{ | \}\}$/g, '') + ')'
+    )
+    const needs = { changes: { outputs: { test_base: '' } } }
+    expect(
+      eligible({ event_name: 'pull_request', event: { pull_request: { draft: false } } }, needs, () => false)
+    ).toBe(false)
+    expect(eligible({ event_name: 'push' }, needs, () => false)).toBe(true)
+    needs.changes.outputs.test_base = 'abc'
+    expect(eligible({ event_name: 'workflow_dispatch' }, needs, () => false)).toBe(false)
+  })
+
+  it('limits plugin drafts and retains full validation for tools or mixed changes', () => {
+    const schemas = parse(readFileSync('.github/workflows/plugin-schemas.yml', 'utf8'))
+    expect(schemas.on.pull_request.types).toContain('ready_for_review')
+    const generate = schemas.jobs.generate
+    const eligible = new Function('github', 'return (' + generate.if + ')')
+    expect(eligible({ event_name: 'pull_request', event: { pull_request: { draft: true } } })).toBe(false)
+    expect(eligible({ event_name: 'workflow_dispatch' })).toBe(true)
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-plugin-scope-'))
+    directories.push(cwd)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd })
+    git('init', '-q')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    git('-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'base')
+    const script = generate.steps.find((step: { id?: string }) => step.id === 'scope').run
+    for (const [file, expected] of [
+      ['packages/ui/src/button.tsx', 'true'],
+      ['packages/plugin-cli/src/build.ts', 'false']
+    ]) {
+      mkdirSync(join(cwd, file, '..'), { recursive: true })
+      writeFileSync(join(cwd, file), 'export {}')
+      git('add', '.')
+      git('-c', 'commit.gpgsign=false', 'commit', ...(expected === 'false' ? ['--amend'] : []), '-qm', 'fixture')
+      const output = join(cwd, '.git', 'output')
+      writeFileSync(output, '')
+      execFileSync('bash', ['-eo', 'pipefail', '-c', script], { cwd, env: { ...process.env, GITHUB_OUTPUT: output } })
+      expect(readFileSync(output, 'utf8').trim()).toBe('ui_only=' + expected)
     }
   })
 })

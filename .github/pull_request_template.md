@@ -35,6 +35,7 @@ Acceptance criteria:
 
 <!-- List only evidence actually run. Map Spec work to AC IDs; use Regression/N/A for direct fixes or process changes. -->
 <!--
+For same-repository development PRs, record pnpm check --pr-tests --base <target> with the head, merge base and results. Document a manual check if no tests match.
 Summarize results and gaps here. Link the verification PR Artifact for the tested head, including for text-only checks.
 Publish after draft creation and refresh after head changes. See .agents/skills/verification/SKILL.md.
 In the report, for each material claim, identify what was checked, the revision, replay steps, and the observed result.

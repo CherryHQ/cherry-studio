@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   changedFiles,
   createPlan,
+  isLocalPrTestScope,
   isRendererTranslationValueOnly,
   selectedGroups,
   verifyResults
@@ -19,6 +20,23 @@ afterEach(() => {
 })
 
 describe('validation selection', () => {
+  it('allows accompanying translations and docs only with renderer UI changes', () => {
+    const ui = ['src/renderer/components/Panel.tsx', 'src/renderer/pages/panel.css', 'src/renderer/hooks/usePanel.ts']
+    const accompanying = ['src/renderer/i18n/locales/en-us.json', '.changeset/panel.md', 'docs/panel.md']
+    expect(isLocalPrTestScope([...ui, ...accompanying])).toBe(true)
+    expect(isLocalPrTestScope(accompanying)).toBe(false)
+    for (const path of [
+      'src/shared/panel.ts',
+      'src/main/panel.ts',
+      'src/renderer/services/panel.ts',
+      'packages/ui/panel.tsx',
+      'vitest.config.ts',
+      'unknown'
+    ]) {
+      expect(isLocalPrTestScope([...ui, path])).toBe(false)
+    }
+  })
+
   it.each([
     'docs/dev/contrib/development.md',
     'docs/dev/sources-index.json',

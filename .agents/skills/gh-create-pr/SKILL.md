@@ -29,6 +29,7 @@ Stop if authentication, installation, or the final verification fails. Do not in
 
 1. Read `.github/pull_request_template.md` before drafting the PR body.
 2. Collect PR context from the current branch (base/head, scope, linked issues, testing status, breaking changes, release note content). Resolve the live base and run `pnpm change:scope --base <verified-base-ref>`; do not infer scope from the latest commit alone.
+   - Before opening or updating a same-repository PR targeting a branch outside `release/*`, run `pnpm check --pr-tests --base <verified-base-ref>` from a clean committed checkout. Use the actual stack parent. For eligible renderer changes this replaces hosted affected shards. Stop on failure. Record the head, merge base, command, result and gaps in Verification. If no tests match, perform and record a focused manual check. An out-of-scope result leaves the ordinary validation requirements in place.
 3. Read `.agents/notes/README.md` and classify the change:
    - Fill `Agent Note` with the repository path, or `N/A — <reason>` for a local/mechanical change.
    - For a Spec PR, fill `Spec PR: This PR` and list every AC.

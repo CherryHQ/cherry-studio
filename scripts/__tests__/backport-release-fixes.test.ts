@@ -132,3 +132,29 @@ it('rejects a stale selection before writing a backport', () => {
   expect(resolveTarget(['v2.2.0'], [], 'RELEASE_HEAD=old revalidate_backport_target').status).toBe(1)
   expect(resolveTarget(['v2.2.0'], [{ tag_name: 'v2.2.0', draft: false }], 'revalidate_backport_target').status).toBe(1)
 })
+
+it('allocates classification only for hotfix candidates, title transitions and label cleanup', () => {
+  const classify = new Function(
+    'github',
+    'startsWith',
+    'contains',
+    'return (' + workflow.jobs.classify.if.replace('labels.*.name', 'labels') + ')'
+  )
+  const run = (title: string, from = '', labels: string[] = []) =>
+    classify(
+      {
+        repository: 'CherryHQ/cherry-studio',
+        event: {
+          action: 'edited',
+          changes: { title: { from } },
+          pull_request: { state: 'open', base: { ref: 'main' }, title, labels }
+        }
+      },
+      (value: string, prefix: string) => value?.startsWith(prefix),
+      (list: string[], label: string) => list.includes(label)
+    )
+  expect(run('fix(ci): normal')).toBe(false)
+  expect(run('hotfix(ci): urgent')).toBe(true)
+  expect(run('fix(ci): normal', 'hotfix: old')).toBe(true)
+  expect(run('fix(ci): normal', '', ['hotfix'])).toBe(true)
+})

@@ -6,6 +6,16 @@ permissions:
 
 on:
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Validation on development branches (main, tags and release branches always run full CI)
+        type: choice
+        options: [affected, full]
+        default: affected
+      base:
+        description: Target branch for affected tests (use the parent branch for stacked changes)
+        type: string
+        default: main
   schedule:
     - cron: "17 18 * * *" # 02:17 Beijing time
   push:
@@ -31,6 +41,8 @@ jobs:
       plan: ${{ steps.plan.outputs.plan }}
       repository: ${{ steps.plan.outputs.repository }}
       lint: ${{ steps.plan.outputs.lint }}
+      test_base: ${{ steps.plan.outputs.test_base }}
+      local_tests: ${{ steps.plan.outputs.local_tests }}
       types: ${{ steps.plan.outputs.types }}
       i18n: ${{ steps.plan.outputs.i18n }}
       main: ${{ steps.plan.outputs.main }}
@@ -41,7 +53,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          filter: ${{ github.event_name == 'workflow_dispatch' && inputs.scope == 'affected' && 'blob:none' || '' }}
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && inputs.scope == 'affected' && github.ref_type == 'branch' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') && '0' || '2' }}
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -57,10 +70,23 @@ jobs:
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
+          SCOPE: ${{ inputs.scope }}
+          TARGET_BRANCH: ${{ inputs.base }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           MAIN_BASE_SHA: ${{ steps.main-base.outputs.sha }}
         run: |
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             node scripts/validation/run.mjs --committed --base HEAD^1 --no-tests --github-output
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" && "$SCOPE" == "affected" &&
+                  "$GITHUB_REF" == refs/heads/* && "$GITHUB_REF" != refs/heads/main && "$GITHUB_REF" != refs/heads/release/* ]]; then
+            git check-ref-format "refs/heads/$TARGET_BRANCH"
+            base=$(git merge-base "refs/remotes/origin/$TARGET_BRANCH" HEAD)
+            if [[ "$base" == "$(git rev-parse HEAD)" ]]; then
+              echo "::error::No changes against the target branch. Check the base or select full CI."
+              exit 1
+            fi
+            echo "test_base=$base" >> "$GITHUB_OUTPUT"
+            node scripts/validation/run.mjs --committed --base "$base" --no-tests --github-output
           elif [[ "$EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
             if [[ -n "$MAIN_BASE_SHA" ]]; then
               echo "Selecting static checks from validated main commit $MAIN_BASE_SHA"
@@ -74,10 +100,12 @@ jobs:
 
       - name: Plan affected PR test shards
         id: affected-test-shards
-        if: github.event_name == 'pull_request' && steps.plan.outputs.lint == 'true'
+        env:
+          TEST_BASE: ${{ steps.plan.outputs.test_base }}
+        if: (github.event_name == 'pull_request' || steps.plan.outputs.test_base != '') && steps.plan.outputs.lint == 'true' && steps.plan.outputs.local_tests != 'true'
         shell: bash
         run: |
-          lines=$(git diff --numstat HEAD^1 HEAD -- | awk '{ total += $1 + $2 } END { print total + 0 }')
+          lines=$(git diff --numstat "${TEST_BASE:-HEAD^1}" HEAD -- | awk '{ total += $1 + $2 } END { print total + 0 }')
           if (( lines >= 2000 )); then
             shards='[1,2,3]'
           elif (( lines >= 500 )); then
@@ -273,7 +301,10 @@ jobs:
     name: affected-test (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.lint == 'true'
+    timeout-minutes: 45
+    env:
+      TEST_BASE: ${{ needs.changes.outputs.test_base || 'HEAD^1' }}
+    if: (github.event_name == 'pull_request' || needs.changes.outputs.test_base != '') && needs.changes.outputs.lint == 'true' && needs.changes.outputs.local_tests != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -281,7 +312,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          filter: ${{ needs.changes.outputs.test_base != '' && 'blob:none' || '' }}
+          fetch-depth: ${{ needs.changes.outputs.test_base != '' && '0' || '2' }}
       - uses: ./.github/actions/setup-validation
         id: dependencies
       - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}; Workspace build cache: ${{ steps.dependencies.outputs.workspace-cache-state || 'not-used' }}"
@@ -293,7 +325,21 @@ jobs:
             sudo apt-get install -y -qq zsh
           fi
       # Leave one of the runner's four cores free for timer and subprocess tests.
-      - run: pnpm exec vitest run --changed HEAD^1 --maxWorkers=3 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: Run affected tests
+        run: |
+          report_memory() {
+            local group
+            group=$(sed -n 's/^0:://p' /proc/self/cgroup) || group=
+            echo "Test step cgroup: ${group:-unavailable}"
+            if [[ -n "$group" && -r "/sys/fs/cgroup$group/memory.peak" ]]; then
+              echo "Cgroup peak bytes and memory events"
+              cat "/sys/fs/cgroup$group"/memory.{peak,events} 2>/dev/null || true
+            fi
+            echo "Runner memory at step exit and system OOM kills since boot"
+            grep -hE '^(MemAvailable:|MemTotal:|oom_kill )' /proc/meminfo /proc/vmstat || true
+          }
+          trap report_memory EXIT
+          pnpm exec vitest run --changed "$TEST_BASE" --maxWorkers=3 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   main-test-shard:
     name: main-test (${{ matrix.shard }}/2)
@@ -440,7 +486,7 @@ jobs:
 
   general-test:
     runs-on: ubuntu-latest
-    needs: [changes, affected-test-shard, main-test-shard, package-test, platform-test]
+    needs: [changes, affected-test-shard, main-test-shard, package-test, platform-test, renderer-test-shard]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     steps:
       - uses: actions/checkout@v7
@@ -452,7 +498,7 @@ jobs:
   render-test:
     runs-on: ubuntu-latest
     needs: [changes, renderer-test-shard]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.test_base == '' }}
     steps:
       - uses: actions/checkout@v7
       - name: Verify planned jobs
@@ -487,34 +533,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: [basic-checks, general-test, render-test]
     if: always() && (needs.basic-checks.result == 'failure' || needs.general-test.result == 'failure' || needs.render-test.result == 'failure') && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions: {}
+    timeout-minutes: 2
     steps:
-      - name: Check out Git repository
-        uses: actions/checkout@v7
-
-      - name: Install Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version-file: ".node-version"
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v5
-
-      - name: Get pnpm store directory
-        id: pnpm-cache
-        shell: bash
-        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_OUTPUT
-
-      - name: Cache pnpm dependencies
-        uses: actions/cache@v6
-        with:
-          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
-
-      - name: Install Dependencies
-        run: pnpm install
-
       - name: Send failure notification to Feishu
         env:
           FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
@@ -523,8 +544,27 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          DESCRIPTION=$(printf "**分支:** main\n\n**提交:** %.7s\n\n**信息:** %s\n\n**工作流:** [查看详情](%s)" "$COMMIT_SHA" "$COMMIT_MSG" "$RUN_URL")
-          pnpm tsx scripts/feishu-notify.ts send \
-            -t "Main 分支 CI 失败" \
-            -d "$DESCRIPTION" \
-            -c "red"
+          node <<'NODE'
+          const { createHmac } = require('node:crypto')
+          const { FEISHU_WEBHOOK_URL: url, FEISHU_WEBHOOK_SECRET: secret, RUN_URL, COMMIT_SHA, COMMIT_MSG } = process.env
+          if (!url || !secret) throw new Error('Missing Feishu webhook configuration')
+          const timestamp = String(Math.floor(Date.now() / 1000))
+          const sign = createHmac('sha256', `${timestamp}\n${secret}`).digest('base64')
+          const content = `**分支:** main\n\n**提交:** ${COMMIT_SHA.slice(0, 7)}\n\n**信息:** ${COMMIT_MSG}\n\n**工作流:** [查看详情](${RUN_URL})`
+          const card = {
+            header: { template: 'red', title: { tag: 'plain_text', content: 'Main 分支 CI 失败' } },
+            elements: [{ tag: 'div', text: { tag: 'lark_md', content } }]
+          }
+          fetch(url, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ timestamp, sign, msg_type: 'interactive', card }),
+            signal: AbortSignal.timeout(15000), redirect: 'error'
+          }).then(async response => {
+            if (!response.ok) throw new Error('HTTP ' + response.status)
+            const result = await response.json()
+            if ((result.code ?? result.StatusCode) !== 0) throw new Error('Feishu rejected notification')
+          }).catch(() => {
+            console.error('Failed to deliver CI failure notification to Feishu')
+            process.exitCode = 1
+          })
+          NODE

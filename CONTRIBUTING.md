@@ -42,7 +42,7 @@ Features without tests are considered non-existent. To ensure code is truly effe
 
 ### Automated Testing for Pull Requests
 
-Automated tests are triggered on pull requests (PRs) opened by members of the Cherry Studio organization, except for draft PRs. PRs opened by new contributors will initially be marked with the `needs-ok-to-test` label and will not be automatically tested. Once a Cherry Studio organization member adds `/ok-to-test` to the PR, the test pipeline will be created.
+For same-repository PRs outside `release/*`, run `pnpm check --pr-tests --base origin/main` from a clean, committed checkout before opening the PR and after each update. Fetch the target first and substitute the actual parent branch for stacked PRs. This command runs affected tests locally for [eligible renderer changes](scripts/validation/README.md#ci). Other changes follow the standard validation plan. Record the head, merge base, command, results and coverage gaps in Verification. Fix failures before submission. If no tests match, record a focused manual check.
 
 ### Consider Opening Your Pull Request as a Draft
 
