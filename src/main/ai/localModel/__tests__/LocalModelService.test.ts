@@ -20,6 +20,7 @@ import { localModelRequestSchemas } from '@shared/ipc/schemas/localModel'
 import * as runtimeArtifacts from '../acquisition/runtimeArtifacts'
 import type * as RuntimeStorageModule from '../acquisition/runtimeStorage'
 import * as recommendations from '../capabilities/llm/recommendations'
+import type * as BundleInstallerModule from '../installation/BundleInstaller'
 import type * as StorageModule from '../installation/LocalModelStorageService'
 import { LOCAL_MODEL_BUNDLES, materializeChatModel, type InstallState } from '../installation/modelBundles'
 import { chatCandidates } from '../installation/modelResolution'
@@ -165,7 +166,7 @@ vi.mock('../acquisition/runtimeStorage', async (importOriginal) => ({
   removeArtifact: ({ id }: { id: string }) => removeArtifactIfUnused(id)
 }))
 vi.mock('../installation/BundleInstaller', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../installation/BundleInstaller')>()
+  const actual = await importOriginal<typeof BundleInstallerModule>()
   realInstallBundle.current = actual.installBundle as (options: unknown) => Promise<unknown>
   return { ...actual, installBundle: (options: unknown) => installBundleMock(options) }
 })
