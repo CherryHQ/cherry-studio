@@ -79,7 +79,7 @@ const dashscopeMultimodalSyncTransport = {
   isSync: true
 } as const
 
-/** qwen-image-3.0 / -pro serve both t2i and editing off one sync multimodal endpoint. */
+/** Qwen Image 3.x models serve both t2i and editing off one sync multimodal endpoint. */
 const qwenImage3Mode: ImageModeDef = {
   supports: {
     addWatermark: { default: false, type: 'switch' },
@@ -512,6 +512,11 @@ export default defineProvider({
       apiModelId: 'qwen-image-3.0-pro',
       imageGeneration: qwenImage3ImageGeneration,
       modelId: 'qwen-image-3-0-pro'
+    },
+    {
+      apiModelId: 'qwen-image-3.5',
+      imageGeneration: qwenImage3ImageGeneration,
+      modelId: 'qwen-image-3-5'
     },
     {
       apiModelId: 'qwen-image-edit',

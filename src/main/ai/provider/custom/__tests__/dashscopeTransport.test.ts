@@ -52,6 +52,27 @@ const endsWithLoneHighSurrogate = (value: string) => {
   return last >= 0xd800 && last <= 0xdbff
 }
 
+it('sends the dotted Qwen Image 3.5 ID with a multimodal request', async () => {
+  const endpoint = '/api/v1/services/aigc/multimodal-generation/generation'
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      Response.json({ output: { choices: [{ message: { content: [{ image: 'https://example.com/fox.png' }] } }] } })
+    )
+  const transport = createDashScopeTransport({ apiKey: 'token', fetch: request })
+  const result = await transport.submit({
+    ...baseInput,
+    modelId: 'qwen-image-3.5',
+    prompt: 'a fox',
+    modelDescriptor: { id: 'qwen-image-3-5', endpoint, isSync: true }
+  })
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({
+    model: 'qwen-image-3.5',
+    input: { messages: [{ role: 'user', content: [{ text: 'a fox' }] }] }
+  })
+  expect(result.imageUrls).toEqual(['https://example.com/fox.png'])
+})
+
 describe('DashScope submit timeout', () => {
   beforeEach(() => {
     vi.useFakeTimers()

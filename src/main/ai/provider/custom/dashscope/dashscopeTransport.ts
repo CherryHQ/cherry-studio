@@ -356,8 +356,9 @@ function buildRequestBody(
   switch (normalizeModelId(descriptor.id)) {
     case 'z-image-turbo':
     case 'qwen-image-max':
-    case 'qwen-image-3-0':\n    case 'qwen-image-3-5':
+    case 'qwen-image-3-0':
     case 'qwen-image-3-0-pro':
+    case 'qwen-image-3-5':
     case 'qwen-image-2-1-pro':
     case 'qwen-image-2-1-turbo':
     case 'qwen-image-2-0':
