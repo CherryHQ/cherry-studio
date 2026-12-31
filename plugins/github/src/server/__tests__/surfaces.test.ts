@@ -6,6 +6,7 @@ import {
   type ServerPluginContext,
   type SurfaceScope
 } from '@cherrystudio/plugin-sdk/server'
+import { vcsTargetBranchChangedEvent, type VcsTargetBranchChangedPayload } from '@cherrystudio/plugin-vcs/contract'
 
 import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import en from '../../locales/en-us.json'
@@ -107,6 +108,9 @@ it('projects one workspace read into a badge and a GenUI action tied to the exac
   expect(summary.badge?.content?.elements).toContainEqual(
     expect.objectContaining({ type: 'Text', props: expect.objectContaining({ text: '#42' }) })
   )
+  expect(summary.badge?.content?.elements.filter((node) => node.type === 'Icon')).toMatchObject([
+    { props: { symbol: 'pull-request', tone: 'success' } }
+  ])
   const button = summary.summary?.elements.find((node) => node.type === 'Button')
   expect(button?.props).toMatchObject({ actionRef: summary.actions[0].ref })
   expect(summary.actions[0].target).toEqual(selected)
@@ -121,16 +125,80 @@ it('projects one workspace read into a badge and a GenUI action tied to the exac
     expect.objectContaining({ text: '#42' }),
     expect.objectContaining({ text: en['pr.checks.state.failure'] })
   ])
-  expect(summary.summary?.elements.find((node) => node.type === 'Icon')?.props).toMatchObject({ tone: 'error' })
+  expect(summary.summary?.elements.filter((node) => node.type === 'Icon')).toMatchObject([
+    { props: { symbol: 'pull-request', tone: 'success' } },
+    { props: { name: 'error', tone: 'error' } }
+  ])
   pass()
   const next = await surfaces.read({ ...scope, locale: 'zh-cn' }, signal)
   expect(next.badge?.tone).toBe('success')
-  expect(next.actions[0]).toEqual(summary.actions[0])
+  expect(next.badge?.content?.elements.filter((node) => node.type === 'Icon')).toMatchObject([
+    { props: { symbol: 'pull-request', tone: 'success' } }
+  ])
+  expect(next.actions[0]).toEqual({
+    ...summary.actions[0],
+    tab: { ...summary.actions[0].tab, label: '#42 · ' + zh['inbox.state_filter.OPEN'] }
+  })
   expect(next.header).toBeUndefined()
   expect(next.summary?.elements).toContainEqual(
     expect.objectContaining({ type: 'Text', props: expect.objectContaining({ text: zh['pr.checks.state.success'] }) })
   )
 })
+
+it('opens the numbered pull request when the badge also counts another saved review', async () => {
+  const { bound, surfaces, getRepoPullRequestDetail, detail } = fixture()
+  bound.mockResolvedValue([{ ...repo, number: 41 }])
+  getRepoPullRequestDetail.mockResolvedValue({ ...detail, number: 41 })
+  const result = await surfaces.read(scope, signal, {
+    signal,
+    changed: vi.fn(),
+    demand: ['badge'],
+    supportsBadgeAction: true
+  })
+  expect(result.badge?.label).toBe('#42 · 2 checks failed · +1')
+  expect(result.badge?.content?.elements.filter((node) => node.type === 'Text').map((node) => node.props.text)).toEqual(
+    ['#42', '+1']
+  )
+  expect(result.actions.find(({ ref }) => ref === result.badge?.actionRef)).toMatchObject({
+    route: 'detail',
+    target: selected
+  })
+  expect((await surfaces.read(scope, signal)).badge).not.toHaveProperty('actionRef')
+})
+
+it.each([
+  [{ mergeStateStatus: 'BLOCKED' }, '进行中', 'pull-request', 'success'],
+  [{ mergeStateStatus: 'DIRTY' }, '存在冲突', 'pull-request', 'error'],
+  [{ mergeable: 'CONFLICTING' }, '存在冲突', 'pull-request', 'error'],
+  [{ isInMergeQueue: true }, '排队中', 'pull-request', 'warning'],
+  [{ isDraft: true, mergeable: 'CONFLICTING' }, '草稿', 'git-pull-request-draft', 'muted'],
+  [{ state: 'CLOSED', isDraft: true }, '已关闭', 'git-pull-request-closed', 'error'],
+  [{ state: 'MERGED', isInMergeQueue: true }, '已合并', 'git-merge', 'done']
+] as const)(
+  'shows %j consistently in the badge and selected page tab independently of checks',
+  async (overrides, state, symbol, tone) => {
+    const { surfaces, bound, detail } = fixture(null)
+    bound.mockResolvedValue([{ ...repo, number: 42 }])
+    Object.assign(detail, { state: 'OPEN', isDraft: false, checks: [{ normalizedState: 'PENDING' }], ...overrides })
+    const current = { ...scope, locale: 'zh-cn' }
+    const reading = await surfaces.read(current, signal, {
+      signal,
+      changed: vi.fn(),
+      demand: ['badge'],
+      supportsBadgeAction: true
+    })
+    expect(reading.badge?.icon).toEqual({ symbol, tone })
+    expect(reading.badge?.label).toContain(zh['pr.checks.state.pending'])
+    expect(reading.badge?.content?.elements.filter((node) => node.type === 'Icon')).toHaveLength(0)
+    const detailActions = reading.actions.filter((item) => item.route === 'detail')
+    expect(detailActions).toHaveLength(1)
+    expect(detailActions[0]).toMatchObject({
+      ref: reading.badge?.actionRef,
+      tab: { label: '#42 · ' + state, icon: { symbol, tone } }
+    })
+  }
+)
+
 it('offers creation on an empty branch without treating a saved review as the current PR', async () => {
   const { workspace, bound, surfaces } = fixture(null)
   bound.mockResolvedValue([{ ...repo, number: 42 }])
@@ -275,7 +343,12 @@ it('keeps a failed rollup visible when every fetched check on a saved PR passed'
     tone: 'error',
     label: '#42 · ' + en['details.pr.checks_failed'].replace('{{count}}', '1')
   })
-  expect(reading.summary?.elements.find((node) => node.type === 'Icon')?.props).toMatchObject({ tone: 'error' })
+  expect(reading.summary?.elements).toContainEqual(
+    expect.objectContaining({
+      type: 'Icon',
+      props: expect.objectContaining({ name: 'error', tone: 'error' })
+    })
+  )
   expect(reading.summary?.elements.find((node) => node.type === 'Button')?.props.label).toContain(
     en['pr.checks.state.failure']
   )
@@ -935,4 +1008,28 @@ it.each(['inbox', 'issues'])('allows only the CLI setup link while signed out on
   expect(action.preview).toBe('https://cli.github.com/')
   if (action.kind !== 'command') throw new Error('Expected confirmation')
   await expect(action.run(signal)).resolves.toMatchObject({ window: { kind: 'link', url: action.preview } })
+})
+
+it('refreshes workspace surfaces on manual target branch changes but ignores inferred hints to avoid loops', () => {
+  const { surfaces } = fixture()
+  const view = { scope }
+  const matchEvent = (payload: VcsTargetBranchChangedPayload) =>
+    surfaces.shouldRefresh!(view, (event, predicate) => {
+      if (event !== vcsTargetBranchChangedEvent) return false
+      return predicate ? predicate(payload as never) : true
+    })
+
+  const basePayload: VcsTargetBranchChangedPayload = {
+    workspacePath: '/repo',
+    sessionId: 's',
+    target: {
+      ref: 'refs/remotes/origin/release',
+      branchName: 'release',
+      kind: 'remote',
+      remoteName: 'origin'
+    }
+  }
+  expect(matchEvent({ ...basePayload, source: 'manual' })).toBe(true)
+  expect(matchEvent(basePayload)).toBe(true)
+  expect(matchEvent({ ...basePayload, source: 'inferred' })).toBe(false)
 })

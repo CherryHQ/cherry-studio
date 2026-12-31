@@ -401,6 +401,7 @@
   "pr.state.closed": "Zamknięty",
   "pr.state.draft": "WERSJA ROBOCZA",
   "pr.state.merged": "Scalony",
+  "pr.state.queued": "W kolejce",
   "pr.tabs.artifacts": "Artefakty",
   "pr.tabs.checks": "Kontrole",
   "pr.tabs.overview": "Przegląd ogólny",

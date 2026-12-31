@@ -66,6 +66,7 @@ export function useMessageListAdapterCapabilities({
     topicId,
     exportMessages: exportActions.exportMessages,
     messages,
+    multiModelMessageStyle: renderConfig.multiModelMessageStyle,
     partsByMessageId,
     deleteMessage,
     canDeleteMessage,

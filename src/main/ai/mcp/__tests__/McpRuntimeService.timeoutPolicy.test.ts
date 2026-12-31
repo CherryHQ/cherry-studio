@@ -205,4 +205,27 @@ describe('McpRuntimeService.callTool timeout policy', () => {
     await rejection
     await client.close()
   })
+
+  it('honors explicit timeoutOverride instead of the per-server timeout policy', async () => {
+    getByIdMock.mockReturnValue(serverWith({ timeout: 1, longRunning: false }))
+    const client = await connectRealClient(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 2_000))
+      return { content: [{ type: 'text', text: 'completed with override' }] }
+    })
+    const service = new McpRuntimeService()
+    vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue(client)
+
+    const call = service.callTool({
+      serverId: 'srv',
+      name: 'slow-tool',
+      args: {},
+      timeoutOverride: { timeoutMs: 5_000, resetTimeoutOnProgress: true, maxTotalTimeoutMs: 5_000 }
+    })
+    const completion = expect(call).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'completed with override' }]
+    })
+    await vi.advanceTimersByTimeAsync(2_000)
+    await completion
+    await client.close()
+  })
 })

@@ -63,7 +63,9 @@ interface SelectionAgentComposeBarProps {
   sending: boolean
   /** A send failure shown under the input, e.g. a workspace that no longer exists. */
   error: string | null
-  onSend: (draft: ComposerSerializedDraft) => void
+  /** The send failed because no Cherry Assistant is active. */
+  assistantMissing: boolean
+  onSend: (draft: ComposerSerializedDraft, options: { addAssistant: boolean }) => void
 }
 
 /** The compose bar shown before the session exists: the quoted selection, an instruction, and where to run it. */
@@ -75,6 +77,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
   onTextChange,
   sending,
   error,
+  assistantMissing,
   onSend
 }) => {
   const { t } = useTranslation()
@@ -83,19 +86,21 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
   const [enableSpellCheck] = usePreference('app.spell_check.enabled')
   const [storedSendShortcut] = usePreference('chat.input.send_message_shortcut')
   const [hasQuote, setHasQuote] = useState(Boolean(selectedText))
-  const focusedRef = useRef(false)
-  const focusOnce = useCallback((actions: ComposerSurfaceActions) => {
-    if (focusedRef.current) return
-    focusedRef.current = true
-    actions.focus('end')
+  const composerRef = useRef<ComposerSurfaceActions | null>(null)
+  const addBackRef = useRef<HTMLButtonElement>(null)
+  const handleActionsChange = useCallback((actions: ComposerSurfaceActions) => {
+    const isFirst = !composerRef.current
+    composerRef.current = actions
+    if (isFirst) actions.focus('end')
   }, [])
 
   const agents = useSelectionAgents([target.agentId])
   const agent = target.agentId
     ? agents?.find((candidate) => candidate.id === target.agentId)
     : agents?.find((candidate) => candidate.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT)
-  // A missing Cherry Assistant is recreated on send, so only a bound agent can be unavailable here.
-  const issue = !agents || (!target.agentId && !agent) ? null : getSelectionAgentIssue(agent)
+  // A missing Cherry Assistant can be added back from here, so only a bound agent can be unavailable.
+  const needsAssistant = !target.agentId && (agents ? !agent : assistantMissing)
+  const issue = !agents || needsAssistant ? null : getSelectionAgentIssue(agent)
   const binary = useClaudeCodeBinary(agent?.type === 'claude-code')
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces')
   useDataChange('/agent-workspaces', () => void refetchWorkspaces())
@@ -103,9 +108,16 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
   const workspace = workspaceId ? workspaces?.find((candidate) => candidate.id === workspaceId) : undefined
   const workspaceUnavailable = Boolean(workspaceId && workspaces && !workspace)
 
+  const withQuote = (draft: ComposerSerializedDraft) =>
+    hasQuote ? prependQuoteToken(draft, createQuoteToken(selectedText, t('selection.action.builtin.quote'))) : draft
+  const handleAddBackAndSend = () => {
+    const draft = composerRef.current?.getDraft()
+    if (draft) onSend(withQuote(draft), { addAssistant: true })
+  }
   const handleSendDraft = (draft: ComposerSerializedDraft) => {
-    if (!hasQuote) return onSend(draft)
-    onSend(prependQuoteToken(draft, createQuoteToken(selectedText, t('selection.action.builtin.quote'))))
+    if (!needsAssistant) return onSend(withQuote(draft), { addAssistant: false })
+    // Enter alone is no consent to add the agent. The composer keeps focus until this event is over.
+    setTimeout(() => addBackRef.current?.focus())
   }
   const selectionLines = selectedText.trim().split('\n').length
   const selectionSize =
@@ -118,6 +130,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
     : workspaceUnavailable
       ? t('selection.agent.workspace_unavailable_hint')
       : undefined
+  const sendDisabled = sending || binary.blocked || Boolean(blockedReason)
 
   const controls = (
     <div className="flex min-w-0 items-center gap-1">
@@ -139,7 +152,10 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
             <Bot className="size-3.5 text-muted-foreground" />
           )
         }
-        label={agent?.name ?? t('chat.default.name')}
+        label={
+          needsAssistant ? t('agent.builtin.cherry_assistant.add_back.title') : (agent?.name ?? t('chat.default.name'))
+        }
+        muted={needsAssistant}
         unavailable={Boolean(issue)}
       />
       <SelectionTargetLabel
@@ -195,7 +211,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           onTokensChange={() => undefined}
           placeholder={t('selection.agent.compose_placeholder')}
           sendMessageShortcut={resolveSendShortcut(storedSendShortcut)}
-          sendDisabled={sending || binary.blocked || Boolean(blockedReason)}
+          sendDisabled={sendDisabled}
           sendBlockedReason={blockedReason}
           isLoading={false}
           onSendDraft={handleSendDraft}
@@ -212,9 +228,29 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           fontSize={fontSize + 4}
           narrowMode={false}
           embedded
-          onActionsChange={focusOnce}
+          onActionsChange={handleActionsChange}
           renderLeftControls={() => controls}
-          sendAccessory={<span className="text-xs text-muted-foreground">{t('selection.agent.saved_hint')}</span>}
+          sendAccessory={
+            !needsAssistant && <span className="text-xs text-muted-foreground">{t('selection.agent.saved_hint')}</span>
+          }
+          renderPrimaryAction={
+            needsAssistant
+              ? () => (
+                  <Button
+                    ref={addBackRef}
+                    type="button"
+                    variant="emphasis"
+                    size="sm"
+                    loading={sending}
+                    disabled={sendDisabled}
+                    // The Enter that moved focus here may still be held down.
+                    onKeyDown={(event) => event.repeat && event.preventDefault()}
+                    onClick={handleAddBackAndSend}>
+                    {t('agent.builtin.cherry_assistant.add_back.send')}
+                  </Button>
+                )
+              : undefined
+          }
         />
         {error ? (
           <div className="px-4 pb-3 text-xs text-error">{error}</div>
@@ -229,11 +265,12 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
 interface SelectionTargetLabelProps {
   icon: ReactNode
   label: string
+  muted?: boolean
   unavailable: boolean
 }
 
 /** Shows where the instruction goes; a click opens the selection settings, where it is changed. */
-const SelectionTargetLabel: FC<SelectionTargetLabelProps> = ({ icon, label, unavailable }) => {
+const SelectionTargetLabel: FC<SelectionTargetLabelProps> = ({ icon, label, muted, unavailable }) => {
   const { t } = useTranslation()
   return (
     <Tooltip content={t('selection.agent.change_in_settings')} delay={300} asChild>
@@ -241,7 +278,11 @@ const SelectionTargetLabel: FC<SelectionTargetLabelProps> = ({ icon, label, unav
         type="button"
         variant="ghost"
         size="sm"
-        className={cn('max-w-48 px-2 font-normal shadow-none', unavailable && 'text-warning hover:text-warning')}
+        className={cn(
+          'px-2 font-normal shadow-none',
+          muted ? 'min-w-0 text-muted-foreground' : 'max-w-48',
+          unavailable && 'text-warning hover:text-warning'
+        )}
         onClick={() => openSettingsTab(SELECTION_SETTINGS_PATH)}>
         {icon}
         <span className="truncate">{label}</span>

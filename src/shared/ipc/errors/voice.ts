@@ -6,6 +6,7 @@ export const voiceErrorCodes = {
   recording_failed: 'VOICE_RECORDING_FAILED',
   unsupported: 'VOICE_UNSUPPORTED',
   asset_required: 'VOICE_ASSET_REQUIRED',
+  locale_limit_reached: 'VOICE_LOCALE_LIMIT_REACHED',
   model_required: 'VOICE_MODEL_REQUIRED',
   download_failed: 'VOICE_DOWNLOAD_FAILED',
   model_load_failed: 'VOICE_MODEL_LOAD_FAILED',

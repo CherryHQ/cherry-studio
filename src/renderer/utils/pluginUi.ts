@@ -3,7 +3,7 @@ import type { ComponentType } from 'react'
 import type { Disposable, ExecutionProfile, SettingsFieldSchema } from '@cherrystudio/plugin-sdk'
 import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
 import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
-import type { SlotContributionBase, LaunchpadSlot, SettingsLabels } from '@cherrystudio/protocol/domain/plugin-slots'
+import type { SlotContributionBase, LaunchpadSlot, SettingsLabels } from '@cherrystudio/protocol/plugin/surfaces'
 import type { DeclarativeOptionsSchema, MenuContributionDescriptor, MenuId } from '@cherrystudio/protocol/ui/menu'
 import type { ExtensionPoint, ExtensionPolicy } from '@renderer/types/plugin'
 
