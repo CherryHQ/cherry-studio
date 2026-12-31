@@ -760,20 +760,23 @@ describe('privacyRedactionFeature', () => {
   const person = { start: 0, end: 5, value: 'Alice', label: 'private_person', score: 0.95 }
 
   it('preserves text positions around empty inputs and valid empty L3 results', async () => {
-    detectEntities.mockResolvedValue([[], [person]])
+    detectEntities.mockResolvedValue({ entitiesByText: [[], [person]], skippedIndices: [], timedOut: false })
     const result = await redactionService.redactTextsSafe(['Hi', ' ', 'Alice'], 'valid', strictSettings)
     expect(result.degraded).toBe(false)
     expect(result.results.map((item) => item.redactedText)).toEqual(['Hi', ' ', '[CS_PERSON_1]'])
   })
 
   it.each([
-    { invalid: 'missing item', batch: [[person]] },
-    { invalid: 'extra item', batch: [[person], [], []] },
-    { invalid: 'null item', batch: [[person], null] },
-    { invalid: 'wrong value', batch: [[{ ...person, value: 'Other' }], []] },
-    { invalid: 'out-of-bounds offset', batch: [[{ ...person, end: 6 }], []] },
-    { invalid: 'unknown label', batch: [[{ ...person, label: 'unknown' }], []] },
-    { invalid: 'non-finite score', batch: [[{ ...person, score: NaN }], []] }
+    { invalid: 'missing item', batch: { entitiesByText: [[person]] } },
+    { invalid: 'extra item', batch: { entitiesByText: [[person], [], []] } },
+    { invalid: 'null item', batch: { entitiesByText: [[person], null] } },
+    { invalid: 'wrong value', batch: { entitiesByText: [[{ ...person, value: 'Other' }], []] } },
+    { invalid: 'out-of-bounds offset', batch: { entitiesByText: [[{ ...person, end: 6 }], []] } },
+    { invalid: 'unknown label', batch: { entitiesByText: [[{ ...person, label: 'unknown' }], []] } },
+    { invalid: 'non-finite score', batch: { entitiesByText: [[{ ...person, score: NaN }], []] } },
+    { invalid: 'out-of-range skippedIndices', batch: { entitiesByText: [[person], []], skippedIndices: [2] } },
+    { invalid: 'duplicate skippedIndices', batch: { entitiesByText: [[person], []], skippedIndices: [0, 0] } },
+    { invalid: 'non-boolean timedOut', batch: { entitiesByText: [[person], []], timedOut: 'yes' } }
   ])('rejects a malformed L3 batch ($invalid) without applying partial results', async ({ batch }) => {
     detectEntities.mockResolvedValue(batch)
     const texts = ['Alice', ' ', 'alice@example.com']
@@ -786,32 +789,124 @@ describe('privacyRedactionFeature', () => {
   })
 
   it('masks a short PIN classified as a secret while ignoring unrelated short numbers', async () => {
-    detectEntities.mockResolvedValueOnce([
-      [
-        { start: 4, end: 8, value: '4928', label: 'common_secret', score: 0.98 },
-        { start: 14, end: 18, value: '2026', label: 'private_date', score: 0.98 }
+    detectEntities.mockResolvedValueOnce({
+      entitiesByText: [
+        [
+          { start: 4, end: 8, value: '4928', label: 'common_secret', score: 0.98 },
+          { start: 14, end: 18, value: '2026', label: 'private_date', score: 0.98 }
+        ]
       ]
-    ])
+    })
     const result = await redactionService.redactTextsSafe(['PIN 4928 year 2026'], 'pin', strictSettings)
     expect(result.results[0].redactedText).toBe('PIN [CS_TOKEN_1] year 2026')
+  })
+
+  it('isolates an oversized system prompt while still running L3 on short user text and L1/L2 everywhere', async () => {
+    const oversizedSystem = `system secret alice@example.com ${'x'.repeat(22_000)}`
+    const userText = '我叫陈康 你复述一遍'
+    const nameStart = userText.indexOf('陈康')
+    detectEntities.mockImplementation(async (texts: string[]) => {
+      expect(texts).toEqual([userText])
+      return {
+        entitiesByText: [
+          [{ start: nameStart, end: nameStart + 2, value: '陈康', label: 'private_person', score: 0.95 }]
+        ],
+        skippedIndices: [],
+        timedOut: false
+      }
+    })
+    const params: LanguageModelV3CallOptions = {
+      prompt: [
+        { role: 'system', content: oversizedSystem },
+        { role: 'user', content: [{ type: 'text', text: userText }] }
+      ]
+    }
+    const middleware = createPrivacyRedactionMiddleware(
+      { ...baseContext, requestId: 'req-oversized-1', sessionId: 'topic-oversized-1' },
+      () => l3Settings
+    )
+    const transformed = await middleware.transformParams!({ params } as never)
+    const promptStr = JSON.stringify(transformed.prompt)
+    expect(promptStr).toContain('[CS_EMAIL_1]')
+    expect(promptStr).toContain('[CS_PERSON_1]')
+    expect(promptStr).not.toContain('alice@example.com')
+    expect(promptStr).not.toContain('陈康')
+
+    await middleware.wrapGenerate!({ params: transformed, doGenerate: async () => ({ content: [] }) } as never)
+    expect(mockAuditEnqueue.mock.calls.at(-1)?.[0]).toMatchObject({
+      status: 'degraded',
+      degradedReason: 'model_failed'
+    })
+    expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain('陈康')
+
+    const strict = createPrivacyRedactionMiddleware(
+      { ...baseContext, requestId: 'req-oversized-2', sessionId: 'topic-oversized-2' },
+      () => strictSettings
+    )
+    await expect(strict.transformParams!({ params } as never)).rejects.toThrow(RedactionBlockedError)
+  })
+
+  it('orders user messages newest-first ahead of tool and system text and preserves partial L3 results on timeout', async () => {
+    const params: LanguageModelV3CallOptions = {
+      prompt: [
+        { role: 'system', content: 'sys prompt' },
+        { role: 'user', content: [{ type: 'text', text: 'older user' }] },
+        { role: 'assistant', content: [{ type: 'text', text: 'assistant reply' }] },
+        { role: 'user', content: [{ type: 'text', text: 'latest Alice' }] }
+      ]
+    }
+    const aliceStart = 'latest Alice'.indexOf('Alice')
+    detectEntities.mockImplementation(async (texts: string[]) => {
+      expect(texts).toEqual(['latest Alice', 'older user', 'assistant reply', 'sys prompt'])
+      return {
+        entitiesByText: [
+          [{ start: aliceStart, end: aliceStart + 5, value: 'Alice', label: 'private_person', score: 0.96 }],
+          [],
+          [],
+          []
+        ],
+        skippedIndices: [1, 2, 3],
+        timedOut: true
+      }
+    })
+    const middleware = createPrivacyRedactionMiddleware(
+      { ...baseContext, requestId: 'req-prio-1', sessionId: 'topic-prio-1' },
+      () => l3Settings
+    )
+    const transformed = await middleware.transformParams!({ params } as never)
+    expect(JSON.stringify(transformed.prompt)).toContain('latest [CS_PERSON_1]')
+    expect(JSON.stringify(transformed.prompt)).not.toContain('Alice')
+    await middleware.wrapGenerate!({ params: transformed, doGenerate: async () => ({ content: [] }) } as never)
+    expect(mockAuditEnqueue.mock.calls.at(-1)?.[0]).toMatchObject({
+      status: 'degraded',
+      degradedReason: 'model_timeout'
+    })
+
+    const strict = createPrivacyRedactionMiddleware(
+      { ...baseContext, requestId: 'req-prio-2', sessionId: 'topic-prio-2' },
+      () => strictSettings
+    )
+    await expect(strict.transformParams!({ params } as never)).rejects.toThrow(RedactionBlockedError)
   })
 
   it('integrates L3 local NER hits and prefers L1/L2 on overlaps', async () => {
     const text = 'Contact 张三 at alice@example.com'
     const start = text.indexOf('张三')
-    detectEntities.mockResolvedValueOnce([
-      [
-        { start, end: start + 1, value: '张', label: 'private_person', score: 0.99 },
-        { start, end: start + 2, value: '张三', label: 'private_person', score: 0.93 },
-        {
-          start: text.indexOf('alice@example.com'),
-          end: text.length,
-          value: 'alice@example.com',
-          label: 'email',
-          score: 0.95
-        }
+    detectEntities.mockResolvedValueOnce({
+      entitiesByText: [
+        [
+          { start, end: start + 1, value: '张', label: 'private_person', score: 0.99 },
+          { start, end: start + 2, value: '张三', label: 'private_person', score: 0.93 },
+          {
+            start: text.indexOf('alice@example.com'),
+            end: text.length,
+            value: 'alice@example.com',
+            label: 'email',
+            score: 0.95
+          }
+        ]
       ]
-    ])
+    })
 
     const middleware = createPrivacyRedactionMiddleware(
       { ...baseContext, requestId: 'req-l3-1', sessionId: 'topic-l3-1' },
