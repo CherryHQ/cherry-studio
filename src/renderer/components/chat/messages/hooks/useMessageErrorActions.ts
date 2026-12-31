@@ -9,18 +9,16 @@ import type { AppErrorContext } from '@shared/types/appError'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 
 import type { MessageListItem } from '../types'
-import { getMessageListItemModel } from '../utils/messageListItem'
+import { getMessageAttemptKey, getMessageListItemModel } from '../utils/messageListItem'
 
 const logger = loggerService.withContext('MessageErrorActions')
 export const MESSAGE_FAULT_LIMIT = 50
 const messageFaults = new Map<string, AppErrorContext>()
 
-function persistedAttemptTime(message: { createdAt: string; persistedAt?: string }): string | undefined {
-  for (const candidate of [message.persistedAt, message.createdAt]) {
-    if (!candidate || Number.isNaN(Date.parse(candidate))) continue
-    return new Date(candidate).toISOString()
-  }
-  return undefined
+/** When the reply failed; rows without runtime timing only know when they were created. */
+function failureTime(message: Pick<MessageListItem, 'createdAt' | 'stats'>): string | undefined {
+  const time = new Date(message.stats?.runtimeTiming?.completedAt ?? message.createdAt)
+  return Number.isNaN(time.getTime()) ? undefined : time.toISOString()
 }
 
 function messageFaultKey(
@@ -32,6 +30,7 @@ function messageFaultKey(
         readonly message?: string | null
         readonly statusCode?: number | null
         readonly responseBody?: unknown
+        readonly traceAttemptId?: unknown
       }
     | undefined
 ): string {
@@ -39,7 +38,7 @@ function messageFaultKey(
   return [
     message.id,
     partId,
-    message.persistedAt ?? '',
+    getMessageAttemptKey(message, error?.traceAttemptId),
     error?.name ?? '',
     error?.message ?? '',
     error?.statusCode ?? '',
@@ -89,7 +88,7 @@ export function useMessageErrorActions(options: MessageErrorActionOptions): Mess
     async (input) => {
       const { showErrorDetailPopup } = await import('@renderer/components/ErrorDetailModal')
       const model = getMessageListItemModel(input.message)
-      const occurredAt = persistedAttemptTime(input.message)
+      const occurredAt = failureTime(input.message)
       const message = input.error?.message || input.localizedErrorMessage || ''
       const subject = getDoctorSubject(input.message)
       const faultKey = messageFaultKey(input.message, input.partId, input.error)
