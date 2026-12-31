@@ -167,6 +167,17 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → Anthropic:** `https://api.oaklm.com/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `glm-5.3`. See [all models and prices](https://oaklm.com/models).
 
+## Using SpicyAPI as a Custom AI Service Provider
+
+[SpicyAPI](https://spicyapi.ai/) is a unified pay-as-you-go gateway that provides OpenAI-compatible endpoints across multiple model makers.
+
+1.  **Get an API Key:** Sign in at [spicyapi.ai/console/keys](https://spicyapi.ai/console/keys) and create an API key (prefix `sk-spicy-`).
+2.  **Add SpicyAPI in Cherry Studio:**
+    *   **Provider Name:** `SpicyAPI`
+    *   **API Key:** Paste your SpicyAPI API key.
+    *   **Endpoint settings → OpenAI:** `https://api.spicyapi.ai/v1`
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models` (chat models end in `/chat`), or add IDs manually such as `deepseek/v4.1-flash/chat`, `openai/gpt-6.2-sol/chat`, or `anthropic/claude-sonnet-5.5/chat`. See the full catalog and documentation at [https://spicyapi.ai/models](https://spicyapi.ai/models) and [https://docs.spicyapi.ai/docs/migrate-from-openai](https://docs.spicyapi.ai/docs/migrate-from-openai).
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
