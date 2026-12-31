@@ -17,6 +17,9 @@ Issue #19320 的两项需求相互冲突：Agent 必须能立即（包括离线�
 将 `openpyxl` 及其纯 Python 依赖 `et-xmlfile` 随 Agent 的 Pyodide 运行时一同发布，使 `import openpyxl` 在无网络时也能工作。
 
 - 将固定版本的 wheel 打包进应用的 Pyodide 资源，并在用户代码运行前注册到 Pyodide 的包加载器。两个 wheel 都是纯 Python（`py3-none-any`），无需构建步骤。
+- 同时把 Pyodide 核心运行时也从应用资源本地提供。`pyodide.worker.ts:17-18` 通过 `PYODIDE_MODULE_URL` 动态导入，并用
+  `indexURL: PYODIDE_INDEX_URL` 初始化，两者都指向 `https://cdn.jsdelivr.net/pyodide/v0.28.0/full/`，因此在无网络时
+  运行时根本无法初始化，更谈不上注册 wheel。仅打包两个 wheel 无法满足 AC1。
 - 在 Pyodide worker 读取的同一位置固定版本号，并记录与之兼容的 Pyodide 版本，因为 Pyodide 升级可能改变兼容的版本组合。
 - 在 Agent 运行时诊断信息中展示已安装的 `openpyxl` 版本和 Pyodide 版本。
 - 保持托管环境只读：`micropip` 和用户安装不在本次范围内。缺失的包只报告托管依赖问题，不执行 `pip install`。
@@ -31,7 +34,7 @@ Issue #19320 的两项需求相互冲突：Agent 必须能立即（包括离线�
 
 ## Acceptance criteria
 
-- AC1 — 无网络的干净托管 Agent 运行时可以执行 `import openpyxl`、打开已有工作簿、修改单元格并保存为有效的 XLSX（verification: Electron）
+- AC1 — 无网络的干净托管 Agent 运行时从本地资源初始化 Pyodide，并可执行 `import openpyxl`、打开已有工作簿、修改单元格并保存为有效的 XLSX（verification: Electron）
 - AC2 — `openpyxl` 和 `et-xmlfile` 从打包的 wheel 加载，且 Pyodide worker 不为它们发起网络请求（verification: renderer）
 - AC3 — 运行时诊断信息显示 openpyxl 版本和 Pyodide 版本（verification: renderer）
 - AC4 — 缺失或损坏的打包 wheel 会报告托管依赖问题，且不执行任何安装命令（verification: renderer）
@@ -39,6 +42,7 @@ Issue #19320 的两项需求相互冲突：Agent 必须能立即（包括离线�
 
 ## Risks
 
+- 本地提供核心运行时会额外把 wasm、标准库与 lockfile 资源加入安装包，其体积变化大于两个 wheel，实现前必须先测量。
 - 打包会使应用体积增加约 openpyxl 与 et-xmlfile 的大小，实现前需要测量。
 - Pyodide 的加载器必须接受额外的本地 wheel 索引，同时不改变其他包的解析方式。实现前应验证此点，再确定方案。
 - 若 Pyodide 之后自带 openpyxl，应移除打包副本并改用 CDN 包，以避免两个版本并存。

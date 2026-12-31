@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-17-agent-python-openpyxl.md
-2026-11-17-agent-python-openpyxl.md: cd24dbad0a2440b576f8556523078e03e1a80633
-2026-11-17-agent-python-openpyxl.zh.md: 50273b5078b8c2ec0fe12d3b5c61cd060c952db8
+2026-11-17-agent-python-openpyxl.md: 16a75730bab8205fe5f53eed5cee0908f047f88d
+2026-11-17-agent-python-openpyxl.zh.md: 0893b97e63a5c87bde65dc4848d872cda379b0a6

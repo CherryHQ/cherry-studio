@@ -17,6 +17,10 @@ Two requirements in issue #19320 pull against each other. Agents must import `op
 Ship `openpyxl` and its pure-Python dependency `et-xmlfile` with the Agent Pyodide runtime so that `import openpyxl` works without network access.
 
 - Vendor the pinned wheels into the app's Pyodide assets and register them with Pyodide's package loader before user code runs. Both wheels are pure Python (`py3-none-any`), so no build step is needed.
+- Serve the Pyodide core runtime from app assets as well. `pyodide.worker.ts:17-18` imports `PYODIDE_MODULE_URL` and
+  initializes with `indexURL: PYODIDE_INDEX_URL`, both built from `https://cdn.jsdelivr.net/pyodide/v0.28.0/full/`, so a
+  runtime with no network cannot initialize at all, before any wheel is registered. Vendoring the two wheels alone
+  therefore cannot satisfy AC1.
 - Pin the versions in one place that the Pyodide worker reads. Record the Pyodide version next to them, since a Pyodide upgrade may change the compatible set.
 - Expose the installed `openpyxl` and Pyodide versions in the Agent runtime diagnostics.
 - Keep the managed environment read-only: `micropip` and user installs stay out of scope. A missing package reports the managed dependency and does not run `pip install`.
@@ -31,7 +35,7 @@ Scope excludes the XLSX artifact preview, which is already served by `packages/f
 
 ## Acceptance criteria
 
-- AC1 — A clean managed Agent runtime with no network can run `import openpyxl`, open an existing workbook, change a cell, and save a valid XLSX (verification: Electron)
+- AC1 — A clean managed Agent runtime with no network initializes Pyodide from local assets and can run `import openpyxl`, open an existing workbook, change a cell, and save a valid XLSX (verification: Electron)
 - AC2 — `openpyxl` and `et-xmlfile` load from the vendored wheels, and the Pyodide worker makes no network request for them (verification: renderer)
 - AC3 — Runtime diagnostics show the openpyxl version and the Pyodide version (verification: renderer)
 - AC4 — A missing or corrupt vendored wheel reports the managed dependency and runs no install command (verification: renderer)
@@ -39,6 +43,8 @@ Scope excludes the XLSX artifact preview, which is already served by `packages/f
 
 ## Risks
 
+- Serving the core runtime locally adds the wasm, stdlib and lockfile assets to the installer, which is a larger
+  bundle change than the two wheels. The size must be measured before implementation.
 - Vendoring adds about the size of openpyxl and et-xmlfile to the app bundle. The size must be measured before implementation.
 - Pyodide's loader must accept an extra local wheel index without changing how other packages resolve. The implementation should verify this before committing to the design.
 - If Pyodide later ships openpyxl, the vendored copy must be removed in favor of the CDN package to avoid two versions.
