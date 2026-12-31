@@ -255,8 +255,8 @@ describe('cherry-tools autonomy tools', () => {
     const tools = await listTools(createServer('agent_test', WORKSPACE_PATH, null))
     const cronSchema = tools.find((tool) => tool.name === 'cron')?.inputSchema
     const description = (cronSchema?.properties?.timeout_minutes as { description?: string } | undefined)?.description
-    // Pin the value the tool advertises so a change to the constant cannot silently pass here.
-    expect(DEFAULT_AGENT_TASK_TIMEOUT_MINUTES).toBe(2)
+    // The default has to outlive a short research task (#20177); pin the value so a change is deliberate.
+    expect(DEFAULT_AGENT_TASK_TIMEOUT_MINUTES).toBe(30)
     expect(description).toContain(`Default is ${DEFAULT_AGENT_TASK_TIMEOUT_MINUTES} on add`)
   })
 

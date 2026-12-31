@@ -2,6 +2,7 @@ import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from '@data/services/agentTaskDefaults'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentTaskService as taskService } from '@data/services/AgentTaskService'
@@ -82,7 +83,7 @@ const CronInputSchema = z.strictObject({
       .min(0)
       .optional()
       .describe(
-        'Timeout in minutes before the task is aborted. Default is 2 on add; omit on update to keep the current timeout. Use 0 for no timeout.'
+        `Timeout in minutes before the task is aborted. Default is ${DEFAULT_AGENT_TASK_TIMEOUT_MINUTES} on add; omit on update to keep the current timeout. Use 0 for no timeout.`
       )
   ),
   reuse_session: z
