@@ -2632,4 +2632,241 @@ describe('McpTaskService', () => {
     expect(metaAfterNewer.fulfilledInputKeys).toBeNull()
     expect(metaAfterNewer.lastRemoteUpdatedAtMs).toBe(baseMs + 4_000)
   })
+
+  it('clears stale working statusMessage on fast-path and detached built-in generate_image completion', async () => {
+    const cacheWrites: Array<{
+      key: string
+      value: { progress: number; detail?: { status: string; statusMessage: string | null } }
+    }> = []
+    const h = createHarness(() => undefined)
+    await h.start()
+    MockApplicationUtils.setService('CacheService', {
+      setShared: (
+        key: string,
+        value: { progress: number; detail?: { status: string; statusMessage: string | null } }
+      ) => {
+        cacheWrites.push({ key, value })
+      }
+    })
+
+    const makeInMemoryPair = async (delayMs: number) => {
+      const store = new InMemoryTaskStore()
+      const serverExt = new TasksServerExtension(store)
+      const clientExt = new TasksClientExtension()
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      const serverHandle = serveStdio(
+        () => {
+          const server = new McpServer({ name: 'image-generation', version: '1.0.0' }, { extensions: [serverExt] })
+          server.registerTool('generate_image', { inputSchema: z.object({}) }, async (_args, ctx) =>
+            serverExt.runAsTaskIfSupported(
+              ctx,
+              { pollIntervalMs: 1_000, ttlMs: 30_000, statusMessage: 'Generating image...' },
+              async () => {
+                await new Promise((resolve) => setTimeout(resolve, delayMs))
+                return { content: [{ type: 'text', text: 'Generated 1 image' }] }
+              }
+            )
+          )
+          return server
+        },
+        { transport: serverTransport, legacy: 'reject' }
+      )
+      const client = new Client(
+        { name: 'pi-in-memory', version: '1.0.0' },
+        { extensions: [clientExt], versionNegotiation: { mode: { pin: '2026-07-28' } } }
+      )
+      await client.connect(clientTransport)
+      onTestFinished(async () => {
+        await client.close().catch(() => undefined)
+        await serverHandle.close().catch(() => undefined)
+        store.close()
+      })
+      const outcome = await clientExt.callTool({ name: 'generate_image', arguments: {} })
+      if (outcome.kind !== 'task') throw new Error('Expected task outcome')
+      return { clientExt, initialTask: outcome.task }
+    }
+
+    // Fast path
+    const fast = await makeInMemoryPair(20)
+    const fastResult = await h.service.coordinateInMemoryTask({
+      identity: { id: 'image-generation', name: 'Image Generation', serverKey: 'internal:img:1' },
+      client: fast.clientExt,
+      toolName: 'generate_image',
+      initialTask: fast.initialTask,
+      fastPathMs: 3_000,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-img-fast', topicId: 't-img-fast' }
+    })
+    expect(fastResult.content[0]).toMatchObject({ type: 'text', text: 'Generated 1 image' })
+    const fastJob = dbh.db
+      .select()
+      .from(jobTable)
+      .where(eq(jobTable.idempotencyKey, `mcp-task:image-generation:internal:img:1:${fast.initialTask.taskId}`))
+      .get()!
+    expect(extractMcpTaskJobMetadata(fastJob).statusMessage).toBeNull()
+    expect(await h.service.getTask(fastJob.id)).toMatchObject({ status: 'completed', statusMessage: null })
+    expect(cacheWrites.filter((entry) => entry.key.endsWith(fastJob.id)).at(-1)?.value).toEqual({
+      progress: 0,
+      detail: { status: 'completed', statusMessage: null }
+    })
+
+    // Detached path
+    const slow = await makeInMemoryPair(120)
+    const detached = await h.service.coordinateInMemoryTask({
+      identity: { id: 'image-generation', name: 'Image Generation', serverKey: 'internal:img:1' },
+      client: slow.clientExt,
+      toolName: 'generate_image',
+      initialTask: slow.initialTask,
+      fastPathMs: 10,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-img-slow', topicId: 't-img-slow' }
+    })
+    const { mcpTask } = JSON.parse((detached.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+    await vi.waitFor(
+      () => {
+        const row = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()
+        expect(row?.status).toBe('completed')
+      },
+      { timeout: 3_000 }
+    )
+    const slowJob = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    expect(extractMcpTaskJobMetadata(slowJob).statusMessage).toBeNull()
+    expect(await h.service.getTask(slowJob.id)).toMatchObject({ status: 'completed', statusMessage: null })
+    expect(cacheWrites.filter((entry) => entry.key.endsWith(slowJob.id)).at(-1)?.value).toEqual({
+      progress: 0,
+      detail: { status: 'completed', statusMessage: null }
+    })
+    expect(h.deliveries).toHaveLength(1)
+    expect(h.deliveries[0].content).not.toContain('Generating image...')
+    expect(h.deliveries[0].content).not.toContain('statusMessage=')
+  })
+
+  it('drops unchanged working statusMessage on external completed/cancelled and preserves new terminal summary or validation error', async () => {
+    const remoteIds: Record<string, string> = {}
+    const h = createHarness((server, tasks) => {
+      server.registerTool('ext_job', { inputSchema: z.object({ tag: z.string() }) }, async ({ tag }, ctx) => {
+        const { result, handle } = await tasks.createTask(ctx, {
+          pollIntervalMs: 60_000,
+          ttlMs: 60_000,
+          statusMessage: 'Generating image...'
+        })
+        remoteIds[tag] = handle.taskId
+        return result
+      })
+    })
+    await h.start()
+
+    const startDetached = async (tag: string) => {
+      const detached = await h.service.callToolWithTaskSupport({
+        serverId: 'srv-1',
+        name: 'ext_job',
+        args: { tag },
+        fastPathMs: 10,
+        interactionContext: { agentId: 'agent-1', sessionId: `sess-${tag}`, topicId: `t-${tag}` }
+      })
+      return JSON.parse((detached.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+    }
+
+    const nowIso = new Date().toISOString()
+
+    // 1. Completed with identical working statusMessage -> cleared to null.
+    const sameComplete = await startDetached('same-complete')
+    h.fireTaskUpdated({
+      taskId: remoteIds['same-complete'],
+      status: 'completed',
+      createdAt: nowIso,
+      lastUpdatedAt: nowIso,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Generating image...',
+      result: { content: [{ type: 'text', text: 'done' }] }
+    })
+    await vi.waitFor(() =>
+      expect(dbh.db.select().from(jobTable).where(eq(jobTable.id, sameComplete.mcpTask.taskId)).get()?.status).toBe(
+        'completed'
+      )
+    )
+    const sameCompleteRow = dbh.db.select().from(jobTable).where(eq(jobTable.id, sameComplete.mcpTask.taskId)).get()!
+    expect(extractMcpTaskJobMetadata(sameCompleteRow).statusMessage).toBeNull()
+    expect(await h.service.getTask(sameComplete.mcpTask.taskId)).toMatchObject({
+      status: 'completed',
+      statusMessage: null
+    })
+    const sameCompleteWake = h.deliveries.find((d) => d.receiverSessionId === 'sess-same-complete')!
+    expect(sameCompleteWake.content).not.toContain('Generating image...')
+
+    // 2. Cancelled with identical working statusMessage -> cleared to null, error message defaults cleanly.
+    const sameCancel = await startDetached('same-cancel')
+    h.fireTaskUpdated({
+      taskId: remoteIds['same-cancel'],
+      status: 'cancelled',
+      createdAt: nowIso,
+      lastUpdatedAt: nowIso,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Generating image...'
+    })
+    await vi.waitFor(() =>
+      expect(dbh.db.select().from(jobTable).where(eq(jobTable.id, sameCancel.mcpTask.taskId)).get()?.status).toBe(
+        'cancelled'
+      )
+    )
+    const sameCancelRow = dbh.db.select().from(jobTable).where(eq(jobTable.id, sameCancel.mcpTask.taskId)).get()!
+    expect(extractMcpTaskJobMetadata(sameCancelRow).statusMessage).toBeNull()
+    expect(sameCancelRow.error?.message).toBe('MCP task cancelled')
+    expect(await h.service.getTask(sameCancel.mcpTask.taskId)).toMatchObject({
+      status: 'cancelled',
+      statusMessage: null
+    })
+    const sameCancelWake = h.deliveries.find((d) => d.receiverSessionId === 'sess-same-cancel')!
+    expect(sameCancelWake.content).not.toContain('Generating image...')
+
+    // 3. Completed with a new terminal summary -> preserved.
+    const newSummary = await startDetached('new-summary')
+    h.fireTaskUpdated({
+      taskId: remoteIds['new-summary'],
+      status: 'completed',
+      createdAt: nowIso,
+      lastUpdatedAt: nowIso,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Done 10/10',
+      result: { content: [{ type: 'text', text: 'done' }] }
+    })
+    await vi.waitFor(() =>
+      expect(dbh.db.select().from(jobTable).where(eq(jobTable.id, newSummary.mcpTask.taskId)).get()?.status).toBe(
+        'completed'
+      )
+    )
+    const newSummaryRow = dbh.db.select().from(jobTable).where(eq(jobTable.id, newSummary.mcpTask.taskId)).get()!
+    expect(extractMcpTaskJobMetadata(newSummaryRow).statusMessage).toBe('Done 10/10')
+    expect(await h.service.getTask(newSummary.mcpTask.taskId)).toMatchObject({
+      status: 'completed',
+      statusMessage: 'Done 10/10'
+    })
+    const newSummaryWake = h.deliveries.find((d) => d.receiverSessionId === 'sess-new-summary')!
+    expect(newSummaryWake.content).toContain('Done 10/10')
+
+    // 4. Completed payload failing validation -> terminalStatus becomes failed with errorText as statusMessage.
+    const invalidPayload = await startDetached('invalid-payload')
+    h.validateAndClampTaskToolResult.mockRejectedValueOnce(new Error('Output schema mismatch'))
+    h.fireTaskUpdated({
+      taskId: remoteIds['invalid-payload'],
+      status: 'completed',
+      createdAt: nowIso,
+      lastUpdatedAt: nowIso,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Generating image...',
+      result: { content: [{ type: 'text', text: 'bad' }] }
+    })
+    await vi.waitFor(() =>
+      expect(dbh.db.select().from(jobTable).where(eq(jobTable.id, invalidPayload.mcpTask.taskId)).get()?.status).toBe(
+        'failed'
+      )
+    )
+    const invalidRow = dbh.db.select().from(jobTable).where(eq(jobTable.id, invalidPayload.mcpTask.taskId)).get()!
+    const invalidMeta = extractMcpTaskJobMetadata(invalidRow)
+    expect(invalidMeta.taskStatus).toBe('failed')
+    expect(invalidMeta.errorText).toBe('Output schema mismatch')
+    expect(invalidMeta.statusMessage).toBe('Output schema mismatch')
+  })
 })

@@ -2,14 +2,35 @@ import { type CallToolResult, ProtocolErrorCode, type ServerContext } from '@mod
 import {
   type CreateTaskOptions as SdkCreateTaskOptions,
   declaresTasksExtension,
-  InMemoryTaskStore,
+  type DetailedTask,
+  InMemoryTaskStore as SdkInMemoryTaskStore,
+  type TaskAccess,
   type TaskHandle,
   TasksExtension
 } from '@modelcontextprotocol/server/ext/tasks'
 
 type CreateTaskOptions = SdkCreateTaskOptions & { statusMessage?: string }
 
-export { InMemoryTaskStore }
+/**
+ * @quirk Clear stale in-progress statusMessage on completed/cancelled tasks in InMemoryTaskStore.get().
+ * @why @modelcontextprotocol/server@2.6.0 complete()/cancel() keep working statusMessage; only fail() overwrites it.
+ * @revisit Remove override once upstream @modelcontextprotocol/server clears statusMessage on complete/cancel.
+ */
+export class InMemoryTaskStore extends SdkInMemoryTaskStore {
+  override async get(taskId: string, access?: TaskAccess): Promise<DetailedTask | undefined> {
+    const task = await super.get(taskId, access)
+    if (!task || task.statusMessage === undefined) return task
+    if (task.status === 'completed') {
+      const { statusMessage: _statusMessage, ...rest } = task
+      return rest
+    }
+    if (task.status === 'cancelled') {
+      const { statusMessage: _statusMessage, ...rest } = task
+      return rest
+    }
+    return task
+  }
+}
 
 // Keep creation and snapshot reads bound to the same OAuth principal as SDK 2.6.0.
 function resolveTaskPrincipal(ctx: ServerContext): string | undefined {

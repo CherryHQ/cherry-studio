@@ -516,4 +516,111 @@ describe('SessionMcpConnectorsSection', () => {
       if (defaultQueryImpl) mockUseQuery.mockImplementation(defaultQueryImpl)
     }
   })
+
+  it.each([
+    {
+      name: 'completed with null statusMessage',
+      language: 'en-US',
+      status: 'completed' as const,
+      statusMessage: null,
+      expectedSubtitle: 'Completed'
+    },
+    {
+      name: 'completed with stale legacy statusMessage (en-US)',
+      language: 'en-US',
+      status: 'completed' as const,
+      statusMessage: 'Generating image...',
+      expectedSubtitle: 'Completed'
+    },
+    {
+      name: 'completed with stale legacy statusMessage (zh-CN)',
+      language: 'zh-CN',
+      status: 'completed' as const,
+      statusMessage: 'Generating image...',
+      expectedSubtitle: '已完成'
+    },
+    {
+      name: 'cancelled with stale legacy statusMessage (en-US)',
+      language: 'en-US',
+      status: 'cancelled' as const,
+      statusMessage: 'Generating image...',
+      expectedSubtitle: 'Cancelled'
+    },
+    {
+      name: 'failed with error message',
+      language: 'en-US',
+      status: 'failed' as const,
+      statusMessage: 'Quota exceeded',
+      expectedSubtitle: 'Quota exceeded'
+    }
+  ])(
+    'renders terminal connector subtitle correctly for $name',
+    async ({ language, status, statusMessage, expectedSubtitle }) => {
+      await i18n.changeLanguage(language)
+      const defaultQueryImpl = mockUseQuery.getMockImplementation()
+      let currentTasks: McpTaskSummary[] = [
+        makeSummary({
+          toolName: 'generate_image',
+          status: 'working',
+          statusMessage: 'Generating image...'
+        })
+      ]
+      const settledDetail: McpTaskDetail = {
+        ...makeSummary({
+          toolName: 'generate_image',
+          status,
+          statusMessage
+        }),
+        pendingInputRequests: null,
+        result: null,
+        errorText: status === 'failed' ? statusMessage : null
+      }
+
+      try {
+        mockUseQuery.mockImplementation((path: any) => {
+          if (path === '/mcp-tasks') {
+            return {
+              data: currentTasks,
+              isLoading: false,
+              isRefreshing: false,
+              error: undefined,
+              refetch: vi.fn(),
+              mutate: vi.fn()
+            }
+          }
+          return defaultQueryImpl ? defaultQueryImpl(path) : ({ data: undefined, isLoading: false } as any)
+        })
+        vi.spyOn(dataApiService, 'get').mockImplementation(async (path: string) =>
+          path === '/mcp-tasks/task-1' ? (settledDetail as any) : null
+        )
+
+        const { rerender } = render(
+          <SessionMcpActivityProvider sessionId="sess-1" agentId="agent-1">
+            <Harness />
+          </SessionMcpActivityProvider>
+        )
+
+        expect(screen.getByText('Generating image...')).toBeVisible()
+
+        currentTasks = []
+        rerender(
+          <SessionMcpActivityProvider sessionId="sess-1" agentId="agent-1">
+            <Harness />
+          </SessionMcpActivityProvider>
+        )
+
+        const mcpButton = screen.getByRole('button', { name: /MCP Connectors|MCP 连接器/ })
+        if (mcpButton.getAttribute('aria-expanded') === 'false') {
+          fireEvent.click(mcpButton)
+        }
+
+        await waitFor(() => {
+          expect(screen.getByText(expectedSubtitle)).toBeVisible()
+        })
+        expect(screen.queryByText('Generating image...')).not.toBeInTheDocument()
+      } finally {
+        if (defaultQueryImpl) mockUseQuery.mockImplementation(defaultQueryImpl)
+      }
+    }
+  )
 })

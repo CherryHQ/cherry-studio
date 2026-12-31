@@ -401,4 +401,76 @@ describe('2026-07-28 Tasks extension', () => {
       error: { code: ProtocolErrorCode.InternalError, message: 'sync boom' }
     })
   })
+
+  it('clears working statusMessage on completed and cancelled tasks while preserving failed error statusMessage', async () => {
+    const { clientTasks, store } = await setupPair({
+      setupExtraTools: (server, serverTasks) => {
+        server.registerTool(
+          'status_lifecycle',
+          { inputSchema: z.object({ mode: z.enum(['complete', 'cancel', 'fail']) }) },
+          async ({ mode }, ctx) =>
+            serverTasks.runAsTaskIfSupported(
+              ctx,
+              { ttlMs: 30_000, pollIntervalMs: 1_000, statusMessage: 'Generating image...' },
+              async (taskHandle) => {
+                if (mode === 'fail') {
+                  throw new Error('Render failed')
+                }
+                await new Promise<void>((resolve) => {
+                  if (mode === 'complete') {
+                    setTimeout(resolve, 15)
+                  } else {
+                    taskHandle!.signal.addEventListener('abort', () => resolve(), { once: true })
+                  }
+                })
+                return { content: [{ type: 'text', text: 'ok' }] }
+              }
+            ) as never
+        )
+      }
+    })
+
+    // Completed task clears working statusMessage.
+    const completeOutcome = await clientTasks.callTool({ name: 'status_lifecycle', arguments: { mode: 'complete' } })
+    if (completeOutcome.kind !== 'task') throw new Error('Expected task outcome')
+    expect(completeOutcome.task.statusMessage).toBe('Generating image...')
+    expect((await store.get(completeOutcome.task.taskId))?.statusMessage).toBe('Generating image...')
+
+    let completed = await clientTasks.getTask(completeOutcome.task.taskId)
+    for (let i = 0; i < 20 && completed.status === 'working'; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      completed = await clientTasks.getTask(completeOutcome.task.taskId)
+    }
+    expect(completed.status).toBe('completed')
+    expect(completed.statusMessage).toBeUndefined()
+    expect(completed).not.toHaveProperty('statusMessage')
+    const storedCompleted = await store.get(completeOutcome.task.taskId)
+    expect(storedCompleted?.status).toBe('completed')
+    expect(storedCompleted).not.toHaveProperty('statusMessage')
+
+    // Cancelled task clears working statusMessage.
+    const cancelOutcome = await clientTasks.callTool({ name: 'status_lifecycle', arguments: { mode: 'cancel' } })
+    if (cancelOutcome.kind !== 'task') throw new Error('Expected task outcome')
+    expect(cancelOutcome.task.statusMessage).toBe('Generating image...')
+    await clientTasks.cancel(cancelOutcome.task.taskId)
+    const cancelled = await clientTasks.getTask(cancelOutcome.task.taskId)
+    expect(cancelled.status).toBe('cancelled')
+    expect(cancelled.statusMessage).toBeUndefined()
+    expect(cancelled).not.toHaveProperty('statusMessage')
+    const storedCancelled = await store.get(cancelOutcome.task.taskId)
+    expect(storedCancelled?.status).toBe('cancelled')
+    expect(storedCancelled).not.toHaveProperty('statusMessage')
+
+    // Failed task preserves the failure message.
+    const failOutcome = await clientTasks.callTool({ name: 'status_lifecycle', arguments: { mode: 'fail' } })
+    if (failOutcome.kind !== 'task') throw new Error('Expected task outcome')
+    let failed = await clientTasks.getTask(failOutcome.task.taskId)
+    for (let i = 0; i < 20 && failed.status === 'working'; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      failed = await clientTasks.getTask(failOutcome.task.taskId)
+    }
+    expect(failed.status).toBe('failed')
+    expect(failed.statusMessage).toBe('Render failed')
+    expect((await store.get(failOutcome.task.taskId))?.statusMessage).toBe('Render failed')
+  })
 })

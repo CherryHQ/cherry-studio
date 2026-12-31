@@ -119,7 +119,15 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
   }
 
   const active = status === 'working' || status === 'input_required'
-  const detailText = errorText ?? statusMessage
+  const normalizedStatusMessage = statusMessage?.trim() || null
+  const isStaleTerminalStatusMessage =
+    !active &&
+    status !== 'failed' &&
+    Boolean(detail?.statusMessage) &&
+    normalizedStatusMessage !== null &&
+    normalizedStatusMessage === (initial.statusMessage?.trim() || null)
+  const displayStatusMessage = isStaleTerminalStatusMessage ? null : statusMessage
+  const detailText = errorText ?? displayStatusMessage
 
   return (
     <>
@@ -607,7 +615,7 @@ const ExpandedToolResponseContent: FC<{
       {showResponse && responseText !== undefined && (
         <ResponseSection>
           <ArgsSectionTitle>{t('message.tools.sections.response')}</ArgsSectionTitle>
-          <div className="whitespace-pre-wrap wrap-break-word text-xs leading-normal text-foreground">
+          <div className="text-xs leading-normal wrap-break-word whitespace-pre-wrap text-foreground">
             {responseText}
           </div>
         </ResponseSection>
@@ -621,7 +629,7 @@ const ExpandedToolResponseContent: FC<{
               <MarkdownContainer className="markdown" dangerouslySetInnerHTML={{ __html: renderedResponse.content }} />
             )}
             {renderedResponse?.kind === 'plain' && (
-              <pre className="m-0 whitespace-pre-wrap wrap-break-word font-(family-name:--code-font-family) text-xs leading-normal text-foreground">
+              <pre className="m-0 font-(family-name:--code-font-family) text-xs leading-normal wrap-break-word whitespace-pre-wrap text-foreground">
                 {renderedResponse.content}
               </pre>
             )}
