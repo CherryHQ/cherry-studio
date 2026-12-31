@@ -1,5 +1,8 @@
+import path from 'node:path'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { IpcRouter } from '@main/ipc/IpcRouter'
 import { APPLE_ASR_MODEL_ID, TranscriptionLanguageSource } from '@shared/ai/localVoice'
 import type { InternalFileEntry } from '@shared/data/types/file'
@@ -12,6 +15,7 @@ const boundary = vi.hoisted(() => ({
   abort: vi.fn(),
   controlPlayback: vi.fn(),
   createRecording: vi.fn(),
+  discard: vi.fn(),
   getMicrophoneStatus: vi.fn(),
   getState: vi.fn(),
   openMicrophoneSettings: vi.fn(),
@@ -33,6 +37,7 @@ vi.mock('@application', async () => {
         abort: boundary.abort,
         controlPlayback: boundary.controlPlayback,
         createRecording: boundary.createRecording,
+        discard: boundary.discard,
         getMicrophoneStatus: boundary.getMicrophoneStatus,
         getState: boundary.getState,
         openMicrophoneSettings: boundary.openMicrophoneSettings,
@@ -135,6 +140,38 @@ describe('Voice handlers through real IpcRouter', () => {
       source: 'dictation',
       sourceEntityId: 'topic-1'
     })
+  })
+
+  it('listens for pauses only in the recording its window has open', async () => {
+    vi.mocked(application.getPath).mockReturnValue(
+      path.resolve('resources/voice/silero-vad/silero_vad_16k.safetensors')
+    )
+    boundary.window.mockReturnValue({ webContents: { id: 10, isDestroyed: () => false } })
+    const { sessionId } = input
+    const detect = (startFrame: number) =>
+      router.dispatch(
+        'ai.voice.activity.detect',
+        { sessionId, startFrame, samples: new Float32Array(1600) },
+        { senderId: 'owner' }
+      )
+
+    for (const state of [
+      { phase: 'idle' },
+      { phase: 'recorded', sessionId },
+      { phase: 'recording', sessionId: input.requestId }
+    ]) {
+      boundary.getState.mockReturnValue(state)
+      await expect(detect(0)).rejects.toMatchObject({ data: { reason: 'invalid_request' } })
+    }
+
+    boundary.getState.mockReturnValue({ phase: 'recording', sessionId })
+    await expect(detect(0)).resolves.toEqual({ heardSpeech: false, silenceMs: 96 })
+    await expect(detect(1600)).resolves.toEqual({ heardSpeech: false, silenceMs: 192 })
+
+    // Discarding the session lets go of its detector, so the same frames count from zero again.
+    await router.dispatch('ai.voice.session.discard', { sessionId }, { senderId: 'owner' })
+    expect(boundary.discard).toHaveBeenCalledOnce()
+    await expect(detect(3200)).resolves.toEqual({ heardSpeech: false, silenceMs: 96 })
   })
 
   it('rejects forged Voice coordination fields before the service boundary', async () => {

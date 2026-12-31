@@ -85,6 +85,9 @@ function createHarness(
     startStreamingTranscription: () => {
       throw new Error('Unexpected streaming path')
     },
+    detectActivity: () => {
+      throw new Error('Unexpected pause detection')
+    },
     initialize: vi.fn(async () => {
       events.push('initialize')
     }),

@@ -78,7 +78,7 @@ export function useDictationLauncher(t: TFunction) {
     dictationService.getSnapshot,
     dictationService.getSnapshot
   )
-  const { elapsedMs, error, phase, recoveryAvailable, retryAvailable } = snapshot
+  const { autoSendPending, elapsedMs, error, phase, recoveryAvailable, retryAvailable } = snapshot
 
   const launcher = useMemo<ComposerToolLauncher>(() => {
     const status =
@@ -212,8 +212,11 @@ export function useDictationLauncher(t: TFunction) {
       icon,
       active,
       disabled: false,
-      suffix:
-        elapsedMs > 0 ? t('settings.voice.dictation.elapsed', { seconds: Math.floor(elapsedMs / 1000) }) : undefined,
+      suffix: autoSendPending
+        ? t('chat.input.dictation.auto_send_pending')
+        : elapsedMs > 0
+          ? t('settings.voice.dictation.elapsed', { seconds: Math.floor(elapsedMs / 1000) })
+          : undefined,
       submenu,
       action: ({ inputAdapter }: ComposerToolLauncherActionOptions) => {
         if (phase === 'recording') {
@@ -233,7 +236,7 @@ export function useDictationLauncher(t: TFunction) {
         }
       }
     }
-  }, [enabled, elapsedMs, error, phase, recoveryAvailable, retryAvailable, t])
+  }, [autoSendPending, enabled, elapsedMs, error, phase, recoveryAvailable, retryAvailable, t])
 
   return { launcher, snapshot }
 }

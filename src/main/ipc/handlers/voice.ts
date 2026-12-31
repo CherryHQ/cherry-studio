@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { dictationActivityMonitor } from '@main/ai/voice/DictationActivityMonitor'
 import { VoiceRuntimeError, voiceIpcError } from '@main/ai/voice/VoiceRuntimeError'
 import type { VoiceOwner, VoiceSessionService } from '@main/ai/voice/VoiceSessionService'
 import type { voiceRequestSchemas } from '@shared/ipc/schemas/voice'
@@ -24,6 +25,12 @@ export const voiceHandlers: IpcHandlersFor<typeof voiceRequestSchemas> = {
     callVoice(senderId, (service, owner) => service.writeInput(owner, input)),
   'ai.voice.input.finish': (input, { senderId }) =>
     callVoice(senderId, (service, owner) => service.finishInput(owner, input)),
+  'ai.voice.activity.detect': ({ sessionId, ...chunk }, { senderId }) =>
+    callVoice(senderId, (service, owner) => {
+      const state = service.getState(owner)
+      if (state.phase !== 'recording' || state.sessionId !== sessionId) throw new VoiceRuntimeError('invalid_request')
+      return dictationActivityMonitor.detect(owner.webContents, sessionId, chunk)
+    }),
   'ai.voice.stream.attach': (input, { senderId }) =>
     callVoice(senderId, (service, owner) => service.attachStream(owner, input)),
   'ai.voice.stream.acknowledge': (input, { senderId }) =>
@@ -61,7 +68,10 @@ export const voiceHandlers: IpcHandlersFor<typeof voiceRequestSchemas> = {
   'ai.voice.microphone.open_settings': (_input, { senderId }) =>
     callVoice(senderId, (service, owner) => service.openMicrophoneSettings(owner)),
   'ai.voice.session.discard': ({ sessionId }, { senderId }) =>
-    callVoice(senderId, (service, owner) => service.discard(owner, sessionId)),
+    callVoice(senderId, (service, owner) => {
+      dictationActivityMonitor.release(owner.webContents, sessionId)
+      return service.discard(owner, sessionId)
+    }),
   'ai.voice.models.list': (_input, { senderId }) => callVoice(senderId, (service) => service.listModels()),
   'ai.voice.model.describe': (input, { senderId }) =>
     callVoice(senderId, (service) => service.describeModel(input.modelId)),

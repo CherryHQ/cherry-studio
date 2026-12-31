@@ -43,6 +43,8 @@ export interface QuickPanelInputAdapter {
   insertToken?: (token: unknown, options?: QuickPanelInsertTokenOptions) => void
   deleteTriggerRange: (range: { from: number; to: number }) => void
   focus: () => void
+  /** Sends the current content the way the send button does. */
+  submit?: () => void
   subscribeInput?: (listener: (event?: QuickPanelInputEvent) => void) => () => void
 }
 

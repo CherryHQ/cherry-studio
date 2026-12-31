@@ -16,6 +16,15 @@ export interface VoiceTargetRegistration {
   readonly replaceRange: (range: VoiceReplaceRange, text: string) => boolean
   /** Displays an unfinished transcript in place without committing it; `null` clears it. */
   readonly setPreview?: (preview: VoiceTranscriptPreview | null) => boolean
+  /** Lets a finished dictation be sent from here; without it, dictation only fills in text. */
+  readonly submission?: VoiceTargetSubmission
+}
+
+export interface VoiceTargetSubmission {
+  /** Identifies the current draft by its content; `null` while it must not be sent by itself. */
+  readonly captureDraft: () => string | null
+  /** Sends the draft the way the send button does. */
+  readonly submit: () => void
 }
 
 export interface CapturedVoiceTarget {
@@ -122,6 +131,14 @@ export class VoiceTargetManager {
     } catch {
       return 'unavailable'
     }
+  }
+
+  captureDraft(binding: CapturedVoiceTarget): string | null {
+    return this.resolve(binding)?.submission?.captureDraft() ?? null
+  }
+
+  submit(binding: CapturedVoiceTarget): void {
+    this.resolve(binding)?.submission?.submit()
   }
 
   insertIntoCurrent(text: string, intent: 'user_recovery'): VoiceTargetInsertResult {

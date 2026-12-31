@@ -74,6 +74,9 @@ function harness(
       createRecording: async () => {
         throw new Error('Unexpected recorded-file path')
       },
+      detectActivity: () => {
+        throw new Error('Unexpected pause detection')
+      },
       transcribe: () => {
         throw new Error('Unexpected complete transcription')
       },
@@ -94,6 +97,10 @@ function harness(
       preview: (_binding, preview) => {
         targetEvents.push(['preview', preview])
         return target?.showsPreview ? 'shown' : 'unavailable'
+      },
+      captureDraft: () => null,
+      submit: () => {
+        throw new Error('Unexpected submission')
       },
       insertIntoCurrent: (text) => {
         inserted.push(text)

@@ -387,7 +387,8 @@ export interface ComposerSurfaceProps {
   /** The message column's side padding before the gutter, when the caller narrows it. */
   sidePaddingPx?: number
   onFocus?: () => void
-  voiceTarget?: { targetId: string; sourceEntityId: string }
+  /** `autoSend` lets a finished dictation send the draft when the user has turned that on. */
+  voiceTarget?: { targetId: string; sourceEntityId: string; autoSend?: boolean }
   /** @internal Keeps the outer deferred surface's voice binding stable while the editor swaps. */
   onInputAdapterChange?: (inputAdapter: QuickPanelInputAdapter | undefined) => void
   /** Reports the mounted, editable input's focus action, or undefined while unavailable. */
@@ -2301,6 +2302,7 @@ export default function ComposerSurfaceRuntime({
 
     return {
       ...createComposerInputAdapter(editor),
+      submit: () => submitDraft(false),
       subscribeInput: (listener) => {
         inputListenersRef.current.add(listener)
         return () => {
@@ -2308,7 +2310,7 @@ export default function ComposerSurfaceRuntime({
         }
       }
     }
-  }, [editor])
+  }, [editor, submitDraft])
 
   useLayoutEffect(() => {
     onInputAdapterChange?.(inputAdapter)

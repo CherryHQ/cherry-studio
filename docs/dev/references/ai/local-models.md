@@ -812,3 +812,9 @@ execution completion commits text, once, to the captured target. A lost target u
 recovery. Streaming failures have no saved recording to retry. Models without the PCM/revisions
 capability retain complete-recording recognition. Microphone waveform updates use the capture
 analyser and do not wait for recognition. The existing five-minute recording limit still applies.
+
+When the user has turned on automatic sending, the renderer also sends the same 100 ms PCM batches to
+`ai.voice.activity.detect`. `DictationActivityMonitor` runs the shared voice activity detector on them, beside
+the ASR queue and whatever the selected recognizer is. Complete-recording recognition gets its PCM from a second
+`PcmCapture` on a copy of the open microphone stream. A long enough pause ends the dictation, and the committed
+text is then sent. Detection failure leaves the dictation running without automatic sending.

@@ -42,6 +42,7 @@ describe('application-local dictation shortcuts', () => {
   let unbind: () => void
   let stop: Mock<() => Promise<void>>
   let cancel: Mock<() => Promise<void>>
+  let allowAutoSend: Mock<() => void>
   let start: ReturnType<typeof vi.spyOn>
   const heldKeys = new Set<string>()
 
@@ -64,9 +65,10 @@ describe('application-local dictation shortcuts', () => {
     unbind = bindInput()
     stop = vi.fn(async () => undefined)
     cancel = vi.fn(async () => undefined)
+    allowAutoSend = vi.fn()
     start = vi
       .spyOn(dictationService, 'startScoped')
-      .mockImplementation(() => ({ result: Promise.resolve(), stop, cancel }))
+      .mockImplementation(() => ({ result: Promise.resolve(), allowAutoSend, stop, cancel }))
     vi.spyOn(dictationService, 'getSnapshot').mockReturnValue({ phase: 'idle', elapsedMs: 0, recoveryAvailable: false })
   })
   afterEach(() => {
@@ -618,7 +620,7 @@ describe('application-local dictation shortcuts', () => {
     }))
     start.mockImplementation(() => {
       phase = initialPhase
-      return { result, stop, cancel }
+      return { result, allowAutoSend, stop, cancel }
     })
     mount()
     down('AltLeft')
@@ -634,6 +636,8 @@ describe('application-local dictation shortcuts', () => {
       finishStart()
     })
     expect(start).toHaveBeenCalledTimes(1)
+    expect(start).toHaveBeenCalledWith({ autoSend: false })
+    expect(allowAutoSend).toHaveBeenCalledOnce()
     expect(stop).not.toHaveBeenCalled()
     expect(cancel).not.toHaveBeenCalled()
     for (const code of extraKeys) down(code)
@@ -786,7 +790,7 @@ describe('application-local dictation shortcuts', () => {
     down('AltLeft')
     if (mode === 'toggle') down('ControlLeft')
     void act(() => vi.advanceTimersByTime(350))
-    expect(start).toHaveBeenCalledOnce()
+    expect(start).toHaveBeenCalledExactlyOnceWith({ autoSend: mode === 'toggle' })
     expect(voiceTargetManager.captureCurrent()?.targetId).toBe('input')
     up('AltLeft')
     if (mode === 'toggle') up('ControlLeft')

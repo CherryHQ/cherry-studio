@@ -61,6 +61,12 @@ const sourceEntityId = z
   .refine((value) => value === value.trim())
 const sessionAdmission = request.extend({ sourceEntityId: sourceEntityId.optional() })
 const abort = session.extend({ requestId: z.uuid() })
+const pcmChunk = z.strictObject({
+  startFrame: z.number().int().nonnegative(),
+  samples: z
+    .instanceof(Float32Array)
+    .refine((samples) => samples.length > 0 && samples.length <= 1600 && samples.every(Number.isFinite))
+})
 const modelId = z.enum(LOCAL_VOICE_MODEL_IDS)
 const asrModelId = z.enum([APPLE_ASR_MODEL_ID, WINDOWS_ASR_MODEL_ID, FUNASR_MODEL_ID, QWEN3_ASR_MODEL_ID])
 const speechInput = sessionAdmission
@@ -261,13 +267,12 @@ export const voiceRequestSchemas = {
     output: z.strictObject({ text: z.string() })
   }),
   'ai.voice.input.write': defineRoute({
-    input: abort.extend({
-      startFrame: z.number().int().nonnegative(),
-      samples: z
-        .instanceof(Float32Array)
-        .refine((samples) => samples.length > 0 && samples.length <= 1600 && samples.every(Number.isFinite))
-    }),
+    input: abort.extend(pcmChunk.shape),
     output: z.void()
+  }),
+  'ai.voice.activity.detect': defineRoute({
+    input: session.extend(pcmChunk.shape),
+    output: z.strictObject({ heardSpeech: z.boolean(), silenceMs: z.number().nonnegative() })
   }),
   'ai.voice.input.finish': defineRoute({
     input: abort.extend({

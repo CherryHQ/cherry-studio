@@ -16,6 +16,7 @@ export {
   SPEECH_ADAPTER_TEXT_LIMIT
 } from './readableText'
 export type { ReadableTextMode, ReadableTextPlan, ReadableTextTrigger } from './readableText'
+export { AUTO_SEND_SILENCE_MS, clampAutoSendSilence } from './DictationAutoSend'
 export { dictationService } from './DictationService'
 export type { DictationErrorCategory, DictationPhase, DictationSnapshot } from './DictationService'
 export { speechPlaybackService } from './SpeechPlaybackService'
