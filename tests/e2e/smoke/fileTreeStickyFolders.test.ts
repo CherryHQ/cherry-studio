@@ -174,7 +174,9 @@ test('Notes FileTree sticky folders hand off across parent child sibling and roo
       expect.soft(state.d.top).toBeGreaterThanOrEqual(P.height - 1)
       expect.soft(state.top.index).toBe(P.index)
       if (delta >= 0) {
-        expect.soft(Math.abs(state.c.top - state.d.top), 'Sibling heads share a slot').toBeLessThanOrEqual(1)
+        expect
+          .soft(state.c.top + state.c.height, 'Earlier sibling yields above the incoming sibling')
+          .toBeLessThanOrEqual(state.d.top + 1)
         expect.soft(state.slot.index, 'Later sibling wins the hit in its slot').toBe(D.index)
         expect.soft(state.c.z).toBe(state.d.z)
       }

@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import pictures from '@cherrystudio/gen-ui-protocol/fixtures/pictures.json'
 import { preferenceService } from '@data/PreferenceService'
 import { toast } from '@renderer/services/toast'
 import type { MessageExportView } from '@renderer/types/messageExport'
@@ -177,9 +178,12 @@ describe('collectExportableImages', () => {
     expect(refs).toEqual([])
   })
 
-  it('resolves generate_image output ids to file urls', async () => {
+  it.each([
+    { id: 'gen-1', name: 'painting.png' },
+    { id: 'gen-1', name: 'painting.png', metadata: { format: 'png', frameCount: 1 }, warning: 'GIF request not met' }
+  ])('exports historical and inspected generate_image outputs: %j', async (file) => {
     mockPhysicalPaths({ 'gen-1': '/data/Files/gen-1.png' })
-    const message = view([generateImagePart([{ id: 'gen-1', name: 'painting.png' }])], 'assistant')
+    const message = view([generateImagePart([file])], 'assistant')
 
     const { refs } = await collectExportableImages([message])
     expect(ipcApiRequest).toHaveBeenCalledWith('file.batch_get_physical_paths', { ids: ['gen-1'] })
@@ -1189,6 +1193,34 @@ describe('exportTopicAsMarkdown image pipeline', () => {
     const markdown = fileApi.save.mock.calls[0][1] as string
     expect(markdown).toContain(`data:image/png;base64,${PNG_1PX_RAW}`)
     expect(markdown).toContain('assistant answers')
+  })
+
+  it('keeps GenUI captions but omits remote images when another message prompts for export without images', async () => {
+    const answer = view(
+      [{ type: 'tool-render_ui', toolCallId: 'ui', input: pictures, state: 'output-available', output: {} }],
+      'assistant'
+    )
+    vi.mocked(getTopicMessages).mockResolvedValue([
+      view([{ type: 'text', text: 'Where to go?' }, imageFilePart(PNG_1PX, 'entry-a')]),
+      answer
+    ])
+    chooseImageMode.mockResolvedValue('none')
+    fileApi.save.mockResolvedValue('/tmp/x/t.md')
+
+    await exportTopicAsMarkdown(topic, false, undefined, chooseImageMode)
+
+    expect(chooseImageMode).toHaveBeenCalledWith(1)
+    const markdown = fileApi.save.mock.calls[0][1] as string
+    expect(markdown).toContain('Where to go?')
+    expect(markdown).toContain('**Moss garden**')
+    expect(markdown).toContain('A stone path through a moss garden')
+    expect(markdown).toContain('Quiet before 9 am.')
+    expect(markdown).not.toContain('moss-garden.jpg')
+    expect(markdown).not.toContain('![')
+    expect(fileApi.write).not.toHaveBeenCalled()
+    expect(await messageToMarkdown(answer)).toContain(
+      '![A stone path through a moss garden](https://example.com/photos/moss-garden.jpg)'
+    )
   })
 
   it('renders from the collected snapshot even if the topic changes while the dialog is open', async () => {

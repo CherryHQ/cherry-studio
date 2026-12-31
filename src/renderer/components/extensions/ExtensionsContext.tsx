@@ -8,8 +8,8 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { createMcpServersSequentially } from '@renderer/utils/mcpServerDraft'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
-import type { McpServer } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 import { isPluginManagedSkill, isStandaloneSkillWrapperPlugin, isTruePlugin } from '@shared/utils/pluginClassification'
@@ -34,6 +34,10 @@ export interface ExtensionsCustomMcpOptions {
   json?: string
 }
 
+export interface ExtensionsAddSourceOptions {
+  returnFocusTo?: HTMLElement | null
+}
+
 export interface RecentExtensionItem {
   id: string
   entityId: string
@@ -50,6 +54,7 @@ export interface ExtensionsContextValue {
   pluginsCatalogError: Error | null
   truePluginIds: ReadonlySet<string>
   standaloneSkillWrapperIds: ReadonlySet<string>
+  localStandaloneSkillWrapperIds: ReadonlySet<string>
   refreshPluginsCatalog: () => Promise<void>
   counts: {
     plugins: number
@@ -61,7 +66,7 @@ export interface ExtensionsContextValue {
   openAddCustomMcp: (opts?: ExtensionsCustomMcpOptions) => void
   openCreateSkill: () => void
   openLocalScan: () => void
-  openAddSource: () => void
+  openAddSource: (opts?: ExtensionsAddSourceOptions) => void
   openSkillMarketplaceDialog: () => void
 }
 
@@ -72,7 +77,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const navigate = useNavigate()
   const launchSkill = useSkillLauncher()
   const { data: skills = [], refetch: refetchSkills } = useQuery('/skills')
-  const { mcpServers, addMcpServer } = useMcpServers()
+  const { mcpServers, addMcpServer, importMcpServers } = useMcpServers()
 
   const [pluginsCatalog, setPluginsCatalog] = useState<readonly PluginCatalogItem[]>([])
   const [pluginsCatalogStatus, setPluginsCatalogStatus] = useState<PluginsCatalogStatus>('loading')
@@ -88,6 +93,8 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
 
   const [skillMarketplaceOpen, setSkillMarketplaceOpen] = useState(false)
   const [addSourceOpen, setAddSourceOpen] = useState(false)
+
+  const addSourceFocusRef = useRef<HTMLElement | null>(null)
 
   const refreshPluginsCatalog = useCallback(async () => {
     const requestId = ++catalogRequestIdRef.current
@@ -135,19 +142,21 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const nonBrowserMcpServers = useMemo(() => mcpServers.filter((server) => !isBrowserMcpServer(server)), [mcpServers])
   const truePlugins = useMemo(() => pluginsCatalog.filter(isTruePlugin), [pluginsCatalog])
   const truePluginIds = useMemo(() => new Set(truePlugins.map((plugin) => plugin.id)), [truePlugins])
-  const standaloneSkillWrapperIds = useMemo(() => {
+  const { standaloneSkillWrapperIds, localStandaloneSkillWrapperIds } = useMemo(() => {
     const liveSkillCountByPlugin = new Map<string, number>()
     for (const skill of skills) {
       if (!skill.sourcePluginId) continue
       liveSkillCountByPlugin.set(skill.sourcePluginId, (liveSkillCountByPlugin.get(skill.sourcePluginId) ?? 0) + 1)
     }
     const ids = new Set<string>()
+    const localIds = new Set<string>()
     for (const plugin of pluginsCatalog) {
       if (isStandaloneSkillWrapperPlugin(plugin) && (liveSkillCountByPlugin.get(plugin.id) ?? 0) <= 1) {
         ids.add(plugin.id)
+        if (plugin.source === 'local') localIds.add(plugin.id)
       }
     }
-    return ids
+    return { standaloneSkillWrapperIds: ids, localStandaloneSkillWrapperIds: localIds }
   }, [pluginsCatalog, skills])
 
   const counts = useMemo(
@@ -231,8 +240,17 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     void navigate({ to: '/app/marketplace/scan' })
   }, [navigate])
 
-  const openAddSource = useCallback(() => {
+  const openAddSource = useCallback(({ returnFocusTo }: ExtensionsAddSourceOptions = {}) => {
+    const active = document.activeElement
+    addSourceFocusRef.current =
+      returnFocusTo ?? (active instanceof HTMLElement && active !== document.body ? active : null)
     setAddSourceOpen(true)
+  }, [])
+
+  const returnAddSourceFocus = useCallback(() => {
+    const trigger = addSourceFocusRef.current
+    addSourceFocusRef.current = null
+    if (trigger?.isConnected) trigger.focus()
   }, [])
 
   const openSkillMarketplaceDialog = useCallback(() => {
@@ -240,13 +258,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   }, [])
 
   const handleCreateMcpServers = useCallback(
-    async (dtos: CreateMcpServerDto[]): Promise<McpServer[]> => {
-      const created: McpServer[] = []
-      for (const dto of dtos) {
-        created.push(await addMcpServer(dto))
-      }
-      return created
-    },
+    (dtos: CreateMcpServerDto[]) => createMcpServersSequentially(dtos, addMcpServer),
     [addMcpServer]
   )
 
@@ -257,6 +269,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       pluginsCatalogError,
       truePluginIds,
       standaloneSkillWrapperIds,
+      localStandaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
       recentInstalls,
@@ -273,6 +286,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       pluginsCatalogError,
       truePluginIds,
       standaloneSkillWrapperIds,
+      localStandaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
       recentInstalls,
@@ -313,6 +327,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         initialTab={mcpDialogOpts.tab}
         initialJson={mcpDialogOpts.json}
         onCreateServers={handleCreateMcpServers}
+        onImportServers={importMcpServers}
         onCreated={(servers, opts) => {
           const first = servers[0]
           if (opts?.openDetail && first) {
@@ -333,7 +348,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
           setAddSourceOpen(false)
           toast.success(t('extensions.sources.added_success'))
         }}
-        onReturnFocus={() => {}}
+        onReturnFocus={returnAddSourceFocus}
       />
     </ExtensionsContext>
   )

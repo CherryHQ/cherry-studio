@@ -1,5 +1,6 @@
 import { Badge } from '@cherrystudio/ui'
 import { StaticMarkdown } from '@renderer/components/markdown'
+import { getFilePreviewFileName } from '@renderer/utils/filePreview'
 
 import type {
   NotebookEditToolInput,
@@ -49,7 +50,7 @@ export function NotebookEditTool({
     header: <NotebookEditHeader input={input} />,
     headerLink: input?.notebook_path ? (
       <Badge variant="secondary">
-        <ClickableFilePath path={input.notebook_path} />
+        <ClickableFilePath path={input.notebook_path} displayName={getFilePreviewFileName(input.notebook_path)} />
       </Badge>
     ) : undefined,
     renderBody: hasBody ? () => <NotebookEditBody output={output} /> : undefined

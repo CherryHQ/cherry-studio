@@ -4,16 +4,25 @@ import { renderAgentEntityIcon, renderAssistantEntityIcon } from '@renderer/comp
 import { CLI_TOOLS } from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import MiniAppIcon from '@renderer/components/icons/MiniAppIcon'
+import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
+import {
+  buildPluginPageUrl,
+  decodePluginPageShortcutResourceId,
+  parsePluginPagePathname
+} from '@renderer/components/plugins/pluginPageRoute'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { preferenceService } from '@renderer/data/PreferenceService'
 import { getSidebarIconLabelKey } from '@renderer/i18n/label'
 import i18n from '@renderer/i18n/resolver'
+import { translatePluginNamespaceKey, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import {
   resolveAgentEntrySessionIdForAgent,
   resolveChatEntryTopicIdForAssistant
 } from '@renderer/utils/conversationEntry'
 import { isExtensionsPath } from '@renderer/utils/extensionsRoute'
 import { miniAppIdFromTabUrl } from '@renderer/utils/miniAppKeepAlive'
+import { appLaunchpadPageSlot, getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import {
   getSidebarApp,
   getSidebarMenuPath,
@@ -481,6 +490,92 @@ const localAgentProvider: SidebarShortcutProvider = {
   isActive: (target, navigation) => isActiveLocalAgentUrl(navigation.url, 'id', target.locator.resourceId)
 }
 
+const pluginPageProvider: SidebarShortcutProvider = {
+  id: SIDEBAR_SHORTCUT_PROVIDER_IDS.PLUGIN_PAGE,
+  validate: (target) =>
+    validates(SIDEBAR_SHORTCUT_PROVIDER_IDS.PLUGIN_PAGE, target) &&
+    decodePluginPageShortcutResourceId(target.locator.resourceId) !== null,
+  async resolveMany(targets) {
+    const entries = uiPluginRegistry.getExtensions(appLaunchpadPageSlot)
+    const result = new Map<string, ResolvedShortcut>()
+    for (const target of targets) {
+      const parsed = decodePluginPageShortcutResourceId(target.locator.resourceId)
+      if (!parsed) continue
+      const entry = entries.find(
+        (candidate) => candidate.pluginId === parsed.pluginId && candidate.contribution.id === parsed.pageId
+      )
+      if (!entry) continue
+      result.set(createSidebarShortcutId(target), {
+        label: translatePluginNamespaceKey(entry.pluginId, entry.contribution.titleKey, undefined, i18n),
+        renderIcon: ({ slotSize, glyphSize }) => (
+          <PluginIcon
+            icon={entry.contribution.icon}
+            svgIcon={entry.contribution.svgIcon}
+            variant="glyph"
+            size={entry.contribution.icon ? glyphSize : slotSize}
+            strokeWidth={1.6}
+          />
+        )
+      })
+    }
+    return result
+  },
+  subscribe(targets, invalidate) {
+    const targetNamespaces = new Set(
+      targets
+        .map((target) => decodePluginPageShortcutResourceId(target.locator.resourceId)?.pluginId)
+        .filter((pluginId): pluginId is string => Boolean(pluginId))
+        .map(getPluginI18nNamespace)
+    )
+    const unsubscribeRegistry = uiPluginRegistry.subscribe(invalidate)
+    const unsubscribeLanguage = languageSubscription(invalidate)
+    const store = (
+      i18n as {
+        store?: {
+          on?: (event: string, listener: (_lng: unknown, ns: unknown) => void) => void
+          off?: (event: string, listener: (_lng: unknown, ns: unknown) => void) => void
+        }
+      }
+    ).store
+    const handleResourceChange = (_lng: unknown, ns: unknown) => {
+      if (typeof ns === 'string' && targetNamespaces.has(ns)) invalidate()
+    }
+    store?.on?.('added', handleResourceChange)
+    store?.on?.('removed', handleResourceChange)
+    return () => {
+      unsubscribeRegistry()
+      unsubscribeLanguage()
+      store?.off?.('added', handleResourceChange)
+      store?.off?.('removed', handleResourceChange)
+    }
+  },
+  activate(target, gateway) {
+    if (!this.validate(target)) return
+    const parsed = decodePluginPageShortcutResourceId(target.locator.resourceId)
+    if (!parsed) return
+    const entry = uiPluginRegistry
+      .getExtensions(appLaunchpadPageSlot)
+      .find((candidate) => candidate.pluginId === parsed.pluginId && candidate.contribution.id === parsed.pageId)
+    const url = buildPluginPageUrl(parsed.pluginId, parsed.pageId)
+    const title = entry
+      ? translatePluginNamespaceKey(entry.pluginId, entry.contribution.titleKey, undefined, i18n)
+      : parsed.pageId
+    gateway.openWorkspace({
+      url,
+      title,
+      matchesCurrent: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url,
+      matchesTab: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url
+    })
+  },
+  isActive(target, navigation) {
+    const parsed = decodePluginPageShortcutResourceId(target.locator.resourceId)
+    if (!parsed) return false
+    const activePathname = parseAppRouteUrl(navigation.url)?.pathname ?? ''
+    const activeTarget = parsePluginPagePathname(activePathname)
+    return activeTarget?.pluginId === parsed.pluginId && activeTarget?.pageId === parsed.pageId
+  }
+}
+
 export const CORE_SIDEBAR_SHORTCUT_PROVIDERS: readonly SidebarShortcutProvider[] = [
   appProvider,
   {
@@ -509,7 +604,8 @@ export const CORE_SIDEBAR_SHORTCUT_PROVIDERS: readonly SidebarShortcutProvider[]
   agentSessionProvider,
   fileEntryProvider,
   codeCliProvider,
-  localAgentProvider
+  localAgentProvider,
+  pluginPageProvider
 ]
 function resourceIconSubscription(
   endpoint: '/agents' | '/assistants',

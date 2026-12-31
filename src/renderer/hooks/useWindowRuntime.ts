@@ -12,6 +12,7 @@ import { useCustomCss } from '@renderer/hooks/useCustomCss'
 import { useLanguageSync } from '@renderer/hooks/useLanguageSync'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { useMiniAppListSync } from '@renderer/hooks/useMiniApps'
+import { usePluginAccessSync } from '@renderer/hooks/usePluginAccess'
 import { useTopicAutoRenameSync } from '@renderer/hooks/useTopic'
 import { useWebSearchFallbackNotice } from '@renderer/hooks/useWebSearchFallbackNotice'
 import { useWheelZoom } from '@renderer/hooks/useWheelZoom'
@@ -57,6 +58,7 @@ export function useDayjsLocaleSync(): void {
 /** Snapshot app paths into the inline file-path base + resources cache. Mount-time, non-blocking; failure logs. */
 export function useAppPathSnapshot(): void {
   useEffect(() => {
+    const release = cacheService.retain('app.path.resources')
     void ipcApi
       .request('app.get_info')
       .then((info) => {
@@ -64,6 +66,7 @@ export function useAppPathSnapshot(): void {
         cacheService.set('app.path.resources', info.resourcesPath)
       })
       .catch((error) => logger.error('Failed to snapshot app paths', error as Error))
+    return release
   }, [])
 }
 
@@ -139,4 +142,5 @@ export function useWindowRuntime(): void {
   // Launcher-list convergence after IPC-side writes: exactly once per window,
   // and outside every `<Activity>`.
   useMiniAppListSync()
+  usePluginAccessSync()
 }

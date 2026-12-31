@@ -267,9 +267,9 @@ export function countToolDefs(rawTools: unknown, tokenizer: TextTokenizer): numb
 function imageBytesWithinBudget(value: DataContent | URL, maxBytes: number): Buffer | undefined {
   let base64: string | undefined
   if (typeof value === 'string') {
-    if (value.startsWith('data:')) {
-      const parts = parseDataUrl(value)
-      if (parts?.isBase64) base64 = parts.data
+    const parts = parseDataUrl(value)
+    if (parts) {
+      if (parts.isBase64) base64 = parts.data
     } else if (!value.includes('://')) {
       // Raw base64 (the shape tool-result `image-data` carries) — a URL would contain a scheme.
       base64 = value

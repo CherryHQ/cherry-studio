@@ -83,8 +83,9 @@ function TierPriceField({
         ) : null
       }>
       <div className={drawerClasses.responsiveValueRow}>
-        {/* A minimum would clamp negative prices to an explicit free rate on blur. */}
         <InputNumber
+          min={0}
+          clampOnBlur={false}
           aria-label={ariaLabel}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? errorId : undefined}
@@ -271,11 +272,10 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
   )
   const [imagePrice, setImagePrice] = useState(() => getModelImagePriceDraft(pricing))
   const [imageError, setImageError] = useState<ModelPricingDraftError>()
-  const [currencySymbol, setCurrencySymbol] = useState<ModelPricingCurrencySymbol>(() =>
-    getModelPricingCurrencySymbol(pricing)
-  )
+  const currencySymbol = getModelPricingCurrencySymbol(pricing)
+  const [blockedCurrency, setBlockedCurrency] = useState<ModelPricingCurrencySymbol | null>(null)
   const [draft, setDraft] = useState<ModelPricingDraft>(() => createModelPricingDraft(pricing))
-  const [errors, setErrors] = useState<ModelPricingDraftErrors>([])
+  const [errors, setErrors] = useState<ModelPricingDraftErrors>(() => draft.tiers.map(() => ({})))
 
   const commitImagePrice = (nextPrice?: string, nextCurrencySymbol = currencySymbol) => {
     const result = buildModelImagePricing(pricing, nextCurrencySymbol, nextPrice)
@@ -288,9 +288,10 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
       const result = buildModelPricingFromDraft(pricing, nextDraft, nextCurrencySymbol)
       setErrors(result.errors)
       if (!result.pricing) {
-        return
+        return false
       }
 
+      setBlockedCurrency(null)
       const normalizedDraft = createModelPricingDraft(result.pricing)
       if (nextDraft.tiers.slice(0, normalizedDraft.tiers.length).some((tier) => !tier.committed)) {
         setDraft({
@@ -301,11 +302,12 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
 
       if (
         retrySave ||
-        nextCurrencySymbol !== getModelPricingCurrencySymbol(pricing) ||
+        nextCurrencySymbol !== currencySymbol ||
         !isEqual(normalizedDraft, createModelPricingDraft(pricing))
       ) {
         onCommit(result.pricing)
       }
+      return true
     },
     [currencySymbol, onCommit, pricing, retrySave]
   )
@@ -346,7 +348,16 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
 
   return (
     <>
-      <ProviderField title={t('models.price.currency')} titleClassName={drawerClasses.fieldTitle}>
+      <ProviderField
+        title={t('models.price.currency')}
+        titleClassName={drawerClasses.fieldTitle}
+        help={
+          blockedCurrency && (
+            <div id="model-pricing-currency-error" role="alert" className={drawerClasses.errorText}>
+              {t('models.price.currency_save_blocked', { currency: blockedCurrency })}
+            </div>
+          )
+        }>
         <div className={drawerClasses.inlineRow}>
           <Select
             value={currencySymbol}
@@ -355,11 +366,18 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
                 return
               }
 
-              setCurrencySymbol(nextValue)
-              if (unit === 'image') commitImagePrice(undefined, nextValue)
-              else commitDraft(draft, nextValue)
+              if (unit === 'image') {
+                commitImagePrice(undefined, nextValue)
+                setBlockedCurrency(null)
+              } else if (!commitDraft(draft, nextValue)) {
+                setBlockedCurrency(nextValue !== currencySymbol ? nextValue : null)
+              }
             }}>
-            <SelectTrigger aria-label={t('models.price.currency')} className={drawerClasses.selectTrigger}>
+            <SelectTrigger
+              aria-label={t('models.price.currency')}
+              aria-invalid={Boolean(blockedCurrency)}
+              aria-describedby={blockedCurrency ? 'model-pricing-currency-error' : undefined}
+              className={drawerClasses.selectTrigger}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent className={drawerClasses.selectContent}>
@@ -377,7 +395,14 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
         title={t('models.price.unit')}
         titleClassName={drawerClasses.fieldTitle}
         help={<div className={drawerClasses.helpText}>{t('models.price.unit_help')}</div>}>
-        <Select value={unit} onValueChange={(value) => (value === 'token' || value === 'image') && setUnit(value)}>
+        <Select
+          value={unit}
+          onValueChange={(value) => {
+            if (value === 'token' || value === 'image') {
+              setUnit(value)
+              setBlockedCurrency(null)
+            }
+          }}>
           <SelectTrigger aria-label={t('models.price.unit')} className={drawerClasses.selectTrigger}>
             <SelectValue />
           </SelectTrigger>

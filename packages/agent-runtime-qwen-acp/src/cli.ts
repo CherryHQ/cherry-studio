@@ -5,6 +5,8 @@ export function qwenModelId(model: string): string {
 }
 
 export const qwenCli = {
+  processSharing: 'session-mcp',
+  capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'reuse' } },
   legacyCliId: 'qwen-code',
   modelConfig: { tool: 'qwen-code', target: 'qwen-settings', overrides: [] },
   modelSupport: { endpoints: ['openai-chat-completions', 'openai-responses'] },

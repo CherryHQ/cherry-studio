@@ -1,11 +1,10 @@
 import { ChevronDown, Library } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { type RefObject, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
-import { ScrollArea } from '@cherrystudio/ui'
-import { Button } from '@cherrystudio/ui'
+import { Button, DEFAULT_SELECTOR_CONTENT_HEIGHT, ScrollArea, Selector, useSelectorLayout } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { ModelSelectorRow } from '@renderer/components/ModelSelector'
-import { DEFAULT_SELECTOR_CONTENT_HEIGHT, SelectorShell } from '@renderer/components/SelectorShell'
 import { useListboxKeyboardNavigation } from '@renderer/hooks/useListboxKeyboardNavigation'
 import { matchesSearchText } from '@renderer/utils/pinyin'
 
@@ -31,6 +30,85 @@ interface KnowledgeBaseSelectorProps {
   onChange: (value: string) => void
 }
 
+function KnowledgeBaseListBody({
+  listboxId,
+  listRef,
+  ariaLabel,
+  fallbackHeight,
+  filteredOptions,
+  value,
+  activeIndex,
+  emptyText,
+  getOptionId,
+  onHoverIndex,
+  onSelect
+}: {
+  listboxId: string
+  listRef: RefObject<HTMLDivElement | null>
+  ariaLabel?: string
+  fallbackHeight: number
+  filteredOptions: readonly KnowledgeBaseSelectorOption[]
+  value?: string
+  activeIndex: number
+  emptyText: string
+  getOptionId: (index: number) => string
+  onHoverIndex: (index: number) => void
+  onSelect: (value: string) => void
+}) {
+  const { availableListHeight } = useSelectorLayout()
+
+  return (
+    <ScrollArea
+      contentProps={{ className: 'px-1 py-1' }}
+      viewportProps={{
+        id: listboxId,
+        ref: listRef,
+        role: 'listbox',
+        'aria-label': ariaLabel,
+        tabIndex: -1,
+        className: 'outline-none'
+      }}
+      className="min-h-0 flex-1"
+      style={{ height: availableListHeight ?? fallbackHeight }}>
+      {filteredOptions.length > 0 ? (
+        filteredOptions.map((option, index) => {
+          const selected = option.value === value
+          const active = index === activeIndex
+
+          return (
+            <div
+              key={option.value}
+              className="py-0.5"
+              data-listbox-option-index={index}
+              onMouseEnter={() => {
+                if (!option.disabled) onHoverIndex(index)
+              }}>
+              <ModelSelectorRow
+                selected={selected}
+                focused={active}
+                disabled={option.disabled}
+                showSelectedIndicator={selected}
+                leading={<Library className="size-4 shrink-0 text-muted-foreground" />}
+                onSelect={() => onSelect(option.value)}
+                optionProps={{
+                  id: getOptionId(index),
+                  'aria-selected': selected,
+                  'data-active': active || undefined
+                }}>
+                <span className="truncate">{option.label}</span>
+              </ModelSelectorRow>
+            </div>
+          )
+        })
+      ) : (
+        <div className="flex h-full items-center justify-center px-3 text-center text-xs text-muted-foreground">
+          {emptyText}
+        </div>
+      )}
+    </ScrollArea>
+  )
+}
+
 export const KnowledgeBaseSelector = ({
   value,
   options,
@@ -41,6 +119,7 @@ export const KnowledgeBaseSelector = ({
   'aria-label': ariaLabel,
   onChange
 }: KnowledgeBaseSelectorProps) => {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
   const selectedOption = options.find((option) => option.value === value)
@@ -75,8 +154,8 @@ export const KnowledgeBaseSelector = ({
     })
 
   return (
-    <SelectorShell
-      trigger={
+    <Selector.Root open={open} onOpenChange={handleOpenChange}>
+      <Selector.Trigger>
         <Button
           type="button"
           variant="outline"
@@ -90,70 +169,37 @@ export const KnowledgeBaseSelector = ({
           <span className="min-w-0 truncate text-left">{selectedOption?.label ?? placeholder}</span>
           <ChevronDown className="size-4 shrink-0 opacity-50" />
         </Button>
-      }
-      open={open}
-      onOpenChange={handleOpenChange}
-      width="var(--radix-popover-trigger-width)"
-      contentHeight={contentHeight}
-      search={{
-        value: searchValue,
-        onChange: setSearchValue,
-        placeholder: searchPlaceholder,
-        ariaControls: listboxId,
-        activeDescendant: activeOptionId
-      }}
-      contentProps={{ onKeyDown: handleKeyDown }}
-      data-testid="knowledge-base-selector-content">
-      {({ availableListHeight }) => (
-        <ScrollArea
-          contentProps={{ className: 'px-1 py-1' }}
-          viewportProps={{
-            id: listboxId,
-            ref: listRef,
-            role: 'listbox',
-            'aria-label': ariaLabel,
-            tabIndex: -1,
-            className: 'outline-none'
-          }}
-          className="min-h-0 flex-1"
-          style={{ height: availableListHeight ?? listHeight }}>
-          {filteredOptions.length > 0 ? (
-            filteredOptions.map((option, index) => {
-              const selected = option.value === value
-              const active = index === activeIndex
-
-              return (
-                <div
-                  key={option.value}
-                  className="py-0.5"
-                  data-listbox-option-index={index}
-                  onMouseEnter={() => {
-                    if (!option.disabled) setActiveIndex(index)
-                  }}>
-                  <ModelSelectorRow
-                    selected={selected}
-                    focused={active}
-                    disabled={option.disabled}
-                    showSelectedIndicator={selected}
-                    leading={<Library className="size-4 shrink-0 text-muted-foreground" />}
-                    onSelect={() => handleSelect(option.value)}
-                    optionProps={{
-                      id: getOptionId(index),
-                      'aria-selected': selected,
-                      'data-active': active || undefined
-                    }}>
-                    <span className="truncate">{option.label}</span>
-                  </ModelSelectorRow>
-                </div>
-              )
-            })
-          ) : (
-            <div className="flex h-full items-center justify-center px-3 text-center text-xs text-muted-foreground">
-              {emptyText}
-            </div>
-          )}
-        </ScrollArea>
-      )}
-    </SelectorShell>
+      </Selector.Trigger>
+      <Selector.Content
+        width="var(--radix-popover-trigger-width)"
+        sideOffset={4}
+        contentHeight={contentHeight}
+        onKeyDown={handleKeyDown}
+        data-testid="knowledge-base-selector-content">
+        <Selector.Search
+          value={searchValue}
+          onChange={setSearchValue}
+          placeholder={searchPlaceholder}
+          clearLabel={t('common.clear')}
+          ariaControls={listboxId}
+          activeDescendant={activeOptionId}
+        />
+        <Selector.Body>
+          <KnowledgeBaseListBody
+            listboxId={listboxId}
+            listRef={listRef}
+            ariaLabel={ariaLabel}
+            fallbackHeight={listHeight}
+            filteredOptions={filteredOptions}
+            value={value}
+            activeIndex={activeIndex}
+            emptyText={emptyText}
+            getOptionId={getOptionId}
+            onHoverIndex={setActiveIndex}
+            onSelect={handleSelect}
+          />
+        </Selector.Body>
+      </Selector.Content>
+    </Selector.Root>
   )
 }

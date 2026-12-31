@@ -5,9 +5,15 @@ import {
   SESSION_SEARCH_TOOL_NAME,
   SESSION_SEND_TOOL_NAME
 } from '@shared/ai/agentSessionDelivery'
+import {
+  CHERRY_MCP_SERVER,
+  LEGACY_CHERRY_MCP_SERVER,
+  matchesCherryServer,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 
 import { projectToolCall } from '../model/projectToolCall'
-import { getToolCallRawOutput, type ToolCallView } from '../model/toolCallView'
+import type { ToolCallView } from '../model/toolCallView'
 
 export interface SessionCreateResult {
   ok: true
@@ -23,38 +29,22 @@ export interface SessionCreateResult {
   }
 }
 
-export interface SessionToolTarget {
-  agentName?: string
-  /** Which surface the session opens on: `agent` via sessionId, `assistant` via topicId. */
-  conversationType: 'agent' | 'assistant'
-  kind: 'create' | 'send' | 'search' | 'read'
-  renderKey: string
-  sessionId: string
-  sessionName: string
-}
-
-/** session_search may return many matches; that many cards keep the reply readable. */
-export const MAX_SESSION_SEARCH_RESULT_CARDS = 3
-
 function isSessionCreateToolName(toolName: string | undefined): boolean {
-  return (
-    toolName === SESSION_CREATE_TOOL_NAME ||
-    toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}` ||
-    toolName === AGENT_DELEGATE_TOOL_NAME ||
-    toolName === `mcp__cherry-tools__${AGENT_DELEGATE_TOOL_NAME}`
-  )
+  if (!toolName) return false
+  const stripped = stripCherryBuiltinPrefixes(toolName)
+  return stripped === SESSION_CREATE_TOOL_NAME || stripped === AGENT_DELEGATE_TOOL_NAME
 }
 
 function isSessionSendToolName(toolName: string | undefined): boolean {
-  return toolName === SESSION_SEND_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_SEND_TOOL_NAME}`
+  return toolName !== undefined && stripCherryBuiltinPrefixes(toolName) === SESSION_SEND_TOOL_NAME
 }
 
 function isSessionSearchToolName(toolName: string | undefined): boolean {
-  return toolName === SESSION_SEARCH_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_SEARCH_TOOL_NAME}`
+  return toolName !== undefined && stripCherryBuiltinPrefixes(toolName) === SESSION_SEARCH_TOOL_NAME
 }
 
 function isSessionReadToolName(toolName: string | undefined): boolean {
-  return toolName === SESSION_READ_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_READ_TOOL_NAME}`
+  return toolName !== undefined && stripCherryBuiltinPrefixes(toolName) === SESSION_READ_TOOL_NAME
 }
 
 export function isCherrySessionToolResponse(view: ToolCallView): boolean {
@@ -65,7 +55,10 @@ export function isCherrySessionToolResponse(view: ToolCallView): boolean {
     isSessionSearchToolName(wireName) ||
     isSessionReadToolName(wireName)
   if (!isSessionTool) return false
-  return mcp === undefined || mcp.serverId === 'cherry-tools'
+  return (
+    mcp === undefined ||
+    matchesCherryServer(mcp.serverId, CHERRY_MCP_SERVER.WORKSPACE, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS])
+  )
 }
 
 export function isCherrySessionPart(part: Parameters<typeof projectToolCall>[0]): boolean {
@@ -74,6 +67,8 @@ export function isCherrySessionPart(part: Parameters<typeof projectToolCall>[0])
 }
 
 export interface SessionSendResult {
+  senderLabel?: string
+  outcome?: 'failed' | 'interrupted' | 'success'
   ok: true
   status?: string
   delivery?: {
@@ -162,9 +157,21 @@ export function parseSessionSendResult(value: unknown): SessionSendResult | unde
   const receiver = delivery && isRecord(delivery.receiver) ? delivery.receiver : undefined
   const receiverSnapshot = delivery && isRecord(delivery.receiverSnapshot) ? delivery.receiverSnapshot : undefined
 
+  const sender = delivery && isRecord(delivery.senderSnapshot) ? delivery.senderSnapshot : undefined
+  const outcome = delivery?.outcome
   return {
     ok: true,
-    status: typeof candidate.status === 'string' ? candidate.status : undefined,
+    status:
+      typeof delivery?.status === 'string'
+        ? delivery.status
+        : typeof candidate.status === 'string'
+          ? candidate.status
+          : undefined,
+    outcome: outcome === 'success' || outcome === 'failed' || outcome === 'interrupted' ? outcome : undefined,
+    senderLabel:
+      [sender?.agentName, sender?.sessionName]
+        .filter((name): name is string => typeof name === 'string' && !!name.trim())
+        .join(' / ') || undefined,
     delivery: delivery
       ? {
           receiver: receiver
@@ -207,79 +214,85 @@ export function parseSessionSearchResult(value: unknown): SessionSearchResultSes
 export interface SessionReadResult {
   conversationType: 'agent' | 'assistant'
   sessionId: string
+  sessionName: string
 }
 
-export function parseSessionReadResult(value: unknown): SessionReadResult | undefined {
+export interface SessionReadMessage {
+  id?: string
+  role?: string
+  text: string
+}
+
+export interface SessionReadDetail extends SessionReadResult {
+  messages: SessionReadMessage[]
+  toolResult?: unknown
+}
+
+function getReadCandidate(
+  value: unknown
+): { candidate: Record<string, unknown>; result: SessionReadResult } | undefined {
   const candidate = parseJsonResult(value)
   if (!isRecord(candidate) || typeof candidate.sessionId !== 'string') return undefined
   // Temporary conversations are ephemeral and have no addressable surface to open.
   if (candidate.source !== 'agent' && candidate.source !== 'topic') return undefined
-  return { conversationType: candidate.source === 'topic' ? 'assistant' : 'agent', sessionId: candidate.sessionId }
+  return {
+    candidate,
+    result: {
+      conversationType: candidate.source === 'topic' ? 'assistant' : 'agent',
+      sessionId: candidate.sessionId,
+      sessionName: typeof candidate.sessionName === 'string' ? candidate.sessionName.trim() : ''
+    }
+  }
 }
 
-export function getSessionToolTargets(view: ToolCallView): SessionToolTarget[] {
-  if (!isCherrySessionToolResponse(view)) return []
-  const toolName = view.identity.wireName
-  const args = view.input
-  const input = isRecord(args) ? args : undefined
-  const renderKey = view.identity.toolCallId || view.id
-  const rawOutput = getToolCallRawOutput(view)
+export function parseSessionReadResult(value: unknown): SessionReadResult | undefined {
+  return getReadCandidate(value)?.result
+}
 
-  if (isSessionCreateToolName(toolName)) {
-    const result = parseSessionCreateResult(rawOutput)
-    if (!result) return []
-    const title = typeof input?.title === 'string' ? input.title.trim() : ''
-    return [
-      {
-        agentName: getSessionCreateTargetAgentName(result),
-        conversationType: 'agent',
-        kind: 'create',
-        renderKey,
-        sessionId: result.sessionId,
-        sessionName: title
-      }
-    ]
+function extractEvidenceText(message: unknown): string {
+  const candidate = isRecord(message) && isRecord(message.message) ? message.message : message
+  if (!isRecord(candidate) || !isRecord(candidate.data) || !Array.isArray(candidate.data.parts)) return ''
+  return candidate.data.parts
+    .map((part) => {
+      if (!isRecord(part)) return ''
+      if (part.type === 'text' && typeof part.text === 'string') return part.text
+      if (part.type === 'dynamic-tool' && typeof part.toolName === 'string') return part.toolName
+      return ''
+    })
+    .filter((text) => text.trim())
+    .join('\n')
+    .trim()
+}
+
+function parseEvidenceMessage(message: unknown): SessionReadMessage | undefined {
+  const candidate = isRecord(message) && isRecord(message.message) ? message.message : message
+  if (!isRecord(candidate)) return undefined
+  const text = extractEvidenceText(candidate)
+  if (!text) return undefined
+  return {
+    id: typeof candidate.id === 'string' ? candidate.id : undefined,
+    role: typeof candidate.role === 'string' ? candidate.role : undefined,
+    text
   }
+}
 
-  if (isSessionSendToolName(toolName)) {
-    const result = parseSessionSendResult(rawOutput)
-    const sessionId = result?.delivery?.receiver?.sessionId
-    if (!sessionId) return []
-    return [
-      {
-        agentName: result.delivery?.receiverSnapshot?.agentName?.trim() || undefined,
-        conversationType: 'agent',
-        kind: 'send',
-        renderKey,
-        sessionId,
-        sessionName: result.delivery?.receiverSnapshot?.sessionName?.trim() || ''
-      }
-    ]
-  }
-
-  if (isSessionSearchToolName(toolName)) {
-    return parseSessionSearchResult(rawOutput)
-      .slice(0, MAX_SESSION_SEARCH_RESULT_CARDS)
-      .map((session) => ({
-        agentName: session.agentName?.trim() || undefined,
-        conversationType: 'agent' as const,
-        kind: 'search' as const,
-        renderKey: `${renderKey}:${session.sessionId}`,
-        sessionId: session.sessionId,
-        sessionName: session.sessionName.trim()
-      }))
-  }
-
-  if (!isSessionReadToolName(toolName)) return []
-  const result = parseSessionReadResult(rawOutput)
-  if (!result) return []
-  return [
-    {
-      conversationType: result.conversationType,
-      kind: 'read',
-      renderKey,
-      sessionId: result.sessionId,
-      sessionName: ''
+export function parseSessionReadDetail(value: unknown): SessionReadDetail | undefined {
+  const parsed = getReadCandidate(value)
+  if (!parsed) return undefined
+  const { candidate, result } = parsed
+  const messages: SessionReadMessage[] = []
+  if (Array.isArray(candidate.messages)) {
+    for (const message of candidate.messages) {
+      const evidence = parseEvidenceMessage(message)
+      if (evidence) messages.push(evidence)
     }
-  ]
+  } else if (isRecord(candidate.message)) {
+    const evidence = parseEvidenceMessage(candidate.message)
+    if (evidence) messages.push(evidence)
+  }
+  return {
+    ...result,
+    messages,
+    ...(candidate.toolResult !== undefined ? { toolResult: candidate.toolResult } : {})
+  }
 }

@@ -45,7 +45,8 @@ vi.mock('../skillInstallArchive', async (importOriginal) => {
 })
 
 import * as skillInstallArchive from '../skillInstallArchive'
-import { fetchRemoteSkill, resolveGithubSkillSourceUrl } from '../skillRemoteSource'
+import { fetchRemoteSkill, readGithubSkillCatalog, resolveGithubSkillSourceUrl } from '../skillRemoteSource'
+import { SkillRepositoryCheckout } from '../SkillRepositoryCheckout'
 
 function runFetch(installSource: string) {
   const [source, ...rest] = installSource.split(':')
@@ -81,6 +82,10 @@ describe('skillRemoteSource', () => {
 
   it('throws on unknown install source', async () => {
     await expect(runFetch('unknown:foo/bar')).rejects.toThrow('Unknown install source: unknown')
+  })
+
+  it('throws on an install source inherited from Object.prototype', async () => {
+    await expect(runFetch('constructor:foo/bar')).rejects.toThrow('Unknown install source: constructor')
   })
 
   it('rejects ambiguous claude-plugins identifiers without a directory path', async () => {
@@ -433,7 +438,8 @@ describe('skillRemoteSource', () => {
     vi.mocked(parseSkillMetadata).mockImplementation(async (folderPath: string) => {
       const relative = path.relative(descriptorDir, folderPath)
       if (relative.startsWith('..')) throw new Error(`matched a skill outside the descriptors: ${folderPath}`)
-      return { name: skillNamesByPath[relative.split(path.sep).join('/')] } as never
+      const name = skillNamesByPath[relative.split(path.sep).join('/')]
+      return { name, description: name === 'actual-name' ? 'Descriptor summary' : undefined } as never
     })
     const actualArchive = await vi.importActual<typeof skillInstallArchive>('../skillInstallArchive')
     vi.mocked(skillInstallArchive.resolveSkillDirectory).mockImplementation(actualArchive.resolveSkillDirectory)
@@ -457,6 +463,31 @@ describe('skillRemoteSource', () => {
     expect(path.basename(fetched.skillDir)).toBe('demo')
     expect(await fs.promises.readdir(fetched.skillDir)).toEqual(['SKILL.md'])
     expect(await fs.promises.readFile(path.join(fetched.skillDir, 'SKILL.md'), 'utf8')).toContain('checked')
+  })
+
+  it.each(['skills.sh', 'github'])('installs a nested %s member alongside a repository root skill', async (source) => {
+    await setupRealGitFetch((blob, mktree) => {
+      const member = mktree([
+        `100644 blob ${blob('---\nname: reviewer\n---\n')}\tskill.md`,
+        `100644 blob ${blob('Checklist')}\tguide.md`
+      ])
+      return mktree([`100644 blob ${blob('---\nname: suite\n---\n')}\tSKILL.md`, `040000 tree ${member}\treview`])
+    })
+    const parser = await vi.importActual<typeof MarkdownParserModule>('@main/utils/markdownParser')
+    vi.mocked(findAllSkillDirectories).mockImplementation(parser.findAllSkillDirectories)
+    vi.mocked(findSkillMdPath).mockImplementation(parser.findSkillMdPath)
+    vi.mocked(parseSkillMetadata).mockImplementation(parser.parseSkillMetadata)
+
+    let target = 'skills.sh:owner/repo/reviewer'
+    if (source === 'github') {
+      const catalog = await readGithubSkillCatalog('https://github.com/owner/repo')
+      const member = catalog.items.find((item) => item.metadata.name === 'reviewer')
+      if (!member) throw new Error('Missing nested skill in GitHub catalog')
+      target = 'github:' + member.sourceUrl
+      vi.mocked(skillInstallArchive.createTempDir).mockResolvedValue(await createTempDir('github-member-'))
+    }
+    const fetched = await runFetch(target)
+    expect((await fs.promises.readdir(fetched.skillDir)).sort()).toEqual(['guide.md', 'skill.md'])
   })
 
   it('fetches the whole skills.sh skill even when the user enables sparse checkout globally', async () => {
@@ -548,6 +579,175 @@ describe('skillRemoteSource', () => {
       }
     }
   )
+
+  it('lists unique installable descriptor names and rejects invalid repository paths', async () => {
+    const checkout = new SkillRepositoryCheckout()
+    await expect(checkout.scan('owner/..', 'skills.sh')).rejects.toThrow()
+    const { workDir } = await setupGithubInstall({ tree: ['a/SKILL.md', 'b/skill.md', 'nested/c/SKILL.md'] })
+    await findDescriptorsIn(workDir, { a: 'duplicate', b: 'duplicate', 'nested/c': 'actual-name' })
+    await expect(checkout.scan('owner/repo', 'skills.sh')).resolves.toEqual([
+      { name: 'actual-name', description: 'Descriptor summary', installSource: 'skills.sh:owner/repo/actual-name' }
+    ])
+    await checkout.clear()
+    expect(skillInstallArchive.safeRemoveDirectory).toHaveBeenCalledWith(workDir)
+  })
+
+  it('rejects mixed repositories and duplicate selections before acquiring a workspace', async () => {
+    const checkout = new SkillRepositoryCheckout()
+    const install = vi.fn()
+    for (const other of [
+      'skills.sh:org/other/b',
+      'skills.sh:ORG/repo/a',
+      'skills.sh:org/repo/..',
+      'claude-plugins:org/repo/b',
+      'github:org/repo/b'
+    ]) {
+      await expect(checkout.install(['skills.sh:org/repo/a', other], install)).rejects.toThrow()
+    }
+    expect(skillInstallArchive.createTempDir).not.toHaveBeenCalled()
+    expect(install).not.toHaveBeenCalled()
+  })
+
+  it('discards an expired scan and fetches once for the next batch', async () => {
+    const checkout = new SkillRepositoryCheckout()
+    const first = await setupGithubInstall({ tree: ['a/SKILL.md'] })
+    await findDescriptorsIn(first.workDir, { a: 'old' })
+    await expect(checkout.scan('owner/repo', 'skills.sh')).resolves.toEqual(
+      ['old'].map((name) => ({ name, installSource: 'skills.sh:owner/repo/' + name }))
+    )
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61000)
+    try {
+      const second = await setupGithubInstall({ tree: ['b/SKILL.md'] })
+      await findDescriptorsIn(second.workDir, { b: 'new' })
+      const install = vi.fn()
+      await expect(checkout.install(['skills.sh:owner/repo/new'], install)).resolves.toEqual([])
+      expect(install).toHaveBeenCalledOnce()
+      expect(skillInstallArchive.safeRemoveDirectory).toHaveBeenCalledWith(first.workDir)
+      expect(skillInstallArchive.safeRemoveDirectory).toHaveBeenCalledWith(second.workDir)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('shares a checkout across registries but keeps exact Claude paths and reports only committed installs', async () => {
+    const { workDir, gitCalls } = await setupGithubInstall({ tree: ['one/pdf/SKILL.md', 'two/pdf/SKILL.md'] })
+    await findDescriptorsIn(workDir, { 'one/pdf': 'pdf', 'two/pdf': 'pdf' })
+    const checkout = new SkillRepositoryCheckout()
+    await expect(checkout.scan('owner/repo', 'skills.sh')).resolves.toEqual([])
+    const sources = ['one/pdf', 'two/pdf'].map((path) => 'claude-plugins:owner/repo/' + path)
+    await expect(checkout.scan('owner/repo', 'claude-plugins.dev')).resolves.toEqual(
+      sources.map((installSource) => ({ name: 'pdf', installSource }))
+    )
+    const urls: string[] = []
+    const failures = await checkout.install(sources, async (skill) => {
+      urls.push(skill.sourceUrl)
+      if (skill.sourceUrl.endsWith('one/pdf')) throw new Error('rejected')
+      skill.onInstalled?.()
+    })
+    expect(urls).toEqual([
+      'https://github.com/owner/repo/tree/main/one/pdf',
+      'https://github.com/owner/repo/tree/main/two/pdf'
+    ])
+    expect(failures).toEqual([{ installSource: sources[0], error: 'rejected' }])
+    expect(net.fetch).toHaveBeenCalledTimes(1)
+    expect(net.fetch).toHaveBeenCalledWith('https://api.claude-plugins.dev/api/skills/owner/repo/pdf/install', {
+      method: 'POST'
+    })
+    expect(gitCalls.filter((args) => args.includes('fetch'))).toHaveLength(1)
+  })
+
+  it('shares an in-flight scan and one Git fetch across selected skills, isolating failures', async () => {
+    const { workDir } = await setupRealGitFetch((blob, tree) =>
+      tree(
+        ['a', 'b', 'c'].map((name) => {
+          const oid = tree([
+            '100644 blob ' + blob(name) + '\tSKILL.md',
+            '100644 blob ' + blob(name + ' content') + '\tdata.txt'
+          ])
+          return '040000 tree ' + oid + '\t' + name
+        })
+      )
+    )
+    await findDescriptorsIn(workDir, { a: 'alpha', b: 'beta', c: 'gamma' })
+    const checkout = new SkillRepositoryCheckout()
+    const scan = checkout.scan('owner/repo', 'skills.sh')
+    const received: string[] = []
+    const batch = checkout.install(
+      ['alpha', 'beta', 'gamma'].map((name) => 'skills.sh:owner/repo/' + name),
+      async ({ skillDir, sourceUrl }) => {
+        if (sourceUrl.endsWith('/beta')) throw new Error('beta failed')
+        received.push(await fs.promises.readFile(path.join(skillDir, 'data.txt'), 'utf8'))
+      }
+    )
+    await expect(scan).resolves.toEqual(
+      ['alpha', 'beta', 'gamma'].map((name) => ({ name, installSource: 'skills.sh:owner/repo/' + name }))
+    )
+    await expect(batch).resolves.toEqual([{ installSource: 'skills.sh:owner/repo/beta', error: 'beta failed' }])
+    expect(received).toEqual(['a content', 'c content'])
+    expect(executeCommandMock.mock.calls.filter(([, args]) => args.includes('fetch'))).toHaveLength(1)
+    expect(findAllSkillDirectories).toHaveBeenCalledTimes(1)
+    expect(skillInstallArchive.safeRemoveDirectory).toHaveBeenCalledWith(workDir)
+  })
+
+  async function useRealSkillParser() {
+    const parser = await vi.importActual<typeof MarkdownParserModule>('@main/utils/markdownParser')
+    vi.mocked(findAllSkillDirectories).mockImplementation(parser.findAllSkillDirectories)
+    vi.mocked(findSkillMdPath).mockImplementation(parser.findSkillMdPath)
+    vi.mocked(parseSkillMetadata).mockImplementation(parser.parseSkillMetadata)
+  }
+
+  it.each([false, true])(
+    'installs a skills.sh skill by name under .agent-skills (root skill: %s)',
+    async (withRootSkill) => {
+      const { workDir } = await setupRealGitFetch((blob, mktree) => {
+        const doc = blob('---\nname: demo\ndescription: Example skill\n---\n# Example\n')
+        const skill = mktree([`100644 blob ${doc}\tSKILL.md`])
+        const hidden = mktree([`040000 tree ${skill}\tfolder-name`])
+        const entries = [`040000 tree ${hidden}\t.agent-skills`]
+        if (withRootSkill) entries.push(`100644 blob ${blob('---\nname: suite\n---\n')}\tSKILL.md`)
+        return mktree(entries)
+      })
+      await useRealSkillParser()
+
+      const fetched = await runFetch('skills.sh:owner/repo/demo')
+      expect(fetched.skillDir).toBe(
+        path.join(await fs.promises.realpath(path.join(workDir, 'content')), '.agent-skills', 'folder-name')
+      )
+      await expect(fs.promises.readFile(path.join(fetched.skillDir, 'SKILL.md'), 'utf8')).resolves.toContain(
+        'name: demo'
+      )
+    }
+  )
+
+  it('chooses the visible skills.sh descriptor without advertising .agent-skills to Claude plugins', async () => {
+    await setupRealGitFetch((blob, mktree) => {
+      function skill(folder: string, description: string) {
+        const doc = blob(`---\nname: demo\ndescription: ${description}\n---\n# Example\n`)
+        const dir = mktree([`100644 blob ${doc}\tSKILL.md`])
+        return mktree([`040000 tree ${dir}\t${folder}`])
+      }
+      return mktree([
+        `040000 tree ${skill('one', 'Hidden skill')}\t.agent-skills`,
+        `040000 tree ${skill('two', 'Visible skill')}\tskills`
+      ])
+    })
+    await useRealSkillParser()
+    const checkout = new SkillRepositoryCheckout()
+    const source = 'skills.sh:owner/repo/demo'
+    await expect(checkout.scan('owner/repo', 'skills.sh')).resolves.toEqual([
+      { name: 'demo', description: 'Visible skill', installSource: source }
+    ])
+    await expect(checkout.scan('owner/repo', 'claude-plugins.dev')).resolves.toEqual([
+      { name: 'demo', description: 'Visible skill', installSource: 'claude-plugins:owner/repo/skills/two' }
+    ])
+    const installed: string[] = []
+    const failures = await checkout.install([source], async ({ skillDir }) => {
+      installed.push(await fs.promises.readFile(path.join(skillDir, 'SKILL.md'), 'utf8'))
+    })
+    expect(failures).toEqual([])
+    expect(installed).toEqual([expect.stringContaining('description: Visible skill')])
+    await checkout.clear()
+  })
 
   it('fetches a skills.sh skill found by name in a nested directory', async () => {
     const { workDir } = await setupGithubInstall({

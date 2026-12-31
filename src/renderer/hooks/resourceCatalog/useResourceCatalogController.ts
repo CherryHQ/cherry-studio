@@ -7,6 +7,7 @@ import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { resolveTemplate } from '@renderer/data/utils/dataApiPath'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
 import { useAssistantMutations } from '@renderer/hooks/useAssistant'
+import { useRestoreSessionForUndo } from '@renderer/hooks/useConversationRestore'
 import { useGroupMutations, useGroups } from '@renderer/hooks/useGroups'
 import { ipcApi } from '@renderer/ipc'
 import { restoreRecycleBinItems, showRecycleBinBatchUndo } from '@renderer/services/recycleBinFeedback'
@@ -361,10 +362,7 @@ export function useResourceCatalogController(
     }
   }, [invalidate])
 
-  const restoreSession = useCallback(
-    (sessionId: string) => ipcApi.request('ai.agent.session.restore', { sessionId }),
-    []
-  )
+  const restoreSession = useRestoreSessionForUndo()
 
   const handleDeleteProtectedAgentSessions = useCallback(
     async (resource: Extract<ResourceItem, { type: 'agent' }>) => {

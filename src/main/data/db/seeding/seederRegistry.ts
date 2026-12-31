@@ -9,6 +9,7 @@ import { CherryDoctorRuntimeUpgradeSeeder } from './seeders/CherryDoctorRuntimeU
 import { CherrySupportSeeder } from './seeders/cherrySupportSeeder'
 import { ConversationListSortSeeder } from './seeders/conversationListSortSeeder'
 import { DefaultAssistantSeeder } from './seeders/defaultAssistantSeeder'
+import { DefaultAvatarUpgradeSeeder } from './seeders/DefaultAvatarUpgradeSeeder'
 import { ExtensionsShortcutSeeder } from './seeders/extensionsShortcutSeeder'
 import { KnowledgeBaseOrderSeeder } from './seeders/knowledgeBaseOrderSeeder'
 import { LegacyFileCleanupPolicySeeder } from './seeders/legacyFileCleanupPolicySeeder'
@@ -16,11 +17,11 @@ import { LocalModelSeeder } from './seeders/LocalModelSeeder'
 import { LongTextPastePreferenceUpgradeSeeder } from './seeders/longTextPastePreferenceUpgradeSeeder'
 import { MessageNavigationUpgradeSeeder } from './seeders/MessageNavigationUpgradeSeeder'
 import { MiniAppSeeder } from './seeders/miniAppSeeder'
+import { PhoneRemoteShortcutRemovalSeeder } from './seeders/phoneRemoteShortcutRemovalSeeder'
 import { PoeChatEndpointUpgradeSeeder } from './seeders/PoeChatEndpointUpgradeSeeder'
 import { PreferenceSeeder } from './seeders/preferenceSeeder'
 import { PresetProviderSeeder } from './seeders/presetProviderSeeder'
 import { RetiredAgentRuntimeSeeder } from './seeders/RetiredAgentRuntimeSeeder'
-import { ScheduledTasksShortcutSeeder } from './seeders/scheduledTasksShortcutSeeder'
 import { SelectionActionItemsUpgradeSeeder } from './seeders/selectionActionItemsUpgradeSeeder'
 import { SidebarShortcutMigrationSeeder } from './seeders/sidebarShortcutMigrationSeeder'
 import { TranslateLanguageSeeder } from './seeders/translateLanguageSeeder'
@@ -49,15 +50,16 @@ export const seeders: ISeeder[] = [
   new CherryDoctorRuntimeUpgradeSeeder(),
   new CherrySupportSeeder(),
   new DefaultAssistantSeeder(),
+  new DefaultAvatarUpgradeSeeder(),
   new LongTextPastePreferenceUpgradeSeeder(),
   new WebSearchPreferenceUpgradeSeeder(),
   new SidebarShortcutMigrationSeeder(),
-  new ScheduledTasksShortcutSeeder(),
   new ExtensionsShortcutSeeder(),
   new SelectionActionItemsUpgradeSeeder(),
   new MessageNavigationUpgradeSeeder(),
   new ConversationListSortSeeder(),
   new PreferenceSeeder(),
+  new PhoneRemoteShortcutRemovalSeeder(),
   new TranslateLanguageSeeder(),
   new LocalModelSeeder(),
   new MiniAppSeeder(),

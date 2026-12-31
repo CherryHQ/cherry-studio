@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-11-09-command-target-routing.md
+2026-11-09-command-target-routing.md: 81d539c2d93dcf7ab39965cab2ff9388434d1180
+2026-11-09-command-target-routing.zh.md: dbf894100d000a71da640c473c76c37a9edf958e

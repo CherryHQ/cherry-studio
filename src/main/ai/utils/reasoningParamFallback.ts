@@ -42,13 +42,12 @@ const MODEL_SUBJECT_PATTERN =
 
 /** Message-only rejection must identify the complete field or its effort value. */
 const MESSAGE_REJECTION_PATTERN =
-  /(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\s+(?:(?:request\s+)?(?:argument|parameter|field)(?:\s+(?:supplied|named))?\s*:?\s*)?["'`]?reasoning(?:_effort|\.effort)?["'`]?(?!\s+model\b)(?=\s|[.,:;]|$)|(?:^|[\s"'`])reasoning(?:_effort|\.effort)?["'`]?\s+(?:(?:(?:request\s+)?parameter|field)\s+|value\s+["'`][^"'`\r\n]+["'`]\s+)?(?:is\s+)?(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\b|(?:^|[\s"'`])reasoning(?:_effort|\.effort)?["'`]?\s+does not support\s+(?:["'`][^"'`\r\n]+["'`]|null\b)/i
+  /(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\s+(?:(?:request\s+)?(?:argument|parameter|field)(?:\s+(?:supplied|named))?\s*:?\s*)?["'`]?reasoning(?:_effort|\.effort)?["'`]?(?!\s+model\b)(?=\s|[.,:;]|$)|(?:(?<!\w)(["'`])reasoning(?:_effort|\.effort)?\1|(?:^|\s)reasoning(?:_effort|\.effort)?)\s+(?:(?:(?:request\s+)?(?:argument|parameter)|field)\s+|value\s+["'`][^"'`\r\n]+["'`]\s+)?(?:is\s+)?(?:unrecognized|unknown|invalid|unsupported|unexpected|not supported|not permitted)\b|(?:^|[\s"'`])reasoning(?:_effort|\.effort)?["'`]?\s+does not support\s+(?:["'`][^"'`\r\n]+["'`]|null\b)/i
 
 function isReasoningMessage(message: string): boolean {
-  const matchingMessage = message.replace(
-    /“(reasoning(?:_effort|\.effort)?)”(?=\s+(?:(?:request\s+)?parameter|field)\s+)/gi,
-    '"$1"'
-  )
+  const matchingMessage = message
+    .replace(/“(reasoning(?:_effort|\.effort)?)”(?=\s+(?:(?:request\s+)?(?:argument|parameter)|field)\s+)/gi, '"$1"')
+    .replace(/‘(reasoning(?:_effort|\.effort)?)’(?=\s+(?:(?:request\s+)?(?:argument|parameter)|field)\s+)/gi, "'$1'")
   const rejection = MESSAGE_REJECTION_PATTERN.exec(matchingMessage)
   if (!rejection) return false
   // An explicit parameter subject can follow a model-ID context prefix.
@@ -99,6 +98,7 @@ function isReasoningRejection(errorText: string): boolean {
     const obj = detail as Record<string, unknown>
     const param = nonEmptyString(obj.param) ?? nonEmptyString(obj.parameter)
     if (param !== undefined) return STRUCTURED_PARAM_PATTERN.test(param)
+    if (obj.code === 'invalid_reasoning_effort') return true
     const message = nonEmptyString(obj.message) ?? nonEmptyString(obj.detail)
     if (message !== undefined) {
       return isReasoningMessage(message)

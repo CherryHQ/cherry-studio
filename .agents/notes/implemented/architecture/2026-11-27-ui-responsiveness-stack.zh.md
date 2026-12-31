@@ -33,9 +33,9 @@ Status: implemented
    - `DynamicVirtualList` 在 `<Activity>` 恢复重连时复用 `WeakMap` 缓存的容器尺寸与滚动偏移（忽略 `0x0` 折叠、以 rAF 合并 `ResizeObserver`、保留首次挂载 `initialOffset`、跳过 `_willUpdate` `scrollTo(0)` 并将非零偏移恢复延后至可取消且带钳制校准的 rAF）。
    - `MessageAnchorLine` 在 `<Activity>` 恢复且轮次/高度未变时跳过同步滚动重算与初始高度读取（保留未吸底手动滚动位置并将溢出重算延后至 rAF）；`ComposerDockTransitionFrame` 消除首次挂载与恢复期的重复同步测量。
 5. **话题与输入器原地复用、3 话题保活及 `CodeViewer` 优化（`ChatComposer`、`ComposerSurfaceRuntime`、`useComposerKnowledgeBaseScope`、`Chat`、`ChatContent`、`ChatMain`、`MessageEditingContext`、`AgentBrowserRuntimeHost`、`CodeViewer`）**：
-   - 移除 `ChatComposer` 与 `Chat.tsx` 中强制重建 `ChatContent` 的外层 `key`，按作用域隔离 ProseMirror 撤销/重做历史、挂起的直接发送与图片引用附件、手动拖拽高度、快捷面板、转入草稿的知识库恢复、绑定话题的 SWR 缓存写入器、实时分支状态、渲染期同步重置的 `MessageEditingContext` 与按 `topic.id` 隔离的定位请求 key，并完整保留 [输入器重建 Token 恢复决策](../bug-fix/2026-11-03-composer-token-restore.md)。
+   - 移除 `ChatComposer` 与 `Chat.tsx` 中强制重建 `ChatContent` 的外层 `key`，按作用域隔离 ProseMirror 撤销/重做历史、挂起的直接发送与图片引用附件、手动拖拽高度、快捷面板、转入草稿的知识库恢复、绑定话题的 SWR 缓存写入器、实时分支状态、渲染期同步重置的 `MessageEditingContext` 与按 `topic.id` 隔离的定位请求 key，并完整保留 [输入器重建 Token 恢复决策](../../archived/bug-fix/2026-11-03-composer-token-restore.md)。
    - 在 `ChatContent` 内用固定 DOM 顺序的 `<Activity>` LRU 槽位保活最近 3 个话题，为每个槽位下沉独立的 `ChatWriteProvider`、`SiblingsProvider` 与 `MessageEditingSlotBoundary`，通过 `pagesBelongToTopic` 区分跨话题残留帧与同话题后台刷新、淘汰已删除话题，并支持多槽位 `#messages` 选区清理。
-   - `CodeViewer` 逐级向外查找最近的可纵向滚动容器（对 `[data-slot="scroll-area-viewport"]` 优先读取行内 `style.overflowY` 再回退 `getComputedStyle`，跳过 `overflow-y: hidden` 视口，并跨 `<Activity>` 恢复周期缓存结果），跳过 `!wrapped` 首次挂载时的同步 `remeasureRows()`，并以 rAF 合并观察器与恢复期 `updateMargin` 重算（同步更新 [CodeViewer 布局原点决策](../bug-fix/2026-10-31-code-viewer-layout-origin.md)）。
+   - `CodeViewer` 逐级向外查找最近的可纵向滚动容器（对 `[data-slot="scroll-area-viewport"]` 优先读取行内 `style.overflowY` 再回退 `getComputedStyle`，跳过 `overflow-y: hidden` 视口，并跨 `<Activity>` 恢复周期缓存结果），跳过 `!wrapped` 首次挂载时的同步 `remeasureRows()`，并以 rAF 合并观察器与恢复期 `updateMargin` 重算（同步更新 [CodeViewer 布局原点决策](../../archived/bug-fix/2026-10-31-code-viewer-layout-origin.md)）。
 
 ## 考虑过的替代方案
 

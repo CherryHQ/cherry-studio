@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { t } from 'i18next'
 import { useState } from 'react'
@@ -28,15 +28,17 @@ const block: TerminalBlockSummary = {
 
 function FindHarness({
   target = null,
+  initialMatch = 1,
   scope = 'terminal'
 }: {
+  initialMatch?: number
   target?: TerminalBlockSummary | null
   scope?: 'terminal' | 'block'
 }) {
   const [open, setOpen] = useState(true)
   const [needle, setNeedle] = useState('needle')
   const [blockScope, setBlockScope] = useState(scope === 'block')
-  const [match, setMatch] = useState(1)
+  const [match, setMatch] = useState(initialMatch)
   return (
     <>
       {open && (
@@ -47,8 +49,8 @@ function FindHarness({
             queryRevision: 1,
             resultRevision: 1,
             status: 'caught-up',
-            count: 4,
-            selected: { index: match, range: null },
+            count: needle === 'absent' ? 0 : 4,
+            selected: needle === 'absent' ? null : { index: match, range: null },
             matches: [],
             partial: false,
             highlightsLimited: false
@@ -63,6 +65,27 @@ function FindHarness({
     </>
   )
 }
+
+it('shows the first settled match, follows navigation and disables both buttons for no results', async () => {
+  const user = userEvent.setup()
+  render(<FindHarness initialMatch={0} />)
+  const counter = within(screen.getByRole('search')).getByRole('status')
+  const next = screen.getByRole('button', { name: t('common.next') })
+  const previous = screen.getByRole('button', { name: t('common.previous') })
+  expect(counter).toHaveTextContent(/^1\/4/)
+  expect(next).toBeEnabled()
+  expect(previous).toBeEnabled()
+  await user.click(next)
+  expect(counter).toHaveTextContent(/^2\/4/)
+  await user.click(previous)
+  expect(counter).toHaveTextContent(/^1\/4/)
+  const input = screen.getByRole('textbox')
+  await user.clear(input)
+  await user.type(input, 'absent')
+  expect(counter).toHaveTextContent(/^0\/0/)
+  expect(next).toBeDisabled()
+  expect(previous).toBeDisabled()
+})
 
 it('reserves Enter navigation shortcuts for the textbox so buttons perform their own actions', async () => {
   const user = userEvent.setup()

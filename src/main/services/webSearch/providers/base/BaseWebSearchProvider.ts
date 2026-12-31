@@ -1,4 +1,5 @@
 import type { WebSearchProvider } from '@shared/data/preference/preferenceTypes'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { ApiKeyRotationState } from '../../utils/provider'
 
@@ -23,7 +24,7 @@ export abstract class BaseWebSearchProvider {
 
     const truncatedErrorText =
       errorText.length > MAX_HTTP_ERROR_TEXT_LENGTH
-        ? `${errorText.slice(0, MAX_HTTP_ERROR_TEXT_LENGTH)}... [truncated]`
+        ? `${errorText.slice(0, clampSurrogateBoundary(errorText, MAX_HTTP_ERROR_TEXT_LENGTH))}... [truncated]`
         : errorText
 
     throw new Error(`${message}: HTTP ${response.status} ${truncatedErrorText}`)

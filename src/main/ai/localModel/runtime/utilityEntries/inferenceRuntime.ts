@@ -12,7 +12,8 @@
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 
-import type * as MlxAsrRuntime from '@cherrystudio/mlx-asr'
+import type * as MlxAsrRuntime from '@mlx-node/asr'
+
 import { CPU_LOCAL_INFERENCE_PROFILE } from '@main/ai/localModel/runtime/inferenceAcceleration'
 import type { InferenceInitData, LocalInferenceRuntimeProfile } from '@main/ai/localModel/runtime/protocol'
 import type { UtilityProcessLogger } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
@@ -22,6 +23,7 @@ type DisposableResource = { dispose?: () => unknown; destroy?: () => unknown }
 let appPath: string | undefined
 let runtimeProfile: LocalInferenceRuntimeProfile = CPU_LOCAL_INFERENCE_PROFILE
 let transformers: any = null
+let ort: any = null
 let ppu: any = null
 let sherpa: any = null
 let mlxAsr: typeof MlxAsrRuntime | undefined
@@ -68,7 +70,7 @@ export function applyInitData(initData: InferenceInitData): void {
 
 export async function getMlxAsr(): Promise<typeof MlxAsrRuntime> {
   mlxAsr ??= (await import(
-    pathToFileURL(projectRequire().resolve('@cherrystudio/mlx-asr')).href
+    pathToFileURL(`${appPath}/node_modules/@mlx-node/asr/dist/index.js`).href
   )) as typeof MlxAsrRuntime
   return mlxAsr
 }
@@ -81,6 +83,11 @@ function projectRequire(): NodeRequire {
 export function getTransformers(): any {
   transformers ??= projectRequire()('@huggingface/transformers')
   return transformers
+}
+
+export function getOnnxRuntime(): any {
+  ort ??= projectRequire()('onnxruntime-node')
+  return ort
 }
 
 export async function getPpu(): Promise<any> {

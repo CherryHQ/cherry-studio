@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, not, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, lt, not, or, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { type NoteRow, noteTable } from '@data/db/schemas/note'
@@ -27,7 +27,9 @@ function pathCondition(path: string, recursive: boolean = false) {
   }
 
   const prefix = `${path}/`
-  return sql`(${noteTable.path} = ${path} OR substr(${noteTable.path}, 1, length(${prefix})) = ${prefix})`
+  // '/' (0x2f) + 1 === '0' (0x30), enabling a tight range scan on (root_path, path).
+  const upperBound = `${path}0`
+  return or(eq(noteTable.path, path), and(gte(noteTable.path, prefix), lt(noteTable.path, upperBound)))!
 }
 
 export class NoteService {

@@ -53,7 +53,7 @@ export const providerListClasses = {
   searchRow: 'flex h-(--navbar-height) shrink-0 items-center gap-1.5 px-2',
   searchWrap:
     'flex h-8 items-center gap-1 rounded-lg border border-input bg-background py-1 pl-2.5 pr-1 has-[input:focus-visible]:border-ring has-[input:focus-visible]:outline-3 has-[input:focus-visible]:relative has-[input:focus-visible]:z-10',
-  searchIcon: 'mr-0.5 size-3.5 shrink-0 text-muted-foreground',
+  searchIcon: 'mr-1 size-3.5 shrink-0 text-muted-foreground',
   searchInput:
     'min-w-0 flex-1 bg-transparent text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground',
   searchClearButton:
@@ -65,9 +65,8 @@ export const providerListClasses = {
   sectionHeaderAfterEnabled: 'pt-2',
   sectionLabel: 'mb-0.5 text-xs leading-[1.2] text-foreground-tertiary',
   emptyState: 'flex h-full min-h-40 items-center justify-center px-3 text-center text-foreground-tertiary text-[14px]',
-  addFooter: 'shrink-0 px-2 pb-2',
-  addButton:
-    'flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-2.5 py-0 text-xs text-foreground shadow-none transition-colors hover:border-border-strong hover:bg-accent/50 disabled:pointer-events-none disabled:opacity-40',
+  addFooter: 'shrink-0 border-t-[0.5px] border-border p-2',
+  addButton: 'h-8 w-full gap-1.5 text-xs shadow-none',
   item: providerListItemFrame,
   itemSelected: 'bg-resource-list-row-selected text-resource-list-row-selected-foreground',
   itemIdle: 'hover:bg-resource-list-row-hover',
@@ -85,23 +84,11 @@ export const providerListClasses = {
   itemTrailingSlotIndicatorOnly: 'size-2',
   itemMenuContent: 'w-fit min-w-32 rounded-xl p-1.5',
   itemMenuEntry: 'h-8 rounded-lg px-2.5 text-sm',
-  groupHeader: cn(providerListItemFrame, 'group/row pr-2.5 hover:bg-resource-list-row-hover'),
-  groupHeaderHasSelected: 'bg-resource-list-row-selected',
-  groupTrailing: 'relative ml-2 flex size-3 shrink-0 items-center justify-center',
-  groupChevron: 'shrink-0 text-muted-foreground transition-transform duration-150',
-  groupChevronOpen: 'rotate-90',
-  groupChevronHiddenUntilHover:
-    'absolute opacity-0 transition-[opacity,transform] group-hover/row:opacity-100 group-focus-within/row:opacity-100',
-  groupEnabledDot:
-    'pointer-events-none absolute size-1.5 rounded-full bg-success transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0',
-  groupBody: 'mt-1 flex flex-col gap-1 pl-3.5',
   itemMoreActions:
     'absolute top-1/2 right-0 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[color,opacity,background-color] hover:bg-accent/40 hover:text-foreground group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100',
   /** Enabled-state dot — shown when `provider.isEnabled` is true; hidden on row hover or focus so the kebab takes the slot. */
   itemEnabledDot:
     'pointer-events-none absolute top-1/2 right-1.5 size-1.5 -translate-y-1/2 rounded-full bg-success transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0',
-  groupAddRow:
-    'flex w-full items-center gap-2 rounded-[10px] border border-dashed border-border-subtle bg-transparent px-2 py-[6px] text-xs leading-[1.35] text-muted-foreground shadow-none transition-colors hover:border-border hover:bg-accent/40 hover:text-foreground',
   disclosureToggle:
     'flex w-full items-center gap-1.5 rounded-md bg-transparent px-1 py-1 text-left text-xs leading-none text-muted-foreground shadow-none transition-colors hover:text-foreground focus-visible:ring-0',
   disclosureChevron: 'size-3 shrink-0 text-muted-foreground transition-transform duration-150',
@@ -142,7 +129,7 @@ export const drawerClasses = {
     'h-auto w-full rounded-md border-input bg-background px-3 py-2 text-sm leading-5 text-foreground shadow-none data-[placeholder]:text-muted-foreground focus-visible:border-ring',
   selectContent: 'rounded-lg border-[0.5px] border-border bg-popover text-popover-foreground shadow-lg',
   helpText: 'text-xs leading-tight text-muted-foreground',
-  errorText: 'text-xs leading-tight text-destructive',
+  errorText: 'text-xs leading-tight text-error',
   emptyInline:
     'rounded-md border border-dashed border-border-subtle px-3 py-2 text-[13px] leading-tight text-muted-foreground',
   toggleButton:

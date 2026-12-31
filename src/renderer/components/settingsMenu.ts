@@ -1,4 +1,5 @@
 import {
+  Activity,
   Archive,
   AudioLines,
   Bell,
@@ -8,6 +9,7 @@ import {
   Crop,
   FileBox,
   FileText,
+  FlaskConical,
   Globe,
   HardDrive,
   Info,
@@ -21,6 +23,7 @@ import {
   ScanText,
   Search,
   Settings2,
+  ShieldCheck,
   Terminal,
   TextCursorInput,
   UserRound,
@@ -35,8 +38,7 @@ import { isSettingsPath } from '@shared/data/types/settingsPath'
 // Saved recent visits can still point to settings pages without a menu entry.
 const nonMenuSectionTitles = new Map([
   ['/settings/search', 'common.search'],
-  ['/settings/api-gateway', 'apiGateway.title'],
-  ['/settings/usage', 'settings.usage.title']
+  ['/settings/api-gateway', 'apiGateway.title']
 ])
 
 /** Resolve the section label without changing the default settings tab title. */
@@ -55,10 +57,6 @@ export interface SettingsMenuEntry {
   /** i18n key of the menu title — always searchable as the section baseline */
   titleKey: string
   icon: ReactNode
-  /** Optional badge label i18n key rendered on the right of the menu item */
-  badgeKey?: string
-  /** Optional tooltip i18n key for the menu item's badge */
-  badgeTooltipKey?: string
   /** Group title key (`settings.menuGroups.*`); omitted for the ungrouped head section */
   groupKey?: string
 }
@@ -74,13 +72,7 @@ export const BUILTIN_TOOLS_GROUP_KEY = 'settings.menuGroups.builtinTools'
 export const settingsMenu: readonly SettingsMenuEntry[] = [
   { route: '/settings/profile', titleKey: 'settings.profile.title', icon: createElement(UserRound) },
   { route: '/settings/provider', titleKey: 'settings.provider.title', icon: createElement(Cloud) },
-  {
-    route: '/settings/local-agents',
-    titleKey: 'local_agents.title',
-    icon: createElement(Bot),
-    badgeKey: 'local_agents.beta_badge',
-    badgeTooltipKey: 'local_agents.beta_tooltip'
-  },
+  { route: '/settings/local-agents', titleKey: 'local_agents.title', icon: createElement(Bot) },
   { route: '/settings/model', titleKey: 'settings.model', icon: createElement(Package) },
   {
     route: '/settings/local-models',
@@ -130,6 +122,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {
+    route: '/settings/redaction',
+    titleKey: 'settings.redaction.title',
+    icon: createElement(ShieldCheck),
+    groupKey: BUILTIN_TOOLS_GROUP_KEY
+  },
+  {
     route: '/settings/dependencies',
     titleKey: 'settings.dependencies.title',
     icon: createElement(Terminal),
@@ -172,6 +170,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     groupKey: 'settings.menuGroups.personal'
   },
   {
+    route: '/settings/usage',
+    titleKey: 'settings.usage.title',
+    icon: createElement(Activity),
+    groupKey: 'settings.menuGroups.personal'
+  },
+  {
     route: '/settings/channels',
     titleKey: 'settings.channels.title',
     icon: createElement(Radio),
@@ -206,6 +210,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     titleKey: 'settings.screenshot.title',
     icon: createElement(Crop),
     groupKey: 'settings.menuGroups.automation'
+  },
+  {
+    route: '/settings/labs',
+    titleKey: 'settings.labs.title',
+    icon: createElement(FlaskConical),
+    groupKey: 'settings.menuGroups.other'
   },
   {
     route: '/settings/about',

@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
-import { dismissOnboarding, openLaunchpad, openLaunchpadApp, selectSidebarApp } from './navigation'
+import { dismissOnboarding, openLaunchpad, openMarketplace, selectSidebarApp } from './navigation'
 
 export async function openUsage(page: Page): Promise<void> {
   await openLaunchpad(page)
@@ -9,17 +9,26 @@ export async function openUsage(page: Page): Promise<void> {
   else await openSettingsSection(page, 'Usage')
 }
 
-export async function openMcpServers(page: Page): Promise<void> {
-  await openLaunchpadApp(page, 'Marketplace')
-  const marketplace = page.getByTestId('marketplace-page').filter({ visible: true })
-  await marketplace
-    .getByRole('complementary', { name: 'Resource types' })
-    .getByRole('button', { name: /\bMCP\b/ })
-    .click()
-  await marketplace.getByRole('button', { name: 'Manage MCP', exact: true }).click()
-  await expect(
-    page.locator('[data-ui~="settings.content"]:visible').getByRole('button', { name: 'Add', exact: true })
-  ).toBeVisible()
+async function openExtensionSection(page: Page, section: 'MCP' | 'Skills'): Promise<Locator> {
+  await openMarketplace(page)
+  const extensions = page.locator('[data-ui~="extensions.view"]:visible')
+  const navigation = extensions.getByRole('complementary', { name: 'Extensions', exact: true })
+  const myExtensionsItems = navigation.locator(
+    ':text-is("My Extensions") ~ [data-slot="menu-item"]:not(:text-is("My Extensions") ~ [data-slot="menu-divider"] ~ *)'
+  )
+  const buttonName = section === 'MCP' ? /^(ModelContextProtocol\s+)?MCP\s+\d+$/ : /^Skills \d+$/
+  await myExtensionsItems.and(navigation.getByRole('button', { name: buttonName })).click()
+  await expect(extensions.getByRole('heading', { name: section, exact: true })).toBeVisible()
+  await expect(extensions.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
+  return extensions
+}
+
+export async function openMcpServers(page: Page): Promise<Locator> {
+  return openExtensionSection(page, 'MCP')
+}
+
+export async function openSkillsLibrary(page: Page): Promise<Locator> {
+  return openExtensionSection(page, 'Skills')
 }
 
 export async function closeOpenSettingsDrawer(page: Page): Promise<void> {
@@ -65,7 +74,8 @@ export async function openWebSearchProviderConfiguration(page: Page, capability:
 
 export async function closeSettings(page: Page): Promise<void> {
   await closeOpenSettingsDrawer(page)
-  await page.locator('[data-ui~="app.tab-bar"]').getByRole('button', { name: 'Back', exact: true }).click()
+  const tabBar = page.locator('[data-ui~="app.tab-bar"]')
+  await tabBar.getByRole('button', { name: 'Back', exact: true }).click()
   await expect(page.locator('[data-ui~="settings.view"]:visible')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Chat', exact: true }).first()).toBeVisible()
+  await expect(tabBar.locator('button[data-tab-id][data-active="true"]')).toBeVisible()
 }

@@ -21,6 +21,7 @@ import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { useCherryCloudPlans, useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { openCherryCloudAccountPortal } from '@renderer/services/cherryCloudAccountPortal'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
@@ -40,6 +41,7 @@ export function UserAccountPanel({
   children?: ReactNode
 }) {
   const [userName] = usePreference('app.user.name')
+  const minimal = useMinimalMode()
   const { t } = useTranslation()
   const avatar = useAvatar()
   const {
@@ -69,7 +71,7 @@ export function UserAccountPanel({
 
   const handleOpenSettings = () => {
     onRequestClose?.()
-    openSettingsTab()
+    openSettingsTab(minimal?.enabled ? '/settings' : undefined)
   }
 
   const activePaidPlan = activePaid

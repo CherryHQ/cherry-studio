@@ -1,55 +1,18 @@
-import { CircleArrowUp, Search } from 'lucide-react'
+import { Search } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Button } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
-import { loggerService } from '@logger'
 import { CommandTooltip } from '@renderer/components/command'
 import GlobalSearchPopup, { preloadGlobalSearchPanel } from '@renderer/components/GlobalSearch/GlobalSearchPopup'
 import { getSidebarLayout, UserAvatar } from '@renderer/components/Sidebar'
-import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
-import { isMac } from '@renderer/utils/platform'
+import { isMac, isWin } from '@renderer/utils/platform'
+import { cn } from '@renderer/utils/style'
 
 import { WindowControls } from '../WindowControls'
+import { AppUpdateButton } from './AppUpdateButton'
 import { useAccountTrigger, UserAccountMenu } from './UserAccountMenu'
-
-const logger = loggerService.withContext('ShellTabBarActions')
-
-export function AppUpdateButton({ placement = 'bottom' }: { placement?: 'top' | 'right' | 'bottom' | 'left' }) {
-  const { t } = useTranslation()
-  const { appUpdateState } = useAppUpdateState()
-  const hasUpdateAction = Boolean(appUpdateState.available && appUpdateState.downloaded && appUpdateState.info)
-
-  if (!hasUpdateAction) return null
-
-  const handleUpdateClick = () => {
-    const releaseInfo = appUpdateState.info
-    if (!releaseInfo) return
-
-    void import('@renderer/components/UpdateDialogPopup')
-      .then(({ default: UpdateDialogPopup }) => UpdateDialogPopup.show({ releaseInfo }))
-      .catch((error) => logger.error('Failed to open update dialog', error as Error))
-  }
-
-  const updateLabel = appUpdateState.info
-    ? t('settings.about.updateAvailable', { version: appUpdateState.info.version })
-    : t('button.update_available')
-
-  return (
-    <Tooltip content={updateLabel} placement={placement} delay={800}>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-label={updateLabel}
-        onClick={handleUpdateClick}
-        className="flex size-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-accent">
-        <CircleArrowUp className="lucide-custom size-[18px] text-success" strokeWidth={1.8} />
-      </Button>
-    </Tooltip>
-  )
-}
 
 export function TabBarAccountMenu({ align }: { align: 'start' | 'end' }) {
   const { t } = useTranslation()
@@ -83,9 +46,9 @@ export function ShellTabBarActions() {
 
   return (
     <div className="flex h-full shrink-0 items-stretch">
-      <div className="flex items-center gap-1 pr-2 [-webkit-app-region:no-drag]">
+      <div className={cn('flex items-center gap-1 [-webkit-app-region:no-drag]', isWin ? 'pr-1' : 'pr-2')}>
         {sidebarLayout !== 'full' ? <AppUpdateButton /> : null}
-        <CommandTooltip command="app.search" label={t('globalSearch.open')} placement="bottom" delay={800}>
+        <CommandTooltip command="app.search" label={t('globalSearch.open')} placement="bottom" delay={800} shortcutOnly>
           <Button
             type="button"
             variant="ghost"

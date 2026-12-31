@@ -40,7 +40,11 @@ function truncateText(text: string | null | undefined, max = 96): string | undef
   if (!text) return undefined
   const collapsed = text.replace(/\s+/g, ' ').trim()
   if (!collapsed) return undefined
-  return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed
+  if (collapsed.length <= max) return collapsed
+  let end = max - 1
+  const last = collapsed.charCodeAt(end - 1)
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1
+  return `${collapsed.slice(0, end)}…`
 }
 
 function stripShellWrapper(command: string): string {
@@ -335,6 +339,9 @@ function formatFileChange(
       change.hunks.map((hunk) => ({
         type: 'diff' as const,
         path: change.path,
+        // Codex Add can overwrite an existing file without returning its previous contents.
+        ...(change.kind === 'add' && { changeKind: 'unknown' as const }),
+        ...(change.kind === 'delete' && { changeKind: 'deleted' as const }),
         ...(hunk.oldText !== undefined && { oldText: hunk.oldText }),
         newText: hunk.newText,
         ...(hunk.oldStartLine !== undefined && { oldStartLine: hunk.oldStartLine }),
@@ -422,6 +429,18 @@ function formatWebSearch(
       : undefined
   const status = mapCodexStatus(undefined, options.complete || Boolean(outputItem?.results?.length), options.failed)
   const results = outputItem?.results ?? item.results
+
+  if (item.action && (item.action.type === 'openPage' || item.action.type === 'findInPage') && actionUrl) {
+    return {
+      kind: 'web_fetch',
+      rawName: 'webSearch',
+      title: truncateText(actionUrl ?? query) ?? 'Web Fetch',
+      status,
+      url: actionUrl,
+      ...(query && { prompt: query }),
+      ...(results != null && { output: results })
+    }
+  }
 
   return {
     kind: 'web_search',

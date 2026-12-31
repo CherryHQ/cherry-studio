@@ -2,7 +2,7 @@ import { Columns2 } from 'lucide-react'
 import React from 'react'
 
 import { Button } from '@cherrystudio/ui'
-import { isMac, isWin } from '@renderer/utils/platform'
+import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
 import { UserAvatar } from './primitives'
@@ -69,7 +69,7 @@ function IconFooter({ user, userAction, actions, extensionsLabel, onExtensionsCl
       )}
       {actions}
       {userAction}
-      {user && userTrigger && !isWin ? <SidebarTooltip content={user.name}>{userTrigger}</SidebarTooltip> : userTrigger}
+      {userTrigger}
     </div>
   )
 }

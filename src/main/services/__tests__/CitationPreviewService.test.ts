@@ -23,7 +23,7 @@ vi.mock('@main/services/readableContent', () => ({
 }))
 
 vi.mock('@main/utils/remoteFetch', () => ({
-  fetchRemoteText: fetchRemoteTextMock
+  fetchRemoteDocument: async (...args: unknown[]) => ({ text: await fetchRemoteTextMock(...args), inputKind: 'html' })
 }))
 
 const requestContext = (requestId: string, senderId = 'window-1') => ({ requestId, senderId })

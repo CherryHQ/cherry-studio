@@ -62,12 +62,16 @@ export class ChildProcessHandle {
     this._state = ProcessState.Starting
     this.generation++
 
+    let startCancelled = false
     let cancelStart!: () => void
     const cancelled = new Promise<never>((_, reject) => {
-      cancelStart = () => reject(new ProcessStartCancelledError(`Process ${this.id} start was cancelled`))
+      cancelStart = () => {
+        startCancelled = true
+        reject(new ProcessStartCancelledError(`Process ${this.id} start was cancelled`))
+      }
     })
     this._cancelStart = cancelStart
-    const startPromise = this.startProcess(cancelled)
+    const startPromise = this.startProcess(cancelled, () => startCancelled)
     this._startPromise = startPromise
     try {
       await startPromise
@@ -92,13 +96,28 @@ export class ChildProcessHandle {
     return child
   }
 
-  private async startProcess(cancelled: Promise<never>): Promise<void> {
+  private async startProcess(cancelled: Promise<never>, isCancelled: () => boolean): Promise<void> {
     let shellEnv: NodeJS.ProcessEnv
     try {
       shellEnv = await Promise.race([getShellEnv(), cancelled])
+      if (isCancelled()) {
+        throw new ProcessStartCancelledError(`Process ${this.id} start was cancelled`)
+      }
     } catch (err) {
-      if (err instanceof ProcessStartCancelledError) this._state = ProcessState.Stopped
-      else this.failStartup(err as Error)
+      if (err instanceof ProcessStartCancelledError || isCancelled()) {
+        this._state = ProcessState.Stopped
+        throw err instanceof ProcessStartCancelledError
+          ? err
+          : new ProcessStartCancelledError(`Process ${this.id} start was cancelled`)
+      }
+      this.failStartup(err as Error)
+      throw err
+    }
+    // Re-check admission after the async env lookup so shutdown or unregistration cannot be bypassed.
+    try {
+      this.assertCanStart?.()
+    } catch (err) {
+      this._state = ProcessState.Stopped
       throw err
     }
     const env = { ...shellEnv, ...this.def.env }

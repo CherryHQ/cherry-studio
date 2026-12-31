@@ -202,13 +202,16 @@ function normalizeAskUserQuestions(questions: AskUserQuestionInput['questions'] 
   return questions.flatMap((item) => {
     if (!isPlainRecord(item) || typeof item.question !== 'string' || !item.question.trim()) return []
     const options = Array.isArray(item.options)
-      ? item.options.flatMap((option) => {
+      ? item.options.flatMap((option: unknown) => {
           if (!isPlainRecord(option) || typeof option.label !== 'string' || !option.label.trim()) return []
+          const recommended =
+            option.recommended === true || option.isRecommended === true || option.is_recommended === true
           return [
             {
               label: option.label,
               ...(typeof option.description === 'string' && { description: option.description }),
-              ...(typeof option.preview === 'string' && { preview: option.preview })
+              ...(typeof option.preview === 'string' && { preview: option.preview }),
+              ...(recommended && { recommended: true })
             }
           ]
         })
@@ -291,9 +294,14 @@ export function projectClaudeBuiltinToolCall(call: ClaudeBuiltinToolCall): Canon
     }
     case 'Write': {
       const filePath = nonEmptyString(call.input.file_path)
-      const content = asString(call.input.content)
+      const result =
+        isPlainRecord(output) && (output.type === 'create' || output.type === 'update') ? output : undefined
+      const content = asString(result?.content) ?? asString(call.input.content)
+      const hunks = result?.type === 'update' ? parseClaudeStructuredPatch(result) : null
       return {
         kind: 'write',
+        ...(result?.type === 'create' && { created: true }),
+        ...(hunks && { hunks }),
         rawName: call.name,
         ...(filePath && { filePath }),
         ...(content !== undefined && { content }),

@@ -4,16 +4,15 @@
 
 import type { ToolSet } from 'ai'
 
-import { buildGenUiGuidance, GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
 import { getEffectiveAssistantLanguage } from '@main/ai/utils/agentLanguage'
-import { PICTURE_INSTRUCTIONS } from '@main/ai/utils/pictureInstructions'
+import { builtinChatGuidance } from '@main/services/plugins/builtinAgentPlugins'
 import { replacePromptVariables } from '@main/utils/prompt'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { Model } from '@shared/data/types/model'
 
 import { TOOL_SEARCH_TOOL_NAME } from '../../../tools/adapters/aiSdk/meta/toolSearch'
 import type { ToolEntry } from '../../../tools/adapters/aiSdk/types'
-import { CITATIONS_SYSTEM_PROMPT } from '../prompts/citations'
 import { getDeferredToolsSystemPrompt } from '../prompts/deferredTools'
 
 export interface AssembleSystemPromptInput {
@@ -23,8 +22,8 @@ export interface AssembleSystemPromptInput {
   tools?: ToolSet
   /** Entries hidden behind `tool_search`. Used to build the namespace inventory. */
   deferredEntries?: readonly ToolEntry[]
-  /** True only when a selected first-party lookup tool with the citation-id contract remains available. */
-  hasCitableTools?: boolean
+  /** Selected first-party lookups, including deferred entries but excluding client replacements. */
+  citableTools?: readonly string[]
   /** This request can execute web search: adds the picture guidance and a volatile local-date anchor. */
   webSearchEnabled?: boolean
   mcpInstructions?: string
@@ -33,7 +32,7 @@ export interface AssembleSystemPromptInput {
 }
 
 export async function assembleSystemPrompt(input: AssembleSystemPromptInput): Promise<string | undefined> {
-  const { assistant, model, tools, deferredEntries, hasCitableTools = false, webSearchEnabled = false } = input
+  const { assistant, model, tools, deferredEntries, citableTools, webSearchEnabled = false } = input
 
   const sections: string[] = []
 
@@ -52,21 +51,16 @@ export async function assembleSystemPrompt(input: AssembleSystemPromptInput): Pr
   // fs_read tool description carries the paging + coverage contract — so
   // conversations that never truncate pay nothing for it.
 
-  if (hasCitableTools) {
-    sections.push(CITATIONS_SYSTEM_PROMPT)
-  }
-
-  if (webSearchEnabled) {
-    sections.push(PICTURE_INSTRUCTIONS)
-  }
-
-  if (tools && GEN_UI_TOOL_NAME in tools) {
-    sections.push(buildGenUiGuidance(`\`${GEN_UI_TOOL_NAME}\``))
-  }
-
-  if (webSearchEnabled) {
-    sections.push(buildWebSearchDateContext(input.now ?? new Date()))
-  }
+  sections.push(
+    ...builtinChatGuidance(
+      {
+        citableTools,
+        webSearchEnabled,
+        genUiTool: tools && GEN_UI_TOOL_NAME in tools ? `\`${GEN_UI_TOOL_NAME}\`` : undefined
+      },
+      input.now
+    )
+  )
 
   if (input.mcpInstructions) sections.push(input.mcpInstructions)
 
@@ -80,11 +74,4 @@ export async function assembleSystemPrompt(input: AssembleSystemPromptInput): Pr
 
   if (sections.length === 0) return undefined
   return sections.join('\n\n')
-}
-
-export function buildWebSearchDateContext(now: Date): string {
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `<current-date>${year}-${month}-${day}</current-date>\nInterpret relative dates such as today, this month, and the last 30 days from this date. Do not substitute dates remembered from training or earlier conversation turns.`
 }

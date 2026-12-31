@@ -593,6 +593,100 @@ describe('composer draft serialization', () => {
     expect(serializeComposerDocument(content).text).toBe('<blockquote>\n\nSelected message text\n</blockquote> Reply')
   })
 
+  it('serializes a reply token as one blockquote-plus-reply prompt and persists its source', () => {
+    const promptText = '<blockquote>\n\nSelected message text\n</blockquote>\nReply line\nSecond line'
+    const draft = serializeComposerDocument({
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            tokenNode({
+              id: 'reply-1',
+              kind: 'reply',
+              label: 'Reply',
+              description: 'Selected message text',
+              sourceMessageId: 'source-message',
+              promptText
+            })
+          ]
+        }
+      ]
+    })
+
+    expect(draft).toEqual({
+      text: promptText,
+      tokens: [
+        {
+          id: 'reply-1',
+          kind: 'reply',
+          label: 'Reply',
+          description: 'Selected message text',
+          sourceMessageId: 'source-message',
+          index: 0,
+          textOffset: 0,
+          promptText
+        }
+      ]
+    })
+    expect(createComposerMessageSnapshot(draft)).toEqual({
+      version: 1,
+      tokens: [
+        {
+          id: 'reply-1',
+          kind: 'reply',
+          label: 'Reply',
+          description: 'Selected message text',
+          sourceMessageId: 'source-message',
+          index: 0,
+          textOffset: 0,
+          promptText
+        }
+      ]
+    })
+  })
+
+  it('restores a reply token without leaking its prompt text or following separator whitespace', () => {
+    const promptText = '<blockquote>\n\nSelected message text\n</blockquote>\nReply line'
+    const content = createComposerDocumentContent(`${promptText}\n\nNext line`, {
+      version: 1,
+      tokens: [
+        {
+          id: 'reply-1',
+          kind: 'reply',
+          label: 'Reply',
+          description: 'Selected message text',
+          sourceMessageId: 'source-message',
+          index: 0,
+          textOffset: 0,
+          promptText
+        }
+      ]
+    })
+
+    expect(content).toEqual({
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            tokenNode({
+              id: 'reply-1',
+              kind: 'reply',
+              label: 'Reply',
+              description: 'Selected message text',
+              sourceMessageId: 'source-message',
+              promptText,
+              payload: { restoredTextSuffix: '\n' }
+            })
+          ]
+        },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Next line' }] }
+      ]
+    })
+    expect(serializeComposerDocument(content).text).toBe(`${promptText}\n\nNext line`)
+  })
+
   it('drops stale token metadata when composer prompt metadata no longer matches', () => {
     const content = createComposerDocumentContent('Edited selected message Reply', {
       version: 1,

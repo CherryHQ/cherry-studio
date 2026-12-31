@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http'
 
+import { APICallError } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -78,6 +79,23 @@ afterEach(async () => {
         })
     )
   )
+})
+
+it('syncs a copied Together provider from its array response', async () => {
+  const port = await listen(
+    createServer((_, response) => {
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify([{ id: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', display_name: 'Llama 3.3' }]))
+    })
+  )
+  const provider = makeProvider({
+    id: 'together-copy',
+    presetProviderId: 'together',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: `http://127.0.0.1:${port}/v1` } }
+  })
+  const { models } = await listModels(provider, undefined, { throwOnError: true })
+  expect(models).toMatchObject([{ providerId: provider.id, name: 'Llama 3.3' }])
 })
 
 describe('listModels - Gemini pagination token compatibility', () => {
@@ -202,4 +220,84 @@ describe('listModels - LM Studio response isolation', () => {
       expect(logs).not.toContain(payloadValue)
     }
   })
+})
+
+describe('listModels - PPIO optional catalog 404 fallback', () => {
+  function makeCopiedPpioProvider(port: number) {
+    return makeProvider({
+      id: 'b8c9d0e1-f2a3-4b5c-8d9e-0f1a2b3c4d5e',
+      presetProviderId: SystemProviderIds.ppio,
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: `http://127.0.0.1:${port}/v1` }
+      }
+    })
+  }
+
+  it('syncs primary models in strict mode when embedding returns JSON 404 and reranker returns plain-text 404', async () => {
+    const port = await listen(
+      createServer((request, response) => {
+        const modelType = new URL(request.url!, 'http://localhost').searchParams.get('model_type')
+        if (modelType === 'embedding') {
+          response.writeHead(404, { 'content-type': 'application/json' })
+          response.end(JSON.stringify({ error: { message: 'embedding catalog not found' } }))
+          return
+        }
+        if (modelType === 'reranker') {
+          response.writeHead(404, { 'content-type': 'text/plain' })
+          response.end('404 page not found')
+          return
+        }
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ data: [{ id: 'gpt-4o-mini', owned_by: 'gateway' }] }))
+      })
+    )
+    const provider = makeCopiedPpioProvider(port)
+
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['gpt-4o-mini'])
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-embedding-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Optional model list endpoint failed; continuing with primary models',
+      {
+        providerId: provider.id,
+        endpoint: 'ppio-reranker-models',
+        errorType: 'AI_APICallError',
+        statusCode: 404
+      }
+    )
+  })
+
+  it.each([404, 500])(
+    'throws APICallError with statusCode %i when primary /models fails in strict mode',
+    async (statusCode) => {
+      const port = await listen(
+        createServer((request, response) => {
+          const modelType = new URL(request.url!, 'http://localhost').searchParams.get('model_type')
+          if (modelType) {
+            response.writeHead(200, { 'content-type': 'application/json' })
+            response.end(JSON.stringify({ data: [] }))
+            return
+          }
+          response.writeHead(statusCode, { 'content-type': 'application/json' })
+          response.end(JSON.stringify({ error: { message: `primary failed with ${statusCode}` } }))
+        })
+      )
+      const provider = makeCopiedPpioProvider(port)
+
+      const caught = await listModels(provider, undefined, { throwOnError: true }).catch((error: unknown) => error)
+
+      expect(APICallError.isInstance(caught)).toBe(true)
+      expect((caught as APICallError).statusCode).toBe(statusCode)
+    }
+  )
 })

@@ -8,6 +8,7 @@ import {
   Film,
   Folder,
   Globe,
+  GraduationCap,
   Loader2,
   NotebookPen,
   PackagePlus,
@@ -27,6 +28,7 @@ import { Dify } from '@cherrystudio/ui/icons/providers'
 import braveLogo from '@renderer/assets/images/mcp/brave.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
+import supabirdLogo from '@renderer/assets/images/mcp/supabird.svg'
 import FallbackFavicon from '@renderer/components/icons/FallbackFavicon'
 import { getIconDisplayConfig } from '@renderer/components/icons/iconDisplayConfig'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
@@ -64,6 +66,7 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.qveris]: SearchCode,
   [BuiltinMcpServerNames.kling]: Film,
   [BuiltinMcpServerNames.klingCn]: Film,
+  [BuiltinMcpServerNames.hypepaper]: GraduationCap,
   [BuiltinMcpServerNames.mcpAutoInstall]: PackagePlus,
   [BuiltinMcpServerNames.sequentialThinking]: Workflow,
   [BuiltinMcpServerNames.fetch]: Globe,
@@ -79,7 +82,8 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
 const builtinMcpBrandAssets: Partial<Record<McpServerPreset['name'], string>> = {
   [BuiltinMcpServerNames.qveris]: qverisLogo,
   [BuiltinMcpServerNames.braveSearch]: braveLogo,
-  [BuiltinMcpServerNames.didiMcp]: didiLogo
+  [BuiltinMcpServerNames.didiMcp]: didiLogo,
+  [BuiltinMcpServerNames.supabird]: supabirdLogo
 }
 
 const builtinMcpBrandFaviconHosts: Partial<Record<McpServerPreset['name'], string>> = {
@@ -314,6 +318,7 @@ export function MarketplaceMcp({
         empty={!visible.length}
         retry={() => catalog.retry().catch(() => {})}
       />
+      {!preview && visible.length > 0 && <h2 className="mb-3 text-sm font-medium">{t('settings.mcp.servers')}</h2>}
       <MarketplaceGrid
         items={visible}
         renderItem={(preset) => (

@@ -93,4 +93,20 @@ describe('CallBackServer.waitForAuthCallback', () => {
     await expect(failed.getServer).rejects.toThrow()
     await expect(failed.close()).resolves.toBeUndefined()
   })
+
+  it('accepts a pasted callback URL without waiting for an HTTP loopback hit and validates parameters before emitting', async () => {
+    const pending = server.waitForAuthCallback(1000)
+
+    expect(() => server.submitCallbackUrl('not a url')).toThrow()
+    expect(() => server.submitCallbackUrl('javascript:alert(1)')).toThrow()
+    expect(() => server.submitCallbackUrl('http://127.0.0.1:12346/oauth/callback?state=only')).toThrow()
+
+    server.submitCallbackUrl('http://127.0.0.1:12346/oauth/callback?code=pasted-code&state=s1&iss=https%3A%2F%2Fauth')
+    const params = await pending
+    expect(Object.fromEntries(params)).toEqual({
+      code: 'pasted-code',
+      state: 's1',
+      iss: 'https://auth'
+    })
+  })
 })

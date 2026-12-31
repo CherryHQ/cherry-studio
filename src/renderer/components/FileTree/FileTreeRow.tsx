@@ -5,7 +5,7 @@ import { useState } from 'react'
 
 import { Button, type RenderRowArgs } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { CommandContextMenu, type CommandContextMenuExtraItem, type MaybePromise } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, type MaybePromise } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 
 import type { FileTreeAnimationSlot, FileTreeNode, FileTreeRenameSlot } from './types'
@@ -16,7 +16,7 @@ interface FileTreeRowProps {
   animationSlot?: FileTreeAnimationSlot
   renderRowExtras?: (node: FileTreeNode) => React.ReactNode
   renderRowDetail?: (node: FileTreeNode) => React.ReactNode
-  getMenuItems?: (node: FileTreeNode) => MaybePromise<readonly CommandContextMenuExtraItem[]>
+  getMenuItems?: (node: FileTreeNode) => MaybePromise<readonly MenuAction[]>
   fileIcon?: (node: FileTreeNode) => React.ReactNode
   folderIcon?: (node: FileTreeNode, expanded: boolean) => React.ReactNode
   showFolderIcons?: boolean
@@ -100,7 +100,7 @@ export function FileTreeRow(props: FileTreeRowProps) {
       aria-expanded={isFolder ? isExpanded : undefined}
       onClick={handleRowClick}
       onKeyDown={handleRowKeyDown}
-      title={node.name}
+      title={node.tooltip ?? node.name}
       style={indent}
       className={cn(
         'group relative flex items-center gap-1.5 rounded-lg py-1 pr-2 text-left text-[13px] leading-5 select-none',
@@ -169,8 +169,9 @@ export function FileTreeRow(props: FileTreeRowProps) {
 
   const rowWithMenu = getMenuItems ? (
     <CommandContextMenu
-      location="webcontents.context"
-      getExtraItems={() => getMenuItems(node)}
+      location="resource.context"
+      key={node.id}
+      resolveContributions={() => getMenuItems(node)}
       onOpenChange={setMenuOpen}>
       {row}
     </CommandContextMenu>

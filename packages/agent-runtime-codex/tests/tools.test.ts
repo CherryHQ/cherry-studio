@@ -97,6 +97,17 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
       })
     ).toMatchObject({ kind: 'web_search', query: 'cherry studio acp' })
 
+    expect(
+      projectCodexToolCall('ws-fetch', 'webSearch', {
+        query: 'API docs',
+        action: { type: 'openPage', url: 'https://docs.example.test/api' }
+      })
+    ).toMatchObject({
+      kind: 'web_fetch',
+      url: 'https://docs.example.test/api',
+      prompt: 'API docs'
+    })
+
     expect(projectCodexToolCall('img-1', 'imageView', { path: 'docs/diagram.png' })).toMatchObject({
       kind: 'read',
       filePath: 'docs/diagram.png'
@@ -342,21 +353,36 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
       ]
     })
 
-    expect(
-      projectCodexToolCall('fc-double-marker-add', 'fileChange', {
-        changes: [
-          {
-            path: 'src/new.txt',
-            kind: 'add',
-            diff: '--- /dev/null\n+++ b/src/new.txt\n@@ -0,0 +1,2 @@\n+++ header\n+++ body'
-          }
-        ],
-        status: 'completed'
-      })
-    ).toMatchObject({
+    const add = projectCodexToolCall('fc-double-marker-add', 'fileChange', {
+      changes: [
+        {
+          path: 'src/new.txt',
+          kind: 'add',
+          diff: '--- /dev/null\n+++ b/src/new.txt\n@@ -0,0 +1,2 @@\n+++ header\n+++ body'
+        }
+      ],
+      status: 'completed'
+    })
+    expect(add).not.toHaveProperty('created')
+    expect(add).toMatchObject({
       kind: 'write',
+
       filePath: 'src/new.txt',
       content: '++ header\n++ body'
     })
+  })
+
+  it('truncates a long command title without cutting a surrogate pair', () => {
+    const splitTitle = projectCodexToolCall('cmd-emoji-split', 'commandExecution', {
+      command: `${'a'.repeat(94)}😀tail`,
+      status: 'completed'
+    })
+    expect(splitTitle).toMatchObject({ kind: 'shell', title: `${'a'.repeat(94)}…` })
+
+    const intactTitle = projectCodexToolCall('cmd-emoji-intact', 'commandExecution', {
+      command: `${'a'.repeat(93)}😀tail`,
+      status: 'completed'
+    })
+    expect(intactTitle).toMatchObject({ kind: 'shell', title: `${'a'.repeat(93)}😀…` })
   })
 })

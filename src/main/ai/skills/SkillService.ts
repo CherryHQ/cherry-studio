@@ -8,11 +8,15 @@ import { Mutex } from 'async-mutex'
 import { application } from '@application'
 import type { PluginComponentRow } from '@data/db/schemas/pluginComponent'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { agentService } from '@data/services/AgentService'
 import { normalizeComponentRelativePath, pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { loggerService } from '@logger'
+import { resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { isWin } from '@main/core/platform'
 import { runPathMutationExclusive } from '@main/services/file'
+import { allowsBuiltinSkill } from '@main/services/plugins/builtinAgentPlugins'
+import { builtinSkillOwner } from '@main/services/plugins/builtinPluginCatalog'
 import { isOutsidePath, isPathInside } from '@main/utils/file'
 import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
 import { getShellEnv } from '@main/utils/shellEnv'
@@ -115,7 +119,12 @@ export class SkillService {
   }
 
   async list(query: ListSkillsQuery = {}): Promise<InstalledSkill[]> {
-    return agentGlobalSkillService.list(query)
+    const skills = agentGlobalSkillService.list(query)
+    if (!query.agentId) return skills
+    const agent = agentService.getAgent(query.agentId)
+    if (!agent) return skills
+    const hostTools = resolveAgentMcpToolExposure(agent, { channelLinked: false }).hostTools
+    return skills.filter((skill) => allowsBuiltinSkill(skill, agent.disabledTools, hostTools))
   }
 
   /** Enable or disable a skill for a specific agent. */
@@ -242,7 +251,7 @@ export class SkillService {
   }
 
   /** Remove an app-owned conditional builtin without touching a colliding user skill. */
-  async uninstallBuiltinSkill(folderName: string, namespace: string): Promise<boolean> {
+  async uninstallBuiltinSkill(folderName: string, namespace: string | null): Promise<boolean> {
     return this.mutationLock.runExclusive(async () => {
       const skill = this.findCatalogSkillCaseInsensitive(sanitizeFolderName(folderName))
       if (!skill) return false
@@ -432,7 +441,6 @@ export class SkillService {
                 contentHash: rec.previous.contentHash,
                 source: rec.previous.source,
                 sourceUrl: rec.previous.sourceUrl,
-                sourcePluginId: rec.previous.sourcePluginId ?? null,
                 namespace: rec.previous.namespace
               })
               if (rec.previousComponent && installationExists) {
@@ -495,7 +503,6 @@ export class SkillService {
                 contentHash: item.contentHash,
                 source: 'plugin',
                 sourceUrl: item.skill.sourceUrl,
-                sourcePluginId: pluginId,
                 namespace: item.skill.namespace ?? pluginId
               })
               if (installationExists) {
@@ -510,7 +517,12 @@ export class SkillService {
               const updated = agentGlobalSkillService.getByIdTx(tx, item.existing.id)
               if (updated) {
                 syncedIds.add(updated.id)
-                results.push({ ...updated, sourcePluginSkillPath: item.normalizedRelativeDir })
+                results.push({
+                  ...updated,
+                  sourcePluginId: pluginId,
+                  sourcePluginSkillPath: item.normalizedRelativeDir,
+                  isGlobalEnabled: installationExists ? updated.isGlobalEnabled : enabled
+                })
                 componentEntries.push({
                   componentKey: item.componentKey,
                   targetId: updated.id,
@@ -524,7 +536,6 @@ export class SkillService {
                 folderName: item.destFolderName,
                 source: 'plugin',
                 sourceUrl: item.skill.sourceUrl,
-                sourcePluginId: pluginId,
                 namespace: item.skill.namespace ?? pluginId,
                 author: item.metadata.author ?? null,
                 version: item.metadata.version ?? null,
@@ -546,7 +557,12 @@ export class SkillService {
                 throw new Error(`Failed to project plugin skill: ${item.metadata.name}`)
               }
               syncedIds.add(inserted.id)
-              results.push({ ...inserted, sourcePluginSkillPath: item.normalizedRelativeDir })
+              results.push({
+                ...inserted,
+                sourcePluginId: pluginId,
+                sourcePluginSkillPath: item.normalizedRelativeDir,
+                isGlobalEnabled: installationExists ? inserted.isGlobalEnabled : enabled
+              })
               componentEntries.push({
                 componentKey: item.componentKey,
                 targetId: inserted.id,
@@ -673,15 +689,20 @@ export class SkillService {
     })
   }
 
-  /** Remove all skills projected by a plugin package. */
-  async removePluginSkills(pluginId: string): Promise<void> {
-    await this.mutationLock.runExclusive(async () => {
+  /** Keep mirror changes under the skill lock until the plugin owner commits all row deletions. */
+  async removePluginSkills<T>(pluginId: string, commit: (skills: readonly InstalledSkill[]) => T): Promise<T> {
+    return this.mutationLock.runExclusive(async () => {
       const skills = agentGlobalSkillService.listBySourcePluginId(pluginId)
-      for (const skill of skills) {
-        await this.uninstallLocked(skill)
-        agentGlobalSkillService.notifySkillMembershipChange(skill.id)
+      let result: T
+      try {
+        for (const skill of skills) await this.removeSkillMirrors(skill)
+        result = commit(skills)
+      } catch (error) {
+        for (const skill of skills) await this.linkMirror(skill.folderName).catch(() => false)
+        throw error
       }
-      logger.info('Removed plugin skills', { pluginId, count: skills.length })
+      for (const skill of skills) agentGlobalSkillService.notifySkillMembershipChange(skill.id)
+      return result
     })
   }
 
@@ -1561,7 +1582,7 @@ export class SkillService {
     }
 
     for (const skill of dbSkills) {
-      if (skill.source === 'builtin' || isPackageBackedPluginSkill(skill)) continue
+      if (skill.source === 'builtin' || skill.sourcePluginId) continue
       // Prune ONLY when the whole folder is gone from disk. A present folder whose descriptor is
       // momentarily missing/unreadable (atomic save, EACCES) keeps its row — see presentFolders.
       if (presentFolders.has(normalizeFolderKey(skill.folderName))) continue
@@ -1825,18 +1846,21 @@ export class SkillService {
           namespace
         })
       } else {
-        agentGlobalSkillService.insert({
-          name: metadata.name,
-          description: metadata.description ?? null,
-          folderName: destFolderName,
-          source: 'builtin',
-          sourceUrl: null,
-          namespace,
-          author: metadata.author ?? null,
-          version: metadata.version ?? null,
-          tags,
-          contentHash: sourceHash
-        })
+        agentGlobalSkillService.insert(
+          {
+            name: metadata.name,
+            description: metadata.description ?? null,
+            folderName: destFolderName,
+            source: 'builtin',
+            sourceUrl: null,
+            namespace,
+            author: metadata.author ?? null,
+            version: metadata.version ?? null,
+            tags,
+            contentHash: sourceHash
+          },
+          { builtinPluginId: builtinSkillOwner({ source: 'builtin', folderName: destFolderName, namespace })?.id }
+        )
       }
 
       await this.linkMirror(destFolderName)
@@ -1845,10 +1869,14 @@ export class SkillService {
     })
   }
 
-  private async uninstallLocked(skill: InstalledSkill): Promise<void> {
+  private async removeSkillMirrors(skill: InstalledSkill): Promise<void> {
     if (!(await this.unlinkMirror(skill.folderName))) {
       throw new Error(`Failed to remove skill mirrors: ${skill.folderName}`)
     }
+  }
+
+  private async uninstallLocked(skill: InstalledSkill): Promise<void> {
+    await this.removeSkillMirrors(skill)
     if (!isPackageBackedPluginSkill(skill)) {
       await this.installer.uninstall(this.getSkillStoragePath(skill.folderName))
     }

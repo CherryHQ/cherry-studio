@@ -2,6 +2,23 @@ import type { CherrySkill, MarketplaceSkill, MarketplaceSkillMember } from '@sha
 
 export const CHERRY_SKILL_MARKETPLACE_URL = 'https://skills.cherryin.ai'
 
+export function marketplaceRevision(
+  skill: Pick<CherrySkill, 'id' | 'version' | 'packageSize' | 'releaseDate' | 'packageName' | 'hasPackage' | 'tags'>
+) {
+  return (
+    JSON.stringify(skill.id) +
+    ':' +
+    JSON.stringify([
+      skill.version,
+      skill.packageSize,
+      skill.releaseDate,
+      skill.packageName,
+      skill.hasPackage,
+      skill.tags.includes('collection')
+    ])
+  )
+}
+
 export function marketplaceSkillNamespace(id: string): string {
   return `cherryin:${id}`
 }

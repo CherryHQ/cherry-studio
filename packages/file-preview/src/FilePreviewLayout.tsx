@@ -23,10 +23,12 @@ function FilePreviewFrame({ children }: FilePreviewFrameProps) {
 function FilePreviewContent({
   children,
   composerInset = true,
+  fitViewport = false,
   scrollsInternally = false
 }: {
   children: ReactNode
   composerInset?: boolean
+  fitViewport?: boolean
   scrollsInternally?: boolean
 }) {
   const { options } = usePreviewHost()
@@ -40,7 +42,7 @@ function FilePreviewContent({
       }}
       contentProps={{
         className: cn(
-          scrollsInternally ? 'h-full' : 'grid min-h-full grid-cols-[minmax(0,1fr)]',
+          scrollsInternally || fitViewport ? 'h-full' : 'grid min-h-full grid-cols-[minmax(0,1fr)]',
           reserveInset && 'pb-[var(--file-preview-bottom-inset,0px)]'
         )
       }}>

@@ -2,6 +2,8 @@ import { ENDPOINT_TYPE, type EndpointType, type Model, type RuntimeModelPricing 
 import type { Provider } from '@shared/data/types/provider'
 import type { ProviderBilling } from '@shared/data/types/providerBilling'
 
+import { getRawModelId } from './model'
+
 const deepseekModels = ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp']
 
 type TokenRates = [input: number, output: number, cacheRead: number, cacheWrite?: number]
@@ -129,7 +131,7 @@ export function getDefaultProviderBilling(
 ): ProviderBilling | undefined {
   if (model.hasCustomPricing) return undefined
   const providerId = provider.presetProviderId ?? provider.id
-  const modelId = model.apiModelId ?? model.id.slice(model.id.indexOf('::') + 2)
+  const modelId = getRawModelId(model)
   const isDeepSeek = providerId === 'deepseek' && deepseekModels.includes(modelId)
   const isCherryIn =
     providerId === 'cherryin' &&

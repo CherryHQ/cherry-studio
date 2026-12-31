@@ -1,4 +1,5 @@
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -20,13 +21,26 @@ vi.mock('@main/ai/skills/SkillService', () => ({
 }))
 vi.mock('electron', () => ({ net: { fetch: fetchMock } }))
 
-const { createSkillsServer } = await import('../skills')
+const { McpServer } = await import('@modelcontextprotocol/server')
+const { withComponentPreferences } = await import('@main/services/plugins/builtin/mcpPreferences')
+const { CHERRY_MCP_SERVER } = await import('@shared/ai/tools/cherryToolIdentity')
+const { remoteSkillTools } = await import('@shared/ai/tools/mcpSourcePolicy')
+const { registerRemoteMcpSkills, registerSkillMarketplace } = await import('../skills')
 
 type Result = { isError?: boolean; content: Array<{ type: string; text: string }> }
 const clients: Client[] = []
 
+function buildSkillsTestServer(agentId: string, sessionId?: string) {
+  const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+  registerSkillMarketplace(server, agentId)
+  if (sessionId) registerRemoteMcpSkills(server, agentId, sessionId)
+  return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS, {
+    hostTools: sessionId ? Object.values(remoteSkillTools) : []
+  })
+}
+
 async function createServer(agentId = 'agent-1'): Promise<Client> {
-  const client = await connectMcpTestClient(() => createSkillsServer(agentId))
+  const client = await connectMcpTestClient(() => buildSkillsTestServer(agentId))
   clients.push(client)
   return client
 }
@@ -55,6 +69,22 @@ describe('skills MCP server', () => {
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
+  })
+
+  it('leaves remote workflows mounted and rejects stale marketplace installs', async () => {
+    const active = await createServer()
+    mockBuiltinPlugins(['builtin.extensions'])
+    const next = await connectMcpTestClient(() => buildSkillsTestServer('agent-1', 'session-1'))
+    clients.push(next)
+    expect((await next.listTools()).tools.map((tool) => tool.name).sort()).toEqual([
+      'list_mcp_skills',
+      'load_mcp_skill',
+      'read_mcp_skill_file'
+    ])
+    const stale = await callTool(active, 'install_skill', { install_source: 'opaque' })
+    expect(stale.isError).toBe(true)
+    expect(stale.content[0].text).toContain('disabled')
+    expect(installMock).not.toHaveBeenCalled()
   })
 
   describe('search_skills', () => {

@@ -104,7 +104,7 @@ describe('useScrollAnchor', () => {
     const { result } = renderScrollAnchor({ runtimeScroller: scroller, requestReadingControl })
     result.current.anchorRef.current = anchorEl
 
-    act(() => result.current.withScrollAnchor(vi.fn(), { enterReadingMode: true }))
+    act(() => result.current.withScrollAnchor(vi.fn()))
 
     expect(requestReadingControl).toHaveBeenCalledWith(anchorEl)
     expect(scrollTopWrites).toEqual([])
@@ -127,7 +127,7 @@ describe('useScrollAnchor', () => {
     result.current.anchorRef.current = anchorEl
 
     const update = vi.fn()
-    act(() => result.current.withScrollAnchor(update, { enterReadingMode: true }))
+    act(() => result.current.withScrollAnchor(update))
 
     expect(requestReadingControl).toHaveBeenCalledWith(anchorEl)
     expect(update).toHaveBeenCalledOnce()

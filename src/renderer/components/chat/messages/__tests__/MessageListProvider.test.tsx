@@ -7,7 +7,10 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import {
   MessageListProvider,
   useMessagePriorCitationParts,
+  useMessageListActions,
   useOptionalIsAgentToolFlowActive,
+  useOptionalMarkdownActions,
+  useOptionalMessageFileActions,
   useOptionalMessageListActions,
   useOptionalMessageListTopicId
 } from '../MessageListProvider'
@@ -111,6 +114,117 @@ describe('useMessagePriorCitationParts', () => {
 })
 
 describe('MessageListProvider context isolation', () => {
+  it('uses the latest selection callback without dispatching across topic switches', () => {
+    const value = createValue({ messages: [], partsByMessageId: {} })
+    const calls: string[] = []
+    let select: MessageListProviderValue['actions']['selectMessage']
+    function Row() {
+      select = useMessageListActions('frame').selectMessage
+      return null
+    }
+    const row = <Row />
+    const tree = (id: string, label: string) => (
+      <MessageListProvider
+        value={{
+          ...value,
+          state: { ...value.state, topic: { ...value.state.topic, id } },
+          actions: {
+            selectMessage: () => {
+              calls.push(label)
+            }
+          }
+        }}>
+        {row}
+      </MessageListProvider>
+    )
+    const view = render(tree('a', 'old'))
+    const first = select!
+    view.rerender(tree('a', 'new'))
+    first('row', true)
+    view.rerender(tree('b', 'other'))
+    first('row', true)
+    select!('row', true)
+    expect(calls).toEqual(['new', 'other'])
+  })
+
+  it('updates tool and menu consumers independently', () => {
+    const value = createValue({ messages: [], partsByMessageId: {} })
+    let tools = 0
+    let menus = 0
+    function Tool() {
+      const actions = useOptionalMessageListActions('tool')
+      tools++
+      return actions?.openDiffReview ? 'review' : null
+    }
+    function Menu() {
+      const actions = useMessageListActions('menu')
+      menus++
+      return actions.deleteMessage ? 'delete' : null
+    }
+    const children = (
+      <>
+        <Tool />
+        <Menu />
+      </>
+    )
+    const tree = (actions: MessageListProviderValue['actions']) => (
+      <MessageListProvider value={{ ...value, actions }}>{children}</MessageListProvider>
+    )
+    const view = render(tree({}))
+    tools = menus = 0
+    const deleteMessage = async () => {}
+    view.rerender(tree({ deleteMessage }))
+    expect(view.container).toHaveTextContent('delete')
+    expect(tools).toBe(0)
+    menus = 0
+    view.rerender(tree({ deleteMessage, openDiffReview: () => {} }))
+    expect(view.container).toHaveTextContent('review')
+    expect(menus).toBe(0)
+  })
+
+  it.each([10, 100])('isolates %i historical Markdown hosts from a live chunk and edit policy changes', (count) => {
+    const messages = Array.from({ length: count + 1 }, (_, index) => item(String(index)))
+    const value = createValue({ messages, partsByMessageId: {} })
+    let renders = 0
+    const Host = React.memo(function Host() {
+      const actions = useOptionalMarkdownActions()
+      renders++
+      return <span>{actions?.openExternalUrl ? 'enabled' : 'disabled'}</span>
+    })
+    const hosts = messages.slice(0, count).map((message) => <Host key={message.id} />)
+    const tree = (next: MessageListProviderValue) => <MessageListProvider value={next}>{hosts}</MessageListProvider>
+    const view = render(tree(value))
+    renders = 0
+    view.rerender(tree({ ...value, state: { ...value.state, partsByMessageId: { [count]: [textPart('new token')] } } }))
+    expect(renders).toBe(0)
+    view.rerender(tree({ ...value, actions: { canEditMessage: () => false } }))
+    expect(renders).toBe(0)
+    view.rerender(tree({ ...value, actions: { openExternalUrl: async () => {} } }))
+    expect(view.getAllByText('enabled')).toHaveLength(count)
+  })
+
+  it('keeps file links isolated from editing changes while following workspace changes', () => {
+    const value = createValue({ messages: [], partsByMessageId: {} })
+    const actions = { resolvePath: (path: string) => '/a/' + path }
+    let renders = 0
+    const FileLink = React.memo(function FileLink() {
+      const files = useOptionalMessageFileActions()
+      renders++
+      return <span>{files?.resolvePath?.('report.ts')}</span>
+    })
+    const tree = (next: MessageListProviderValue['actions']) => (
+      <MessageListProvider value={{ ...value, actions: next }}>
+        <FileLink />
+      </MessageListProvider>
+    )
+    const { rerender, getByText } = render(tree(actions))
+    const before = renders
+    rerender(tree({ ...actions, canEditMessage: () => true }))
+    expect(renders).toBe(before)
+    rerender(tree({ resolvePath: (path) => '/b/' + path }))
+    expect(getByText('/b/report.ts')).toBeInTheDocument()
+  })
+
   it('keeps topicId subscribers isolated from activeTurnStatus changes and actions isolated from active-flow toggles', () => {
     let topicRenders = 0
     let actionsRenders = 0

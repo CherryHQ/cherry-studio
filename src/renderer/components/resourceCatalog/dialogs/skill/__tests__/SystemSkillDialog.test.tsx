@@ -46,8 +46,6 @@ vi.mock('@renderer/services/toast', () => ({
 vi.mock('@cherrystudio/ui', () => ({
   ScrollArea: MockCherrystudioUI.ScrollArea,
   Button: ({ children, size, variant, ...props }: ComponentProps<'button'> & { size?: string; variant?: string }) => {
-    void size
-    void variant
     return (
       <button type="button" {...props}>
         {children}

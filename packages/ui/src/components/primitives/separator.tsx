@@ -1,4 +1,4 @@
-import * as SeparatorPrimitive from '@radix-ui/react-separator'
+import * as SeparatorPrimitive from 'radix-ui/separator'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

@@ -3,12 +3,14 @@
 import { randomUUID } from 'node:crypto'
 
 import { isAbortError } from '@ai-sdk/provider-utils'
-import { UriTemplate } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
+import type { McpResource } from '@cherrystudio/protocol/domain/mcp'
+import { fileEntryService } from '@data/services/FileEntryService'
 import { loggerService } from '@logger'
-import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
-import { mcpToolResourceKey } from '@main/ai/messages/mcpToolResources'
+import { isToolOutputMediaEntry } from '@main/ai/contextBuild/toolMediaStore'
+import { matchesResourceTemplate } from '@main/ai/mcp/resourceAccess'
+import { mcpToolResourceKey, type McpToolResource } from '@main/ai/messages/mcpToolResources'
 import { atomicWriteFile, decodeTextBufferIfText, mimeToExt } from '@main/utils/file'
 import type {
   McpResourceEntry,
@@ -18,7 +20,6 @@ import type {
 } from '@shared/ai/builtinTools'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import type { McpResource } from '@shared/types/mcp'
 
 const logger = loggerService.withContext('scopedMcpResources')
 
@@ -29,8 +30,8 @@ export interface ReadScopedMcpResourceOptions {
   /** Max characters this page may return; the caller passes the request's tool-output cap. */
   charCap: number
   signal?: AbortSignal
-  interactionContext?: McpInteractionContext
-  embeddedResources?: ReadonlyMap<string, McpResource>
+  read?: () => Promise<McpResource[]>
+  embeddedResources?: ReadonlyMap<string, McpToolResource>
 }
 
 function toResourceEntry(resource: McpResource): McpResourceEntry {
@@ -54,8 +55,8 @@ export async function listScopedMcpResources(
   const results = await Promise.allSettled(
     servers.map(async (server) => {
       const [resources, resourceTemplates] = await Promise.all([
-        catalog.listResources(server.id),
-        catalog.listResourceTemplates(server.id)
+        signal ? catalog.listResources(server.id, signal) : catalog.listResources(server.id),
+        signal ? catalog.listResourceTemplates(server.id, signal) : catalog.listResourceTemplates(server.id)
       ])
       return { resources: resources.map(toResourceEntry), resourceTemplates }
     })
@@ -76,6 +77,18 @@ export async function listScopedMcpResources(
   }
 }
 
+async function hydrateResourceBlobRef(content: McpToolResource): Promise<McpResource> {
+  if (content.blob !== undefined || !content.blobRef) return content
+  const entry = fileEntryService.findById(content.blobRef.fileEntryId)
+  if (!entry || !isToolOutputMediaEntry(entry)) {
+    throw new Error(`Persisted resource blob ${content.uri} is unavailable.`)
+  }
+  const { content: bytes } = await application
+    .get('FileManager')
+    .read(content.blobRef.fileEntryId, { encoding: 'binary' })
+  return { ...content, blob: Buffer.from(bytes).toString('base64') }
+}
+
 async function persistResourceBlob(content: McpResource & { blob: string }): Promise<McpResourceSavedBlob> {
   const data = Buffer.from(content.blob, 'base64')
   const mimeType = content.mimeType || 'application/octet-stream'
@@ -94,7 +107,7 @@ async function persistResourceBlob(content: McpResource & { blob: string }): Pro
 
 export async function readScopedMcpResource(
   servers: readonly McpServer[],
-  { serverId, uri, offset = 0, charCap, signal, interactionContext, embeddedResources }: ReadScopedMcpResourceOptions
+  { serverId, uri, offset = 0, charCap, signal, embeddedResources, read }: ReadScopedMcpResourceOptions
 ): Promise<McpResourceReadResult> {
   signal?.throwIfAborted()
   const embedded = embeddedResources?.get(mcpToolResourceKey(serverId, uri))
@@ -110,19 +123,15 @@ export async function readScopedMcpResource(
     let published = false
     try {
       const catalog = application.get('McpCatalogService')
-      const resources = await catalog.listResources(server.id)
+      const resources = await (signal ? catalog.listResources(server.id, signal) : catalog.listResources(server.id))
       signal?.throwIfAborted()
       published = resources.some((resource) => resource.uri === uri)
       if (!published) {
-        const templates = await catalog.listResourceTemplates(server.id)
+        const templates = await (signal
+          ? catalog.listResourceTemplates(server.id, signal)
+          : catalog.listResourceTemplates(server.id))
         signal?.throwIfAborted()
-        published = templates.some(({ uriTemplate }) => {
-          try {
-            return new UriTemplate(uriTemplate).match(uri) !== null
-          } catch {
-            return false
-          }
-        })
+        published = templates.some(({ uriTemplate }) => matchesResourceTemplate(uri, uriTemplate))
       }
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) throw error
@@ -136,13 +145,8 @@ export async function readScopedMcpResource(
 
   try {
     signal?.throwIfAborted()
-    const contents = embedded
-      ? [embedded]
-      : (
-          await application
-            .get('McpRuntimeService')
-            .getResource({ serverId: server.id, uri, signal, interactionContext })
-        ).contents
+    const contents = embedded ? [await hydrateResourceBlobRef(embedded)] : await read?.()
+    if (!contents) throw new Error('No authorized MCP resource reader')
     signal?.throwIfAborted()
     const full = contents
       .map(

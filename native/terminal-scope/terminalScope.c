@@ -14,8 +14,43 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+// Reserved for failures before connecting or forking. ManagedProcess checks this before ready.
+#define EXIT_BEFORE_CONNECT 72
+
+static int stop_jobs;
+
 #ifdef __APPLE__
+#include <libproc.h>
+#include <mach/mach.h>
 #include <sys/sysctl.h>
+
+static void stop_session_member(pid_t pid, pid_t session) {
+  mach_port_t name = MACH_PORT_NULL;
+  if (task_name_for_pid(mach_task_self(), pid, &name) != KERN_SUCCESS) return;
+  audit_token_t token;
+  mach_msg_type_number_t count = TASK_AUDIT_TOKEN_COUNT;
+  kern_return_t status = task_info(name, TASK_AUDIT_TOKEN, (task_info_t)&token, &count);
+  mach_port_deallocate(mach_task_self(), name);
+
+  // Bind the signal to the observed task and recheck membership after obtaining its identity.
+  if (status == KERN_SUCCESS && count == TASK_AUDIT_TOKEN_COUNT && getsid(pid) == session)
+    proc_signal_with_audittoken(&token, SIGKILL);
+}
+#else
+#include <sys/syscall.h>
+
+static void stop_session_member(pid_t pid, pid_t session) {
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+  // Bind the signal to a task before rechecking the session. Never fall back to signaling a numeric PID.
+  int fd = (int)syscall(SYS_pidfd_open, pid, 0);
+  if (fd < 0) return;
+  if (getsid(pid) == session) syscall(SYS_pidfd_send_signal, fd, SIGKILL, NULL, 0);
+  close(fd);
+#else
+  (void)pid;
+  (void)session;
+#endif
+}
 #endif
 
 static int control = -1;
@@ -48,9 +83,13 @@ static int session_members(pid_t session, pid_t root) {
   int count = 0;
   for (size_t index = 0; index < size / sizeof(*processes); index++) {
     pid_t pid = processes[index].kp_proc.p_pid;
-    if (pid <= 0 || pid == session || (pid == root && processes[index].kp_proc.p_stat == SZOMB)) continue;
-    if (getsid(pid) == session && processes[index].kp_proc.p_stat != SZOMB) count++;
+    if (pid <= 0 || pid == session || processes[index].kp_proc.p_stat == SZOMB) continue;
+    if (getsid(pid) != session) continue;
+    // A successful signal is not evidence of exit. Only a subsequent empty scan can release the scope.
+    count++;
+    if (stop_jobs && pid != root) stop_session_member(pid, session);
   }
+  stop_jobs = 0;
   free(processes);
   return count;
 #else
@@ -94,10 +133,13 @@ static int session_members(pid_t session, pid_t root) {
       count = -1;
       break;
     }
-    if (sid == session && state != 'Z') count++;
+    if (sid == session && state != 'Z') {
+      count++;
+      if (stop_jobs && pid != root) stop_session_member((pid_t)pid, session);
+    }
   }
   closedir(directory);
-  (void)root;
+  stop_jobs = 0;
   return count;
 #endif
 }
@@ -121,12 +163,12 @@ int main(int argc, char **argv) {
   signal(SIGQUIT, SIG_IGN);
   signal(SIGTTOU, SIG_IGN);
   control = socket(AF_INET, SOCK_STREAM, 0);
-  if (control < 0 || fcntl(control, F_SETFD, FD_CLOEXEC) < 0) return 71;
+  if (control < 0 || fcntl(control, F_SETFD, FD_CLOEXEC) < 0) return EXIT_BEFORE_CONNECT;
   struct sockaddr_in address = {0};
   address.sin_family = AF_INET;
   address.sin_port = htons((unsigned short)port);
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  if (connect(control, (struct sockaddr *)&address, sizeof(address)) < 0) return 71;
+  if (connect(control, (struct sockaddr *)&address, sizeof(address)) < 0) return EXIT_BEFORE_CONNECT;
   if (getsid(0) != getpid() && setsid() < 0) { event("no_child", errno, 0); return 71; }
   int gate[2], report[2];
   if (pipe(gate) < 0 || pipe(report) < 0 || fcntl(report[1], F_SETFD, FD_CLOEXEC) < 0) { event("no_child", errno, 0); return 71; }
@@ -168,6 +210,10 @@ int main(int argc, char **argv) {
     if (polled > 0 && descriptors[0].revents) {
       char command;
       ssize_t count = recv(control, &command, 1, 0);
+      if (count == 1 && command == 'F') {
+        stop_jobs = 1;
+        command = 'K';
+      }
       if (count <= 0) disconnected = 1;
       else if (command == 'S' && !started && gate[1] >= 0) {
         started = 1;

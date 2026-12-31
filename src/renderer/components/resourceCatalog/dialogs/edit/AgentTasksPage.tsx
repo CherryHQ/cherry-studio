@@ -6,16 +6,16 @@ import {
   Badge,
   Button,
   ButtonGroup,
-  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   Switch
 } from '@cherrystudio/ui'
-import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
+import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { TaskFormDialog } from '@renderer/components/ScheduledTask/TaskFormDialog'
-import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import { TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import {
   TASKS_PAGE_LIMIT,
@@ -28,6 +28,7 @@ import {
   useUpdateTask
 } from '@renderer/hooks/agent/useTasks'
 import { cn } from '@renderer/utils/style'
+import type { AgentType } from '@shared/data/api/schemas/agents'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 
 type Editing = { task?: ScheduledTaskEntity }
@@ -43,13 +44,16 @@ const ADD_BUTTON_CLASS =
 export function AgentTasksPage({
   agentId,
   agentName,
+  agentType,
   onCreateWithAgent
 }: {
   agentId: string
   agentName: string
+  agentType: AgentType
   onCreateWithAgent: () => void
 }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const [page, setPage] = useState(1)
   const { tasks, total, isLoading } = useAgentTasks(agentId, page)
   const pageCount = Math.max(1, Math.ceil((total ?? 0) / TASKS_PAGE_LIMIT))
@@ -62,7 +66,7 @@ export function AgentTasksPage({
   // Kept mounted after first use so the form can finish its exit animation.
   const [editing, setEditing] = useState<Editing>()
   const [formOpen, setFormOpen] = useState(false)
-  const agents = [{ id: agentId, name: agentName }]
+  const agents = [{ id: agentId, name: agentName, type: agentType }]
   const open = (next: Editing) => {
     setEditing(next)
     setFormOpen(true)
@@ -101,9 +105,9 @@ export function AgentTasksPage({
                   ) : null}
                 </div>
                 <div className="truncate text-muted-foreground text-xs">
-                  {getTriggerSummary(task.trigger, t)}
+                  {format.triggerSummary(task.trigger)}
                   {task.lastRun
-                    ? ` · ${t('library.config.dialogs.edit.tasks.last_run', { time: formatTaskCardTime(task.lastRun) })}`
+                    ? ` · ${t('library.config.dialogs.edit.tasks.last_run', { time: format.dateTime(task.lastRun) })}`
                     : ''}
                 </div>
               </button>
@@ -230,16 +234,12 @@ function TaskEditActions({ agentId, taskId, onDeleted }: { agentId: string; task
           {t('scheduledTasks.runNow')}
         </Button>
       ) : null}
-      <ConfirmDialog
+      <TaskDeleteConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title={t('agent.tasks.delete.confirm')}
-        description={t('agent.tasks.delete.description')}
-        confirmText={t('agent.tasks.delete.label')}
-        cancelText={t('agent.tasks.cancel')}
-        destructive
-        onConfirm={async () => {
-          const deleted = await deleteTask(agentId, taskId)
+        taskId={taskId}
+        onConfirm={async ({ deleteConversations }) => {
+          const deleted = await deleteTask(agentId, taskId, { deleteConversations })
           if (deleted) onDeleted()
           return deleted
         }}
@@ -252,6 +252,7 @@ const HISTORY_LIMIT = 5
 
 function TaskRunHistory({ agentId, taskId }: { agentId: string; taskId: string }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const { data, error } = useQuery('/agents/:agentId/tasks/:taskId/logs', {
     params: { agentId, taskId },
     query: { limit: HISTORY_LIMIT }
@@ -269,7 +270,7 @@ function TaskRunHistory({ agentId, taskId }: { agentId: string; taskId: string }
         <ul className="mt-1 grid gap-0.5 text-muted-foreground">
           {logs.map((log) => (
             <li key={log.id}>
-              {formatTaskCardTime(log.startedAt)} · {t(TASK_RUN_STATUS_KEYS[log.status])}
+              {format.dateTime(log.startedAt)} · {t(TASK_RUN_STATUS_KEYS[log.status])}
             </li>
           ))}
         </ul>

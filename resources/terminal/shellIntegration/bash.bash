@@ -9,8 +9,9 @@ __cherry_pending=0
 __cherry_at_prompt=0
 __cherry_saved_prompt_commands=("${PROMPT_COMMAND[@]-}")
 unset PROMPT_COMMAND
+__cherry_restore_status() { return "$1"; }
 __cherry_prompt() {
-  local result=$?
+  local __cherry_status=$?
   if [[ $__cherry_pending == 1 ]]; then
     local challenge leftover=
     # Consume queued input through a fresh delimiter before readline or ZLE can see it.
@@ -24,7 +25,13 @@ __cherry_prompt() {
   fi
   __cherry_at_prompt=0
   local hook
-  for hook in "${__cherry_saved_prompt_commands[@]}"; do if [[ -n $hook ]]; then eval "$hook"; fi; done
+  for hook in "${__cherry_saved_prompt_commands[@]}"; do
+    if [[ -n $hook ]]; then
+      # Each hook starts with the command's status. The AND list avoids errexit.
+      __cherry_restore_status "$__cherry_status" && :
+      eval "$hook"
+    fi
+  done
   __cherry_sequence=$((__cherry_sequence + 1))
   local cwd=$PWD
   case $OSTYPE in msys*|cygwin*) cwd=$(cygpath -w -- "$PWD");; esac
@@ -40,7 +47,9 @@ __cherry_prompt() {
      ' <<< "$bindings"; then
     accept=';accept-line'
   fi
-  printf '\033]633;Cherry;%s;%s;P;%s;%s%s\007' "$__cherry_token" "$__cherry_sequence" "$result" "$(printf '%s' "$cwd" | base64 | tr -d '\r\n')" "$accept"
+  local jobs_list idle=
+  if jobs_list=$(builtin jobs -pr && builtin jobs -ps) && [[ -z $jobs_list ]]; then idle=';no-jobs'; fi
+  printf '\033]633;Cherry;%s;%s;P;%s;%s%s%s\007' "$__cherry_token" "$__cherry_sequence" "$__cherry_status" "$(printf '%s' "$cwd" | base64 | tr -d '\r\n')" "$accept" "$idle"
   __cherry_at_prompt=1
 }
 __cherry_before_command() {

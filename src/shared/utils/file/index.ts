@@ -21,7 +21,7 @@ export {
 } from './filename'
 export { fileTypeMap, getFileTypeByExt } from './fileType'
 export { createFileEntryHandle, createFilePathHandle, isFileEntryHandle, isFilePathHandle } from './handle'
-export { parseWindowsPath } from './pathSpec'
+export { parsePosixPath, parseWindowsPath } from './pathSpec'
 export {
   type PosixRelativeFilePath,
   PosixRelativeFilePathSchema,
