@@ -400,6 +400,22 @@ describe('Trailing-# full endpoint preview (#30331)', () => {
       }
     }
   }
+  const geminiProvider: Parameters<typeof buildHostEndpointPreviews>[0]['provider'] = {
+    id: 'gemini',
+    presetProviderId: 'gemini',
+    name: 'Gemini',
+    authType: 'api-key',
+    apiKeys: [],
+    reportsActualCost: false,
+    isEnabled: true,
+    settings: {},
+    endpointConfigs: {
+      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
+        baseUrl: 'https://generativelanguage.googleapis.com',
+        adapterFamily: 'google'
+      }
+    }
+  }
 
   it.each([
     [
@@ -450,5 +466,29 @@ describe('Trailing-# full endpoint preview (#30331)', () => {
     })
 
     expect(anthropicHostPreview).toBe('https://api.deepseek.com/anthropic/v1/messages')
+  })
+
+  it('previews a saved Gemini streaming endpoint as streamGenerateContent?alt=sse', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: geminiProvider,
+      primaryEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      apiHost: 'http://127.0.0.1:4010/v1beta/models/gemini-2.5-flash:streamGenerateContent#',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('http://127.0.0.1:4010/v1beta/models/{model}:streamGenerateContent?alt=sse')
+  })
+
+  it('keeps the non-streaming preview for a saved Gemini generateContent endpoint', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: geminiProvider,
+      primaryEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      apiHost: 'http://127.0.0.1:4010/v1beta/models/gemini-2.5-flash:generateContent#',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('http://127.0.0.1:4010/v1beta/models/{model}:generateContent')
   })
 })

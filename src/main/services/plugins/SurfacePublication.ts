@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import { mapWorkerSlots, workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
 import { collectGenUiIssues } from '@cherrystudio/gen-ui-protocol'
 import { isDefinedPluginEvent } from '@cherrystudio/plugin-sdk'
 import type {
@@ -24,7 +25,6 @@ import {
   surfaceDeclaration,
   surfaceSelectionKey
 } from '@shared/utils/pluginSurfaces'
-import { mapWorkerSlots, workerSlots } from '@shared/utils/pluginWorkerSlots'
 
 import { WorkspaceChoices } from './WorkspaceChoices'
 

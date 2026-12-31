@@ -17,7 +17,7 @@ Use this SDK to register Server contributions, call host domains, and describe U
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
 | Change one plugin's workflow or CLI invocation | Its own Server, Worker or packaged page | Consuming plugin |
 
-The desktop advertises the host SDK version. The private workspace package has its own version.
+A plugin declares the host SDK range it needs in `engines.sdk`. Install `@cherrystudio/plugin-sdk` as a development dependency. Its npm version evolves independently of the host contract.
 Official Git and GitHub packages target SDK `^1.0.0` on desktop builds with the official installer. Each declares
 `native.server`. Use GenUI for slots and packaged HTML for isolated detail pages. Neither package
 exports a React entry for the desktop to import. The GitHub Worker bundles React and imports `./gen-ui/worker` for local interaction.
@@ -106,17 +106,33 @@ Use the automatic JSX transform in a server `.tsx` file. The plugin build resolv
 /** @jsxImportSource @cherrystudio/plugin-sdk/gen-ui */
 import { genUi, ui } from '@cherrystudio/plugin-sdk/gen-ui'
 
-export function summary(label: string) {
+export function summary(title: string, due: string) {
   return genUi(
-    <ui.Button id="details" label={label} actionRef="open" variant="ghost" size="sm" width="fill" align="start">
-      <ui.Icon id="icon" name="info" size="sm" />
-      <ui.Text id="title" variant="label" text={label} truncate />
+    <ui.Button id="details" label={`${title}, ${due}`} actionRef="open" variant="ghost" width="fill" align="start">
+      <ui.Grid columns={2} widths={['content', 'fill']} gap="sm" padding="xs">
+        <ui.Icon id="icon" name="info" />
+        <ui.Stack gap="xs">
+          <ui.Text id="title" lineClamp={2}>{title}</ui.Text>
+          <ui.Badge id="due">{due}</ui.Badge>
+        </ui.Stack>
+      </ui.Grid>
     </ui.Button>
   )
 }
 ```
 
-Keep IDs stable across updates. Call `genUi` before publishing to validate structure and props.
+Use the same typed props on the server and in a Worker. The host resolves spacing, sizes, alignment
+and colors against its theme. Use `Box` for a zero-gap Stack, `Row` for a horizontal Stack and
+`Spacer` for a growing empty Stack. Only these wrappers, Stack and Grid can omit `id`.
+Keep every action, field and visible fact's ID stable across updates. A React `key` cannot supply it.
+Text and Badge accept one string child or their explicit `text` or `label` prop.
+
+Keep the full accessible name in `Button.label`. Group Text, Icon and Badge inside the button
+using auto-height layouts. Put independent controls beside it. Use `Scroll` to bound a list,
+`Popover` to disclose details and `Menu` for a list of labeled buttons. The host manages focus,
+Escape and local field values. Worker views take no DOM classes, CSS or input change callbacks.
+
+Call `genUi` before publishing to validate structure and props.
 A reference identifies a requested action only within a live host binding. Copying the
 document into chat or omitting the binding leaves the button disabled.
 
@@ -180,10 +196,14 @@ type Props = {
 
 function Summary({ items, showFailed, showAll }: Props) {
   const [filtered, setFiltered] = useState(false)
+  const multiple = items.length > 1
+  const visible = multiple && filtered ? items.filter((row) => row.failed) : items
   return (
-    <ui.Stack id="list">
-      <ui.Button id="filter" label={filtered ? showAll : showFailed} onClick={() => setFiltered((v) => !v)} />
-      {items.filter((row) => !filtered || row.failed).map(({ id, label, openRef }) => (
+    <ui.Stack>
+      {multiple && (
+        <ui.Button id="filter" label={filtered ? showAll : showFailed} onClick={() => setFiltered((v) => !v)} />
+      )}
+      {visible.map(({ id, label, openRef }) => (
         <ui.Button key={id} id={id} label={label} actionRef={openRef} />
       ))}
     </ui.Stack>
@@ -194,8 +214,9 @@ mountView(Summary)
 ```
 
 `onClick` stays inside this Worker. A business button supplies the same ID, label and `actionRef`
-as its static counterpart. Cherry restores the visible button contents from that document and
-checks the binding again on selection. Keep IDs stable across reordering. A refresh preserves
+as its static counterpart. Omit children to reuse the entire static layout. To regroup the
+content, keep each leaf's ID, type, value and status in the original order. The host rejects
+the frame if any fact changes and checks the binding again on selection. A refresh preserves
 state on the same mount. Reopening a collapsed section starts fresh.
 
 Bundle the adapter with a matching React and `react-reconciler` pair. Do not import the server JSX

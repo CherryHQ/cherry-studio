@@ -33,7 +33,7 @@ export function ChannelPermissionMode({
 
   return (
     <div className="flex flex-col gap-1">
-      <Label className="font-normal text-xs">{t('agent.channels.security.permissionMode')}</Label>
+      <Label className="text-xs font-normal">{t('agent.channels.security.permissionMode')}</Label>
       <Select
         value={channel.permissionMode ?? INHERIT_PERMISSION_MODE_VALUE}
         onValueChange={(value) => {

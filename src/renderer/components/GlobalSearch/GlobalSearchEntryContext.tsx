@@ -8,7 +8,7 @@ function EntryContext({ name, workspaceName, path }: { name?: string; workspaceN
 
   return (
     <span
-      className="ml-2 max-w-[40%] shrink-0 truncate text-muted-foreground text-xs leading-4"
+      className="ml-2 max-w-[40%] shrink-0 truncate text-xs leading-4 text-muted-foreground"
       title={path ? [name, path].filter(Boolean).join(' | ') : label}>
       {label}
     </span>

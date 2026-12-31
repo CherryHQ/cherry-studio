@@ -109,10 +109,10 @@ export function AgentChannels({
     setLoginId(id)
   }
 
-  if (isProfile && isLoading) return <p className="text-muted-foreground text-xs">{t('common.loading')}</p>
+  if (isProfile && isLoading) return <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
   if (isProfile && error && channels.length === 0) {
     return (
-      <div className="flex items-center justify-between gap-2 text-muted-foreground text-xs">
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         {t('chat.profile_pane.channels.load_failed')}
         <Button type="button" size="sm" variant="ghost" onClick={() => void refetch()}>
           {t('common.retry')}
@@ -125,11 +125,11 @@ export function AgentChannels({
     <div className="flex min-w-0 flex-col gap-3">
       {isProfile ? (
         channels.length > 0 && (
-          <h3 className="font-medium text-foreground text-sm">{t('chat.profile_pane.channels.added')}</h3>
+          <h3 className="text-sm font-medium text-foreground">{t('chat.profile_pane.channels.added')}</h3>
         )
       ) : (
         <div className="flex items-center justify-between gap-3">
-          <span className="text-muted-foreground text-xs">{t('library.config.dialogs.create.channels.intro')}</span>
+          <span className="text-xs text-muted-foreground">{t('library.config.dialogs.create.channels.intro')}</span>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button type="button" size="sm" className="h-8 shrink-0" disabled={creating}>
@@ -152,7 +152,7 @@ export function AgentChannels({
 
       {channels.length === 0 ? (
         !isProfile && (
-          <p className="rounded-md border border-border-subtle border-dashed px-4 py-6 text-center text-foreground-tertiary text-xs">
+          <p className="rounded-md border border-dashed border-border-subtle px-4 py-6 text-center text-xs text-foreground-tertiary">
             {t('library.config.dialogs.create.channels.empty', {
               platforms: CHANNEL_MENU_PLATFORMS.map((platform) => t(platform.titleKey)).join(
                 t('library.config.dialogs.create.result.list_separator')
@@ -173,20 +173,20 @@ export function AgentChannels({
                 className="flex min-w-0 items-center gap-2.5 rounded-md border border-border-subtle bg-accent/15 px-2.5 py-2">
                 <img src={getChannelTypeIcon(channel.type)} alt="" className="size-5 shrink-0 rounded object-contain" />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 truncate text-foreground text-sm">
+                  <div className="flex items-center gap-1.5 truncate text-sm text-foreground">
                     <span className="truncate">{isProfile ? title : channel.name}</span>
                     {connected ? (
-                      <Badge className="border-success-border bg-success-subtle px-1.5 py-0 text-[10px] text-success-subtle-foreground leading-3.5">
+                      <Badge className="border-success-border bg-success-subtle px-1.5 py-0 text-[10px] leading-3.5 text-success-subtle-foreground">
                         {t('agent.channels.connected')}
                       </Badge>
                     ) : qrPending ? (
                       <Badge
                         variant="secondary"
-                        className="border-0 bg-secondary px-1.5 py-0 font-normal text-[10px] text-muted-foreground leading-3.5">
+                        className="border-0 bg-secondary px-1.5 py-0 text-[10px] leading-3.5 font-normal text-muted-foreground">
                         {t('library.config.dialogs.create.channels.qr_pending')}
                       </Badge>
                     ) : isProfile ? (
-                      <Badge variant="secondary" className="border-0 px-1.5 py-0 font-normal text-[10px] leading-3.5">
+                      <Badge variant="secondary" className="border-0 px-1.5 py-0 text-[10px] leading-3.5 font-normal">
                         {t(
                           channel.isActive
                             ? 'library.config.dialogs.create.result.empty.not_connected'
@@ -195,7 +195,7 @@ export function AgentChannels({
                       </Badge>
                     ) : null}
                   </div>
-                  <div className="truncate text-muted-foreground text-xs">
+                  <div className="truncate text-xs text-muted-foreground">
                     {isProfile
                       ? channel.name === title
                         ? null
@@ -263,7 +263,7 @@ export function AgentChannels({
 
       {isProfile && availablePlatforms.length > 0 && (
         <section className="flex min-w-0 flex-col gap-2" aria-label={t('chat.profile_pane.channels.available')}>
-          <h3 className="font-medium text-foreground text-sm">{t('chat.profile_pane.channels.available')}</h3>
+          <h3 className="text-sm font-medium text-foreground">{t('chat.profile_pane.channels.available')}</h3>
           <ul className="divide-y divide-border-subtle">
             {availablePlatforms.map((platform) => {
               const title = t(platform.titleKey)
@@ -275,7 +275,7 @@ export function AgentChannels({
                     alt=""
                     className="size-5 shrink-0 rounded object-contain"
                   />
-                  <span className="min-w-0 flex-1 truncate text-foreground text-sm">{title}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm text-foreground">{title}</span>
                   <Button
                     type="button"
                     variant="ghost"

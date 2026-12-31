@@ -534,14 +534,25 @@ merging one bundle without replacing the others.
 Settings reads the catalog through SWR using the Registry revision as part of the key.
 Main scans the listed bundles, including hidden ones, and preserves snapshots for active
 operations. A standalone `useLocalModel` consumer requests `get_status` on mount and
-when the bundle ID changes. Both paths read results through Shared Cache. The selected chat variant and each non-chat row read their own snapshot with
+when the bundle ID changes. Both paths read results through Shared Cache. Each row's
+status and the open detail panel read their own bundle snapshot with
 `useLocalModelSnapshot`. The list subscribes to status changes and, in Local, membership
 changes. Byte and speed updates leave unrelated entries alone.
 
-Discover groups chat releases by `modelId`. It shows recommended families first and
-falls back to usable families when no recommendation matches. Search covers the catalog,
-including vendor-specific variants. Local shows installations and transfers, including
-resumable files. Selecting a variant changes the bundle targeted by all actions.
+Discover opens with all categories selected and the fit filter enabled.
+It groups chat releases by `modelId` and includes vendor-specific variants.
+The filter shows recommended chat families, falling back to runnable ones
+when no recommendation matches. Clear the filter or search within the selected
+category to find other models, including those that exceed the memory budget.
+Returning to Discover restores the defaults. Local shows installations and transfers,
+including resumable files.
+
+Discover and Local use a full-width list to compare engines, estimated memory,
+file sizes and status. Families with multiple variants show a count and size range.
+The engine and memory describe the variant that opens when the user selects the row.
+The side panel groups variant selection, resource estimates and actions under Run
+options. Switching variants changes the bundle targeted by all actions. Closing the
+panel preserves the search and filters, and download progress remains visible in the list.
 
 The weight repository identifies the publisher. The vendor identifies the original model
 and `adaptedBy` credits the integration for that binding. File sizes exclude the runtime.
@@ -560,13 +571,11 @@ A runtime-only update checks the runtime catalog for the installed engine and pl
 
 Chat rows expose independent `versions.installed`, `versions.pending` and `versions.available` summaries with release ID, engine, default context size and weight bytes. Different IDs indicate different releases without implying chronological order. The row shows the installed release first, then pending, then available. Registry labels and recommendations apply only when the candidate matches the displayed release.
 
-Settings renders one row per listed bundle. Chat names, quantization, sources and summaries
-come from the catalog. Search uses the same localized text as the row. The task tabs group
-speech recognition and synthesis under audio. Installed bundles sort first. Search includes
-incompatible and vendor-specific chat models that the default view hides. Users can also
-reveal incompatible models in the current category. The header button shows the host and available resources. Advanced details include detected
-hardware, chat backends and the acceleration switch for embedding and OCR. Expanding them reads
-runtime installations independently of model downloads. An installation does not imply active inference. Shipping a new task therefore
+Chat names, quantization, sources and summaries come from the catalog. Search uses
+the same localized text as the list. The category filter groups speech recognition
+and synthesis under audio. Installed bundles sort first by default. Monitor shows
+the host and available resources. Advanced shows runtime installations and acceleration
+settings for embedding and OCR. An installation does not imply active inference. Shipping a new task therefore
 needs no new route or handler, but does require the catalog, shared vocabulary and presentation
 described below.
 
@@ -576,7 +585,7 @@ Hardware profiles select a preferred variant by `modelId`, format and quantizati
 
 Within the same `modelId`, prefer recommended over runnable releases, then the specified variant, then the smallest download. A substitute inherits only the priority. Its rating, context and engine remain its own. A retired ID without a model reference is ignored. Ranking never changes an installation or the selected chat model.
 
-For chat models, edit the family under `packages/provider-registry/src/local-models/` and register new families in `src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. All catalog releases are listed. Hardware profiles and global ratings are optional. Unrated releases use the local memory assessment. Searching or expanding the list reveals models that exceed the memory budget. Users can download or resume those models on supported platforms. Provider Registry publishes the snapshot through its existing versioned workflow.
+For chat models, edit the family under `packages/provider-registry/src/local-models/` and register new families in `src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. All catalog releases are listed. Hardware profiles and global ratings are optional. Unrated releases use the local memory assessment. Users on supported platforms can download or resume models that exceed the memory budget. Provider Registry publishes the snapshot through its existing versioned workflow.
 
 For other tasks, follow the desktop bundle checklist.
 

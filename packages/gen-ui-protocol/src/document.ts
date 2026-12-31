@@ -1,12 +1,12 @@
 import { parse as parsePartialJson } from 'partial-json'
 
 import {
-  buttonContent,
   GEN_UI_FIELD_TYPES,
   genUiCatalog,
   type GenUiComponentName,
   type GenUiFieldType,
-  type GenUiProps
+  type GenUiProps,
+  isButtonContent
 } from './catalog'
 import { genUiImageSource, type GenUiImageSource } from './image'
 import { type GenUiElement, readElement, type ReadElement } from './read'
@@ -114,6 +114,41 @@ function isField(node: GenUiNode): node is GenUiFieldNode {
   return (GEN_UI_FIELD_TYPES as readonly string[]).includes(node.type)
 }
 
+// A popover owns its form. Its fields and cards must not change the surrounding layout.
+function hasLooseForm(roots: string[], nodes: ReadonlyMap<string, GenUiNode>) {
+  const pending = [...roots]
+  let field = false
+  while (pending.length) {
+    const node = nodes.get(pending.pop()!)!
+    if (node.type === 'Card') return false
+    if (node.type === 'Popover') continue
+    if (isField(node)) field = true
+    pending.push(...node.children)
+  }
+  return field
+}
+
+// Follow even malformed edges before the tolerant reader unwraps unknown parents or drops a leaf's children.
+function actionDescendants(stored: unknown[]) {
+  const nested = new Set<string>()
+  const edges = new Map<string, string[]>()
+  let budget = MAX_ELEMENTS
+  for (const raw of stored) {
+    if (!isRecord(raw) || !Array.isArray(raw.children)) continue
+    budget -= raw.children.length
+    if (budget < 0) return undefined
+    const children = raw.children.filter((id): id is string => typeof id === 'string')
+    if (raw.type === 'Button') for (const id of children) nested.add(id)
+    if (typeof raw.id === 'string') {
+      const prior = edges.get(raw.id)
+      if (prior) prior.push(...children)
+      else edges.set(raw.id, children)
+    }
+  }
+  for (const id of nested) for (const child of edges.get(id) ?? []) nested.add(child)
+  return nested
+}
+
 function decide(element: GenUiElement, pending: boolean, waiting = 0): GenUiNode {
   switch (element.type) {
     case 'Image':
@@ -146,18 +181,21 @@ export function readGenUi(
   const read = new Map<string, ReadElement>()
   let last: string | undefined
   const stored = storedElements(source, complete)
-  let remaining = MAX_ELEMENTS
-  let exceeded = stored.length > MAX_ELEMENTS
-  for (const [index, raw] of stored.slice(0, MAX_ELEMENTS).entries()) {
+  const bounded = stored.slice(0, MAX_ELEMENTS)
+  const nested = actionDescendants(bounded)
+  let exceeded = stored.length > MAX_ELEMENTS || !nested
+  for (const [index, raw] of bounded.entries()) {
     const element = !complete && index === stored.length - 1 ? readUnfinished(raw) : readElement(raw)
     last = element?.id
     if (!element || read.has(element.id)) continue
-    remaining -= element.children.length
-    if (remaining < 0) exceeded = true
     read.set(element.id, element)
   }
   const listed = new Set([...read.values()].flatMap((element) => element.children))
   const elements = new Map<string, GenUiElement>()
+  function hasButtonContent(id: string): boolean {
+    const node = elements.get(id)!
+    return node.type === 'Stack' || node.type === 'Grid' ? node.children.some(hasButtonContent) : true
+  }
   const waiting = new Map<string, number>()
   const placed = new Set<string>()
   const removeSubtree = (id: string): void => {
@@ -183,6 +221,8 @@ export function readGenUi(
     if (depth > MAX_DEPTH) exceeded = true
     if (exceeded) return []
     placed.add(id)
+    const inAction = nested?.has(id)
+    if (inAction && (!entry.element || !isButtonContent(entry.element))) return []
     const slots = entry.children.map((child) => place(child, depth + 1, entry.element?.type))
     const children = slots.flat()
     if (!entry.element) return children
@@ -198,13 +238,28 @@ export function readGenUi(
     }
     if (entry.element.type === 'Grid' && !complete) waiting.set(id, slots.filter((slot) => slot.length === 0).length)
     let own = entry.element.type === 'TableRow' ? slots.map(cell) : children
-    if (entry.element.type === 'Tabs' || entry.element.type === 'Button') {
+    if (entry.element.type === 'Popover' && !children.length) return []
+    if (inAction || entry.element.type === 'Button') {
+      // A partial label can identify a different target. Use the complete outer label until all facts are present.
+      if (children.length !== entry.children.length || (!inAction && !children.some(hasButtonContent))) {
+        children.forEach(removeSubtree)
+        if (inAction) return []
+        own = []
+      }
+    }
+    if (entry.element.type === 'Tabs' || entry.element.type === 'Menu') {
       own = []
       for (const child of children) {
-        const type = elements.get(child)?.type
-        if (entry.element.type === 'Tabs' ? type === 'Tab' : type && buttonContent.has(type)) own.push(child)
+        const target = elements.get(child)
+        if (
+          entry.element.type === 'Tabs'
+            ? target?.type === 'Tab'
+            : target?.type === 'Button' && target.props.label.trim()
+        )
+          own.push(child)
         else removeSubtree(child)
       }
+      if (entry.element.type === 'Menu' && !own.length) return []
     }
     elements.set(id, { ...entry.element, children: own })
     return [id]
@@ -241,9 +296,7 @@ export function readGenUi(
   for (const node of nodes.values()) {
     if (isField(node) && !fields.has(node.props.name)) fields.set(node.props.name, node)
   }
-  // A form the model left loose still reads as one unit; any Card means it grouped things itself.
-  const hasCard = [...nodes.values()].some((node) => node.type === 'Card')
-  const wrapper = fields.size > 0 && !hasCard ? 'Card' : topLevel.length > 1 ? 'Stack' : undefined
+  const wrapper = fields.size > 0 && hasLooseForm(topLevel, nodes) ? 'Card' : topLevel.length > 1 ? 'Stack' : undefined
   let root = topLevel[0]
   if (wrapper) {
     root = '$root'

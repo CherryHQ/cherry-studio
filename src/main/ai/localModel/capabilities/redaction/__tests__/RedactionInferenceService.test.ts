@@ -4,14 +4,23 @@ import { BaseService } from '@main/core/lifecycle'
 import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
 import { LOCAL_REDACTION_BUNDLE_ID } from '@shared/data/presets/localModel'
 
-const { mockClientStop, mockClientRequest, mockIsDefaultModelReady, mockResolveInstalledDir, mockRuntimeReady } =
-  vi.hoisted(() => ({
-    mockClientStop: vi.fn(async () => {}),
-    mockClientRequest: vi.fn(),
-    mockIsDefaultModelReady: vi.fn((task: string) => task === 'redaction'),
-    mockResolveInstalledDir: vi.fn(() => '/models/astrlink-guard-int8'),
-    mockRuntimeReady: vi.fn(() => true)
-  }))
+const {
+  mockClientStop,
+  mockClientRequest,
+  mockIsDefaultModelReady,
+  mockResolveInstalledDir,
+  mockRuntimeReady,
+  mockPreferenceGet,
+  mockPreferenceSubscribe
+} = vi.hoisted(() => ({
+  mockClientStop: vi.fn(async () => {}),
+  mockClientRequest: vi.fn(),
+  mockIsDefaultModelReady: vi.fn((task: string) => task === 'redaction'),
+  mockResolveInstalledDir: vi.fn(() => '/models/astrlink-guard-int8'),
+  mockRuntimeReady: vi.fn(() => true),
+  mockPreferenceGet: vi.fn(() => ({ enabled: false, layers: { secrets: true, rules: true, localModel: false } })),
+  mockPreferenceSubscribe: vi.fn((_key: string, _listener: () => void) => vi.fn())
+}))
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -19,6 +28,9 @@ vi.mock('@application', async () => {
   const originalGet = result.application.get.getMockImplementation()!
   result.application.get.mockImplementation((name: string) => {
     if (name === 'LocalModelService') return { isDefaultModelReady: mockIsDefaultModelReady }
+    if (name === 'PreferenceService') {
+      return { get: mockPreferenceGet, subscribeChange: mockPreferenceSubscribe }
+    }
     if (name === 'UtilityProcessManager') {
       return {
         register: vi.fn(),
@@ -113,9 +125,65 @@ describe('RedactionInferenceService', () => {
       await service.removeModelThen(LOCAL_REDACTION_BUNDLE_ID, async () => {})
       expect(mockClientStop).toHaveBeenCalledWith({ resetFailures: true })
       mockClientRequest.mockResolvedValueOnce({ entitiesByText: [[]] })
-      await expect(service.detectEntities(['Alice'])).resolves.toEqual([[]])
+      await expect(service.detectEntities(['Alice'])).resolves.toEqual({
+        entitiesByText: [[]],
+        skippedIndices: [],
+        timedOut: false
+      })
     }
   )
+
+  it('passes a cooperative worker budget and does not trip the circuit breaker on partial results', async () => {
+    const partial = {
+      entitiesByText: [[{ start: 0, end: 5, value: 'Alice', label: 'private_person', score: 0.95 }], []],
+      skippedIndices: [1],
+      timedOut: true
+    }
+    mockClientRequest.mockResolvedValue(partial)
+
+    for (let i = 0; i < 4; i += 1) {
+      await expect(service.detectEntities(['Alice', 'Bob'], { timeoutMs: 150 })).resolves.toEqual(partial)
+    }
+    expect(mockClientRequest).toHaveBeenCalledTimes(4)
+    expect(mockClientRequest.mock.calls[0][1]).toMatchObject({ texts: ['Alice', 'Bob'], budgetMs: 130 })
+  })
+
+  it('deduplicates warmup, ignores warmup errors for circuit breaking, and triggers from onReady', async () => {
+    let prefListener: (() => void) | undefined
+    mockPreferenceSubscribe.mockImplementationOnce((_key: string, listener: () => void) => {
+      prefListener = listener
+      return vi.fn()
+    })
+    const worker = Promise.withResolvers<{ entitiesByText: never[][] }>()
+    mockClientRequest.mockReturnValueOnce(worker.promise)
+
+    const w1 = service.warmup()
+    const w2 = service.warmup()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mockClientRequest).toHaveBeenCalledTimes(1)
+    expect(mockClientRequest.mock.calls[0][1]).toMatchObject({ texts: [] })
+    worker.reject(new Error('cold start failed'))
+    await Promise.all([w1, w2])
+
+    // Warmup errors must not trip the circuit breaker.
+    mockClientRequest.mockResolvedValueOnce({ entitiesByText: [[]] })
+    await expect(service.detectEntities(['Alice'])).resolves.toEqual({
+      entitiesByText: [[]],
+      skippedIndices: [],
+      timedOut: false
+    })
+
+    // onReady triggers warmup when L3 becomes enabled in preferences.
+    ;(service as unknown as { onReady: () => void }).onReady()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mockClientRequest).toHaveBeenCalledTimes(2)
+    mockPreferenceGet.mockReturnValue({ enabled: true, layers: { secrets: true, rules: true, localModel: true } })
+    mockClientRequest.mockResolvedValueOnce({ entitiesByText: [] })
+    prefListener?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mockClientRequest).toHaveBeenCalledTimes(3)
+    expect(mockClientRequest.mock.calls[2][1]).toMatchObject({ texts: [] })
+  })
 
   it('opens circuit breaker after 3 consecutive failures and recovers after cooldown', async () => {
     mockClientRequest.mockRejectedValue(new Error('worker crashed'))
@@ -136,6 +204,10 @@ describe('RedactionInferenceService', () => {
       entitiesByText: [[{ start: 0, end: 5, value: 'Alice', label: 'private_person', score: 0.95 }]]
     })
     const res = await service.detectEntities(['Alice'])
-    expect(res).toEqual([[{ start: 0, end: 5, value: 'Alice', label: 'private_person', score: 0.95 }]])
+    expect(res).toEqual({
+      entitiesByText: [[{ start: 0, end: 5, value: 'Alice', label: 'private_person', score: 0.95 }]],
+      skippedIndices: [],
+      timedOut: false
+    })
   })
 })

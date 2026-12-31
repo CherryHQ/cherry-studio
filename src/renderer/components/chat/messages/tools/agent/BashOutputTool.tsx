@@ -97,7 +97,7 @@ function BashOutputBody({ parsed }: { parsed: ParsedBashOutput }) {
       {parsed.tool_use_error && (
         <div
           role="alert"
-          className="rounded-md bg-error-subtle px-2.5 py-1.5 text-xs text-error-subtle-foreground whitespace-pre-wrap break-words">
+          className="rounded-md bg-error-subtle px-2.5 py-1.5 text-xs break-words whitespace-pre-wrap text-error-subtle-foreground">
           {parsed.tool_use_error}
         </div>
       )}

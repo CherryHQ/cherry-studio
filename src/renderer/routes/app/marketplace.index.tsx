@@ -8,7 +8,7 @@ export const Route = createFileRoute('/app/marketplace/')({
     mcpView: z.enum(['curated', 'sources']).optional(),
     mcpProvider: z.enum(['bailian', 'modelscope']).optional(),
     source: z.string().optional(),
-    type: z.enum(['all', 'skill', 'agent', 'mcp']).optional()
+    type: z.enum(['all', 'skill', 'agent', 'mcp', 'plugin']).optional()
   }),
   component: MarketplacePage
 })
