@@ -27,7 +27,7 @@ import {
   verifyCatalog
 } from '../../src/main/features/plugins/package/official/trust'
 import { inspectReleaseArchive, npmMetadata, readRegularFile } from './package'
-import { releaseTarget } from './target'
+import { releaseTarget, versionedPlugins } from './target'
 
 function required(name: string) {
   const value = process.env[name]
@@ -158,6 +158,7 @@ async function signApprovals(path: string, out: string, previous: string[]) {
 }
 
 async function run([command, ...args]: string[]) {
+  if (command === 'targets' && args.length === 0) return versionedPlugins()
   if (command === 'verify-pin' && args.length === 0) {
     if (!publicKey().equals(pinnedCatalogKey())) throw new Error('Unexpected catalog public key')
     return { verified: true }
@@ -175,7 +176,7 @@ async function run([command, ...args]: string[]) {
     return updateCatalog(command, first, second, rest)
   }
   throw new Error(
-    'Expected verify-pin, approvals <catalog> <output> [previous-catalog previous-approvals], sequence <catalog>, check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
+    'Expected targets, verify-pin, approvals <catalog> <output> [previous-catalog previous-approvals], sequence <catalog>, check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
   )
 }
 
