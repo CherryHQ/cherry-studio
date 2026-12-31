@@ -1,11 +1,15 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import type { ComponentProps } from 'react'
+import { afterEach, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 import { SurfaceViews } from '@renderer/services/SurfaceViews'
 import type { OutputFor } from '@shared/ipc/types'
+import { surfaceReading } from '@shared/utils/pluginSurfaces'
 
 import { SurfaceBadge, SurfaceContent } from '../PluginSurface'
+import { SurfaceGenUi } from '../SurfaceDocument'
 
 vi.unmock('@cherrystudio/ui')
 
@@ -49,6 +53,73 @@ function reading(count: number, revision: number): OutputFor<'plugin.surface.rea
     }
   }
 }
+
+it('keeps the full badge name and only activates an explicitly bound host control, including on text fallback', async () => {
+  const user = userEvent.setup()
+  const label = '#42 · 2 checks failed'
+  const snapshot = (revision: number, content: unknown) =>
+    surfaceReading.parse({ revision, bindings: [], badge: { label, tone: 'error', content } })
+  request.mockResolvedValueOnce(snapshot(1, { elements: [{ type: 'Text', id: 'n', props: { text: '#42' } }] }))
+  const views = new SurfaceViews('cherry.demo', 3)
+  const activate = vi.fn()
+  const parent = vi.fn()
+  const row = (onActivate?: () => void) => (
+    <div onClick={parent}>
+      <SurfaceBadge scope={scope} views={views} onActivate={onActivate} />
+      <button type="button">Next</button>
+    </div>
+  )
+  const app = render(row())
+  const pane = within(app.container)
+  const name = { name: label }
+  expect((await pane.findByRole('img', name)).title).toBe(label)
+  await user.tab()
+  expect(pane.getByRole('button', { name: 'Next' })).toHaveFocus()
+  app.rerender(row(activate))
+  await user.tab({ shift: true })
+  const button = pane.getByRole('button', name)
+  expect(button).toHaveFocus()
+  await user.keyboard('{Enter} ')
+  await user.click(within(button).getByText('#42'))
+  expect(activate).toHaveBeenCalledTimes(3)
+  expect(parent).not.toHaveBeenCalled()
+  request.mockResolvedValueOnce(snapshot(2, { elements: [{ type: 'Button', id: 'bad', props: { label: 'Go' } }] }))
+  await act(() => views.refresh())
+  fireEvent(window, new Event('resize'))
+  expect(button).toHaveFocus()
+  expect(button.title).toBe(label)
+  expect(within(button).getByText(label)).toBeTruthy()
+  await user.keyboard('{Enter}')
+  expect(activate).toHaveBeenCalledTimes(4)
+  app.rerender(row())
+  expect(pane.queryByRole('button', name)).toBeNull()
+  expect(pane.getByTitle(label)).toHaveAccessibleName(label)
+  fireEvent.click(button)
+  expect(activate).toHaveBeenCalledTimes(4)
+  act(() => views.dispose())
+})
+
+it('ignores extra styling and JSX overrides on plugin documents and their hints', async () => {
+  type Props = ComponentProps<typeof SurfaceGenUi>
+  expectTypeOf<Extract<keyof Props, 'style' | 'className' | 'actionHint' | 'imageComponent'>>().toEqualTypeOf<never>()
+  const extras = { className: 'untrusted-style', style: { opacity: 0.23 } }
+  const props = {
+    input: reading(3, 1).summary,
+    actions: new Map([['detail', vi.fn()]]),
+    hint: {
+      actionRef: 'detail',
+      content: { elements: [{ id: 'preview', type: 'Text' as const, props: { text: 'Approved preview' } }] },
+      ...extras
+    },
+    actionHint: { actionRef: 'detail', content: <span>Injected preview</span> },
+    ...extras
+  }
+  const app = render(<SurfaceGenUi {...props} layout="inline" interactive />)
+  fireEvent.keyDown(document, { key: 'Tab' })
+  await act(async () => app.getByRole('button', { name: 'Inspect' }).focus())
+  expect(await app.findByRole('tooltip')).toHaveTextContent('Approved preview')
+  expect(document.querySelector('.untrusted-style, [style*="0.23"]')).toBeNull()
+})
 
 it('shares one reading between slots, preserves historical data and disconnects stale actions', async () => {
   const saved = reading(3, 1)
@@ -123,6 +194,8 @@ it('keeps view filters local across windows and never rolls a live reading back'
   const first = within(render(<SurfaceContent scope={scope} views={left} open={open} />).container)
   const other = within(render(<SurfaceContent scope={scope} views={right} open={open} />).container)
   fireEvent.click(await first.findByRole('radio', { name: 'Failed' }))
+  fireEvent(window, new Event('resize'))
+  expect(request).toHaveBeenCalledTimes(2)
   expect(first.getAllByRole('row')).toHaveLength(2)
   expect(other.getAllByRole('row')).toHaveLength(3)
   const before = request.mock.calls[0][1].instance

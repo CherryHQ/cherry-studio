@@ -23,6 +23,32 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('fits a badge without shortening the shared document or turning its content into another focus stop', async () => {
+  const user = userEvent.setup()
+  const text = 'worktree/long-feature-branch-for-the-review'
+  const input = {
+    elements: [
+      { id: 'row', type: 'Stack', props: { direction: 'horizontal' }, children: ['icon', 'name'] },
+      { id: 'icon', type: 'Icon', props: { name: 'code' } },
+      { id: 'name', type: 'Text', props: { text } }
+    ]
+  }
+  const badge = render(
+    <button type="button" aria-label={text}>
+      <GenUiRenderer input={input} layout="badge" interactive={false} />
+    </button>
+  )
+  const flow = render(<GenUiRenderer input={input} interactive={false} />)
+  const control = within(badge.container).getByRole('button', { name: text })
+  expect(within(control).getByTitle(text).textContent).toBe(text)
+  expect(control.querySelector('p,div,[tabindex]')).toBeNull()
+  expect(within(flow.container).getByText(text).title).toBe('')
+  await user.tab()
+  expect(document.activeElement).toBe(control)
+  await user.tab()
+  expect(document.activeElement).toBe(document.body)
+})
+
 it('renders an entire multi-line row as one button with a full name and one send per activation', async () => {
   const user = userEvent.setup()
   const send = vi.fn()

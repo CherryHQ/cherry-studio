@@ -1,6 +1,6 @@
 # GenUI in plugin slots
 
-For a layout issue, first identify the owner in the [slot layout Spec](../../../../.agents/notes/proposed/architecture/2026-12-31-gen-ui-slot-layout.md).
+For a layout issue, first identify the owner in the [slot layout decision](../../../../.agents/notes/implemented/architecture/2026-12-31-gen-ui-slot-layout.md).
 
 - Adjust space shared by siblings in the host container. Keep document rendering in [SurfaceDocument](SurfaceDocument.tsx). Do not add another direct `GenUiRenderer` call site or override its descendants with selectors.
 - Resolve shared sizing, wrapping and overflow in [the GenUI layout helpers](../../../../packages/ui/src/components/composites/gen-ui/layout.ts). Keep plugin IDs and label text out of layout decisions.
