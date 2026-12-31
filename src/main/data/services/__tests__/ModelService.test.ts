@@ -18,6 +18,8 @@ import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { LocalModelSeeder } from '@data/db/seeding/seeders/LocalModelSeeder'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { assistantDataService } from '@data/services/AssistantService'
 import { modelService, UPDATE_MODEL_FIELD_MAP } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import type * as ProviderRegistryServiceModule from '@data/services/ProviderRegistryService'
@@ -36,21 +38,36 @@ import {
   CHERRYAI_PROVIDER_ID
 } from '@shared/data/presets/cherryai'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
-import { createUniqueModelId, MODEL_CAPABILITY, ModelSchema, type RuntimeReasoning } from '@shared/data/types/model'
+import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
+import {
+  createUniqueModelId,
+  type EndpointType,
+  MODEL_CAPABILITY,
+  ModelSchema,
+  type RuntimeReasoning
+} from '@shared/data/types/model'
+import { isVisionModel } from '@shared/utils/model'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
-const { resolveModelMock } = vi.hoisted(() => ({
+const { resolveModelMock, actualProviderRegistryServiceRef } = vi.hoisted(() => ({
   // Default to no registry match; individual cases supply the preset contract
   // needed to verify stored overrides and resolved model behavior.
   resolveModelMock: vi.fn<
-    (providerContext: ProviderRegistryServiceModule.ReasoningProviderContext, modelId: string) => any
+    (
+      providerContext: ProviderRegistryServiceModule.ReasoningProviderContext,
+      modelId: string,
+      modelEndpointTypes?: EndpointType[]
+    ) => any
   >(() => ({
     presetModel: null,
     registryOverride: null,
     reasoningProfile: { format: 'openai-chat', wire: { disabled: true } }
-  }))
+  })),
+  actualProviderRegistryServiceRef: {
+    current: null as typeof ProviderRegistryServiceModule.providerRegistryService | null
+  }
 }))
 
 const OPENAI_CHAT_REASONING_PROFILE: ProviderRegistryServiceModule.ResolvedReasoningProfile = {
@@ -82,6 +99,7 @@ beforeEach(() => {
 
 vi.mock('@data/services/ProviderRegistryService', async (importOriginal) => {
   const actual = await importOriginal<typeof ProviderRegistryServiceModule>()
+  actualProviderRegistryServiceRef.current = actual.providerRegistryService
   return {
     ...actual,
     providerRegistryService: {
@@ -2518,7 +2536,7 @@ describe('ModelService — deleting a model an agent runs on', () => {
     ['delete', () => modelService.delete('openai', 'gpt-4o')],
     ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
     ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
-  ])('%s clears local session Cherry models and notifies affected sessions', async (_, deleteModel) => {
+  ])('%s clears Local Agent defaults and session overrides for the removed model', async (_, deleteModel) => {
     const otherModelId = createUniqueModelId('openai', 'gpt-5')
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     await dbh.db
@@ -2530,6 +2548,12 @@ describe('ModelService — deleting a model an agent runs on', () => {
     await dbh.db
       .insert(agentTable)
       .values({ id: 'agent-local', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
+    agentProviderService.setBindingTx(dbh.db, 'agent-local', {
+      presetId: 'codex',
+      enabled: true,
+      sourceModelViaGateway: true,
+      sourceModelId: modelId
+    })
     await dbh.db.insert(agentWorkspaceTable).values({ id: 'ws-local', name: 'WS', path: '/ws-local', orderKey: 'a0' })
     await dbh.db.insert(agentSessionTable).values([
       {
@@ -2564,6 +2588,11 @@ describe('ModelService — deleting a model an agent runs on', () => {
 
     deleteModel()
 
+    expect(agentProviderService.getProjection('agent-local')).toMatchObject({
+      enabled: true,
+      sourceModelViaGateway: undefined,
+      sourceModelId: undefined
+    })
     const sessions = await dbh.db.select().from(agentSessionTable)
     const byId = new Map(sessions.map((row) => [row.id, row.localModel]))
     expect(byId.get('session-cherry-target')).toBeNull()
@@ -2608,14 +2637,30 @@ describe('ModelService — deleting the saved compression model', () => {
     ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
     ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
   ])(
-    '%s clears chat.context_settings.compress.model_id atomically when it matches the deleted model',
+    '%s clears chat.context_settings.compress.model_id and matching assistant compression overrides',
     async (_, deleteModel) => {
       await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
       await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }))
       await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: modelId })
+      const assistant = assistantDataService.create({
+        name: 'Editor',
+        settings: {
+          ...DEFAULT_ASSISTANT_SETTINGS,
+          contextSettings: { compress: { enabled: true, modelId, thresholdPercent: 65 } }
+        }
+      })
 
       deleteModel()
 
+      expect(assistantDataService.getById(assistant.id).settings.contextSettings?.compress).toEqual({
+        enabled: true,
+        modelId: null,
+        thresholdPercent: 65
+      })
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+        { endpoint: '/assistants', kind: 'projection', entityIds: [assistant.id] },
+        { endpoint: '/assistants/:id', entityIds: [assistant.id] }
+      ])
       const row = dbh.db
         .select({ value: preferenceTable.value })
         .from(preferenceTable)
@@ -3025,6 +3070,54 @@ describe('ModelService.reconcileForProvider', () => {
 
   beforeEach(() => {
     resolveModelMock.mockClear()
+  })
+
+  it('persists newly discovered Ollama vision alongside current settings and respects saved modality choices', () => {
+    dbh.db
+      .insert(userProviderTable)
+      .values([providerRow('ollama', 'Ollama'), providerRow('other', 'Other')])
+      .run()
+    const saved = modelRow('ollama', 'local:latest', {
+      name: 'My model',
+      contextWindow: 8192,
+      notes: 'My settings',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const optedOut = modelRow('ollama', 'text:latest')
+    const preset = modelRow('ollama', 'preset:latest', { presetModelId: 'preset' })
+    const other = modelRow('other', 'local:latest')
+    const missing = modelRow('ollama', 'missing:latest')
+    dbh.db.insert(userModelTable).values([saved, optedOut, preset, other, missing]).run()
+    modelService.update('ollama', optedOut.modelId, { inputModalities: [] })
+    expect(isVisionModel(modelService.getByKey('ollama', saved.modelId))).toBe(false)
+    const sync = () =>
+      modelService.reconcileForProvider('ollama', {
+        toAdd: [],
+        toRemove: [],
+        ollamaVisionIds: [saved.id, optedOut.id, preset.id, 'ollama::new:latest']
+      })
+    const expected = [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION]
+    expect(sync().find((model) => model.id === saved.id)?.capabilities).toEqual(expected)
+    sync()
+    const restored = modelService.getByKey('ollama', saved.modelId)
+    expect(isVisionModel(restored)).toBe(true)
+    expect(restored).toMatchObject({
+      name: 'My model',
+      contextWindow: 8192,
+      notes: 'My settings',
+      capabilities: expected
+    })
+    const rows = dbh.db.select().from(userModelTable).all()
+    expect(rows).toHaveLength(5)
+    for (const row of rows.filter((row) => row.id !== saved.id)) expect(row.capabilities, row.id).toEqual([])
+  })
+
+  it('ignores vision hints for non-Ollama providers', () => {
+    dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI')).run()
+    const model = modelRow('openai', 'local:latest')
+    dbh.db.insert(userModelTable).values(model).run()
+    modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [], ollamaVisionIds: [model.id] })
+    expect(modelService.getByKey('openai', model.modelId).capabilities).toEqual([])
   })
 
   it('only removes the requested non-default OpenRouter Decisions row', () => {
@@ -3438,5 +3531,117 @@ describe('local chat model registration', () => {
       selectableEfforts: ['none', 'auto'],
       defaultEffort: 'auto'
     })
+  })
+})
+
+describe('ModelService multi-endpoint reasoning summary projection', () => {
+  const dbh = setupTestDatabase()
+
+  it('passes model row.endpointTypes to resolveModel so summaryOptions matches the active endpoint', () => {
+    const providerId = 'custom-multi-summary'
+    const customModelId = 'my-responses-reasoner'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Custom Multi',
+        orderKey: generateOrderKeyBetween(null, null),
+        defaultChatEndpoint: 'openai-chat-completions',
+        endpointConfigs: {
+          'openai-chat-completions': { baseUrl: 'https://relay.example.com/v1' },
+          'openai-responses': {
+            baseUrl: 'https://relay.example.com/v1',
+            dialect: { reasoningSummary: true }
+          }
+        }
+      })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values(
+        modelRow(providerId, customModelId, {
+          endpointTypes: ['openai-responses'],
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          reasoning: {
+            controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }]
+          }
+        })
+      )
+      .run()
+
+    resolveModelMock.mockImplementation((providerContext, modelId, modelEndpointTypes) =>
+      actualProviderRegistryServiceRef.current!.resolveModel(providerContext, modelId, modelEndpointTypes)
+    )
+
+    const listed = modelService.list({ providerId })
+    const fetched = modelService.getByKey(providerId, customModelId)
+
+    expect(listed[0]?.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(fetched.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(resolveModelMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: providerId, defaultChatEndpoint: 'openai-chat-completions' }),
+      customModelId,
+      ['openai-responses']
+    )
+  })
+
+  it('passes preset-backed row.endpointTypes to resolveModel so summaryOptions matches the active endpoint', () => {
+    const providerId = 'custom-multi-preset-summary'
+    const presetModelId = 'o3'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Custom Multi Preset',
+        orderKey: generateOrderKeyBetween(null, null),
+        defaultChatEndpoint: 'openai-chat-completions',
+        endpointConfigs: {
+          'openai-chat-completions': { baseUrl: 'https://relay.example.com/v1' },
+          'openai-responses': {
+            baseUrl: 'https://relay.example.com/v1',
+            dialect: { reasoningSummary: true }
+          }
+        }
+      })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values(
+        modelRow(providerId, presetModelId, {
+          presetModelId,
+          endpointTypes: ['openai-responses']
+        })
+      )
+      .run()
+
+    resolveModelMock.mockImplementation((providerContext, modelId, modelEndpointTypes) => {
+      const actual = actualProviderRegistryServiceRef.current!.resolveModel(
+        providerContext,
+        modelId,
+        modelEndpointTypes
+      )
+      return {
+        ...actual,
+        presetModel: actual.presetModel ?? {
+          id: presetModelId,
+          name: presetModelId,
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          reasoning: { controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }] }
+        }
+      }
+    })
+
+    const listed = modelService.list({ providerId })
+    const fetched = modelService.getByKey(providerId, presetModelId)
+
+    expect(listed[0]?.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(fetched.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(resolveModelMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: providerId, defaultChatEndpoint: 'openai-chat-completions' }),
+      presetModelId,
+      ['openai-responses']
+    )
   })
 })

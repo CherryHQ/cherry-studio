@@ -1,3 +1,4 @@
+import { TaskStatusSchema } from '@modelcontextprotocol/core/ext/tasks'
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
@@ -5,7 +6,6 @@ import { application } from '@application'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { MCP_TASK_CANCEL_TOOL_NAME, MCP_TASK_LIST_TOOL_NAME, MCP_TASK_STATUS_TOOL_NAME } from '@shared/ai/builtinTools'
 import { type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
-import { McpTaskStatusSchema } from '@shared/types/mcpTasks'
 
 import { assertCurrentSessionIdentity, readonlyEventTurnError } from './sessionIdentity'
 
@@ -52,7 +52,7 @@ const McpTaskCancelInputSchema = z.strictObject({
 
 function listSessionMcpTasks(ctx: AutonomyToolsContext, args: z.output<typeof McpTaskListInputSchema>): CallToolResult {
   const mode = args.status ?? 'active'
-  const statusParsed = McpTaskStatusSchema.safeParse(mode)
+  const statusParsed = TaskStatusSchema.safeParse(mode)
   const tasks = application.get('McpTaskService').listTasks({
     sessionId: ctx.sessionId,
     status: statusParsed.success ? statusParsed.data : undefined,

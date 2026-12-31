@@ -125,6 +125,7 @@ import {
   getPartHistoryKind,
   isEllipsisOnlyTextPart,
   isHiddenPart,
+  isInlineResultToolPart,
   isProcessDetailPart,
   isReasoningMessagePart,
   isResultPart,
@@ -451,7 +452,7 @@ function groupPartEntries(entries: readonly PartEntry[], groupTools = true): Gro
         acc.push([entry])
       }
     } else if (groupTools && isToolUIPart(part)) {
-      if (isAskUserQuestionToolName(getCanonicalToolName(part))) {
+      if (isAskUserQuestionPart(part) || isInlineResultToolPart(part)) {
         acc.push(entry)
         return acc
       }

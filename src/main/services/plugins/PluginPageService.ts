@@ -18,7 +18,7 @@ interface Slot {
 }
 
 const policy =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 interface View {
   src: string
   partition: string
@@ -26,6 +26,7 @@ interface View {
   windowId: WindowId
   claimed: boolean
   decide: (token: string, accept: boolean, signal: AbortSignal) => ReturnType<PageActions['decide']>
+  complete: PageActions['complete']
   close: () => void
 }
 
@@ -104,7 +105,7 @@ export class PluginPageService extends BaseService {
 
   async open(
     windowId: WindowId,
-    { pluginId, generation, route, dark }: InputFor<'plugin.page.open'>,
+    { pluginId, generation, route, dark, force: refreshOnOpen }: InputFor<'plugin.page.open'>,
     signal: AbortSignal
   ) {
     if (!this.isReady) throw new Error('Unavailable plugin page')
@@ -125,10 +126,15 @@ export class PluginPageService extends BaseService {
     const lifetime = AbortSignal.any([service, page.lifetime, controller.signal])
     signal.throwIfAborted()
     lifetime.throwIfAborted()
+    const actions = new PageActions(
+      page,
+      (action) => application.get('IpcApiService').send(windowId, 'plugin.page.pending', { id, action }),
+      refreshOnOpen
+    )
     const slot = this.reserve(owner)
     const { partition, session: isolated } = slot
     try {
-      publication.trackPage(lifetime)
+      publication.trackPage(lifetime, actions.invalidate, page.request)
       await slot.closed
       await isolated.clearData()
       await denyGuestNetwork(isolated)
@@ -142,13 +148,11 @@ export class PluginPageService extends BaseService {
       throw error
     }
     let guest: WebContents | undefined
+    let refreshUntil = 0
     const deny = (event: Electron.Event) => event.preventDefault()
     isolated.setPermissionCheckHandler(() => false)
     isolated.setPermissionRequestHandler((_contents, _permission, answer) => answer(false))
     isolated.on('will-download', deny)
-    const actions = new PageActions(page, (action) =>
-      application.get('IpcApiService').send(windowId, 'plugin.page.pending', { id, action })
-    )
     const isModel = (url: string) => {
       if (url === src + 'model') return true
       if (route.kind !== 'launchpad' || !url.startsWith(src + 'model?query=')) return false
@@ -156,21 +160,67 @@ export class PluginPageService extends BaseService {
       return params.size === 1 && params.get('query')!.length <= 256
     }
     isolated.webRequest.onBeforeRequest(({ url }, answer) =>
-      answer({ cancel: url !== src && url !== src + 'intent' && !isModel(url) })
+      answer({
+        cancel:
+          url !== src && url !== src + 'intent' && url !== src + 'changes' && url !== src + 'refresh' && !isModel(url)
+      })
     )
     isolated.protocol.handle('https', async (request) => {
       if (!guest || lifetime.aborted || registry.getSurfaces(pluginId, generation) !== publication)
         return new Response(null, { status: 403 })
       const signal = AbortSignal.any([lifetime, request.signal])
-      if (request.url === src + 'intent' && request.method === 'POST') {
+      if (request.method === 'POST') {
         try {
-          await registry.runPluginOperation(pluginId, (ctx) => actions.propose(request, ctx.signal), signal)
-          return new Response(null, { status: 202 })
+          if (request.url === src + 'refresh') {
+            if (performance.now() >= refreshUntil) return new Response(null, { status: 403 })
+            refreshUntil = 0
+            await registry.runPluginOperation(pluginId, (ctx) => actions.refresh(request, ctx.signal), signal)
+            return new Response(null, { status: 204 })
+          }
+          if (request.url === src + 'model') {
+            const query = await actions.bindQuery(request)
+            // Electron cancels the protocol response stream on fetch abort, not the incoming Request.
+            const abandoned = new AbortController()
+            const body = new ReadableStream<Uint8Array>({
+              async pull(controller) {
+                const data = await registry.runPluginOperation(
+                  pluginId,
+                  (ctx) => query(ctx.signal),
+                  AbortSignal.any([signal, abandoned.signal])
+                )
+                if (abandoned.signal.aborted) return
+                controller.enqueue(new TextEncoder().encode(JSON.stringify(data)))
+                controller.close()
+              },
+              cancel: () => abandoned.abort()
+            })
+            return new Response(body, {
+              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
+            })
+          }
+          if (request.url !== src + 'intent') return new Response(null, { status: 403 })
+          const { result } = await registry.runPluginOperation(
+            pluginId,
+            (ctx) => actions.propose(request, ctx.signal),
+            signal
+          )
+          // End plugin dispatch before the user decides. The guest receives only its own result.
+          const body = new ReadableStream({
+            async pull(controller) {
+              controller.enqueue(new TextEncoder().encode(JSON.stringify(await result)))
+              controller.close()
+            }
+          })
+          return new Response(body, {
+            status: 202,
+            headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
+          })
         } catch {
           return new Response(null, { status: 403 })
         }
       }
       if (request.method !== 'GET') return new Response(null, { status: 403 })
+      if (request.url === src + 'changes') return actions.changes(signal)
       if (request.url === src)
         return new Response(page.html, {
           headers: {
@@ -195,6 +245,7 @@ export class PluginPageService extends BaseService {
     const close = () => {
       if (!this.views.delete(id)) return
       clearTimeout(timer)
+      actions.dispose()
       controller.abort()
       owner.removeListener('did-attach-webview', attach)
       owner.removeListener('destroyed', close)
@@ -221,9 +272,22 @@ export class PluginPageService extends BaseService {
       owner.removeListener('did-attach-webview', attach)
       guest.setWindowOpenHandler(() => ({ action: 'deny' }))
       guest.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+      guest.on('focus', actions.invalidate)
       guest.on('will-navigate', deny)
       guest.on('will-frame-navigate', deny)
       guest.on('will-redirect', deny)
+      // WebView requests carry no proof of a user gesture. Consume each activation at most once.
+      const allowRefresh = () => {
+        refreshUntil = performance.now() + 1000
+      }
+      guest.on('before-mouse-event', (_, mouse) => {
+        if (mouse.type === 'mouseUp' && mouse.button === 'left') allowRefresh()
+      })
+      guest.on('before-input-event', (_, input) => {
+        if (input.isAutoRepeat) return
+        if ((input.key === 'Enter' && input.type === 'keyDown') || (input.key === ' ' && input.type === 'keyUp'))
+          allowRefresh()
+      })
       guest.once('render-process-gone', close)
       guest.once('destroyed', close)
       guest.on('did-fail-load', (_event, code, _description, _url, main) => {
@@ -237,6 +301,7 @@ export class PluginPageService extends BaseService {
       owner,
       claimed: false,
       close,
+      complete: (input) => actions.complete(input),
       decide: (token, accept, signal) => {
         if (lifetime.aborted || registry.getSurfaces(pluginId, generation) !== publication)
           throw new Error('Retired page')
@@ -256,6 +321,11 @@ export class PluginPageService extends BaseService {
     const view = this.views.get(id)
     if (!view?.claimed || view.windowId !== windowId) throw new Error('Unknown page')
     return view.decide(token, accept, signal)
+  }
+  complete(windowId: WindowId, input: InputFor<'plugin.page.complete'>) {
+    const view = this.views.get(input.id)
+    if (!view?.claimed || view.windowId !== windowId) throw new Error('Unknown page')
+    view.complete(input)
   }
   close(windowId: WindowId, id: string) {
     const view = this.views.get(id)

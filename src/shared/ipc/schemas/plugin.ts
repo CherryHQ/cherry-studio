@@ -58,6 +58,25 @@ export const pluginDisplayMetadataSchema = z.object({
   keywords: z.array(z.string()).optional()
 })
 
+export const pluginManifestPreviewSchema = z.object({
+  name: z.string().min(1).max(128),
+  version: z.string().optional(),
+  display: pluginDisplayMetadataSchema.pick({
+    displayName: true,
+    shortDescription: true,
+    developerName: true,
+    license: true,
+    keywords: true,
+    websiteUrl: true,
+    repository: true,
+    privacyPolicyUrl: true,
+    termsOfServiceUrl: true
+  }),
+  engines: z.object({ cherry: z.string().optional(), sdk: z.string().optional() }).optional(),
+  hostAccess: z.array(z.string()).optional()
+})
+export type PluginManifestPreview = z.infer<typeof pluginManifestPreviewSchema>
+
 export const pluginSkillSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -144,7 +163,23 @@ const officialTarget = z.strictObject({
   version: z.string().min(1).max(256)
 })
 const officialBase = z.strictObject({ version: officialTarget.shape.version, digest: officialPackageDigestSchema })
-const officialRelease = officialTarget.extend({ tarballLength: z.int().positive(), base: officialBase.optional() })
+const officialBrowse = z.strictObject({ language: z.enum(['en', 'zh']) })
+export type OfficialPluginBrowse = z.infer<typeof officialBrowse>
+const officialRelease = officialTarget.extend({
+  tarballLength: z.int().positive(),
+  base: officialBase.optional(),
+  managed: z.literal(true).optional(),
+  logoDataUrl: pluginDisplayMetadataSchema.shape.logoDataUrl,
+  manifest: pluginManifestPreviewSchema.optional(),
+  introduction: z
+    .strictObject({
+      title: z.string().min(1).max(80),
+      summary: z.string().min(1).max(280),
+      readme: z.url(),
+      changelog: z.url()
+    })
+    .optional()
+})
 export type OfficialUpdateBase = z.infer<typeof officialBase>
 const officialConsent = z.strictObject({ previewId: z.uuid(), capabilityDigest: z.string().regex(/^[a-f0-9]{64}$/) })
 const officialPreview = officialConsent.extend({
@@ -272,7 +307,7 @@ export const pluginRequestSchemas = {
   }),
   'plugin.workspace.cancel': defineRoute({ input: workspaceOperation, output: z.void() }),
   'plugin.page.open': defineRoute({
-    input: publicationOwner.extend({ route: pageRoute, dark: z.boolean() }),
+    input: publicationOwner.extend({ route: pageRoute, dark: z.boolean(), force: z.boolean().optional() }),
     output: z.strictObject({ id: z.uuid(), src: z.string(), partition: z.string() })
   }),
   'plugin.page.decide': defineRoute({
@@ -283,8 +318,33 @@ export const pluginRequestSchemas = {
         sessionId: z.string().min(1),
         selectedText: z.string().min(1).max(pageActionPreviewLimit)
       }),
+      z.strictObject({
+        kind: z.literal('window'),
+        action: z.discriminatedUnion('kind', [
+          z.strictObject({ kind: z.literal('link'), url: z.url({ protocol: /^https$/ }).max(4096) }),
+          z.strictObject({ kind: z.literal('workspace') }),
+          z.strictObject({ kind: z.enum(['open-session', 'delete-session']), sessionId: z.string().min(1).max(512) }),
+          z.strictObject({
+            kind: z.literal('conversation'),
+            sessionId: z.string().min(1).max(512),
+            title: z.string().max(256),
+            context: z
+              .strictObject({ id: z.string().max(1024), content: z.string().max(pageActionPreviewLimit) })
+              .optional()
+          })
+        ])
+      }),
       z.strictObject({ kind: z.literal('done') })
     ])
+  }),
+  'plugin.page.complete': defineRoute({
+    input: z.strictObject({
+      id: z.uuid(),
+      token: z.uuid(),
+      status: z.enum(['done', 'cancelled', 'error']),
+      workspaceId: z.string().min(1).max(512).optional()
+    }),
+    output: z.void()
   }),
   'plugin.page.close': defineRoute({ input: z.strictObject({ id: z.uuid() }), output: z.void() }),
   'plugin.surface.release': defineRoute({
@@ -336,7 +396,7 @@ export const pluginRequestSchemas = {
       .strict(),
     output: pluginClearResultSchema
   }),
-  'plugin.official.list': defineRoute({ input: z.void(), output: z.array(officialRelease) }),
+  'plugin.official.list': defineRoute({ input: officialBrowse.optional(), output: z.array(officialRelease) }),
   'plugin.official.preview': defineRoute({ input: officialTarget, output: officialPreview }),
   'plugin.official.preview_update': defineRoute({
     input: officialTarget.extend({ base: officialBase }),
@@ -432,6 +492,7 @@ export type PluginEventSchemas = {
   'plugin.workspace.progress': z.infer<typeof workspaceOperation> & { progress: z.infer<typeof workspaceProgress> }
   'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
   'plugin.page.closed': { id: string }
+  'plugin.surface.invalidate': { pluginId: string; generation: number; instance: string }
   'plugin.surface.reset': { pluginId: string; generation: number; documentsOnly?: boolean }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }

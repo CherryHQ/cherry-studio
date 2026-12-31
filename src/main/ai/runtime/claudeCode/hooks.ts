@@ -73,7 +73,7 @@ export interface ClaudeCodeHookContext {
 
 export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSettings['hooks'] {
   const { sessionId, cwd, agentDataPath } = ctx
-  const gate = ctx.gate ?? createClaudeGate(ctx.mountedServers)
+  const gate = ctx.gate ?? createClaudeGate(ctx.mountedServers, sessionId)
 
   // The single policy hook: evaluates the guard table with a fire-time context snapshot. Runs as a
   // PreToolUse hook (not in canUseTool) because hooks fire under every permission mode, while the
@@ -104,6 +104,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
         builtinRole: ctx.builtinRole,
         pluginDirectories: ctx.pluginDirectories,
         cwd,
+        shellCwd: input.cwd || cwd,
         agentDataPath,
         skillRoots: ctx.skillRoots,
         signal: options?.signal,

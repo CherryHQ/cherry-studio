@@ -5,6 +5,7 @@ let enabled = true
 let automatic = false
 let readOnly = false
 let interactiveOnly = false
+let alwaysAsk = false
 let explicitAsk = false
 let planning = false
 let mode = 0
@@ -23,6 +24,9 @@ export function toggleReadOnly() {
 export function toggleInteractiveOnly() {
   interactiveOnly = !interactiveOnly
 }
+export function toggleAlwaysAsk() {
+  alwaysAsk = !alwaysAsk
+}
 export function toggleAsk() {
   explicitAsk = !explicitAsk
 }
@@ -40,7 +44,7 @@ export function nextResponder() {
 }
 
 function access() {
-  return { enabled, approval: automatic ? 'auto' : 'prompt', readOnly, interactiveOnly } as const
+  return { enabled, approval: automatic ? 'auto' : 'prompt', readOnly, interactiveOnly, alwaysAsk } as const
 }
 
 export function consent() {
@@ -57,11 +61,11 @@ export function consent() {
   if (!eligible) return result === 'block'
 
   // Full Access with a manual tool records current compatibility behavior.
-  const consentRequired = explicitAsk || (!automatic && permission !== 'bypassPermissions')
+  const consentRequired = alwaysAsk || explicitAsk || (!automatic && permission !== 'bypassPermissions')
   return consentRequired ? result === (canAnswer ? 'ask' : 'block') : result === 'allow'
 }
 
 export function discovery() {
   const exposed = toolExposure(access())
-  return enabled ? exposed?.needsApproval === !automatic : exposed === undefined
+  return enabled ? exposed?.needsApproval === (alwaysAsk || !automatic) : exposed === undefined
 }

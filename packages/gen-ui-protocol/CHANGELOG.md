@@ -1,5 +1,13 @@
 # @cherrystudio/gen-ui-protocol
 
+## 0.6.0
+
+### Minor Changes
+
+- [#31115](https://github.com/CherryHQ/cherry-studio/pull/31115) [`4bdeb58`](https://github.com/CherryHQ/cherry-studio/commit/4bdeb5856f1372151fe7054af24d4eff9f4fd4a4) Thanks [@DeJeune](https://github.com/DeJeune)! - Accept local icon symbols with a portable fallback and expose the symbol schema for plugin authors.
+
+- [#31231](https://github.com/CherryHQ/cherry-studio/pull/31231) [`b9cbe08`](https://github.com/CherryHQ/cherry-studio/commit/b9cbe086c41c390a92de2139fc8bf21d5c87ae18) Thanks [@DeJeune](https://github.com/DeJeune)! - Compose passive layouts inside buttons, wrap long text and add bounded scrolling, popovers and action menus to GenUI documents.
+
 ## 0.5.0
 
 ### Minor Changes

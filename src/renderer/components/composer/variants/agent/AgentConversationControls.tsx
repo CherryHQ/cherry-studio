@@ -463,7 +463,7 @@ export function WorkspaceControl({
             icon={workspace?.icon}
             size={iconSize}
             className={cn(
-              'text-muted-foreground transition-all duration-200',
+              'text-muted-foreground transition-[transform,opacity] duration-200',
               canQuickClearWorkspace && !menuOpen && 'group-hover:scale-75 group-hover:opacity-0'
             )}
           />
@@ -474,7 +474,7 @@ export function WorkspaceControl({
                 data-testid="clear-workspace-button"
                 aria-hidden
                 className={cn(
-                  'pointer-events-none absolute inset-0 z-10 flex scale-75 items-center justify-center rounded-full bg-transparent text-muted-foreground opacity-0 transition-all duration-200 hover:bg-muted-foreground/25 hover:text-foreground active:scale-95',
+                  'pointer-events-none absolute inset-0 z-10 flex scale-75 items-center justify-center rounded-full bg-transparent text-muted-foreground opacity-0 transition-[transform,opacity,color,background-color] duration-200 hover:bg-muted-foreground/25 hover:text-foreground active:scale-95',
                   !menuOpen && 'group-hover:pointer-events-auto group-hover:scale-100 group-hover:opacity-100',
                   workspaceChanging && 'cursor-not-allowed opacity-50'
                 )}

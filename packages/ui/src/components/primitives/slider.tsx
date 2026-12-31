@@ -1,5 +1,5 @@
-import * as SliderPrimitive from '@radix-ui/react-slider'
 import { cva, type VariantProps } from 'class-variance-authority'
+import * as SliderPrimitive from 'radix-ui/slider'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -65,7 +65,7 @@ const sliderValueLabelVariants = cva(
   cn(
     'pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-full',
     'rounded bg-primary px-1.5 py-0.5 text-primary-foreground',
-    'scale-0 opacity-0 transition-all group-hover:scale-100 group-hover:opacity-100'
+    'scale-0 opacity-0 transition-[transform,opacity] group-hover:scale-100 group-hover:opacity-100'
   ),
   {
     variants: {
@@ -131,48 +131,79 @@ function Slider({
   const selectedRef = React.useRef(localValues[0])
   const canSnap = snapOnRelease && localValues.length === 1
   const reversedRef = React.useRef(false)
+  const computedDirRef = React.useRef<string>('ltr')
   const isVertical = orientation === 'vertical'
-  const snapValue = (val: number) =>
-    Math.min(max, Math.max(min, Number((min + Math.round((val - min) / step) * step).toFixed(10))))
+  const snapValue = React.useCallback(
+    (val: number) => Math.min(max, Math.max(min, Number((min + Math.round((val - min) / step) * step).toFixed(10)))),
+    [max, min, step]
+  )
 
-  const paintPosition = (val: number) => {
-    const root = rootRef.current
-    const thumb = root?.querySelector<HTMLElement>('[data-slot="slider-thumb"]')
-    const range = root?.querySelector<HTMLElement>('[data-slot="slider-range"]')
-    const carrier = thumb?.parentElement
-    if (!root || !thumb || !range || !carrier) return
-    const ratio = max === min ? 0 : (val - min) / (max - min)
-    // Percentage transforms keep resizing independent of pointer-time layout reads.
-    carrier.style.left = '0'
-    carrier.style.direction = 'ltr'
-    const position = reversedRef.current ? 1 - ratio : ratio
-    carrier.style.width = isVertical ? '' : '100%'
-    carrier.style.height = isVertical ? '100%' : ''
-    carrier.style.pointerEvents = 'none'
-    carrier.style.transform = isVertical
-      ? `translate3d(0, ${position * 100}%, 0)`
-      : `translate3d(${position * 100}%, 0, 0)`
-    thumb.style.transform = isVertical ? `translateY(${-position * 100}%)` : `translateX(${-position * 100}%)`
-    thumb.style.pointerEvents = 'auto'
-    range.style.left = '0'
-    range.style.right = '0'
-    range.style.transformOrigin = isVertical
-      ? reversedRef.current
-        ? 'bottom'
-        : 'top'
-      : reversedRef.current
-        ? 'right'
-        : 'left'
-    range.style.transform = isVertical ? `scaleY(${ratio})` : `scaleX(${ratio})`
-    thumb.setAttribute('aria-valuenow', String(Number(val.toFixed(10))))
-    const label = getThumbAriaValueText?.(snapValue(val), 0)
-    if (label !== undefined) thumb.setAttribute('aria-valuetext', label)
-  }
+  const paintPosition = React.useCallback(
+    (val: number) => {
+      const root = rootRef.current
+      const thumb = root?.querySelector<HTMLElement>('[data-slot="slider-thumb"]')
+      const range = root?.querySelector<HTMLElement>('[data-slot="slider-range"]')
+      const carrier = thumb?.parentElement
+      if (!root || !thumb || !range || !carrier) return
+      const ratio = max === min ? 0 : (val - min) / (max - min)
+      // Percentage transforms keep resizing independent of pointer-time layout reads.
+      carrier.style.left = '0'
+      carrier.style.direction = 'ltr'
+      const position = reversedRef.current ? 1 - ratio : ratio
+      carrier.style.width = isVertical ? '' : '100%'
+      carrier.style.height = isVertical ? '100%' : ''
+      carrier.style.pointerEvents = 'none'
+      carrier.style.transform = isVertical
+        ? `translate3d(0, ${position * 100}%, 0)`
+        : `translate3d(${position * 100}%, 0, 0)`
+      thumb.style.transform = isVertical ? `translateY(${-position * 100}%)` : `translateX(${-position * 100}%)`
+      thumb.style.pointerEvents = 'auto'
+      range.style.left = '0'
+      range.style.right = '0'
+      range.style.transformOrigin = isVertical
+        ? reversedRef.current
+          ? 'bottom'
+          : 'top'
+        : reversedRef.current
+          ? 'right'
+          : 'left'
+      range.style.transform = isVertical ? `scaleY(${ratio})` : `scaleX(${ratio})`
+      thumb.setAttribute('aria-valuenow', String(Number(val.toFixed(10))))
+      const label = getThumbAriaValueText?.(snapValue(val), 0)
+      if (label !== undefined) thumb.setAttribute('aria-valuetext', label)
+    },
+    [getThumbAriaValueText, isVertical, max, min, snapValue]
+  )
+
+  const finishPointer = React.useCallback(
+    (commit: boolean) => {
+      const drag = dragRef.current
+      if (!drag) return
+      dragRef.current = null
+      rootRef.current?.removeAttribute('data-dragging')
+      pendingCommitRef.current = commit ? drag.startValue : null
+      // Reconcile after the event batch so controlled parents can accept or reject the attempted value.
+      const settled = value?.[0] ?? snapValue(drag.value)
+      paintPosition(settled)
+      setLocalValues([settled])
+    },
+    [paintPosition, snapValue, value]
+  )
+
+  React.useEffect(() => {
+    if (!canSnap || props.dir || !rootRef.current) return
+    const dir = getComputedStyle(rootRef.current).direction
+    if (computedDirRef.current === dir) return
+    computedDirRef.current = dir
+    reversedRef.current = isVertical ? !props.inverted : (dir === 'rtl') !== Boolean(props.inverted)
+    paintPosition(dragRef.current?.value ?? selectedRef.current)
+  }, [canSnap, isVertical, paintPosition, props.dir, props.inverted])
 
   React.useLayoutEffect(() => {
     selectedRef.current = (value ?? localValues)[0]
     if (canSnap) {
-      const rtl = (props.dir ?? (rootRef.current ? getComputedStyle(rootRef.current).direction : 'ltr')) === 'rtl'
+      const domDir = rootRef.current?.closest('[dir]')?.getAttribute('dir')
+      const rtl = (props.dir ?? domDir ?? computedDirRef.current) === 'rtl'
       reversedRef.current = isVertical ? !props.inverted : rtl !== Boolean(props.inverted)
       if (props.disabled) finishPointer(false)
       paintPosition(dragRef.current?.value ?? selectedRef.current)
@@ -180,7 +211,18 @@ function Slider({
       pendingCommitRef.current = null
       if (startValue !== null && selectedRef.current !== startValue) onValueCommit?.([selectedRef.current])
     }
-  })
+  }, [
+    canSnap,
+    finishPointer,
+    isVertical,
+    localValues,
+    onValueCommit,
+    paintPosition,
+    props.dir,
+    props.disabled,
+    props.inverted,
+    value
+  ])
 
   const updatePointer = (clientX: number) => {
     const drag = dragRef.current
@@ -194,18 +236,6 @@ function Slider({
       setLocalValues([next])
       onValueChange?.([next])
     }
-  }
-
-  const finishPointer = (commit: boolean) => {
-    const drag = dragRef.current
-    if (!drag) return
-    dragRef.current = null
-    rootRef.current?.removeAttribute('data-dragging')
-    pendingCommitRef.current = commit ? drag.startValue : null
-    // Reconcile after the event batch so controlled parents can accept or reject the attempted value.
-    const settled = value?.[0] ?? snapValue(drag.value)
-    paintPosition(settled)
-    setLocalValues([settled])
   }
 
   const sliderElement = (

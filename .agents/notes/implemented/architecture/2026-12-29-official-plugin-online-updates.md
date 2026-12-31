@@ -10,7 +10,7 @@ A user reviewing PR 42 wants a GitHub plugin fix without upgrading Cherry Studio
 
 ## Current behavior and evidence
 
-At `001c222ca864`, changing only the [GitHub manifest](../../../../plugins/github/plugin.json) version from `1.0.0` to `1.1.0` passes the [offline parser](../../../../src/main/features/plugins/package/official/manifest.ts). Adding `extensions["com.cherryai.github"]` leaves the host projection unchanged. Adding `metadata` inside `com.cherryai.studio` or changing just the nested schema tag to `schema-v1.0.1` fails.
+At `001c222ca864`, changing only the [GitHub manifest](../../../../plugins/github/plugin.json) version from `1.0.0` to `1.1.0` passes the [offline parser](../../../../packages/agent-plugin-format/src/manifest.ts). Adding `extensions["com.cherryai.github"]` leaves the host projection unchanged. Adding `metadata` inside `com.cherryai.studio` or changing just the nested schema tag to `schema-v1.0.1` fails.
 
 At that revision the [catalog client](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts) filtered compatible releases, but the [manager](../../../../src/main/features/plugins/PluginManagerService.ts) removed installed IDs and the [IPC handler](../../../../src/main/ipc/handlers/plugin.ts) forced `installOnly: true`. The [restart test](../../../../src/main/features/plugins/__tests__/PluginManagerService.test.ts) bypassed IPC to stage an update. Only the isolated trial supplied Worker approval.
 
@@ -88,9 +88,11 @@ Requiring a restart for every update simplifies recovery but interrupts routine 
 
 Keep the upstream root and the [first-release format](../simplification/2026-12-28-official-plugin-contract-v1.md). Validate identity, version, engines, executable entries, requested host access and Worker protocol offline. Accept compatible minor and patch tags of the known Cherry schema major at the canonical repository and path. Never fetch a schema during installation. Reject unknown execution fields, unknown requested privileges, unsupported majors and missing requirements. Keep optional author data in sibling extension namespaces. It confers no rights.
 
-Use one semantic validator for CLI, publishing and installation. Reject malformed or unsatisfiable ranges, report the offending JSON Pointer and distinguish an incompatible target from an invalid package. The generated schema alone currently accepts SDK `1.2.3.4`. A release requiring a new host API must raise its engine minimum. An optional feature can check for the API at runtime and omit its contribution on older hosts.
+Use one semantic validator for CLI, publishing and installation. Reject malformed or unsatisfiable ranges, report the offending JSON Pointer and distinguish an incompatible target from an invalid package. The generated schema alone currently accepts SDK `1.2.3.4`. After the first release, a plugin requiring a newer host API must raise its engine minimum. An optional feature can omit its contribution on older released hosts.
 
-Register RPC, providers, hooks and explicit slot contributions in `setup(ctx)`. Adding a PR action, changing a WebView layout or composing existing GenUI components needs only a plugin release. A new native slot or host API requires host support. Hosted MCP would first need a host adapter for scoped registration and per-Agent mounting. The host keeps the existing rejection of official manifest `mcpServers` and leaves community preview unchanged.
+The [first-release decision](../simplification/2026-12-29-plugin-contribution-declarations.md) defines a single registration contract for the unreleased SDK and packages. It moves hook failure policy to the tap while keeping protected access in the manifest and enforcing it at runtime.
+
+`setup(ctx)` registers RPC, providers, hooks and explicit slot contributions. It registers hosted servers through `ctx.registerMcpServer`. Adding a PR action, changing a WebView layout or composing existing GenUI components needs only a plugin release. A new native slot or host API requires host support. The [hosted MCP decision](./2026-12-29-official-plugin-hosted-mcp.md) applies these update rules to runtime registration and per-Agent mounts. Official manifests still reject `contributes.mcpServers`. Community preview remains unchanged.
 
 ### Offer an update to an installed plugin
 

@@ -1569,6 +1569,36 @@ describe('Sessions', () => {
     }
   )
 
+  it('keeps the empty hint and project creation after filtering default-workspace tasks and switching groups', async () => {
+    const user = userEvent.setup()
+    dataApiMocks.workspaces = []
+    setupSessions({
+      sessions: [
+        createSession({
+          name: 'Default workspace task',
+          workspaceId: 'system-ws',
+          workspace: makeWorkspace('/internal/system', { id: 'system-ws', type: 'system' })
+        })
+      ]
+    })
+    preferenceMocks.values.set('agent.session.hidden_filters', ['system'])
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    const view = render(<SessionsForTest />)
+
+    expect(screen.getByText('No tasks')).toBeVisible()
+    expect(screen.queryByText('Default workspace task')).not.toBeInTheDocument()
+
+    for (const mode of ['workdir', 'time', 'workdir']) {
+      preferenceMocks.values.set('agent.session.display_mode', mode)
+      view.rerender(<SessionsForTest key={mode} />)
+      expect(screen.getByText('No tasks')).toBeVisible()
+    }
+
+    expect(screen.getByRole('button', { name: 'Work directory' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Create project' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Create project')
+  })
+
   it('orders workspace groups by workspace DataApi order', () => {
     dataApiMocks.workspaces = [
       makeWorkspace('/Users/jd/project-b', { id: 'ws-b', name: 'DB Project B', orderKey: 'a' }),

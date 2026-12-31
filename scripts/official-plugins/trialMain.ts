@@ -17,7 +17,9 @@ const folder = join(process.resourcesPath, 'trial')
 const manifest = JSON.parse(readFileSync(join(folder, 'plugin.json'), 'utf8'))
 const target = { pluginId: 'cherry.github', version: String(manifest.version) }
 const git = JSON.parse(readFileSync(join(folder, 'git/plugin.json'), 'utf8'))
+const documents: Record<string, string> = JSON.parse(readFileSync(join(folder, 'documents.json'), 'utf8'))
 const files = new Map([
+  ...Object.entries(documents),
   [assetUrl({ pluginId: 'cherry.git', version: String(git.version) }), 'git/package.tgz'],
   [catalogUrl, 'catalog.json'],
   [approvalsUrl, 'approvals.json'],
@@ -46,8 +48,8 @@ application.getLifecycleManager().on(LifecycleEvents.SERVICE_INITIALIZING, ({ na
     const prepared = await prepareOfficialServer(pkg, signal, generation)
     return {
       ...prepared,
-      publish() {
-        prepared.publish()
+      publish(serverIds) {
+        prepared.publish(serverIds)
         if (process.argv.includes('--verify-plugin-trial')) observeCommands(generation)
       }
     }

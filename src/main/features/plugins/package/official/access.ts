@@ -1,6 +1,5 @@
 import { application } from '@application'
-
-import { hostCapability } from './contracts'
+import { hostCapability } from '@cherrystudio/agent-plugin-format/extension'
 
 // An installation records consent to the verified package. Host choices can only narrow it.
 export function deniedAccess(id: string): string[] {

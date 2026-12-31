@@ -675,3 +675,39 @@ export async function cloneGitRepository(git: Git, input: CloneGitRepositoryInpu
     input.activeCloneDirs?.delete(lockKey)
   }
 }
+
+export function previewClone(root: string, url: string, branch?: string) {
+  const parsed = parseGitRemoteUrl(url.trim())
+  const owner = parsed?.host === 'github.com' && parsed.segments.length >= 2 ? parsed.segments[0] : undefined
+  return {
+    root,
+    urlInvalid: !!url.trim() && !parsed,
+    branchInvalid: !!branch?.trim() && !isValidGitBranchName(branch.trim()),
+    repository: parsed
+      ? {
+          name: parsed.repoName,
+          key: parsed.canonicalKey,
+          url: parsed.url,
+          path: path.join(root, ...parsed.relativeTargetSegments),
+          ...(owner && { avatarUrl: `https://github.com/${encodeURIComponent(owner)}.png?size=64` })
+        }
+      : undefined
+  }
+}
+
+export function cloneRejection(error: unknown, branch = '') {
+  if (!(error instanceof PluginError) || error.code !== PluginErrorCode.INVALID_ARGUMENT) throw error
+  const { data } = error
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    !('reason' in data) ||
+    (data.reason !== 'tag_not_branch' && data.reason !== 'branch_not_found')
+  )
+    throw error
+  return {
+    status: 'rejected' as const,
+    labelKey: `workspace.source.clone.error.${data.reason}`,
+    branch: 'branch' in data && typeof data.branch === 'string' ? data.branch : branch
+  }
+}
