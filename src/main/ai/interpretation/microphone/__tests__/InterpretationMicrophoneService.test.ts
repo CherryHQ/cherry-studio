@@ -396,6 +396,42 @@ describe('InterpretationMicrophoneService', () => {
       expect(microphone.getState().capture).toBe('off')
     })
 
+    it('keeps the gap of a lost device when the session fails before the device returns', async () => {
+      const { captureId } = await startRunning()
+      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Mic' } })
+      await vi.advanceTimersByTimeAsync(100)
+      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })
+      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'unavailable' } })
+      await vi.advanceTimersByTimeAsync(400)
+
+      engine.emit({ type: 'failed', reason: 'engine_failed' })
+      expect(state()).toMatchObject({ phase: 'failed', reason: 'engine_failed' })
+      expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 100, toMs: 500, reason: 'audio-lost' }])
+    })
+
+    it('begins a new capture with a gap when the page of the caption window loads again', async () => {
+      const { captureId } = await startRunning()
+      await vi.advanceTimersByTimeAsync(100)
+      microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 0, samples: sineChunk(0.05) })
+
+      await vi.advanceTimersByTimeAsync(900)
+      const reloaded = microphone.attach(CAPTION_WINDOW_ID)
+      expect(reloaded?.captureId).not.toBe(captureId)
+      expect(reloaded).toEqual(lastRequest())
+      expect(microphone.write(CAPTION_WINDOW_ID, { captureId, startFrame: 1_600, samples: sineChunk(0.05) })).toBe(
+        false
+      )
+
+      await vi.advanceTimersByTimeAsync(200)
+      microphone.write(CAPTION_WINDOW_ID, {
+        captureId: reloaded!.captureId,
+        startFrame: 0,
+        samples: sineChunk(0.05)
+      })
+      expect(engine.run.write.mock.lastCall![0].startFrame).toBe(1_100 * 16)
+      expect(sessions.getSnapshot().gaps).toEqual([{ fromMs: 100, toMs: 1_100, reason: 'audio-lost' }])
+    })
+
     it('pauses after a direction switch finishes if the microphone became unavailable mid-switch', async () => {
       const { sessionId, captureId } = await startRunning()
       microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Mic' } })

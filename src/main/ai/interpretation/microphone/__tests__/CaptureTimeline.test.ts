@@ -68,4 +68,27 @@ describe('CaptureTimeline', () => {
     timeline.markCaptureLost(1_000)
     expect(timeline.endListening(4_000)).toEqual({ fromMs: 200, toMs: 4_000, reason: 'audio-lost' })
   })
+
+  it('reports audio that still waited in the window when listening ended', () => {
+    const timeline = new CaptureTimeline()
+    timeline.beginListening(0)
+    for (let i = 0; i < 50; i++) timeline.placeChunk(i * 1_600, 1_600, (i + 1) * 100 + 40)
+    expect(timeline.endListening(10_040)).toEqual({ fromMs: 5_040, toMs: 10_040, reason: 'audio-lost' })
+
+    timeline.beginListening(10_040)
+    expect(timeline.placeChunk(0, 1_600, 10_200).startFrame).toBe(10_100 * 16)
+  })
+
+  it('does not take the usual delay or a slow device clock for lost audio', () => {
+    const timeline = new CaptureTimeline()
+    timeline.beginListening(0)
+    // Three hours on a device clock that is 200 ppm slow: over two seconds behind at the end.
+    const chunks = 108_000
+    let elapsedMs = 0
+    for (let i = 0; i < chunks; i++) {
+      elapsedMs = (i + 1) * 100.02 + (i % 7) * 10
+      timeline.placeChunk(i * 1_600, 1_600, elapsedMs)
+    }
+    expect(timeline.endListening(elapsedMs + 100)).toBeUndefined()
+  })
 })

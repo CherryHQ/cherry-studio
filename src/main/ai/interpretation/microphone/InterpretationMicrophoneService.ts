@@ -52,6 +52,8 @@ type ActiveCapture = {
   readonly captureId: string
   readonly sessionId: string
   readonly deviceId: string | null
+  /** The page already knows it. */
+  requested?: boolean
   grant?: Disposable
 }
 
@@ -162,11 +164,16 @@ export class InterpretationMicrophoneService extends BaseService {
     const window = this.captionWindow(senderId)
     if (!senderId || !window) return null
     this.attachedWindowId = senderId
-    if (!this.activeCapture) return null
-    if (!this.activeCapture.grant && !this.acquireGrant(this.activeCapture, window.webContents)) {
-      return null
+    if (this.activeCapture?.requested) {
+      // The page was loaded again and lost its microphone. Its frames would start over under the same ID.
+      const { sessionId } = this.activeCapture
+      this.timeline.markCaptureLost(this.elapsedOf(sessionId))
+      this.openCapture(sessionId)
     }
-    return { captureId: this.activeCapture.captureId, deviceId: this.activeCapture.deviceId }
+    const capture = this.activeCapture
+    if (!capture || (!capture.grant && !this.acquireGrant(capture, window.webContents))) return null
+    capture.requested = true
+    return { captureId: capture.captureId, deviceId: capture.deviceId }
   }
 
   report(senderId: string | null, input: InputFor<'ai.interpretation.capture.report'>): void {
@@ -321,6 +328,7 @@ export class InterpretationMicrophoneService extends BaseService {
     const window = this.captionWindow(this.attachedWindowId)
     if (window && this.attachedWindowId) {
       if (!this.acquireGrant(capture, window.webContents)) return
+      capture.requested = true
       application.get('IpcApiService').send(this.attachedWindowId, 'ai.interpretation.capture.requested', {
         captureId: capture.captureId,
         deviceId: capture.deviceId

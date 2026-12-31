@@ -282,16 +282,19 @@ export class InterpretationSessionService extends BaseService {
     this.publish(sessionId, { type: 'listening', listening })
   }
 
-  /** Records a span of session time where audio could not be delivered. */
+  /**
+   * Records a span of session time where audio could not be delivered. Also accepts the session that ended last:
+   * its transcript is still shown, and only its end tells how long the span was.
+   */
   reportGap(sessionId: string, gap: InterpretationGap): boolean {
-    if (this.session?.id !== sessionId || gap.fromMs < 0 || gap.toMs <= gap.fromMs) return false
-    this.addGap(this.session, gap)
+    if (!this.isLatest(sessionId) || gap.fromMs < 0 || gap.toMs <= gap.fromMs) return false
+    this.addGap({ id: sessionId }, gap)
     return true
   }
 
-  /** Runs exactly while this session takes audio, also in phase `switching`. */
+  /** Of the current session or the one that ended last. Runs exactly while it takes audio, also while switching. */
   getClock(sessionId: string): InterpretationClock | undefined {
-    return this.session?.id === sessionId ? this.clock.read() : undefined
+    return this.isLatest(sessionId) ? this.clock.read() : undefined
   }
 
   failSession(sessionId: string, reason: InterpretationErrorReason): boolean {
@@ -410,7 +413,7 @@ export class InterpretationSessionService extends BaseService {
     }
   }
 
-  private addGap(session: Session, gap: InterpretationGap): void {
+  private addGap(session: Pick<Session, 'id'>, gap: InterpretationGap): void {
     this.transcript.gaps.push(gap)
     this.publish(session.id, { type: 'gap', gap })
   }
@@ -514,6 +517,10 @@ export class InterpretationSessionService extends BaseService {
     } catch {
       throw new InterpretationRuntimeError('busy')
     }
+  }
+
+  private isLatest(sessionId: string): boolean {
+    return this.sessionState.phase !== 'idle' && this.sessionState.sessionId === sessionId
   }
 
   private requireSession(sessionId: string): Session {
