@@ -222,7 +222,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     beforeEach(() => {
       vi.mocked(application.getPath).mockImplementation((key) => (key === 'cherry.bin' ? outside : `/mock/${key}`))
       writeFileSync(join(outside, process.platform === 'win32' ? 'bun.exe' : 'bun'), '')
-      const files = ['a', 'b'].map((name) => ({ from: `${name}.txt`, to: null, name: `new ${name}.txt` }))
+      const files = ['a', 'b'].map((name) => ({ from: `${name}.txt`, to: null, name: `new ${name}.txt`, id: '1:1:1' }))
       const plan = JSON.stringify({ task: 'rename', folder: outside, files })
       id = createHash('sha256').update(plan).digest('hex').slice(0, 32)
       const plans = join(agentData, 'file-tasks', 'plans')
