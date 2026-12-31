@@ -331,11 +331,13 @@ current plan and end its reply.
 
 A command names its plan by the digest of the stored plan, and both Main and the script check it. For
 `apply` and `undo`, Main reads that plan and adds a `summary` to the approval details: the action, the
-number of files, the folder, and the old and new place of each file, never text from the model. The card
+number of files, the folder, and the old and new place of each file, never text from the model. It covers
+only the files that this run still has to move. Main works them out from the script's record and, after a
+run that was cut off, from the files themselves, by the same rules as the script. The card
 shows the sentence first and keeps the files behind **View files** and the command behind **View
 command**. Spaces, line breaks and invisible characters that a page would hide in a file name are marked
-the same way as in the plan that the script writes for the reply. The summary is part of the `context` fingerprint, so a plan that changes while the card is
-open invalidates the grant. Without a readable plan the card shows the command as before. `summary` is
+the same way as in the plan that the script writes for the reply. The summary is part of the `context`
+fingerprint, so a plan or a set of files that changes while the card is open invalidates the grant. Without a readable plan the card shows the command as before. `summary` is
 optional and not specific to this skill.
 
 This is a usability guard, not operating-system isolation or proof of safety. Unmatched

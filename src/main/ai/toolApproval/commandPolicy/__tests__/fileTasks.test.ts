@@ -330,6 +330,66 @@ describe('the approval summary', () => {
     expect((await summaryOf(`undo --plan ${id}`))?.text).toContain('1 file ')
   })
 
+  // Catches a card that leaves out files which the script goes on to move, or lists files which it leaves alone.
+  it('lists exactly the files that the script then moves, whatever state the last run left', async () => {
+    const place = (folder: string, name: string) => path.join(downloads, folder, name)
+    const start = (command: string, file: number) => ({ command, file, step: 'start' })
+    const done = (command: string, file: number) => ({ command, file, step: 'done' })
+    const skip = (command: string, file: number) => ({ command, file, step: 'skip', code: 'in_use' })
+    const old = '.'
+    const cases: Record<string, { at: string[]; records: object[]; apply: boolean; undo: boolean }> = {
+      'new.txt': { at: [old], records: [], apply: true, undo: false },
+      'moved.txt': { at: ['Texts'], records: [done('apply', 1)], apply: false, undo: true },
+      'cut-off-before.txt': { at: [old], records: [start('apply', 2)], apply: true, undo: false },
+      'cut-off-between.txt': { at: [old, 'Texts'], records: [start('apply', 3)], apply: true, undo: true },
+      'cut-off-after.txt': { at: ['Texts'], records: [start('apply', 4)], apply: false, undo: true },
+      'skipped.txt': { at: [old], records: [start('apply', 5), skip('apply', 5)], apply: true, undo: false },
+      'put-back.txt': { at: [old], records: [done('apply', 6), done('undo', 6)], apply: true, undo: false },
+      'undo-cut-off.txt': { at: ['Texts'], records: [done('apply', 7), start('undo', 7)], apply: false, undo: true },
+      'undo-skipped.txt': { at: ['Texts'], records: [done('apply', 8), skip('undo', 8)], apply: false, undo: true },
+      'back-by-hand.txt': { at: [old], records: [done('apply', 9)], apply: true, undo: false },
+      'behind-a-link.txt': { at: ['Link'], records: [start('apply', 10)], apply: false, undo: false }
+    }
+    for (const command of ['apply', 'undo'] as const) {
+      for (const directory of ['Texts', 'outside']) {
+        fs.rmSync(path.join(downloads, directory), { recursive: true, force: true })
+        fs.mkdirSync(path.join(downloads, directory))
+      }
+      fs.rmSync(path.join(downloads, 'Link'), { force: true })
+      fs.symlinkSync(path.join(downloads, 'outside'), path.join(downloads, 'Link'), isWin ? 'junction' : 'dir')
+      const files = Object.entries(cases).map(([name, { at }]) => {
+        fs.writeFileSync(place(at[0], name), name)
+        if (at[1]) fs.linkSync(place(at[0], name), place(at[1], name))
+        const { size, mtimeNs, ino } = fs.lstatSync(place(at[0], name), { bigint: true })
+        return { from: name, to: at.includes('Link') ? 'Link' : 'Texts', name, id: `${size}:${mtimeNs}:${ino}` }
+      })
+      const id = storePlan(
+        { task: 'tidy', lang: 'en', folder: downloads, files },
+        Object.values(cases).flatMap(({ records }) => records)
+      )
+      const summary = await summaryOf(`${command} --plan ${id}`)
+      const listed = summary?.files?.map(({ from, to }) => path.posix.basename(command === 'apply' ? from : to))
+      const isHere = (name: string) => fs.existsSync(place(old, name))
+      const expected = Object.keys(cases).filter((name) => cases[name][command])
+      // The script refuses to use the link, which stops an apply at that file, so it comes last.
+      const applies = command === 'apply' ? [...expected, 'behind-a-link.txt'] : expected
+      expect(listed, command).toEqual(applies)
+
+      const before = Object.fromEntries(Object.keys(cases).map((name) => [name, fs.existsSync(place('Texts', name))]))
+      spawnSync(process.execPath, [installed, command, '--plan', id], {
+        cwd,
+        env: { PATH: process.env.PATH, HOME: root, CHERRY_STUDIO_AGENT_DATA_DIR: context.agentDataPath }
+      })
+      const handled = Object.keys(cases).filter((name) =>
+        command === 'apply'
+          ? cases[name].at[0] === old && !isHere(name)
+          : before[name] && !fs.existsSync(place('Texts', name))
+      )
+      expect(handled, command).toEqual(expected)
+      expect(fs.readdirSync(path.join(downloads, 'outside'))).toEqual(['behind-a-link.txt'])
+    }
+  })
+
   it('keeps a folder name from rearranging the sentence', async () => {
     const id = storePlan(tidyPlan(['Texts'], path.join(root, `a\u202e\n${'b'.repeat(200)}`)))
     const text = (await summaryOf(`apply --plan ${id}`))?.text ?? ''
