@@ -29,7 +29,7 @@ Four surfaces move from `primary` to the **success feedback family** (`--cs-succ
 
 1. Dependencies: an installed tool's tile uses `bg-success-subtle text-success`; a tool that is not installed keeps `bg-muted text-muted-foreground`.
 2. AskUserQuestion answered box: `border-success-border bg-success-subtle`, with the check icon in `text-success` and the answer text in `text-success-subtle-foreground` (the token the catalog pairs with `bg-success-subtle`; `text-success` on that background is about 2.19:1 in light mode and fails for normal text, so the answer text must use the subtle pairing and meet 4.5:1 in both themes).
-3. Workflow copy button and npx search installed button: the check renders `text-success` inside `Button`, fixing the specificity leak so the class actually applies (the `alert.tsx` pattern `[&_.lucide:not(.lucide-custom)]:!text-success` or an equivalent mechanism).
+3. Workflow copy button and npx search installed button: the check icon carries `lucide-custom text-success` inside `Button`, which is the contract the shared Button documents for an explicit Lucide colour (`packages/ui/README.md`), so no `!important` and no page-level SVG override is needed. Any replacement or loading icon that needs the same non-inherited colour follows the same pattern.
 
 Local Models is a separate guard, not a recolored surface: it keeps its current neutral treatment, and a regression guard asserts that `LocalModelsSection.tsx` does not reintroduce `primary` for the ready state.
 
@@ -47,7 +47,7 @@ State colors decouple from the brand color: a user-chosen `--app-user-font-famil
 
 - AC1 — On the MCP install grid (`/settings/mcp/mcp-install`, grid layout), an installed tool's tile renders in the success family (`bg-success-subtle text-success`) and a not-installed tool in `bg-muted text-muted-foreground`, in light and dark themes; the default list layout is unchanged (verification: renderer)
 - AC2 — The AskUserQuestion answered box renders `border-success-border bg-success-subtle` with a `text-success` icon and `text-success-subtle-foreground` answer text, and no `primary` class remains on the answered box; the answer text contrast is checked at 4.5:1 or higher against `bg-success-subtle` in both light and dark themes (verification: unit, plus contrast check)
-- AC3 — The Workflow copy button's copied check and the npx search installed check render `text-success` inside `Button`; a probe of the computed style confirms the class wins over the button's icon rule (verification: renderer)
+- AC3 — The Workflow copy button's copied check and the npx search installed check render `lucide-custom text-success` inside `Button`, and the change adds no `!important` and no page-level SVG override; a computed-style probe confirms the icon resolves to the success foreground and a source check confirms the contract classes are present (verification: renderer)
 - AC4 — `LocalModelsSection.tsx` contains no `primary` reference for the ready state (verification: unit)
 - AC5 — Under emulated protanopia, each of the four recolored surfaces (Dependencies installed tile, AskUserQuestion answered box, Workflow copied check, npx installed check) still identifies its state without hue (badge, label, icon swap, or disabled action as today), and the Local Models ready state keeps its neutral treatment and Ready badge (verification: Electron)
 - AC6 — The Spec note and its Chinese pair pass the docs gate (verification: docs gate)

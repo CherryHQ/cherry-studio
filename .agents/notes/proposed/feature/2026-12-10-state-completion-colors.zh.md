@@ -29,7 +29,7 @@ issue 提到的第五处 **设置 → 本地模型** 已不再使用 `primary`:�
 
 1. 依赖页:已安装工具的图标底色用 `bg-success-subtle text-success`;未安装的工具保持 `bg-muted text-muted-foreground`。
 2. AskUserQuestion 已回答框:`border-success-border bg-success-subtle`,对勾图标用 `text-success`,答案文字用 `text-success-subtle-foreground`(目录中与 `bg-success-subtle` 配对的 token;`bg-success-subtle` 上的 `text-success` 在浅色下约为 2.19:1,普通文字不达标,因此答案文字必须使用 subtle 配对,并在两种主题下满足 4.5:1)。
-3. Workflow 复制按钮与 npx 搜索已安装按钮:对勾在 `Button` 内渲染为 `text-success`,并修复优先级泄漏使该类真正生效(可采用 `alert.tsx` 的 `[&_.lucide:not(.lucide-custom)]:!text-success` 模式或等价机制)。
+3. Workflow 复制按钮与 npx 搜索已安装按钮:对勾图标在 `Button` 内使用 `lucide-custom text-success`,这是共享 Button 为显式 Lucide 颜色规定的契约(`packages/ui/README.md`),因此不需要 `!important`,也不需要页面级 SVG 覆盖。任何需要同样非继承颜色的替换或加载图标都遵循同一模式。
 
 本地模型不是重新着色的表面,而是单独的守卫:保持当前的中性处理,并通过防回归守卫确保 `LocalModelsSection.tsx` 的就绪状态不再引入 `primary`。
 
@@ -47,7 +47,7 @@ issue 提到的第五处 **设置 → 本地模型** 已不再使用 `primary`:�
 
 - AC1 — 在 MCP 安装网格(`/settings/mcp/mcp-install`,网格布局)中,已安装工具的图标底色渲染为 success 色族(`bg-success-subtle text-success`),未安装工具为 `bg-muted text-muted-foreground`,浅色与深色主题均如此;默认列表布局保持不变(verification: renderer)
 - AC2 — AskUserQuestion 已回答框渲染 `border-success-border bg-success-subtle`,图标为 `text-success`、答案文字为 `text-success-subtle-foreground`,且已回答框上不再保留任何 `primary` 类;答案文字在浅色与深色主题下对 `bg-success-subtle` 的对比度均需达到 4.5:1 以上(verification: unit,加对比度检查)
-- AC3 — Workflow 复制按钮的已复制对勾与 npx 搜索的已安装对勾在 `Button` 内渲染为 `text-success`;通过计算样式探针确认该类压过按钮的图标规则(verification: renderer)
+- AC3 — Workflow 复制按钮的已复制对勾与 npx 搜索的已安装对勾在 `Button` 内使用 `lucide-custom text-success`,且本次改动不添加 `!important`、不使用页面级 SVG 覆盖;通过计算样式探针确认图标解析为 success 前景色,并通过源码检查确认契约类存在(verification: renderer)
 - AC4 — `LocalModelsSection.tsx` 中就绪状态不包含任何 `primary` 引用(verification: unit)
 - AC5 — 在模拟红色盲下,四处重新着色的表面(依赖工具图标底色、AskUserQuestion 已回答框、Workflow 已复制对勾、npx 已安装对勾)仍能不依赖色相识别其状态(沿用现有的徽标、标签、图标切换或禁用操作);本地模型就绪状态保持中性处理与"就绪"徽标(verification: Electron)
 - AC6 — 本 Spec 笔记及其中文配对通过 docs gate(verification: docs gate)
