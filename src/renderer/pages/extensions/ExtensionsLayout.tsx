@@ -1,5 +1,5 @@
 import { Outlet, useLocation, useNavigate } from '@tanstack/react-router'
-import { Bot, Compass, Plug, Rss, ScanSearch, ToolCase } from 'lucide-react'
+import { Bot, Compass, Puzzle, Rss, ScanSearch, ToolCase } from 'lucide-react'
 import type { CSSProperties, MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -142,7 +142,7 @@ function ExtensionsShell() {
               onClick={() => void navigate({ to: '/app/marketplace/mcp' })}
             />
             <SettingsSubmenuItem
-              icon={<Plug />}
+              icon={<Puzzle />}
               label={t('settings.plugins.title')}
               suffix={countBadge(counts.plugins)}
               active={isPluginsActive}
