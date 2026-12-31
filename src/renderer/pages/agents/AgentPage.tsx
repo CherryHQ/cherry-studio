@@ -145,6 +145,11 @@ const AgentPage = () => {
   const { agents, isLoading: isAgentsLoading } = useAgents()
   const routeAgentExists = !!routeAgentId && agents.some((agent) => agent.id === routeAgentId)
   const [activeSessionId, setActiveSessionIdState] = useState<string | null>(() => routeActiveSessionId)
+  // Recovery may wait on a folder probe; remember which conversation the user was looking at.
+  const workspaceSelectionRef = useRef(activeSessionId)
+  useLayoutEffect(() => {
+    workspaceSelectionRef.current = activeSessionId
+  }, [activeSessionId])
   const requestComposerFocus = useComposerFocusRequest(
     activeSessionId ? buildAgentSessionTopicId(activeSessionId) : null
   )
@@ -956,7 +961,9 @@ const AgentPage = () => {
         const updated = await setSessionWorkspace(current.id, workspaceSource)
         if (!updated) return
 
-        setActiveSession(updated)
+        // The mutation refreshes the recovered entity cache independently. Do not select it again
+        // if navigation changed while recovery was pending.
+        if (workspaceSelectionRef.current === current.id) setActiveSession(updated)
       } finally {
         setReplacingSessionWorkspace(false)
       }
