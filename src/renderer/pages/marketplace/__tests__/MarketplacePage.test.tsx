@@ -136,7 +136,7 @@ it.each(['Escape', 'Close'])('returns focus to the plugin card after closing det
       manifest: { name: 'cherry.github', display: { displayName: 'GitHub' } }
     }
   ])
-  await user.click(screen.getByRole('button', { name: 'Plugins', exact: true }))
+  await user.click(screen.getByRole('button', { name: 'Plugins' }))
   const card = within(await screen.findByRole('article', { name: 'GitHub' }))
   const trigger = card.getByRole('button', { name: 'GitHub' })
   trigger.focus()
@@ -145,7 +145,7 @@ it.each(['Escape', 'Close'])('returns focus to the plugin card after closing det
   if (closeWith === 'Escape') {
     await user.keyboard('{Escape}')
   } else {
-    within(detail).getByRole('button', { name: 'Close', exact: true }).focus()
+    within(detail).getByRole('button', { name: 'Close' }).focus()
     await user.keyboard('{Enter}')
   }
   await waitFor(() => expect(trigger).toHaveFocus())
