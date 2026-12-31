@@ -128,9 +128,10 @@ describe('package directory', () => {
   })
 
   it.each([
-    ['ui/index.mjs', 'export default {}', 'Undeclared entry'],
-    ['ui/styles.css', 'button {}', 'Unexpected renderer stylesheet']
-  ])('rejects undeclared renderer content at both package boundaries: %s', async (name, source, reason) => {
+    ['ui/index.mjs', 'export default {}'],
+    ['ui/styles.css', 'button {}']
+  ])('rejects undeclared renderer content at both package boundaries: %s', async (name, source) => {
+    const reason = 'Invalid package path'
     const { build, out, root, independentArchive } = fixture()
     mkdirSync(join(root, 'ui'))
     writeFileSync(join(root, name), source)

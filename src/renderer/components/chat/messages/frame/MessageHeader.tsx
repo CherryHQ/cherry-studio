@@ -82,12 +82,12 @@ export const AgentSessionDeliveryBadge: FC<{
           type="button"
           aria-label={label}
           aria-description={failureReason}
-          className="text-foreground-tertiary hover:text-link focus-visible:text-link flex h-5 max-w-[min(18rem,45vw)] cursor-pointer items-center gap-1 text-xs hover:underline focus-visible:underline focus-visible:outline-hidden"
+          className="flex h-5 max-w-[min(18rem,45vw)] cursor-pointer items-center gap-1 text-xs text-foreground-tertiary hover:text-link hover:underline focus-visible:text-link focus-visible:underline focus-visible:outline-hidden"
           onClick={openSenderSession}>
           {content}
         </button>
       ) : (
-        <span className="text-foreground-tertiary flex h-5 max-w-[min(18rem,45vw)] items-center gap-1 text-xs">
+        <span className="flex h-5 max-w-[min(18rem,45vw)] items-center gap-1 text-xs text-foreground-tertiary">
           {content}
         </span>
       )}
@@ -289,7 +289,7 @@ const MessageHeader: FC<Props> = memo(
               )}
               {!isAssistantMessage && delivery && <AgentSessionDeliveryBadge delivery={delivery} />}
               {!simplified && isAssistantMessage && showModelIdentity && displayModelName && (
-                <span className="text-foreground-tertiary flex min-w-0 shrink items-center gap-1 text-xs leading-5">
+                <span className="flex min-w-0 shrink items-center gap-1 text-xs leading-5 text-foreground-tertiary">
                   <span aria-hidden="true" className="shrink-0">
                     <ModelAvatar className="rounded-full" model={displayModel} size={16} />
                   </span>
@@ -303,7 +303,7 @@ const MessageHeader: FC<Props> = memo(
               )}
               {!simplified && (
                 <div
-                  className={`message-header-info-wrap text-foreground-tertiary flex shrink-0 items-center gap-1 text-[10px] leading-none opacity-0 transition-opacity duration-150 focus-within:opacity-100 no-hover:opacity-100 ${hiddenContentHoverClass}`}>
+                  className={`message-header-info-wrap flex shrink-0 items-center gap-1 text-[10px] leading-none text-foreground-tertiary opacity-0 transition-opacity duration-150 focus-within:opacity-100 no-hover:opacity-100 ${hiddenContentHoverClass}`}>
                   <span>{dayjs(message?.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>
                   {renderConfig.showEstimatedTokens &&
                     isBubbleStyle &&
@@ -318,7 +318,7 @@ const MessageHeader: FC<Props> = memo(
               )}
               {actionsSlot && (
                 <div
-                  className={`message-header-actions pointer-events-none ml-auto flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100 empty:hidden ${hiddenActionsHoverClass}`}>
+                  className={`message-header-actions pointer-events-none ml-auto flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 empty:hidden focus-within:pointer-events-auto focus-within:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100 ${hiddenActionsHoverClass}`}>
                   {actionsSlot}
                 </div>
               )}

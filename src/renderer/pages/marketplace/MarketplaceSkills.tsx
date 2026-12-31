@@ -122,7 +122,7 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
         </>
       }>
       {count > 0 && !complete ? (
-        <span className="text-foreground-tertiary text-xs">
+        <span className="text-xs text-foreground-tertiary">
           {t('marketplace.partial_install', {
             installed: count,
             total: skill.membersKnown ? skill.members.length : '—'
@@ -501,7 +501,7 @@ export function MarketplaceSkills({
         />
       ) : null}
       {skipped > 0 ? (
-        <p role="status" className="text-muted-foreground mb-3 text-xs">
+        <p role="status" className="mb-3 text-xs text-muted-foreground">
           {t('marketplace.subscription.skipped', { count: skipped })}
         </p>
       ) : null}
@@ -670,7 +670,7 @@ export function MarketplaceSkills({
                 </>
               )}
               {(failures[uninstallTarget.skill.id] ?? []).map((failure) => (
-                <p key={failure.path} role="alert" className="text-error break-words">
+                <p key={failure.path} role="alert" className="break-words text-error">
                   {failure.name}: {failure.error}
                 </p>
               ))}

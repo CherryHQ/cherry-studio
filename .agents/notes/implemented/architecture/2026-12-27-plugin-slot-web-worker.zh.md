@@ -96,9 +96,9 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 
 ### 单独批准可执行代码
 
-[官方扩展](../../../../src/main/features/plugins/package/official/contracts.ts)要求声明服务端入口。可选的 Worker 还需在 `hostAccess` 中请求 `ui.worker`。`workers` 声明协议版本 1，以及摘要或动态顶部操作的贡献 ID 和固定模块路径。[归档校验](../../../../src/main/features/plugins/package/official/archive.ts)拒绝缺失、超限、未声明或仍需导入依赖的入口。每个模块最多 512 KiB。宿主保持关闭 [Electron Worker 的 Node 集成](https://www.electronjs.org/docs/latest/tutorial/multithreading)，沿用现有 CSP 和 preload。
+[官方扩展](../../../../packages/agent-plugin-format/src/extension.ts)要求声明服务端入口。可选的 Worker 还需在 `hostAccess` 中请求 `ui.worker`。`workers` 声明协议版本 1，以及摘要或动态顶部操作的贡献 ID 和固定模块路径。[归档校验](../../../../packages/agent-plugin-format/src/archive.ts)拒绝缺失、超限、未声明或仍需导入依赖的入口。每个模块最多 512 KiB。宿主保持关闭 [Electron Worker 的 Node 集成](https://www.electronjs.org/docs/latest/tutorial/multithreading)，沿用现有 CSP 和 preload。
 
-清单、归档、权限摘要和窗口消息共用[协议 1 的插槽定义](../../../../src/shared/utils/pluginWorkerSlots.ts)。权限摘要按协议规定的顺序编码贡献 ID，与清单字段顺序无关。离线校验不执行插件，实际贡献由服务端在 `setup(ctx)` 中注册。
+清单、归档、权限摘要和窗口消息共用[协议 1 的插槽定义](../../../../packages/agent-plugin-format/src/workerSlots.ts)。权限摘要按协议规定的顺序编码贡献 ID，与清单字段顺序无关。离线校验不执行插件，实际贡献由服务端在 `setup(ctx)` 中注册。
 
 [加载器](../../../../src/main/features/plugins/package/official/runtime.ts)在主进程保留已校验的 Worker 代码。只有用户允许 `ui.worker` 且签名审批匹配目录序号、插件 ID、版本和归档 SHA-512 完整性值，宿主才会发布代码。服务端不能自行授权。发布实例检查贡献 ID、按插槽筛选展示属性，并要求同时提供对应的降级文档。固定的 `header.route` 不能使用 Worker。
 

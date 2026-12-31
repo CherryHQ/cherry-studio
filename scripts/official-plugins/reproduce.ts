@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { maxTarballBytes } from '../../src/main/features/plugins/package/official/archive'
+import { maxTarballBytes } from '@cherrystudio/agent-plugin-format/archive'
+
 import { packageDirectory, readRegularFile, verifyPackage } from './package'
 import { releaseTarget } from './target'
 

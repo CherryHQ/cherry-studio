@@ -84,7 +84,7 @@ snapshot() {
   cp -R "$fixture/generated" "$RUNNER_TEMP/schemas"
 }
 node --import tsx scripts/official-plugins/cli.ts schemas "$fixture/generated"
-tag=$(jq -er .schemaTag src/main/features/plugins/package/official/distribution.json)
+tag=$(jq -er .schemaTag packages/agent-plugin-format/src/distribution.json)
 snapshot uninitialized
 expect_failure run_step verify-schemas
 export BOOTSTRAP=false

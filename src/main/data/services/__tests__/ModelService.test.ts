@@ -39,22 +39,35 @@ import {
 } from '@shared/data/presets/cherryai'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
-import { createUniqueModelId, MODEL_CAPABILITY, ModelSchema, type RuntimeReasoning } from '@shared/data/types/model'
+import {
+  createUniqueModelId,
+  type EndpointType,
+  MODEL_CAPABILITY,
+  ModelSchema,
+  type RuntimeReasoning
+} from '@shared/data/types/model'
 import { isVisionModel } from '@shared/utils/model'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
-const { resolveModelMock } = vi.hoisted(() => ({
+const { resolveModelMock, actualProviderRegistryServiceRef } = vi.hoisted(() => ({
   // Default to no registry match; individual cases supply the preset contract
   // needed to verify stored overrides and resolved model behavior.
   resolveModelMock: vi.fn<
-    (providerContext: ProviderRegistryServiceModule.ReasoningProviderContext, modelId: string) => any
+    (
+      providerContext: ProviderRegistryServiceModule.ReasoningProviderContext,
+      modelId: string,
+      modelEndpointTypes?: EndpointType[]
+    ) => any
   >(() => ({
     presetModel: null,
     registryOverride: null,
     reasoningProfile: { format: 'openai-chat', wire: { disabled: true } }
-  }))
+  })),
+  actualProviderRegistryServiceRef: {
+    current: null as typeof ProviderRegistryServiceModule.providerRegistryService | null
+  }
 }))
 
 const OPENAI_CHAT_REASONING_PROFILE: ProviderRegistryServiceModule.ResolvedReasoningProfile = {
@@ -86,6 +99,7 @@ beforeEach(() => {
 
 vi.mock('@data/services/ProviderRegistryService', async (importOriginal) => {
   const actual = await importOriginal<typeof ProviderRegistryServiceModule>()
+  actualProviderRegistryServiceRef.current = actual.providerRegistryService
   return {
     ...actual,
     providerRegistryService: {
@@ -3517,5 +3531,117 @@ describe('local chat model registration', () => {
       selectableEfforts: ['none', 'auto'],
       defaultEffort: 'auto'
     })
+  })
+})
+
+describe('ModelService multi-endpoint reasoning summary projection', () => {
+  const dbh = setupTestDatabase()
+
+  it('passes model row.endpointTypes to resolveModel so summaryOptions matches the active endpoint', () => {
+    const providerId = 'custom-multi-summary'
+    const customModelId = 'my-responses-reasoner'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Custom Multi',
+        orderKey: generateOrderKeyBetween(null, null),
+        defaultChatEndpoint: 'openai-chat-completions',
+        endpointConfigs: {
+          'openai-chat-completions': { baseUrl: 'https://relay.example.com/v1' },
+          'openai-responses': {
+            baseUrl: 'https://relay.example.com/v1',
+            dialect: { reasoningSummary: true }
+          }
+        }
+      })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values(
+        modelRow(providerId, customModelId, {
+          endpointTypes: ['openai-responses'],
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          reasoning: {
+            controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }]
+          }
+        })
+      )
+      .run()
+
+    resolveModelMock.mockImplementation((providerContext, modelId, modelEndpointTypes) =>
+      actualProviderRegistryServiceRef.current!.resolveModel(providerContext, modelId, modelEndpointTypes)
+    )
+
+    const listed = modelService.list({ providerId })
+    const fetched = modelService.getByKey(providerId, customModelId)
+
+    expect(listed[0]?.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(fetched.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(resolveModelMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: providerId, defaultChatEndpoint: 'openai-chat-completions' }),
+      customModelId,
+      ['openai-responses']
+    )
+  })
+
+  it('passes preset-backed row.endpointTypes to resolveModel so summaryOptions matches the active endpoint', () => {
+    const providerId = 'custom-multi-preset-summary'
+    const presetModelId = 'o3'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Custom Multi Preset',
+        orderKey: generateOrderKeyBetween(null, null),
+        defaultChatEndpoint: 'openai-chat-completions',
+        endpointConfigs: {
+          'openai-chat-completions': { baseUrl: 'https://relay.example.com/v1' },
+          'openai-responses': {
+            baseUrl: 'https://relay.example.com/v1',
+            dialect: { reasoningSummary: true }
+          }
+        }
+      })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values(
+        modelRow(providerId, presetModelId, {
+          presetModelId,
+          endpointTypes: ['openai-responses']
+        })
+      )
+      .run()
+
+    resolveModelMock.mockImplementation((providerContext, modelId, modelEndpointTypes) => {
+      const actual = actualProviderRegistryServiceRef.current!.resolveModel(
+        providerContext,
+        modelId,
+        modelEndpointTypes
+      )
+      return {
+        ...actual,
+        presetModel: actual.presetModel ?? {
+          id: presetModelId,
+          name: presetModelId,
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          reasoning: { controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }] }
+        }
+      }
+    })
+
+    const listed = modelService.list({ providerId })
+    const fetched = modelService.getByKey(providerId, presetModelId)
+
+    expect(listed[0]?.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(fetched.reasoning?.summaryOptions).toEqual(['auto', 'concise', 'detailed'])
+    expect(resolveModelMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: providerId, defaultChatEndpoint: 'openai-chat-completions' }),
+      presetModelId,
+      ['openai-responses']
+    )
   })
 })
