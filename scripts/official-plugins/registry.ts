@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import semver from 'semver'
 import * as z from 'zod'
 
-import { communityPackage, maxTarballBytes } from '@cherrystudio/agent-plugin-format/archive'
+import { communityPackage } from '@cherrystudio/agent-plugin-format/archive'
 import {
   communityFormat,
   communityId,
@@ -11,7 +11,8 @@ import {
   type CommunityPin,
   inspectCommunityPackage
 } from '@cherrystudio/agent-plugin-format/community'
-import { isReleaseVersion, readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
+
+import { downloadVersion, npmVersion } from '../../packages/plugin-cli/src/npmRegistry'
 
 export const recordSchema = z.strictObject({ listed: z.boolean(), pin: communityPin })
 export type RecordEntry = z.infer<typeof recordSchema>
@@ -24,35 +25,11 @@ export function pluginIdFor(name: string) {
   return id
 }
 
-async function download(url: string, max: number) {
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30000) })
-  if (!response.ok || !response.body) throw new Error(`npm download failed: ${response.status}`)
-  const chunks: Uint8Array[] = []
-  let length = 0
-  for await (const chunk of response.body) {
-    length += chunk.length
-    if (length > max) throw new Error('npm response exceeds size limit')
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks)
-}
-
-const identity = z.object({
-  name: z.string(),
-  version: z.string().refine(isReleaseVersion),
-  dist: z.object({ integrity: z.string() })
-})
-
-/** Never follow a tarball URL from the submission or registry metadata. */
 export async function resolvePin(name: string, version = 'latest'): Promise<CommunityPin> {
   const id = pluginIdFor(name)
-  if (version !== 'latest' && !isReleaseVersion(version)) throw new Error('Expected exact npm version')
-  const root = 'https://registry.npmjs.org/'
-  const metadata = await download(root + name.replace('/', '%2f') + '/' + version, 1024 * 1024)
-  const info = identity.parse(readOfficialJson(metadata, 1024 * 1024))
-  if (info.name !== name || (version !== 'latest' && info.version !== version))
-    throw new Error('Unexpected npm version or name')
-  const bytes = await download(root + name + '/-/' + name.split('/')[1] + '-' + info.version + '.tgz', maxTarballBytes)
+  const info = await npmVersion(name, version)
+  if (!info) throw new Error('npm version not found')
+  const bytes = await downloadVersion(info)
   const pin = inspectCommunityPackage(bytes, info.dist.integrity)
   if (pin.pluginId !== id || pin.version !== info.version) throw new Error('Unexpected archive identity')
   return pin
