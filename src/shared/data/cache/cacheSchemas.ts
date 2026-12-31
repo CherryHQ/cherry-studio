@@ -612,6 +612,8 @@ export type RendererPersistCacheSchema = {
   'ui.agent.diff_pane.last_scope_preference': CacheValueTypes.DiffScopePreference | null
   // Bounded per-session diff review continuity (selected scope, search query, and content-keyed reviewed files).
   'ui.agent.diff_pane.session_review_state': CacheValueTypes.DiffSessionReviewStateMap
+  // Per-model sticky Paintings page parameters (quality, size, numImages, etc.), keyed by UniqueModelId.
+  'ui.paintings.model_params': CacheValueTypes.PaintingModelParamsCache
   'settings.provider.last_selected_provider_id': string | null
   'settings.provider.filter_mode': 'all' | 'agent' | 'enabled' | 'disabled'
   'settings.skills.enabled_only': boolean
@@ -706,6 +708,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.agent.diff_pane.tree_width': 256,
   'ui.agent.diff_pane.last_scope_preference': null,
   'ui.agent.diff_pane.session_review_state': {},
+  'ui.paintings.model_params': {},
   'settings.provider.last_selected_provider_id': null,
   'settings.provider.filter_mode': 'all',
   'settings.skills.enabled_only': false,

@@ -2,6 +2,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
 import { createOpenAI } from '@ai-sdk/openai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { describe, expect, it } from 'vitest'
 
 import { RegistryLoader } from '@cherrystudio/provider-registry/node'
@@ -9,6 +10,13 @@ import { formatApiHost } from '@shared/utils/api'
 
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
+import {
+  createImageCustomParamsFetch,
+  extractImageCustomParameters,
+  mergeImageCustomCanonicalParams,
+  mergePassthroughImageCustomParams,
+  selectImageCustomBodyParams
+} from '../../utils/imageCustomParameters'
 import { splitParamValues } from '../../utils/imageOptions'
 import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from '../custom/wire/wireProfile'
@@ -195,3 +203,128 @@ it.each(['public-esm', 'public-cjs', 'internal-esm', 'internal-cjs'])(
     expect(result.images).toEqual(['QUJD'])
   }
 )
+
+describe('model customParameters wire payloads', () => {
+  it('merges customParameters into openai-compatible /v1/images/generations JSON body and respects explicit overrides', async () => {
+    const customProviderId = 'custom-openai'
+    const customParams = extractImageCustomParameters({
+      customParameters: [
+        { name: 'quality', type: 'string', value: 'low' },
+        { name: 'size', type: 'string', value: '1024x1024' },
+        { name: 'output_format', type: 'string', value: 'webp' }
+      ]
+    })
+
+    const run = async (paramValues: Record<string, unknown>) => {
+      const canonical = mergeImageCustomCanonicalParams(paramValues, customParams, {
+        registration: DEFAULT_DIFFUSION_REGISTRATION
+      })
+      const { structured, vendorBag } = splitParamValues(canonical.params)
+      const baseOptions = buildVendorProviderOptions(
+        customProviderId,
+        canonical.params,
+        DEFAULT_DIFFUSION_REGISTRATION,
+        vendorBag
+      )
+      const bodyParams = selectImageCustomBodyParams(customParams, canonical.handledKeys, new Set())
+      const providerOptions = mergePassthroughImageCustomParams(baseOptions, bodyParams, customProviderId)
+      const requests: Request[] = []
+      const fetch = createImageCustomParamsFetch(async (input, init) => {
+        requests.push(new Request(input, init))
+        return Response.json({ data: [{ b64_json: 'QUJD' }] })
+      }, bodyParams)
+      const provider = createOpenAICompatible({
+        name: customProviderId,
+        apiKey: 'local-test-key',
+        baseURL: 'https://relay.example.test/v1',
+        fetch
+      })
+      await provider.imageModel('gpt-image-2.6-flare').doGenerate({
+        prompt: 'a cat',
+        n: structured.n ?? 1,
+        size: structured.size === 'auto' ? undefined : (structured.size as `${number}x${number}` | undefined),
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions
+      })
+      return await requests[0].json()
+    }
+
+    expect(await run({ size: 'auto' })).toMatchObject({
+      model: 'gpt-image-2.6-flare',
+      prompt: 'a cat',
+      n: 1,
+      size: '1024x1024',
+      quality: 'low',
+      output_format: 'webp'
+    })
+    expect(await run({ quality: 'high', size: '1536x1024' })).toMatchObject({
+      model: 'gpt-image-2.6-flare',
+      prompt: 'a cat',
+      n: 1,
+      size: '1536x1024',
+      quality: 'high',
+      output_format: 'webp'
+    })
+  })
+
+  it.each(['generate', 'edit'] as const)(
+    'forwards quality and non-allowlisted flat customParameters on official openai %s requests',
+    async (mode) => {
+      const customParams = extractImageCustomParameters({
+        customParameters: [
+          { name: 'quality', type: 'string', value: 'low' },
+          { name: 'user', type: 'string', value: 'ppt-team' },
+          { name: 'custom_flag', type: 'string', value: 'enabled' }
+        ]
+      })
+      const canonical = mergeImageCustomCanonicalParams({ size: 'auto' }, customParams, {
+        registration: WIRE_REGISTRY.openai
+      })
+      const { structured, vendorBag } = splitParamValues(canonical.params)
+      const providerOptions = buildVendorProviderOptions('openai', canonical.params, WIRE_REGISTRY.openai, vendorBag)
+      const bodyParams = selectImageCustomBodyParams(customParams, canonical.handledKeys, new Set())
+      const requests: Request[] = []
+      const fetch = createImageCustomParamsFetch(async (input, init) => {
+        requests.push(new Request(input, init))
+        return Response.json({ data: [{ b64_json: 'QUJD' }] })
+      }, bodyParams)
+      const provider = createOpenAI({
+        apiKey: 'local-test-key',
+        baseURL: 'https://api.openai.com/v1',
+        fetch
+      })
+      await provider.imageModel('gpt-image-2.6-flare').doGenerate({
+        prompt: 'a tiny orange sun',
+        n: structured.n ?? 1,
+        size: structured.size === 'auto' ? undefined : (structured.size as `${number}x${number}` | undefined),
+        aspectRatio: undefined,
+        seed: undefined,
+        files: mode === 'edit' ? [{ type: 'file', mediaType: 'image/png', data: 'QUJD' }] : undefined,
+        mask: undefined,
+        providerOptions
+      })
+      expect(requests).toHaveLength(1)
+      if (mode === 'generate') {
+        expect(await requests[0].json()).toEqual({
+          model: 'gpt-image-2.6-flare',
+          prompt: 'a tiny orange sun',
+          n: 1,
+          quality: 'low',
+          user: 'ppt-team',
+          custom_flag: 'enabled'
+        })
+      } else {
+        const form = await requests[0].formData()
+        expect(form.get('model')).toBe('gpt-image-2.6-flare')
+        expect(form.get('prompt')).toBe('a tiny orange sun')
+        expect(form.get('quality')).toBe('low')
+        expect(form.get('user')).toBe('ppt-team')
+        expect(form.get('custom_flag')).toBe('enabled')
+        expect(form.get('image')).toBeInstanceOf(File)
+      }
+    }
+  )
+})

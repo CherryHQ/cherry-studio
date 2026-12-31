@@ -176,6 +176,14 @@ import {
   readOpenAIImageTokenUsage
 } from './utils/cherryinModalityPricing'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
+import {
+  createImageCustomParamsFetch,
+  extractImageCustomParameters,
+  mergeImageCustomCanonicalParams,
+  mergeImageCustomProviderOptions,
+  mergePassthroughImageCustomParams,
+  selectImageCustomBodyParams
+} from './utils/imageCustomParameters'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
 import { withMaskedGoogleInlineLimit } from './utils/maskedGoogleInlineLimit'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
@@ -1773,8 +1781,15 @@ export class AiService extends BaseService {
     // fields the AI SDK call consumes (n/size/seed/aspectRatio → imageParams
     // below) vs the leftover vendor bag (cfg, the diffusion/openai knobs, …) the
     // WireProfile engine forwards.
-    const params = this.#applySeedream5xGate(request.paramValues, model, provider)
-    const { structured, vendorBag } = splitParamValues(params)
+    // Merge model-level customParameters as defaults before the Seedream gate and transport split
+    // so both sync SDK and async job paths see them while explicit request values still win.
+    const customParams = extractImageCustomParameters(model)
+    const hasCustomParams = Object.keys(customParams).length > 0
+    const initialCanonical = hasCustomParams
+      ? mergeImageCustomCanonicalParams(request.paramValues, customParams)
+      : { params: request.paramValues, handledKeys: new Set<string>() }
+    const initialParams = this.#applySeedream5xGate(initialCanonical.params, model, provider)
+    const initialSplit = splitParamValues(initialParams)
 
     // Async custom-provider transports (ppio / dashscope / modelscope /
     // dmxapi-bespoke) run the submit/poll loop on the job system so it survives
@@ -1803,8 +1818,8 @@ export class AiService extends BaseService {
     if (useJobTransport && effectiveUniqueModelId) {
       return await this.generateImageViaJob(
         { ...request, uniqueModelId: effectiveUniqueModelId, inputImages: normalizedInputImages },
-        structured,
-        vendorBag,
+        initialSplit.structured,
+        initialSplit.vendorBag,
         signal,
         source
       )
@@ -1828,7 +1843,30 @@ export class AiService extends BaseService {
     const registration = WIRE_REGISTRY[wireProviderId] ?? DEFAULT_DIFFUSION_REGISTRATION
     // OpenAI-compatible models read providerOptions[actualProviderId], not the adapter id.
     const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
-    const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
+    const primaryOptionsKey = registration.key ?? deliveryKey
+    const canonical = hasCustomParams
+      ? mergeImageCustomCanonicalParams(request.paramValues, customParams, { registration })
+      : initialCanonical
+    const params = hasCustomParams ? this.#applySeedream5xGate(canonical.params, model, provider) : initialParams
+    const { structured, vendorBag } = hasCustomParams ? splitParamValues(params) : initialSplit
+    let imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
+    let customBodyParams: Record<string, unknown> = {}
+    if (hasCustomParams) {
+      const mergedOptions = mergeImageCustomProviderOptions(imageProviderOptions, customParams, {
+        providerId: provider.id,
+        deliveryKey,
+        registration
+      })
+      imageProviderOptions = mergedOptions.providerOptions
+      customBodyParams = selectImageCustomBodyParams(customParams, canonical.handledKeys, mergedOptions.namespaceKeys)
+      if (registration.passthrough && Object.keys(customBodyParams).length > 0) {
+        imageProviderOptions = mergePassthroughImageCustomParams(
+          imageProviderOptions,
+          customBodyParams,
+          primaryOptionsKey
+        )
+      }
+    }
     const isNanoBanana3 = isNanoBanana3ModelId(sdkConfig.modelId)
     if (
       isNanoBanana3 &&
@@ -1852,7 +1890,6 @@ export class AiService extends BaseService {
     const callProviderOptions = isNanoBanana3Upscale
       ? withNanoBanana3UpscaleTask(imageProviderOptions, registration.key === 'vertex' ? ['vertex'] : [])
       : imageProviderOptions
-    const primaryOptionsKey = registration.key ?? deliveryKey
     if (isNanoBanana3Upscale && isEffectiveNanoBanana3Upscale8k(callProviderOptions, primaryOptionsKey)) {
       await assertNanoBanana3Upscale8kInputSizes(request.inputImages, signal)
     }
@@ -1872,6 +1909,12 @@ export class AiService extends BaseService {
     if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && Boolean(inputImages?.length)) {
       sdkConfig.providerSettings.fetch = withMaskedGoogleInlineLimit(
         sdkConfig.providerSettings.fetch ?? globalThis.fetch
+      )
+    }
+    if (Object.keys(customBodyParams).length > 0) {
+      sdkConfig.providerSettings.fetch = createImageCustomParamsFetch(
+        sdkConfig.providerSettings.fetch ?? globalThis.fetch,
+        customBodyParams
       )
     }
 

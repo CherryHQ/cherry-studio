@@ -1,12 +1,17 @@
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { cacheService } from '@data/CacheService'
 import type { FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 import { MODALITY, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
 import type { PaintingData } from '../../model/types/paintingData'
 import type { ModelOption } from '../../model/types/paintingModel'
+import {
+  PAINTING_MODEL_PARAMS_CACHE_KEY,
+  writePersistedPaintingParams
+} from '../../model/utils/persistedPaintingParams'
 import { usePaintingModelSwitch } from '../usePaintingModelSwitch'
 
 const prefetchMock = vi.fn<(path: string, options?: unknown) => Promise<ImageGenerationSupport | null>>()
@@ -72,6 +77,7 @@ const sizeSupport = (sizes: string[], fallbackDefault: string): ImageGenerationS
 beforeEach(() => {
   prefetchMock.mockReset()
   mockUseModels.mockReset()
+  cacheService.setPersist(PAINTING_MODEL_PARAMS_CACHE_KEY, {})
 })
 
 describe('usePaintingModelSwitch size defaults', () => {
@@ -291,5 +297,46 @@ describe('usePaintingModelSwitch upscale mode and mask', () => {
     await result.current({ providerId: 'aggregator', modelId: 'other-model' })
 
     expect(onPaintingChange.mock.calls[0][0]).toHaveProperty('maskDataUrl', undefined)
+  })
+})
+
+describe('usePaintingModelSwitch persisted params restoration', () => {
+  it('restores target model persisted params across providers and drops unsupported values', async () => {
+    writePersistedPaintingParams('openai', 'gpt-image-2.6-flare', {
+      quality: 'low',
+      size: '1536x1024',
+      style: 'vivid'
+    })
+    prefetchMock.mockResolvedValue({
+      modes: {
+        generate: {
+          supports: {
+            quality: { type: 'enum', options: ['auto', 'low', 'medium', 'high'] },
+            size: { type: 'enum', options: ['auto', '1024x1024', '1536x1024'] },
+            style: { type: 'enum', options: ['natural'] }
+          }
+        }
+      }
+    })
+    mockUseModels.mockReturnValue({ models: [] })
+    const onPaintingChange = vi.fn()
+    const { result } = renderHook(() =>
+      usePaintingModelSwitch({
+        painting: basePainting({ providerId: 'gemini', model: 'gemini-2.5-flash-image', params: {} }),
+        onPaintingChange,
+        ensureProviderCatalog: async () => [makeOption('openai', 'gpt-image-2.6-flare', true)]
+      })
+    )
+
+    await result.current({ providerId: 'openai', modelId: 'gpt-image-2.6-flare' })
+
+    const patch = onPaintingChange.mock.calls[0][0] as Partial<PaintingData>
+    expect(patch.providerId).toBe('openai')
+    expect(patch.model).toBe('gpt-image-2.6-flare')
+    expect(patch.params).toEqual({
+      quality: 'low',
+      size: '1536x1024',
+      style: undefined
+    })
   })
 })

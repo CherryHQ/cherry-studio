@@ -25,6 +25,7 @@ import { usePromptDockAutoHide } from './hooks/usePromptDockAutoHide'
 import { createDefaultPainting } from './model/paintingPipeline'
 import type { PaintingData } from './model/types/paintingData'
 import { cacheToPaintingGenerationState } from './model/utils/paintingGenerationParams'
+import { readPersistedPaintingParams, writePersistedPaintingParams } from './model/utils/persistedPaintingParams'
 import { paintingClasses } from './paintingPrimitives'
 
 const PaintingPage: FC = () => {
@@ -34,7 +35,13 @@ const PaintingPage: FC = () => {
   const providerOptions = usePaintingProviderOptions()
   const draftDefaults = usePaintingDraftDefaults(providerOptions)
 
-  const [currentPainting, setCurrentPainting] = useState<PaintingData>(() => createDefaultPainting(draftDefaults))
+  const [currentPainting, setCurrentPainting] = useState<PaintingData>(() => {
+    const params = readPersistedPaintingParams(draftDefaults.providerId, draftDefaults.modelId)
+    return createDefaultPainting({ ...draftDefaults, ...(params && { params }) })
+  })
+  const userEditedParamsDraftIdRef = useRef<string | null>(null)
+  const autoHydratedDraftIdRef = useRef<string | null>(null)
+  const hydratedParamsKeyRef = useRef<string | null>(null)
   // After generate, collapse the prompt dock so the artboard keeps the space
   // long prompts used to steal (#20739). Blank drafts stay expanded for typing.
   const [promptDockCollapsed, setPromptDockCollapsed] = useState(false)
@@ -52,7 +59,9 @@ const PaintingPage: FC = () => {
   usePaintingInitialDraft({
     currentPainting,
     draftDefaults,
-    setCurrentPainting
+    setCurrentPainting,
+    isParamsAutoHydrated:
+      autoHydratedDraftIdRef.current === currentPainting.id && userEditedParamsDraftIdRef.current !== currentPainting.id
   })
 
   // Backfill a background generation's output files when they only reached
@@ -78,6 +87,41 @@ const PaintingPage: FC = () => {
     const fallback = modelCatalog.currentModelOptions.find((option) => option.isEnabled !== false)?.value
     return fallback ? { ...painting, model: String(fallback) } : painting
   }, [cachedGeneration, currentPainting, liveGenerationState, modelCatalog.currentModelOptions])
+
+  // Restore sticky params for the effective fallback model when no default model id is configured.
+  useEffect(() => {
+    if (!composerPainting.model) return
+    const hydrationKey = `${currentPainting.id}:${composerPainting.providerId}:${composerPainting.model}`
+    if (hydratedParamsKeyRef.current === hydrationKey) return
+    if (userEditedParamsDraftIdRef.current === currentPainting.id) return
+    if (Object.keys(currentPainting.params ?? {}).length > 0) return
+
+    hydratedParamsKeyRef.current = hydrationKey
+    const saved = readPersistedPaintingParams(composerPainting.providerId, composerPainting.model)
+    if (!saved || Object.keys(saved).length === 0) return
+    autoHydratedDraftIdRef.current = currentPainting.id
+    setCurrentPainting((current) =>
+      current.id === currentPainting.id && Object.keys(current.params ?? {}).length === 0
+        ? { ...current, params: saved }
+        : current
+    )
+  }, [composerPainting.model, composerPainting.providerId, currentPainting.id, currentPainting.params])
+
+  const handleConfigChange = useCallback(
+    (updates: Partial<PaintingData>) => {
+      if (updates.params !== undefined) {
+        userEditedParamsDraftIdRef.current = currentPainting.id
+        if (autoHydratedDraftIdRef.current === currentPainting.id) {
+          autoHydratedDraftIdRef.current = null
+        }
+        if (composerPainting.model) {
+          writePersistedPaintingParams(composerPainting.providerId, composerPainting.model, updates.params)
+        }
+      }
+      patchPainting(updates)
+    },
+    [composerPainting.model, composerPainting.providerId, currentPainting.id, patchPainting]
+  )
 
   const outputModel = useMemo(() => {
     if (currentPainting.files.length === 0) return undefined
@@ -217,7 +261,7 @@ const PaintingPage: FC = () => {
                           <Artboard painting={composerPainting} isLoading={false} outputModel={outputModel} />
                         )}
 
-                        <p className="text-muted-foreground mt-[clamp(4px,2cqh,10px)] max-w-lg shrink-0 px-4 pb-1 text-center text-xs leading-5">
+                        <p className="mt-[clamp(4px,2cqh,10px)] max-w-lg shrink-0 px-4 pb-1 text-center text-xs leading-5 text-muted-foreground">
                           {t('paintings.showcase.caption')}
                         </p>
                       </div>
@@ -274,7 +318,7 @@ const PaintingPage: FC = () => {
                           onGenerate={submit}
                           onCancel={onCancel}
                           onModelSelect={switchModel}
-                          onConfigChange={patchPainting}
+                          onConfigChange={handleConfigChange}
                           onGenerateRandomSeed={(key) =>
                             patchPainting({
                               params: {

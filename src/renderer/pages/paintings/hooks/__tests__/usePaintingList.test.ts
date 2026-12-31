@@ -2,12 +2,17 @@ import { mockUseMutation, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { cacheService } from '@data/CacheService'
 import type { useMutation } from '@data/hooks/useDataApi'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 
 import type { PaintingData } from '../../model/types/paintingData'
+import {
+  PAINTING_MODEL_PARAMS_CACHE_KEY,
+  writePersistedPaintingParams
+} from '../../model/utils/persistedPaintingParams'
 import { usePaintingList } from '../usePaintingList'
 
 type PaintingMutationArgs =
@@ -75,6 +80,7 @@ function renderList(input: Partial<Parameters<typeof usePaintingList>[0]>) {
 describe('usePaintingList', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    cacheService.setPersist(PAINTING_MODEL_PARAMS_CACHE_KEY, {})
     updatePainting.mockReset().mockResolvedValue(undefined)
     deletePainting.mockResolvedValue(undefined)
     getActiveResource.mockResolvedValue({ id: 'active-painting' })
@@ -355,5 +361,58 @@ describe('usePaintingList', () => {
     })
 
     await expect(showRecycleBinUndo.mock.calls.at(-1)?.[0].onUndo()).rejects.toBe(restoreError)
+  })
+
+  it('add() restores persisted params for the draft default model while excluding seed', async () => {
+    writePersistedPaintingParams('openai', 'gpt-image-2.6-flare', {
+      quality: 'low',
+      size: '1536x1024',
+      seed: 999
+    })
+    const { result, setCurrentPainting } = renderList({
+      draftDefaults: { providerId: 'openai', modelId: 'gpt-image-2.6-flare' }
+    })
+
+    await act(async () => {
+      await result.current.add()
+    })
+
+    expect(setCurrentPainting).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: 'openai',
+        model: 'gpt-image-2.6-flare',
+        params: { quality: 'low', size: '1536x1024' }
+      })
+    )
+  })
+
+  it('select() hydrates persisted params onto a history receipt without mutating receipt output fields', async () => {
+    writePersistedPaintingParams('openai', 'gpt-image-2.6-flare', {
+      quality: 'low',
+      size: '1024x1024'
+    })
+    const receipt = makePainting({
+      id: 'history-1',
+      providerId: 'openai',
+      model: 'gpt-image-2.6-flare',
+      requestedSize: '1536x1024',
+      files: [{ id: 'out-1' } as FileMetadata],
+      params: undefined
+    })
+    const { result, setCurrentPainting } = renderList({})
+
+    await act(async () => {
+      await result.current.select(receipt)
+    })
+
+    expect(setCurrentPainting).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'history-1',
+        requestedSize: '1536x1024',
+        files: receipt.files,
+        params: { quality: 'low', size: '1024x1024' }
+      })
+    )
+    expect(receipt.params).toBeUndefined()
   })
 })

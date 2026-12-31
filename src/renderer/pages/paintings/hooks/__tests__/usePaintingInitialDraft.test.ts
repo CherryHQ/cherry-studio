@@ -1,7 +1,13 @@
 import { renderHook } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { cacheService } from '@data/CacheService'
 
 import type { PaintingData } from '../../model/types/paintingData'
+import {
+  PAINTING_MODEL_PARAMS_CACHE_KEY,
+  writePersistedPaintingParams
+} from '../../model/utils/persistedPaintingParams'
 import { usePaintingInitialDraft } from '../usePaintingInitialDraft'
 
 function makeDraft(providerId: string): PaintingData {
@@ -11,6 +17,10 @@ function makeDraft(providerId: string): PaintingData {
 type Props = Parameters<typeof usePaintingInitialDraft>[0]
 
 describe('usePaintingInitialDraft', () => {
+  beforeEach(() => {
+    cacheService.setPersist(PAINTING_MODEL_PARAMS_CACHE_KEY, {})
+  })
+
   it('re-seeds the untouched draft on the resolved provider once options resolve (fresh user)', () => {
     const draft = makeDraft('zhipu')
     const setCurrentPainting = vi.fn()
@@ -136,5 +146,48 @@ describe('usePaintingInitialDraft', () => {
     })
 
     expect(setCurrentPainting).not.toHaveBeenCalled()
+  })
+
+  it('hydrates persisted params when draft defaults resolve to the configured model', () => {
+    writePersistedPaintingParams('openai', 'gpt-image-2.6-flare', { quality: 'low', size: '1536x1024' })
+    const draft = makeDraft('zhipu')
+    const setCurrentPainting = vi.fn()
+    renderHook<void, Props>((props) => usePaintingInitialDraft(props), {
+      initialProps: {
+        currentPainting: draft,
+        draftDefaults: { providerId: 'openai', modelId: 'gpt-image-2.6-flare' },
+        setCurrentPainting
+      }
+    })
+
+    expect(setCurrentPainting).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: 'openai',
+        model: 'gpt-image-2.6-flare',
+        params: { quality: 'low', size: '1536x1024' }
+      })
+    )
+  })
+
+  it('still re-seeds when params were auto-hydrated on the placeholder provider before defaults resolved', () => {
+    writePersistedPaintingParams('openai', 'gpt-image-2.6-flare', { quality: 'low' })
+    const draft = { ...makeDraft('zhipu'), params: { quality: 'high' } }
+    const setCurrentPainting = vi.fn()
+    renderHook<void, Props>((props) => usePaintingInitialDraft(props), {
+      initialProps: {
+        currentPainting: draft,
+        draftDefaults: { providerId: 'openai', modelId: 'gpt-image-2.6-flare' },
+        setCurrentPainting,
+        isParamsAutoHydrated: true
+      }
+    })
+
+    expect(setCurrentPainting).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: 'openai',
+        model: 'gpt-image-2.6-flare',
+        params: { quality: 'low' }
+      })
+    )
   })
 })
