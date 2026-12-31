@@ -9,11 +9,18 @@ const logger = loggerService.withContext('InterpretationSpeechDetectionService')
 
 const SENSITIVITY_KEY = 'feature.interpretation.microphone.sensitivity'
 
-/** Speech probability that counts as voice. `sensitive` suits people who sit far from the microphone. */
-export const SPEECH_THRESHOLDS: Record<InterpretationMicrophoneSensitivity, number> = {
-  sensitive: 0.2,
-  medium: 0.5,
-  'noise-resistant': 0.7
+/**
+ * Speech probability at which speech begins, and below which it ends. Without an end threshold, the detector's own
+ * default applies. `sensitive` suits people who sit far from the microphone.
+ */
+export const SPEECH_THRESHOLDS: Record<
+  InterpretationMicrophoneSensitivity,
+  { readonly threshold: number; readonly endThreshold?: number }
+> = {
+  // The default would be 0.05, which noise in a pause rarely falls below.
+  sensitive: { threshold: 0.2, endThreshold: 0.15 },
+  medium: { threshold: 0.5 },
+  'noise-resistant': { threshold: 0.7 }
 }
 
 /** Gives every session a speech detector of its own. A session without one only lacks the listening state. */
@@ -54,9 +61,9 @@ export class InterpretationSpeechDetectionService extends BaseService {
   /** The detector in use keeps working until the new one is ready. */
   private async connect(): Promise<void> {
     const attempt = ++this.attempt
-    const threshold = SPEECH_THRESHOLDS[application.get('PreferenceService').get(SENSITIVITY_KEY)]
+    const thresholds = SPEECH_THRESHOLDS[application.get('PreferenceService').get(SENSITIVITY_KEY)]
     try {
-      const detector = await createVoiceActivityDetector({ threshold })
+      const detector = await createVoiceActivityDetector(thresholds)
       if (attempt !== this.attempt) return
       this.connection = application.get('InterpretationMicrophoneService').connectSpeechDetector(detector)
     } catch (error) {
