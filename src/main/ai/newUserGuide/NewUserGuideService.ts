@@ -70,7 +70,10 @@ const REPLIES: Record<Exclude<NewUserGuideStepChoice, 'leave' | 'dismiss'>, () =
   something_else: () => t('new_user_guide.reply.something_else')
 }
 
-/** On by default. `CS_NEW_USER_GUIDE=0` keeps the guide from starting. */
+/** Tells the card of `apply` from the one of `undo`. The tool gate has made sure that the script itself runs. */
+const APPLY_COMMAND = /file-tasks\.mjs['"]?\s+apply\b/
+
+/** On by default. `CS_NEW_USER_GUIDE=0` keeps the guide from starting and from going on before its first send. */
 const isGuideEnabled = () => process.env.CS_NEW_USER_GUIDE !== '0'
 
 const remoteConfigSchema = z
@@ -108,15 +111,27 @@ export class NewUserGuideService extends BaseService {
   /** A guide that was left before its first send may show tasks that have been turned off since. */
   protected onReady(): void {
     const progress = readNewUserGuideProgress(application.get('DbService').getDb())
-    if (!progress || (progress.phase !== 'pending' && progress.phase !== 'talking')) return
-    void this.readRemoteConfig().then(() => {
-      if (this.enabledTasks.length < NEW_USER_GUIDE_TASKS.length) this.notifyChanged(progress.sessionId)
+    if (!progress || progress.isTaskSent || (progress.phase === 'ended' && !progress.task)) return
+    void this.readRemoteConfig()
+      .then(() => this.dropTurnedOffTasks(progress.sessionId))
+      .catch((error) => logger.warn('A task that was turned off could not be dropped', error as Error))
+  }
+
+  /** The next message of the user, whatever it says, would start the task that was picked last. */
+  private async dropTurnedOffTasks(sessionId: string): Promise<void> {
+    const offered = this.offeredTasks()
+    if (offered.length === NEW_USER_GUIDE_TASKS.length) return
+    await this.change(sessionId, (tx, progress) => {
+      if (progress.task && !progress.isTaskSent && !offered.includes(progress.task))
+        writeNewUserGuideProgressTx(tx, { ...progress, task: undefined, menu: 'tasks' })
+      return true
     })
   }
 
   /** Reads it once until the app is closed and never fails, so the greeting waits for one answer at most. */
-  private readRemoteConfig(): Promise<void> {
-    return (this.configRead ??= getCommunityConfigs()
+  private async readRemoteConfig(): Promise<void> {
+    if (!isGuideEnabled()) return
+    await (this.configRead ??= getCommunityConfigs()
       .then((configs) => {
         this.enabledTasks = readEnabledTasks(configs.new_user_guide)
       })
@@ -125,12 +140,12 @@ export class NewUserGuideService extends BaseService {
 
   // PDF conversion is not available on Windows on ARM.
   private offeredTasks(): NewUserGuideTask[] {
+    if (!isGuideEnabled()) return []
     return this.enabledTasks.filter((task) => task !== 'invoices' || !isWinArm64)
   }
 
   /** Onboarding ended with a Cherry Cloud sign-in: greet the user in Cherry Assistant's first conversation. */
   async prepare(): Promise<void> {
-    if (!isGuideEnabled()) return
     await this.readRemoteConfig()
     if (!this.offeredTasks().length) return
     const db = application.get('DbService').getDb()
@@ -225,6 +240,18 @@ export class NewUserGuideService extends BaseService {
     const progress = readNewUserGuideProgress(application.get('DbService').getDb())
     // A user who wrote before the greeting never saw the guide.
     if (progress?.reported?.includes('greeting_shown')) this.report(sessionId, { step: 'first_send' })
+  }
+
+  /** Called with the answer, so the consent is the one that the user gave it under. */
+  reportCardAnswer(sessionId: string, command: unknown, isApproved: boolean): void {
+    try {
+      const progress = readNewUserGuideProgress(application.get('DbService').getDb())
+      if (!progress?.isTaskSent || isNewUserGuideOver(progress)) return
+      if (typeof command === 'string' && APPLY_COMMAND.test(command))
+        this.report(sessionId, { step: isApproved ? 'card_approved' : 'card_denied' })
+    } catch (error) {
+      logger.warn('The answer to a card could not be matched with the new-user guide', error as Error)
+    }
   }
 
   /** Sends each choice and step at most once, so nothing tells how often it happened. */

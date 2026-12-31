@@ -484,6 +484,8 @@ export async function prepareDurableDesktop(
           ? {
               onFileTasksCall: (toolCallId: string, kind: FileTasksCall['kind']) =>
                 noteFileTasksCall(input.sessionId, toolCallId, kind),
+              onFileTasksAnswer: (call: Record<string, unknown>, isApproved: boolean) =>
+                application.get('NewUserGuideService').reportCardAnswer(input.sessionId, call.command, isApproved),
               findContentQuestion: (call: ContentRuleCall) =>
                 findContentQuestion(
                   { sessionId: input.sessionId, workspacePath: cwd, agentDataPath, skillPath: fileTasksSkill },

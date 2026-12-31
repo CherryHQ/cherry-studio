@@ -137,11 +137,14 @@ describe('NewUserGuideService', () => {
     await service.prepare()
     await service.greet(sessionId)
   }
+  const restart = async () => {
+    BaseService.resetInstances()
+    service = new NewUserGuideService()
+    await service._doInit()
+  }
   /** What the tool gate does when it lets a direct call of the script run. */
   const recognize = (parts: CherryMessagePart[]) => {
-    for (const part of parts)
-      if (part.type === 'dynamic-tool' && part.state === 'output-available')
-        noteFileTasksCall(sessionId, part.toolCallId, 'report')
+    for (const part of parts) if (part.type === 'dynamic-tool') noteFileTasksCall(sessionId, part.toolCallId, 'report')
   }
   /** What the send path does once it has stored the message. */
   const accept = () => {
@@ -300,9 +303,7 @@ describe('NewUserGuideService', () => {
       await start()
       await choose('rename')
       configure({ tasks: { rename: false } })
-      BaseService.resetInstances()
-      service = new NewUserGuideService()
-      await service._doInit()
+      await restart()
       const { broadcast } = application.get('IpcApiService')
       vi.mocked(broadcast).mockClear()
       await vi.waitFor(() => expect(choicesOf()).toEqual(['tidy', 'invoices', 'look_around']))
@@ -310,9 +311,7 @@ describe('NewUserGuideService', () => {
       expect(service.getView(sessionId)?.task).toBeUndefined()
 
       configure({ enabled: false })
-      BaseService.resetInstances()
-      service = new NewUserGuideService()
-      await service._doInit()
+      await restart()
       await vi.waitFor(() => expect(choicesOf()).toEqual([]))
       // The user has read that file contents are not sent without asking.
       expect(isContentRuleOn(sessionId)).toBe(true)
@@ -321,9 +320,7 @@ describe('NewUserGuideService', () => {
     it('does not greet when it was turned off before the greeting', async () => {
       await service.prepare()
       configure({ enabled: false })
-      BaseService.resetInstances()
-      service = new NewUserGuideService()
-      await service._doInit()
+      await restart()
       expect(await service.greet(sessionId)).toMatchObject({ phase: 'ended', choices: [] })
       expect(conversation()).toEqual([])
     })
@@ -333,16 +330,51 @@ describe('NewUserGuideService', () => {
       await choose('tidy')
       send([plan('tidy'), text('This is the plan.')])
       configure({ enabled: false })
-      BaseService.resetInstances()
-      service = new NewUserGuideService()
-      await service._doInit()
+      await restart()
       expect(choicesOf()).toEqual(['go_ahead', 'change', 'leave'])
     })
 
-    it('is not asked when the guide is turned off on this computer', async () => {
+    // Catches a task that comes back with the next message, whatever that message says.
+    it.each<[string, NewUserGuideStepChoice[], object]>([
+      ['the whole guide', ['invoices'], { phase: 'ended', choices: [] }],
+      ['the whole guide, after ×', ['invoices', 'dismiss'], { phase: 'ended', choices: [] }],
+      // The user has read that file contents are not sent without asking, and needs a way to end that.
+      [
+        'a promise about file contents',
+        ['rename'],
+        { phase: 'working', choices: [expect.objectContaining({ id: 'leave' })] }
+      ]
+    ])('does not start a task that was turned off before its first send: %s', async (_case, choices, view) => {
+      await start()
+      for (const choice of choices) await choose(choice)
+      configure({ enabled: false })
+      await restart()
+      await vi.waitFor(() => expect(readNewUserGuideProgress(dbh.db)?.task).toBeUndefined())
+      send([text('What can you do?')])
+      expect(service.getView(sessionId)).toMatchObject(view)
+      expect(isContentRuleOn(sessionId)).toBe(choices.includes('rename'))
+    })
+
+    it.each<[string, NewUserGuideStepChoice[]]>([
+      ['before the greeting', []],
+      ['after a pick', ['rename']]
+    ])('is not asked when the guide is turned off on this computer, also %s', async (_case, choices) => {
       vi.stubEnv('CS_NEW_USER_GUIDE', '0')
       await start()
       expect(service.getView(sessionId)).toBeNull()
+      expect(fetchConfig).not.toHaveBeenCalled()
+
+      vi.stubEnv('CS_NEW_USER_GUIDE', undefined)
+      await service.prepare()
+      if (choices.length) await service.greet(sessionId)
+      for (const choice of choices) await choose(choice)
+      const before = conversation()
+      fetchConfig.mockClear()
+      vi.stubEnv('CS_NEW_USER_GUIDE', '0')
+      await restart()
+      expect(await service.greet(sessionId)).toMatchObject({ choices: [], drafts: {} })
+      expect(service.getView(sessionId)?.task).toBeUndefined()
+      expect(conversation()).toEqual(before)
       expect(fetchConfig).not.toHaveBeenCalled()
     })
   })
@@ -724,16 +756,9 @@ describe('NewUserGuideService', () => {
       MockMainPreferenceServiceUtils.setPreferenceValue('app.privacy.policy_version', LATEST_PRIVACY_POLICY_VERSION)
     }
     const reported = () => events.mock.calls.map(([event]) => event)
-    /** An `apply` call whose approval card the user answered. */
-    const answered = (approved: boolean, part = applied()) => ({ ...part, approval: { id: 'card', approved } })
-    const denied = {
-      type: 'dynamic-tool',
-      toolName: 'bash',
-      toolCallId: 'denied',
-      state: 'output-denied',
-      input: { command: `${SCRIPT} apply --plan 1` },
-      approval: { id: 'card', approved: false }
-    } as CherryMessagePart
+    /** What the tool gate does when the user answers the card of a direct call of the script. */
+    const answer = (isApproved: boolean, command = 'apply') =>
+      service.reportCardAnswer(sessionId, `${SCRIPT} ${command} --plan 1`, isApproved)
     const undone = shell('undo --plan 1', { ok: true, command: 'undo', put_back: 2 })
 
     beforeEach(() => {
@@ -749,10 +774,13 @@ describe('NewUserGuideService', () => {
       service.reportAction(sessionId, 'choose_folder')
       send([plan('rename'), text('Old and new names of report.pdf.')])
       service.reportAction(sessionId, 'change')
-      send([denied, text('I stopped.')])
+      answer(false)
+      send([text('I stopped.')])
       send([plan('rename'), text('The new names.')])
       service.reportAction(sessionId, 'go_ahead')
-      send([answered(true) as CherryMessagePart, text('Done.')])
+      answer(true)
+      send([applied(), text('Done.')])
+      answer(true, 'undo')
       send([undone, text('Everything is back.')])
 
       expect(reported()).toEqual([
@@ -777,11 +805,12 @@ describe('NewUserGuideService', () => {
       await choose('something_else')
       await choose('tidy')
       send([plan('tidy'), text('Round one.')])
-      send([answered(true, applied(500)) as CherryMessagePart, plan('tidy'), text('Round two.')])
+      answer(true)
+      send([applied(500), plan('tidy'), text('Round two.')])
       const before = reported().length
-      BaseService.resetInstances()
-      await new NewUserGuideService()._doInit()
-      send([answered(true, applied(200)) as CherryMessagePart, plan('tidy'), text('Round three.')])
+      await restart()
+      answer(true)
+      send([applied(200), plan('tidy'), text('Round three.')])
       expect(reported()).toHaveLength(before)
       const names = reported().map((event) => event.choice ?? event.step)
       expect(new Set(names).size).toBe(names.length)
@@ -795,18 +824,35 @@ describe('NewUserGuideService', () => {
       await choose('leave')
       expect(reported()).toEqual(expect.arrayContaining([{ step: 'closed' }, { choice: 'leave' }]))
       const before = reported().length
-      send([answered(true) as CherryMessagePart, text('Done after all.')])
+      answer(true)
+      send([applied(), text('Done after all.')])
       expect(reported()).toHaveLength(before)
       send([undone, text('Back.')])
       expect(reported().slice(before)).toEqual([{ step: 'undone' }])
     })
 
-    it('takes a stopped run for no answer to its card', async () => {
+    it.each([true, false])('goes by the consent when a card is answered (approved: %s)', async (isApproved) => {
       await start()
       await choose('tidy')
-      send([denied], 'paused')
-      expect(reported()).toContainEqual({ step: 'first_send' })
-      expect(reported()).not.toContainEqual({ step: 'card_denied' })
+      send([plan('tidy'), text('This is the plan.')])
+      consent(false)
+      answer(isApproved)
+      consent(true)
+      const before = reported().length
+      send([applied(), text('Done.')])
+      expect(reported().slice(before)).toEqual([{ step: 'result_delivered' }])
+    })
+
+    it('says nothing about a card of an undo, or one before the task was sent', async () => {
+      await start()
+      await choose('tidy')
+      const before = reported().length
+      answer(true)
+      expect(reported()).toHaveLength(before)
+      accept()
+      answer(true, 'undo')
+      answer(false, 'undo')
+      expect(reported().slice(before)).toEqual([{ step: 'first_send' }])
     })
 
     it('takes a last round without changes for the end of the task that was applied before', async () => {
@@ -822,7 +868,7 @@ describe('NewUserGuideService', () => {
     it('takes an undo between two rounds for no result and no end of the task', async () => {
       await start()
       await choose('tidy')
-      send([answered(true, applied(500)) as CherryMessagePart, plan('tidy'), text('Round two.')])
+      send([applied(500), plan('tidy'), text('Round two.')])
       send([undone, text('Put back.')])
       expect(reported()).toContainEqual({ step: 'undone' })
       expect(reported()).not.toContainEqual({ step: 'result_delivered' })
@@ -833,7 +879,7 @@ describe('NewUserGuideService', () => {
       await start()
       await choose('tidy')
       const before = reported().length
-      const parts = [plan('tidy'), undone, answered(true) as CherryMessagePart, text('Done.')]
+      const parts = [plan('tidy'), undone, applied(), text('Done.')]
       send(parts, 'success', [])
       expect(reported().slice(before)).toEqual([{ step: 'first_send' }])
     })

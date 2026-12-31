@@ -823,6 +823,10 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(await question).toContain('AGENTS.md')
       guided.approval.onFileTasksCall!('call', 'change')
       expect(readNewUserGuideProgress(dbh.db)).toMatchObject({ fileTasksCalls: ['call'], mayHaveMovedFiles: true })
+      const reportCardAnswer = vi.fn()
+      MockApplicationUtils.setService('NewUserGuideService', { reportCardAnswer })
+      guided.approval.onFileTasksAnswer!({ command: 'apply' }, true)
+      expect(reportCardAnswer).toHaveBeenCalledWith(input.sessionId, 'apply', true)
       expect((await guided.reconcile(input, false)).signature).toBe(guided.snapshot.signature)
 
       setPhase('ended')

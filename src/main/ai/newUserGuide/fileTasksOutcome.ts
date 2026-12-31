@@ -44,13 +44,6 @@ const resultSchema = z.union([
 ])
 type FileTasksResult = z.infer<typeof resultSchema>
 
-/** An `apply` call whose approval card was answered. */
-const cardSchema = z.object({
-  toolCallId: z.string(),
-  input: z.object({ command: z.string().regex(/file-tasks\.mjs['"]?\s+apply\b/) }),
-  approval: z.object({ approved: z.boolean() })
-})
-
 /**
  * What the newest plan, `apply` or finished sheet of a conversation means for the user's next step.
  * `waiting` is a saved plan that was shown and not applied, `finished` leaves nothing to do.
@@ -118,23 +111,13 @@ export function outcomeOf(message: AgentSessionMessageEntity, guide: Guide): Fil
   return hasReply ? { kind: 'waiting', task: result.task } : { kind: 'other' }
 }
 
-/** What a run did that the usage events of the guide name. Stopping a run also closes its card, which is no answer. */
+/** What only the finished run can tell the usage events of the guide. */
 export function fileTasksStepsOf(message: AgentSessionMessageEntity, guide: Guide) {
-  const parts = message.data.parts ?? []
-  const answers = parts.flatMap((part) => {
-    const card = cardSchema.safeParse(part).data
-    // A refused call never ran, so only its command tells what its card was about.
-    return card && (!card.approval.approved || guide.fileTasksCalls?.includes(card.toolCallId))
-      ? [card.approval.approved]
-      : []
-  })
   const outcome = outcomeOf(message, guide)?.kind
   return [
     ...(outcome === 'waiting' ? (['plan_shown'] as const) : []),
-    ...(answers.includes(true) ? (['card_approved'] as const) : []),
-    ...(answers.includes(false) && message.status !== 'paused' ? (['card_denied'] as const) : []),
     ...(outcome === 'finished' ? (['result_delivered'] as const) : []),
-    ...(parts.some((part) => resultOf(part, guide)?.command === 'undo') ? (['undone'] as const) : [])
+    ...(resultsOf(message, guide).some(({ command }) => command === 'undo') ? (['undone'] as const) : [])
   ]
 }
 
