@@ -275,16 +275,14 @@ syncBuiltinESMExports()`
     fs.symlinkSync(outside, path.join(downloads, 'Texts'), process.platform === 'win32' ? 'junction' : 'dir')
     if (step === 'start') fs.appendFileSync(record(plan), '\n{"command":"undo","file":0,"step":"start"}')
     const undone = run(['undo', '--plan', plan])
-    expect(undone.facts).toMatchObject(
-      step === 'done' ? { put_back: 0, not_put_back: 1 } : { ok: false, error: 'nothing_to_undo' }
-    )
-    if (step === 'done') expect(undone.shown).toContain('- `Texts/a.txt`: the subfolder was replaced')
+    expect(undone.facts).toMatchObject({ ok: true, put_back: 0, not_put_back: 1 })
+    expect(undone.shown).toContain('- `Texts/a.txt`: the subfolder was replaced')
     expect(fs.readdirSync(outside)).toEqual(['a.txt'])
     expect(fs.readdirSync(downloads)).toEqual(['Texts'])
   })
 
   // Catches a look at files outside the folder: the reason would then depend on what the link leads to.
-  it.each(['the file', 'nothing'])('names a replaced subfolder as the reason when its link leads to %s', (what) => {
+  it.each(['the file', 'nothing', 'a closed folder'])('names a replaced subfolder whose link leads to %s', (what) => {
     put('a.txt')
     const { plan } = tidy(byType('Texts', 'txt')).facts
     run(['apply', '--plan', plan])
@@ -292,7 +290,10 @@ syncBuiltinESMExports()`
     fs.renameSync(path.join(downloads, 'Texts'), outside)
     fs.symlinkSync(outside, path.join(downloads, 'Texts'), process.platform === 'win32' ? 'junction' : 'dir')
     if (what === 'nothing') fs.rmSync(path.join(outside, 'a.txt'))
-    expect(run(['undo', '--plan', plan]).shown).toContain('- `Texts/a.txt`: the subfolder was replaced')
+    if (what === 'a closed folder') fs.chmodSync(outside, 0)
+    const { shown } = run(['undo', '--plan', plan])
+    fs.chmodSync(outside, 0o700)
+    expect(shown).toContain('- `Texts/a.txt`: the subfolder was replaced')
   })
 
   // Catches an undo that takes a folder for its own because an earlier run created one of the same name.
@@ -709,6 +710,17 @@ describe('an interrupted run', () => {
       access(0o700)
       expect(run(['undo', '--plan', plan]).facts).toMatchObject({ ok: true, put_back: 1, not_put_back: 0 })
       expect(snapshot()).toEqual(before)
+    })
+
+    it('names the closed subfolder, not a missing file, when a cut-off run had moved the file', () => {
+      const { plan } = crashHalfway()
+      fs.rmSync(path.join(downloads, '1.txt'))
+      access(0)
+      const applied = run(['apply', '--plan', plan])
+      expect(applied.facts).toMatchObject({ ok: true, moved: 0, not_moved: 2 })
+      expect(applied.shown).toContain('- `1.txt`: no permission')
+      access(0o700)
+      expect(run(['apply', '--plan', plan]).facts).toMatchObject({ ok: true, moved: 2 })
     })
 
     it('says which files of a cut-off run it cannot check, and settles them later', () => {

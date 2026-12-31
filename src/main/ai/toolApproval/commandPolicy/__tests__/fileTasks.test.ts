@@ -413,6 +413,8 @@ describe('the approval summary', () => {
       { command: 'apply', file: 2, step: 'skip', code: 'no_permission' },
       { command: 'undo', file: 3, step: 'skip', code: 'no_permission' }
     ])
+    // The undo of this one ended halfway, so it has both names.
+    fs.linkSync(path.join(closed, 'undo-skipped.txt'), path.join(downloads, 'undo-skipped.txt'))
     fs.chmodSync(closed, 0)
     try {
       for (const [command, expected] of [
