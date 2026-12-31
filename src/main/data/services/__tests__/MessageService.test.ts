@@ -683,6 +683,40 @@ describe('MessageService', () => {
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-user')?.updatedAt).toBe(400)
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-assistant')?.updatedAt).toBe(500)
     })
+
+    it('updates turnOptions when provided and preserves existing turnOptions when omitted', async () => {
+      await seedMultiModelTree()
+      const initialTurnOptions = { reasoningEffort: 'low' as const, serviceTier: 'flex' as const, fastMode: true }
+      const nextTurnOptions = { reasoningEffort: 'high' as const, serviceTier: 'standard' as const, fastMode: false }
+      dbh.db
+        .update(messageTable)
+        .set({
+          data: {
+            parts: [{ type: 'data-error', data: { message: 'failed' } }],
+            modelSelection: 'explicit',
+            turnOptions: initialTurnOptions
+          },
+          status: 'error'
+        })
+        .where(eq(messageTable.id, 'm-a1'))
+        .run()
+
+      const preserved = messageService.resetAssistantForRetry('m-a1')
+      expect(preserved.data).toMatchObject({ modelSelection: 'explicit', turnOptions: initialTurnOptions })
+      expect(messageService.getById('m-a1').data).toMatchObject({
+        modelSelection: 'explicit',
+        turnOptions: initialTurnOptions
+      })
+
+      dbh.db.update(messageTable).set({ status: 'error' }).where(eq(messageTable.id, 'm-a1')).run()
+
+      const overridden = messageService.resetAssistantForRetry('m-a1', { turnOptions: nextTurnOptions })
+      expect(overridden.data).toMatchObject({ modelSelection: 'explicit', turnOptions: nextTurnOptions })
+      expect(messageService.getById('m-a1').data).toMatchObject({
+        modelSelection: 'explicit',
+        turnOptions: nextTurnOptions
+      })
+    })
   })
 
   describe('findPendingAssistantMessageIds', () => {
