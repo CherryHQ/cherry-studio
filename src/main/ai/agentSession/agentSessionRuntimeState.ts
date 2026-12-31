@@ -730,6 +730,20 @@ export function isAgentSessionRuntimeBusy<TTurn, TPendingTurn>(
   )
 }
 
+/**
+ * Idle except for queued follow-up turns, optionally with their launch suppressed so that a
+ * pending background-task wake can start ahead of them. Shell-wake admission treats this as free.
+ */
+export function isAgentSessionRuntimeIdleBehindQueuedTurns<TTurn, TPendingTurn>(
+  state: AgentSessionRuntimeState<TTurn, TPendingTurn>
+): boolean {
+  if (state.execution.kind !== 'idle' || state.queue.length === 0) return false
+  if (isAgentSessionRuntimeCompacting(state) || isAgentSessionRuntimeStopping(state)) return false
+  return (
+    state.launch.kind === 'idle' || (state.launch.kind === 'suppressed' && state.launch.target.kind === 'queued-turn')
+  )
+}
+
 export function willAgentSessionRuntimeContinue<TTurn, TPendingTurn>(
   state: AgentSessionRuntimeState<TTurn, TPendingTurn>
 ): boolean {

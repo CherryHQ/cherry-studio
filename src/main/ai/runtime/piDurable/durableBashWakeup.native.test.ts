@@ -375,11 +375,19 @@ describe.skipIf(process.platform === 'win32')(
         // Release background command only AFTER turn 1 has settled cleanly.
         await writeFile(gate, 'go')
         await vi.waitFor(() => expect(step).toBe(3), { timeout: 5000 })
-        await harness.replies.get(assistant.id)
+        const wakeReplyId = await vi.waitFor(
+          () => {
+            const id = [...harness.replies.keys()].find((key) => key !== assistant.id)
+            expect(id).toBeDefined()
+            return id!
+          },
+          { timeout: 5000 }
+        )
+        await harness.replies.get(wakeReplyId)
 
         // AC6: inspect bounded notice message sent to model — no raw stdout/stderr logs or command text.
         const wakeupNotice = capturedNoticeMessages[2]
-        expect(JSON.parse(wakeupNotice).role).toBe('system')
+        expect(JSON.parse(wakeupNotice).role).toBe('user')
         expect(wakeupNotice).toContain('[Automatic background Bash task completion event]')
         expect(wakeupNotice).toContain(exec.id)
         expect(wakeupNotice).toContain('bash-bg-1')
@@ -395,18 +403,21 @@ describe.skipIf(process.platform === 'win32')(
         const view = terminalService.listForView(terminalConversationId.parse(input.sessionId))
         expect(view.resources.some((r) => r.id === exec.id && r.cleanup === 'confirmed')).toBe(true)
 
-        // AC2b + AC6: single user row, single assistant row (original ID), no duplicate tool result.
+        // AC2b + AC6: single user row; completed background work opens a fresh reply at the branch tip.
         const rows = sessionRows()
         expect(rows.filter((m) => m.role === 'user')).toHaveLength(1)
-        expect(rows.filter((m) => m.role === 'assistant')).toHaveLength(1)
-        expect(rows.find((m) => m.role === 'assistant')?.id).toBe(assistant.id)
+        const assistantRows = rows.filter((m) => m.role === 'assistant')
+        expect(assistantRows).toHaveLength(2)
+        expect(assistantRows.map((m) => m.id)).toEqual(expect.arrayContaining([assistant.id, wakeReplyId]))
+        expect(rows.find((m) => m.id === wakeReplyId)?.parentId).toBe(assistant.id)
         const updated = messages.getSessionMessage(input.sessionId, assistant.id)
         const toolParts = (updated.data.parts ?? []).filter(
           (p) => typeof p === 'object' && p !== null && 'toolCallId' in p && p.toolCallId === 'bash-bg-1'
         )
         expect(toolParts).toHaveLength(1)
         expect(replyTexts(assistant.id)).toContain('Started background encode.')
-        expect(replyTexts(assistant.id)).toContain('Verified encode quality.')
+        expect(replyTexts(assistant.id)).not.toContain('Verified encode quality.')
+        expect(replyTexts(wakeReplyId)).toContain('Verified encode quality.')
         expect(tasks.getShellWakeupState(terminalConversationId.parse(input.sessionId), exec.id)).toBe('acknowledged')
       } finally {
         approvalAbort.abort()
@@ -414,7 +425,7 @@ describe.skipIf(process.platform === 'win32')(
       }
     }, 15_000)
 
-    it('AC2a: active turn claims completion finished while foreground tool runs and spawns no extra idle turn', async () => {
+    it('AC2a: completion finished while a foreground tool runs is left pending through the active turn and lands as its own wake turn', async () => {
       const foregroundStarted = join(directory, 'fg-started')
       const releaseForeground = join(directory, 'release-fg')
       let step = 0
@@ -436,7 +447,8 @@ describe.skipIf(process.platform === 'win32')(
             'toolUse'
           )
         }
-        return assistantReply('Both foreground and background finished in one turn.')
+        if (step === 2) return assistantReply('Both foreground and background finished in one turn.')
+        return assistantReply('Background completion answered in its own turn.')
       })
 
       const harness = setupHarness()
@@ -460,6 +472,7 @@ describe.skipIf(process.platform === 'win32')(
         const { assistant } = await turn
         expect(step).toBe(2)
 
+        // The foreground tool result still reaches the active turn…
         expect(secondRequest).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
@@ -469,19 +482,34 @@ describe.skipIf(process.platform === 'win32')(
               content: expect.arrayContaining([
                 expect.objectContaining({ type: 'text', text: expect.stringContaining('FG_RESULT_OK') })
               ])
-            }),
-            expect.objectContaining({
-              role: 'system',
-              content: expect.stringMatching(/\[Automatic background Bash task completion event\][\s\S]*bash-bg-active/)
             })
           ])
         )
+        // …but the pending background completion is not claimed in-turn: it must open its own wake turn.
+        expect(JSON.stringify(secondRequest)).not.toContain('[Automatic background Bash task completion event]')
 
-        // Wait briefly and ensure NO extra idle turn fires.
-        await new Promise((resolve) => setTimeout(resolve, 250))
-        expect(step).toBe(2)
-        expect(sessionRows().filter((m) => m.role === 'assistant')).toHaveLength(1)
+        // Once the active turn ends, the completion lands as a fresh wake reply.
+        await vi.waitFor(() => expect(step).toBe(3), { timeout: 5000 })
+        const wakeReplyId = await vi.waitFor(
+          () => {
+            const id = [...harness.replies.keys()].find((key) => key !== assistant.id)
+            expect(id).toBeDefined()
+            return id!
+          },
+          { timeout: 5000 }
+        )
+        await harness.replies.get(wakeReplyId)
+
+        const assistantRows = sessionRows().filter((m) => m.role === 'assistant')
+        expect(assistantRows).toHaveLength(2)
+        expect(assistantRows.map((m) => m.id)).toEqual(expect.arrayContaining([assistant.id, wakeReplyId]))
         expect(replyTexts(assistant.id)).toContain('Both foreground and background finished in one turn.')
+        expect(replyTexts(assistant.id)).not.toContain('Background completion answered in its own turn.')
+        expect(replyTexts(wakeReplyId)).toContain('Background completion answered in its own turn.')
+        const background = terminalService
+          .listForView(conversationId)
+          .resources.find((r) => r.toolCallId === 'bash-bg-active')
+        expect(background && tasks.getShellWakeupState(conversationId, background.id)).toBe('acknowledged')
       } finally {
         await harness.cleanup()
       }
@@ -582,12 +610,26 @@ describe.skipIf(process.platform === 'win32')(
 
         // Wave 2 should automatically follow once wave 1 acknowledges.
         await vi.waitFor(() => expect(step).toBe(6), { timeout: 5000 })
-        await harness.replies.get(turn2.assistant.id)
+        const waveReplyIds = await vi.waitFor(
+          () => {
+            const ids = sessionRows()
+              .filter((m) => m.role === 'assistant' && m.id !== turn1.assistant.id && m.id !== turn2.assistant.id)
+              .map((m) => m.id)
+            expect(ids).toHaveLength(2)
+            return ids
+          },
+          { timeout: 5000 }
+        )
+        for (const id of waveReplyIds) {
+          await vi.waitFor(() => expect(harness.replies.has(id)).toBe(true), { timeout: 5000 })
+          await harness.replies.get(id)
+        }
 
-        const text = replyTexts(turn2.assistant.id)
-        expect(text).toContain('Started promoted and batch tasks.')
-        expect(text).toContain('Handled first wave.')
-        expect(text).toContain('Handled second wave.')
+        expect(replyTexts(turn2.assistant.id)).toContain('Started promoted and batch tasks.')
+        expect(replyTexts(turn2.assistant.id)).not.toContain('Handled first wave.')
+        const waveTexts = waveReplyIds.map(replyTexts)
+        expect(waveTexts.some((text) => text.includes('Handled first wave.'))).toBe(true)
+        expect(waveTexts.some((text) => text.includes('Handled second wave.'))).toBe(true)
       } finally {
         step4Gate.resolve()
         await harness.cleanup()
@@ -628,7 +670,15 @@ describe.skipIf(process.platform === 'win32')(
 
         await writeFile(gate, 'go')
         await vi.waitFor(() => expect(step).toBe(4), { timeout: 8000 })
-        await harness.replies.get(assistant.id)
+        const wakeReplyId = await vi.waitFor(
+          () => {
+            const id = [...harness.replies.keys()].find((key) => key !== assistant.id)
+            expect(id).toBeDefined()
+            return id!
+          },
+          { timeout: 8000 }
+        )
+        await harness.replies.get(wakeReplyId)
 
         // Bash ran exactly ONCE (never restarted on model retry).
         const lines = (await readFile(runLog, 'utf8')).trim().split('\n')
@@ -639,7 +689,10 @@ describe.skipIf(process.platform === 'win32')(
         expect(retryNoticeMatches).toHaveLength(1)
 
         expect(replyTexts(assistant.id)).toContain('Launched retryable task.')
-        expect(replyTexts(assistant.id)).toContain('Recovered on retry.')
+        expect(replyTexts(assistant.id)).not.toContain('Recovered on retry.')
+        expect(replyTexts(wakeReplyId)).toContain('Recovered on retry.')
+        // The retry continues the same fresh reply instead of stacking another row per attempt.
+        expect(sessionRows().filter((m) => m.role === 'assistant')).toHaveLength(2)
         const exec = terminalService.list(terminalConversationId.parse(input.sessionId))[0]
         expect(tasks.getShellWakeupState(terminalConversationId.parse(input.sessionId), exec.id)).toBe('acknowledged')
       } finally {
@@ -746,8 +799,16 @@ describe.skipIf(process.platform === 'win32')(
 
         await writeFile(gateEligible, 'go')
         await vi.waitFor(() => expect(step).toBe(3), { timeout: 5000 })
-        await harness.replies.get(turn1.assistant.id)
-        expect(replyTexts(turn1.assistant.id)).toContain('Woke despite later disable.')
+        const wakeReplyId = await vi.waitFor(
+          () => {
+            const id = [...harness.replies.keys()].find((key) => key !== turn1.assistant.id)
+            expect(id).toBeDefined()
+            return id!
+          },
+          { timeout: 5000 }
+        )
+        await harness.replies.get(wakeReplyId)
+        expect(replyTexts(wakeReplyId)).toContain('Woke despite later disable.')
 
         // Now close & reconnect with shell_task_read disabled; launch a second background task, then re-enable.
         await harness.runtime.closeSession(input.sessionId)
@@ -851,12 +912,26 @@ describe.skipIf(process.platform === 'win32')(
         await harness.delivery.drainSessionQueues([input.sessionId])
         await new Promise((resolve) => setTimeout(resolve, 250))
 
-        // Completion was consumed once on turn 2's active request; no extra turn 3 spawned.
-        expect(step).toBe(3)
-        expect(capturedRequests[2]).toContain('[Automatic background Bash task completion event]')
+        // User turn 2 runs without claiming the pending completion; the completion then opens its own wake turn.
+        await vi.waitFor(() => expect(step).toBe(4), { timeout: 5000 })
+        const wakeReplyId = await vi.waitFor(
+          () => {
+            const id = sessionRows().find(
+              (m) => m.role === 'assistant' && m.id !== turn1.assistant.id && m.id !== turn2.assistant.id
+            )?.id
+            expect(id).toBeDefined()
+            return id!
+          },
+          { timeout: 5000 }
+        )
+        await vi.waitFor(() => expect(harness.replies.has(wakeReplyId)).toBe(true), { timeout: 5000 })
+        await harness.replies.get(wakeReplyId)
+
+        expect(capturedRequests[2]).not.toContain('[Automatic background Bash task completion event]')
+        expect(capturedRequests[3]).toContain('[Automatic background Bash task completion event]')
         expect(tasks.getShellWakeupState(convId, terminalService.list(convId)[0].id)).toBe('acknowledged')
         expect(sessionRows().filter((m) => m.role === 'user')).toHaveLength(2)
-        expect(sessionRows().filter((m) => m.role === 'assistant')).toHaveLength(2)
+        expect(sessionRows().filter((m) => m.role === 'assistant')).toHaveLength(3)
         expect(replyTexts(turn2.assistant.id)).toContain('Handled user turn with completion.')
       } finally {
         await harness.cleanup()
@@ -981,7 +1056,15 @@ describe.skipIf(process.platform === 'win32')(
         // Background process finishes while disconnected -> DeliveryService reopens owning runtime and resumes reply once.
         await writeFile(gate, 'go')
         await vi.waitFor(() => expect(step).toBe(3), { timeout: 8000 })
-        await harness.replies.get(assistant.id)
+        const wakeReplyId = await vi.waitFor(
+          () => {
+            const id = [...harness.replies.keys()].find((key) => key !== assistant.id)
+            expect(id).toBeDefined()
+            return id!
+          },
+          { timeout: 8000 }
+        )
+        await harness.replies.get(wakeReplyId)
 
         // Wait briefly to confirm no duplicate wakeups after reconnect.
         await new Promise((resolve) => setTimeout(resolve, 250))
@@ -989,9 +1072,10 @@ describe.skipIf(process.platform === 'win32')(
 
         const rows = sessionRows()
         expect(rows.filter((m) => m.role === 'user')).toHaveLength(1)
-        expect(rows.filter((m) => m.role === 'assistant')).toHaveLength(1)
+        expect(rows.filter((m) => m.role === 'assistant')).toHaveLength(2)
         expect(replyTexts(assistant.id)).toContain('Started before disconnect.')
-        expect(replyTexts(assistant.id)).toContain('Completed after reconnect.')
+        expect(replyTexts(assistant.id)).not.toContain('Completed after reconnect.')
+        expect(replyTexts(wakeReplyId)).toContain('Completed after reconnect.')
       } finally {
         await harness.cleanup()
       }

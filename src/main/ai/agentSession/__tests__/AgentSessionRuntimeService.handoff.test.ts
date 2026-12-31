@@ -138,8 +138,10 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
   runtimeDriverRegistry.register({
     type: 'pi-durable',
     validateSession: () => {},
+    supportsShellTaskContinuation: true,
     connect: async () => ({
       contextId: context.id,
+      durableThreadId: context.nativeThreadId as string,
       events: {
         async *[Symbol.asyncIterator]() {
           for await (const next of queue) {
@@ -173,6 +175,8 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
         queue.close()
       },
       reconcile: async () => 'current',
+      submitShellTaskContinuation: async () => ({ status: 'admitted' as const, nativeSubmissionId: 'native-sub-1' }),
+      lookupShellTaskContinuation: async () => ({ status: 'not_found' as const }),
       retainWhileIdle: true
     })
   })
@@ -463,6 +467,268 @@ it.each([false, true])(
     expect(f.sent).toEqual([f.user.id])
   }
 )
+
+it('opens a fresh reply at the branch tip for a shell task wake whose target reply already settled', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'SHELL_STARTED', ['shell-call'])
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  expect(f.service.isSessionBusy('root')).toBe(false)
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    sourceToolCallIds: ['shell-call'],
+    targetReplyId: f.replyB.id
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  const wakeReplyId = f.starts[0].request.messageId!
+  expect(wakeReplyId).not.toBe(f.replyB.id)
+  expect(
+    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, wakeReplyId)).get()?.parentId
+  ).toBe(f.replyB.id)
+  expect(dbh.db.select().from(agentSessionTable).get()?.activeNodeId).toBe(wakeReplyId)
+  const finishWake = f.open(f.starts[0])
+  await f.project('shell-summary', 'SHELL_FINISHED')
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await finishWake()
+  const text = (id: string) =>
+    messages
+      .getSessionMessage('root', id)
+      .data.parts?.filter((part) => part.type === 'text')
+      .map((part) => part.text)
+  expect(text(f.replyB.id)).toEqual(['SHELL_STARTED'])
+  expect(text(wakeReplyId)).toEqual(['SHELL_FINISHED'])
+  expect(messages.getSessionMessage('root', wakeReplyId).messageSnapshot).toEqual(snapshot)
+  expect(f.sent).toEqual([f.user.id])
+  expect(f.service.isSessionBusy('root')).toBe(false)
+})
+
+it('reuses the fresh completion reply when the same shell submission retries', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'SHELL_STARTED', ['shell-call'])
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  // The dispatcher admitted this shell wake submission; the first attempt opens a fresh reply.
+  f.service['shellWakeSubmissions'].set(
+    `root
+${f.replyB.id}`,
+    'sub-1'
+  )
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    sourceToolCallIds: ['shell-call'],
+    targetReplyId: f.replyB.id
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  const wakeReplyId = f.starts[0].request.messageId!
+  expect(wakeReplyId).not.toBe(f.replyB.id)
+  const finishWake = f.open(f.starts[0])
+  await f.project('shell-summary', 'SHELL_FINISHED')
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await finishWake()
+  // The retry of the same submission continues that reply rather than stacking a second row.
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    sourceToolCallIds: ['shell-call'],
+    targetReplyId: f.replyB.id
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(2))
+  expect(f.starts[1].request.messageId).toBe(wakeReplyId)
+  const children = dbh.db
+    .select()
+    .from(agentSessionMessageTable)
+    .all()
+    .filter((row) => row.parentId === f.replyB.id)
+  expect(children.map((row) => row.id)).toEqual([wakeReplyId])
+  const finishRetry = f.open(f.starts[1])
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await finishRetry()
+  expect(f.service.isSessionBusy('root')).toBe(false)
+})
+
+it('carries the completed tasks into the wake reply origin resolved by submission', async () => {
+  const cacheStore = new Map<string, unknown>()
+  MockApplicationUtils.setService('CacheService', {
+    getShared: (key: string) => cacheStore.get(key),
+    setShared: (key: string, value: unknown) => cacheStore.set(key, value),
+    deleteShared: (key: string) => cacheStore.delete(key)
+  })
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'SHELL_STARTED', ['shell-call'])
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  // The dispatcher recorded the completed tasks before awaiting native admission.
+  f.service['shellWakeSubmissions'].set(
+    `root
+${f.replyB.id}`,
+    'sub-1'
+  )
+  f.service['shellWakeTasks'].set(
+    `root
+sub-1`,
+    [{ executionId: 'exec-1', exitCode: 0, stopReason: 'root_exited', cleanup: 'confirmed' }]
+  )
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    sourceToolCallIds: ['shell-call'],
+    targetReplyId: f.replyB.id
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  const wakeReplyId = f.starts[0].request.messageId!
+  const finishWake = f.open(f.starts[0])
+  await f.project('shell-summary', 'SHELL_FINISHED')
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await finishWake()
+  expect(cacheStore.get(`agent.session.turn_origin.root.${wakeReplyId}`)).toEqual({
+    kind: 'background-work',
+    tasks: [{ executionId: 'exec-1', exitCode: 0, stopReason: 'root_exited', cleanup: 'confirmed' }]
+  })
+})
+
+it('records the bounded command each completed task ran, for the divider', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  // The background shell call lived in an earlier assistant reply on the branch.
+  messages.saveMessage({
+    sessionId: 'root',
+    parentId: f.user.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: snapshot,
+      data: {
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'bash',
+            toolCallId: 'shell-call',
+            state: 'output-available',
+            input: { command: 'sleep 60;\n  echo   E2E_BG_OK', run_in_background: true },
+            output: 'started'
+          }
+        ]
+      }
+    }
+  })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  const nativeThreadId = f.context.nativeThreadId as string
+  const result = await f.service.admitShellTaskContinuation({
+    token: { conversationId: 'root', route: 'idle', batchId: 'batch-1', attempt: 1, nonce: 'nonce-1' },
+    owner: { sessionId: 'root', contextId: f.context.id, nativeThreadId, replyId: f.replyB.id },
+    batchId: 'batch-1',
+    submissionId: 'shell-task:batch-1',
+    attempt: 1,
+    maxAttempts: 3,
+    tasks: [
+      {
+        executionId: 'exec-1',
+        toolCallId: 'shell-call',
+        outputCursor: 0,
+        stopReason: 'root_exited',
+        cleanup: 'confirmed',
+        process: { kind: 'exited', exitCode: 0, signal: null }
+      }
+    ]
+  } as never)
+
+  expect(result.status).toBe('admitted')
+  expect(f.service['shellWakeTasks'].get('root\nshell-task:batch-1')).toEqual([
+    expect.objectContaining({
+      executionId: 'exec-1',
+      toolCallId: 'shell-call',
+      command: 'sleep 60; echo E2E_BG_OK',
+      exitCode: 0,
+      stopReason: 'root_exited',
+      cleanup: 'confirmed'
+    })
+  ])
+})
+
+it('prefers the command recorded on the claim task when the transcript only holds a wrapper', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  const nativeThreadId = f.context.nativeThreadId as string
+  const result = await f.service.admitShellTaskContinuation({
+    token: { conversationId: 'root', route: 'idle', batchId: 'batch-2', attempt: 1, nonce: 'nonce-2' },
+    owner: { sessionId: 'root', contextId: f.context.id, nativeThreadId, replyId: f.replyB.id },
+    batchId: 'batch-2',
+    submissionId: 'shell-task:batch-2',
+    attempt: 1,
+    maxAttempts: 3,
+    tasks: [
+      {
+        executionId: 'exec-2',
+        // A codemode-wrapped bash call: no bash part with this id exists in the transcript.
+        toolCallId: 'call-wrapped-nowhere',
+        command: 'sleep 30;\n  echo  CODEX',
+        outputCursor: 0,
+        stopReason: 'root_exited',
+        cleanup: 'confirmed',
+        process: { kind: 'exited', exitCode: 0, signal: null }
+      }
+    ]
+  } as never)
+
+  expect(result.status).toBe('admitted')
+  expect(f.service['shellWakeTasks'].get('root\nshell-task:batch-2')).toEqual([
+    expect.objectContaining({
+      executionId: 'exec-2',
+      toolCallId: 'call-wrapped-nowhere',
+      command: 'sleep 30; echo CODEX'
+    })
+  ])
+})
+
+it('does not adopt an unrelated failed assistant reply as a shell wake retry', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'SHELL_STARTED', ['shell-call'])
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  // An unrelated failed reply sits at the branch tip, but no submission binds it to this wake.
+  const unrelated = messages.saveMessage({
+    sessionId: 'root',
+    parentId: f.replyB.id,
+    message: { role: 'assistant', status: 'error', data: { parts: [] }, messageSnapshot: snapshot }
+  })
+  messages.selectBranch('root', unrelated.id)
+  f.service['entries'].get('root')!.branchHead = unrelated.id
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    sourceToolCallIds: ['shell-call'],
+    targetReplyId: f.replyB.id
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  expect(f.starts[0].request.messageId).not.toBe(unrelated.id)
+  expect(f.starts[0].request.messageId).not.toBe(f.replyB.id)
+})
 
 it.each(['before-admission', 'after-admission'] as const)(
   'keeps two user replies across a background notification %s without inserting a third reply',
@@ -1162,6 +1428,45 @@ it('restores a reply from its bound input before any projection checkpoint exist
   expect(messages.getSessionMessage('root', nextReply.id).data.parts).toEqual(
     expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'NEXT_OUTPUT' })])
   )
+})
+
+it('treats a reply recovered for a user input as that input’s own turn, not background work', async () => {
+  const cacheStore = new Map<string, unknown>()
+  MockApplicationUtils.setService('CacheService', {
+    getShared: (key: string) => cacheStore.get(key),
+    setShared: (key: string, value: unknown) => cacheStore.set(key, value),
+    deleteShared: (key: string) => cacheStore.delete(key)
+  })
+  const f = await fixture({ recovery: true })
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ inputContextId: f.context.id })
+    .where(eq(agentSessionMessageTable.id, f.user.id))
+    .run()
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ parentId: f.user.id })
+    .where(eq(agentSessionMessageTable.id, f.replyB.id))
+    .run()
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    recoveredInputId: f.user.id
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  expect(f.starts[0].request.messageId).toBe(f.replyB.id)
+  expect(cacheStore.has(`agent.session.turn_origin.root.${f.replyB.id}`)).toBe(false)
+  const finish = f.open(f.starts[0])
+  await f.project('recovered-native-answer', 'RECOVERED_OUTPUT')
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await finish()
+  expect(messages.getSessionMessage('root', f.replyB.id).data.parts).toEqual(
+    expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'RECOVERED_OUTPUT' })])
+  )
+  expect(f.sent).toEqual([])
+  expect(f.service.isSessionBusy('root')).toBe(false)
 })
 
 it('opens a distinct Run for an accepted input placed after native completion without resending it', async () => {

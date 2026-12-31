@@ -319,7 +319,12 @@ export async function prepareDurableDesktop(
                 data && typeof data === 'object' && !Array.isArray(data) && typeof data.submissionId === 'string'
                   ? terminalTools.findIdleClaimBySubmission(data.submissionId)
                   : undefined
-              const active = terminalTools.claimActiveCompletions(String(api.conversationId))
+              // Pending background-wake completions are NOT claimed during an active turn: every
+              // background-task completion must start its own background-work turn (divider).
+              // Passive completions (no wakeup / cancelled / exhausted) still report in-turn.
+              const active = terminalTools.claimActiveCompletions(String(api.conversationId), {
+                excludeWakeupPending: true
+              })
               if (!idle && !active) return
               const onAbort = () => settle(api.taskId)
               context.abortSignal?.addEventListener('abort', onAbort, { once: true })
@@ -329,12 +334,18 @@ export async function prepareDurableDesktop(
                 cleanupAbort: () => context.abortSignal?.removeEventListener('abort', onAbort)
               })
               const items = [...(idle?.tasks ?? []), ...(active?.tasks ?? [])]
-              return {
-                messages: [
-                  ...request.messages,
-                  { role: 'system' as const, content: formatShellTaskCompletionNotice(items), timestamp: Date.now() }
-                ]
+              // Deliver the notice as a trailing user-role runtime message: pi-ai collapses non-leading
+              // system messages into the leading system prompt for providers without mid-conversation
+              // system support (openai-completions), so a tail `system` notice never reaches the model
+              // at the conversation end where it would be answered. The marker distinguishes this
+              // runtime-only notice from a genuine user message with the same text.
+              const notice = {
+                role: 'user' as const,
+                content: formatShellTaskCompletionNotice(items),
+                timestamp: Date.now(),
+                cherryRuntimeNotice: 'shell-task-completion' as const
               }
+              return { messages: [...request.messages, notice] }
             },
             afterResponse(message, api) {
               settle(api.taskId, ['stop', 'length', 'toolUse'].includes(message.stopReason))

@@ -27,7 +27,13 @@ import {
   saveCompletedMessagePartsWithDeferredToolMedia,
   saveMessageWithDeferredToolMedia
 } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
-import { type IdleShellWakeupClaim, type ShellWakeupOwner } from '@main/ai/agentSession/shellCompletion'
+import {
+  type IdleShellWakeupClaim,
+  type ShellCompletionItem,
+  type ShellWakeupOwner,
+  summarizeShellCommand,
+  toolCallCommand
+} from '@main/ai/agentSession/shellCompletion'
 import {
   createToolMediaBackfillJobHandler,
   enqueueToolMediaBackfill,
@@ -99,7 +105,11 @@ import {
   extractAgentSessionId,
   isAgentSessionTopic
 } from '@shared/ai/agentSessionTopic'
-import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY, type AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
+import {
+  AGENT_SESSION_TURN_ORIGIN_CACHE_KEY,
+  type AutonomousTurnOrigin,
+  type BackgroundWorkTask
+} from '@shared/ai/agentSessionTurnOrigin'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { getProviderModelId, type ExecutionId } from '@shared/ai/executionIdentity'
 import {
@@ -235,6 +245,7 @@ import {
   isAgentSessionRuntimeAwaitingBackground,
   isAgentSessionRuntimeBusy,
   isAgentSessionRuntimeCompacting,
+  isAgentSessionRuntimeIdleBehindQueuedTurns,
   isAgentSessionRuntimeTransitioning,
   isAgentSessionRuntimeTurnAdmitted,
   isAgentSessionRuntimeTurnLive,
@@ -267,6 +278,8 @@ const logger = loggerService.withContext('AgentSessionRuntimeService')
 const MAX_SAME_TARGET_CONNECT_ATTEMPTS = 3
 const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
 const CONTEXT_USAGE_REFRESH_THROTTLE_MS = 3_000
+/** Re-check interval while a queued follow-up launch is parked behind a pending shell-task wake. */
+const PARKED_QUEUED_LAUNCH_CHECK_MS = 1_000
 /** Stream abort reasons that mean the user stopped the work, as opposed to teardown. */
 const USER_STOP_REASONS: ReadonlySet<unknown> = new Set(['user-requested', 'remote-cancel'])
 type NativeInputState = Extract<AgentRuntimeEvent, { type: 'input-state' }>['input']
@@ -433,6 +446,8 @@ type AgentSessionRun = {
   trustedNotifyChannels?: readonly NotifyChannel[]
   /** A background run continued this reply after its input ended; Stop then ends that run, not the input. */
   continuedInBackground?: boolean
+  /** A shell task wake opened this reply as a new message instead of continuing an existing one. */
+  newBackgroundReply?: boolean
 }
 
 type QueuedAgentSessionInput = {
@@ -756,6 +771,12 @@ export class AgentSessionRuntimeService extends BaseService {
     this._onLocalSessionUpdated.event
   private runtimeActivity?: Disposable
   private readonly entries = new Map<string, AgentSessionRuntimeEntry>()
+  /** Shell wake submissions → the fresh reply opened for them, so a retry continues that reply. */
+  private readonly shellWakeReplies = new Map<string, string>()
+  /** Latest admitted shell wake submission per target reply, so the runtime-started event resolves its submission. */
+  private readonly shellWakeSubmissions = new Map<string, string>()
+  /** Completed tasks per shell wake submission, recorded before admission so both start paths can show them. */
+  private readonly shellWakeTasks = new Map<string, BackgroundWorkTask[]>()
   private readonly closingSessions = new Map<
     string,
     { promise: Promise<void>; resumeToken?: string; branchHead?: string; entry?: AgentSessionRuntimeEntry }
@@ -1401,11 +1422,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const validated = this.validateShellTaskOwner(owner)
     if (!validated.valid) return { status: 'invalid_owner' }
     const existingEntry = this.entries.get(owner.sessionId)
-    if (
-      existingEntry?.closing ||
-      existingEntry?.stopping ||
-      this.getSessionBusyState(owner.sessionId, { scope: 'foreground' }).busy
-    ) {
+    if (existingEntry?.closing || existingEntry?.stopping || this.isShellWakeBlocked(owner.sessionId)) {
       return { status: 'busy' }
     }
     let connection: AgentRuntimeConnection | undefined
@@ -1414,7 +1431,7 @@ export class AgentSessionRuntimeService extends BaseService {
       const savedReplyModel = rawReplyModel && isUniqueModelId(rawReplyModel) ? rawReplyModel : undefined
       connection = await this.ensureSessionConnection(owner.sessionId, validated.context, savedReplyModel)
     } catch (error) {
-      if (this.getSessionBusyState(owner.sessionId, { scope: 'foreground' }).busy) return { status: 'busy' }
+      if (this.isShellWakeBlocked(owner.sessionId)) return { status: 'busy' }
       return { status: 'failed', reason: error instanceof Error ? error.message : String(error) }
     }
     if (!connection?.submitShellTaskContinuation) return { status: 'failed', reason: 'runtime_unavailable' }
@@ -1433,12 +1450,21 @@ export class AgentSessionRuntimeService extends BaseService {
       entry.stopping ||
       this.isShuttingDown ||
       this.isWriteQuiesced ||
-      this.getSessionBusyState(owner.sessionId, { scope: 'foreground' }).busy
+      this.isShellWakeBlocked(owner.sessionId)
     ) {
       return { status: 'busy' }
     }
 
     const toolCallIds = claim.tasks.flatMap((task) => (task.toolCallId ? [task.toolCallId] : []))
+    // Record before awaiting: the runtime may emit its `autonomous-turn-state started` event while the
+    // submission is still in flight, and that path resolves the submission from this map.
+    this.shellWakeSubmissions.set(shellWakeKey(owner.sessionId, owner.replyId), claim.submissionId)
+    this.shellWakeTasks.set(
+      shellWakeKey(owner.sessionId, claim.submissionId),
+      claim.tasks.map((task) =>
+        backgroundWorkTask(task, this.shellTaskCommand(entry, owner.contextId, task.toolCallId))
+      )
+    )
     const result = await connection.submitShellTaskContinuation({
       submissionId: claim.submissionId,
       batchId: claim.batchId,
@@ -1454,11 +1480,16 @@ export class AgentSessionRuntimeService extends BaseService {
       !entry.closing &&
       entry.runtimeState.execution.kind === 'idle'
     ) {
-      this.startBackgroundContinuationTurn(entry, connection, {
-        origin: { kind: 'background-work' },
-        targetReplyId: owner.replyId,
-        sourceToolCallIds: toolCallIds
-      })
+      this.startBackgroundContinuationTurn(
+        entry,
+        connection,
+        {
+          origin: { kind: 'background-work' },
+          targetReplyId: owner.replyId,
+          sourceToolCallIds: toolCallIds
+        },
+        claim.submissionId
+      )
     }
     return result
   }
@@ -5397,16 +5428,10 @@ export class AgentSessionRuntimeService extends BaseService {
     event: Pick<
       Extract<AgentRuntimeEvent, { type: 'autonomous-turn-state'; state: 'started' }>,
       'origin' | 'interactive' | 'sourceToolCallIds' | 'targetReplyId' | 'recoveredInputId'
-    >
+    >,
+    submissionId?: string
   ): void {
     const source = this.currentTurn(entry)
-    const background = event.origin.kind === 'background-work'
-    const projection = background
-      ? connection?.contextId
-        ? this.rootProjection(entry, connection.contextId)
-        : source?.projection
-      : undefined
-    const owners = new Set(event.sourceToolCallIds?.map((call) => projection?.toolCallMessageId(call)))
     const sourceReply = source && getAgentSessionRuntimeReply(entry.runtimeState, source)
     const recoveredReply = event.recoveredInputId
       ? agentSessionMessageService.replyTo(entry.sessionId, event.recoveredInputId)?.id
@@ -5418,6 +5443,17 @@ export class AgentSessionRuntimeService extends BaseService {
       this.startPlacedInputs(entry, [event.recoveredInputId], connection, true)
     )
       return
+    // A resumed input that already owns a reply is that reply's own turn. Runtimes report every autonomous
+    // start that is not a goal round as `background-work`; answering a recovered user message is not one.
+    const resumedInputReply = event.recoveredInputId ? recoveredReply : undefined
+    const background = event.origin.kind === 'background-work' && resumedInputReply === undefined
+    const projection =
+      background || resumedInputReply
+        ? connection?.contextId
+          ? this.rootProjection(entry, connection.contextId)
+          : source?.projection
+        : undefined
+    const owners = new Set(event.sourceToolCallIds?.map((call) => projection?.toolCallMessageId(call)))
     const explicitReply =
       event.targetReplyId && agentSessionMessageService.hasSessionMessage(entry.sessionId, event.targetReplyId)
         ? event.targetReplyId
@@ -5432,18 +5468,40 @@ export class AgentSessionRuntimeService extends BaseService {
               source?.runId)
             : source.runId))
         : undefined)
+    const wakeSubmissionId =
+      submissionId ??
+      (event.targetReplyId
+        ? this.shellWakeSubmissions.get(shellWakeKey(entry.sessionId, event.targetReplyId))
+        : undefined)
+    const priorWakeReply = wakeSubmissionId
+      ? this.shellWakeReplies.get(shellWakeKey(entry.sessionId, wakeSubmissionId))
+      : undefined
+    // Both start paths (the runtime's autonomous-start event delivered during admission, and the direct one
+    // after it) look the completed tasks up by submission, so the divider keeps its details either way.
+    const wakeTasks = background
+      ? ((event.origin.kind === 'background-work' ? event.origin.tasks : undefined) ??
+        (wakeSubmissionId ? this.shellWakeTasks.get(shellWakeKey(entry.sessionId, wakeSubmissionId)) : undefined))
+      : undefined
+    // A retried shell wake reuses the fresh reply its previous attempt opened (same submission)
+    // instead of stacking another row. The binding is by submission id, so an unrelated failed
+    // assistant reply is never adopted as a completion attempt.
+    const retryReplyId =
+      background &&
+      explicitReply !== undefined &&
+      assistantMessageId === explicitReply &&
+      priorWakeReply !== undefined &&
+      agentSessionMessageService.hasSessionMessage(entry.sessionId, priorWakeReply)
+        ? priorWakeReply
+        : undefined
+    const replyId = retryReplyId ?? assistantMessageId
     if (background) {
-      if (!assistantMessageId) {
+      if (!replyId) {
         logger.warn('Background generation has no existing reply', { sessionId: entry.sessionId })
         return
       }
       const current = getAgentSessionRuntimeNativeTurn(entry.runtimeState)
       const reply = current && getAgentSessionRuntimeReply(entry.runtimeState, current)
-      if (
-        current?.runId === assistantMessageId &&
-        reply &&
-        ['open', 'attaching', 'unopened'].includes(reply.delivery.kind)
-      ) {
+      if (current?.runId === replyId && reply && ['open', 'attaching', 'unopened'].includes(reply.delivery.kind)) {
         current.continuedInBackground = true
         this.applyRuntimeStateEvent(entry, { type: 'background-reply-resumed' })
         return
@@ -5451,6 +5509,10 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     if (entry.runtimeState.execution.kind === 'run-handoff' || entry.runtimeState.execution.kind === 'autonomous-turn')
       return
+    // A shell task wake that names its source reply (`targetReplyId`) but finds it already settled opens
+    // a fresh reply, so the completed background work lands as a new message at the bottom of the chat
+    // instead of appending to an old reply the user may have scrolled far away from.
+    const freshReply = background && explicitReply !== undefined && replyId === explicitReply
     const recoveredInput = event.recoveredInputId
     const interactiveGoal =
       event.origin.kind === 'goal-round' &&
@@ -5464,8 +5526,8 @@ export class AgentSessionRuntimeService extends BaseService {
           !interactiveGoal &&
           this.getInteractionState(entry.sessionId).userResponse === 'unavailable')
     const saved =
-      assistantMessageId && assistantMessageId !== source?.runId
-        ? agentSessionMessageService.getSessionMessage(entry.sessionId, assistantMessageId)
+      replyId && replyId !== source?.runId
+        ? agentSessionMessageService.getSessionMessage(entry.sessionId, replyId)
         : undefined
     const modelId = saved?.modelId ? UniqueModelIdSchema.parse(saved.modelId) : (source?.modelId ?? entry.modelId)
     const turn = createSessionRun({
@@ -5480,10 +5542,23 @@ export class AgentSessionRuntimeService extends BaseService {
         ? (saved?.messageSnapshot ?? source?.messageSnapshot ?? entry.messageSnapshot)
         : entry.messageSnapshot,
       headless,
-      origin: event.origin,
-      ...(background ? { runId: assistantMessageId } : {})
+      origin:
+        resumedInputReply === undefined
+          ? background && wakeTasks?.length
+            ? { kind: 'background-work' as const, tasks: wakeTasks }
+            : event.origin
+          : undefined,
+      ...(resumedInputReply !== undefined
+        ? { runId: resumedInputReply }
+        : background && !freshReply
+          ? { runId: replyId }
+          : {}),
+      ...(freshReply ? { newBackgroundReply: true } : {})
     })
-    if (background) turn.projection = projection
+    if (freshReply && wakeSubmissionId) {
+      this.shellWakeReplies.set(shellWakeKey(entry.sessionId, wakeSubmissionId), turn.runId)
+    }
+    if (background || resumedInputReply) turn.projection = projection
     this.clearIdleTimer(entry)
     void this.notifyTurnBefore(entry, turn, 'already-running')
     this.applyRuntimeStateEvent(entry, {
@@ -6019,6 +6094,27 @@ export class AgentSessionRuntimeService extends BaseService {
     return projection
   }
 
+  /** The bounded command text a completed background shell task ran, for the divider the user opens. */
+  private shellTaskCommand(
+    entry: AgentSessionRuntimeEntry,
+    contextId: string,
+    toolCallId: string | undefined
+  ): string | undefined {
+    if (!toolCallId) return undefined
+    try {
+      const messageId =
+        this.rootProjection(entry, contextId).toolCallMessageId(toolCallId) ??
+        agentSessionMessageService.findStoredToolOwners(entry.sessionId, toolCallId)[0]?.messageId
+      if (!messageId) return undefined
+      const parts = agentSessionMessageService
+        .getStoredMessageParts(entry.sessionId, messageId)
+        .map((part) => part.payload)
+      return toolCallCommand(parts, toolCallId)
+    } catch {
+      return undefined
+    }
+  }
+
   private unsettledReply(entry: AgentSessionRuntimeEntry, inputId: string): string | undefined {
     if (entry.stopping?.input?.ids.includes(inputId)) return entry.stopping.input.replyId
     const reply = agentSessionMessageService.replyTo(entry.sessionId, inputId)
@@ -6240,6 +6336,16 @@ export class AgentSessionRuntimeService extends BaseService {
           resolve()
           return
         }
+        if (target.kind === 'queued-turn' && this.hasPendingShellWakeup(entry.sessionId)) {
+          // A pending background-task wake jumps ahead of queued user follow-ups: park the queued
+          // launch (launch-suppressed) and let the delivery idle work start the wake turn first.
+          this.applyRuntimeStateEvent(entry, { type: 'launch-suppressed', target })
+          this.scheduleParkedQueuedLaunchCheck(entry, target)
+          if (this.inFlightTurnStarts.get(entry) === launch) this.inFlightTurnStarts.delete(entry)
+          resolve()
+          this.kickShellWakeDelivery(entry.sessionId)
+          return
+        }
         this.applyRuntimeStateEvent(entry, { type: 'launch-started', target })
         const run = target.kind === 'queued-turn' ? this.startNextTurn(entry) : this.prepareReply(entry, target.turn)
         void run
@@ -6254,6 +6360,66 @@ export class AgentSessionRuntimeService extends BaseService {
       })
     })
     this.inFlightTurnStarts.set(entry, launch)
+  }
+
+  /** Whether the session still has a shell-task wake waiting to be delivered for this session. */
+  private hasPendingShellWakeup(sessionId: string): boolean {
+    try {
+      const tasks = application.get('AgentTaskNotificationService')
+      const conversationId = terminalConversationId.parse(sessionId)
+      return (
+        tasks.peekNextShellWakeupOwner(conversationId) !== undefined ||
+        tasks.nextShellWakeupRetryDelayMs(conversationId) !== undefined ||
+        tasks.listInFlightIdleShellClaims(conversationId).length > 0
+      )
+    } catch {
+      return false
+    }
+  }
+
+  private kickShellWakeDelivery(sessionId: string): void {
+    try {
+      application.get('AgentSessionDeliveryService').kick(sessionId)
+    } catch {
+      // Delivery service unavailable during teardown; the periodic sweep retries.
+    }
+  }
+
+  /** Poll while a queued follow-up launch is parked behind a pending shell-task wake: resume it
+   *  once no wake is pending (wake turn finished, or the wake was dropped/exhausted). */
+  private scheduleParkedQueuedLaunchCheck(
+    entry: AgentSessionRuntimeEntry,
+    target: AgentSessionRuntimeLaunchTarget<AgentSessionRun>
+  ): void {
+    const timer = setTimeout(() => {
+      if (!this.isCurrentEntry(entry) || entry.closing) return
+      const launch = entry.runtimeState.launch
+      if (launch.kind !== 'suppressed' || launch.target !== target) return
+      if (entry.runtimeState.execution.kind !== 'idle' || this.hasPendingShellWakeup(entry.sessionId)) {
+        this.scheduleParkedQueuedLaunchCheck(entry, target)
+        return
+      }
+      this.applyRuntimeStateEvent(entry, { type: 'launch-resumed' })
+    }, PARKED_QUEUED_LAUNCH_CHECK_MS)
+    timer.unref?.()
+  }
+
+  /** Idle apart from queued follow-ups parked behind a pending background-task wake. */
+  private isOnlyQueuedTurnsParked(sessionId: string): boolean {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.closing || entry.stopping || entry.slashCommandRequestId) return false
+    if (this.forks.edits.has(sessionId) || this.workspaceChanges.has(sessionId)) return false
+    return isAgentSessionRuntimeIdleBehindQueuedTurns(entry.runtimeState)
+  }
+
+  private shellWakeBusy(sessionId: string): boolean {
+    if (this.isOnlyQueuedTurnsParked(sessionId)) return false
+    return this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy
+  }
+
+  /** Whether a shell-task wake must wait right now. Queued follow-ups parked behind the wake do not block it. */
+  isShellWakeBlocked(sessionId: string): boolean {
+    return this.shellWakeBusy(sessionId)
   }
 
   private async startNextTurn(entry: AgentSessionRuntimeEntry): Promise<void> {
@@ -6350,7 +6516,7 @@ export class AgentSessionRuntimeService extends BaseService {
     )
     agentSessionMessageService.linkReply(entry.sessionId, turn.taskIds, turn.runId)
     this.attachPendingRunCheckpoints(entry, turn)
-    if (!background) entry.branchHead = turn.runId
+    if (!background || turn.newBackgroundReply) entry.branchHead = turn.runId
     if (turn.origin)
       application
         .get('CacheService')
@@ -7359,6 +7525,11 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 }
 
+function shellWakeKey(sessionId: string, id: string): string {
+  return `${sessionId}
+${id}`
+}
+
 function isAbortError(error: unknown): boolean {
   return !!error && typeof error === 'object' && 'name' in error && error.name === 'AbortError'
 }
@@ -7460,6 +7631,33 @@ function runInputOutcome(inputs: readonly NativeInputState[]): NativeInputState 
     inputs.find((input) => input.outcome === 'aborted') ??
     inputs[0]
   )
+}
+
+/** The summary the background-work divider shows when it is expanded. */
+function backgroundWorkTask(task: ShellCompletionItem, command?: string): BackgroundWorkTask {
+  const process = task.process
+  // The transcript lookup misses codemode-wrapped calls (the recorded part is the wrapper), so the
+  // command recorded at launch is the fallback.
+  const text = command ?? (task.command ? summarizeShellCommand(task.command) : undefined)
+  const durationMs =
+    task.startedAt !== undefined && task.completedAt !== undefined
+      ? Math.max(0, task.completedAt - task.startedAt)
+      : undefined
+  return {
+    executionId: task.executionId,
+    ...(task.toolCallId ? { toolCallId: task.toolCallId } : {}),
+    ...(text ? { command: text } : {}),
+    ...(task.cwd ? { cwd: task.cwd } : {}),
+    ...(task.startedAt !== undefined ? { startedAt: task.startedAt } : {}),
+    ...(task.completedAt !== undefined ? { completedAt: task.completedAt } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(task.outputTail ? { outputTail: task.outputTail } : {}),
+    ...(process.kind === 'exited'
+      ? { exitCode: process.exitCode, ...(process.signal !== null ? { signal: process.signal } : {}) }
+      : { processKind: process.kind }),
+    ...(task.stopReason ? { stopReason: task.stopReason } : {}),
+    cleanup: task.cleanup
+  }
 }
 
 function createSessionRun(

@@ -2,6 +2,7 @@ import type { RelayEndpoint } from '@cherrystudio/remote-protocol'
 import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups'
 import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
+import type { AgentSessionPendingShellWakeups } from '@shared/ai/agentSessionShellWakeups'
 import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
 import type { LocalAgentPreset, LocalAgentSessionOverrides } from '@shared/ai/localAgent'
 import type {
@@ -388,6 +389,7 @@ export type SharedCacheSchema = {
   'agent.session.context_usage.${sessionId}': CacheValueTypes.CacheAgentSessionContextUsage
   'agent.session.slash_commands.${sessionId}': CacheValueTypes.CacheAgentSessionSlashCommands
   'agent.session.background_tasks.${sessionId}': CacheValueTypes.CacheAgentSessionBackgroundTasks
+  'agent.session.shell_wakeups.${sessionId}': AgentSessionPendingShellWakeups
   'agent.session.task_events.${sessionId}': CacheValueTypes.CacheAgentSessionTaskEvents
   'agent.session.turn_origin.${sessionId}.${messageId}': CacheValueTypes.CacheAgentSessionTurnOrigin
   'message.context.compacting.${messageId}': boolean
@@ -495,6 +497,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'agent.session.context_usage.${sessionId}': null,
   'agent.session.slash_commands.${sessionId}': null,
   'agent.session.background_tasks.${sessionId}': [],
+  'agent.session.shell_wakeups.${sessionId}': [],
   'agent.session.task_events.${sessionId}': {},
   'agent.session.turn_origin.${sessionId}.${messageId}': null,
   'message.context.compacting.${messageId}': false,

@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { LoaderCircle, Target } from 'lucide-react'
+import { LoaderCircle, Target, Terminal } from 'lucide-react'
 import type { FC } from 'react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -10,6 +10,7 @@ import { useTimer } from '@renderer/hooks/useTimer'
 import { scrollIntoView } from '@renderer/utils/dom'
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
 import { classNames, cn } from '@renderer/utils/style'
+import type { BackgroundWorkTask } from '@shared/ai/agentSessionTurnOrigin'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
 import { getScheduledRunReportPart } from '@shared/data/types/uiParts'
@@ -17,6 +18,7 @@ import { getScheduledRunReportPart } from '@shared/data/types/uiParts'
 import CompactionAnchorBlock from '../blocks/CompactionAnchorBlock'
 import { extractMessagePreview, IncomingAgentMessage } from '../blocks/IncomingAgentMessage'
 import { McpWakeupMessageCard, parseMcpWakeupMessage } from '../blocks/McpWakeupMessageCard'
+import { MessageDisclosure } from '../blocks/MessageDisclosure'
 import MessageImageBlock from '../blocks/MessageImageBlock'
 import { MessagePartsScopeProvider, useMessageParts } from '../blocks/MessagePartsContext'
 import { getHoistedAttachments } from '../blocks/MessagePartsRenderer'
@@ -393,6 +395,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         tabIndex={showContextMenu ? 0 : undefined}
         ref={messageContainerRef}
         onClickCapture={handleMessageSelectClick}>
+        {isAssistantMessage && message.turnOrigin?.kind === 'background-work' && (
+          <BackgroundWorkDivider message={message} />
+        )}
         {mcpWakeup ? (
           <div className="flex w-full flex-col items-center">
             <McpWakeupMessageCard id={message.id} wakeup={mcpWakeup} />
@@ -473,6 +478,173 @@ const GoalRoundLabel: FC<{ round: number }> = ({ round }) => {
       <Target aria-hidden="true" className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{t('agent.session_turn_origin.goal_round', { round })}</span>
     </div>
+  )
+}
+
+const SIGNAL_NAMES: Record<number, string> = {
+  1: 'SIGHUP',
+  2: 'SIGINT',
+  3: 'SIGQUIT',
+  6: 'SIGABRT',
+  9: 'SIGKILL',
+  13: 'SIGPIPE',
+  15: 'SIGTERM'
+}
+
+function signalLabel(signal: number): string {
+  return SIGNAL_NAMES[signal] ?? String(signal)
+}
+
+/** Turns a task's exit code or stop reason into a short outcome phrase for the divider's detail list. */
+function backgroundTaskOutcome(task: BackgroundWorkTask): { key: string; code?: number; signal?: string } | undefined {
+  if (task.processKind === 'lost') return { key: 'agent.background_work.process_lost' }
+  if (task.processKind) return undefined
+  if (task.stopReason === 'deadline') return { key: 'agent.background_work.timed_out' }
+  if (task.stopReason && task.stopReason !== 'root_exited') return { key: 'agent.background_work.stopped' }
+  if (typeof task.exitCode === 'number')
+    return task.exitCode === 0
+      ? { key: 'agent.background_work.exit_success', code: 0 }
+      : { key: 'agent.background_work.exit_failure', code: task.exitCode }
+  if (typeof task.signal === 'number' && task.signal > 0)
+    return { key: 'agent.background_work.signaled', signal: signalLabel(task.signal) }
+  return undefined
+}
+
+function formatTaskDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000))
+  if (total < 60) return `${total}s`
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`
+}
+
+function formatTaskClock(ts: number): string {
+  const d = new Date(ts)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** Shortens an absolute path to its last two segments, keeping the platform's separator. */
+function shortTaskPath(path: string): string {
+  const sep = path.includes('\\') ? '\\' : '/'
+  const parts = path.split(/[\\/]+/).filter(Boolean)
+  if (parts.length <= 2) return path
+  return `…${sep}${parts.slice(-2).join(sep)}`
+}
+
+/**
+ * Timeline divider above a reply that answers a background task completion — the same dashed-anchor
+ * layout as the cross-session delivery line, so the wake-up reply reads as a new turn.
+ */
+const BackgroundWorkDivider: FC<{ message: MessageListItem }> = ({ message }) => {
+  const { t } = useTranslation()
+  const [copiedTask, setCopiedTask] = useState<string | null>(null)
+  const tasks = message.turnOrigin?.kind === 'background-work' ? message.turnOrigin.tasks : undefined
+  const label =
+    tasks && tasks.length > 1
+      ? t('agent.session_turn_origin.background_work_many', { count: tasks.length })
+      : t('agent.session_turn_origin.background_work')
+  const copyTask = (task: BackgroundWorkTask) => {
+    if (!task.command) return
+    void navigator.clipboard
+      .writeText(task.command)
+      .then(() => {
+        setCopiedTask(task.executionId)
+        window.setTimeout(() => setCopiedTask((current) => (current === task.executionId ? null : current)), 1500)
+      })
+      .catch(() => {})
+  }
+  const rule = <div aria-hidden="true" className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
+  if (!tasks?.length)
+    return (
+      <div
+        data-ui="chat.background-work-divider"
+        className="my-3 flex w-full items-center gap-2 text-xs text-muted-foreground">
+        {rule}
+        <span className="flex min-w-0 max-w-[min(42rem,85%)] shrink-0 items-center gap-1.5">
+          <Terminal aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
+          <span className="min-w-0 truncate font-normal">{label}</span>
+        </span>
+        {rule}
+      </div>
+    )
+  // Like the cross-session delivery line, the divider opens to show the tasks the turn continued.
+  return (
+    <MessageDisclosure.Root disclosureKey={`background-work:${message.id}`} messageId={message.id} expandInCapture>
+      <div
+        data-ui="chat.background-work-divider"
+        className="my-3 flex w-full items-center gap-2 text-xs text-muted-foreground">
+        {rule}
+        <MessageDisclosure.Header className="min-w-0 max-w-[min(42rem,85%)] shrink-0">
+          <MessageDisclosure.Trigger className="min-w-0">
+            <Terminal aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
+            <span className="min-w-0 truncate font-normal">{label}</span>
+          </MessageDisclosure.Trigger>
+        </MessageDisclosure.Header>
+        {rule}
+      </div>
+      <MessageDisclosure.Content className="mx-auto mb-2 w-full max-w-[min(48rem,100%)] rounded-xl bg-muted/60 px-4 py-3 text-[13px] leading-5">
+        <ul className="space-y-3">
+          {tasks.map((task) => {
+            const outcome = backgroundTaskOutcome(task)
+            const outcomeValues = outcome
+              ? {
+                  ...(outcome.code !== undefined ? { code: outcome.code } : {}),
+                  ...(outcome.signal !== undefined ? { signal: outcome.signal } : {})
+                }
+              : undefined
+            const headline = task.command ?? task.executionId
+            const meta = [
+              task.durationMs !== undefined ? formatTaskDuration(task.durationMs) : undefined,
+              task.completedAt !== undefined ? formatTaskClock(task.completedAt) : undefined
+            ].filter((value): value is string => Boolean(value))
+            return (
+              <li key={task.executionId} className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <code
+                    className="min-w-0 max-w-full truncate font-mono text-xs text-foreground"
+                    title={task.command ? `${task.command} (${task.executionId})` : task.executionId}>
+                    {headline}
+                  </code>
+                  {outcome && (
+                    <span className="text-xs text-muted-foreground">
+                      {t(outcome.key, outcomeValues && Object.keys(outcomeValues).length ? outcomeValues : undefined)}
+                    </span>
+                  )}
+                  {task.command && (
+                    <button
+                      type="button"
+                      className="ml-auto shrink-0 cursor-pointer text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                      onClick={() => copyTask(task)}>
+                      {copiedTask === task.executionId ? t('common.copied') : t('common.copy')}
+                    </button>
+                  )}
+                </div>
+                {(meta.length > 0 || task.cwd || task.cleanup === 'confirmed') && (
+                  <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+                    {meta.length > 0 && <span>{meta.join(' · ')}</span>}
+                    {task.cwd && (
+                      <span className="min-w-0 truncate" title={task.cwd}>
+                        {shortTaskPath(task.cwd)}
+                      </span>
+                    )}
+                    {task.cleanup === 'confirmed' && (
+                      <span title={t('agent.background_work.cleaned_hint')}>{t('agent.background_work.cleaned')}</span>
+                    )}
+                  </div>
+                )}
+                {task.outputTail && (
+                  <ScrollArea type="auto" className="max-h-32 rounded-md bg-background/60">
+                    <pre className="px-2 py-1 font-mono text-[11px] leading-4 text-muted-foreground">
+                      {task.outputTail}
+                    </pre>
+                  </ScrollArea>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      </MessageDisclosure.Content>
+    </MessageDisclosure.Root>
   )
 }
 

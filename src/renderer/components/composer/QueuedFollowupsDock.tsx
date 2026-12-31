@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronRight, GripVertical, MessagesSquare, Pause, Pencil, Play, X } from 'lucide-react'
+import { ArrowUp, ChevronRight, GripVertical, MessagesSquare, Pause, Pencil, Play, Terminal, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,6 +8,7 @@ import { type ChatInputTokenKind, type ChatTokenView } from '@renderer/component
 import { ComposerToken } from '@renderer/components/composer/tokenView'
 import { isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
 import { cn } from '@renderer/utils/style'
+import type { AgentSessionPendingShellWakeup } from '@shared/ai/agentSessionShellWakeups'
 
 import { excludeComposerDraftTokens } from './composerDraft'
 import type { QueuedSessionDeliveryItem } from './queuedSessionDeliveries'
@@ -19,6 +20,7 @@ const QUEUE_CSS_EASE = `cubic-bezier(${QUEUE_EASE.join(',')})`
 interface QueuedFollowupsDockProps {
   items: FollowupQueueItem[]
   deliveries?: readonly QueuedSessionDeliveryItem[]
+  shellWakeups?: readonly AgentSessionPendingShellWakeup[]
   onOpenDelivery?: (delivery: QueuedSessionDeliveryItem) => void
   paused?: boolean
   onTogglePause?: () => void
@@ -179,6 +181,21 @@ function QueuedDeliveryRow({
   )
 }
 
+function QueuedShellWakeupRow({ item }: { item: AgentSessionPendingShellWakeup }) {
+  const { t } = useTranslation()
+  return (
+    <div
+      data-testid="queued-shell-wakeup"
+      className="flex min-w-0 items-center gap-1.5 rounded-[12px] bg-muted/40 px-2 py-1.5">
+      <Terminal aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      <span className="shrink-0 text-sm text-foreground">{t('chat.input.followup_queue.shell_wakeup')}</span>
+      {item.command ? (
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{item.command}</span>
+      ) : null}
+    </div>
+  )
+}
+
 /**
  * Dock above the input listing queued follow-up drafts and accepted cross-Session deliveries.
  * Follow-ups are drag-reorderable and editable; deliveries are read-only rows from their sender Session.
@@ -186,6 +203,7 @@ function QueuedDeliveryRow({
 export function QueuedFollowupsDock({
   items,
   deliveries,
+  shellWakeups,
   onOpenDelivery,
   paused,
   onTogglePause,
@@ -207,7 +225,8 @@ export function QueuedFollowupsDock({
     ease: QUEUE_EASE
   }
   const deliveryItems = deliveries ?? []
-  const totalCount = items.length + deliveryItems.length
+  const wakeupItems = shellWakeups ?? []
+  const totalCount = items.length + deliveryItems.length + wakeupItems.length
   if (totalCount === 0) return null
 
   return (
@@ -317,6 +336,9 @@ export function QueuedFollowupsDock({
                   )}
                 />
               ) : null}
+              {wakeupItems.map((item) => (
+                <QueuedShellWakeupRow key={item.id} item={item} />
+              ))}
               {deliveryItems.map((delivery) => (
                 <QueuedDeliveryRow key={delivery.id} delivery={delivery} onOpen={onOpenDelivery} />
               ))}

@@ -33,10 +33,13 @@ import {
 } from '../core/lifecycle'
 import { agentSessionService } from '../data/services/AgentSessionService'
 import { getMetadataByPath } from '../services/file'
+import { terminalConversationId } from '../services/terminal/contracts'
 import { isSameOrInside } from '../utils/file'
 import type { MainDispatchRequest, StreamListener } from './streamManager'
 
 const logger = loggerService.withContext('ComposerFollowupQueueService')
+/** Re-check interval while the composer queue yields the next turn to a pending shell-task wake. */
+const FOLLOWUP_DRAIN_RECHECK_MS = 1_000
 
 const backgroundListener: StreamListener = {
   id: 'composer-followup-queue',
@@ -193,6 +196,7 @@ function bytes(data: unknown): Uint8Array | undefined {
 export class ComposerFollowupQueueService extends BaseService {
   private readonly queues = new Map<string, QueueRecord>()
   private readonly queueRevisions = new Map<string, number>()
+  private readonly followupDrainRechecks = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly _onSessionChanged = new Emitter<string>()
 
   /** Fired whenever an agent session's composer follow-up queue changes membership. */
@@ -218,6 +222,12 @@ export class ComposerFollowupQueueService extends BaseService {
     }
     this.registerDisposable(windows.onWindowDestroyed((window) => restoreWindowEdits(window.id)))
     this.registerDisposable(windows.onWindowReleasedToPool((window) => restoreWindowEdits(window.id)))
+    this.registerDisposable({
+      dispose: () => {
+        for (const timer of this.followupDrainRechecks.values()) clearTimeout(timer)
+        this.followupDrainRechecks.clear()
+      }
+    })
     this.registerDisposable(() => this.releaseAllRetentions())
   }
 
@@ -618,7 +628,34 @@ export class ComposerFollowupQueueService extends BaseService {
     if (status?.status !== 'done' || status.lastCompletedAt == null) return
     const head = record.items.find((item) => !record.editors.has(item.id))
     if (!head) return
+    // A pending background-task wake jumps ahead of queued composer messages: yield the next
+    // turn to the shell-task wake and re-check once the wake has been delivered or dropped.
+    if (this.hasPendingShellWakeup(topicId)) {
+      this.scheduleFollowupDrainRecheck(topicId)
+      return
+    }
     await this.send(topicId, head.id)
+  }
+
+  /** Whether a shell-task wake is still waiting to be delivered for this topic's session. */
+  private hasPendingShellWakeup(topicId: string): boolean {
+    if (!isAgentSessionTopic(topicId)) return false
+    try {
+      const conversationId = terminalConversationId.parse(extractAgentSessionId(topicId))
+      return application.get('AgentTaskNotificationService').hasPendingShellWakeup(conversationId)
+    } catch {
+      return false
+    }
+  }
+
+  private scheduleFollowupDrainRecheck(topicId: string): void {
+    if (this.followupDrainRechecks.has(topicId)) return
+    const timer = setTimeout(() => {
+      this.followupDrainRechecks.delete(topicId)
+      void this.maybeDrain(topicId)
+    }, FOLLOWUP_DRAIN_RECHECK_MS)
+    timer.unref?.()
+    this.followupDrainRechecks.set(topicId, timer)
   }
 
   private async dispatchItem(

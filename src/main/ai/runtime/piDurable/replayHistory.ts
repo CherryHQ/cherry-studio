@@ -8,12 +8,20 @@ export type ReplayAssistantMessage = AssistantMessage & {
   cherryRequiresToolReasoning?: boolean
 }
 
+/** Marker on the trusted shell-task completion notice `durableDesktop` appends as a runtime-only user message. */
+const RUNTIME_NOTICE_MARKER = 'shell-task-completion'
+
+function isRuntimeNotice(message: TranscriptContext['messages'][number]): boolean {
+  return (message as { cherryRuntimeNotice?: string }).cherryRuntimeNotice === RUNTIME_NOTICE_MARKER
+}
+
 export function getPendingPiReplay(
   context: TranscriptContext,
   options?: { targetRequiresPlainReasoning?: boolean }
 ): ReplayAssistantMessage | undefined {
   const targetRequiresPlainReasoning = options?.targetRequiresPlainReasoning ?? true
-  const active = context.messages.slice(context.messages.findLastIndex((message) => message.role === 'user') + 1)
+  const lastUser = context.messages.findLastIndex((message) => message.role === 'user' && !isRuntimeNotice(message))
+  const active = context.messages.slice(lastUser + 1)
   const results = new Set(active.flatMap((message) => (message.role === 'toolResult' ? [message.toolCallId] : [])))
   const steps: ActiveToolStep<ReplayAssistantMessage>[] = active
     .filter((message) => message.role === 'assistant')

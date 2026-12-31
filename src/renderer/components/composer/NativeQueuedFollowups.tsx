@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
+import { useAgentSessionShellWakeups } from '@renderer/hooks/agent/useAgentSessionShellWakeups'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import {
@@ -10,6 +11,7 @@ import {
   type AgentSessionFollowup,
   type AgentSessionFollowupChange
 } from '@shared/ai/agentSessionFollowups'
+import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 
 import { QueuedFollowupsDock } from './QueuedFollowupsDock'
 import type { QueuedSessionDeliveryItem } from './queuedSessionDeliveries'
@@ -32,6 +34,9 @@ export const NativeQueuedFollowups = memo(function NativeQueuedFollowups({
 }) {
   const { t } = useTranslation()
   const snapshot = useSharedCacheValue(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId))
+  const shellWakeups = useAgentSessionShellWakeups(
+    isAgentSessionTopic(topicId) ? extractAgentSessionId(topicId) : undefined
+  )
   const queue = snapshot?.items
   const dragOrder = useRef<string[]>(undefined)
   const items = useMemo(
@@ -59,6 +64,7 @@ export const NativeQueuedFollowups = memo(function NativeQueuedFollowups({
     <QueuedFollowupsDock
       items={items}
       deliveries={deliveries}
+      shellWakeups={shellWakeups}
       onOpenDelivery={onOpenDelivery}
       paused={snapshot?.paused}
       onTogglePause={snapshot?.paused ? () => void change({ type: 'resume' }) : undefined}
