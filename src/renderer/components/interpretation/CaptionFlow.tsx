@@ -105,7 +105,15 @@ const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, spea
         leaving && 'opacity-0'
       )}
       style={{ '--caption-y': `${group.y}px` } as CSSProperties}>
-      {labelled && <SpeakerLabel speaker={speaker} style={style} metrics={metrics} />}
+      {labelled && (
+        <SpeakerLabel
+          speaker={speaker}
+          still={still}
+          lineHeight={metrics.lineHeight[group.lines.source ? 'source' : 'translation']}
+          style={style}
+          metrics={metrics}
+        />
+      )}
       <div className="min-w-0 flex-1">
         {SIDES.map((side) => {
           const lineHeight = metrics.lineHeight[side]
@@ -136,14 +144,19 @@ const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, spea
   )
 }
 
-const SpeakerLabel: FC<Pick<CaptionGroupProps, 'speaker' | 'style' | 'metrics'>> = ({ speaker, style, metrics }) => {
+interface SpeakerLabelProps extends Pick<CaptionGroupProps, 'speaker' | 'still' | 'style' | 'metrics'> {
+  /** Of the line it stands beside. */
+  readonly lineHeight: number
+}
+
+const SpeakerLabel: FC<SpeakerLabelProps> = ({ speaker, still, lineHeight, style, metrics }) => {
   const { t } = useTranslation()
   return (
     <div
-      className="flex shrink-0 items-center gap-1.5 pr-2"
+      className={cn('flex shrink-0 items-center gap-1.5 pr-2', !still && ['transition-[height]', MOVING])}
       style={{
         width: metrics.labelWidth,
-        height: metrics.lineHeight.source || metrics.lineHeight.translation,
+        height: lineHeight,
         fontFamily: metrics.fontFamily,
         fontSize: metrics.labelSize,
         ...style.text.source
