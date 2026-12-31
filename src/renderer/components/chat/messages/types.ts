@@ -249,8 +249,6 @@ export interface MessageListItem {
   isImportedHistory?: boolean
   createdAt: string
   updatedAt?: string
-  /** The persisted row's last write; an in-place retry keeps the id but changes this. */
-  persistedAt?: string
   status: MessageStatus
   modelId?: string
   /** Resolved display model identity (the answered model when routed, else the selected snapshot). */

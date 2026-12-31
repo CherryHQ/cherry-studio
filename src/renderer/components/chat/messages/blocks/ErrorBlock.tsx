@@ -29,7 +29,7 @@ import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } fr
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
-import { getMessageListItemModel } from '../utils/messageListItem'
+import { getMessageAttemptKey, getMessageListItemModel } from '../utils/messageListItem'
 
 const logger = loggerService.withContext('ErrorBlock')
 
@@ -236,7 +236,7 @@ const MessageErrorInfo: React.FC<{
   const diagnosisFault = [
     message.id,
     partId,
-    message.persistedAt ?? '',
+    getMessageAttemptKey(message, error?.traceAttemptId),
     error?.name ?? '',
     errorMessage ?? '',
     i18n.language

@@ -74,11 +74,15 @@ describe('plugin parse failures after the source opens', () => {
 })
 
 describe('PPTD manifest failures', () => {
-  // Catches a malformed manifest rendering its own error without onError, Details, or with manifest text in the cause.
+  // Catches a malformed manifest that skips onError or Details, hides where it is broken, or quotes manifest text.
   it.each([
-    ['unparsable YAML', 'pages: [SECRET-SLIDE-TEXT'],
-    ['a manifest that fails the schema', 'title: SECRET-SLIDE-TEXT\nsize: [960, 540]\n']
-  ])('reports %s through the host with Details and no manifest text', async (_case, manifest) => {
+    ['unparsable YAML', 'pages: [SECRET-SLIDE-TEXT\nsize: 1', ['BAD_INDENT at line 2, column 1']],
+    [
+      'a manifest that fails the schema',
+      'version: SECRET-VERSION\ntitle: SECRET-SLIDE-TEXT\nsize: [960, wide]\ntheme:\n  colors:\n    SECRET-BRAND: 7\npages: [a.page]\n',
+      ['invalid_value at version', 'invalid_type at size.1', 'invalid_type at theme.colors.*']
+    ]
+  ])('reports where %s is broken through the host without manifest text', async (_case, manifest, reasons) => {
     const bytes = new TextEncoder().encode(manifest)
     const onError = vi.fn()
     render(
@@ -104,6 +108,7 @@ describe('PPTD manifest failures', () => {
     expect(onError).toHaveBeenCalledOnce()
     const reported = onError.mock.calls[0][0] as PreviewError
     expect(reported.code).toBe('load_error')
+    for (const reason of reasons) expect(reported.message).toContain(reason)
     expect(JSON.stringify({ message: reported.message, cause: String(reported.cause) })).not.toContain('SECRET')
     expect(document.body).not.toHaveTextContent('SECRET')
   })
