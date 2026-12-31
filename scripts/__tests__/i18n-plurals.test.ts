@@ -42,10 +42,15 @@ describe('localeKeySpec', () => {
     expect(spec.required.has('days_many')).toBe(true)
   })
 
+  it('requires every Czech and Romanian plural form', () => {
+    expect(localeKeySpec(base, 'cs-cz.json').required.has('days_many')).toBe(true)
+    expect(localeKeySpec(base, 'ro-ro.json').required.has('days_few')).toBe(true)
+  })
+
   it('allows but does not require extra forms for locales not yet complete', () => {
-    const spec = localeKeySpec(base, 'cs-cz.json')
-    expect(spec.required.has('days_few')).toBe(false)
-    expect(spec.allowed.has('days_few')).toBe(true)
+    const spec = localeKeySpec(base, 'fr-fr.json')
+    expect(spec.required.has('days_many')).toBe(false)
+    expect(spec.allowed.has('days_many')).toBe(true)
   })
 
   it('rejects plural forms the language does not use', () => {
@@ -78,6 +83,39 @@ describe('Polish renderer catalog', () => {
     expect(i18n.t('settings.data.trash.retention.days', { count: 30 })).toBe('30 dni')
     expect(i18n.t('message.tools.units.file', { count: 3 })).toBe('3 pliki')
     expect(i18n.t('message.tools.units.file', { count: 12 })).toBe('12 plików')
+  })
+})
+
+describe('Czech and Romanian renderer catalogs', () => {
+  const read = (name: string) =>
+    JSON.parse(fs.readFileSync(path.join(__dirname, '../../src/renderer/i18n/locales', name), 'utf-8'))
+
+  it('resolves every Czech plural count to Czech text', async () => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'cs-CZ',
+      fallbackLng: 'en-US',
+      keySeparator: false,
+      resources: { 'cs-CZ': { translation: read('cs-cz.json') }, 'en-US': { translation: read('en-us.json') } }
+    })
+
+    expect(i18n.t('settings.data.trash.retention.days', { count: 3 })).toBe('3 dny')
+    expect(i18n.t('settings.data.trash.retention.days', { count: 5 })).toBe('5 dní')
+    expect(i18n.t('message.tools.units.file', { count: 2 })).toBe('2 soubory')
+  })
+
+  it('uses the Romanian "de" form from 20 up', async () => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'ro-RO',
+      fallbackLng: 'en-US',
+      keySeparator: false,
+      resources: { 'ro-RO': { translation: read('ro-ro.json') }, 'en-US': { translation: read('en-us.json') } }
+    })
+
+    expect(i18n.t('message.tools.units.file', { count: 3 })).toBe('3 fișiere')
+    expect(i18n.t('message.tools.units.file', { count: 20 })).toBe('20 de fișiere')
+    expect(i18n.t('message.tools.units.file', { count: 101 })).toBe('101 fișiere')
   })
 })
 
