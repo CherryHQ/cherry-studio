@@ -7,7 +7,7 @@ icon: terminal
 
 Use Local Tools to **manage the binary tools and runtimes required for Cherry Studio to execute certain advanced features**. Some capabilities of [MCP services](../../advanced-basic/extensions/mcp/README.md), [Skills](../../advanced-basic/extensions/skills.md), and [Agents](../../advanced-basic/agent.md) rely on underlying command-line tools such as `uv` and `bun`. Cherry Studio centralizes these here, so you do not need to manually install and configure them via the command line.
 
-Open `Settings → Tools → Local Tools`.
+Open `Settings → Built-in Tools → Local Tools`.
 
 <figure><img src="../../../../assets/97496eb509dd0e409606d494.webp" alt="The Local Tools page with tool cards for bundled and installable tools"><figcaption><p>Bundled and installable tools on the Local Tools page</p></figcaption></figure>
 

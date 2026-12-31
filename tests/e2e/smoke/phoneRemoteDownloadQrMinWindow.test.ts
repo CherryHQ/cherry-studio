@@ -7,7 +7,7 @@ import { expect, test } from './fixtures/electron.fixture'
 import { openSettings } from './utils/navigation'
 import { uiLocator } from './utils/uiLocator'
 
-test('Phone Remote fits the entire iOS download code in a short detached window', async ({
+test('Mobile fits the entire iOS download code in a short detached window', async ({
   mainWindow,
   electronApp
 }, info) => {
@@ -21,7 +21,7 @@ test('Phone Remote fits the entire iOS download code in a short detached window'
     await window.api.ipcApi.request('tab.detach', {
       id: crypto.randomUUID(),
       url: '/app/phone-remote',
-      title: 'Phone Remote',
+      title: 'Mobile',
       type: 'route'
     })
   }, LATEST_PRIVACY_POLICY_VERSION)
@@ -105,7 +105,7 @@ test('Phone Remote fits the entire iOS download code in a short detached window'
   expect(normal.svg.width).toBe(152)
 
   await openSettings(mainWindow)
-  await uiLocator(mainWindow, 'settings.navigation').getByRole('button', { name: 'Phone Remote' }).click()
+  await uiLocator(mainWindow, 'settings.navigation').getByRole('button', { name: 'Mobile', exact: true }).click()
   await checkQr(uiLocator(mainWindow, 'settings.content'), 'settings')
 
   await resize(400, 300, 2)

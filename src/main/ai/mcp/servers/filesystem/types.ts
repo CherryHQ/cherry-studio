@@ -459,7 +459,7 @@ export const ALL_REPLACERS: Replacer[] = [
 ]
 
 /**
- * Replace oldString with newString in content using fuzzy matching
+ * Use fuzzy matches to diagnose ambiguous or stale input, never to replace different text.
  */
 export function replaceWithFuzzyMatch(
   content: string,
@@ -469,6 +469,13 @@ export function replaceWithFuzzyMatch(
 ): string {
   if (oldString === newString) {
     throw new Error('old_string and new_string must be different')
+  }
+
+  // A caller may send LF for a CRLF file. Adapt only the supplied block, never the whole file.
+  if (oldString.includes('\n') && !content.includes(oldString)) {
+    const eol = content.includes('\r\n') ? '\r\n' : '\n'
+    oldString = oldString.replace(/\r?\n/g, eol)
+    newString = newString.replace(/\r?\n/g, eol)
   }
 
   for (const replacer of ALL_REPLACERS) {
@@ -495,12 +502,8 @@ export function replaceWithFuzzyMatch(
     }
     if (match === undefined) continue
 
-    // Matching boundary lines alone can hide edits made since the caller read the file.
-    if (
-      (replacer === BlockAnchorReplacer || replacer === ContextAwareReplacer) &&
-      normalizeWhitespace(match) !== normalizeWhitespace(oldString)
-    ) {
-      continue
+    if (match !== oldString) {
+      throw new Error('old_string not found in content. The file may have changed. Read it again before editing.')
     }
 
     // Both paths must write replacement text such as `$&` literally.
