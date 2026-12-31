@@ -184,12 +184,11 @@ export const inLoopCompactionFeature: RequestFeature = {
             )
           }
         )
-        const size = (items: typeof history) =>
-          items.reduce(
-            (sum, message) => sum + message.content.length + JSON.stringify(message.tool_calls ?? []).length,
-            0
-          )
-        if (compacted === history || size(compacted) >= size(history)) return undefined
+        if (compacted === history) return undefined
+        // A summary can be longer than the captions but much cheaper than the media it replaces.
+        const replay = toAISDK(compacted)
+        const dialect = resolveModelTokenDialect(scope.provider, scope.model)
+        if (estimateModelMessages(replay, dialect) >= estimateModelMessages(prompt, dialect)) return undefined
         const completedAt = new Date().toISOString()
         completed = true
         scope.compactionSink?.(anchorId, {
@@ -200,7 +199,6 @@ export const inLoopCompactionFeature: RequestFeature = {
           durationMs: Date.parse(completedAt) - Date.parse(startedAt),
           foldedCount: Math.max(0, history.length - compacted.length)
         })
-        const replay = toAISDK(compacted)
         return usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) && !isDeepSeekModel(scope.model, scope.provider)
           ? omitCompactedAnthropicThinking(replay)
           : replay

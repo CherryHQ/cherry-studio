@@ -781,7 +781,16 @@ describe('projection and observation', () => {
     expect(await handle.contextUsage()).toMatchObject({
       value: { model: 'native-model', contextWindow: 1000, used: { tokens: 100 }, basis: 'current-context' }
     })
-    expect(handle.acp.state().metadata).toMatchObject([{ cost: { amount: 123 } }])
+    // A subsequent billing-only usage_update with size=0 must not clobber the confirmed context window.
+    await peer.client.notify(methods.client.session.update, {
+      sessionId: handle.thread.id,
+      update: { sessionUpdate: 'usage_update', used: 0, size: 0 }
+    })
+    await expect.poll(() => handle.acp.state().metadata).toContainEqual(emptyUsage)
+    expect(await handle.contextUsage()).toMatchObject({
+      status: 'confirmed',
+      value: { model: 'native-model', contextWindow: 1000, used: { tokens: 100 }, basis: 'current-context' }
+    })
     expect(prompts).toBe(0)
     expect(handle).not.toHaveProperty('subagents')
     expect(await handle.acp.setMode('unsupported')).toMatchObject({ status: 'unsupported' })

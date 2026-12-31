@@ -487,6 +487,35 @@ export class PreferenceService extends BaseService {
   }
 
   /**
+   * Clear default-scope string preferences whose current value matches one of
+   * `values` inside an existing SQLite write transaction.
+   *
+   * Returns the keys updated to `null` so callers can sync the in-memory cache
+   * and notify listeners only after the transaction commits.
+   */
+  public clearMatchingDefaultValuesTx<K extends PreferenceKeyType>(
+    tx: Pick<DbType, 'select' | 'update'>,
+    keys: readonly K[],
+    values: readonly string[]
+  ): K[] {
+    if (keys.length === 0 || values.length === 0) return []
+
+    const valueSet = new Set(values)
+    const clearedKeys: K[] = []
+
+    for (const key of keys) {
+      const where = and(eq(preferenceTable.scope, DefaultScope), eq(preferenceTable.key, key))
+      const row = tx.select({ value: preferenceTable.value }).from(preferenceTable).where(where).get()
+      if (typeof row?.value !== 'string' || !valueSet.has(row.value)) continue
+
+      tx.update(preferenceTable).set({ value: null }).where(where).run()
+      clearedKeys.push(key)
+    }
+
+    return clearedKeys
+  }
+
+  /**
    * Sync the in-memory cache and notify listeners after a preference row was updated
    * directly inside an external SQLite write transaction.
    */
@@ -554,13 +583,6 @@ export class PreferenceService extends BaseService {
   }
 
   /**
-   * Set multiple preferences at once
-   * Updates both database and memory cache in a transaction, then broadcasts changes
-   * Optimized to skip unchanged values and reduce database operations
-   * @param updates Object containing preference key-value pairs to update
-   * @returns Promise that resolves when all updates complete
-   */
-  /**
    * Apply one field edit to a processor override against the current main-process value, so a
    * save never writes back a stale whole-map snapshot captured by a renderer.
    */
@@ -600,6 +622,13 @@ export class PreferenceService extends BaseService {
     await this.set(key, merged)
   }
 
+  /**
+   * Set multiple preferences at once
+   * Updates both database and memory cache in a transaction, then broadcasts changes
+   * Optimized to skip unchanged values and reduce database operations
+   * @param updates Object containing preference key-value pairs to update
+   * @returns Promise that resolves when all updates complete
+   */
   public async setMultiple(updates: Partial<UnifiedPreferenceType>): Promise<void> {
     try {
       // Reject inaccessible keys before any write. BootConfig and SQLite

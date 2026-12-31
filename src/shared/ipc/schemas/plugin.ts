@@ -1,12 +1,16 @@
 import * as z from 'zod'
 
-import type { PluginEventMeta } from '@cherrystudio/protocol/domain/plugin-event'
+import type { PluginEventMeta } from '@cherrystudio/protocol/plugin/event'
+import type { PageWindowAction } from '@cherrystudio/protocol/plugin/surfaces'
 import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 import {
   pageActionPreviewLimit,
   pageRoute,
+  surfaceDemand,
+  surfaceInvocation,
   surfaceOwner,
+  surfaceResult,
   surfaceReading,
   surfaceScope,
   surfaceStatus,
@@ -165,18 +169,31 @@ const officialTarget = z.strictObject({
 const officialBase = z.strictObject({ version: officialTarget.shape.version, digest: officialPackageDigestSchema })
 const officialBrowse = z.strictObject({ language: z.enum(['en', 'zh']) })
 export type OfficialPluginBrowse = z.infer<typeof officialBrowse>
+const MAX_PLUGIN_CHANGELOG_BYTES = 64 * 1024
+const MAX_PLUGIN_CHANGELOG_ENTRIES = 100
+export const pluginChangelogEntrySchema = z.strictObject({
+  version: officialTarget.shape.version,
+  notes: z.string().min(1).max(MAX_PLUGIN_CHANGELOG_BYTES)
+})
+export type PluginChangelogEntry = z.infer<typeof pluginChangelogEntrySchema>
 const officialRelease = officialTarget.extend({
   tarballLength: z.int().positive(),
   base: officialBase.optional(),
   managed: z.literal(true).optional(),
+  incompatible: z
+    .strictObject({
+      cherry: z.string().min(1).max(128),
+      sdk: z.string().min(1).max(128)
+    })
+    .optional(),
   logoDataUrl: pluginDisplayMetadataSchema.shape.logoDataUrl,
   manifest: pluginManifestPreviewSchema.optional(),
+  changelog: z.array(pluginChangelogEntrySchema).min(1).max(MAX_PLUGIN_CHANGELOG_ENTRIES).optional(),
   introduction: z
     .strictObject({
       title: z.string().min(1).max(80),
       summary: z.string().min(1).max(280),
-      readme: z.url(),
-      changelog: z.url()
+      readme: z.url()
     })
     .optional()
 })
@@ -184,6 +201,7 @@ export type OfficialUpdateBase = z.infer<typeof officialBase>
 const officialConsent = z.strictObject({ previewId: z.uuid(), capabilityDigest: z.string().regex(/^[a-f0-9]{64}$/) })
 const officialPreview = officialConsent.extend({
   ...officialTarget.shape,
+  displayName: pluginDisplayMetadataSchema.shape.displayName.optional(),
   hostAccess: z.array(z.string()),
   denied: z.array(z.string()).optional(),
   update: z
@@ -241,6 +259,30 @@ const pluginClearResultSchema = z
   })
   .strict()
 
+const pageWindowActionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('link'), url: z.url({ protocol: /^https$/ }).max(4096) }),
+  z.strictObject({ kind: z.literal('workspace') }),
+  z.strictObject({ kind: z.enum(['open-session', 'delete-session']), sessionId: z.string().min(1).max(512) }),
+  z.strictObject({
+    kind: z.literal('conversation'),
+    sessionId: z.string().min(1).max(512),
+    title: z.string().max(256),
+    context: z.strictObject({ id: z.string().max(1024), content: z.string().max(pageActionPreviewLimit) }).optional()
+  })
+])
+
+type HostPageWindowAction =
+  | Exclude<PageWindowAction, { kind: 'conversation' }>
+  | (Omit<Extract<PageWindowAction, { kind: 'conversation' }>, 'context'> & {
+      context?: Extract<PageWindowAction, { kind: 'conversation' }>['context']
+    })
+type IsExact<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+type AssertTrue<T extends true> = T
+type Normalize<T> = T extends object ? { [K in keyof T]: Normalize<T[K]> } : T
+export type PageWindowActionContractCheck = AssertTrue<
+  IsExact<Normalize<z.output<typeof pageWindowActionSchema>>, Normalize<HostPageWindowAction>>
+>
+
 const publicationOwner = surfaceOwner.omit({ instance: true })
 const workspaceOperation = publicationOwner.extend({ operationId: z.string().min(1).max(256) })
 
@@ -287,12 +329,15 @@ export const pluginRequestSchemas = {
     output: surfaceStatus
   }),
   'plugin.surface.read': defineRoute({
-    input: surfaceOwner.extend({ scope: surfaceScope }),
+    input: surfaceOwner.extend({
+      scope: surfaceScope,
+      demand: surfaceDemand
+    }),
     output: surfaceReading
   }),
-  'plugin.surface.select': defineRoute({
-    input: surfaceOwner.extend({ revision: z.int().positive(), ref: z.string().min(1).max(256) }),
-    output: z.uuid()
+  'plugin.surface.invoke': defineRoute({
+    input: surfaceOwner.extend(surfaceInvocation.shape),
+    output: surfaceResult
   }),
   'plugin.workspace.list': defineRoute({
     input: publicationOwner.extend({ cursor: z.string().max(2048).optional() }),
@@ -320,19 +365,7 @@ export const pluginRequestSchemas = {
       }),
       z.strictObject({
         kind: z.literal('window'),
-        action: z.discriminatedUnion('kind', [
-          z.strictObject({ kind: z.literal('link'), url: z.url({ protocol: /^https$/ }).max(4096) }),
-          z.strictObject({ kind: z.literal('workspace') }),
-          z.strictObject({ kind: z.enum(['open-session', 'delete-session']), sessionId: z.string().min(1).max(512) }),
-          z.strictObject({
-            kind: z.literal('conversation'),
-            sessionId: z.string().min(1).max(512),
-            title: z.string().max(256),
-            context: z
-              .strictObject({ id: z.string().max(1024), content: z.string().max(pageActionPreviewLimit) })
-              .optional()
-          })
-        ])
+        action: pageWindowActionSchema
       }),
       z.strictObject({ kind: z.literal('done') })
     ])
@@ -493,7 +526,7 @@ export type PluginEventSchemas = {
   'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
   'plugin.page.closed': { id: string }
   'plugin.surface.invalidate': { pluginId: string; generation: number; instance: string }
-  'plugin.surface.reset': { pluginId: string; generation: number; documentsOnly?: boolean }
+  'plugin.surface.reset': { pluginId: string; generation: number }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent

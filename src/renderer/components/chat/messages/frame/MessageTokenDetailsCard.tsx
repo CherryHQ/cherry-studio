@@ -8,7 +8,7 @@ import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { createDurationFormatter } from '@renderer/utils/time'
-import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
+import { type LocalAgentTurnUsage, normalizeLocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
 
 import type { MessageListItem } from '../types'
@@ -243,16 +243,23 @@ const MessageTokenDetailsCard = ({
 
   if (!message.stats && !message.localTurnUsage) return null
 
+  const localTurnUsage = message.localTurnUsage ? normalizeLocalAgentTurnUsage(message.localTurnUsage) : undefined
   const hasProviderUsage =
     [stats.inputTokens, stats.outputTokens, stats.totalTokens].some((value) => value !== undefined) ||
     !!(stats.requestCount || stats.costs?.length)
-  const nativeSummary = hasProviderUsage ? undefined : message.localTurnUsage
+  const nativeSummary = hasProviderUsage ? undefined : localTurnUsage
   const nativeUsage = nativeSummary?.usage
   const { inputTokens, outputTokens, totalTokens } = nativeUsage ?? getMessageTokenUsage(stats)
-  const reasoningTokens = Math.min(
-    Math.max(nativeUsage?.reasoningTokens ?? stats.outputTokenDetails?.reasoningTokens ?? 0, 0),
-    outputTokens ?? 0
-  )
+  const rawReasoningTokens = Math.max(nativeUsage?.reasoningTokens ?? stats.outputTokenDetails?.reasoningTokens ?? 0, 0)
+  const reasoningExcludedFromOutput =
+    nativeUsage !== undefined &&
+    rawReasoningTokens > 0 &&
+    inputTokens !== undefined &&
+    outputTokens !== undefined &&
+    totalTokens === inputTokens + outputTokens + rawReasoningTokens
+  const reasoningTokens = reasoningExcludedFromOutput
+    ? rawReasoningTokens
+    : Math.min(rawReasoningTokens, outputTokens ?? 0)
   const cacheReadTokens = nativeUsage?.cacheReadTokens ?? stats.inputTokenDetails?.cacheReadTokens ?? 0
   const cacheWriteTokens = nativeUsage?.cacheWriteTokens ?? stats.inputTokenDetails?.cacheWriteTokens ?? 0
   const noCacheTokens = nativeUsage?.noCacheTokens ?? stats.inputTokenDetails?.noCacheTokens ?? 0
@@ -363,7 +370,7 @@ const MessageTokenDetailsCard = ({
 
   return (
     <div className="text-popover-foreground">
-      {message.localTurnUsage && !nativeSummary ? <NativeTurnUsage summary={message.localTurnUsage} /> : null}
+      {localTurnUsage && !nativeSummary ? <NativeTurnUsage summary={localTurnUsage} /> : null}
       {/* A short window makes the card scroll; keep the model and primary metrics pinned above the details. */}
       <div className="sticky top-0 z-10 bg-popover" data-testid="message-token-summary">
         <header className="flex min-w-0 items-center gap-2.5 p-3">

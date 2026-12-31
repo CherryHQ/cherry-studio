@@ -201,6 +201,11 @@ describe('buildPathRegistry', () => {
     expect(registry['feature.agents.claude.skills']).toBe(path.join(claudeRoot, 'skills'))
   })
 
+  it('keeps feature.mcp.stdio_shim.temp under userData/Runtime rather than shared appTemp', () => {
+    const registry = buildPathRegistry()
+    expect(registry['feature.mcp.stdio_shim.temp']).toBe(path.join('/mock/userData', 'Runtime', 'mcp-stdio-shim'))
+  })
+
   it('keeps external skill exports under the user home without creating the shared directory', () => {
     const registry = buildPathRegistry()
     expect(registry['external.agents.skills']).toBe(path.join(registry['sys.home'], '.agents', 'skills'))

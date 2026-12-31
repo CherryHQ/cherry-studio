@@ -1,19 +1,11 @@
 import { useNavigate } from '@tanstack/react-router'
-import {
-  AlertCircle,
-  FolderOpen,
-  RotateCcw,
-  ArrowLeft,
-  ChevronRight,
-  ExternalLink,
-  MoreHorizontal,
-  Trash2
-} from 'lucide-react'
+import { FolderOpen, RotateCcw, ArrowLeft, ChevronRight, ExternalLink, MoreHorizontal, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { type SettingsFieldSchema, isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
 import {
+  Alert,
   Badge,
   Button,
   ConfirmDialog,
@@ -64,6 +56,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { getPluginDisplayName, getPluginMcpDisplayName } from '@renderer/utils/pluginDisplay'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
 import type { ComponentChange } from '@shared/data/types/mcpServer'
@@ -72,8 +65,12 @@ import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import McpPermissionTable from '../mcp/McpPermissionTable'
-import { OfficialPluginSettings } from './OfficialPluginSettings'
-import { getPluginDisplayName, usePluginCatalogCacheActions } from './usePluginCatalog'
+import {
+  OfficialPluginPermissionsSection,
+  OfficialPluginUpdateButton,
+  OfficialPluginUpdateNotice
+} from './OfficialPluginSettings'
+import { usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const detailGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-6')
 
@@ -727,6 +724,16 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
           </div>
 
           <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2">
+            {catalogItem?.official && (
+              <OfficialPluginUpdateButton
+                key={pluginId}
+                pluginId={pluginId}
+                displayName={title}
+                official={catalogItem.official}
+                disabled={isBusy}
+                reload={reloadCatalogItem}
+              />
+            )}
             {hasContent && (
               <Switch
                 size="sm"
@@ -782,24 +789,54 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
         <EmptyState compact title={t('settings.plugins.notFound')} className="py-16" />
       ) : (
         <div>
-          {catalogItem?.runtimeState === 'faulted' && catalogItem.lastError && (
-            <div className="mt-6 flex items-start gap-2.5 px-4 text-xs text-error">
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <div className="min-w-0 break-all">{catalogItem.lastError}</div>
-            </div>
-          )}
-
-          {catalogItem?.official && (
-            <OfficialPluginSettings
-              key={pluginId}
+          {catalogItem?.official ? (
+            <OfficialPluginUpdateNotice
+              key={`update-${pluginId}`}
               pluginId={pluginId}
               version={catalogItem.version}
               official={catalogItem.official}
               faulted={catalogItem.runtimeState === 'faulted'}
+              lastError={catalogItem.lastError}
               reload={reloadCatalogItem}
             />
+          ) : (
+            catalogItem?.runtimeState === 'faulted' &&
+            catalogItem.lastError && (
+              <div className="mt-4 px-4">
+                <Alert type="error" showIcon description={<span className="break-all">{catalogItem.lastError}</span>} />
+              </div>
+            )
           )}
+
           {componentPlacement === 'top' && customCard}
+
+          {settings &&
+            schemaSections.map((section) => (
+              <SettingGroup key={section.sectionKey || '__default'} variant="plain" className={detailGroupClassName}>
+                {section.sectionKey && (
+                  <>
+                    <SettingTitle>{tPlugin(section.sectionKey)}</SettingTitle>
+                    <SettingDivider className={settingsFlatDividerClassName} />
+                  </>
+                )}
+                {section.fields.map((field) => (
+                  <div key={field.key}>
+                    <PluginSchemaFieldRow
+                      pluginId={pluginId}
+                      field={field}
+                      value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
+                      generation={settings.generation}
+                      disabled={!settingsReady}
+                      onEdit={handleSettingEdit}
+                      onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
+                    />
+                    <SettingDivider className={settingsFlatDividerClassName} />
+                  </div>
+                ))}
+              </SettingGroup>
+            ))}
+
+          {componentPlacement === 'bottom' && customCard}
 
           {display?.starterPrompts && display.starterPrompts.length > 0 && (
             <SettingGroup variant="plain" className={detailGroupClassName}>
@@ -888,12 +925,12 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </SettingGroup>
           )}
 
-          {mcpServers.length > 0 && (
+          {catalogItem && mcpServers.length > 0 && (
             <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.mcpServersSection', { count: mcpServers.length })}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
               {mcpServers.map((server) => {
-                if (catalogItem?.builtin && server.tools) {
+                if (catalogItem.builtin && server.tools) {
                   const settings = access?.servers[server.name]
                   if (!settings) {
                     return (
@@ -969,7 +1006,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                       }
                       className={cn('flex-nowrap py-1.5', targetServerId && 'cursor-pointer')}>
                       <div className="min-w-0 flex-1">
-                        <SettingRowTitle className="font-medium wrap-anywhere">{server.name}</SettingRowTitle>
+                        <SettingRowTitle className="font-medium wrap-anywhere">
+                          {getPluginMcpDisplayName(catalogItem, server, t)}
+                        </SettingRowTitle>
                         <p className="mt-0.5 font-mono text-xs leading-4 wrap-anywhere text-muted-foreground">
                           {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
                         </p>
@@ -991,6 +1030,17 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                 )
               })}
             </SettingGroup>
+          )}
+
+          {catalogItem?.official && (
+            <OfficialPluginPermissionsSection
+              key={`permissions-${pluginId}`}
+              pluginId={pluginId}
+              version={catalogItem.version}
+              official={catalogItem.official}
+              reload={reloadCatalogItem}
+              className={detailGroupClassName}
+            />
           )}
 
           {infoRows.length > 0 && (
@@ -1019,34 +1069,6 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               ))}
             </SettingGroup>
           )}
-
-          {settings &&
-            schemaSections.map((section) => (
-              <SettingGroup key={section.sectionKey || '__default'} variant="plain" className={detailGroupClassName}>
-                {section.sectionKey && (
-                  <>
-                    <SettingTitle>{tPlugin(section.sectionKey)}</SettingTitle>
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                  </>
-                )}
-                {section.fields.map((field) => (
-                  <div key={field.key}>
-                    <PluginSchemaFieldRow
-                      pluginId={pluginId}
-                      field={field}
-                      value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
-                      generation={settings.generation}
-                      disabled={!settingsReady}
-                      onEdit={handleSettingEdit}
-                      onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
-                    />
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                  </div>
-                ))}
-              </SettingGroup>
-            ))}
-
-          {componentPlacement === 'bottom' && customCard}
         </div>
       )}
 

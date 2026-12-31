@@ -1,0 +1,10 @@
+[data-ui='extensions.content'] {
+  container-type: inline-size;
+}
+
+[data-ui='extensions.content'] .extensions-page-scroll {
+  /* Give the scrollbar the outer gutter while keeping the viewport at its current width. */
+  --scrollbar-outset: max(0px, (100cqi - 100% - var(--extensions-page-scroll-offset, 0px)) / 2);
+  margin-inline-end: calc(-1 * var(--scrollbar-outset));
+  padding-inline-end: var(--scrollbar-outset);
+}

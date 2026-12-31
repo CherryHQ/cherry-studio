@@ -24,11 +24,33 @@ export const hostCapability = z.enum([
 
 export const requestedAccess = z.enum([
   ...hostCapability.options,
+  'model.generate',
+  'model.image.generate',
   'ui.worker',
   'agent.list',
   'agent.sessions.get',
   'workspace.list'
 ])
+export type RequestedAccess = z.infer<typeof requestedAccess>
+
+/** Current host SDK contract version supported by this Cherry Studio build. */
+export const hostSdkVersion = '1.1.0'
+
+/** Minimum host SDK contract version required for each hostAccess capability. */
+export const hostAccessMinSdk = {
+  'agent.context.provide': '1.0.0',
+  'agent.conversation.embed': '1.0.0',
+  'agent.sessions.create': '1.0.0',
+  'agent.turns.submit': '1.0.0',
+  'agent.sessions.archive': '1.0.0',
+  'workspace.register': '1.0.0',
+  'model.generate': '1.1.0',
+  'model.image.generate': '1.1.0',
+  'ui.worker': '1.0.0',
+  'agent.list': '1.0.0',
+  'agent.sessions.get': '1.0.0',
+  'workspace.list': '1.0.0'
+} as const satisfies Record<RequestedAccess, string>
 const range = z.string().max(256).regex(/\S/)
 export const engines = z.strictObject({ sdk: range, cherry: range })
 export const pluginName = z

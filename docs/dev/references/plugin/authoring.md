@@ -33,7 +33,7 @@ pnpm dev
 
 The [template](../../../../packages/plugin-cli/src/init.ts) always includes a Server. Omit `--worker` or `--page` to skip the interactive summary or isolated WebView. The editor schema in `community.schema.json` uses the same definitions as the CLI. `pnpm dev` rebuilds local files on edits. Stop it before packing. It does not load the plugin into a desktop session.
 
-Keep host requirements in `extensions.com.cherryai.studio`. `engines.sdk` selects the host contract. The SDK and CLI dependencies select development tools. See [plugin dependencies](README.md) for Server imports and Worker permissions. Register contributions, including MCP servers, in `setup(ctx)`.
+Keep host requirements in `extensions.com.cherryai.studio`. `engines.sdk` selects the host contract. The SDK and CLI dependencies select development tools. See [plugin dependencies](README.md) for Server imports and Worker declarations. Register contributions, including MCP servers, in `setup(ctx)`.
 
 ## Verify the archive
 

@@ -368,6 +368,25 @@ describe('FileStorage', () => {
     }
   })
 
+  it('keeps imported notes visible when the source folder and filename start with dots', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-'))
+    try {
+      const source = path.join(root, '.NET', '.env.markdown')
+      fs.mkdirSync(path.dirname(source))
+      fs.writeFileSync(source, 'Configuration')
+      const target = path.join(root, 'notes')
+
+      await fileStorage.batchUploadMarkdownFiles(event, [source], target)
+
+      const files = fs.readdirSync(target, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+      expect(files).toHaveLength(1)
+      expect(path.basename(files[0].parentPath)).toBe('_.NET')
+      expect(files[0].name).toBe('_.env.md')
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('shortens deduplicated note filenames to the filesystem limit instead of failing', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-length-'))
     try {
