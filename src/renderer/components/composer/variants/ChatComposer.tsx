@@ -2337,7 +2337,13 @@ const ChatComposerInner = ({
             reasoningSummary: assistant?.settings.reasoning_summary,
             serviceTier,
             fastMode,
-            onReasoningEffortChange: (option) => handleReasoningEffortChange(option),
+            // Name the owner explicitly when the composer is on one selected model: the
+            // assistant's own model is not what the user is editing in that case.
+            onReasoningEffortChange: (option) =>
+              handleReasoningEffortChange(
+                option,
+                mentionedModels.length === 1 ? { model: mentionedModels[0] } : undefined
+              ),
             onReasoningSummaryChange: handleReasoningSummaryChange,
             onServiceTierChange: handleServiceTierChange,
             onFastModeChange: setFastMode
@@ -2350,6 +2356,7 @@ const ChatComposerInner = ({
       handleReasoningSummaryChange,
       handleServiceTierChange,
       reasoningEffort,
+      mentionedModels,
       serviceTier,
       speedControlModel,
       unavailableReasoningEfforts

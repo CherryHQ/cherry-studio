@@ -1725,7 +1725,8 @@ describe('ChatComposer', () => {
     expect(onSend).toHaveBeenLastCalledWith('client fallback', expect.objectContaining({ reasoningEffort: 'minimal' }))
     expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
     act(() => mocks.speedControlProps?.onReasoningEffortChange('minimal'))
-    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'minimal' })
+    // Persisted against the model the edit belongs to, so switching back restores it.
+    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'minimal' }, model.id)
     expect(toast.warning).not.toHaveBeenCalled()
   })
 

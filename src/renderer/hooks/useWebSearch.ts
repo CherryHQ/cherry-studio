@@ -99,7 +99,7 @@ export const useWebSearchProviders = () => {
         apiKeys:
           preset.id === 'zhipu'
             ? trimStringList(
-                zhipuModelApiKeys?.keys.filter((item) => item.isEnabled && item.hasKey).map((item) => item.maskedKey) ??
+                zhipuModelApiKeys?.keys?.filter((item) => item.isEnabled && item.hasKey).map((item) => item.maskedKey) ??
                   []
               )
             : apiKeys,
