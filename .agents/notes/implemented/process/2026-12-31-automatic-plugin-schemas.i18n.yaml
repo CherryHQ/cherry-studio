@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/process/2026-12-31-automatic-plugin-schemas.md
+2026-12-31-automatic-plugin-schemas.md: ccf68a7890f22b904a106a8e9f21a1932121cc99
+2026-12-31-automatic-plugin-schemas.zh.md: 635ea913707c796a5132dec32425f9f5c9202516

@@ -5,6 +5,8 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { BranchRow, VcsRefItem } from '@cherrystudio/protocol/domain/version-control'
+import { DataApiSwrProvider } from '@renderer/components/DataApiSwrProvider'
+import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 
 import { VcsDiffHeaderActions } from '../VcsDiffHeaderActions'
 import { VcsRefPicker } from '../VcsRefPickerPopover'
@@ -103,6 +105,22 @@ describe('VcsRefPickerPopover', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('can open the branch picker after its tab is hidden and restored', async () => {
+    const tab = (mode: 'visible' | 'hidden') => (
+      <DataApiSwrProvider>
+        <KeepAliveActivity mode={mode}>
+          <SimplePicker />
+        </KeepAliveActivity>
+      </DataApiSwrProvider>
+    )
+    const { rerender } = render(tab('visible'))
+    rerender(tab('hidden'))
+    rerender(tab('visible'))
+    worktree.listRefs.mockResolvedValueOnce({ items: [row('topic')], totalCount: 1, currentBranch: 'topic' })
+    await userEvent.click(screen.getByRole('button', { name: 'Pick' }))
+    expect(await screen.findByTitle('topic')).toBeVisible()
   })
 
   it('shows the preloaded first page without requesting it again', async () => {

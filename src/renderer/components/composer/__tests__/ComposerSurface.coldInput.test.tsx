@@ -94,13 +94,17 @@ function Harness({
   markdownLivePreview,
   suggestion = '',
   onSend = () => undefined,
-  focusOnActions = false
+  focusOnActions = false,
+  editable,
+  voiceTarget
 }: {
   initialText?: string
   markdownLivePreview?: boolean
   suggestion?: string
   onSend?: () => void
   focusOnActions?: boolean
+  editable?: boolean
+  voiceTarget?: ComposerSurfaceProps['voiceTarget']
 }) {
   const [text, setText] = useState(initialText)
   const [dismissed, setDismissed] = useState(false)
@@ -115,6 +119,8 @@ function Harness({
       <input aria-label="Other input" />
       <output aria-label="Stored draft">{text}</output>
       <ComposerSurface
+        editable={editable}
+        voiceTarget={voiceTarget}
         markdownLivePreview={markdownLivePreview}
         text={text}
         onTextChange={setText}
@@ -327,4 +333,30 @@ it('dismisses on Escape and does not accept while an IME is composing', async ()
   expect(screen.queryByText('Run the tests.')).not.toBeInTheDocument()
   await user.keyboard('{Tab}')
   expect(screen.getByLabelText('Stored draft')).toBeEmptyDOMElement()
+})
+
+it('removes a revoked dictation word while the composer is read-only', async () => {
+  const { voiceTargetManager } = await import('@renderer/services/voice')
+  const voiceTarget = { targetId: 'composer', sourceEntityId: 'topic' }
+  const { container, rerender } = render(<Harness initialText="draft" voiceTarget={voiceTarget} />)
+  releaseRuntime()
+  await act(() => vi.dynamicImportSettled())
+  const editor = await waitFor(() => {
+    const element = container.querySelector('[data-ui~="part:composer-input"] [contenteditable="true"]')
+    expect(element).toBeInTheDocument()
+    return element
+  })
+  act(() => void voiceTargetManager.markCurrent('composer'))
+  const binding = voiceTargetManager.captureCurrent()!
+  act(() => void voiceTargetManager.preview(binding, { text: 'um', provisionalStart: 0 }))
+  expect(editor).toHaveTextContent('um')
+
+  rerender(<Harness initialText="draft" voiceTarget={voiceTarget} editable={false} />)
+  await waitFor(() => expect(editor).toHaveAttribute('contenteditable', 'false'))
+  act(() => void voiceTargetManager.preview(binding, { text: '', provisionalStart: 0 }))
+  rerender(<Harness initialText="draft" voiceTarget={voiceTarget} />)
+  await waitFor(() => expect(editor).toHaveAttribute('contenteditable', 'true'))
+
+  expect(editor?.textContent).toBe('draft')
+  expect(screen.getByLabelText('Stored draft').textContent).toBe('draft')
 })

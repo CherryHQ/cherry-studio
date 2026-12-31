@@ -24,6 +24,8 @@ export const hostCapability = z.enum([
 
 export const requestedAccess = z.enum([
   ...hostCapability.options,
+  'model.generate',
+  'model.image.generate',
   'ui.worker',
   'agent.list',
   'agent.sessions.get',

@@ -14,6 +14,27 @@ const validatePlugin = ajv.compile(load('plugin.schema.json'))
 const validateCatalog = ajv.compile(load('catalog.schema.json'))
 
 describe('generated plugin schemas', () => {
+  it.each(['model.generate', 'model.image.generate'])(
+    'accepts the %s request independently in both package formats',
+    (grant) => {
+      const plugin = load('examples/github.json')
+      const key = 'com.cherryai.studio'
+      const extension = { ...plugin.extensions[key], hostAccess: [grant] }
+      const root = { ...plugin, extensions: { [key]: extension } }
+      expect(validatePlugin(root)).toBe(true)
+      expect(parseOfficialManifest(JSON.stringify(root)).extension.hostAccess).toEqual([grant])
+      const communityFiles = generateSchemas(true)
+      const community = JSON.parse(communityFiles.get('examples/community.json')!)
+      community.extensions[key].hostAccess = [grant]
+      expect(
+        new Ajv2020({ strictRequired: false }).validate(
+          JSON.parse(communityFiles.get('community.schema.json')!),
+          community
+        )
+      ).toBe(true)
+    }
+  )
+
   it('uses the same extension for an optional, explicitly requested Worker and its fallback', () => {
     const plugin = load('examples/github.json')
     const key = 'com.cherryai.studio'

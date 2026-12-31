@@ -14,7 +14,8 @@ import {
   LEGACY_CHERRY_MCP_SERVER,
   matchesCherryServer,
   normalizeCherryMcpServerId,
-  stripCherryBuiltinPrefixes
+  stripCherryBuiltinPrefixes,
+  unwrapCherryGatewayToolName
 } from '../cherryToolIdentity'
 
 describe('cherryToolIdentity', () => {
@@ -101,5 +102,34 @@ describe('cherryToolIdentity', () => {
     expect(isSubagentToolName('Agent')).toBe(true)
     expect(isSubagentToolName('Task')).toBe(true)
     expect(isSubagentToolName('Read')).toBe(false)
+  })
+
+  it('unwraps cherry_studio and suffixed gateway wire names into canonical built-in MCP tool names', () => {
+    expect(unwrapCherryGatewayToolName('mcp__cherry_studio__knowledge__kb_search')).toBe('mcp__knowledge__kb_search')
+    expect(unwrapCherryGatewayToolName('mcp__cherry_studio_a1b2c3__automation__js')).toBe('mcp__automation__js')
+    expect(unwrapCherryGatewayToolName('mcp_cherry_studio.gen_ui__render_ui')).toBe('mcp__gen-ui__render_ui')
+    expect(unwrapCherryGatewayToolName('mcp__cherry_studio__web_search__web_search')).toBe(
+      'mcp__web-search__web_search'
+    )
+    expect(unwrapCherryGatewayToolName('mcp__cherry_studio__skills__read_skill')).toBe('mcp__skills__read_skill')
+    expect(unwrapCherryGatewayToolName('mcp__cherry_studio__redaction__redaction_update')).toBe(
+      'mcp__app__redaction_update'
+    )
+    expect(unwrapCherryGatewayToolName('cherry_studio:automation__js')).toBe('mcp__automation__js')
+    expect(unwrapCherryGatewayToolName('cherry_studio_a1b2c3:redaction__redaction_status')).toBe(
+      'mcp__app__redaction_status'
+    )
+    expect(unwrapCherryGatewayToolName('mcp__cherry_studio__ext_github__list_issues')).toBe(
+      'mcp__cherry_studio__ext_github__list_issues'
+    )
+
+    expect(canonicalizeCherryMcpToolName('mcp__cherry_studio__gen_ui__render_ui')).toBe('mcp__gen-ui__render_ui')
+    expect(stripCherryBuiltinPrefixes('mcp__cherry_studio__knowledge__kb_search')).toBe('kb_search')
+    expect(getAutomationReplToolKind('mcp__cherry_studio__automation__js')).toBe('execute')
+    expect(getAutomationReplToolKind('mcp__cherry_studio_deadbeef__automation__reset')).toBe('reset')
+    expect(isAgentMcpToolDisabled('mcp__cherry_studio__knowledge__kb_search', ['mcp__knowledge__kb_search'])).toBe(true)
+    expect(isAgentMcpToolDisabled('mcp__cherry_studio__skills__read_skill', ['mcp__skills__read_skill'])).toBe(true)
+    expect(isAgentMcpToolDisabled('Agent', new Set(['Agent']))).toBe(false)
+    expect(isAgentMcpToolDisabled('Bash', ['Bash'])).toBe(false)
   })
 })

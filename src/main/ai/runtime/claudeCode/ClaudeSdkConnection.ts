@@ -185,6 +185,8 @@ export abstract class ClaudeSdkConnection<
     return contexts.bindContext(context.id, nativeId)
   }
 
+  protected onContextReplaced(_context: ReturnType<typeof prepareClaudeBranch>): void {}
+
   protected async startSdk(
     options: Options,
     context: ReturnType<typeof prepareClaudeBranch>,
@@ -284,14 +286,18 @@ export abstract class ClaudeSdkConnection<
     throw new Error(result.error?.message ?? result.status)
   }
 
+  protected preparePromptMessage(message: AgentSessionMessageEntity): Promise<AgentSessionMessageEntity> {
+    return this.localAgentProtocol
+      ? Promise.resolve(message)
+      : expandClaudeSkillChips(this.input.sessionId, message, this.spawnOptions?.skills)
+  }
+
   private async prepareSdkUserMessage({
     message,
     context,
     systemReminder
   }: AgentRuntimeCommand): Promise<SDKUserMessage> {
-    const promptMessage = this.localAgentProtocol
-      ? message
-      : await expandClaudeSkillChips(this.input.sessionId, message, this.spawnOptions?.skills)
+    const promptMessage = await this.preparePromptMessage(message)
     return toSdkUserMessage(withAgentContext(promptMessage, context), this.resumeToken, systemReminder, {
       supportsAttachmentReads: this.assistantFileToolsEnabled,
       supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
@@ -807,6 +813,7 @@ export abstract class ClaudeSdkConnection<
           throw error
         }
         this.context = context
+        this.onContextReplaced(context)
         this.handle = opened.value
         await this.observeRoot(this.handle)
       }

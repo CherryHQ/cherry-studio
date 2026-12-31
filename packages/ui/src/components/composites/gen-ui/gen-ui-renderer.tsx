@@ -6,6 +6,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { GenUiContext, type GenUiContextValue } from './context'
 import type { GenUiImageComponent } from './image'
+import { genUiLayouts } from './layout'
 import { genUiRegistry, toRenderSpec } from './registry'
 
 export interface GenUiRendererProps {
@@ -21,10 +22,18 @@ export interface GenUiRendererProps {
   onSend?: (message: string) => void
   /** Host bindings for this live snapshot only. Never recovered from stored tool arguments. */
   actions?: ReadonlyMap<string, () => void>
+  /** Attach the host preview to its actionable button only. */
+  actionHint?: GenUiContextValue['actionHint']
   /** Field values to start from, such as an unsent draft. Read on mount only. */
   initialValues?: Readonly<Record<string, unknown>>
-  /** Receives every field value after each change, for keeping the draft. */
-  onValuesChange?: (values: Record<string, unknown>) => void
+  /** A host already providing a form surface can omit the automatic surrounding card. */
+  embedded?: boolean
+  /** Host layout for this mount. Badge content is validated as read-only by the host. */
+  layout?: keyof typeof genUiLayouts
+  /** Controlled fields override internal drafts. Uncontrolled fields and filters keep their local state. */
+  values?: ReadonlyMap<string, unknown>
+  /** A live surface also receives the exact field edited, including local filters excluded from drafts. */
+  onValuesChange?: (values: Record<string, unknown>, edit?: { name: string; value: unknown }) => void
   /** Turns an Image's file path into a URL the page can load. Without one, such an Image shows its alt text. */
   resolveImagePath?: (path: string) => string | undefined
   /** Draws Images in place of a plain `img`. */
@@ -77,7 +86,11 @@ export function GenUiRenderer({
   missingFieldHint,
   onSend,
   actions,
+  actionHint,
   initialValues,
+  embedded = false,
+  layout = 'flow',
+  values: controlled,
   onValuesChange,
   resolveImagePath,
   imageComponent,
@@ -85,7 +98,10 @@ export function GenUiRenderer({
   className
 }: GenUiRendererProps) {
   const root = useRef<HTMLDivElement>(null)
-  const document = useMemo(() => readGenUi(input, { complete: !streaming }), [input, streaming])
+  const document = useMemo(
+    () => readGenUi(input, { complete: !streaming, wrapForm: !embedded }),
+    [input, streaming, embedded]
+  )
   const [view, setView] = useState<ViewState>(() => ({
     values: new Map(Object.entries(initialValues ?? {})),
     selected: new Map(),
@@ -94,8 +110,11 @@ export function GenUiRenderer({
   // Streaming gaps are temporary. A complete replacement retires missing or incompatible identities.
   if (document && !streaming && document !== view.document) setView(reconcile(view, document))
   const state = useMemo(
-    () => (document ? resolveGenUiForm(document, view.values) : { values: new Map(), buttons: new Map() }),
-    [document, view.values]
+    () =>
+      document
+        ? resolveGenUiForm(document, controlled ? new Map([...view.values, ...controlled]) : view.values)
+        : { values: new Map(), buttons: new Map() },
+    [document, view.values, controlled]
   )
   const spec = useMemo(
     () => document && toRenderSpec(document, state.values, view.sorts),
@@ -115,13 +134,17 @@ export function GenUiRenderer({
     (name: string, value: unknown) => {
       const values = new Map(view.values).set(name, value)
       setView((prev) => ({ ...prev, values }))
-      if (!localFields.has(name))
-        onValuesChange?.(Object.fromEntries([...values].filter(([field]) => !localFields.has(field))))
+      if (!onValuesChange) return
+      const draft = Object.fromEntries([...values].filter(([field]) => !localFields.has(field)))
+      if (actions) onValuesChange(draft, { name, value })
+      else if (!localFields.has(name)) onValuesChange(draft)
     },
-    [view.values, onValuesChange, localFields]
+    [view.values, onValuesChange, localFields, actions]
   )
   const context: GenUiContextValue = {
     document,
+    embedded,
+    layout: genUiLayouts[layout],
     root,
     interactive: interactive && !streaming,
     streaming,
@@ -132,6 +155,7 @@ export function GenUiRenderer({
     setValue,
     send: onSend,
     actions,
+    actionHint,
     localFields,
     selected: view.selected,
     select: (id, tab) => setView((prev) => ({ ...prev, selected: new Map(prev.selected).set(id, tab) })),
@@ -143,14 +167,19 @@ export function GenUiRenderer({
         return { ...prev, sorts }
       })
   }
-  if (!spec) return fallback
+  const { root: Root, rootClass, tabIndex, badgeLabel } = context.layout
+  if (!spec) return badgeLabel && fallback ? <span className={badgeLabel}>{fallback}</span> : fallback
   return (
-    <div ref={root} tabIndex={-1} className={cn('flex w-full min-w-0 flex-col', className)} data-slot="gen-ui">
+    <Root
+      ref={root}
+      tabIndex={tabIndex}
+      className={cn('flex min-w-0 flex-col', rootClass, className)}
+      data-slot="gen-ui">
       <GenUiContext value={context}>
         <JSONUIProvider registry={genUiRegistry}>
           <Renderer spec={spec} registry={genUiRegistry} />
         </JSONUIProvider>
       </GenUiContext>
-    </div>
+    </Root>
   )
 }

@@ -188,15 +188,15 @@ it.each([
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
 })
 
-it('separates reviewed execution options by catalog sequence, identity and exact archive, including on 304', async () => {
+it('verifies live update eligibility by catalog sequence, identity and exact archive, including on 304', async () => {
   const { client, fetch, assets, id, releases, approve, publish } = await fixture()
   const service = client()
   const [first, second] = releases
-  const entry = { pluginId: id, version: first.version, integrity: first.integrity, live: true, worker: false }
+  const entry = { pluginId: id, version: first.version, integrity: first.integrity, live: true }
   const read = async () => (await service.download(id, first.version)).approval
   await approve(1, [entry])
   await service.refresh()
-  expect(await read()).toMatchObject({ live: true, worker: false })
+  expect(await read()).toMatchObject({ live: true })
   expect((await service.download(id, second.version)).approval).toBeUndefined()
   await publish(2)
   await service.refresh()
@@ -209,7 +209,7 @@ it('separates reviewed execution options by catalog sequence, identity and exact
   await approve(2, [{ ...entry, live: false, worker: true }])
   fetch.mockResolvedValueOnce(new Response(null, { status: 304 }))
   await service.refresh()
-  expect(await read()).toMatchObject({ live: false, worker: true })
+  expect(await read()).toEqual({ ...entry, live: false })
   assets.set(approvalsUrl, assets.get(catalogUrl)!)
   await service.refresh()
   expect(await read()).toBeUndefined()

@@ -1,0 +1,1 @@
+ALTER TABLE `redaction_request_audit` ADD `source_agent_id` text;

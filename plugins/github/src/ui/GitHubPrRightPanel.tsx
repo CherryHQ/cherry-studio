@@ -5,7 +5,6 @@ import {
   ExternalLink,
   GitMerge,
   Loader2,
-  MessageSquare,
   RefreshCw,
   ShieldCheck,
   Sparkles
@@ -16,6 +15,10 @@ import {
   Badge,
   Button,
   Checkbox,
+  Composer,
+  ComposerFooter,
+  ComposerInput,
+  ComposerSubmit,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -563,6 +566,7 @@ export function GitHubPrRightPanel({
                 <div className="text-xs font-medium text-foreground">{t('pr.review.title')}</div>
                 <Textarea.Input
                   rows={3}
+                  size="sm"
                   disabled={!canWritePr}
                   name="review"
                   value={reviewBody}
@@ -749,25 +753,24 @@ export function GitHubPrRightPanel({
                 </div>
               )}
 
-              <div className="space-y-2 pt-1">
-                <Textarea.Input
-                  rows={2}
+              <div className="pt-1">
+                <Composer
+                  size="sm"
                   disabled={!canWritePr}
-                  value={newComment}
-                  onChange={(e) => updateActiveDraft((prev) => ({ ...prev, comment: e.target.value }))}
-                  placeholder={t('pr.overview.add_comment_placeholder')}
-                />
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={submitting || !canWritePr || !newComment.trim()}
-                    onClick={() => void handleAddComment()}>
-                    <MessageSquare className="size-3.5" />
-                    <span>{t('pr.overview.post_comment')}</span>
-                  </Button>
-                </div>
+                  canSubmit={!submitting && Boolean(newComment.trim())}
+                  onSubmit={() => void handleAddComment()}>
+                  <ComposerInput
+                    rows={2}
+                    value={newComment}
+                    onChange={(e) => updateActiveDraft((prev) => ({ ...prev, comment: e.target.value }))}
+                    placeholder={t('pr.overview.add_comment_placeholder')}
+                  />
+                  <ComposerFooter>
+                    <Tooltip content={t('pr.overview.post_comment')} asChild>
+                      <ComposerSubmit aria-label={t('pr.overview.post_comment')} />
+                    </Tooltip>
+                  </ComposerFooter>
+                </Composer>
               </div>
             </div>
           </TabsContent>

@@ -7638,6 +7638,71 @@ Instructions.
       }
     })
 
+    it('restores a paused queue when the conversation opens after a cold service restart', async () => {
+      const held = gate()
+      script = respondingModel((call) => {
+        const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
+        return last.includes('Retained followup')
+          ? assistantReply('Resumed retained input')
+          : held.wait(assistantReply('Stopped answer'))
+      })
+      let harness = setupServiceTurnHarness()
+      const topicId = `agent-session:${input.sessionId}`
+      const key = AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId)
+      try {
+        await harness.service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+        const sending = harness.sendTurn('Initial question')
+        await held.reached
+        const queued = messages.saveMessage({
+          sessionId: input.sessionId,
+          stageFollowup: true,
+          message: { role: 'user', data: { parts: [{ type: 'text', text: 'Retained followup' }] } }
+        })
+        harness.service.enqueueUserMessage(input.sessionId, queued, { followUp: true })
+        await expect
+          .poll(() => application.get('CacheService').getShared(key)?.items)
+          .toMatchObject([{ id: queued.id }])
+        await harness.service.stopSession(input.sessionId, 'user-requested')
+        await sending
+        await harness.service._doDestroy()
+        application.get('CacheService').deleteShared(key)
+
+        harness = setupServiceTurnHarness()
+        MockApplicationUtils.setService('AgentSessionRuntimeService', harness.service)
+        await harness.service._doInit()
+        await harness.service._doAllReady()
+        expect(application.get('CacheService').getShared(key)).toBeUndefined()
+        await harness.service.refreshSessionCommands(input.sessionId)
+        await expect
+          .poll(() => application.get('CacheService').getShared(key))
+          .toMatchObject({
+            paused: true,
+            items: [{ id: queued.id, parts: [{ type: 'text', text: 'Retained followup' }] }]
+          })
+        expect(script.calls).toHaveLength(1)
+        await expect(harness.service.changeFollowups(topicId, { type: 'resume' })).resolves.toBe(true)
+        await expect.poll(() => messages.replyTo(input.sessionId, queued.id)).toBeTruthy()
+        await expect
+          .poll(() => {
+            const reply = messages.replyTo(input.sessionId, queued.id)
+            return reply && messages.getSessionMessage(input.sessionId, reply.id)
+          })
+          .toMatchObject({
+            status: 'success',
+            data: {
+              parts: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'Resumed retained input' })])
+            }
+          })
+        expect(script.calls).toHaveLength(2)
+      } finally {
+        held.open()
+        if (harness.service.isReady) await harness.service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    }, 20_000)
+
     it('withdraws paused durable follow-ups on /clear and starts the next turn clean', async () => {
       const held = gate()
       script = respondingModel((call) => {
