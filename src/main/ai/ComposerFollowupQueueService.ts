@@ -559,6 +559,13 @@ export class ComposerFollowupQueueService extends BaseService {
     return true
   }
 
+  isSending(topicId: string): boolean {
+    for (const record of this.queues.values()) {
+      if ((record.topicId === topicId || record.statusTopicId === topicId) && record.sendingIds.size > 0) return true
+    }
+    return false
+  }
+
   hasQueuedItems(topicId: string): boolean {
     const record = this.existingRecord(topicId)
     return !!record && record.items.length > 0

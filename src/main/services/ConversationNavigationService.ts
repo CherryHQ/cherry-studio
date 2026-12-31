@@ -123,12 +123,18 @@ export class ConversationNavigationService extends BaseService {
     if (!snapshot || snapshot.ownerWindowIds.length || snapshot.respondingWindowIds.length < others.length) return true
 
     // Check main after the renderer replies so an admitted dispatch cannot fall between the two checks.
-    const topicId =
-      target.conversationType === 'agent'
-        ? (application.get('CacheService').getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(target.conversationId)) ??
-          buildAgentSessionTopicId(target.conversationId))
-        : target.conversationId
-    return application.get('AiStreamManager').hasUnsettledTopicWork(topicId)
+    const manager = application.get('AiStreamManager')
+    const queue = application.get('ComposerFollowupQueueService')
+    const busy = (id: string) =>
+      queue.isSending(id) || manager.isDispatchLocked(id) || manager.hasUnsettledTopicWork(id)
+    if (target.conversationType === 'assistant') return busy(target.conversationId)
+
+    // Agent admission starts on the session topic before a context-specific stream is selected.
+    const sessionTopic = buildAgentSessionTopicId(target.conversationId)
+    const selected = application
+      .get('CacheService')
+      .getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(target.conversationId))
+    return busy(sessionTopic) || (!!selected && selected !== sessionTopic && busy(selected))
   }
 
   public async findBrowserOwner(topicId: string, signal: AbortSignal): Promise<WindowId | undefined> {

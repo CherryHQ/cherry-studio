@@ -79,6 +79,27 @@ describe('ConversationNavigationService', () => {
     await expect(busy).resolves.toBe(true)
   })
 
+  it('keeps browser pages during main-owned preparation and releases them once idle', async () => {
+    mocks.getWindowInfosByType.mockReturnValue([])
+    const chat = { conversationType: 'assistant' as const, conversationId: 'topic-1' }
+    const services = {
+      WindowManager: { getWindowInfosByType: mocks.getWindowInfosByType },
+      CacheService: { getShared: () => 'agent-session:session-1/context/selected' },
+      ComposerFollowupQueueService: { isSending: (id: string) => id === 'topic-1' },
+      AiStreamManager: {
+        isDispatchLocked: (id: string) => id === 'agent-session:session-1',
+        hasUnsettledTopicWork: () => false
+      }
+    }
+    mocks.applicationGet.mockImplementation((name: keyof typeof services) => services[name])
+    await expect(service.hasBrowserTurn(chat, 'main-1')).resolves.toBe(true)
+    await expect(service.hasBrowserTurn(target, 'main-1')).resolves.toBe(true)
+    services.ComposerFollowupQueueService.isSending = () => false
+    services.AiStreamManager.isDispatchLocked = () => false
+    await expect(service.hasBrowserTurn(chat, 'main-1')).resolves.toBe(false)
+    await expect(service.hasBrowserTurn(target, 'main-1')).resolves.toBe(false)
+  })
+
   it('selects one browser runtime owner even when two windows report ownership', async () => {
     const owner = service.findBrowserOwner('topic-1', new AbortController().signal)
     const requestId = ownershipRequestId()

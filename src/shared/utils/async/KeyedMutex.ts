@@ -13,6 +13,10 @@ import { Mutex } from 'async-mutex'
 export class KeyedMutex {
   private readonly mutexes = new Map<string, Mutex>()
 
+  isLocked(key: string): boolean {
+    return this.mutexes.get(key)?.isLocked() ?? false
+  }
+
   async acquire(key: string): Promise<() => void> {
     let mutex = this.mutexes.get(key)
     if (!mutex) {
