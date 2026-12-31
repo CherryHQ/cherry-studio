@@ -19,6 +19,8 @@ vi.mock('@application', async () => {
     ApiGatewayService: { captureAgentSessionUsage: () => ({ headers: {}, release: () => {} }) }
   } as Parameters<typeof mockApplicationFactory>[0])
 })
+import { eq } from 'drizzle-orm'
+
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
@@ -218,6 +220,28 @@ describe('Pi behavior host model lookup', () => {
       defaultChildModelKey: openRouterKey,
       supportsTools: true
     })
+  })
+
+  it('matches a legacy provider-repeated key through the named lookup path', async () => {
+    const { host, configureChild } = await createHost()
+    // The tool call names the old spelling; the decision owner requires find() itself to surface
+    // an exact candidate — configureChild's alias map never runs for a refused spawn.
+    const matches = await host.models.find('router/router:sonnet', root)
+    expect(matches).toEqual([{ key: openRouterKey, provider: 'router', model: 'sonnet', exact: true }])
+    expect((await configureChild({ thread: child, modelKey: matches[0].key })).model.id).toBe('router::sonnet')
+  })
+
+  it('restores a legacy root key after the root provider has been disabled', async () => {
+    const restored = await createHost()
+    dbh.db
+      .update(userProviderTable)
+      .set({ isEnabled: false })
+      .where(eq(userProviderTable.providerId, 'anthropic'))
+      .run()
+    // The host already holds the root binding; catalog filtering must not be the only alias source.
+    const childBinding = await restored.configureChild({ thread: child, modelKey: 'anthropic/anthropic:sonnet' })
+    expect(childBinding).toBeDefined()
+    expect(await restored.host.models.current(child.id)).toMatchObject({ parentModelKey: anthropicKey })
   })
 })
 

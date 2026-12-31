@@ -273,6 +273,13 @@ export function createPiBehaviorHost(options: HostOptions): {
   const legacyKeys = new Map<string, string>()
   const models = new Map<string, Model>([[rootKey, options.model]])
   const bindings = new Map<string, Binding>([[rootKey, binding]])
+  // A recovered ledger may address the root by its pre-dedup key even after the catalog entry is
+  // gone (provider disabled); register that alias now instead of relying on enabled-catalog discovery.
+  const legacyRootKey = `${options.model.providerId}/${rootKey}`
+  if (legacyRootKey !== rootKey) {
+    models.set(legacyRootKey, options.model)
+    legacyKeys.set(legacyRootKey, rootKey)
+  }
   const threads = new Map<ThreadId, string>([[options.root(), rootKey]])
   const host: DurableThreadHost = {
     ...createPiInteractionPorts(options),

@@ -20,6 +20,9 @@ export function matchPiSubagentModel(
   const searchable = [
     names.key,
     names.gatewayId,
+    // Ledgers written before key dedup persist `${providerId}/${gatewayId}`; the caller still
+    // names that spelling, so match it while the host returns the canonical key.
+    `${names.providerId}/${names.gatewayId}`,
     // Accept the retry suggestion printed by resolveModel as well as the copied gateway ID.
     `${names.providerId} / ${names.rawId}`,
     names.id,

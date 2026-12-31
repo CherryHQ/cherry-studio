@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import { matchPiSubagentModel, type PiSubagentModelNames } from './piSubagentModelMatch'
 
+// Production after key dedup: `key` and `gatewayId` are the same canonical spelling.
 const names: PiSubagentModelNames = {
-  key: 'openrouter/openrouter:anthropic/claude-sonnet-4.5',
+  key: 'openrouter:anthropic/claude-sonnet-4.5',
   gatewayId: 'openrouter:anthropic/claude-sonnet-4.5',
   providerId: 'openrouter',
   id: 'openrouter::anthropic/claude-sonnet-4.5',
@@ -18,6 +19,8 @@ describe('matchPiSubagentModel', () => {
     '  oPeNrOuTeR cLaUdE sOnNeT 4.5  ',
     names.key,
     names.gatewayId,
+    // Ledgers written before key dedup persist the provider-repeated spelling.
+    'openrouter/openrouter:anthropic/claude-sonnet-4.5',
     'openrouter / anthropic/claude-sonnet-4.5',
     names.id,
     names.rawId,
