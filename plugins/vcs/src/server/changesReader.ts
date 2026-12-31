@@ -4,7 +4,7 @@ import { type QueryClient, QueryObserver, type SurfaceSlotReader } from '@cherry
 import type { VcsChangedFile, VcsStatus } from '../contract'
 import { availableStatus, comparisonScope, type createDiffScopes, VCS_WORKING_SCOPE_ID } from './diffScopes'
 import { normalizeWorkspaceKeyPath } from './repo'
-import type { CheckoutStatusSnapshot } from './repoEngine'
+import type { CheckoutStatusSnapshot, RepoEngineRegistry } from './repoEngine'
 import type { GitVcsProvider } from './vcsProvider'
 
 export interface ChangesOverview {
@@ -19,9 +19,29 @@ const checkoutKey = (path: string) => ['changes', normalizeWorkspaceKeyPath(path
 /** The summary and native controls share in-flight work. A later focus may follow an external edit. */
 export function createChangesReader(
   client: QueryClient,
-  provider: Pick<GitVcsProvider, 'getStatus' | 'getStatusSnapshot' | 'getDiffSummary' | 'getDiffSummaryWithHints'>,
-  diff: ReturnType<typeof createDiffScopes>
+  provider: Pick<GitVcsProvider, 'getStatus' | 'getStatusSnapshot' | 'getDiffSummary' | 'getDiffSummaryWithHints'> &
+    Partial<Pick<GitVcsProvider, 'engines'>>,
+  diff: ReturnType<typeof createDiffScopes>,
+  opts?: { readonly engines?: RepoEngineRegistry }
 ) {
+  const engines = opts?.engines ?? provider.engines
+
+  async function resolveFreshness(path: string, signal: AbortSignal): Promise<{ staleTime: number; genKey?: string }> {
+    if (!engines) return { staleTime: 0 }
+    const resolved = await engines.resolve(path, signal).catch(() => null)
+    if (!resolved) return { staleTime: 0 }
+    const tracker = resolved.engine.tracker(resolved.repo.root, resolved.repo.gitDir)
+    const metaChanged = await tracker.syncGitMetaFingerprint()
+    if (metaChanged) {
+      resolved.engine.meta.invalidate()
+      client.removeQueries({ queryKey: checkoutKey(path), predicate: (q) => q.state.fetchStatus === 'idle' })
+    }
+    if (tracker.isGenerationFreshnessEnabled) {
+      return { staleTime: Number.POSITIVE_INFINITY, genKey: tracker.generationKey }
+    }
+    return { staleTime: 0 }
+  }
+
   async function read<T>(
     path: string,
     projection: string,
@@ -29,9 +49,12 @@ export function createChangesReader(
     load: (signal: AbortSignal) => Promise<T>
   ) {
     signal.throwIfAborted()
+    const { staleTime, genKey } = await resolveFreshness(path, signal)
+    signal.throwIfAborted()
+    const queryKey = genKey ? [...checkoutKey(path), projection, genKey] : [...checkoutKey(path), projection]
     const options = {
-      queryKey: [...checkoutKey(path), projection],
-      staleTime: 0,
+      queryKey,
+      staleTime,
       queryFn: ({ signal }: { signal: AbortSignal }) => load(signal)
     }
     // Keep the loader alive until its last waiting caller leaves.

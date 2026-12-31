@@ -550,6 +550,8 @@ export class CheckoutTracker {
   private gitMetaGen = 0
   private active = false
   private watchingWorktree = false
+  private watchingGitMeta = false
+  private lastGitMetaFingerprint: string | null = null
   private lastSnapshot: CheckoutStatusSnapshot | null = null
   private lastWorkingSummary: { readonly generationKey: string; readonly files: readonly VcsChangedFile[] } | null =
     null
@@ -575,12 +577,43 @@ export class CheckoutTracker {
     return this.watchingWorktree
   }
 
+  get isWatchingGitMeta(): boolean {
+    return this.watchingGitMeta
+  }
+
+  get isGenerationFreshnessEnabled(): boolean {
+    return this.watchingWorktree && this.watchingGitMeta
+  }
+
   setActive(active: boolean): void {
     this.active = active
   }
 
   setWatchingWorktree(watching: boolean): void {
     this.watchingWorktree = watching
+  }
+
+  setWatchingGitMeta(watching: boolean): void {
+    this.watchingGitMeta = watching
+  }
+
+  /**
+   * Cheaply validates `<gitDir>/HEAD` and `<gitDir>/index` mtimes so missed watcher events
+   * or `EMFILE` degradation never serve stale `.git` metadata.
+   */
+  async syncGitMetaFingerprint(): Promise<boolean> {
+    const [headFp, indexFp] = await Promise.all([
+      fileFingerprint(path.join(this.gitDir, 'HEAD')),
+      fileFingerprint(path.join(this.gitDir, 'index'))
+    ])
+    const combined = `${headFp}|${indexFp}`
+    if (this.lastGitMetaFingerprint !== null && this.lastGitMetaFingerprint !== combined) {
+      this.lastGitMetaFingerprint = combined
+      this.bumpGitMeta()
+      return true
+    }
+    this.lastGitMetaFingerprint = combined
+    return false
   }
 
   bumpWorktree(): void {
@@ -598,6 +631,7 @@ export class CheckoutTracker {
   invalidate(): void {
     this.worktreeGen += 1
     this.gitMetaGen += 1
+    this.lastGitMetaFingerprint = null
     this.lastSnapshot = null
     this.lastWorkingSummary = null
   }
@@ -995,6 +1029,14 @@ export class RepoEngineRegistry {
     const engine = await this.getEngineForRepo(repo)
     this.onRepoResolved?.(repo, engine)
     return { repo, engine }
+  }
+
+  getEngineByCommonDir(commonDir: string): RepoEngine | undefined {
+    const normalized = process.platform === 'win32' ? commonDir.toLowerCase() : commonDir
+    const exact = this.engines.get(normalized)
+    if (exact) return exact
+    const key = normalizeWorkspaceKeyPath(commonDir)
+    return this.engines.get(process.platform === 'win32' ? key.toLowerCase() : key)
   }
 
   invalidate(cwd?: string): void {
