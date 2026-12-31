@@ -55,6 +55,13 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
       if (!surfaces?.declaration.setup) throw new IpcError(PluginErrorCode.UNAVAILABLE)
       return registry.runPluginOperation(pluginId, (ctx) => surfaces.readStatus(locale, ctx.signal), signal)
     }),
+  'plugin.surface.topics': ({ pluginId, generation, locale }, { senderId }) =>
+    withSendingWindow(senderId, (_windowId, signal) => {
+      const registry = application.get('PluginRegistryService')
+      const surfaces = registry.getSurfaces(pluginId, generation)
+      if (!surfaces) throw new IpcError(PluginErrorCode.UNAVAILABLE)
+      return registry.runPluginOperation(pluginId, (ctx) => surfaces.readTopics(locale, ctx.signal), signal)
+    }),
   'plugin.surface.read': ({ pluginId, generation, instance, scope, demand }, ctx) =>
     withSendingWindow(ctx.senderId, (windowId, signal) => {
       const registry = application.get('PluginRegistryService')

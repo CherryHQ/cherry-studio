@@ -97,6 +97,7 @@ import { Route as AppMarketplaceSkillsIndexRouteImport } from './routes/app/mark
 import { Route as AppMarketplaceSkillsSkillIdRouteImport } from './routes/app/marketplace/skills.$skillId'
 import { Route as AppPluginsPluginIdPageIdRouteImport } from './routes/app/plugins.$pluginId.$pageId'
 import { Route as SettingsMcpSettingsServerIdRouteImport } from './routes/settings/mcp/settings.$serverId'
+import { Route as AppMarketplacePluginsPluginIdTopicIdRouteImport } from './routes/app/marketplace/plugins.$pluginId.$topicId'
 
 const AppRoute = AppRouteImport.update({
   id: '/app',
@@ -549,6 +550,12 @@ const SettingsMcpSettingsServerIdRoute =
     path: '/settings/$serverId',
     getParentRoute: () => SettingsMcpRoute,
   } as any)
+const AppMarketplacePluginsPluginIdTopicIdRoute =
+  AppMarketplacePluginsPluginIdTopicIdRouteImport.update({
+    id: '/$topicId',
+    path: '/$topicId',
+    getParentRoute: () => AppMarketplacePluginsPluginIdRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/app': typeof AppRouteWithChildren
@@ -632,13 +639,14 @@ export interface FileRoutesByFullPath {
   '/settings/scheduled-tasks/': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
   '/app/marketplace/mcp/$serverId': typeof AppMarketplaceMcpServerIdRoute
-  '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRoute
+  '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRouteWithChildren
   '/app/marketplace/skills/$skillId': typeof AppMarketplaceSkillsSkillIdRoute
   '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
   '/app/marketplace/mcp/': typeof AppMarketplaceMcpIndexRoute
   '/app/marketplace/plugins/': typeof AppMarketplacePluginsIndexRoute
   '/app/marketplace/skills/': typeof AppMarketplaceSkillsIndexRoute
+  '/app/marketplace/plugins/$pluginId/$topicId': typeof AppMarketplacePluginsPluginIdTopicIdRoute
 }
 export interface FileRoutesByTo {
   '/app': typeof AppRouteWithChildren
@@ -716,13 +724,14 @@ export interface FileRoutesByTo {
   '/settings/scheduled-tasks': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills': typeof SettingsSkillsIndexRoute
   '/app/marketplace/mcp/$serverId': typeof AppMarketplaceMcpServerIdRoute
-  '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRoute
+  '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRouteWithChildren
   '/app/marketplace/skills/$skillId': typeof AppMarketplaceSkillsSkillIdRoute
   '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
   '/app/marketplace/mcp': typeof AppMarketplaceMcpIndexRoute
   '/app/marketplace/plugins': typeof AppMarketplacePluginsIndexRoute
   '/app/marketplace/skills': typeof AppMarketplaceSkillsIndexRoute
+  '/app/marketplace/plugins/$pluginId/$topicId': typeof AppMarketplacePluginsPluginIdTopicIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -807,13 +816,14 @@ export interface FileRoutesById {
   '/settings/scheduled-tasks/': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
   '/app/marketplace/mcp/$serverId': typeof AppMarketplaceMcpServerIdRoute
-  '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRoute
+  '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRouteWithChildren
   '/app/marketplace/skills/$skillId': typeof AppMarketplaceSkillsSkillIdRoute
   '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
   '/app/marketplace/mcp/': typeof AppMarketplaceMcpIndexRoute
   '/app/marketplace/plugins/': typeof AppMarketplacePluginsIndexRoute
   '/app/marketplace/skills/': typeof AppMarketplaceSkillsIndexRoute
+  '/app/marketplace/plugins/$pluginId/$topicId': typeof AppMarketplacePluginsPluginIdTopicIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -906,6 +916,7 @@ export interface FileRouteTypes {
     | '/app/marketplace/mcp/'
     | '/app/marketplace/plugins/'
     | '/app/marketplace/skills/'
+    | '/app/marketplace/plugins/$pluginId/$topicId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/app'
@@ -990,6 +1001,7 @@ export interface FileRouteTypes {
     | '/app/marketplace/mcp'
     | '/app/marketplace/plugins'
     | '/app/marketplace/skills'
+    | '/app/marketplace/plugins/$pluginId/$topicId'
   id:
     | '__root__'
     | '/app'
@@ -1080,6 +1092,7 @@ export interface FileRouteTypes {
     | '/app/marketplace/mcp/'
     | '/app/marketplace/plugins/'
     | '/app/marketplace/skills/'
+    | '/app/marketplace/plugins/$pluginId/$topicId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1705,8 +1718,30 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsMcpSettingsServerIdRouteImport
       parentRoute: typeof SettingsMcpRoute
     }
+    '/app/marketplace/plugins/$pluginId/$topicId': {
+      id: '/app/marketplace/plugins/$pluginId/$topicId'
+      path: '/$topicId'
+      fullPath: '/app/marketplace/plugins/$pluginId/$topicId'
+      preLoaderRoute: typeof AppMarketplacePluginsPluginIdTopicIdRouteImport
+      parentRoute: typeof AppMarketplacePluginsPluginIdRoute
+    }
   }
 }
+
+interface AppMarketplacePluginsPluginIdRouteChildren {
+  AppMarketplacePluginsPluginIdTopicIdRoute: typeof AppMarketplacePluginsPluginIdTopicIdRoute
+}
+
+const AppMarketplacePluginsPluginIdRouteChildren: AppMarketplacePluginsPluginIdRouteChildren =
+  {
+    AppMarketplacePluginsPluginIdTopicIdRoute:
+      AppMarketplacePluginsPluginIdTopicIdRoute,
+  }
+
+const AppMarketplacePluginsPluginIdRouteWithChildren =
+  AppMarketplacePluginsPluginIdRoute._addFileChildren(
+    AppMarketplacePluginsPluginIdRouteChildren,
+  )
 
 interface AppMarketplaceRouteChildren {
   AppMarketplaceAgentsRoute: typeof AppMarketplaceAgentsRoute
@@ -1714,7 +1749,7 @@ interface AppMarketplaceRouteChildren {
   AppMarketplaceSourcesRoute: typeof AppMarketplaceSourcesRoute
   AppMarketplaceIndexRoute: typeof AppMarketplaceIndexRoute
   AppMarketplaceMcpServerIdRoute: typeof AppMarketplaceMcpServerIdRoute
-  AppMarketplacePluginsPluginIdRoute: typeof AppMarketplacePluginsPluginIdRoute
+  AppMarketplacePluginsPluginIdRoute: typeof AppMarketplacePluginsPluginIdRouteWithChildren
   AppMarketplaceSkillsSkillIdRoute: typeof AppMarketplaceSkillsSkillIdRoute
   AppMarketplaceMcpIndexRoute: typeof AppMarketplaceMcpIndexRoute
   AppMarketplacePluginsIndexRoute: typeof AppMarketplacePluginsIndexRoute
@@ -1727,7 +1762,8 @@ const AppMarketplaceRouteChildren: AppMarketplaceRouteChildren = {
   AppMarketplaceSourcesRoute: AppMarketplaceSourcesRoute,
   AppMarketplaceIndexRoute: AppMarketplaceIndexRoute,
   AppMarketplaceMcpServerIdRoute: AppMarketplaceMcpServerIdRoute,
-  AppMarketplacePluginsPluginIdRoute: AppMarketplacePluginsPluginIdRoute,
+  AppMarketplacePluginsPluginIdRoute:
+    AppMarketplacePluginsPluginIdRouteWithChildren,
   AppMarketplaceSkillsSkillIdRoute: AppMarketplaceSkillsSkillIdRoute,
   AppMarketplaceMcpIndexRoute: AppMarketplaceMcpIndexRoute,
   AppMarketplacePluginsIndexRoute: AppMarketplacePluginsIndexRoute,

@@ -1,6 +1,7 @@
 import type { GenUiInput } from '@cherrystudio/gen-ui-protocol'
 import type {
   PageWindowAction,
+  SettingsTopicValue,
   SurfaceAction,
   SurfaceCommandMetadata,
   SurfaceCommandResult,
@@ -106,6 +107,8 @@ export interface SurfaceProvider<PageModel = unknown, Action extends SurfaceBind
   ): boolean
   /** Read-only status. The host owns rechecking and never dispatches actions from content. */
   readStatus?(locale: string, signal: AbortSignal): Promise<SurfaceStatusData<GenUiInput>>
+  /** Current values by topic ID. The host reads them again after a saved setting or an event from this plugin. */
+  readTopics?(locale: string, signal: AbortSignal): Promise<Readonly<Record<string, SettingsTopicValue>>>
   /** Only verified selections may update history. Persist a stable account key separately from the live identity. */
   rememberSelection?(sessionId: string, action: SurfaceAction, signal: AbortSignal): Promise<void>
   /** Validate untrusted intent against the issued model without performing the write. */

@@ -100,7 +100,7 @@ bash scripts/official-plugins/trial.sh --verify
 
 ## 发布顺序
 
-发布移除内置 Git 的桌面版之前，请验证搭载宿主 SDK `1.0.0` 的候选桌面版本能从公开目录单独安装两个已评审的版本。
+发布移除内置 Git 的桌面版之前，请验证搭载宿主 SDK `1.2.0` 的候选桌面版本能从公开目录单独安装两个已评审的版本。
 
 1. 修改 Schema 时，在同一 PR 中更新分发配置的 `schemaTag`。受保护的 `main` 更新分发配置、发布工作流或插件清单时会自动检查标签。标签缺失时，CI 比对两次构建结果、校验示例、创建标签，并在发布 npm 包前匿名回读五个公开文件。标签已存在时，三份 Schema 必须逐字节一致。单独修改示例不会移动标签。[Official plugin schemas](../../../../.github/workflows/plugin-schemas.yml) 提供只读的 `verify`。仅在仓库为空时，才需要审批 `bootstrap`，一次性创建两个分支和首个标签。
 2. 修改插件运行代码或构建入口时，在源码 PR 中附上[中英文插件变更说明](../../../../.changeset/README.md#official-plugins)。合并后，[Release Packages](../../../../.github/workflows/release-packages.yml) 会更新 `changeset-release/main` 版本 PR。检查每个升版插件的工作区版本、`plugin.json` 和两份版本历史。如果后续推送导致任务跳过发布，请在最新的 `main` 上启动 Release Packages。

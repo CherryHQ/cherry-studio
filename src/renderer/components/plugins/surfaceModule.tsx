@@ -1,4 +1,4 @@
-import { Puzzle } from 'lucide-react'
+import { Puzzle, SlidersHorizontal } from 'lucide-react'
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -116,7 +116,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
     for (const entry of [badge, summary, header, workspace, vcs?.clone]) {
       if (entry) entry.labelKey = literal(entry.labelKey)
     }
-    for (const entry of [panel, settings, setup, ...launchpad]) {
+    for (const entry of [panel, settings, setup, ...launchpad, ...(settings?.topics ?? [])]) {
       if (entry) entry.titleKey = literal(entry.titleKey)
     }
     if (vcs?.clone?.descriptionKey) vcs.clone.descriptionKey = literal(vcs.clone.descriptionKey)
@@ -326,6 +326,11 @@ export function createSurfaceModule(pluginId: string, generation: number, source
     settings: settings && {
       ...settings,
       svgIcon,
+      topics: settings.topics?.map(({ id, titleKey, icon }) => ({
+        id,
+        titleKey,
+        icon: (props: PluginIconProps) => <GenUiIcon symbol={icon} fallback={SlidersHorizontal} {...props} />
+      })),
       ...(vcs?.statusTitleKey && {
         componentTitleKey: vcs.statusTitleKey,
         componentPlacement: 'top' as const,
