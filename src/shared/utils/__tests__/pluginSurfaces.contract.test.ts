@@ -30,7 +30,7 @@ type AssertFalse<T extends false> = T
 type DriftedActionMissingOptionalOnHost = AssertFalse<
   IsExact<
     DeepMutable<z.input<typeof surfacePageAction>>,
-    DeepMutable<SurfaceProtocol.SurfaceAction & { readonly tab?: { readonly title: string } }>
+    DeepMutable<SurfaceProtocol.SurfaceAction & { readonly shortcut?: string }>
   >
 >
 type DriftedActionExtraOptionalOnHost = AssertFalse<
@@ -76,6 +76,11 @@ const _contractChecks: SurfaceContractChecks = [
   true,
   true,
   true,
+  true,
+  true,
+  true,
+  true,
+  true,
   true
 ]
 const _driftChecks: [
@@ -105,10 +110,11 @@ describe('pluginSurfaces protocol contract alignment', () => {
     const action: SurfaceProtocol.SurfaceAction = {
       ref: 'open-item',
       route: 'detail',
-      target: { id: 42 }
+      target: { id: 42 },
+      tab: { label: 'PR #42', icon: { symbol: 'git-pull-request', tone: 'success' } }
     }
     expect(surfacePageAction.parse(action)).toEqual(action)
-    expect(() => surfacePageAction.parse({ ...action, tab: { title: 'drifted' } })).toThrow()
+    expect(() => surfacePageAction.parse({ ...action, shortcut: 'drifted' })).toThrow()
 
     const hostAction: SurfaceProtocol.SurfaceHostAction = {
       kind: 'host',

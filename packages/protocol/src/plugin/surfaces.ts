@@ -92,10 +92,22 @@ export interface SurfaceDeclaration {
   readonly header?: SurfaceContribution & { readonly route?: string }
 }
 
+export interface SurfaceIcon {
+  readonly symbol: string
+  readonly tone: 'muted' | 'success' | 'warning' | 'error' | 'done'
+}
+
+export interface SurfacePageTab {
+  readonly label: string
+  readonly icon?: SurfaceIcon
+}
+
 export interface SurfaceAction {
   readonly ref: string
   readonly route: string
   readonly target: Readonly<Record<string, string | number>>
+  /** Optional host tab presentation projected for this destination. */
+  readonly tab?: SurfacePageTab
 }
 
 export type SurfaceHostActionRequest =
@@ -137,7 +149,11 @@ export type SurfaceBadgeTone = 'success' | 'warning' | 'error' | 'neutral'
 
 export interface SurfaceBadgeData<TContent = unknown> {
   readonly label: string
+  /** Optional leading status icon on hosts with interactive badges. */
+  readonly icon?: SurfaceIcon
   readonly content?: TContent
+  /** A page action for the whole badge; may share a page actionRef with another slot. */
+  readonly actionRef?: string
   readonly tone: SurfaceBadgeTone
 }
 

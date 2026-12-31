@@ -909,6 +909,9 @@ const PR_LOOKUP_NODE_SELECTION = `
     title
     state
     isDraft
+    mergeable
+    mergeStateStatus
+    isInMergeQueue
     url
     headRefName
     baseRefName
@@ -1559,6 +1562,8 @@ const ACCOUNT_PR_CARD_FIELDS = `
     changedFiles
     reviewDecision
     mergeable
+    mergeStateStatus
+    isInMergeQueue
     repository {
       nameWithOwner
       name
@@ -1688,6 +1693,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       changedFiles
       mergeable
       mergeStateStatus
+      isInMergeQueue
       reviewDecision
       viewerCanUpdate
       viewerCanUpdateBranch
@@ -2471,6 +2477,9 @@ interface RawGraphqlPrNode {
   readonly title?: string
   readonly state?: string
   readonly isDraft?: boolean
+  readonly mergeable?: string
+  readonly mergeStateStatus?: string
+  readonly isInMergeQueue?: boolean
   readonly url?: string
   readonly headRefName?: string
   readonly headRefOid?: string
@@ -3328,6 +3337,9 @@ export function createGhCliGitHubAdapter(
         title: picked.title ?? '',
         state: normalizePrState(picked.state),
         isDraft: Boolean(picked.isDraft),
+        mergeable: picked.mergeable,
+        mergeStateStatus: picked.mergeStateStatus,
+        isInMergeQueue: picked.isInMergeQueue,
         url: picked.url,
         headRefName: picked.headRefName ?? opts.headBranch,
         baseRefName: picked.baseRefName ?? '',
@@ -4645,6 +4657,7 @@ export function createGhCliGitHubAdapter(
                   reviewDecision?: string | null
                   mergeable?: string
                   mergeStateStatus?: string
+                  isInMergeQueue?: boolean
                   repository?: { nameWithOwner?: string; name?: string; owner?: { login?: string } }
                   author?: { login?: string; avatarUrl?: string | null } | null
                   labels?: { nodes?: unknown[] }
@@ -4698,6 +4711,7 @@ export function createGhCliGitHubAdapter(
                   reviewDecision: normalizeReviewDecision(node.reviewDecision),
                   mergeable: node.mergeable ?? 'UNKNOWN',
                   mergeStateStatus: node.mergeStateStatus ?? 'UNKNOWN',
+                  isInMergeQueue: node.isInMergeQueue,
                   labels: mapRawLabels(node.labels?.nodes),
                   requestedReviewers: mapRequestedReviewers(node.reviewRequests?.nodes),
                   checksState: normalizeRollupChecksState(rollup, checkSummary),
@@ -4808,6 +4822,7 @@ export function createGhCliGitHubAdapter(
                     changedFiles?: number
                     mergeable?: string
                     mergeStateStatus?: string
+                    isInMergeQueue?: boolean
                     reviewDecision?: string | null
                     viewerCanUpdate?: boolean
                     viewerCanUpdateBranch?: boolean
@@ -5091,6 +5106,7 @@ export function createGhCliGitHubAdapter(
               changedFiles: pr.changedFiles ?? 0,
               mergeable: pr.mergeable ?? 'UNKNOWN',
               mergeStateStatus: pr.mergeStateStatus ?? 'UNKNOWN',
+              isInMergeQueue: pr.isInMergeQueue,
               reviewDecision: normalizeReviewDecision(pr.reviewDecision),
               labels: mapRawLabels(pr.labels?.nodes),
               reviewers: [...reviewerMap.values()],

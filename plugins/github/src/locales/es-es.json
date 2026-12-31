@@ -401,6 +401,7 @@
   "pr.state.closed": "Cerrado",
   "pr.state.draft": "BORRADOR",
   "pr.state.merged": "Fusionado",
+  "pr.state.queued": "En cola",
   "pr.tabs.artifacts": "Artefactos",
   "pr.tabs.checks": "Comprobaciones",
   "pr.tabs.overview": "Resumen",

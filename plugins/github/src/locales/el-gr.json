@@ -401,6 +401,7 @@
   "pr.state.closed": "Κλειστό",
   "pr.state.draft": "ΠΡΟΧΕΙΡΟ",
   "pr.state.merged": "Συγχωνευμένο",
+  "pr.state.queued": "Σε ουρά",
   "pr.tabs.artifacts": "Τεχνουργήματα",
   "pr.tabs.checks": "Έλεγχοι",
   "pr.tabs.overview": "Επισκόπηση",

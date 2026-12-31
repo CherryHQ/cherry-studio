@@ -6,6 +6,8 @@ import type {
   SurfaceCommandResult,
   SurfaceDeclaration,
   SurfaceHostAction,
+  SurfaceIcon,
+  SurfacePageTab,
   SurfaceScope,
   SurfaceSlot,
   SurfaceSnapshotData,
@@ -23,6 +25,8 @@ export type {
   SurfaceCommandResult,
   SurfaceDeclaration,
   SurfaceHostAction,
+  SurfaceIcon,
+  SurfacePageTab,
   SurfaceScope,
   SurfaceSlot,
   SurfaceValues,
@@ -89,6 +93,8 @@ export interface SurfaceReader {
 
 export interface SurfaceSlotReader extends SurfaceReader {
   readonly demand: readonly SurfaceSlot[]
+  /** Older hosts reject unknown badge fields. Only supply an action when supported. */
+  readonly supportsBadgeAction?: boolean
 }
 
 export interface SurfaceProvider<PageModel = unknown, Action extends SurfaceBinding = SurfaceBinding> {
