@@ -10,7 +10,15 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { captionIpc, CLOCK, segment, SESSION, snapshot, stateOf, storedPreferences } from './captionFixtures'
 
+const platform = vi.hoisted(() => ({ isLinux: false }))
+
 vi.mock('@renderer/ipc', async () => (await import('./captionFixtures')).captionIpc.module)
+vi.mock('@renderer/utils/platform', async (original) => ({
+  ...(await original<object>()),
+  get isLinux() {
+    return platform.isLinux
+  }
+}))
 // The menus, the sliders and what they store are what these tests are about.
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/PreferenceService')
@@ -56,6 +64,7 @@ describe('CaptionWindow', () => {
     ])
     vi.stubGlobal('api', { preference: storedPreferences.api })
     storedPreferences.values = {}
+    platform.isLinux = false
     preferenceService.clearCache()
     // Reports the size once, as a browser does when it starts to observe.
     vi.stubGlobal(
@@ -274,6 +283,76 @@ describe('CaptionWindow', () => {
       point(button, 'pointerdown', 0)
       point(button, 'pointermove', 50)
       expect(steps()).toEqual([])
+    })
+  })
+
+  describe('clicks where nothing is visible', () => {
+    const conversation = { segments: [segment('a', 1, 'Hi', { final: true })] }
+    const captions = () => screen.getByRole('group', { name: 'Live captions' })
+    const toolbar = () => screen.getByRole('toolbar')
+    const transcript = () => screen.getByRole('region', { name: 'Transcript' })
+    const opener = () => within(toolbar()).getByRole('button', { name: 'Transcript' })
+    const passed = () => captionIpc.requestsTo('ai.interpretation.caption_window.pass_clicks')
+    /** Whether a click there would reach the application behind. */
+    const passesAt = (target: Element, held = 0) => {
+      fireEvent.mouseMove(target, { buttons: held })
+      return passed().at(-1) ?? false
+    }
+
+    it('pass beside the toolbar and the transcript, and arrive on everything visible', async () => {
+      await open(snapshot('running', conversation))
+      await userEvent.click(opener())
+      expect(passesAt(toolbar().parentElement!)).toBe(true)
+      expect(passesAt(opener())).toBe(false)
+      expect(passesAt(transcript().parentElement!)).toBe(true)
+      expect(passesAt(within(transcript()).getByText('Hi'))).toBe(false)
+      expect(passesAt(document.body)).toBe(true)
+      expect(passesAt(captions())).toBe(false)
+      // Nothing is asked for twice.
+      expect(passesAt(opener())).toBe(false)
+      expect(passed()).toEqual([true, false, true, false, true, false])
+    })
+
+    it('arrive while a button is held, so that a drag can end anywhere', async () => {
+      await open(snapshot('running', conversation))
+      const beside = toolbar().parentElement!
+      expect(passesAt(opener(), 1)).toBe(false)
+      expect(passesAt(beside, 1)).toBe(false)
+      expect(passesAt(beside)).toBe(true)
+    })
+
+    it('arrive while a menu is open, and once the pointer has left', async () => {
+      await open(snapshot('running', conversation))
+      const beside = toolbar().parentElement!
+      expect(passesAt(beside)).toBe(true)
+      fireEvent.mouseLeave(document.documentElement)
+      expect(passed().at(-1)).toBe(false)
+
+      await userEvent.click(within(toolbar()).getByRole('button', { name: 'Text style' }))
+      expect(passesAt(beside)).toBe(false)
+      await userEvent.keyboard('{Escape}')
+      expect(passesAt(beside)).toBe(true)
+    })
+
+    it('arrive again for the next session in the same window', async () => {
+      const { unmount } = await open(snapshot('running', conversation))
+      expect(passesAt(toolbar().parentElement!)).toBe(true)
+      unmount()
+      expect(passed()).toEqual([true, false])
+    })
+
+    it('never pass on Linux, where the window is as narrow as the open transcript', async () => {
+      platform.isLinux = true
+      await open(snapshot('running', conversation))
+      const width = () =>
+        (captionIpc.requestsTo('ai.interpretation.caption_window.set_layout').at(-1) as { width?: number }).width
+      expect(width()).toBeUndefined()
+      await userEvent.click(opener())
+      expect(width()).toBe(560)
+      expect(passesAt(transcript().parentElement!)).toBe(false)
+      expect(passed()).toEqual([])
+      await userEvent.click(opener())
+      expect(width()).toBeUndefined()
     })
   })
 

@@ -25,6 +25,7 @@ class FakeWindow extends EventEmitter {
   setBounds = (bounds: Rectangle) => (this.bounds = bounds)
   isVisible = () => this.visible
   showInactive = () => (this.visible = true)
+  setIgnoreMouseEvents = vi.fn()
   hide() {
     this.visible = false
     this.emit('hide')
@@ -287,6 +288,14 @@ describe('InterpretationCaptionWindowService', () => {
       expect(window.bounds).toMatchObject({ height: 150 + 66 })
     })
 
+    it('hands clicks to the application behind, but still hears where the pointer is', async () => {
+      const window = await running()
+      captions.passClicks(WINDOW, true)
+      expect(window.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+      captions.passClicks(WINDOW, false)
+      expect(window.setIgnoreMouseEvents.mock.lastCall?.[0]).toBe(false)
+    })
+
     it('ignores every window but its own', async () => {
       const window = await running()
       stripAndBox(100)
@@ -295,8 +304,10 @@ describe('InterpretationCaptionWindowService', () => {
         expect(captions.setLayout(sender, { height: 300, stripHeight: 0 })).toBeNull()
         captions.drag(sender, 'start')
         captions.moveBy(sender, { x: 10, y: 10 })
+        captions.passClicks(sender, true)
       }
       expect(window.bounds).toEqual(before)
+      expect(window.setIgnoreMouseEvents).not.toHaveBeenCalled()
     })
   })
 })

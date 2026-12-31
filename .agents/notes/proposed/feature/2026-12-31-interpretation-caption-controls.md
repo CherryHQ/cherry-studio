@@ -12,10 +12,12 @@ They also cannot set the captions up the way they need them. Both languages are 
 
 ## Current behavior and evidence
 
-- The [caption window decision](2026-12-30-interpretation-caption-window.md) owns the window, its tie to the session, the toolbar and the six existing caption preferences. All of it stays valid. It left settings and the transcript out; this note adds them.
+- The [caption window decision](2026-12-30-interpretation-caption-window.md) owns the window, its tie to the session, the toolbar and the six existing caption preferences. It left settings and the transcript out; this note adds them. Everything it decided stays valid except one assumption, that the strip beside the captions may block clicks: the transcript makes that empty area too large.
 - `InterpretationSessionService` keeps the latest revision of every utterance and every gap until the next session starts, and the snapshot carries them. The caption window already holds the whole text.
 - An engine lists the directions it supports. The toolbar turns that list into combinations, so an engine with ten languages would offer more than a hundred entries.
 - The window is only as large as the captions and the strip beside them. Everything drawn beyond that is cut off, so menus make the window grow before they open. Tooltips use the `title` attribute instead.
+- On macOS and Windows, Electron can hand clicks to the application behind a window and still report the pointer to it (`setIgnoreMouseEvents` with `forward`). Linux has no such report.
+- `system.get_fonts` lists the installed fonts. Windows lists many Chinese fonts under their Chinese names.
 - The [plugin proposal](https://github.com/CherryHQ/cherry-studio/pull/31447) gives the captions a settings page and lets people choose their width and place there. It builds on this change.
 - Any window can open a page of the main window with `navigation.open_route_in_main`.
 
@@ -45,6 +47,8 @@ For example, someone chooses yellow for the translation and white for the backgr
 - The language menu offers only what the current engine supports, and never changes the engine.
 - Whatever colours people choose, the text stands out from what is behind it: without an edge of its own, it gets an outline when the background is faint or too similar to the text.
 - Room for tooltips and panels is made on the side away from the captions, and the captions do not move when it is made.
+- Where the window shows nothing, clicks reach the application behind it. The captions, an open menu and a drag keep their clicks. On Linux nothing passes, and the window is only as wide as the open transcript.
+- A font is reported as not installed only when the list of installed fonts was read and has none of its names. The usual font is always available.
 - A reset changes only the look. In the style panel it also keeps which text is shown, because that is chosen in another menu.
 
 ## Lifecycle, failure, and recovery
@@ -59,6 +63,8 @@ For example, someone chooses yellow for the translation and white for the backgr
 | A language is chosen that the other one cannot be combined with | The other side changes to a language the engine supports with it | Choose another one |
 | The display has too little room beside the captions | The panel becomes smaller and scrolls; a tooltip may appear over the captions | Move the captions |
 | A stored colour, font or edge is invalid | The preset's colour, the usual font or no edge is used | Reset the look |
+| The chosen font is not installed on this computer | A similar font of the system is used; the choice is kept | Choose another one, or install it |
+| The installed fonts cannot be listed | All four can be chosen | Open the page again |
 
 ## Falsifiable assumptions and revisit conditions
 
@@ -74,15 +80,16 @@ For example, someone chooses yellow for the translation and white for the backgr
 - **Keep one list of combinations.** Every language added to an engine adds several entries for each language already there.
 - **All style settings in the small panel.** Nothing would need a page, but settings people choose once would hide the few they change during a meeting.
 - **Choose from all installed fonts.** Most of them cannot show Chinese, and the list differs on every computer.
-- **Reserve room for tooltips all the time.** The window would never change size, but an invisible area would block clicks permanently.
+- **Reserve room for tooltips all the time.** The window would never change size, but on Linux an invisible area would block clicks permanently.
 
 ## Proposal
 
 1. Use Cherry's `Tooltip` in the toolbar. The window makes room for it when the pointer or the keyboard reaches the toolbar.
 2. Replace the list of combinations with two language fields, a button that swaps them, and a switch for both directions. A two-way pair has nothing to swap.
 3. Add a transcript panel beside the captions, opened from the toolbar and from the closing card, with a button that copies everything as plain text.
-4. Add preferences for font, three colours and edge. The six existing ones keep their names and values. The captions follow each change at once. A preset clears the own colours.
+4. Add preferences for font, three colours and edge. The six existing ones keep their names and values. The captions follow each change at once. The captions page marks fonts that are not installed and does not offer them. A preset clears the own colours.
 5. Give the style panel buttons for smaller and larger text, a reset for the whole look, and a way to the captions page of the plugin. That way follows once the page exists, so that no button leads nowhere.
+6. Let clicks through wherever the window shows nothing. On Linux, make the window as narrow as the transcript while that is open.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -94,7 +101,7 @@ For example, someone chooses yellow for the translation and white for the backgr
 
 These five are chosen on the captions page of the plugin, where each changed setting can also be reset on its own.
 
-Saving, exporting, searching and marking transcripts, renaming speakers, the user's own presets, choosing a display, locking and click-through stay out of this change. Width and place belong to the plugin proposal.
+Saving, exporting, searching and marking transcripts, renaming speakers, the user's own presets, choosing a display, locking the captions and letting clicks through them stay out of this change. Width and place belong to the plugin proposal.
 
 ## Compatibility and migration
 
@@ -113,7 +120,9 @@ New preferences have defaults that give the look of today, so nothing is migrate
 - AC9 — The style panel resets the whole look at once; the shown text, the languages and the place of the captions stay. (verification: renderer)
 - AC10 — The style panel changes the text size in steps and opens the captions page of the plugin in the main window while the session continues. (verification: renderer)
 - AC11 — In the running application, tooltips and the transcript do not move the captions, and changes on the captions page show in them. (verification: Electron)
+- AC12 — On macOS and Windows, clicks beside the toolbar and the transcript reach the application behind, and clicks on anything visible stay in the window. On Linux the window is as wide as the open transcript. (verification: renderer, Electron)
+- AC13 — A font counts as installed under any name a system lists it by, and none is marked when the list cannot be read. (verification: renderer)
 
 ## Risks
 
-Making room for a tooltip resizes a transparent window more often than opening a menu does; if a system shows a stretched frame, the room has to stay for as long as the toolbar shows. People can choose colours that are readable but tiring. An outline that appears by itself may surprise someone who chose none. Until the captions page of the plugin offers them, font, colours and edge cannot be chosen anywhere. The transcript is lost when the next session starts, so people who expect it to be kept have to copy it first.
+Making room for a tooltip resizes a transparent window more often than opening a menu does; if a system shows a stretched frame, the room has to stay for as long as the toolbar shows. People can choose colours that are readable but tiring. An outline that appears by itself may surprise someone who chose none. Until the captions page of the plugin offers them, font, colours and edge cannot be chosen anywhere. Windows stops reporting the pointer while a window with administrator rights is in front, so until another window is, clicks may still pass through a part of the caption window that has become visible. The transcript is lost when the next session starts, so people who expect it to be kept have to copy it first.

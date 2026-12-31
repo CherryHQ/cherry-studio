@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
+import { isLinux } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import type { CaptionSegment, InterpretationSessionState } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
@@ -17,6 +18,7 @@ import { type CaptionPanel, CaptionToolbar } from './CaptionToolbar'
 import { CaptionTranscript } from './CaptionTranscript'
 import { useCaptionLook } from './useCaptionLook'
 import { useCaptionPlacement } from './useCaptionPlacement'
+import { SEE_THROUGH, useClickThrough } from './useClickThrough'
 import { useToolbarVisible } from './useToolbarVisible'
 import { useWindowMove } from './useWindowMove'
 
@@ -31,7 +33,7 @@ const TOOLTIP_ROOM = 56
 const PANEL_CLOSE_MS = 200
 /** Room for the transcript, beyond the strip. */
 const TRANSCRIPT_ROOM = 400
-/** Of the closing card, and of the transcript below it. */
+/** Of the closing card, and of the transcript. */
 const CARD_WIDTH = 560
 const REFUSAL_MS = 6_000
 
@@ -56,12 +58,18 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const [reached, setReached] = useState(false)
   if (reached && !showsToolbar) setReached(false)
   const panelRoom = Math.max(needsRoom ? PANEL_ROOM : 0, transcript.open ? TRANSCRIPT_ROOM : 0)
-  const placement = useCaptionPlacement(
-    content,
-    ended
-      ? { width: CARD_WIDTH, stripHeight: transcript.open ? TRANSCRIPT_ROOM : 0 }
-      : { stripHeight: STRIP_HEIGHT + (panelRoom || (reached ? TOOLTIP_ROOM : 0)) }
-  )
+  // Linux would not report the pointer any more. There the window becomes as narrow as the transcript instead.
+  const passesClicks = !isLinux
+  // With a menu open, a click beside it closes the menu.
+  useClickThrough(passesClicks && panel === undefined)
+  const placement = useCaptionPlacement(content, {
+    width: ended || (transcript.open && !passesClicks) ? CARD_WIDTH : undefined,
+    stripHeight: ended
+      ? transcript.open
+        ? TRANSCRIPT_ROOM
+        : 0
+      : STRIP_HEIGHT + (panelRoom || (reached ? TOOLTIP_ROOM : 0))
+  })
   // Nothing opens in the room of a tooltip.
   const hasPanelRoom = placement !== undefined && placement.stripHeight > STRIP_HEIGHT + TOOLTIP_ROOM
   const controls = useCaptionLook()
@@ -108,6 +116,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
 
   return (
     <div
+      {...SEE_THROUGH}
       {...toolbar.handlers}
       className={cn(
         'flex h-screen w-screen',
@@ -146,12 +155,15 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
         )}
       </div>
       {!ended && (
-        <div className="flex shrink-0 items-center justify-center px-2" style={{ height: STRIP_HEIGHT }}>
+        <div
+          {...SEE_THROUGH}
+          className="flex shrink-0 items-center justify-center px-2"
+          style={{ height: STRIP_HEIGHT }}>
           {strip}
         </div>
       )}
       {transcript.open && hasPanelRoom && (
-        <div className={cn('flex min-h-0 flex-1 justify-center', ended && 'py-2')}>
+        <div {...SEE_THROUGH} className={cn('flex min-h-0 flex-1 justify-center', ended && 'py-2')}>
           <CaptionTranscript session={session} onClose={transcript.toggle} />
         </div>
       )}
