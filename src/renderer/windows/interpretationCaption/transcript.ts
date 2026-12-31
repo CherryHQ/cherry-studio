@@ -2,6 +2,7 @@ import { sortBy } from 'es-toolkit'
 
 import type { CaptionSegment, InterpretationGap, InterpretationSnapshot } from '@shared/ai/interpretation'
 
+import { isToldGap } from './captionSession'
 import { formatDuration } from './formatDuration'
 
 export type TranscriptEntry = { readonly key: string; readonly atMs: number } & (
@@ -12,7 +13,7 @@ export type TranscriptEntry = { readonly key: string; readonly atMs: number } & 
 const textOf = ({ source, translation }: CaptionSegment) =>
   [source, translation].map(({ settled, tentative }) => settled + tentative)
 
-/** Finished utterances and gaps in the order of their time. After the end, nothing is left to finish. */
+/** Finished utterances and gaps worth telling, in the order of their time. After the end, nothing is left to finish. */
 export function transcriptEntries({
   segments,
   gaps,
@@ -24,7 +25,7 @@ export function transcriptEntries({
       ...segments
         .filter((segment) => (segment.final || ended) && textOf(segment).some(Boolean))
         .map((segment) => ({ key: segment.id, atMs: segment.startMs, segment })),
-      ...gaps.map((gap) => ({ key: `gap-${gap.fromMs}-${gap.reason}`, atMs: gap.fromMs, gap }))
+      ...gaps.filter(isToldGap).map((gap) => ({ key: `gap-${gap.fromMs}-${gap.reason}`, atMs: gap.fromMs, gap }))
     ],
     ['atMs']
   )

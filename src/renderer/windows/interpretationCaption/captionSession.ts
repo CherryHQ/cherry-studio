@@ -19,7 +19,7 @@ export interface CaptionSession extends InterpretationSnapshot {
   readonly lastGap?: { readonly gap: InterpretationGap; readonly at: number }
 }
 
-const isToldGap = ({ fromMs, toMs }: InterpretationGap) => toMs - fromMs >= MIN_TOLD_GAP_MS
+export const isToldGap = ({ fromMs, toMs }: InterpretationGap) => toMs - fromMs >= MIN_TOLD_GAP_MS
 
 export function openCaptionSession(snapshot: InterpretationSnapshot, now: number): CaptionSession {
   const quiet = snapshot.listening !== undefined && snapshot.listening !== 'speech'

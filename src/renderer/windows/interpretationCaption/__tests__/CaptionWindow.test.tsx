@@ -388,10 +388,13 @@ describe('CaptionWindow', () => {
         segment('b', 1, 'Thanks.', { speaker: GUEST, translation: zh('谢谢。'), final: true, startMs: 65_000 }),
         segment('c', 1, 'And now', { speaker: LIN, startMs: 70_000 })
       ],
-      gaps: [{ fromMs: 30_000, toMs: 35_000, reason: 'connection-lost' as const }]
+      gaps: [
+        { fromMs: 20_000, toMs: 20_100, reason: 'connection-lost' as const },
+        { fromMs: 30_000, toMs: 35_000, reason: 'connection-lost' as const }
+      ]
     }
 
-    it('lists what is finished, with time and speaker, and marks where something is missing', async () => {
+    it('lists what is finished, with time and speaker, and marks where a second or more is missing', async () => {
       await open(snapshot('running', conversation))
       await userEvent.click(opener())
       expect(opener()).toHaveAttribute('aria-expanded', 'true')
