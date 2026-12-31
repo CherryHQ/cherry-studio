@@ -249,8 +249,8 @@ describe('dictationTool', () => {
     mocks.snapshot = { phase: 'recording', elapsedMs: 3200, recoveryAvailable: false }
     const rendered = renderRuntime()
     expect(await screen.findByRole('button', { name: 'Stop recording' })).toBeEnabled()
-    // data-slot is the shared visualizer's semantic hook; a completed capture must remove the spectrum.
-    expect(document.querySelector('[data-slot="bar-visualizer"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
 
     act(() => {
       mocks.snapshot = { phase: 'failed', error: 'no_speech', elapsedMs: 0, recoveryAvailable: false }
@@ -262,8 +262,36 @@ describe('dictationTool', () => {
     expect(latestLauncher(rendered)?.description).toBe(enUS['settings.voice.status.no_speech'])
     expect(latestLauncher(rendered)?.submenu?.some((item) => item.id === 'dictation:open-settings')).toBe(false)
     expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'idle')
     expect(screen.queryByRole('button', { name: 'Retry transcription' })).not.toBeInTheDocument()
     expect(screen.queryByText('3 s')).not.toBeInTheDocument()
+  })
+
+  it('keeps the same VoiceInputIcon mounted across idle, starting, recording, and idle', async () => {
+    renderRuntime()
+    const idleIcon = document.querySelector('[data-slot="voice-input-icon"]')
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
+
+    act(() => {
+      mocks.snapshot = { phase: 'starting', elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'listening')
+
+    act(() => {
+      mocks.snapshot = { phase: 'recording', elapsedMs: 1200, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'listening')
+
+    act(() => {
+      mocks.snapshot = { phase: 'idle', elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
   })
 
   it.each([

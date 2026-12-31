@@ -1,0 +1,115 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => ({
+  listeners: new Set<() => void>(),
+  snapshot: { phase: 'idle', elapsedMs: 0, recoveryAvailable: false } as {
+    phase: string
+    elapsedMs: number
+    recoveryAvailable: boolean
+    retryAvailable?: true
+    error?: string
+  },
+  startScoped: vi.fn(),
+  stop: vi.fn(async () => {}),
+  cancel: vi.fn(async () => {}),
+  retry: vi.fn(async () => {}),
+  discard: vi.fn(async () => {}),
+  transcribeRecording: vi.fn(async () => {}),
+  insertRecovery: vi.fn(() => 'inserted' as const),
+  copyRecovery: vi.fn(async () => true),
+  markCurrent: vi.fn(() => true),
+  targetSnapshot: { targetId: 'notes:test' } as { targetId: string } | null
+}))
+
+vi.mock('@renderer/services/voice', () => ({
+  dictationService: {
+    subscribe: (listener: () => void) => {
+      mocks.listeners.add(listener)
+      return () => mocks.listeners.delete(listener)
+    },
+    getSnapshot: () => mocks.snapshot,
+    startScoped: mocks.startScoped,
+    stop: mocks.stop,
+    cancel: mocks.cancel,
+    retry: mocks.retry,
+    discard: mocks.discard,
+    transcribeRecording: mocks.transcribeRecording,
+    insertRecovery: mocks.insertRecovery,
+    copyRecovery: mocks.copyRecovery
+  },
+  voiceTargetManager: {
+    subscribe: () => () => {},
+    getSnapshot: () => mocks.targetSnapshot,
+    markCurrent: mocks.markCurrent
+  }
+}))
+
+vi.mock('@renderer/services/mainWindowNavigation', () => ({
+  openSettingsTab: vi.fn()
+}))
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key })
+}))
+
+import { DictationControls } from '../DictationControls'
+
+function emitSnapshot(next: typeof mocks.snapshot) {
+  act(() => {
+    mocks.snapshot = next
+    mocks.listeners.forEach((listener) => listener())
+  })
+}
+
+describe('DictationControls', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    MockUsePreferenceUtils.resetMocks()
+    mocks.snapshot = { phase: 'idle', elapsedMs: 0, recoveryAvailable: false }
+    mocks.startScoped.mockReturnValue({ result: Promise.resolve(), cancel: mocks.cancel })
+  })
+
+  it('keeps the same VoiceInputIcon mounted across idle, starting, recording, and idle', async () => {
+    const user = userEvent.setup()
+    const focusInput = vi.fn()
+    render(<DictationControls targetId="notes:test" disabled={false} focusInput={focusInput} />)
+
+    const idleIcon = document.querySelector('[data-slot="voice-input-icon"]')
+    expect(idleIcon).not.toBeNull()
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
+    expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'chat.input.dictation.title' }))
+    expect(mocks.markCurrent).toHaveBeenCalledWith('notes:test')
+    expect(mocks.startScoped).toHaveBeenCalledOnce()
+
+    emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false })
+    const startingIcon = document.querySelector('[data-slot="voice-input-icon"]')
+    expect(startingIcon).toBe(idleIcon)
+    expect(startingIcon).toHaveAttribute('data-state', 'listening')
+    expect(screen.getByRole('button', { name: 'chat.input.dictation.title' })).toBeDisabled()
+    expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
+
+    emitSnapshot({ phase: 'recording', elapsedMs: 2_000, recoveryAvailable: false })
+    const recordingIcon = document.querySelector('[data-slot="voice-input-icon"]')
+    expect(recordingIcon).toBe(idleIcon)
+    expect(recordingIcon).toHaveAttribute('data-state', 'listening')
+    expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'settings.voice.action.stop_recording' }))
+    expect(mocks.stop).toHaveBeenCalledOnce()
+
+    emitSnapshot({ phase: 'transcribing', elapsedMs: 2_000, recoveryAvailable: false })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'chat.input.dictation.action.cancel' }))
+    expect(mocks.cancel).toHaveBeenCalledOnce()
+
+    emitSnapshot({ phase: 'idle', elapsedMs: 0, recoveryAvailable: false })
+    const returnedIcon = document.querySelector('[data-slot="voice-input-icon"]')
+    expect(returnedIcon).toHaveAttribute('data-state', 'idle')
+    expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
+  })
+})

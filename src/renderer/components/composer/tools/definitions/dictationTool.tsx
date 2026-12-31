@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next'
 import { Copy, LoaderCircle, Mic, RotateCcw, Settings, Square, Trash2, Undo2, X } from 'lucide-react'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 
+import { VoiceInputIcon } from '@cherrystudio/ui'
 import { getQuickPanelSearchAliases } from '@renderer/components/composer/quickPanel'
 import type {
   ComposerToolLauncher,
@@ -97,18 +98,15 @@ export function useDictationLauncher(t: TFunction) {
               : retryAvailable
                 ? t('settings.voice.action.retry')
                 : t('chat.input.dictation.action.start')
-    const icon =
-      phase === 'recording' ? (
-        <Square />
-      ) : processing || phase === 'starting' ? (
-        <LoaderCircle className="animate-spin" />
-      ) : phase === 'failed' && retryAvailable ? (
-        <RotateCcw />
-      ) : phase === 'recovery' ? (
-        <Undo2 />
-      ) : (
-        <Mic />
-      )
+    const icon = processing ? (
+      <LoaderCircle className="animate-spin" />
+    ) : phase === 'failed' && retryAvailable ? (
+      <RotateCcw />
+    ) : phase === 'recovery' ? (
+      <Undo2 />
+    ) : (
+      <VoiceInputIcon listening={phase === 'starting' || phase === 'recording'} />
+    )
     const submenu: ComposerToolLauncher[] = []
 
     if (phase === 'recording') {

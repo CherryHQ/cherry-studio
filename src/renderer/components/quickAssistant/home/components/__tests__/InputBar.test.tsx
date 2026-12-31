@@ -309,6 +309,7 @@ describe('InputBar', () => {
 
     act(() => emitSnapshot({ phase: 'recording', elapsedMs: 2_000, recoveryAvailable: false }))
     expect(screen.getByRole('status')).toHaveTextContent('Recording')
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
     await user.click(screen.getByRole('button', { name: 'Stop recording' }))
     await user.click(screen.getByRole('button', { name: 'Cancel dictation' }))
     expect(voice.stop).toHaveBeenCalledOnce()
@@ -322,6 +323,33 @@ describe('InputBar', () => {
     expect(voice.insertRecovery).toHaveBeenCalledOnce()
     expect(voice.copyRecovery).toHaveBeenCalledOnce()
     expect(voice.discard).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the same VoiceInputIcon mounted across idle, starting, recording, and idle', () => {
+    render(
+      <InputBar
+        text=""
+        placeholder="Ask a model"
+        loading={false}
+        dictationTargetId="quick-assistant-input:temp-topic"
+        handleKeyDown={vi.fn()}
+        handleChange={vi.fn()}
+      />
+    )
+    const idleIcon = document.querySelector('[data-slot="voice-input-icon"]')
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
+
+    act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'listening')
+
+    act(() => emitSnapshot({ phase: 'recording', elapsedMs: 1_000, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'listening')
+
+    act(() => emitSnapshot({ phase: 'idle', elapsedMs: 0, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
   })
 
   it('shows stable configuration recovery without choosing a fallback', async () => {

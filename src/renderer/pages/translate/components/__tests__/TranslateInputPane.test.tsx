@@ -36,7 +36,7 @@ vi.mock('@renderer/utils/style', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async () => ({
-  BarVisualizer: (await import('@cherrystudio/ui/components/primitives/bar-visualizer')).BarVisualizer,
+  VoiceInputIcon: (await import('@cherrystudio/ui/components/primitives/voice-input-icon')).VoiceInputIcon,
   Button: ({ children, ...props }: React.ComponentProps<'button'>) => (
     <button type="button" {...props}>
       {children}

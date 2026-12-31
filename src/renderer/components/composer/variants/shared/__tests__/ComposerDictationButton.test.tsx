@@ -31,12 +31,15 @@ it('keeps the stop control available when a draft appears during recording', () 
 
   expect(screen.getByRole('button', { name: 'settings.voice.action.stop_recording' })).toBeEnabled()
   expect(screen.queryByRole('button', { name: 'Send draft' })).not.toBeInTheDocument()
+  expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
+  expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
 
   getSnapshot.mockReturnValue(snapshot)
   view.rerender(renderAction())
 
   expect(screen.getByRole('button', { name: 'Send draft' })).toBeEnabled()
   expect(screen.queryByRole('button', { name: 'chat.input.dictation.action.start' })).not.toBeInTheDocument()
+  expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
 })
 
 it('offers to send a draft when dictation is switched off', () => {

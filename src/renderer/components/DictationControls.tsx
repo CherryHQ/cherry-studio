@@ -1,12 +1,13 @@
-import { Copy, CornerDownLeft, Mic, RotateCcw, Square, Trash2, X } from 'lucide-react'
+import { Copy, CornerDownLeft, LoaderCircle, RotateCcw, Trash2, X } from 'lucide-react'
 import { useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { BarVisualizer, Button, NormalTooltip } from '@cherrystudio/ui'
+import { Button, NormalTooltip, VoiceInputIcon } from '@cherrystudio/ui'
 import { useDictationEnabled } from '@renderer/hooks/useDictationEnabled'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { DictationErrorCategory, DictationPhase } from '@renderer/services/voice'
+import { cn } from '@renderer/utils/style'
 
 const SETTINGS_RECOVERY_ERRORS = new Set<DictationErrorCategory>([
   'model_required',
@@ -41,6 +42,9 @@ export function DictationControls({
   const snapshot = useSyncExternalStore(dictationService.subscribe, dictationService.getSnapshot)
   const target = useSyncExternalStore(voiceTargetManager.subscribe, voiceTargetManager.getSnapshot)
   const capturing = ['starting', 'recording', 'stopping', 'transcribing'].includes(snapshot.phase)
+  const isListening = snapshot.phase === 'starting' || snapshot.phase === 'recording'
+  const isProcessing = snapshot.phase === 'stopping' || snapshot.phase === 'transcribing'
+  const showVoiceButton = snapshot.phase === 'idle' || isListening
   const run = (action: () => Promise<unknown>) => {
     void action()
       .catch(() => undefined)
@@ -69,14 +73,7 @@ export function DictationControls({
           </span>
         </span>
       )}
-      {capturing && (
-        <BarVisualizer
-          aria-hidden
-          analyser={snapshot.analyser}
-          state={snapshot.phase === 'recording' ? 'listening' : 'thinking'}
-          className="h-6 w-16 shrink-0"
-        />
-      )}
+      {isProcessing && <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin text-muted-foreground" />}
       {snapshot.phase !== 'idle' && (
         <span role="status" className="text-xs text-muted-foreground">
           {t(
@@ -91,9 +88,13 @@ export function DictationControls({
             ` ${t('settings.voice.dictation.elapsed', { seconds: Math.floor(snapshot.elapsedMs / 1_000) })}`}
         </span>
       )}
-      {snapshot.phase === 'idle' && (
+      {showVoiceButton && (
         <NormalTooltip
-          content={t('chat.input.dictation.action.start')}
+          content={t(
+            snapshot.phase === 'recording'
+              ? 'settings.voice.action.stop_recording'
+              : 'chat.input.dictation.action.start'
+          )}
           side="bottom"
           sideOffset={4}
           delayDuration={300}>
@@ -101,23 +102,20 @@ export function DictationControls({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground"
-            aria-label={t('chat.input.dictation.title')}
-            disabled={disabled}
-            onClick={start}>
-            <Mic className="size-4" />
+            className={cn(
+              isListening
+                ? 'rounded-full bg-accent text-primary hover:text-primary focus-visible:text-primary'
+                : 'text-muted-foreground'
+            )}
+            aria-label={t(
+              snapshot.phase === 'recording' ? 'settings.voice.action.stop_recording' : 'chat.input.dictation.title'
+            )}
+            data-active={isListening || undefined}
+            disabled={snapshot.phase === 'idle' ? disabled : snapshot.phase === 'starting'}
+            onClick={snapshot.phase === 'recording' ? () => run(() => dictationService.stop()) : start}>
+            <VoiceInputIcon listening={isListening} className="size-4" />
           </Button>
         </NormalTooltip>
-      )}
-      {snapshot.phase === 'recording' && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t('settings.voice.action.stop_recording')}
-          onClick={() => run(() => dictationService.stop())}>
-          <Square className="size-4" />
-        </Button>
       )}
       {['starting', 'recording', 'stopping', 'transcribing'].includes(snapshot.phase) && (
         <Button

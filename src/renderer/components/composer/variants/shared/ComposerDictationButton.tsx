@@ -2,7 +2,7 @@ import { X } from 'lucide-react'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { BarVisualizer, Button, Tooltip } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import { useDictationLauncher } from '@renderer/components/composer/tools/definitions/dictationTool'
 import { type QuickPanelInputAdapter, useQuickPanel } from '@renderer/components/QuickPanel'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
@@ -38,23 +38,6 @@ function DictationTranscript({
       {transcript.text.slice(0, transcript.provisionalStart)}
       <span className="text-muted-foreground">{transcript.text.slice(transcript.provisionalStart)}</span>
     </span>
-  )
-}
-
-function DictationWaveform({
-  snapshot,
-  className
-}: {
-  snapshot: DictationPresentation['snapshot']
-  className?: string
-}) {
-  return (
-    <BarVisualizer
-      aria-hidden
-      analyser={snapshot.analyser}
-      state={snapshot.phase === 'recording' ? 'listening' : undefined}
-      className={cn('h-5 w-16', className)}
-    />
   )
 }
 
@@ -112,7 +95,7 @@ export function ComposerDictationAccessory({
   inputAdapter?: QuickPanelInputAdapter
   showRecoveryActions: boolean
 }) {
-  const { launcher, snapshot, capturing, discardLauncher } = useComposerDictation()
+  const { launcher, capturing, discardLauncher } = useComposerDictation()
   const discard = showRecoveryActions ? discardLauncher : undefined
   const showFeedback = !launcher.hidden && (capturing || Boolean(discard))
 
@@ -124,15 +107,10 @@ export function ComposerDictationAccessory({
       </div>
       {showFeedback && (
         <div className="absolute inset-0 flex min-w-0 items-center justify-end gap-1.5 overflow-hidden">
-          {capturing && (
-            <>
-              <DictationWaveform snapshot={snapshot} className="min-w-0 shrink" />
-              {launcher.suffix && (
-                <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                  {launcher.suffix}
-                </span>
-              )}
-            </>
+          {capturing && launcher.suffix && (
+            <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+              {launcher.suffix}
+            </span>
           )}
           {discard && <DictationDiscardButton discardLauncher={discard} inputAdapter={inputAdapter} compact />}
         </div>
@@ -219,10 +197,14 @@ export function ComposerDictationButton({
 
   if (minimalHome) return action
 
+  const hasCapsuleMeta = Boolean(
+    (snapshot.transcript && !snapshot.transcriptInTarget) || (capturing && launcher.suffix)
+  )
+
   return (
     <div
       className={
-        capturing
+        capturing && hasCapsuleMeta
           ? 'flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-popover py-0.5 pr-0.5 pl-3'
           : 'flex shrink-0 items-center gap-1.5'
       }>
@@ -234,7 +216,6 @@ export function ComposerDictationButton({
           live
         />
       )}
-      {capturing && <DictationWaveform snapshot={snapshot} />}
       {capturing && launcher.suffix && (
         <span className="text-xs text-muted-foreground tabular-nums">{launcher.suffix}</span>
       )}
