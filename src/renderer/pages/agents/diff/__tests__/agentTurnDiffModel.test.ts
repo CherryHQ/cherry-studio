@@ -136,11 +136,12 @@ describe('agentTurnDiffModel helpers', () => {
     const message = makeMessage('t', 'assistant', [
       write('plan', '/data/Agents/agent-1/file-tasks/requests/6943c998.json'),
       write('windows', 'C:\\Data\\Agents\\agent-1\\file-tasks\\requests\\6943c998.json'),
+      write('other-agent', '/data/Agents/agent-2/file-tasks/requests/0b1c2d3e.json'),
       write('mine', '/ws/file-tasks/requests/mine.json'),
       write('project', '/ws/Agents/billing/file-tasks/index.ts'),
       write('alike', '/ws/Agents/billing/file-tasks/requests/api.ts')
     ])
-    const snapshot = new SessionChangeIndex('/ws', 'session-1', 'agent-1').reconcile([message], {})
+    const snapshot = new SessionChangeIndex('/ws', 'session-1').reconcile([message], {})
     expect(snapshot.sessionFiles.map(({ path }) => path).toSorted()).toEqual([
       'Agents/billing/file-tasks/index.ts',
       'Agents/billing/file-tasks/requests/api.ts',

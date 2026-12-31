@@ -263,21 +263,16 @@ function finalizeFileMap(map: Map<string, MutableFileAccumulator>): {
 }
 
 // Plans and rows that the `cherry-file-tasks` skill hands to its script are not changes to the user's files.
-// They lie in the data directory of the Agent, which is named after its ID.
-const isFileTasksRequest = (filePath: string, agentId?: string) =>
-  agentId !== undefined && filePath.replaceAll('\\', '/').includes(`/Agents/${agentId}/file-tasks/requests/`)
+// The script names them itself, below the data directory of the Agent that wrote them.
+const FILE_TASKS_REQUEST = /\/Agents\/[^/]+\/file-tasks\/requests\/[0-9a-f]{8}\.json$/
+const isFileTasksRequest = (filePath: string) => FILE_TASKS_REQUEST.test(filePath.replaceAll('\\', '/'))
 
 type ProjectedStep = AgentFileEditStep & { edit: object; output: unknown }
 
 // Immutable row identity invalidates replaced and paged parts.
 const turnCache = new WeakMap<readonly CherryMessagePart[], ReturnType<typeof projectTurn>>()
 
-function projectTurn(
-  turnId: string,
-  parts: readonly CherryMessagePart[],
-  workspacePath?: string | null,
-  agentId?: string
-) {
+function projectTurn(turnId: string, parts: readonly CherryMessagePart[], workspacePath?: string | null) {
   const toolDiffById = new Map<string, AgentToolDiffEntry>()
   const fileTimeline = new Map<string, ProjectedStep[]>()
   const turnMap = new Map<string, MutableFileAccumulator>()
@@ -290,7 +285,7 @@ function projectTurn(
     if (!view || isToolCallError(view) || view.execution.phase !== 'done') continue
 
     const payloads = projectFileEdits(view.canonical, view.identity.displayName || view.identity.wireName, view.input)
-    if (payloads.every(({ filePath }) => isFileTasksRequest(filePath, agentId))) continue
+    if (payloads.every(({ filePath }) => isFileTasksRequest(filePath))) continue
 
     const toolMap = new Map<string, MutableFileAccumulator>()
     for (let payloadIdx = 0; payloadIdx < payloads.length; payloadIdx++) {
@@ -362,19 +357,13 @@ function projectTurn(
     toolCallIds
   }
 
-  return { turnId, parts, workspacePath, agentId, summary, toolDiffById, fileTimeline, turnMap }
+  return { turnId, parts, workspacePath, summary, toolDiffById, fileTimeline, turnMap }
 }
 
-function readTurn(
-  turnId: string,
-  parts: readonly CherryMessagePart[],
-  workspacePath?: string | null,
-  agentId?: string
-) {
+function readTurn(turnId: string, parts: readonly CherryMessagePart[], workspacePath?: string | null) {
   const cached = turnCache.get(parts)
-  if (cached && cached.turnId === turnId && cached.workspacePath === workspacePath && cached.agentId === agentId)
-    return cached
-  const turn = projectTurn(turnId, parts, workspacePath, agentId)
+  if (cached && cached.turnId === turnId && cached.workspacePath === workspacePath) return cached
+  const turn = projectTurn(turnId, parts, workspacePath)
   turnCache.set(parts, turn)
   return turn
 }
@@ -450,8 +439,7 @@ export class SessionChangeIndex {
 
   constructor(
     private readonly workspacePath?: string | null,
-    readonly sessionId?: string,
-    private readonly agentId?: string
+    readonly sessionId?: string
   ) {}
 
   reconcile(messages: readonly CherryUIMessage[], parts: MessagePartRows, hasOlder = false): AgentSessionTurnDiffModel {
@@ -519,8 +507,7 @@ export class SessionChangeIndex {
       }
     }
     if (this.pending.size) {
-      for (const row of this.pending)
-        update(row.turnId, readTurn(row.turnId, row.parts, this.workspacePath, this.agentId))
+      for (const row of this.pending) update(row.turnId, readTurn(row.turnId, row.parts, this.workspacePath))
       this.pending.clear()
     } else if (
       messages === this.messages &&
@@ -531,7 +518,7 @@ export class SessionChangeIndex {
       for (const id of new Set([...parts.replacements.keys(), ...this.parts.replacements.keys()])) {
         const pos = this.order.get(id)
         if (pos !== undefined)
-          update(id, readTurn(id, messagePartsAt(parts, id) ?? messages[pos].parts, this.workspacePath, this.agentId))
+          update(id, readTurn(id, messagePartsAt(parts, id) ?? messages[pos].parts, this.workspacePath))
       }
     } else {
       const order = new Map<string, number>()
@@ -539,7 +526,7 @@ export class SessionChangeIndex {
         if (message.role !== 'assistant') continue
         const id = message.id
         order.set(id, pos)
-        update(id, readTurn(id, messagePartsAt(parts, id) ?? message.parts, this.workspacePath, this.agentId))
+        update(id, readTurn(id, messagePartsAt(parts, id) ?? message.parts, this.workspacePath))
       }
       for (const id of this.rows.keys()) if (!order.has(id)) update(id)
       let last = -1
