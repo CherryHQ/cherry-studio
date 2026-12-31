@@ -50,7 +50,7 @@ export async function readPage<T>(signal?: AbortSignal) {
     if (reply.status !== 'done') throw new PageError(reply.status === 'cancelled' ? 'cancelled' : 'failed')
     return reply.data
   }
-  /** Only the plugin server may choose which procedures a page can reach and which require confirmation. */
+  /** Only the plugin server may choose which procedures a page can reach as queries or gesture-gated actions. */
   function client<C extends AnyContractRouter>(isQuery: (method: string) => boolean): ContractRouterClient<C> {
     return createRpcClient<C>((path, input, signal) => {
       const method = path.join('.')

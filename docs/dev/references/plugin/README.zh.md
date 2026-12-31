@@ -96,9 +96,9 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要宿主 SD
 
 [`definePluginConfig`](../../../../plugins/github/vite.config.ts) 接收 `server` 和可选的 `workers`、`page`。[CLI](../../../../packages/plugin-cli/src/vite.ts) 校验 Worker 声明，将脚本、CSS 和字体内联到 `com.cherryai.studio/apps/index.html`。
 
-使用 `page: { react: 'src/ui/GitHubApp.tsx' }` 时，CLI 在 SDK 的 WebView 错误边界内挂载[默认导出的组件](../../../../plugins/github/src/ui/GitHubApp.tsx)，组件按 `route` 选择视图。渲染失败时，[宿主](../../../../src/renderer/components/plugins/PluginPage.tsx)清除待处理审批并提供**重试**。脚本入口自行渲染。
+使用 `page: { react: 'src/ui/GitHubApp.tsx' }` 时，CLI 在 SDK 的 WebView 错误边界内挂载[默认导出的组件](../../../../plugins/github/src/ui/GitHubApp.tsx)，组件按 `route` 选择视图。渲染失败时，[宿主](../../../../src/renderer/components/plugins/PluginPage.tsx)取消进行中的动作并提供**重试**。脚本入口自行渲染。
 
-服务端和 WebView 共用[类型契约](../../../../plugins/github/src/server/pageContract.ts)。[SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) 将请求绑定到当前模型。[服务端](../../../../plugins/github/src/server/pages.ts)在读取数据或发起确认前校验方法、输入、路由和目标。
+服务端和 WebView 共用[类型契约](../../../../plugins/github/src/server/pageContract.ts)。[SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) 将请求绑定到当前模型。[服务端](../../../../plugins/github/src/server/pages.ts)在读取数据或执行动作前校验方法、输入、路由和目标。
 
 [服务端](../../../../packages/plugin-sdk/README.md#share-reads-and-save-snapshots)在一次激活期间共享 `ctx.query`。[GitHub](../../../../plugins/github/src/server/githubQueries.ts) 写入后让受影响的查询失效。读取器在修订号变化时重新读取。手动刷新使用 `usePageInvalidation`，独立事件使用 [`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx)。仅当 `reader.demand` 包含摘要时，[Git](../../../../plugins/vcs/src/server/changesReader.ts) 才与原生控件共享状态和文件读取。
 

@@ -560,7 +560,6 @@ async function review(p, model, host, sessionId) {
   await enableSessionBadge(p, 'PR status', badge)
   const summary = await overview(p)
   await review42(summary).focus()
-  const check = (text) => p.getByText(text, { exact: true })
   await expect(badge).toHaveAccessibleName('#42 · 2 checks failed')
   await expect(badge).toHaveAttribute('title', '#42 · 2 checks failed')
   await expect(review42(summary)).toHaveAccessibleName(/· Failed$/)
@@ -619,17 +618,9 @@ async function review(p, model, host, sessionId) {
   await view(p, '/ 8192')
   await snap(p, 'quote-limit')
   await clickGuest(p, '[aria-label="+ L1"]')
-  await clickGuest(p, quoteButton)
-  await expect(button(p, 'Quote')).toBeVisible()
-  await expect(p.locator('body')).toContainText('b'.repeat(40))
-  await snap(p, 'confirm')
-  // Lose connectivity in the same turn, after the click and before the host's decision returns.
-  await button(p, 'Quote').evaluate((button) => {
-    button.click()
-    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
-  })
+  await p.evaluate(() => Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }))
   try {
-    await expect(check('Save failed')).toBeVisible()
+    await clickGuest(p, quoteButton)
     await expect(p.locator('.node-composerToken')).toHaveCount(0)
     await expect(box).toContainText(draft)
     await snap(p, 'quote-offline')
@@ -637,7 +628,6 @@ async function review(p, model, host, sessionId) {
     await p.evaluate(() => delete navigator.onLine)
   }
   await clickGuest(p, quoteButton)
-  await button(p, 'Quote').click()
   const quote = p.locator('.node-composerToken').first()
   await expect(quote).toBeVisible()
   await expect(box).toContainText(draft)
@@ -733,12 +723,8 @@ async function create(p, { api }) {
   await fillGuest(p, 'form input[name=title]', title)
   await fillGuest(p, 'textarea[name=body]', 'Check handoff')
   await clickGuest(p, 'form button[type=submit]')
-  await expect(button(p, 'Confirm')).toBeVisible()
-  assert.ok(!existsSync(created))
-  assert.equal(commands(), '')
-  await snap(p, 'create')
-  await button(p, 'Confirm').click()
   await expect.poll(commands).toBe(oneCommand)
+  await snap(p, 'create')
   assert.deepEqual(writes(), [
     [
       'pr',
