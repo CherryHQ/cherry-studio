@@ -9,13 +9,15 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { type ReactElement, useEffect, useEffectEvent } from 'react'
+import { Type } from 'lucide-react'
+import { type ReactElement, useEffect, useEffectEvent, useState } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUi from '@cherrystudio/ui'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { defineUiPlugin, type PluginTopicValuesProps } from '@renderer/utils/pluginUi'
 
 import { Route as LayoutRoute } from '../../../../routes/app/marketplace'
 import { Route as PluginRoute } from '../../../../routes/app/marketplace/plugins.$pluginId'
@@ -495,5 +497,66 @@ describe('host controls on a topic page', () => {
     act(() => icon.focus())
     expect(await screen.findByRole('tooltip')).toHaveTextContent(help)
     expect(saves()).toEqual([])
+  })
+})
+
+describe('a plugin that ships with Cherry Studio', () => {
+  const saveSize = { current: (_: number) => {} }
+
+  /** Its values live in the renderer, so nothing asks the package for them. */
+  function SizeValue({ children }: PluginTopicValuesProps) {
+    const [size, setSize] = useState(28)
+    useEffect(() => void (saveSize.current = setSize), [])
+    return children({ text: { label: `Size ${size}`, ...(size > 40 && { attention: 'Too large to read' }) } })
+  }
+
+  let plugin: { dispose(): void }
+  beforeEach(() => {
+    plugin = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        icon: Type,
+        settings: {
+          titleKey: 'Reader',
+          topics: [
+            {
+              id: 'text',
+              titleKey: 'Text',
+              icon: Type,
+              component: ({ enabled }) => <p>{enabled ? 'Drag to change the size' : 'Off'}</p>
+            }
+          ],
+          topicValues: SizeValue,
+          permissionsPage: false
+        },
+        setup() {}
+      })
+    )
+  })
+  afterEach(() => plugin.dispose())
+
+  it('draws a topic itself, keeps its value current and needs no Permissions page', async () => {
+    const user = userEvent.setup()
+    const { address } = openAt(page)
+    const row = await screen.findByRole('button', { name: 'Text' })
+    expect(row).toHaveAccessibleDescription('Size 28')
+    expect(screen.queryByRole('button', { name: 'Permissions' })).toBeNull()
+    act(() => saveSize.current(48))
+    expect(row).toHaveAccessibleDescription('Size 48')
+
+    await user.click(row)
+    await heading('Text')
+    expect(address()).toBe(`${page}/text`)
+    expect(screen.getByText('Drag to change the size')).toBeVisible()
+    expect(menu().queryByRole('button', { name: 'Permissions' })).toBeNull()
+    act(() => saveSize.current(60))
+    expect(menu().getByRole('button', { name: 'Too large to read' })).toBeVisible()
+    expect(request).not.toHaveBeenCalledWith('plugin.surface.topics', expect.anything())
+  })
+
+  it("leads from the address of a Permissions page it doesn't have to its own page", async () => {
+    const { address } = openAt(`${page}/permissions`)
+    await heading('Reader')
+    expect(address()).toBe(page)
   })
 })
