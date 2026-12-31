@@ -53,7 +53,7 @@ export const CaptionNoticeBar: FC<CaptionNoticeBarProps> = ({ session, onResume 
   const notice = useCaptionNotice(session)
   const view = notice && viewOf(notice)
   const Icon = view?.icon
-  const seconds = notice?.type === 'gap' ? Math.max(1, Math.round((notice.gap.toMs - notice.gap.fromMs) / 1000)) : 0
+  const seconds = notice?.type === 'gap' ? Math.round((notice.gap.toMs - notice.gap.fromMs) / 1000) : 0
 
   return (
     // The status region stays mounted, so screen readers announce what appears in it.
