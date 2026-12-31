@@ -2081,6 +2081,20 @@
       "defaultValue": 100,
       "status": "classified",
       "description": "Opacity of the text in the interpretation captions, in percent"
+    },
+    {
+      "targetKey": "feature.interpretation.microphone.auto_gain",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Raises quiet speech during live interpretation"
+    },
+    {
+      "targetKey": "feature.interpretation.microphone.device_id",
+      "type": "string",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Microphone for live interpretation; null follows the system default"
     }
   ]
 }

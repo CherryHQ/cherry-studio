@@ -9,6 +9,7 @@ export const interpretationErrorCodes = {
   language_unsupported: 'INTERPRETATION_LANGUAGE_UNSUPPORTED',
   connection_lost: 'INTERPRETATION_CONNECTION_LOST',
   engine_failed: 'INTERPRETATION_ENGINE_FAILED',
+  microphone_permission: 'INTERPRETATION_MICROPHONE_PERMISSION',
   service_stopped: 'INTERPRETATION_SERVICE_STOPPED'
 } as const
 

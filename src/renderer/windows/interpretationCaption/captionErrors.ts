@@ -11,6 +11,7 @@ export const ERROR_KEYS = {
   language_unsupported: 'interpretation.error.language_unsupported',
   connection_lost: 'interpretation.error.connection_lost',
   engine_failed: 'interpretation.error.engine_failed',
+  microphone_permission: 'interpretation.error.microphone_permission',
   service_stopped: 'interpretation.error.service_stopped'
 } as const satisfies Record<InterpretationErrorReason, string>
 

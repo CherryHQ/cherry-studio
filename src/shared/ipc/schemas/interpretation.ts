@@ -2,7 +2,9 @@ import * as z from 'zod'
 
 import type {
   CaptionWindowPlacement,
+  InterpretationCaptureRequest,
   InterpretationEngineInfo,
+  InterpretationMicrophoneState,
   InterpretationSessionEvent,
   InterpretationSessionState,
   InterpretationSnapshot
@@ -21,6 +23,9 @@ const directions = z
 const session = z.strictObject({ sessionId: z.uuid() })
 const sessionState = z.custom<InterpretationSessionState>()
 const cssPixels = z.number().finite().nonnegative()
+const capture = z.strictObject({ captureId: z.uuid() })
+/** 100 milliseconds of mono 16 kHz audio. */
+export const CAPTURE_CHUNK_FRAMES = 1600
 
 export const interpretationRequestSchemas = {
   'ai.interpretation.engine.list': defineRoute({
@@ -48,6 +53,12 @@ export const interpretationRequestSchemas = {
     input: z.void(),
     output: z.custom<InterpretationSnapshot>()
   }),
+  'ai.interpretation.microphone.get_state': defineRoute({
+    input: z.void(),
+    output: z.custom<InterpretationMicrophoneState>()
+  }),
+  /** Opens the system's own page for microphone permission. */
+  'ai.interpretation.microphone.open_settings': defineRoute({ input: z.void(), output: z.void() }),
   // The routes below act on the calling window and do nothing for any other window than the caption window.
   /** Sizes the window around what it shows. The captions stay where they are on the screen. */
   'ai.interpretation.caption_window.set_layout': defineRoute({
@@ -65,6 +76,30 @@ export const interpretationRequestSchemas = {
   'ai.interpretation.caption_window.move_by': defineRoute({
     input: z.strictObject({ x: z.number().int().min(-100).max(100), y: z.number().int().min(-100).max(100) }),
     output: z.void()
+  }),
+  /** Says that the page can capture now. Returns what to capture; later requests arrive as events. */
+  'ai.interpretation.capture.attach': defineRoute({
+    input: z.void(),
+    output: z.custom<InterpretationCaptureRequest | null>()
+  }),
+  'ai.interpretation.capture.report': defineRoute({
+    input: capture.extend({
+      event: z.discriminatedUnion('type', [
+        z.strictObject({ type: z.literal('opened'), device: z.string().max(512) }),
+        z.strictObject({ type: z.enum(['default-changed', 'unavailable', 'denied']) })
+      ])
+    }),
+    output: z.void()
+  }),
+  /** `startFrame` counts every frame of this capture, also those that were dropped. Returns whether to go on. */
+  'ai.interpretation.capture.write': defineRoute({
+    input: capture.extend({
+      startFrame: z.number().int().nonnegative(),
+      samples: z
+        .instanceof(Float32Array)
+        .refine((samples) => samples.length === CAPTURE_CHUNK_FRAMES && samples.every(Number.isFinite))
+    }),
+    output: z.boolean()
   })
 }
 
@@ -72,4 +107,9 @@ export type InterpretationEventSchemas = {
   'ai.interpretation.session_event': InterpretationSessionEvent
   /** Sent to the caption window after it moved or a display changed. */
   'ai.interpretation.caption_window.placed': CaptionWindowPlacement
+  'ai.interpretation.microphone.state_changed': InterpretationMicrophoneState
+  /** From 0 to 1, before gain, ten times a second while the microphone is on. */
+  'ai.interpretation.microphone.level': number
+  /** Sent to the caption window. Null when nothing is wanted any more. */
+  'ai.interpretation.capture.requested': InterpretationCaptureRequest | null
 }
