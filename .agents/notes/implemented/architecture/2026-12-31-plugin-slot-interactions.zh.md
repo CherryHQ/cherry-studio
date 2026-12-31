@@ -30,6 +30,8 @@ Status: implemented
 
 插件服务端提供回退文档、展示数据和可用操作。主进程负责保管私有绑定、核验权限和管理每次[发布](2026-12-27-plugin-ui-surfaces.md)的生命周期。[宿主扩展机制](2026-12-28-plugin-host-extensions.md)继续管理位置、显隐、排序和外围控件。[差异查看器](2026-12-15-host-diff-surface.md)和工作区向导保留原生交互。
 
+[概览](../../../../src/renderer/components/plugins/AgentOverviewSlots.tsx)同时挂载头部和摘要。摘要可用 `summaryInline` 显示一行内容及可选提示。[宿主布局提案](../../proposed/architecture/2026-12-31-gen-ui-slot-layout.md)讨论控件如何适应挂载区域。本文继续负责插槽的读取需求、动作归属和字段传递。
+
 ## 不变式
 
 - 一次手势只有一个去向。本地回调与 `actionRef` 互斥。聊天的 `message`、已保存的文档和模型工具均不获得插件操作能力。收到 Worker 帧不会触发操作。
@@ -44,6 +46,7 @@ Status: implemented
 flowchart TD
   S[Mounted slots] -->|union of demand| R[Server read via ctx.query]
   R -->|fallback and approved props| V[Host renders current revision]
+  S -->|Available space| V
   V -->|local change or click| W[Worker React state]
   W -->|validated frame| V
   V -->|user activates a bound control| M{Main validates reference and scope}

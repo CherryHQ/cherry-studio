@@ -30,6 +30,8 @@ A **slot** is a host placement. A **reading** is the Server's snapshot for one s
 
 The Server publishes the fallback, display props and permitted actions. Main owns the private bindings, authority checks and lifetime of each [publication](2026-12-27-plugin-ui-surfaces.md). [Host extensions](2026-12-28-plugin-host-extensions.md) still own placement, visibility, ordering and surrounding controls. The [diff viewer](2026-12-15-host-diff-surface.md) and workspace wizard remain native.
 
+[Overview](../../../../src/renderer/components/plugins/AgentOverviewSlots.tsx) hosts both headers and summaries. A summary can use `summaryInline` to present a row with an optional hint. The [host layout proposal](../../proposed/architecture/2026-12-31-gen-ui-slot-layout.md) addresses how controls fit a mount. Slot demand, action ownership and field delivery remain here.
+
 ## Invariants
 
 - One gesture has one destination. A local handler cannot accompany `actionRef`. Chat `message`, saved documents and model tools gain no plugin effects. An incoming Worker frame cannot trigger an operation.
@@ -44,6 +46,7 @@ The Server publishes the fallback, display props and permitted actions. Main own
 flowchart TD
   S[Mounted slots] -->|union of demand| R[Server read via ctx.query]
   R -->|fallback and approved props| V[Host renders current revision]
+  S -->|Available space| V
   V -->|local change or click| W[Worker React state]
   W -->|validated frame| V
   V -->|user activates a bound control| M{Main validates reference and scope}
