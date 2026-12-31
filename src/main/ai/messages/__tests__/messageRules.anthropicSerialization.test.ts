@@ -4,8 +4,14 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { createAnthropic } from '@ai-sdk/anthropic'
-import { generateText, type UIMessage } from 'ai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import { setupAiPipeline } from '@test-helpers/ai'
+import { generateText, tool, type UIMessage } from 'ai'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import * as z from 'zod'
+
+import { createRetryableWrap } from '@main/ai/runtime/aiSdk/retry/createRetryableWrap'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { toModelMessages } from '../messageRules'
 
@@ -134,26 +140,6 @@ async function replay(parts: UIMessage['parts'], includeWebSearch = false) {
   return entries.filter((part) => part.type === 'tool_use' || part.type === 'tool_result')
 }
 
-async function replayOnAnthropicRoute(parts: UIMessage['parts']): Promise<WireBody> {
-  const messages = await toModelMessages(
-    [
-      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'before' }] },
-      { id: 'a1', role: 'assistant', parts },
-      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'after' }] }
-    ],
-    undefined,
-    undefined,
-    undefined,
-    { preserveEmptyAnthropicThinking: true }
-  )
-  await generateText({
-    model: createAnthropic({ apiKey: 'dummy-key', baseURL })('claude-sonnet-4-5'),
-    messages,
-    maxRetries: 0
-  })
-  return JSON.parse(captures.at(-1)!.bytes)
-}
-
 const successBytes =
   '[{"type":"tool_use","id":"good","name":"lookup","input":{"query":"hello","options":{"flags":[true,false]}}},{"type":"tool_result","tool_use_id":"good","content":"{\\"found\\":true}"}]'
 const errorBytes =
@@ -174,37 +160,115 @@ describe('Anthropic replay over loopback HTTP', () => {
     ])
   })
 
-  it('drops thinking stopped before its signature instead of sending an empty assistant turn', async () => {
-    // The persisted shape of a reply stopped before `signature_delta`.
-    const body = await replayOnAnthropicRoute([
-      { type: 'step-start' },
-      { type: 'reasoning', text: 'Let me think about X', state: 'done' }
-    ])
-    expect(body.messages).toEqual([
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: 'before' },
-          { type: 'text', text: 'after' }
-        ]
-      }
-    ])
-  })
+  describe('streaming with an Anthropic primary', () => {
+    const ai = setupAiPipeline({ wireTap: true })
+    const primary = {
+      modelId: 'claude-sonnet-4-5',
+      endpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      adapterFamily: 'anthropic'
+    }
+    const first: UIMessage = { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'before' }] }
 
-  it('keeps edited thinking, which lost its signature, as <think> text', async () => {
-    const body = await replayOnAnthropicRoute([
-      {
-        type: 'reasoning',
-        text: 'Corrected thought',
-        state: 'done',
-        providerMetadata: { cherry: { editedReasoningReplay: 'think' } }
-      },
-      { type: 'text', text: 'Answer' }
-    ])
-    expect(body.messages.find((message) => message.role === 'assistant')?.content).toEqual([
-      { type: 'text', text: '<think>\nCorrected thought\n</think>' },
-      { type: 'text', text: 'Answer' }
-    ])
+    async function replayOnAnthropicRoute(parts: UIMessage['parts']) {
+      ai.on({ model: primary.modelId }, { content: 'Next answer' })
+      const run = await ai.stream({
+        ...primary,
+        messages: [
+          first,
+          { id: 'a1', role: 'assistant', parts },
+          { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'after' }] }
+        ]
+      })
+      expect(run.error).toBeUndefined()
+      expect(run.text).toBe('Next answer')
+      expect(ai.wireRequests).toMatchObject([{ path: '/v1/messages' }])
+      return ai.wireRequests[0].body
+    }
+
+    it('drops thinking stopped before its signature instead of sending an empty assistant turn', async () => {
+      // The persisted shape of a reply stopped before `signature_delta`.
+      const body = await replayOnAnthropicRoute([
+        { type: 'step-start' },
+        { type: 'reasoning', text: 'Let me think about X', state: 'done' }
+      ])
+      expect(body.messages).toEqual([
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'before' },
+            { type: 'text', text: 'after' }
+          ]
+        }
+      ])
+    })
+
+    it('keeps edited thinking, which lost its signature, as <think> text', async () => {
+      const body = await replayOnAnthropicRoute([
+        {
+          type: 'reasoning',
+          text: 'Corrected thought',
+          state: 'done',
+          providerMetadata: { cherry: { editedReasoningReplay: 'think' } }
+        },
+        { type: 'text', text: 'Answer' }
+      ])
+      expect(body.messages).toMatchObject([
+        { role: 'user' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: '<think>\nCorrected thought\n</think>' },
+            { type: 'text', text: 'Answer' }
+          ]
+        },
+        { role: 'user' }
+      ])
+    })
+
+    it.each(['available', 'unavailable'])('routes an approved tool result when the fallback is %s', async (route) => {
+      ai.on({ model: primary.modelId }, { content: 'Wrong route' })
+      ai.on({ model: 'backup' }, { content: 'Backup answer' })
+      const model = createOpenAICompatible({ name: 'fixture', baseURL: ai.baseUrl, apiKey: 'dummy-key' })('backup')
+      const wrapModel = createRetryableWrap({
+        primaryReplayRouteId: 'primary',
+        primaryRequiresPlainReasoning: false,
+        retryPolicy: { enabled: true, maxAttempts: 1, backoffEnabled: false, fallbackModelIds: [] },
+        fallbacks: route === 'available' ? [async () => ({ replayRouteId: 'backup', model })] : []
+      })
+      const providerMetadata = {
+        cherry: { replayRouteId: 'backup', replayBinding: 'opaque-state' },
+        openaiCompatible: { reasoningEncryptedContent: 'encrypted-state' }
+      }
+      const parts: UIMessage['parts'] = [
+        { type: 'reasoning', text: '', providerMetadata },
+        {
+          type: 'tool-lookup',
+          toolCallId: 'good',
+          state: 'approval-responded',
+          input: {},
+          approval: { id: 'approval', approved: true }
+        }
+      ]
+      const run = await ai.stream({
+        ...primary,
+        wrapModel,
+        tools: { lookup: tool({ inputSchema: z.object({}), execute: async () => good.output }) },
+        messages: [first, { id: 'a1', role: 'assistant', parts }]
+      })
+      if (route === 'unavailable') {
+        expect(ai.wireRequests).toHaveLength(0)
+        expect(run.error).toMatchObject({ name: 'ToolContinuationRouteError' })
+        return
+      }
+      expect(ai.wireRequests).toMatchObject([{ path: '/v1/chat/completions', body: { model: 'backup' } }])
+      expect(ai.wireRequests[0].body.messages).toMatchObject([
+        { role: 'user' },
+        { role: 'assistant', encrypted_content: 'encrypted-state' },
+        { role: 'tool', tool_call_id: 'good', content: '{"found":true}' }
+      ])
+      expect(run.error).toBeUndefined()
+      expect(run.text).toBe('Backup answer')
+    })
   })
 
   it('omits blank assistant text blocks and preserves the surrounding answer verbatim', async () => {

@@ -14,7 +14,9 @@ On the next turn, [messageRules.ts](../../../../src/main/ai/messages/messageRule
 
 On the Anthropic Messages route (`preserveEmptyAnthropicThinking`), `toModelMessages` drops a reasoning part when the SDK would drop it: no `signature` field and no `redactedData`. A turn left with no parts is then removed, and the user turns around it are merged. Empty assistant text is already handled this way.
 
-Reasoning edited in the renderer is the exception. The edit replaces its provider metadata with a `cherry.editedReasoningReplay: 'think'` marker, so it has no signature, but it is replayed as `<think>` text and must be kept.
+The renderer replaces the provider metadata of edited reasoning with a `cherry.editedReasoningReplay: 'think'` marker. Keep that reasoning so it can be replayed as `<think>` text.
+
+Keep route-bound reasoning when continuing a tool call in the active turn. The selected model may be Anthropic even when a fallback issued the call. The [retry wrapper](../../../../src/main/ai/runtime/aiSdk/retry/createRetryableWrap.ts) needs the binding to send the result back to that fallback or stop before dispatch if the route is unavailable.
 
 ## Alternatives considered
 
@@ -31,3 +33,4 @@ Removing the drop brings back the stuck topic. Removing the edited-reasoning exc
 
 - Regression — `src/main/ai/messages/__tests__/messageRules.anthropicSerialization.test.ts` replays a reasoning-only turn without a signature over a loopback Anthropic endpoint and expects a single merged user message on the wire. On the pre-fix code the wire carries `{ "role": "assistant", "content": [] }`.
 - Regression — the same file replays edited reasoning, which has the marker and no signature, and expects it as `<think>` text. With the marker check removed, this test fails.
+- Regression — the streaming tests check the next answer delivered by `Agent.stream`. After tool approval, only the original fallback receives the encrypted reasoning and tool result. If that fallback is unavailable, the caller gets `ToolContinuationRouteError` and no request is sent.

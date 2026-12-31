@@ -12,6 +12,7 @@ import { convertToModelMessages, isToolUIPart, type ModelMessage, type ToolSet, 
 import { omit } from 'es-toolkit'
 
 import { readToolMediaAsBase64 } from '@main/ai/contextBuild/toolMediaStore'
+import { readReplayBinding } from '@main/ai/replay/types'
 import { withUserDenialFeedback } from '@shared/ai/toolDenialFeedback'
 import {
   forEachRecognizedToolMediaNode,
@@ -1068,7 +1069,9 @@ export async function toModelMessages(
   )
   // Anthropic Messages needs signed blocks even without display text. Keep the existing
   // blank-reasoning filter for other adapters, which can reject those blocks.
-  const replayable = shaped.map((message) => {
+  const lastUser = shaped.findLastIndex((message) => message.role === 'user')
+  const replayable = shaped.map((message, index) => {
+    const continuesTool = index > lastUser && message.parts.some(isToolUIPart)
     const parts = message.parts.filter((part) => {
       if (message.role === 'assistant' && part.type === 'text') {
         return (
@@ -1077,8 +1080,11 @@ export async function toModelMessages(
         )
       }
       if (part.type !== 'reasoning') return true
-      // Drop it here so a turn left with nothing else is removed instead of sent as empty content.
-      if (options.preserveEmptyAnthropicThinking && isUnsendableAnthropicThinking(part.providerMetadata)) return false
+      if (options.preserveEmptyAnthropicThinking && isUnsendableAnthropicThinking(part.providerMetadata)) {
+        // The selected model can be Anthropic while a fallback owns the tool call.
+        // Keep its binding until the retry wrapper selects the continuation route.
+        return continuesTool && readReplayBinding(part.providerMetadata?.cherry) !== 'none'
+      }
       if (part.text.trim().length > 0) return true
       return (
         (options.preserveEmptyAnthropicThinking && !!part.providerMetadata?.anthropic?.signature) ||

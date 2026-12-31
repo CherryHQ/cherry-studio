@@ -14,7 +14,9 @@ Claude 在流式输出时先发思考块的文本，最后才发 `signature_delt
 
 在 Anthropic Messages 路径上（`preserveEmptyAnthropicThinking`），如果某个 reasoning 部分会被 SDK 丢弃，也就是既没有 `signature` 字段也没有 `redactedData`，`toModelMessages` 就提前丢弃它。之后没有任何部分的轮次会被移除，前后两条用户消息合并。空的助手文本原本就是这样处理的。
 
-在渲染进程里编辑过的 reasoning 是例外。编辑时会把它的提供方元数据替换成 `cherry.editedReasoningReplay: 'think'` 标记，所以它没有签名，但它会作为 `<think>` 文本回放，必须保留。
+编辑思考内容后，渲染进程会把提供商元数据替换成 `cherry.editedReasoningReplay: 'think'` 标记。保留这段内容，以便将它作为 `<think>` 文本回放。
+
+继续执行当前轮次的工具调用时，保留绑定了路由的思考内容。用户选中的模型可能是 Anthropic，实际发起工具调用的却是备用模型。[重试逻辑](../../../../src/main/ai/runtime/aiSdk/retry/createRetryableWrap.ts) 需要根据绑定信息把结果发回该备用模型。如果原路由不可用，就在发送请求前停止。
 
 ## Alternatives considered
 
@@ -31,3 +33,4 @@ Claude 在流式输出时先发思考块的文本，最后才发 `signature_delt
 
 - 回归测试：`src/main/ai/messages/__tests__/messageRules.anthropicSerialization.test.ts` 通过本地回环的 Anthropic 端点，回放一个只含无签名 reasoning 的轮次，期望请求中只有一条合并后的用户消息。修复前，请求中带有 `{ "role": "assistant", "content": [] }`。
 - 回归测试：同一个文件回放带有标记、没有签名的编辑过的 reasoning，期望它以 `<think>` 文本发送。去掉标记检查后，这个测试失败。
+- 回归测试：流式测试会核对 `Agent.stream` 返回的下一条回复。用户批准工具调用后，只有原备用模型会收到加密的思考内容和工具结果。如果该模型不可用，调用方会收到 `ToolContinuationRouteError`，应用不会发送请求。
