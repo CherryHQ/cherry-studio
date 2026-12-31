@@ -689,6 +689,11 @@ describe('materializeNativeFilePart — empty data URL and 0-byte file guard', (
     'data:application/pdf;base64,',
     'DATA:application/pdf;base64,',
     'data:application/pdf;base64,====',
+    'data:application/pdf;base64,   ====',
+    'data:application/pdf;base64,A',
+    'data:application/pdf;base64,A=',
+    'data:application/pdf;base64,=AA',
+    'data:application/pdf;base64,A=AA',
     'data:application/pdf,',
     'data:application/pdf;base64'
   ])('rejects empty or malformed passthrough PDF data URL: %s', async (url) => {
@@ -696,6 +701,30 @@ describe('materializeNativeFilePart — empty data URL and 0-byte file guard', (
       filePart({ url, mediaType: 'application/pdf', filename: 'empty-31425.pdf' })
     )
     expect(out).toBeNull()
+  })
+
+  it.each(['data:application/pdf;base64,AA', 'data:application/pdf;base64,-_', 'data:application/pdf;base64,  A\nB'])(
+    'preserves valid short/base64url passthrough PDF data URL: %s',
+    async (url) => {
+      const out = await materializeNativeFilePart(
+        filePart({ url, mediaType: 'application/pdf', filename: 'tiny-31425.pdf' })
+      )
+      expect(out).toMatchObject({ mediaType: 'application/pdf', url })
+    }
+  )
+
+  it('does not call Buffer.from to validate a healthy large PDF data URL', async () => {
+    const largePdfUrl = `data:application/pdf;base64,${Buffer.alloc(64 * 1024, 0x25).toString('base64')}`
+    const bufferFromSpy = vi.spyOn(Buffer, 'from')
+    try {
+      const out = await materializeNativeFilePart(
+        filePart({ url: largePdfUrl, mediaType: 'application/pdf', filename: 'large.pdf' })
+      )
+      expect(out).toMatchObject({ mediaType: 'application/pdf', url: largePdfUrl })
+      expect(bufferFromSpy).not.toHaveBeenCalled()
+    } finally {
+      bufferFromSpy.mockRestore()
+    }
   })
 
   it.each([

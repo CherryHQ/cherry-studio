@@ -84,8 +84,7 @@ import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import { aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { FILE_TYPE, type FileType } from '@shared/types/file'
-import { createFilePathHandle, getFileTypeByExt, imageExts, videoExts } from '@shared/utils/file'
+import { createFilePathHandle, imageExts, requiresNonEmptyBinaryAttachment, videoExts } from '@shared/utils/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
 import { isNonChatModel, isVisionModel } from '@shared/utils/model'
 import { resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
@@ -165,26 +164,20 @@ const CHAT_MANAGED_TOKEN_KINDS_BEFORE_KNOWLEDGE_RESTORE = [
 const CHAT_NEW_CONVERSATION_TOOL_ID = 'composer:new-conversation'
 const CHAT_CLEAR_CONTEXT_TOOL_ID = 'composer:clear-context'
 const EMPTY_MODELS: Model[] = []
-const NON_EMPTY_ATTACHMENT_TYPES = new Set<FileType>([
-  FILE_TYPE.DOCUMENT,
-  FILE_TYPE.IMAGE,
-  FILE_TYPE.AUDIO,
-  FILE_TYPE.VIDEO
-])
-
 type ValidatableAttachment = Pick<ComposerAttachment, 'ext' | 'size'> &
   Partial<Pick<ComposerAttachment, 'type' | 'name' | 'origin_name' | 'path' | 'blob' | 'prePublishedPart'>>
 
-function requiresNonEmptyAttachment(file: { ext?: string; type?: FileType }): boolean {
-  return NON_EMPTY_ATTACHMENT_TYPES.has(file.type ?? getFileTypeByExt(file.ext ?? ''))
-}
+type LiveValidatableAttachment = Pick<ComposerAttachment, 'ext' | 'name' | 'origin_name'> &
+  Partial<Pick<ComposerAttachment, 'type' | 'path' | 'blob' | 'prePublishedPart'>> & {
+    data?: Uint8Array
+  }
 
 async function validateLiveAttachments(
-  attachments: readonly ComposerAttachment[],
+  attachments: readonly LiveValidatableAttachment[],
   t: (key: string, options?: Record<string, unknown>) => string
 ): Promise<boolean> {
   for (const attachment of attachments) {
-    if (attachment.prePublishedPart || !requiresNonEmptyAttachment(attachment)) continue
+    if (attachment.prePublishedPart || !requiresNonEmptyBinaryAttachment(attachment)) continue
     const filename = attachment.origin_name || attachment.name
     if (attachment.blob) {
       if (attachment.blob.size <= 0) {
@@ -193,13 +186,27 @@ async function validateLiveAttachments(
       }
       continue
     }
+    if (attachment.data) {
+      if (attachment.data.byteLength <= 0) {
+        toast.error(t('chat.input.empty_file_not_supported', { filename }))
+        return false
+      }
+      continue
+    }
     if (!attachment.path) continue
-    const metadata = await ipcApi.request('file.get_metadata', createFilePathHandle(attachment.path))
-    if (metadata === null) {
+    let metadata: Awaited<ReturnType<typeof ipcApi.request<'file.get_metadata'>>>
+    try {
+      metadata = await ipcApi.request('file.get_metadata', createFilePathHandle(attachment.path))
+    } catch (error) {
+      logger.warn('Failed to read live attachment metadata', { filename, error })
       toast.error(t('chat.input.file_unavailable', { filename }))
       return false
     }
-    if (metadata.kind === 'file' && metadata.size <= 0) {
+    if (metadata === null || metadata.kind !== 'file') {
+      toast.error(t('chat.input.file_unavailable', { filename }))
+      return false
+    }
+    if (metadata.size <= 0) {
       toast.error(t('chat.input.empty_file_not_supported', { filename }))
       return false
     }
@@ -1878,13 +1885,13 @@ const ChatComposerInner = ({
         toast.error(t(video || openAIChatAudio ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
         return false
       }
-      // Skip retained historical edit attachments (no path/blob) whose missing size falls back to 0.
+      // Only synchronously reject immutable empty blobs; path-backed files use live metadata on send.
       const empty = attachments?.find(
         (file) =>
           !file.prePublishedPart &&
-          (file.path !== undefined || file.blob !== undefined) &&
-          requiresNonEmptyAttachment(file) &&
-          (file.blob ? file.blob.size : file.size) <= 0
+          file.blob !== undefined &&
+          requiresNonEmptyBinaryAttachment(file) &&
+          file.blob.size <= 0
       )
       if (!empty) return true
       toast.error(t('chat.input.empty_file_not_supported', { filename: empty.origin_name || empty.name || '' }))
@@ -1959,7 +1966,6 @@ const ChatComposerInner = ({
 
       try {
         const attachments = payload.attachments ?? []
-        if (!(await validateLiveAttachments(attachments, t))) return false
         const fileParts = await buildFilePartsForAttachments(attachments)
         const sent = await onSend(payload.text, {
           mentionedModels: payload.mentionedModels,
@@ -2266,11 +2272,16 @@ const ChatComposerInner = ({
       const retainedEdit = retainFollowupEdit()
       const settle = ordinary && !retainedEdit ? composerDraftService.beginChatSubmission(draftCacheKey) : undefined
       let sent = false
+      const hasAttachments = Boolean(payload.attachments?.length)
+      const lockScopeKey = !canSteer || hasAttachments
+      let markedDirectSending = false
+      if (lockScopeKey) inFlightDirectSendScopeKeysRef.current.add(sendScopeKey)
       try {
+        if (hasAttachments && !(await validateLiveAttachments(payload.attachments!, t))) return
         if (canSteer) {
           sent = Boolean(await enqueueFollowup(draft, payload, { retainedEdit }))
         } else {
-          inFlightDirectSendScopeKeysRef.current.add(sendScopeKey)
+          markedDirectSending = true
           setDirectSendingScopeKeys((prev) => (prev.includes(sendScopeKey) ? prev : [...prev, sendScopeKey]))
           if (selectedModelForMissingAssistantDefault) await handleModelSelect(selectedModelForMissingAssistantDefault)
           sent = await sendQueuedPayload(payload, sendScopeKey)
@@ -2289,8 +2300,8 @@ const ChatComposerInner = ({
             projectDraft(readChatDraftCache(sendScopeKey))
           })
         }
-        if (!canSteer) {
-          inFlightDirectSendScopeKeysRef.current.delete(sendScopeKey)
+        if (lockScopeKey) inFlightDirectSendScopeKeysRef.current.delete(sendScopeKey)
+        if (markedDirectSending) {
           setDirectSendingScopeKeys((prev) => prev.filter((key) => key !== sendScopeKey))
         }
       }
@@ -2477,7 +2488,7 @@ const ChatComposerInner = ({
         items={queuedFollowups}
         paused={followupPaused}
         onTogglePause={() => setFollowupPaused(!followupPaused)}
-        onSteer={(id) => {
+        onSteer={async (id) => {
           if (areModelsLoading) return
           const item = queuedFollowups.find((entry) => entry.id === id)
           if (item && !canSubmitPayload(item.payload)) {
@@ -2492,6 +2503,10 @@ const ChatComposerInner = ({
             }
             setFollowupPaused(true)
             return
+          }
+          if (item?.payload.attachments?.length && !(await validateLiveAttachments(item.payload.attachments, t))) {
+            setFollowupPaused(true)
+            return false
           }
           return sendFollowup(id)
         }}

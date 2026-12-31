@@ -217,6 +217,28 @@ function hasJpegMultiPictureFormat(bytes: Buffer): boolean {
   return false
 }
 
+// Match Node's base64 decoder without allocating a temporary Buffer for the whole payload.
+function hasDecodedBase64Bytes(data: string): boolean {
+  let validChars = 0
+  for (let i = 0; i < data.length; i++) {
+    const code = data.charCodeAt(i)
+    if (code === 61) return false
+    if (
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      (code >= 48 && code <= 57) ||
+      code === 43 ||
+      code === 47 ||
+      code === 45 ||
+      code === 95
+    ) {
+      validChars++
+      if (validChars >= 2) return true
+    }
+  }
+  return false
+}
+
 /**
  * Materialize a native file part into a provider-compatible representation,
  * returning the rewritten part (or `null` if the bytes are unreadable, so the
@@ -237,8 +259,7 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
   // before format-specific validation so providers never receive empty file_data.
   if (/^data:/i.test(normalized.url)) {
     const parsed = parseDataUrl(normalized.url)
-    const isEmpty =
-      !parsed || (parsed.isBase64 ? Buffer.from(parsed.data, 'base64').byteLength === 0 : parsed.data.length === 0)
+    const isEmpty = !parsed || (parsed.isBase64 ? !hasDecodedBase64Bytes(parsed.data) : parsed.data.length === 0)
     if (isEmpty) {
       logger.warn('Empty data URL attachment; degrading to file failure note', {
         filename: normalized.filename,

@@ -19,7 +19,12 @@ import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import type { WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
-import { type CanonicalFilePath, canonicalizeFilePath, toFileUrl } from '@shared/utils/file'
+import {
+  type CanonicalFilePath,
+  canonicalizeFilePath,
+  requiresNonEmptyBinaryAttachment,
+  toFileUrl
+} from '@shared/utils/file'
 
 import {
   BaseService,
@@ -650,11 +655,33 @@ export class ComposerFollowupQueueService extends BaseService {
 
   private async buildFileParts(topicId: string, attachments: ComposerQueuedAttachment[]): Promise<FileUIPart[]> {
     if (!attachments.length) return []
+    const isChatTopic = !isAgentSessionTopic(topicId)
     for (const attachment of attachments) {
+      const filename = attachment.origin_name || attachment.name
       if (!attachment.prePublishedPart && !attachment.path && !bytes(attachment.data)) {
-        throw new Error(
-          `Cannot send attachment "${attachment.origin_name || attachment.name}": it has no file path or image data`
-        )
+        throw new Error(`Cannot send attachment "${filename}": it has no file path or image data`)
+      }
+      if (!isChatTopic || attachment.prePublishedPart || !requiresNonEmptyBinaryAttachment(attachment)) continue
+      const data = bytes(attachment.data)
+      if (data) {
+        if (data.byteLength <= 0) {
+          throw new Error(`Cannot send empty attachment "${filename}"`)
+        }
+        continue
+      }
+      if (attachment.path) {
+        let metadata: Awaited<ReturnType<typeof getMetadataByPath>>
+        try {
+          metadata = await getMetadataByPath(attachment.path)
+        } catch (error) {
+          throw new Error(`Cannot read attachment "${filename}"`, { cause: error })
+        }
+        if (metadata.kind !== 'file') {
+          throw new Error(`Cannot read attachment "${filename}"`)
+        }
+        if (metadata.size <= 0) {
+          throw new Error(`Cannot send empty attachment "${filename}"`)
+        }
       }
     }
 
@@ -702,6 +729,13 @@ export class ComposerFollowupQueueService extends BaseService {
         const fileManager = application.get('FileManager')
         const physicalPath = fileManager.getPhysicalPath(entry.id)
         const metadata = await fileManager.getMetadata(entry.id)
+        if (
+          isChatTopic &&
+          requiresNonEmptyBinaryAttachment(attachment) &&
+          (metadata.kind !== 'file' || metadata.size <= 0)
+        ) {
+          throw new Error(`Cannot send empty attachment "${attachment.origin_name || attachment.name}"`)
+        }
         return withCherryMeta(
           {
             type: 'file',

@@ -9890,6 +9890,11 @@ describe('ChatComposer', () => {
   describe('empty and unavailable attachment validation (#31425)', () => {
     it('blocks a 0-byte PDF, preserves the draft, and allows sending after removing or replacing it', async () => {
       const onSend = vi.fn().mockResolvedValue(true)
+      ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+        const followup = await followupQueue.handle(route, input)
+        if (followup.handled) return followup.result
+        return route === 'file.get_metadata' ? { kind: 'file', mime: 'application/pdf', size: 0, mtime: 0 } : {}
+      })
       const view = render(<ChatComposer topic={topic} onSend={onSend} />)
       const emptyPdf = {
         fileTokenSourceId: 'empty-pdf',
@@ -9997,6 +10002,13 @@ describe('ChatComposer', () => {
       }
     ])('blocks $label before creating internal entries or sending', async ({ file }) => {
       const onSend = vi.fn()
+      ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+        const followup = await followupQueue.handle(route, input)
+        if (followup.handled) return followup.result
+        return route === 'file.get_metadata'
+          ? { kind: 'file', mime: 'application/octet-stream', size: 0, mtime: 0 }
+          : {}
+      })
       render(<ChatComposer topic={topic} onSend={onSend} />)
       act(() => {
         mocks.files = [file as any]
@@ -10225,6 +10237,228 @@ describe('ChatComposer', () => {
           text: 'read pdf',
           tokens: [
             { id: 'file:tiny-pdf-ok', kind: 'file', label: tinyPdf.name, payload: tinyPdf, index: 0, textOffset: 0 }
+          ]
+        })
+      })
+
+      expect(toast.error).not.toHaveBeenCalled()
+      expect(fileMocks.createInternalEntry).toHaveBeenCalledTimes(1)
+      expect(onSend).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      {
+        label: 'truncated to 0 bytes',
+        metadataImpl: async () => ({ kind: 'file', mime: 'application/pdf', size: 0, mtime: 0 }),
+        expectedToast: 'Cannot send empty file "stream-31425.pdf". Remove or replace it and try again.',
+        replaceAfterReject: true
+      },
+      {
+        label: 'removed or unreadable (null metadata)',
+        metadataImpl: async () => null,
+        expectedToast: 'Cannot read file "stream-31425.pdf". Remove or replace it and try again.',
+        replaceAfterReject: false
+      },
+      {
+        label: 'non-file metadata',
+        metadataImpl: async () => ({ kind: 'directory', mime: 'inode/directory', size: 0, mtime: 0 }),
+        expectedToast: 'Cannot read file "stream-31425.pdf". Remove or replace it and try again.',
+        replaceAfterReject: false
+      },
+      {
+        label: 'file.get_metadata IPC rejection',
+        metadataImpl: async () => {
+          throw new Error('EACCES')
+        },
+        expectedToast: 'Cannot read file "stream-31425.pdf". Remove or replace it and try again.',
+        replaceAfterReject: false
+      }
+    ])(
+      'blocks streaming follow-up enqueue when live metadata fails ($label)',
+      async ({ metadataImpl, expectedToast, replaceAfterReject }) => {
+        mocks.topicPending = true
+        const onSend = vi.fn()
+        ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+          const followup = await followupQueue.handle(route, input)
+          if (followup.handled) return followup.result
+          return route === 'file.get_metadata' ? metadataImpl() : {}
+        })
+        const view = render(<ChatComposer topic={topic} onSend={onSend} />)
+        const streamPdf = {
+          fileTokenSourceId: 'stream-pdf',
+          name: 'stream-31425.pdf',
+          origin_name: 'stream-31425.pdf',
+          path: '/tmp/stream-31425.pdf',
+          ext: '.pdf',
+          size: 24,
+          type: 'document'
+        } as any
+        act(() => {
+          mocks.files = [streamPdf]
+          mocks.surfaceProps?.onTextChange('follow up with pdf')
+        })
+
+        await act(async () => {
+          await mocks.surfaceProps?.onSendDraft({
+            text: 'follow up with pdf',
+            tokens: [
+              {
+                id: 'file:stream-pdf',
+                kind: 'file',
+                label: streamPdf.name,
+                payload: streamPdf,
+                index: 0,
+                textOffset: 0
+              }
+            ]
+          })
+        })
+
+        expect(ipcRequestMock).not.toHaveBeenCalledWith('ai.followups.enqueue', expect.anything())
+        expect(followupQueue.snapshot(topic.id)?.items ?? []).toEqual([])
+        expect(onSend).not.toHaveBeenCalled()
+        expect(toast.error).toHaveBeenCalledWith(expectedToast)
+        expect(mocks.surfaceProps?.text).toBe('follow up with pdf')
+
+        if (replaceAfterReject) {
+          ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+            const followup = await followupQueue.handle(route, input)
+            if (followup.handled) return followup.result
+            return route === 'file.get_metadata' ? { kind: 'file', mime: 'application/pdf', size: 24, mtime: 0 } : {}
+          })
+          const replacementPdf = {
+            fileTokenSourceId: 'stream-pdf-ok',
+            name: 'tiny-31425.pdf',
+            origin_name: 'tiny-31425.pdf',
+            path: '/tmp/tiny-31425.pdf',
+            ext: '.pdf',
+            size: 24,
+            type: 'document'
+          } as any
+          act(() => {
+            mocks.files = [replacementPdf]
+            view.rerender(<ChatComposer topic={topic} onSend={onSend} />)
+          })
+          await act(async () => {
+            await mocks.surfaceProps?.onSendDraft({
+              text: 'follow up with pdf',
+              tokens: [
+                {
+                  id: 'file:stream-pdf-ok',
+                  kind: 'file',
+                  label: replacementPdf.name,
+                  payload: replacementPdf,
+                  index: 0,
+                  textOffset: 0
+                }
+              ]
+            })
+          })
+          expect(ipcRequestMock).toHaveBeenCalledWith('ai.followups.enqueue', expect.anything())
+          expect(followupQueue.snapshot(topic.id)?.items).toHaveLength(1)
+        }
+      }
+    )
+
+    it.each([
+      {
+        label: 'truncated to 0 bytes',
+        metadata: { kind: 'file', mime: 'application/pdf', size: 0, mtime: 0 },
+        expectedToast: 'Cannot send empty file "steer-31425.pdf". Remove or replace it and try again.'
+      },
+      {
+        label: 'removed or unreadable',
+        metadata: null,
+        expectedToast: 'Cannot read file "steer-31425.pdf". Remove or replace it and try again.'
+      }
+    ])(
+      'blocks manual Steer, pauses queue, and retains item when live metadata fails ($label)',
+      async ({ metadata, expectedToast }) => {
+        mocks.topicPending = true
+        ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+          const followup = await followupQueue.handle(route, input)
+          if (followup.handled) return followup.result
+          return route === 'file.get_metadata' ? { kind: 'file', mime: 'application/pdf', size: 24, mtime: 0 } : {}
+        })
+        render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+        const steerPdf = {
+          fileTokenSourceId: 'steer-pdf',
+          name: 'steer-31425.pdf',
+          origin_name: 'steer-31425.pdf',
+          path: '/tmp/steer-31425.pdf',
+          ext: '.pdf',
+          size: 24,
+          type: 'document'
+        } as any
+        act(() => {
+          mocks.files = [steerPdf]
+          mocks.surfaceProps?.onTextChange('steer this pdf')
+        })
+
+        await act(async () => {
+          await mocks.surfaceProps?.onSendDraft({
+            text: 'steer this pdf',
+            tokens: [
+              { id: 'file:steer-pdf', kind: 'file', label: steerPdf.name, payload: steerPdf, index: 0, textOffset: 0 }
+            ]
+          })
+        })
+        const itemId = getFollowupsDock()!.props.items[0].id
+
+        ipcRequestMock.mockClear()
+        vi.mocked(toast.error).mockClear()
+        ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+          const followup = await followupQueue.handle(route, input)
+          if (followup.handled) return followup.result
+          return route === 'file.get_metadata' ? metadata : {}
+        })
+
+        await act(async () => {
+          await getFollowupsDock()!.props.onSteer(itemId)
+        })
+
+        expect(ipcRequestMock).not.toHaveBeenCalledWith('ai.followups.send', expect.anything())
+        expect(toast.error).toHaveBeenCalledWith(expectedToast)
+        const snapshot = followupQueue.snapshot(topic.id)
+        expect(snapshot?.paused).toBe(true)
+        expect(snapshot?.items.map((entry) => entry.id)).toContain(itemId)
+      }
+    )
+
+    it('allows a path-backed PDF with stale cached size 0 when live file.get_metadata is non-empty', async () => {
+      const onSend = vi.fn().mockResolvedValue(true)
+      ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+        const followup = await followupQueue.handle(route, input)
+        if (followup.handled) return followup.result
+        return route === 'file.get_metadata' ? { kind: 'file', mime: 'application/pdf', size: 24, mtime: 0 } : {}
+      })
+      render(<ChatComposer topic={topic} onSend={onSend} />)
+      const repairedPdf = {
+        fileTokenSourceId: 'repaired-pdf',
+        name: 'repaired-31425.pdf',
+        origin_name: 'repaired-31425.pdf',
+        path: '/tmp/repaired-31425.pdf',
+        ext: '.pdf',
+        size: 0,
+        type: 'document'
+      } as any
+      act(() => {
+        mocks.files = [repairedPdf]
+        mocks.surfaceProps?.onTextChange('read repaired pdf')
+      })
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({
+          text: 'read repaired pdf',
+          tokens: [
+            {
+              id: 'file:repaired-pdf',
+              kind: 'file',
+              label: repairedPdf.name,
+              payload: repairedPdf,
+              index: 0,
+              textOffset: 0
+            }
           ]
         })
       })
