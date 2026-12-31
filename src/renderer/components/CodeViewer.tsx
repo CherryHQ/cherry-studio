@@ -39,6 +39,11 @@ function isOutsideCodeViewport(virtualizer: {
   return offset + (virtualizer.scrollRect?.height ?? 0) < margin || offset > margin + virtualizer.getTotalSize()
 }
 
+/**
+ * @quirk tanstack-virtual-visibility-boundary: Wrap element/window offset observers to trigger React re-render whenever viewport visibility flips
+ * @why TanStack Virtual skips React notifications during ongoing scroll when a short block's [0, 0] range stays unchanged across viewport re-entry
+ * @revisit Remove wrapper if TanStack Virtual exposes visibility-change notifications independent of virtual row range deltas
+ */
 function observeCodeViewportOffset<TScroll extends Element | Window, TItem extends Element>(
   instance: Virtualizer<TScroll, TItem>,
   callback: (offset: number, isScrolling: boolean) => void
@@ -430,7 +435,7 @@ const CodeViewer = ({
   const [scrollMargin, setScrollMargin] = useState(0)
   const hasMeasuredScrollMarginRef = useRef(false)
   const resolvedScrollParentRef = useRef<HTMLElement | null | undefined>(undefined)
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!expanded) {
       hasMeasuredScrollMarginRef.current = false
       resolvedScrollParentRef.current = undefined
@@ -601,6 +606,11 @@ const CodeViewer = ({
 
   // measure() drops every cached size and mounted rows never re-run measureElement, so seed
   // the rebuild from the DOM. Real deltas apply first; after measure() they are estimate error.
+  /**
+   * @quirk tanstack-virtual-measure-reseed: Observe a zero-height width probe and synchronously reseed mounted row offsetHeights after virtualizer.measure()
+   * @why TanStack measure() drops cached sizes without re-measuring mounted rows, causing CJK wrap underestimates, scrollbar oscillation, and ResizeObserver loops
+   * @revisit Remove manual DOM reseed if TanStack Virtual preserves or re-measures mounted row sizes synchronously during measure()
+   */
   const remeasureRows = useCallback(() => {
     const scroller = scrollerRef.current
     if (!scroller || capture) return
@@ -626,7 +636,7 @@ const CodeViewer = ({
 
   // Observe a zero-height width probe, never the scroller itself: syncing the list height
   // inside the callback must not resize the observed element (that trips the RO loop error).
-  useLayoutEffect(() => {
+  useEffect(() => {
     const scroller = scrollerRef.current
     const probe = widthProbeRef.current
     if (!scroller || !probe) return
@@ -659,7 +669,7 @@ const CodeViewer = ({
     remeasureRows()
   }, [expanded, fontSize, gutterDigits, json, lineNumbers, remeasureRows, wrapped])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!wrapped) {
       previousRawLinesRef.current = rawLines
       return
@@ -822,11 +832,11 @@ const CodeViewer = ({
   }, [value])
 
   // Report scrollHeight when it might change
-  useLayoutEffect(() => {
+  useEffect(() => {
     onHeightChange?.(scrollerRef.current?.scrollHeight ?? 0)
   }, [visibleCount, onHeightChange])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const scroller = scrollerRef.current
     if (!scroller || !autoScrollToBottom || expanded || !shouldStickToBottomRef.current) return
 
@@ -976,6 +986,7 @@ const VirtualizedRow = memo(
         }}>
         {showLineNumbers && (
           <span
+            data-message-search-exclude
             className="line-number mr-4 shrink-0 overflow-hidden text-right font-[inherit] tabular-nums opacity-[0.35] select-none"
             style={{ width: 'var(--gutter-width, 1.2ch)' }}>
             {index + 1}

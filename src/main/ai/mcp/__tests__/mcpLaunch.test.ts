@@ -2,6 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { LaunchResolutionCache } from '../mcpLaunch'
 
+const platform = vi.hoisted(() => ({ isWin: false }))
+vi.mock('@main/core/platform', () => ({
+  get isWin() {
+    return platform.isWin
+  }
+}))
+
 const binaryMock = vi.hoisted(() => ({
   isBinaryExists: vi.fn<(name: string) => Promise<boolean>>(),
   getBinaryPath: vi.fn<(name?: string) => Promise<string>>()
@@ -14,7 +21,7 @@ const commandMock = vi.hoisted(() => ({
 vi.mock('@main/utils/binaryResolver', () => binaryMock)
 vi.mock('@main/utils/commandResolver', () => commandMock)
 
-const { resolveLaunchCommand } = await import('../mcpLaunch')
+const { buildStdioEnvironment, resolveLaunchCommand } = await import('../mcpLaunch')
 
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as any
 
@@ -434,4 +441,29 @@ describe('resolveLaunchCommand', () => {
       })
     }
   )
+})
+
+describe('buildStdioEnvironment', () => {
+  it.each([true, false])('applies server overrides using platform casing rules (Windows: %s)', (isWin) => {
+    platform.isWin = isWin
+    const shell = { Path: 'system', HTTP_PROXY: 'old', PROJECT: 'default' }
+    const server = { PATH: 'tools', http_proxy: 'new', project: '' }
+
+    expect(buildStdioEnvironment(shell, server)).toEqual(
+      isWin ? { PATH: 'tools', HTTP_PROXY: 'new', PROJECT: '' } : { ...shell, ...server }
+    )
+  })
+
+  it('strips embedded NUL bytes from merged shell and server environment entries', () => {
+    const env = buildStdioEnvironment(
+      { PATH: '/usr/bin\0:/opt/bin', INHERITED: 'val\0ue' },
+      { SERVER_TOKEN: 'abc\0def', 'BAD\0KEY': 'drop' }
+    )
+
+    expect(env).toEqual({
+      PATH: '/usr/bin:/opt/bin',
+      INHERITED: 'value',
+      SERVER_TOKEN: 'abcdef'
+    })
+  })
 })

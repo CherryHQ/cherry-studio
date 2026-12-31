@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .node-version
       - name: Enable the renderer's pinned package manager
         run: npm install --global corepack && corepack enable
       - name: Build candidate documentation with the pinned website renderer
@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .node-version
       - name: Compare the proposed result with both main branches
         env:
           GH_TOKEN: ${{ github.token }}

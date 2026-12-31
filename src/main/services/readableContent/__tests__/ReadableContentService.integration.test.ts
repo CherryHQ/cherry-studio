@@ -43,6 +43,17 @@ describe('ReadableContentService integration', () => {
     })
   })
 
+  it('resolves relative links against the fetched page URL', async () => {
+    const { content } = await service.extractReadableMarkdown(
+      `<article><p>The guide continues on the <a href="install">installation page</a> and in the
+        <a href="/faq">FAQ</a>, which together cover every supported setup in detail.</p></article>`,
+      { baseUrl: 'https://docs.example.com/guide/intro' }
+    )
+
+    expect(content).toContain('(https://docs.example.com/guide/install)')
+    expect(content).toContain('(https://docs.example.com/faq)')
+  })
+
   it('preserves which limit a value belongs to when an article table has empty cells', async () => {
     const { content } = await service.extractReadableMarkdown(`
       <article><p>The table lists minimum and maximum parcel weights for each shipping class.</p>
@@ -63,6 +74,16 @@ describe('ReadableContentService integration', () => {
     await expect(service.extractPreviewText(body, { inputKind: 'text', maxLength: 100 })).resolves.toBe(
       `Visible ${'x'.repeat(92)}...`
     )
+  })
+
+  it('keeps astral characters whole when truncating preview text', async () => {
+    const preview = await service.extractPreviewText(`${'a'.repeat(99)}😀tail`, {
+      inputKind: 'text',
+      maxLength: 100
+    })
+
+    expect(preview).toBe(`${'a'.repeat(99)}...`)
+    expect(preview).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
   })
 
   it.each([

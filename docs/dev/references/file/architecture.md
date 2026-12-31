@@ -158,6 +158,10 @@ protocol.
 optional dialog title, and an option that lets the user create a directory from the dialog.
 It returns the selected absolute path or `null` when the user cancels.
 
+`file.has_exact_entry` checks whether the parent directory contains the supplied basename with
+the exact spelling. Notes uses this for suffix-only case changes. The lookup includes ignored
+files and symbolic links and propagates directory read failures.
+
 `file.validate_notes_directory` is a transport adapter for the existing Notes-directory selection
 policy in `src/main/services/notesDirectory.ts`. This stateless Notes-owned module belongs to the
 business tier, outside foundation helpers and the generic file-service module; Notes path

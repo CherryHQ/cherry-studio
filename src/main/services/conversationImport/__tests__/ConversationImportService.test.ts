@@ -350,6 +350,7 @@ describe('local history atomic import', () => {
     )
     expect(counts()).toEqual(before)
     expect(prepared.items.every((item) => item.diagnostics.length === 0)).toBe(true)
+    await writeFile(path.join(sourceRoot, 'session_index.jsonl'), JSON.stringify({ id: 'other', thread_name: 'Other' }))
     const outcomes = await service.commit(
       'window',
       prepared.previewId,

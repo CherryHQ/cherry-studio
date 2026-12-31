@@ -47,6 +47,27 @@ describe('replacePromptVariables', () => {
     }
   })
 
+  it.each([44.5, 44])('preserves the Monrovia instant when the runtime reports %s minutes', async (offset) => {
+    const instant = Date.UTC(1970, 0, 3, 20)
+    vi.useFakeTimers()
+    vi.setSystemTime(instant)
+    const systemOffset = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(offset)
+    const localHours = vi.spyOn(Date.prototype, 'getHours').mockReturnValue(19)
+    const localMinutes = vi.spyOn(Date.prototype, 'getMinutes').mockReturnValue(15)
+    const localSeconds = vi.spyOn(Date.prototype, 'getSeconds').mockReturnValue(30)
+    try {
+      const timestamp = await replacePromptVariables('{{datetime}}', undefined, sources())
+
+      expect(Date.parse(timestamp)).toBe(instant)
+    } finally {
+      localHours.mockRestore()
+      localMinutes.mockRestore()
+      localSeconds.mockRestore()
+      systemOffset.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('fills every sourced variable and the model name', async () => {
     const result = await replacePromptVariables(
       '{{username}} on {{system}}/{{arch}} speaks {{language}} to {{model_name}}',

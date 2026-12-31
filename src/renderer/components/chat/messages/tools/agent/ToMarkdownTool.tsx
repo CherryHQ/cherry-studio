@@ -16,7 +16,7 @@ function readSourcePath(input: unknown): string | undefined {
 
 /** The tool answers with a JSON receipt — the converted Markdown stays on disk, out of context. */
 function parseReceipt(output: unknown): { path: string; chars: number } | null {
-  const result = parseCallToolResult(output)
+  const result = parseCallToolResult(output, { allowUnwrappedArray: true })
   if (!result || result.isError) return null
 
   const text = result.content.find((item) => item.type === 'text')?.text

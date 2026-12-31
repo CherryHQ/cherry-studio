@@ -9,6 +9,7 @@
 import type { Provider } from '../src/providers/types'
 import {
   expandKnownPrefixes,
+  foldModelAliases,
   normalizeVersionSeparators,
   stripAggregatorPrefixes,
   stripBedrockRevision,
@@ -39,10 +40,12 @@ export const canonOf = (id: string): string => {
   s = expandKnownPrefixes(s) // mm- → minimax-
   s = stripVariantQuantDateSuffixes(s) // variant/quant/date suffixes, iterated to a fixpoint
   s = normalizeVersionSeparators(s) // 4.6 → 4-6
-  return s
-    .replace(/[^a-z0-9-]/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
+  return foldModelAliases(
+    s
+      .replace(/[^a-z0-9-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+  )
 }
 
 // a `-` OR a digit ends the prefix word, so `qwen` claims both `qwen-max` and `qwen3-30b-a3b`

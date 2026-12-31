@@ -1,10 +1,13 @@
-import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { type CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { CHERRY_CUSTOM_TOOL_TYPE } from '@shared/ai/tools/cherryToolIdentity'
 import { isPlainRecord } from '@shared/utils/type'
 
+import { isCodemodeToolName } from '../meta/metaToolNames'
 import { getCanonicalCoreDisplayToolName } from '../model/projectToolCall'
 import {
   type AgentToolPresentersMap,
   AgentToolsType,
+  isValidAgentToolsType,
   type ResolvedAgentToolPresentation,
   type ToolInputMap,
   type ToolOutputMap
@@ -13,6 +16,7 @@ import type { ToolStatus } from '../shared/GenericTools'
 import { AgentTool } from './AgentTool'
 import { BashOutputTool } from './BashOutputTool'
 import { BashTool } from './BashTool'
+import { CodemodeTool } from './CodemodeTool'
 import { EditTool } from './EditTool'
 import { ExitPlanModeTool } from './ExitPlanModeTool'
 import { presentGenericTool } from './GenericTool'
@@ -29,8 +33,6 @@ import { ToolSearchTool } from './ToolSearchTool'
 import { WebFetchTool } from './WebFetchTool'
 import { WorkflowTool } from './WorkflowTool'
 import { WriteTool } from './WriteTool'
-
-const AGENT_TOOL_VALUES = new Set<string>(Object.values(AgentToolsType))
 
 export const agentToolPresenters: AgentToolPresentersMap = {
   [AgentToolsType.Agent]: AgentTool,
@@ -80,11 +82,7 @@ export function resolveAgentToolPresentation<T extends AgentToolsType>(
   return presenter({ input, output, hasError })
 }
 
-export function isValidAgentToolsType(toolName: unknown): toolName is AgentToolsType {
-  return typeof toolName === 'string' && AGENT_TOOL_VALUES.has(toolName)
-}
-
-export { getCanonicalCoreDisplayToolName }
+export { getCanonicalCoreDisplayToolName, isValidAgentToolsType }
 
 function isTerminalReferenceItem(value: unknown): boolean {
   return isPlainRecord(value) && value.type === 'terminal' && typeof value.terminalId === 'string'
@@ -93,6 +91,7 @@ function isTerminalReferenceItem(value: unknown): boolean {
 function isTerminalReferenceOnlyOutput(value: unknown): boolean {
   if (value === undefined || value === null || value === '' || value === 'completed' || value === 'failed') return true
   if (isTerminalReferenceItem(value)) return true
+  if (isPlainRecord(value) && value.type === 'commandExecution' && !value.aggregatedOutput) return true
   return Array.isArray(value) && value.every(isTerminalReferenceItem)
 }
 
@@ -115,24 +114,51 @@ export function resolveCanonicalToolPresentation(
         options.hasError
       )
     case 'write':
-      return resolveAgentToolPresentation(
-        AgentToolsType.Write,
-        { file_path: canonical.filePath ?? '', content: canonical.content ?? '' },
-        effectiveOutput as ToolOutputMap['Write'],
-        options.hasError
-      )
-    case 'edit':
+      return WriteTool({
+        input: { file_path: canonical.filePath ?? '', content: canonical.content ?? '' },
+        output: effectiveOutput as ToolOutputMap['Write'],
+        status: options.status,
+        hasError: options.hasError
+      })
+    case 'edit': {
+      const hunks =
+        canonical.oldString === undefined && canonical.newString === undefined && canonical.hunks?.length
+          ? canonical.hunks
+          : null
+      if (hunks && hunks.length > 1) {
+        return resolveAgentToolPresentation(
+          AgentToolsType.MultiEdit,
+          {
+            file_path: canonical.filePath ?? '',
+            edits: hunks.map((entry) => ({
+              old_string: entry.oldString ?? '',
+              new_string: entry.newString,
+              ...(entry.oldStartLine !== undefined && { old_start_line: entry.oldStartLine }),
+              ...(entry.newStartLine !== undefined && { new_start_line: entry.newStartLine }),
+              replace_all: canonical.replaceAll
+            }))
+          },
+          effectiveOutput as ToolOutputMap['MultiEdit'],
+          options.hasError
+        )
+      }
+      const single = hunks?.[0]
+      const oldStartLine = single ? single.oldStartLine : canonical.oldStartLine
+      const newStartLine = single ? single.newStartLine : canonical.newStartLine
       return resolveAgentToolPresentation(
         AgentToolsType.Edit,
         {
           file_path: canonical.filePath ?? '',
-          old_string: canonical.oldString ?? '',
-          new_string: canonical.newString ?? '',
+          old_string: single ? (single.oldString ?? '') : (canonical.oldString ?? ''),
+          new_string: single ? single.newString : (canonical.newString ?? ''),
+          ...(oldStartLine !== undefined && { old_start_line: oldStartLine }),
+          ...(newStartLine !== undefined && { new_start_line: newStartLine }),
           replace_all: canonical.replaceAll
         },
         effectiveOutput as ToolOutputMap['Edit'],
         options.hasError
       )
+    }
     case 'multi_edit':
       return resolveAgentToolPresentation(
         AgentToolsType.MultiEdit,
@@ -141,6 +167,8 @@ export function resolveCanonicalToolPresentation(
           edits: canonical.edits.map((entry) => ({
             old_string: entry.oldString,
             new_string: entry.newString,
+            ...(entry.oldStartLine !== undefined && { old_start_line: entry.oldStartLine }),
+            ...(entry.newStartLine !== undefined && { new_start_line: entry.newStartLine }),
             replace_all: entry.replaceAll
           }))
         },
@@ -210,12 +238,7 @@ export function resolveCanonicalToolPresentation(
         options.hasError
       )
     case 'web_fetch':
-      return resolveAgentToolPresentation(
-        AgentToolsType.WebFetch,
-        { url: canonical.url ?? canonical.urls?.[0] ?? '', prompt: canonical.prompt ?? '' },
-        effectiveOutput as ToolOutputMap['WebFetch'],
-        options.hasError
-      )
+      return WebFetchTool({ input: { url: canonical.url, urls: canonical.urls }, output: effectiveOutput })
     case 'todo_write':
       return {
         key: AgentToolsType.TodoWrite,
@@ -290,6 +313,18 @@ export function resolveCanonicalToolPresentation(
         toolCallId: options.toolCallId
       })
     case 'custom':
+      if (canonical.customType === 'pi:codemode') {
+        return CodemodeTool({ input: canonical.payload, output: effectiveOutput, hasError: options.hasError })
+      }
+      if (canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.META) {
+        const payload = canonical.payload
+        if (isPlainRecord(payload)) {
+          const metaToolName = typeof payload.toolName === 'string' ? payload.toolName : undefined
+          if (isCodemodeToolName(metaToolName)) {
+            return CodemodeTool({ input: payload.input, output: effectiveOutput, hasError: options.hasError })
+          }
+        }
+      }
       if (canonical.customType === 'claude:workflow') {
         return resolveAgentToolPresentation(
           AgentToolsType.Workflow,

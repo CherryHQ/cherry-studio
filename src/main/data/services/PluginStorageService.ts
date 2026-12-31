@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm'
+import { and, asc, count, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { chunk } from 'es-toolkit'
 
@@ -16,8 +16,10 @@ import { pluginEntityStateTable, pluginKvTable, pluginSecretTable } from '@data/
 import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import type { DbOrTx } from '@data/db/types'
+import { type TransformVaultCredentials } from '@data/vault/vaultMigration'
 import { loggerService } from '@logger'
 import { type EntityType, EntityTypeSchema } from '@shared/data/types/entityType'
+import { encodeVaultSecretKey } from '@shared/utils/vault'
 
 const logger = loggerService.withContext('DataApi:PluginStorageService')
 
@@ -203,12 +205,36 @@ function assertSecretValue(value: string): void {
   }
 }
 
-function parseStoredRecord<T>(row: { valueJson: string; revision: number; updatedAt: number }): PluginStoredRecord<T> {
-  return {
-    value: JSON.parse(row.valueJson) as T,
-    revision: row.revision,
-    updatedAt: row.updatedAt
+function parseStoredRecord<T>(
+  row: { valueJson: string; revision: number; updatedAt: number },
+  context: { pluginId: string; key: string; entityId?: string; namespace?: string }
+): PluginStoredRecord<T> | undefined {
+  try {
+    return {
+      value: JSON.parse(row.valueJson) as T,
+      revision: row.revision,
+      updatedAt: row.updatedAt
+    }
+  } catch (error) {
+    logger.warn('Failed to parse stored plugin record JSON; skipping corrupted row', {
+      ...context,
+      error
+    })
+    return undefined
   }
+}
+
+/** Tight exclusive upper bound for UTF-8 BINARY prefix range scans; null when fallback is needed. */
+function prefixUpperBound(prefix: string): string | null {
+  const codePoints = Array.from(prefix, (ch) => ch.codePointAt(0)!)
+  if (codePoints.some((cp) => cp >= 0xd800 && cp <= 0xdfff)) return null
+  for (let i = codePoints.length - 1; i >= 0; i -= 1) {
+    const cp = codePoints[i]
+    if (cp >= 0x10ffff) continue
+    const nextCp = cp === 0xd7ff ? 0xe000 : cp + 1
+    return String.fromCodePoint(...codePoints.slice(0, i), nextCp)
+  }
+  return null
 }
 
 /**
@@ -219,7 +245,19 @@ function parseStoredRecord<T>(row: { valueJson: string; revision: number; update
  * Owning entity services must call `purgeForEntityTx` or `purgeForEntitiesTx` in
  * their permanent-delete transactions (mirroring `pinService` and `tagService`).
  */
+function pluginSecret(id: string, key: string) {
+  return { partition: 'plugins', secretKey: encodeVaultSecretKey([id, key]), schemaType: 'plugin.secret' } as const
+}
 export class PluginStorageService {
+  transformVaultCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
+    for (const row of tx.select().from(pluginSecretTable).all()) {
+      const secretValue = transform('plugins', [row.pluginId])([row.key], 'plugin.secret', row.secretValue)
+      if (secretValue === row.secretValue) continue
+      const match = and(eq(pluginSecretTable.pluginId, row.pluginId), eq(pluginSecretTable.key, row.key))
+      tx.update(pluginSecretTable).set({ secretValue }).where(match).run()
+    }
+  }
+
   private get dbService() {
     return application.get('DbService')
   }
@@ -242,7 +280,7 @@ export class PluginStorageService {
       .from(pluginKvTable)
       .where(and(eq(pluginKvTable.pluginId, pluginId), eq(pluginKvTable.key, key)))
       .get()
-    return row ? parseStoredRecord<T>(row) : undefined
+    return row ? parseStoredRecord<T>(row, { pluginId, key }) : undefined
   }
 
   setKv<T>(pluginId: string, key: string, value: T): { readonly revision: number } {
@@ -346,13 +384,16 @@ export class PluginStorageService {
         { outcome: 'not-dispatched' }
       )
     }
+    const upperBound = prefix !== undefined && prefix.length > 0 ? prefixUpperBound(prefix) : null
     const condition =
       prefix !== undefined && prefix.length > 0
-        ? and(
-            eq(pluginKvTable.pluginId, pluginId),
-            gte(pluginKvTable.key, prefix),
-            sql`substr(${pluginKvTable.key}, 1, length(${prefix})) = ${prefix}`
-          )
+        ? upperBound !== null
+          ? and(eq(pluginKvTable.pluginId, pluginId), gte(pluginKvTable.key, prefix), lt(pluginKvTable.key, upperBound))
+          : and(
+              eq(pluginKvTable.pluginId, pluginId),
+              gte(pluginKvTable.key, prefix),
+              sql`substr(${pluginKvTable.key}, 1, length(${prefix})) = ${prefix}`
+            )
         : eq(pluginKvTable.pluginId, pluginId)
 
     const rows = this.db
@@ -367,7 +408,14 @@ export class PluginStorageService {
       .orderBy(asc(pluginKvTable.key))
       .all()
 
-    return rows.map((row) => ({ key: row.key, record: parseStoredRecord(row) }))
+    const results: Array<{ readonly key: string; readonly record: PluginStoredRecord }> = []
+    for (const row of rows) {
+      const record = parseStoredRecord(row, { pluginId, key: row.key })
+      if (record !== undefined) {
+        results.push({ key: row.key, record })
+      }
+    }
+    return results
   }
 
   // -- Entity-attached state --
@@ -402,7 +450,7 @@ export class PluginStorageService {
         )
       )
       .get()
-    return row ? parseStoredRecord<T>(row) : undefined
+    return row ? parseStoredRecord<T>(row, { pluginId, entityId, namespace, key }) : undefined
   }
 
   setEntity<T>(
@@ -554,11 +602,23 @@ export class PluginStorageService {
       .orderBy(asc(pluginEntityStateTable.namespace), asc(pluginEntityStateTable.key))
       .all()
 
-    return rows.map((row) => ({
-      namespace: row.namespace,
-      key: row.key,
-      record: parseStoredRecord(row)
-    }))
+    const results: Array<{ readonly namespace: string; readonly key: string; readonly record: PluginStoredRecord }> = []
+    for (const row of rows) {
+      const record = parseStoredRecord(row, {
+        pluginId,
+        entityId,
+        namespace: row.namespace,
+        key: row.key
+      })
+      if (record !== undefined) {
+        results.push({
+          namespace: row.namespace,
+          key: row.key,
+          record
+        })
+      }
+    }
+    return results
   }
 
   /**
@@ -608,8 +668,15 @@ export class PluginStorageService {
         .all()
 
       for (const row of rows) {
+        const record = parseStoredRecord(row, {
+          pluginId,
+          entityId: row.entityId,
+          namespace,
+          key: row.key
+        })
+        if (record === undefined) continue
         const list = result[row.entityId] ?? []
-        list.push({ key: row.key, record: parseStoredRecord(row) })
+        list.push({ key: row.key, record })
         result[row.entityId] = list
       }
     }
@@ -816,61 +883,44 @@ export class PluginStorageService {
     assertEntityId(toEntityId)
     if (fromEntityId === toEntityId) return
 
-    const sourceRows = tx
-      .select()
-      .from(pluginEntityStateTable)
-      .where(and(eq(pluginEntityStateTable.entityType, entityType), eq(pluginEntityStateTable.entityId, fromEntityId)))
-      .all()
+    const sourceCount =
+      tx
+        .select({ count: count() })
+        .from(pluginEntityStateTable)
+        .where(
+          and(eq(pluginEntityStateTable.entityType, entityType), eq(pluginEntityStateTable.entityId, fromEntityId))
+        )
+        .get()?.count ?? 0
 
-    if (sourceRows.length === 0) return
+    if (sourceCount === 0) return
 
     this.assertEntityExistsTx(tx, entityType, toEntityId)
 
     const now = Date.now()
-    for (const row of sourceRows) {
-      const existing = tx
-        .select({ key: pluginEntityStateTable.key })
-        .from(pluginEntityStateTable)
-        .where(
-          and(
-            eq(pluginEntityStateTable.pluginId, row.pluginId),
-            eq(pluginEntityStateTable.entityType, entityType),
-            eq(pluginEntityStateTable.entityId, toEntityId),
-            eq(pluginEntityStateTable.namespace, row.namespace),
-            eq(pluginEntityStateTable.key, row.key)
-          )
+    // Existing records on toEntityId win on primary-key collision.
+    tx.delete(pluginEntityStateTable)
+      .where(
+        and(
+          eq(pluginEntityStateTable.entityType, entityType),
+          eq(pluginEntityStateTable.entityId, fromEntityId),
+          sql`EXISTS (
+            SELECT 1 FROM ${pluginEntityStateTable} AS target
+            WHERE target.plugin_id = ${pluginEntityStateTable.pluginId}
+              AND target.entity_type = ${entityType}
+              AND target.entity_id = ${toEntityId}
+              AND target.namespace = ${pluginEntityStateTable.namespace}
+              AND target.key = ${pluginEntityStateTable.key}
+          )`
         )
-        .get()
+      )
+      .run()
 
-      if (existing) {
-        tx.delete(pluginEntityStateTable)
-          .where(
-            and(
-              eq(pluginEntityStateTable.pluginId, row.pluginId),
-              eq(pluginEntityStateTable.entityType, entityType),
-              eq(pluginEntityStateTable.entityId, fromEntityId),
-              eq(pluginEntityStateTable.namespace, row.namespace),
-              eq(pluginEntityStateTable.key, row.key)
-            )
-          )
-          .run()
-      } else {
-        tx.update(pluginEntityStateTable)
-          .set({ entityId: toEntityId, updatedAt: now })
-          .where(
-            and(
-              eq(pluginEntityStateTable.pluginId, row.pluginId),
-              eq(pluginEntityStateTable.entityType, entityType),
-              eq(pluginEntityStateTable.entityId, fromEntityId),
-              eq(pluginEntityStateTable.namespace, row.namespace),
-              eq(pluginEntityStateTable.key, row.key)
-            )
-          )
-          .run()
-      }
-    }
+    tx.update(pluginEntityStateTable)
+      .set({ entityId: toEntityId, updatedAt: now })
+      .where(and(eq(pluginEntityStateTable.entityType, entityType), eq(pluginEntityStateTable.entityId, fromEntityId)))
+      .run()
 
-    logger.info('Remapped plugin entity state', { entityType, fromEntityId, toEntityId, count: sourceRows.length })
+    logger.info('Remapped plugin entity state', { entityType, fromEntityId, toEntityId, count: sourceCount })
   }
 
   /**
@@ -916,6 +966,7 @@ export class PluginStorageService {
     tx.delete(pluginKvTable).where(eq(pluginKvTable.pluginId, pluginId)).run()
     tx.delete(pluginEntityStateTable).where(eq(pluginEntityStateTable.pluginId, pluginId)).run()
     if (options?.includeSecrets === true) {
+      application.get('VaultService').deleteSecretScopeTx(tx, 'plugins', [pluginId])
       tx.delete(pluginSecretTable).where(eq(pluginSecretTable.pluginId, pluginId)).run()
     }
     logger.info('Purged plugin storage', { pluginId, includeSecrets: options?.includeSecrets === true })
@@ -936,7 +987,10 @@ export class PluginStorageService {
       .from(pluginSecretTable)
       .where(and(eq(pluginSecretTable.pluginId, pluginId), eq(pluginSecretTable.key, key)))
       .get()
-    return row?.secretValue
+    const vault = application.get('VaultService')
+    if (row) return vault.getSecretTx(this.db, pluginSecret(pluginId, key), row.secretValue)
+    if (!vault.canAccessSecrets) vault.assertWritable()
+    return undefined
   }
 
   setSecret(pluginId: string, key: string, value: string): void {
@@ -945,18 +999,19 @@ export class PluginStorageService {
     assertSecretValue(value)
     const now = Date.now()
     this.dbService.withWriteTx((tx) => {
+      const secretValue = application.get('VaultService').setSecretTx(tx, pluginSecret(pluginId, key), value)!
       tx.insert(pluginSecretTable)
         .values({
           pluginId,
           key,
-          secretValue: value,
+          secretValue,
           createdAt: now,
           updatedAt: now
         })
         .onConflictDoUpdate({
           target: [pluginSecretTable.pluginId, pluginSecretTable.key],
           set: {
-            secretValue: value,
+            secretValue,
             updatedAt: now
           }
         })
@@ -968,6 +1023,7 @@ export class PluginStorageService {
     assertBoundedIdentifier('pluginId', pluginId)
     assertBoundedIdentifier('key', key)
     this.dbService.withWriteTx((tx) => {
+      application.get('VaultService').deleteSecretTx(tx, pluginSecret(pluginId, key))
       tx.delete(pluginSecretTable)
         .where(and(eq(pluginSecretTable.pluginId, pluginId), eq(pluginSecretTable.key, key)))
         .run()

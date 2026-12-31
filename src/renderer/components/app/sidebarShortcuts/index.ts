@@ -13,6 +13,7 @@ export type {
   ResolvedShortcut,
   SidebarActivationGateway,
   SidebarNavigationSnapshot,
+  SidebarOpenMode,
   SidebarShortcutProvider,
   SidebarShortcutResolution
 } from './types'

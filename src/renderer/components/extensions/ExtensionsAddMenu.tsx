@@ -1,4 +1,5 @@
 import { ChevronDown, FileJson, Package, Plus, Rss, ScanSearch, Sparkles } from 'lucide-react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -18,6 +19,8 @@ export type ExtensionsAddMenuContext = 'plugins' | 'skills' | 'mcp' | 'sources'
 export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuContext } = {}) {
   const { t } = useTranslation()
   const { openInstallPackage, openAddCustomMcp, openCreateSkill, openLocalScan, openAddSource } = useExtensionsContext()
+
+  const dropdownTriggerRef = useRef<HTMLButtonElement>(null)
 
   if (context === 'plugins') {
     return (
@@ -39,10 +42,11 @@ export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuCont
         variant="default"
         size="sm"
         className="h-8 gap-1.5"
-        onClick={openAddSource}
+        aria-label={t('marketplace.subscription.add')}
+        onClick={(event) => openAddSource({ returnFocusTo: event.currentTarget })}
         data-testid="extensions-add-menu-trigger">
         <Plus className="size-3.5" aria-hidden />
-        <span>{t('marketplace.subscription.add')}</span>
+        <span>{t('common.add')}</span>
       </Button>
     )
   }
@@ -50,7 +54,12 @@ export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuCont
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="default" size="sm" className="h-8 gap-1.5" data-testid="extensions-add-menu-trigger">
+        <Button
+          ref={dropdownTriggerRef}
+          variant="default"
+          size="sm"
+          className="h-8 gap-1.5"
+          data-testid="extensions-add-menu-trigger">
           <Plus className="size-3.5" aria-hidden />
           <span>{t('common.add')}</span>
           <ChevronDown className="size-3.5" aria-hidden />
@@ -147,7 +156,9 @@ export function ExtensionsAddMenu({ context }: { context?: ExtensionsAddMenuCont
                 <div className="text-xs text-muted-foreground">{t('extensions.add_menu.scan_local_desc')}</div>
               </div>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={openAddSource} data-testid="extensions-add-source">
+            <DropdownMenuItem
+              onSelect={() => openAddSource({ returnFocusTo: dropdownTriggerRef.current })}
+              data-testid="extensions-add-source">
               <Rss className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground" aria-hidden />
               <div className="min-w-0">
                 <div className="text-sm font-medium">{t('extensions.add_menu.add_source')}</div>

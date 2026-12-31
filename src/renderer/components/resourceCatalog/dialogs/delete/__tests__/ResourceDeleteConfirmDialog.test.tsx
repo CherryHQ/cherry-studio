@@ -68,6 +68,7 @@ vi.mock('@renderer/hooks/resourceCatalog', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
+  useWriteCache: () => vi.fn(),
   useInvalidateCache: () => mocks.invalidate,
   useMutation: (method: string, path: string) => ({
     trigger: method === 'POST' && path === '/topics/:id/restore' ? mocks.restoreTopic : mocks.restoreAssistant

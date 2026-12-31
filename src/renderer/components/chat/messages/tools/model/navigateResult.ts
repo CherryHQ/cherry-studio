@@ -1,5 +1,6 @@
 import { getToolName, isToolUIPart } from 'ai'
 
+import { CHERRY_MCP_SERVER, LEGACY_CHERRY_MCP_SERVER, matchesCherryServer } from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { projectToolCall } from './projectToolCall'
@@ -14,10 +15,11 @@ export function isAgentNavigateResponse(view: ToolCallView): boolean {
   const { mcp, toolType, wireName } = view.identity
   return (
     toolType === 'mcp' &&
-    mcp?.serverId === 'assistant' &&
-    (mcp.toolName === 'navigate' ||
-      mcp.toolName === 'mcp__assistant__navigate' ||
-      (!mcp.toolName && wireName === 'mcp__assistant__navigate'))
+    matchesCherryServer(mcp?.serverId, CHERRY_MCP_SERVER.APP, [LEGACY_CHERRY_MCP_SERVER.ASSISTANT]) &&
+    (mcp?.toolName === 'navigate' ||
+      mcp?.toolName === 'mcp__app__navigate' ||
+      mcp?.toolName === 'mcp__assistant__navigate' ||
+      (!mcp?.toolName && (wireName === 'mcp__app__navigate' || wireName === 'mcp__assistant__navigate')))
   )
 }
 

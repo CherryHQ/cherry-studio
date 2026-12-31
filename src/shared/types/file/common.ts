@@ -178,6 +178,16 @@ export const FileVersionSchema = z.strictObject({
 
 export type FileVersion = z.infer<typeof FileVersionSchema>
 
+/** Lightweight filesystem stat without content sniffing or FileManager side effects. */
+export const FileStatSchema = z.strictObject({
+  kind: z.enum(['file', 'directory']),
+  size: z.int().nonnegative(),
+  createdAt: z.number().nonnegative(),
+  modifiedAt: z.number().nonnegative()
+})
+
+export type FileStat = z.infer<typeof FileStatSchema>
+
 // ─── Physical File Metadata ───
 
 const physicalMetadataBaseSchema = {

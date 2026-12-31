@@ -15,7 +15,7 @@ function PageHeader({ title, titleClassName, action, bordered, className, ...pro
       data-slot="page-header"
       className={cn(
         'mt-2 mb-2 flex h-8 shrink-0 items-center justify-between gap-2 pr-3 pl-5',
-        bordered && 'border-b border-border',
+        bordered && 'border-b-[0.5px] border-border',
         className
       )}
       {...props}>

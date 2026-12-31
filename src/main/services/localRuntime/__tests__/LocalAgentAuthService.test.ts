@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
@@ -77,6 +77,10 @@ describe('LocalAgentAuthService', () => {
   setupTestDatabase()
   const service = new LocalAgentAuthService()
   let tmpDir: string
+
+  afterAll(async () => {
+    await service._doStop()
+  })
 
   beforeEach(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'local-agent-auth-'))
@@ -1114,5 +1118,45 @@ describe('subscription usage lifecycle triggers', () => {
 
     await Promise.resolve()
     expect(mocks.readCursorQuota).not.toHaveBeenCalled()
+  })
+
+  it('invalidates cached account probes on runtime auth failure until re-authentication succeeds', async () => {
+    const config: LocalAgentConfiguration = {
+      presetId: 'cursor',
+      enabled: true,
+      args: [],
+      env: {}
+    }
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { displayName: 'Yinsen' } })
+
+    expect(await quotaService.readAccount(config)).toEqual({ status: 'signed-in', account: { displayName: 'Yinsen' } })
+    const initialGeneration = quotaService.getAccountGeneration(config)
+
+    quotaService.recordAuthenticationFailure(config)
+    expect(quotaService.isAuthenticationInvalidated(config)).toBe(true)
+    expect(quotaService.getAccountGeneration(config)).toBeGreaterThan(initialGeneration)
+    expect(await quotaService.readAccount(config)).toEqual({ status: 'signed-out' })
+
+    // A cancelled or failed login must keep the session marked as signed-out.
+    mocks.authenticateCursor.mockRejectedValueOnce(new Error('Authentication cancelled'))
+    await expect(quotaService.authenticate('retry-cancel', config, cursorLoginMethod.id)).rejects.toThrow(
+      'Authentication cancelled'
+    )
+    expect(quotaService.isAuthenticationInvalidated(config)).toBe(true)
+    expect(await quotaService.readAccount(config)).toEqual({ status: 'signed-out' })
+
+    // A completed login clears the invalidation and advances the generation again.
+    const beforeReauthGeneration = quotaService.getAccountGeneration(config)
+    mocks.authenticateCursor.mockResolvedValueOnce(undefined)
+    await quotaService.authenticate('retry-ok', config, cursorLoginMethod.id)
+    expect(quotaService.isAuthenticationInvalidated(config)).toBe(false)
+    expect(quotaService.getAccountGeneration(config)).toBeGreaterThan(beforeReauthGeneration)
+    expect(await quotaService.readAccount(config)).toEqual({ status: 'signed-in', account: { displayName: 'Yinsen' } })
+
+    // A successful runtime turn also clears invalidation directly.
+    quotaService.recordAuthenticationFailure(config)
+    expect(await quotaService.readAccount(config)).toEqual({ status: 'signed-out' })
+    quotaService.clearAuthenticationFailure(config)
+    expect(await quotaService.readAccount(config)).toEqual({ status: 'signed-in', account: { displayName: 'Yinsen' } })
   })
 })

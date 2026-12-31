@@ -32,6 +32,15 @@ function setOverflowTitle(element: HTMLElement, text: string) {
   }
 }
 
+// Decoding a URL for requests or navigation can turn path data such as %23 into a fragment.
+function displayUrl(link: string): string {
+  try {
+    return decodeURIComponent(link)
+  } catch {
+    return link
+  }
+}
+
 export const OgCard = ({ link, show }: Props) => {
   const { metadata, isLoading, parseMetadata } = useMetaDataParser(link, METADATA_FIELDS)
   const [imageLoadState, setImageLoadState] = useState<ImageLoadState | null>(null)
@@ -55,8 +64,8 @@ export const OgCard = ({ link, show }: Props) => {
     return <CardSkeleton />
   }
 
-  const title = metadata['og:title'] || metadata.title || hostname || link
-  const description = metadata['og:description'] || metadata.description || link
+  const title = metadata['og:title'] || metadata.title || hostname || displayUrl(link)
+  const description = metadata['og:description'] || metadata.description || displayUrl(link)
   const imageUrl = metadata['og:image'] || metadata.image
   const imageAlt = metadata['og:image:alt'] || metadata['og:imageAlt'] || title
   const imageStage = imageUrl && imageLoadState?.url === imageUrl ? imageLoadState.stage : 'cors'

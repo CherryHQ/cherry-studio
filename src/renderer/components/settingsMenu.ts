@@ -9,6 +9,7 @@ import {
   Crop,
   FileBox,
   FileText,
+  FlaskConical,
   Globe,
   HardDrive,
   Info,
@@ -22,6 +23,7 @@ import {
   ScanText,
   Search,
   Settings2,
+  ShieldCheck,
   Terminal,
   TextCursorInput,
   UserRound,
@@ -30,9 +32,14 @@ import {
 import type { ReactNode } from 'react'
 import { createElement } from 'react'
 
-import { GatewayIcon } from '@renderer/components/icons/GatewayIcon'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
+
+// Saved recent visits can still point to settings pages without a menu entry.
+const nonMenuSectionTitles = new Map([
+  ['/settings/search', 'common.search'],
+  ['/settings/api-gateway', 'apiGateway.title']
+])
 
 /** Resolve the section label without changing the default settings tab title. */
 export function getSettingsSectionTitleKey(url: string): string | undefined {
@@ -41,7 +48,7 @@ export function getSettingsSectionTitleKey(url: string): string | undefined {
   if (pathname === undefined) return undefined
   return (
     settingsMenu.find(({ route }) => pathname === route || pathname.startsWith(`${route}/`))?.titleKey ??
-    (pathname === '/settings/search' ? 'common.search' : undefined)
+    nonMenuSectionTitles.get(pathname)
   )
 }
 export interface SettingsMenuEntry {
@@ -50,10 +57,6 @@ export interface SettingsMenuEntry {
   /** i18n key of the menu title — always searchable as the section baseline */
   titleKey: string
   icon: ReactNode
-  /** Optional badge label i18n key rendered on the right of the menu item */
-  badgeKey?: string
-  /** Optional tooltip i18n key for the menu item's badge */
-  badgeTooltipKey?: string
   /** Group title key (`settings.menuGroups.*`); omitted for the ungrouped head section */
   groupKey?: string
 }
@@ -69,20 +72,13 @@ export const BUILTIN_TOOLS_GROUP_KEY = 'settings.menuGroups.builtinTools'
 export const settingsMenu: readonly SettingsMenuEntry[] = [
   { route: '/settings/profile', titleKey: 'settings.profile.title', icon: createElement(UserRound) },
   { route: '/settings/provider', titleKey: 'settings.provider.title', icon: createElement(Cloud) },
-  {
-    route: '/settings/local-agents',
-    titleKey: 'local_agents.title',
-    icon: createElement(Bot),
-    badgeKey: 'local_agents.beta_badge',
-    badgeTooltipKey: 'local_agents.beta_tooltip'
-  },
+  { route: '/settings/local-agents', titleKey: 'local_agents.title', icon: createElement(Bot) },
   { route: '/settings/model', titleKey: 'settings.model', icon: createElement(Package) },
   {
     route: '/settings/local-models',
     titleKey: 'settings.dependencies.localModels.title',
     icon: createElement(FileBox)
   },
-  { route: '/settings/api-gateway', titleKey: 'apiGateway.title', icon: createElement(GatewayIcon) },
   {
     route: '/settings/prompts',
     titleKey: 'settings.prompts.title',
@@ -123,6 +119,18 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/ocr',
     titleKey: 'settings.tool.file_processing.features.image_to_text.title',
     icon: createElement(ScanText),
+    groupKey: BUILTIN_TOOLS_GROUP_KEY
+  },
+  {
+    route: '/settings/redaction',
+    titleKey: 'settings.redaction.title',
+    icon: createElement(ShieldCheck),
+    groupKey: BUILTIN_TOOLS_GROUP_KEY
+  },
+  {
+    route: '/settings/dependencies',
+    titleKey: 'settings.dependencies.title',
+    icon: createElement(Terminal),
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {
@@ -204,15 +212,15 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     groupKey: 'settings.menuGroups.automation'
   },
   {
-    route: '/settings/dependencies',
-    titleKey: 'settings.dependencies.title',
-    icon: createElement(Terminal),
-    groupKey: 'settings.menuGroups.system'
+    route: '/settings/labs',
+    titleKey: 'settings.labs.title',
+    icon: createElement(FlaskConical),
+    groupKey: 'settings.menuGroups.other'
   },
   {
     route: '/settings/about',
     titleKey: 'settings.about.label',
     icon: createElement(Info),
-    groupKey: 'settings.menuGroups.system'
+    groupKey: 'settings.menuGroups.other'
   }
 ]

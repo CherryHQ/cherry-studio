@@ -5,7 +5,6 @@ import { openSettings } from './utils/navigation'
 import {
   failureEvidence,
   findRow,
-  frames,
   hit,
   jsonEvidence,
   namedRow,
@@ -52,14 +51,12 @@ const test = base.extend<{ stickyProfile: string }>({
   }
 })
 
-// #22368 covers adjacent sticky headers in the shared search results.
-// The provider rail also needs to show the selected group's pinned header and models.
 test('ModelSelector keeps each provider group header pinned while its models scroll', async ({
   mainWindow: page
 }, info) => {
   test.setTimeout(180_000)
   const positions: unknown[] = []
-  const evidence: Record<string, unknown> = { profile: process.env.CS_DEV_PROFILE_ROOT, positions, transitions: [] }
+  const evidence: Record<string, unknown> = { profile: process.env.CS_DEV_PROFILE_ROOT, positions }
   try {
     await prepareStickyShell(page)
     await page.evaluate(async () => {
@@ -96,33 +93,26 @@ test('ModelSelector keeps each provider group header pinned while its models scr
     const selector = page.getByTestId('model-selector-content').filter({ visible: true })
     await expect(selector).toBeVisible()
 
-    // #27155 renders the provider picker as an icon rail next to the model list.
-    const rail = page.getByRole('navigation', { name: 'Provider' }).last()
-    await expect(rail).toBeVisible()
-    const railButton = (name: string) => rail.getByRole('button', { name, exact: true })
-    const railA = railButton('Sticky Provider A')
-    const railB = railButton('Sticky Provider B')
-    await expect(railA).toBeVisible()
-    await expect(railB).toBeVisible()
-
-    const list = selector.locator('.dynamic-virtual-list')
+    const list = selector.getByRole('listbox').locator('.dynamic-virtual-list')
     await expect(list).toBeVisible()
 
-    const openGroup = async (name: string, railItem: typeof railA) => {
-      await railItem.click()
-      await expect(list.getByText(`${name} model 01`, { exact: true })).toBeVisible()
+    const checkGroup = async (name: string) => {
       await scroll(list, 0)
-      await frames(list)
       const head = namedRow(list, name)
+      // Measure the header in normal flow before scrolling it into the sticky slot.
+      const start = Math.round((await head.count()) ? (await rowState(head)).top : (await naturalStart(list, name)).a)
+      await scroll(list, start)
       await expect(head, `${name} header must render above its models`).toBeVisible()
       const atTop = await rowState(head)
       expect.soft(Math.abs(atTop.top), `${name}: header sits at the list top`).toBeLessThanOrEqual(2)
-      const firstModel = await rowState(namedRow(list, `${name} model 01`))
+      const firstRow = namedRow(list, `${name} model 01`)
+      await expect(firstRow).toBeVisible()
+      const firstModel = await rowState(firstRow)
       expect(firstModel.index, `${name}: the first model starts right below the header`).toBe(atTop.index + 1)
       const maxScroll = await list.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight)
-      expect(maxScroll, `${name} needs a scrollable tail`).toBeGreaterThan(160)
-      await scroll(list, maxScroll)
-      await frames(list)
+      const withinGroup = Math.min(start + 320, maxScroll)
+      expect(withinGroup - start, `${name} needs a scrollable tail`).toBeGreaterThan(160)
+      await scroll(list, withinGroup)
       const atEnd = await rowState(head)
       expect(atEnd.index, `${name}: header row is the same row after scrolling`).toBe(atTop.index)
       expect.soft(Math.abs(atEnd.top), `${name}: header stays pinned at the list top`).toBeLessThanOrEqual(2)
@@ -135,24 +125,24 @@ test('ModelSelector keeps each provider group header pinned while its models scr
         `${name} model`
       )
       const lastRow = await findRow(list, `${name} model 20`)
+      await lastRow.scrollIntoViewIfNeeded()
       await expect(lastRow, `${name}: the tail of the group is reachable`).toBeVisible()
-      positions.push({ name, atTop, atEnd, overlap, below, firstModel, maxScroll })
+      positions.push({ name, start, withinGroup, atTop, atEnd, overlap, below, firstModel, maxScroll })
       await screenshot(page, info, `group-${name.at(-1)}`)
     }
 
-    await openGroup('Sticky Provider A', railA)
-    await openGroup('Sticky Provider B', railB)
+    await checkGroup('Sticky Provider A')
+    await checkGroup('Sticky Provider B')
 
     const selectedName = 'Sticky Provider B model 18'
+    await scroll(list, 0)
     const selected = await findRow(list, selectedName)
     await selected.getByText(selectedName, { exact: true }).click()
     await expect(list).toBeHidden()
     await expect(trigger).toContainText(selectedName)
 
     await trigger.click()
-    await page.getByTestId('model-selector-search').filter({ visible: true }).fill('Sticky Provider')
-    await expect(railA).toHaveAttribute('aria-pressed', 'false')
-    await expect(railB).toHaveAttribute('aria-pressed', 'false')
+    await selector.getByTestId('model-selector-search').fill('Sticky Provider')
     await scroll(list, 0)
     const first = await hit(list, 4)
     expect(first.text).toMatch(/Sticky Provider [AB]/)

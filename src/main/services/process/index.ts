@@ -1,4 +1,5 @@
 export { ChildProcessHandle } from './ChildProcessHandle'
+export { availableWebPort, LocalWebProcess, pollWebPage, readWebUrl } from './LocalWebProcess'
 export { ProcessManager } from './ProcessManager'
 export type { ChildProcessOptions, ProcessLogChunk } from './types'
-export { ProcessState } from './types'
+export { DEFAULT_KILL_TIMEOUT_MS, ProcessState } from './types'

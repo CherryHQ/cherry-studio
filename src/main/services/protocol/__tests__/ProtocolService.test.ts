@@ -1,7 +1,15 @@
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+
+vi.mock('node:child_process', () => ({
+  exec: (_command: string, done: (error: null, result: { stdout: string; stderr: string }) => void) =>
+    done(null, { stdout: '', stderr: '' })
+}))
 
 const {
   appMock,
@@ -206,6 +214,52 @@ describe('ProtocolService', () => {
     expect(protocolHandlers.get('cherrystudio')).toEqual({
       executable: 'D:\\Apps\\Cherry Studio Portable.exe',
       args: []
+    })
+  })
+
+  describe('AppImage desktop entry', () => {
+    const appImage = '/home/alice/My Apps/Cherry Studio.AppImage'
+
+    it('keeps the original AppImage as the URL handler across different mounts', async () => {
+      platformMock.isLinux = true
+      vi.stubEnv('APPIMAGE', appImage)
+      using writeFile = vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined)
+      const resolvePath = application.getPath.bind(application)
+      using getPath = vi.spyOn(application, 'getPath')
+
+      for (const mount of ['/tmp/.mount_CherryA/cherry-studio', '/tmp/.mount_CherryB/cherry-studio']) {
+        getPath.mockImplementation((key, filename) => (key === 'app.exe_file' ? mount : resolvePath(key, filename)))
+        await new ProtocolService()['onAllReady']()
+      }
+
+      expect(writeFile).toHaveBeenCalledTimes(2)
+      for (const [target, content] of writeFile.mock.calls) {
+        expect(target).toBe('/mock/feature.protocol.desktop_entries/cherrystudio-url-handler.desktop')
+        const exec = String(content)
+          .split('\n')
+          .find((line) => line.startsWith('Exec='))
+        expect(exec).toContain(appImage)
+        expect(exec).not.toContain('/tmp/.mount_')
+        expect(exec).toMatch(/ %U$/)
+      }
+    })
+
+    it.each([
+      { scenario: 'non-Linux host', linux: false, image: appImage },
+      { scenario: 'isolated profile', linux: true, image: appImage, root: '/tmp/dev-profile' },
+      { scenario: 'missing AppImage', linux: true, image: undefined },
+      { scenario: 'relative path', linux: true, image: 'Cherry.AppImage' },
+      { scenario: 'line feed', linux: true, image: '/home/alice/Cherry\nStudio.AppImage' },
+      { scenario: 'carriage return', linux: true, image: '/home/alice/Cherry\rStudio.AppImage' }
+    ])('skips desktop registration ($scenario)', async ({ linux, image, root }) => {
+      platformMock.isLinux = linux
+      profileMock.root = root
+      vi.stubEnv('APPIMAGE', image)
+      using writeFile = vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined)
+
+      await service['onAllReady']()
+
+      expect(writeFile).not.toHaveBeenCalled()
     })
   })
 

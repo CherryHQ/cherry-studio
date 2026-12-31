@@ -70,7 +70,8 @@ const localization = vi.hoisted(() => ({ template: '$t(title.settings) - {{secti
 vi.mock('react-i18next', async () => {
   const { createInstance } = await import('i18next')
   const i18n = createInstance()
-  await i18n.init({ lng: 'en', keySeparator: false, resources: { en: { translation: {} } } })
+  const { default: en } = await import('@renderer/i18n/locales/en-us.json')
+  await i18n.init({ lng: 'en', keySeparator: false, resources: { en: { translation: { ...en } } } })
   return {
     useTranslation: () => {
       i18n.addResource('en', 'translation', 'globalSearch.settingsTitle', localization.template)
@@ -95,17 +96,20 @@ it('lets the locale control settings title order and punctuation', () => {
       }}
     />
   )
-  expect(screen.getByText('settings.provider.title (title.settings)')).toBeInTheDocument()
+  expect(screen.getByText('Model Provider (Settings)')).toBeInTheDocument()
 })
 
 type RowItem = Exclude<GlobalSearchPanelItem, { kind: 'message' | 'message-parent' }>
 const props = { active: false, language: 'en-US', query: '', onMouseEnter: vi.fn(), onOpen: vi.fn() }
 
 it.each([
-  ['/settings/provider', 'title.settings - settings.provider.title'],
-  ['/settings/general?focus=language', 'title.settings - settings.general.common.title'],
-  ['/settings/appearance/display', 'title.settings - settings.appearance.title'],
-  ['/settings/search?q=model', 'title.settings - common.search'],
+  ['/settings/provider', 'Settings - Model Provider'],
+  ['/settings/general?focus=language', 'Settings - General'],
+  ['/settings/appearance/display', 'Settings - Appearance'],
+  ['/settings/mcp/settings/server-1', 'Saved title'],
+  ['/settings/search?q=model', 'Settings - Search'],
+  ['/settings/api-gateway', 'Settings - Unified Gateway'],
+  ['/settings/usage', 'Settings - Usage'],
   ['/app/translate', 'Saved title'],
   ['/settings/unknown', 'Saved title']
 ])('identifies the destination of the saved recent route %s', (url, title) => {
@@ -251,6 +255,6 @@ describe('non-conversation search subtitles', () => {
         }}
       />
     )
-    expect(screen.getByRole('option')).toHaveTextContent('Project docscommon.knowledge_base')
+    expect(screen.getByRole('option')).toHaveTextContent('Project docsKnowledge Base')
   })
 })

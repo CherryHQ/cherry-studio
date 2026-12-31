@@ -3,7 +3,7 @@ import * as z from 'zod'
 import { AssistantIdSchema } from '@shared/data/types/assistant'
 
 import { defineRoute } from '../define'
-import { CherryIpColorIdSchema, CherryIpOutfitIdSchema, ImageBytesSchema } from './entityImage'
+import { CherryIpColorSchema, CherryIpOutfitIdSchema, ImageBytesSchema } from './entityImage'
 
 export const assistantRequestSchemas = {
   'assistant.set_avatar': defineRoute({
@@ -15,7 +15,7 @@ export const assistantRequestSchemas = {
         z.strictObject({
           kind: z.literal('preset'),
           preset: CherryIpOutfitIdSchema,
-          color: CherryIpColorIdSchema.optional()
+          color: CherryIpColorSchema.optional()
         }),
         z.strictObject({ kind: z.literal('default') })
       ])

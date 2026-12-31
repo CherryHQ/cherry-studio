@@ -616,17 +616,35 @@ function finalize(ctx: PromotionContext, state: 'completed' | 'failed' | 'expire
 }
 
 function quarantineCorruptJournal(error: string): void {
+  const epoch = Date.now()
   const journalPath = application.getPath('feature.backup.restore.file')
-  const quarantined = `${journalPath}.corrupt-${Date.now()}`
-  logger.error('Corrupt restore journal — quarantining and clearing staging', { quarantined, error })
+  const journalQuarantine = `${journalPath}.corrupt-${epoch}`
+  const stagingRoot = application.getPath('feature.backup.restore.staging')
+  const hasStaging = fs.existsSync(stagingRoot)
+  logger.error(
+    hasStaging
+      ? 'Corrupt restore journal — quarantining journal and staging'
+      : 'Corrupt restore journal — quarantining journal',
+    { journalQuarantine, error }
+  )
   try {
-    fs.renameSync(journalPath, quarantined)
+    fs.renameSync(journalPath, journalQuarantine)
   } catch (renameError) {
     logger.error('Failed to quarantine corrupt journal', renameError as Error)
     fs.rmSync(journalPath, { force: true })
   }
-  // No trustworthy restoreId — clear the whole staging root.
-  fs.rmSync(application.getPath('feature.backup.restore.staging'), { recursive: true, force: true })
+  if (!hasStaging) return
+  // No trustworthy restoreId — clear the whole staging root. Quarantine, not remove: a
+  // crash can leave the aside (the only copy of the live DB) inside this tree.
+  const stagingQuarantine = `${stagingRoot}.corrupt-${epoch}`
+  try {
+    renameDurable(stagingRoot, stagingQuarantine)
+    logger.error('Restore staging root quarantined', { stagingQuarantine })
+  } catch (stagingError) {
+    // Leaving the canonical root behind is safe: the journal is gone, so nothing reports a
+    // pending restore, and the next restore (or a data reset) removes the root before staging.
+    logger.error('Failed to quarantine restore staging root — leaving it in place', stagingError as Error)
+  }
 }
 
 // ─── filesystem primitives ───

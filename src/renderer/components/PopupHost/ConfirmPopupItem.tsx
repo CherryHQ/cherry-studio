@@ -103,12 +103,13 @@ export default function ConfirmPopupItem({ entry }: { entry: ConfirmPopupEntry }
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
+        size="compact"
         data-confirm-popup="true"
         motion="fade-scale"
         showCloseButton={props.closable === true}
         closeOnOverlayClick={props.maskClosable !== false}
         overlayClassName="z-[90]"
-        className={cn('confirm-popup z-[90] gap-5 sm:max-w-lg', props.rootClassName, props.className)}
+        className={cn('confirm-popup z-[90]', props.rootClassName, props.className)}
         style={getContentStyle(props)}
         onOpenAutoFocus={(event) => {
           if (props.autoFocusConfirm && confirmButtonRef.current && !confirmButtonRef.current.disabled) {
@@ -131,20 +132,14 @@ export default function ConfirmPopupItem({ entry }: { entry: ConfirmPopupEntry }
             event.preventDefault()
           }
         }}>
-        <DialogHeader className="gap-3">
+        <DialogHeader>
           <div className="flex items-start gap-3">
             {icon}
-            <div className="min-w-0 flex-1">
-              {props.title ? <DialogTitle className="text-base leading-6">{props.title}</DialogTitle> : null}
+            <div className="min-w-0 flex-1 space-y-1.5">
+              {props.title ? <DialogTitle>{props.title}</DialogTitle> : null}
               {props.content ? (
                 <DialogDescription asChild>
-                  <div
-                    className={cn(
-                      'mt-2 max-w-full min-w-0 text-sm leading-5 wrap-anywhere text-muted-foreground',
-                      props.title ? '' : 'mt-0'
-                    )}>
-                    {props.content}
-                  </div>
+                  <div>{props.content}</div>
                 </DialogDescription>
               ) : null}
             </div>
@@ -165,7 +160,7 @@ export default function ConfirmPopupItem({ entry }: { entry: ConfirmPopupEntry }
             )}
             {showOkButton && (
               <Button
-                variant={props.okButtonProps?.danger ? 'destructive' : 'default'}
+                variant={props.okButtonProps?.danger ? 'destructive' : 'emphasis'}
                 ref={confirmButtonRef}
                 onClick={handleConfirm}
                 disabled={props.okButtonProps?.disabled}

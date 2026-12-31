@@ -34,20 +34,23 @@ describe('usePaintingResultSync', () => {
     expect(next.files).toEqual(history[0].files)
   })
 
-  it('syncs only files, preserving local edits to prompt, params and inputFiles', () => {
+  it('syncs files and their requested size, preserving local edits to prompt, params and inputFiles', () => {
     const current = makePainting('p1', {
       prompt: 'edited prompt',
-      params: { seed: 7 },
+      params: { seed: 7, size: '1024x1792' },
       inputFiles: [{ id: 'in-1' }] as unknown as PaintingData['inputFiles']
     })
-    const history = [makePainting('p1', { prompt: 'stale', params: {}, files: [makeFile('a')] })]
+    const history = [
+      makePainting('p1', { prompt: 'stale', requestedSize: '1792x1024', params: {}, files: [makeFile('a')] })
+    ]
 
     const { setCurrentPainting } = renderResultSync(current, history)
 
     const next = setCurrentPainting.mock.calls[0][0](current) as PaintingData
     expect(next.files).toEqual(history[0].files)
     expect(next.prompt).toBe('edited prompt')
-    expect(next.params).toEqual({ seed: 7 })
+    expect(next.requestedSize).toBe('1792x1024')
+    expect(next.params).toEqual({ seed: 7, size: '1024x1792' })
     expect(next.inputFiles).toBe(current.inputFiles)
   })
 

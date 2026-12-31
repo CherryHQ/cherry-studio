@@ -9,12 +9,36 @@ import { searchSkills } from '@renderer/utils/skillSearch'
 import type {
   InstalledSkill,
   LocalSkill,
+  RepositorySkillRegistry,
   SkillCatalogEntry,
   SkillResult,
   SkillSearchResult,
   SkillSearchSource,
   SystemSkillCandidate
 } from '@shared/types/skill'
+
+export function useSkillMemberSelection() {
+  const [selected, setSelected] = useState(new Set<string>())
+  function toggle(ids: string[], checked: boolean) {
+    setSelected((previous) => {
+      const next = new Set(previous)
+      for (const id of ids) {
+        if (checked) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    })
+  }
+  return { selected, toggle }
+}
+
+export function useSkillRepository(source: { registry: RepositorySkillRegistry; repository: string } | null) {
+  return useSWR(
+    source ? (['skill.marketplace.scan_repo', source.registry, source.repository.toLowerCase()] as const) : null,
+    ([, registry, repository]) => ipcApi.request('skill.marketplace.scan_repo', { repository, registry }),
+    { dedupingInterval: 60000, revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false }
+  )
+}
 
 const logger = loggerService.withContext('useSkills')
 
@@ -46,13 +70,17 @@ function logAndRethrowSkillMutationError(action: string, error: unknown): never 
 }
 
 const SKILL_CATALOG_KEY = 'skill.list_catalog'
+const AGENT_SKILLS_KEY = 'skill.list_for_agent'
 
 /** Refresh both SQLite consumers and the filesystem-enriched catalog after skill mutations. */
 export function useInvalidateSkills() {
   const invalidate = useInvalidateCache()
   const { mutate } = useSWRConfig()
   return useCallback(async () => {
-    await Promise.all([invalidate('/skills'), mutate((key) => Array.isArray(key) && key[0] === SKILL_CATALOG_KEY)])
+    await Promise.all([
+      invalidate('/skills'),
+      mutate((key) => Array.isArray(key) && (key[0] === SKILL_CATALOG_KEY || key[0] === AGENT_SKILLS_KEY))
+    ])
   }, [invalidate, mutate])
 }
 
@@ -129,15 +157,28 @@ export function useReconcileSkillsOnOpen(enabled: boolean): void {
  */
 export function useInstalledSkills(agentId?: string, options: { enabled?: boolean } = {}) {
   const enabled = options.enabled !== false
-  const { data, isLoading, isRefreshing, error, refetch } = useQuery('/skills', {
-    enabled,
-    ...(agentId ? { query: { agentId } } : {})
+  const globalQuery = useQuery('/skills', { enabled: enabled && !agentId })
+  const agentQuery = useSWR<InstalledSkill[], Error>(
+    enabled && agentId ? ([AGENT_SKILLS_KEY, agentId] as const) : null,
+    () => ipcApi.request('skill.list_for_agent', { agentId: agentId! }),
+    { revalidateOnFocus: false, shouldRetryOnError: false, keepPreviousData: true }
+  )
+  const refetchGlobal = globalQuery.refetch
+  const mutateAgent = agentQuery.mutate
+  useDataChange(enabled ? (agentId ? ['/skills', '/agents'] : '/skills') : [], () => {
+    if (agentId) void mutateAgent()
+    else void refetchGlobal()
   })
-  useDataChange(enabled ? '/skills' : [], () => refetch())
   const refresh = useCallback(async () => {
     await ipcApi.request('skill.reconcile', {})
-    return refetch()
-  }, [refetch])
+    if (agentId) return mutateAgent()
+    return refetchGlobal()
+  }, [agentId, mutateAgent, refetchGlobal])
+
+  const data = agentId ? agentQuery.data : globalQuery.data
+  const isLoading = agentId ? agentQuery.isLoading : globalQuery.isLoading
+  const isRefreshing = agentId ? agentQuery.isValidating : globalQuery.isRefreshing
+  const error = agentId ? agentQuery.error : globalQuery.error
 
   return {
     skills: data ?? (EMPTY_SKILLS as InstalledSkill[]),
@@ -384,24 +425,21 @@ export function useSkillInstall() {
   const invalidate = useInvalidateSkills()
   const installingKey = useMemo(() => installingCounts.keys().next().value ?? null, [installingCounts])
 
-  const beginInstalling = useCallback((key: string) => {
+  const beginInstalling = useCallback((keys: string | string[]) => {
     setInstallingCounts((current) => {
       const next = new Map(current)
-      next.set(key, (next.get(key) ?? 0) + 1)
+      for (const key of typeof keys === 'string' ? [keys] : keys) next.set(key, (next.get(key) ?? 0) + 1)
       return next
     })
   }, [])
 
-  const finishInstalling = useCallback((key: string) => {
+  const finishInstalling = useCallback((keys: string | string[]) => {
     setInstallingCounts((current) => {
-      const count = current.get(key) ?? 0
-      if (count <= 0) return current
-
       const next = new Map(current)
-      if (count === 1) {
-        next.delete(key)
-      } else {
-        next.set(key, count - 1)
+      for (const key of typeof keys === 'string' ? [keys] : keys) {
+        const count = next.get(key) ?? 0
+        if (count <= 1) next.delete(key)
+        else next.set(key, count - 1)
       }
       return next
     })
@@ -418,6 +456,23 @@ export function useSkillInstall() {
         return { skill: null, error: skillErrorMessage(err) }
       } finally {
         finishInstalling(installSource)
+      }
+    },
+    [beginInstalling, finishInstalling, invalidate]
+  )
+
+  const installRepository = useCallback(
+    async (installSources: string[]) => {
+      beginInstalling(installSources)
+      try {
+        const failures = await ipcApi.request('skill.marketplace.install_repo', { installSources })
+        if (failures.length < installSources.length) await refreshSkillsBestEffort(invalidate)
+        return new Map(failures.map(({ installSource, error }) => [installSource, error]))
+      } catch (error) {
+        const message = skillErrorMessage(error)
+        return new Map(installSources.map((id) => [id, message]))
+      } finally {
+        finishInstalling(installSources)
       }
     },
     [beginInstalling, finishInstalling, invalidate]
@@ -463,5 +518,5 @@ export function useSkillInstall() {
     [installingCounts]
   )
 
-  return { installingKey, isInstalling, install, installFromZip, installFromDirectory }
+  return { installingKey, isInstalling, install, installRepository, installFromZip, installFromDirectory }
 }

@@ -14,6 +14,7 @@ import { projectOpenCodeToolCall } from './tools'
 
 export const openCodeModelProfile = jsonModelField('opencode-config', 'model')
 export const kiloModelProfile = jsonModelField('kilo-config', 'model')
+export const mimoCodeModelProfile = jsonModelField('mimocode-config', 'model')
 
 const kiloSkills = z.array(z.object({ name: z.string(), description: z.string() }))
 
@@ -48,6 +49,19 @@ export const kiloAcpAdapter: AcpHarnessAdapter = {
   })
 }
 
+const mimoCodeMessageCommands = new Set(['init', 'review'])
+
+export const mimoCodeAcpAdapter: AcpHarnessAdapter = {
+  projectToolCall: projectOpenCodeToolCall,
+  bind: () => ({
+    describeCommand: ({ name }) => {
+      if (name === 'compact') return { argsAsMessage: true }
+      if (mimoCodeMessageCommands.has(name)) return { submitAsMessage: true }
+      return undefined
+    }
+  })
+}
+
 export const openCodeAcpAdapter: AcpHarnessAdapter = {
   projectToolCall: projectOpenCodeToolCall,
   bind({ agent, sessionId, initializeMetadata }) {
@@ -67,7 +81,8 @@ export const openCodeAcpAdapter: AcpHarnessAdapter = {
           try {
             const response: unknown = await agent.request('_session/steering', { sessionId, prompt: content })
             if (response && typeof response === 'object' && 'outcome' in response) {
-              if (response.outcome === 'injected') return { status: 'acknowledged', inputId, facts: ['accepted'] }
+              if (response.outcome === 'injected')
+                return { status: 'acknowledged', inputId, facts: ['accepted', 'placed'] }
               if (response.outcome === 'promptRequired')
                 return {
                   status: 'rejected',

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
+  <style>
+    @media (prefers-color-scheme: dark) { .icon-background { fill: #27223d; } }
+  </style>
+  <defs>
+    <linearGradient id="pr-review-stem" x1="16" y1="14" x2="40" y2="43" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#a78bfa"/>
+      <stop offset="1" stop-color="#6d4aff"/>
+    </linearGradient>
+    <linearGradient id="pr-review-node" x1="14" y1="12" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#c4b5fd"/>
+      <stop offset="1" stop-color="#7c5cff"/>
+    </linearGradient>
+  </defs>
+  <path class="icon-background" fill="#f1ecff" d="M0 0h56v56H0z"/>
+  <g fill="none" stroke="url(#pr-review-stem)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M19 22.5v16"/>
+    <path d="M37 33.5V22a5 5 0 0 0-5-5h-5.5"/>
+    <path d="m29.5 13.5-3.5 3.5 3.5 3.5"/>
+  </g>
+  <circle cx="19" cy="17.5" r="4.5" fill="url(#pr-review-node)"/>
+  <circle cx="19" cy="39" r="4.5" fill="url(#pr-review-node)"/>
+  <circle cx="37" cy="38.5" r="4.5" fill="url(#pr-review-node)"/>
+  <circle cx="19" cy="17.5" r="1.8" fill="#ffffff" fill-opacity=".85"/>
+  <circle cx="19" cy="39" r="1.8" fill="#ffffff" fill-opacity=".85"/>
+  <circle cx="37" cy="38.5" r="1.8" fill="#ffffff" fill-opacity=".85"/>
+</svg>

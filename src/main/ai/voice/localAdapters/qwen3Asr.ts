@@ -3,6 +3,7 @@ import type { TranscriptionModelV3 } from '@ai-sdk/provider'
 import { application } from '@application'
 import type { TranscriptionOptions } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
+import { resolveDownloadSourcePreference } from '@main/ai/localModel'
 import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
 import { regionService } from '@main/services/RegionService'
 import { LOCAL_VOICE_MODELS, VoiceResourceOperation } from '@shared/ai/localVoice'
@@ -232,7 +233,7 @@ export const qwen3AsrTranscriptionDefinition: TranscriptionModelDefinition = {
   download: () =>
     application
       .get('LocalModelService')
-      .download(QWEN3_ASR_BUNDLE_ID, async () => ((await regionService.isInChina()) ? 'china-first' : 'global-first'))
+      .download(QWEN3_ASR_BUNDLE_ID, () => resolveDownloadSourcePreference(regionService))
       .catch(() => {
         throw new VoiceRuntimeError('download_failed')
       }),

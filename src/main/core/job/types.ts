@@ -11,8 +11,9 @@ import type { JobPayloadOf, JobType } from './jobRegistry'
  *   - 'abandon'   : all non-terminal jobs → cancelled
  *   - 'retry'     : running → pending (attempt unchanged); delayed stays as-is
  *   - 'singleton' : keep the newest non-terminal; cancel the rest
+ *   - 'external'  : owner service handles lifecycle/recovery; JobManager leaves rows untouched
  */
-export type RecoveryStrategy = 'abandon' | 'retry' | 'singleton'
+export type RecoveryStrategy = 'abandon' | 'retry' | 'singleton' | 'external'
 
 /**
  * Per-job context passed to handler.execute. Provides cancel signal, mutable
