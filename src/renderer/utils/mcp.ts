@@ -1,7 +1,7 @@
 import { loggerService } from '@logger'
 import type { Assistant } from '@shared/data/types/assistant'
 import { DEFAULT_MCP_MODE } from '@shared/data/types/assistant'
-import type { McpServer } from '@shared/data/types/mcp'
+import type { McpServer } from '@shared/data/types/mcpServer'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 
 const logger = loggerService.withContext('utils:mcp')

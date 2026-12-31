@@ -16,7 +16,7 @@
  *  - {@link import('./useKnowledgeBase').useKnowledgeBases} for KBs
  */
 
-import { useCallback, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 
 import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { usePreference } from '@data/hooks/usePreference'
@@ -248,7 +248,6 @@ export function useAssistant(id: string | null | undefined, options: { loadDefau
   } = useWebSearchProviders()
   const scopedKnowledgeTools = useScopedKnowledgeToolSignals(assistant?.knowledgeBaseIds)
   const scopedKnowledgeToolsRef = useRef(scopedKnowledgeTools)
-  scopedKnowledgeToolsRef.current = scopedKnowledgeTools
   const idRef = useRef(id)
   const assistantRef = useRef(assistant)
   const patchAssistantRef = useRef(patchAssistant)
@@ -258,20 +257,28 @@ export function useAssistant(id: string | null | undefined, options: { loadDefau
   patchAssistantRef.current = patchAssistant
   providersRef.current = providers
   const modelSettingsRef = useRef(modelSettings)
-  modelSettingsRef.current = modelSettings
   // A ready client search provider keeps the (search on, builtin-incompatible
   // effort) pair servable — model-switch reconciliation must not drop the
   // flag while that route exists (mirrors `resolveWebToolRoutes`).
   const clientSearchAvailableRef = useRef(false)
-  clientSearchAvailableRef.current = Boolean(
+  const activeMcpServers = useActiveMcpServers()
+  const activeMcpServersRef = useRef<ReturnType<typeof useActiveMcpServers>>(undefined)
+  const clientFetchAvailableRef = useRef(false)
+  const clientSearchProviderReady = Boolean(
     resolveReadyWebSearchProvider(webSearchProviders, defaultSearchKeywordsProvider, 'searchKeywords')
   )
-  const activeMcpServersRef = useRef<ReturnType<typeof useActiveMcpServers>>(undefined)
-  activeMcpServersRef.current = useActiveMcpServers()
-  const clientFetchAvailableRef = useRef(false)
-  clientFetchAvailableRef.current = Boolean(
+  const clientFetchProviderReady = Boolean(
     resolveReadyWebSearchProvider(webSearchProviders, defaultFetchUrlsProvider, 'fetchUrls')
   )
+  // These refs feed callbacks that run after commit, so they are synced after commit:
+  // mutating them during render can corrupt committed state under concurrent rendering.
+  useLayoutEffect(() => {
+    scopedKnowledgeToolsRef.current = scopedKnowledgeTools
+    modelSettingsRef.current = modelSettings
+    clientSearchAvailableRef.current = clientSearchProviderReady
+    clientFetchAvailableRef.current = clientFetchProviderReady
+    activeMcpServersRef.current = activeMcpServers
+  }, [scopedKnowledgeTools, modelSettings, clientSearchProviderReady, clientFetchProviderReady, activeMcpServers])
 
   const modelId =
     assistant?.modelId ?? (!id && shouldLoadDefaultModel ? (defaultModelId as UniqueModelId | null) : undefined)

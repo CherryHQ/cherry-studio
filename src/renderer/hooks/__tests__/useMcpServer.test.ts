@@ -115,11 +115,7 @@ it('refreshes /mcp-event-subscriptions when disabling or removing an MCP server'
 it('keeps the active server list unknown when the first read fails', async () => {
   // A failed first read must not look like "no MCP servers": Main can still resolve a linked
   // server, so callers predicting request-time tools have to stay conservative.
-  const request = vi.fn<(req: DataRequest) => Promise<DataResponse>>().mockImplementation(async (req) => ({
-    id: req.id,
-    status: 500,
-    error: 'list unavailable'
-  }))
+  const request = vi.fn<(req: DataRequest) => Promise<DataResponse>>().mockRejectedValue(new Error('list unavailable'))
   vi.stubGlobal('api', { ...window.api, dataApi: { request } })
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(SWRConfig, { value: { provider: () => new Map(), dedupingInterval: 0 } }, children)

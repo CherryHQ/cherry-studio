@@ -53,6 +53,9 @@ export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: 
   return {
     mcpServers,
     error,
+    // Whether ANY list response has arrived. `mcpServers` falls back to `[]`, so a caller cannot
+    // tell a loaded-empty list from a failed first read without this.
+    hasData: data !== undefined,
     isLoading,
     addMcpServer,
     importMcpServers,
@@ -86,7 +89,7 @@ export const useScopedMcpServers = (
     )
   }, [boundServerIds, mcpServers, agentSession])
 
-  return { servers, isLoading, error, hasData: data !== undefined }
+  return { servers, isLoading }
 }
 
 /**
