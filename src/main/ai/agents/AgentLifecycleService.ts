@@ -30,7 +30,7 @@ import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessio
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentLaunchSettings } from '@shared/ai/localAgent'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiError, DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import {
   type AgentSessionEntity,
@@ -45,6 +45,7 @@ import {
   AGENT_WORKSPACE_ARCHIVE_QUEUE,
   ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX
 } from './agentArchiveWorkspaceJobHandler'
+import { removeAgentDataDirectory } from './agentDataDirectory'
 import { enqueueScopedAutoGc, reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
 import { workspaceEnvironmentService } from './WorkspaceEnvironmentService'
 
@@ -185,24 +186,31 @@ export class AgentLifecycleService extends BaseService {
             const retained = agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'] })
             for (const id of [...retained, ...agentSessionService.listIdsTrashedWithAgent(agentId)])
               await application.get('TerminalService').prepareReopenConversation(terminalConversationId.parse(id))
-            const { agent, scheduleIds, restoredSessionIds } = await application
+            const { agent, scheduleIds, restoredSessionIds, cascadedAgentIds } = await application
               .get('AgentWorkspaceStorageService')
               .restoreWorkspaces(
                 workspaces,
                 () => {
                   const settings = launchSettings && protectLocalAgentEnvironment(launchSettings, agentId)
                   return application.get('DbService').withWriteTx((tx) => {
-                    const { agent, restoredSessionIds } = agentService.restoreAgentTx(tx, agentId, settings)
+                    const {
+                      agent,
+                      restoredSessionIds,
+                      cascadedAgentIds = [],
+                      cascadedScheduleIds = []
+                    } = agentService.restoreAgentTx(tx, agentId, settings)
                     const enabled = agent.type !== 'local' || agent.localRuntime?.enabled
                     return {
                       agent,
                       restoredSessionIds,
-                      scheduleIds: agentTaskService.setOwnerStateTx(
-                        tx,
-                        agentId,
-                        enabled ? 'active' : 'trashed',
-                        Date.now()
-                      ).scheduleIds
+                      cascadedAgentIds,
+                      scheduleIds: [
+                        ...new Set([
+                          ...agentTaskService.setOwnerStateTx(tx, agentId, enabled ? 'active' : 'trashed', Date.now())
+                            .scheduleIds,
+                          ...cascadedScheduleIds
+                        ])
+                      ]
                     }
                   })
                 },
@@ -216,8 +224,18 @@ export class AgentLifecycleService extends BaseService {
             }
             this.syncSchedules(scheduleIds)
             application.get('ChannelManager').reconcileAgent(agentId)
+            for (const siblingId of cascadedAgentIds) {
+              application.get('ChannelManager').reconcileAgent(siblingId)
+            }
             agentSessionService.notifyReadModelChange(restoredSessionIds, 'membership')
             agentService.notifyReadModelChange([agentId], 'membership')
+            if (cascadedAgentIds.length > 0) {
+              agentService.notifyReadModelChange(cascadedAgentIds, 'projection')
+              agentService.notifyLocalCascadeUpdated(
+                cascadedAgentIds,
+                agent.type !== 'local' || Boolean(agent.localRuntime?.enabled)
+              )
+            }
             return agent
           } finally {
             archiveHold?.dispose()
@@ -461,16 +479,39 @@ export class AgentLifecycleService extends BaseService {
     return this.runOperation('purge-expired-sessions', () => this.purgeExpiredSessionsInternal(cutoffMs, limit))
   }
 
-  purgeExpiredAgents(cutoffMs: number, limit: number) {
+  purgeExpiredAgents(cutoffMs: number, limit: number, options?: { cascadeCustomAcpOrphans?: boolean }) {
+    const cascadeCustomAcpOrphans = options?.cascadeCustomAcpOrphans === true
     return this.runOperation('purge-expired-agents', async () => {
-      const ids = agentService.listExpiredTrashIds(cutoffMs, limit)
+      const ids = agentService.listExpiredTrashIds(cutoffMs, limit, {
+        skipProtectedBases: !cascadeCustomAcpOrphans
+      })
       const purgedIds: string[] = []
       for (const id of ids) {
-        await this.agentLocks.runExclusive(id, async () => {
-          if (!agentService.isExpiredTrash(id, cutoffMs)) return
-          const result = await this.deleteAgentInternal(id, false, true)
-          if (result.deleted) purgedIds.push(id)
-        })
+        const lockIds = cascadeCustomAcpOrphans
+          ? agentService.listCascadeAgentIdsForDeletion(id, { permanent: true, cascadeCustomAcpOrphans: true }).sort()
+          : [id]
+        const acquire = (index: number): Promise<void> => {
+          const current = lockIds[index]
+          if (!current) {
+            return (async () => {
+              if (!agentService.isExpiredTrash(id, cutoffMs)) return
+              try {
+                const result = await this.deleteAgentInternal(id, false, true, 'trashed', {
+                  cascadeCustomAcpOrphans
+                })
+                if (result.deleted) purgedIds.push(id)
+              } catch (error) {
+                if (!cascadeCustomAcpOrphans && error instanceof DataApiError && error.code === 'INVALID_OPERATION') {
+                  logger.info('Skipping protected local runtime during Empty Archive', { agentId: id })
+                  return
+                }
+                throw error
+              }
+            })()
+          }
+          return this.agentLocks.runExclusive(current, () => acquire(index + 1))
+        }
+        await acquire(0)
       }
       return { purgedIds, hasMore: ids.length === limit }
     })
@@ -770,18 +811,18 @@ export class AgentLifecycleService extends BaseService {
     agentId: string,
     deleteSessions: boolean,
     permanent: boolean,
-    targetState: 'active' | 'trashed' = 'trashed'
+    targetState: 'active' | 'trashed' = 'trashed',
+    options?: { cascadeCustomAcpOrphans?: boolean }
   ): Promise<{ deleted: boolean; deletedSessionIds?: string[] }> {
     if (permanent && agentService.getLifecycleState(agentId) !== targetState) return { deleted: false }
-    const deleteAgent = async () => {
-      const agentSessionIds = agentSessionService.listIdsByAgent(agentId)
-      await application.get('AgentDelegationService').cancelOwnedBy(agentSessionIds)
-      const workspaces = agentSessionService.listSystemWorkspaceSessions(agentSessionIds)
+    const deleteAgent = async (lockedSessionIds: string[]) => {
+      await application.get('AgentDelegationService').cancelOwnedBy(lockedSessionIds)
+      const workspaces = agentSessionService.listSystemWorkspaceSessions(lockedSessionIds)
       const tokensBySession = permanent
-        ? agentSessionMessageService.listRuntimeResumeTokensBySession(agentSessionIds)
+        ? agentSessionMessageService.listRuntimeResumeTokensBySession(lockedSessionIds)
         : new Map<string, Set<string>>()
       const envBySession = permanent
-        ? agentWorkspaceEnvironmentService.listEnvironmentIdsBySessions(agentSessionIds)
+        ? agentWorkspaceEnvironmentService.listEnvironmentIdsBySessions(lockedSessionIds)
         : new Map<string, string>()
       const archiveHold =
         !permanent && deleteSessions && workspaces.length > 0
@@ -793,20 +834,24 @@ export class AgentLifecycleService extends BaseService {
             deleteSessions,
             permanent,
             targetState,
+            cascadeCustomAcpOrphans: options?.cascadeCustomAcpOrphans,
             onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
           })
           const { scheduleIds } = result.deleted
             ? agentTaskService.setOwnerStateTx(tx, agentId, permanent ? 'missing' : 'trashed', Date.now())
             : { scheduleIds: [] }
-          return { result, scheduleIds }
+          return { result, scheduleIds: [...new Set([...scheduleIds, ...result.taskScheduleIds])] }
         })
         agentService.notifyDeleted(agentId, result)
         this.syncSchedules(scheduleIds)
         application.get('ChannelManager').reconcileAgent(agentId, true)
+        for (const siblingId of [...(result.cascadedAgentIds ?? []), ...(result.cascadedPurgedIds ?? [])]) {
+          application.get('ChannelManager').reconcileAgent(siblingId, true)
+        }
         const manager = application.get('AiStreamManager')
-        result.affectedSessionIds.forEach((sessionId) =>
+        for (const sessionId of new Set([...result.affectedSessionIds, ...(result.cascadedSessionIds ?? [])])) {
           manager.pauseRuntimeTurn(buildAgentSessionTopicId(sessionId), 'target-agent-deleted')
-        )
+        }
         const purgedSessionIds = result.purgedSessionIds ?? (deleteSessions ? (result.deletedSessionIds ?? []) : [])
         const retainedSessionIds = result.retainedSessionIds ?? (deleteSessions ? [] : result.affectedSessionIds)
         // Sessions that outlive the agent (trashed or permanently deleted) keep
@@ -831,6 +876,21 @@ export class AgentLifecycleService extends BaseService {
           const deletedEnvIds = collectEnvironmentIds(envBySession, purgedSessionIds)
           if (deletedEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(deletedEnvIds)
         }
+        if (permanent && result.deleted) {
+          const agentsDataRoot = application.getPath('feature.agents.data')
+          if (agentsDataRoot) {
+            for (const removedId of [agentId, ...(result.cascadedPurgedIds ?? [])]) {
+              try {
+                await removeAgentDataDirectory(agentsDataRoot, removedId)
+              } catch (error) {
+                logger.warn('Failed to remove deleted agent data directory; orphan sweep will retry', {
+                  agentId: removedId,
+                  error
+                })
+              }
+            }
+          }
+        }
         return {
           deleted: result.deleted,
           ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
@@ -841,7 +901,13 @@ export class AgentLifecycleService extends BaseService {
     }
 
     return this.withStableSessions(
-      () => agentSessionService.listIdsByAgent(agentId),
+      () => {
+        const targetAgentIds = agentService.listCascadeAgentIdsForDeletion(agentId, {
+          permanent,
+          cascadeCustomAcpOrphans: options?.cascadeCustomAcpOrphans
+        })
+        return [...new Set(targetAgentIds.flatMap((id) => agentSessionService.listIdsByAgent(id)))]
+      },
       deleteAgent,
       permanent && targetState === 'trashed'
     )
