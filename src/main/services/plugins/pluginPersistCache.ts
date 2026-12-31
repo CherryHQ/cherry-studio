@@ -5,7 +5,6 @@ import { loggerService } from '@logger'
 
 const logger = loggerService.withContext('PluginPersistCache')
 
-export const PLUGIN_MEMORY_CACHE_MAX_ENTRIES = 500
 export const PLUGIN_PERSIST_CACHE_MAX_BYTES = 1024 * 1024 * 1024 // 1 GiB per-plugin disk safety ceiling
 export const PLUGIN_PERSIST_CACHE_FILE = 'persist-cache.json'
 
@@ -37,7 +36,8 @@ function encodePersistMember(key: string, entry: SerializedPersistEntry): Encode
   try {
     const encodedKey = JSON.stringify(key)
     const encodedEntry = JSON.stringify(entry)
-    if (encodedKey === undefined || encodedEntry === undefined) return null
+    // JSON can silently omit a value, leaving an entry that a cold restart would discard.
+    if (!Object.hasOwn(JSON.parse(encodedEntry), 'value')) return null
     const encodedMember = `${encodedKey}:${encodedEntry}`
     return {
       encodedEntry,
@@ -95,8 +95,16 @@ export class PluginPersistCacheStore {
     return parsed.value as T
   }
 
-  set(pluginId: string, key: string, value: unknown, opts?: { ttlMs?: number }): boolean {
-    const expiresAt = opts?.ttlMs !== undefined ? Date.now() + opts.ttlMs : undefined
+  set(
+    pluginId: string,
+    key: string,
+    value: unknown,
+    opts?: { ttlMs?: number; maxEntries?: number; prefix?: string }
+  ): boolean {
+    if (value === undefined) return false
+    if (opts?.ttlMs === 0) return this.delete(pluginId, key)
+    const now = Date.now()
+    const expiresAt = opts?.ttlMs !== undefined ? now + opts.ttlMs : undefined
     const serialized: SerializedPersistEntry = {
       value,
       ...(expiresAt !== undefined ? { expiresAt } : {})
@@ -108,19 +116,37 @@ export class PluginPersistCacheStore {
     }
 
     const state = this.ensureState(pluginId)
+    const siblings: string[] = []
+    for (const [id, entry] of state.entries) {
+      if (entry.expiresAt !== undefined && entry.expiresAt <= now) {
+        state.entries.delete(id)
+        state.totalMemberBytes -= entry.memberBytes
+      } else if (
+        id !== key &&
+        opts?.prefix !== undefined &&
+        opts.maxEntries !== undefined &&
+        id.startsWith(opts.prefix)
+      ) {
+        siblings.push(id)
+      }
+    }
     const existing = state.entries.get(key)
-    const nextCount = existing ? state.entries.size : state.entries.size + 1
-    const nextTotalMemberBytes = state.totalMemberBytes - (existing?.memberBytes ?? 0) + encoded.memberBytes
+    const discard =
+      opts?.maxEntries === undefined ? [] : siblings.slice(0, Math.max(0, siblings.length + 1 - opts.maxEntries))
+    const nextCount = state.entries.size + (existing ? 0 : 1) - discard.length
+    const nextTotalMemberBytes =
+      state.totalMemberBytes -
+      (existing?.memberBytes ?? 0) +
+      encoded.memberBytes -
+      discard.reduce((sum, id) => sum + state.entries.get(id)!.memberBytes, 0)
     const nextFileBytes = computeSerializedObjectBytes(nextCount, nextTotalMemberBytes)
     if (nextFileBytes > this.maxBytes) {
       logger.warn(`Plugin persist cache for "${pluginId}" exceeded the ${this.maxBytes}-byte limit`)
       return false
     }
 
-    if (existing) {
-      state.entries.delete(key)
-      state.totalMemberBytes -= existing.memberBytes
-    }
+    for (const id of discard) state.entries.delete(id)
+    state.entries.delete(key)
     state.entries.set(key, {
       encodedEntry: encoded.encodedEntry,
       encodedMember: encoded.encodedMember,
@@ -128,17 +154,18 @@ export class PluginPersistCacheStore {
       ...(expiresAt !== undefined ? { expiresAt } : {})
     })
     state.totalMemberBytes = nextTotalMemberBytes
-    this.writeState(pluginId, state)
-    return true
+    if (this.writeState(pluginId, state)) return true
+    this.states.delete(pluginId)
+    return false
   }
 
-  delete(pluginId: string, key: string): void {
+  delete(pluginId: string, key: string): boolean {
     const state = this.ensureState(pluginId)
     const existing = state.entries.get(key)
-    if (!existing) return
+    if (!existing) return true
     state.entries.delete(key)
     state.totalMemberBytes -= existing.memberBytes
-    this.writeState(pluginId, state)
+    return this.commitRemoval(pluginId, state)
   }
 
   deletePrefix(pluginId: string, prefix: string): void {
@@ -151,7 +178,14 @@ export class PluginPersistCacheStore {
       if (entry) state.totalMemberBytes -= entry.memberBytes
       changed = true
     }
-    if (changed) this.writeState(pluginId, state)
+    if (changed) this.commitRemoval(pluginId, state)
+  }
+
+  private commitRemoval(pluginId: string, state: PluginPersistCacheState) {
+    if (this.writeState(pluginId, state)) return true
+    // If an atomic rewrite failed, discard this plugin's disposable file rather than restoring deleted rows at restart.
+    this.clear(pluginId)
+    return false
   }
 
   clear(pluginId: string): void {
@@ -223,12 +257,12 @@ export class PluginPersistCacheStore {
     }
   }
 
-  private writeState(pluginId: string, state: PluginPersistCacheState): void {
+  private writeState(pluginId: string, state: PluginPersistCacheState): boolean {
     const file = this.resolveFilePath(pluginId)
     try {
       if (state.entries.size === 0) {
         fs.rmSync(file, { force: true })
-        return
+        return true
       }
       fs.mkdirSync(path.dirname(file), { recursive: true })
       const members: string[] = []
@@ -239,8 +273,10 @@ export class PluginPersistCacheStore {
       const tempFile = `${file}.tmp`
       fs.writeFileSync(tempFile, payload, 'utf8')
       fs.renameSync(tempFile, file)
+      return true
     } catch (error) {
       logger.warn(`Failed to save plugin persist cache for "${pluginId}"`, error as Error)
+      return false
     }
   }
 }

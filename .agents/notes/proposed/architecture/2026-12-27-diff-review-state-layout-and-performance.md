@@ -72,7 +72,7 @@ export interface DiffSessionReviewRecord {
 
 ### Protocol and SDK contract extensions
 
-All additions to `@cherrystudio/protocol/ui/diff` and `@cherrystudio/plugin-sdk/ui/agent` remain strictly domain-neutral (zero VCS or forge vocabulary):
+All additions to `@cherrystudio/protocol/ui/diff` and `src/renderer/utils/agentPluginSlots.ts` remain strictly domain-neutral (zero VCS or forge vocabulary):
 
 - **`DiffScopeDescriptor.triggerLabel?: string`**: Concise mode label displayed in the left scope-picker trigger (e.g., `"Compare branch"`), while `label` carries full context inside menus (e.g., `"Compare branch · main"`).
 - **`DiffFileSummary.contentDigest?: string`**: Content-sensitive revision token that changes whenever the file's diff content changes. Never derived solely from addition/deletion line counts.
@@ -135,7 +135,7 @@ This Spec preserves `INV-DATA-01` through `INV-DATA-06` in [Data System Referenc
 
 ### 1. Deterministic scope resolution & deferred history scopes
 
-1. Add optional `listHistoryScopes?(ctx)` to `AgentDiffSourceContribution` in [`packages/plugin-sdk/src/ui/agent/index.ts`](../../../../packages/plugin-sdk/src/ui/agent/index.ts).
+1. Add optional `listHistoryScopes?(ctx)` to `AgentDiffSourceContribution` in [`src/renderer/utils/agentPluginSlots.ts`](../../../../src/renderer/utils/agentPluginSlots.ts).
 2. Refactor [`vcsDiffSource.ts`](../../../../src/renderer/components/plugins/versionControl/vcsDiffSource.ts):
    - `listScopes(ctx)` runs `status`, `resolveTargetBranch`, and `getCurrentBranch` in a single `Promise.all` round and returns only primary scopes (`comparison`, `working`, `staged`, `unstaged`).
    - `listHistoryScopes(ctx)` loads `turns` and `commits` lazily when the user opens the scope dropdown (or when a direct target requests a history scope).

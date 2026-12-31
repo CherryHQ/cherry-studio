@@ -9,6 +9,7 @@ import {
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
+  isToolSchemaRejectionMessage,
   parseInsufficientCreditMaxTokens
 } from '../errorCategory'
 
@@ -74,6 +75,28 @@ describe('classifyErrorCategory unusable API responses', () => {
     expect(classifyErrorCategory({ text: 'API received an empty or malformed request', status: 400 })).toBe(
       'bad_request'
     )
+  })
+})
+
+describe('classifyErrorCategory Chinese model-not-found failures (#31126)', () => {
+  const text = '模型不存在: kimi-k3.1-pro-cloud，请调用 /v1/models 查看可用模型'
+
+  it.each([text, '400: ' + JSON.stringify({ error: { message: text, type: 'invalid_request_error', code: null } })])(
+    'recognizes the provider model rejection: %s',
+    (message) => {
+      expect(classifyErrorCategory({ text: message, status: 400 })).toBe('model')
+      expect(classifyErrorCategory({ text: message })).toBe('model')
+    }
+  )
+
+  it.each([
+    [401, text, 'auth'],
+    [503, text, 'server'],
+    [400, '模型参数不存在: temperature', 'bad_request'],
+    [400, '文件不存在，请检查模型配置', 'bad_request'],
+    [400, '模型存在，但请求参数无效', 'bad_request']
+  ] as const)('preserves the diagnosis for HTTP %s: %s', (status, message, category) => {
+    expect(classifyErrorCategory({ text: message, status })).toBe(category)
   })
 })
 
@@ -376,6 +399,37 @@ describe('DashScope moderation wording', () => {
 
   it('preserves server status precedence', () => {
     expect(classifyErrorCategory({ text: workError, status: 503 })).toBe('server')
+  })
+})
+
+describe('native DashScope moderation errors (#27756)', () => {
+  const sentence =
+    'Input data may contain inappropriate content. For details, see: https://help.aliyun.com/zh/model-studio/error-code#inappropriate-content'
+  const nativeBody = JSON.stringify({ code: 'DataInspectionFailed', message: sentence, request_id: 'redacted' })
+
+  it.each([
+    nativeBody,
+    sentence,
+    JSON.stringify({ code: 'DataInspectionFailed', message: 'Request declined.' }),
+    `400: ${JSON.stringify({ message: nativeBody })}`
+  ])('diagnoses native moderation without requiring the compatible API wording: %s', (text) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe('content')
+  })
+
+  it.each([
+    'Unknown field DataInspectionFailed',
+    JSON.stringify({
+      code: 'InvalidParameter',
+      message: 'Invalid parameter: response_format',
+      input: 'DataInspectionFailed'
+    }),
+    JSON.stringify({ code: 'InvalidParameter', message: `Invalid parameter value: "${sentence}"` }),
+    JSON.stringify({
+      code: 'InvalidParameter',
+      message: 'Invalid parameter: response_format\nReceived:\nDataInspectionFailed'
+    })
+  ])('keeps validation echoes of native moderation as bad requests: %s', (text) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
   })
 })
 
@@ -862,6 +916,28 @@ describe('classifyErrorCategory invalid inline image', () => {
 
   it('keeps rate_limit for a real HTTP 429', () => {
     expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
+  })
+})
+
+describe('Groq token rate limits with billing links (#31113)', () => {
+  const text =
+    '413: {"error":{"message":"Request too large for model llama-3.3-70b-versatile on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+
+  it.each([undefined, 413, 429])('keeps a billing URL from overriding rate limiting at status %s', (status) => {
+    expect(classifyErrorCategory({ text, status })).toBe('rate_limit')
+    expect(isQuotaErrorMessage(text)).toBe(false)
+  })
+
+  it.each(['insufficient_quota', 'billing_hard_limit_reached', 'insufficient balance', 'Payment Required'])(
+    'preserves genuine exhaustion alongside rate-limit wording: %s',
+    (signal) => {
+      expect(classifyErrorCategory({ text: `${text}\n${signal}`, status: 429 })).toBe('quota')
+      expect(isQuotaErrorMessage(`${text}\n${signal}`)).toBe(true)
+    }
+  )
+
+  it('keeps payment-required status ahead of a rate-limit message', () => {
+    expect(classifyErrorCategory({ text, status: 402 })).toBe('quota')
   })
 })
 
@@ -1469,5 +1545,49 @@ describe('classifyErrorCategory AI SDK tool-input parse failures (#25237, #25401
       expect(classifyErrorCategory({ text })).toBe('parse')
       expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
     }
+  })
+})
+
+describe('OpenAI Responses missing item reference 404 (#30037)', () => {
+  it('classifies HTTP 404 Item with id not found as bad_request rather than model', () => {
+    expect(
+      classifyErrorCategory({
+        status: 404,
+        text: "Item with id 'msg_09e008217cfea1af016b2e10be542887d1a919cb5df7c4afe8' not found. (tid: 2026122506442795097758085006178)"
+      })
+    ).toBe('bad_request')
+  })
+
+  it('keeps real model-not-found HTTP 404 errors classified as model', () => {
+    expect(
+      classifyErrorCategory({
+        status: 404,
+        text: "The model 'gpt-4o-mini' does not exist"
+      })
+    ).toBe('model')
+  })
+})
+
+describe('provider tool schema rejection mentioning MCP tool ids (#31195)', () => {
+  const issuePayload =
+    '400: {"error":{"message":"Invalid schema for function \'mcp__<server-id>__<tool>\': schema must have type \'object\' and not have \'oneOf\'/\'anyOf\'/\'allOf\'/\'enum\'/\'const\'/\'not\' at the top level.","type":"AI_APICallError","param":{"statusCode":400,"name":"AI_APICallError","isRetryable":false},"code":"bad_request"}}'
+  const qaPayload =
+    "Invalid schema for function 'mcp__qa_oneof_31195__oneof_tool': schema must have type 'object' and not have 'oneOf'/'anyOf'/'allOf'/'enum'/'const'/'not' at the top level."
+
+  it.each([issuePayload, qaPayload])('classifies provider schema rejection as bad_request, never mcp: %s', (text) => {
+    expect(isToolSchemaRejectionMessage(text)).toBe(true)
+    expect(isMcpErrorMessage(text)).toBe(false)
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('recovers bad_request from the leading 400 prefix on the raw Issue #31195 payload', () => {
+    expect(classifyErrorCategory({ text: issuePayload })).toBe('bad_request')
+  })
+
+  it('still classifies genuine MCP connection failures mentioning mcp__ tool ids as mcp', () => {
+    const text = 'MCP connection failed while calling mcp__qa_oneof_31195__oneof_tool'
+    expect(isToolSchemaRejectionMessage(text)).toBe(false)
+    expect(isMcpErrorMessage(text)).toBe(true)
+    expect(classifyErrorCategory({ text })).toBe('mcp')
   })
 })

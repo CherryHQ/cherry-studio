@@ -5,14 +5,15 @@ import { isDeepStrictEqual } from 'node:util'
 import { FlattenedSign } from 'jose'
 import semver from 'semver'
 
-import { maxTarballBytes, npmPackage } from '../../src/main/features/plugins/package/official/archive'
+import { maxTarballBytes, npmPackage } from '@cherrystudio/agent-plugin-format/archive'
+import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
+
 import {
   approvals,
   type Catalog,
   type ExecutionApprovals,
   type Release
 } from '../../src/main/features/plugins/package/official/contracts'
-import { readOfficialJson } from '../../src/main/features/plugins/package/official/manifest'
 import {
   approvalsHeader,
   eligibleApprovals,
@@ -26,7 +27,7 @@ import {
   verifyCatalog
 } from '../../src/main/features/plugins/package/official/trust'
 import { inspectReleaseArchive, npmMetadata, readRegularFile } from './package'
-import { releaseTarget } from './target'
+import { releaseTarget, versionedPlugins } from './target'
 
 function required(name: string) {
   const value = process.env[name]
@@ -50,8 +51,9 @@ function packageRelease(path: string, sourceSha: string): Release {
   const bytes = readRegularFile(path, maxTarballBytes)
   const archive = inspectReleaseArchive(bytes)
   const { manifest, integrity } = archive
-  if (process.env.PLUGIN_ID !== undefined) releaseTarget(required('PLUGIN_ID')).check(archive.inventory)
-  if (!isDeepStrictEqual(archive.metadata, npmMetadata(manifest, sourceSha)))
+  const target = process.env.PLUGIN_ID !== undefined ? releaseTarget(required('PLUGIN_ID')) : undefined
+  target?.check(archive.inventory)
+  if (!isDeepStrictEqual(archive.metadata, npmMetadata(manifest, sourceSha, target?.directory)))
     throw new Error('Unexpected npm package identity')
   return {
     pluginId: manifest.pluginId,
@@ -156,6 +158,7 @@ async function signApprovals(path: string, out: string, previous: string[]) {
 }
 
 async function run([command, ...args]: string[]) {
+  if (command === 'targets' && args.length === 0) return versionedPlugins()
   if (command === 'verify-pin' && args.length === 0) {
     if (!publicKey().equals(pinnedCatalogKey())) throw new Error('Unexpected catalog public key')
     return { verified: true }
@@ -173,7 +176,7 @@ async function run([command, ...args]: string[]) {
     return updateCatalog(command, first, second, rest)
   }
   throw new Error(
-    'Expected verify-pin, approvals <catalog> <output> [previous-catalog previous-approvals], sequence <catalog>, check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
+    'Expected targets, verify-pin, approvals <catalog> <output> [previous-catalog previous-approvals], sequence <catalog>, check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
   )
 }
 

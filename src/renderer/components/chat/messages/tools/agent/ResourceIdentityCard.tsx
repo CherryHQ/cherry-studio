@@ -70,7 +70,7 @@ export function ResourceIdentityCard({ result }: { result: ResourceIdentityResul
       tag={result.kind === 'agent' ? t('library.type.agent') : t('library.type.assistant')}
       badge={
         created ? null : (
-          <span className="flex shrink-0 items-center gap-0.5 font-normal text-[11px] text-success-subtle-foreground leading-5">
+          <span className="flex shrink-0 items-center gap-0.5 text-[11px] leading-5 font-normal text-success-subtle-foreground">
             <Check aria-hidden="true" size={11} strokeWidth={2} />
             {t('message.tools.identity_card.updated')}
           </span>
@@ -116,7 +116,7 @@ export function ResourceIdentityCard({ result }: { result: ResourceIdentityResul
         <ul className="space-y-1 rounded-md bg-muted/50 px-2.5 py-2">
           {result.summary.map((line) => (
             <OverflowTitle title={line} key={line}>
-              <li className="truncate text-foreground text-xs leading-4">{line}</li>
+              <li className="truncate text-xs leading-4 text-foreground">{line}</li>
             </OverflowTitle>
           ))}
         </ul>

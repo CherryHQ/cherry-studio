@@ -2,8 +2,8 @@ import { UriTemplate } from '@modelcontextprotocol/client'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpResourceTemplate as Template } from '@cherrystudio/protocol/domain/mcp'
 import { Alert, Button, Input, Label } from '@cherrystudio/ui'
-import type { McpResourceTemplate as Template } from '@shared/types/mcp'
 
 import McpResourcePreview from './McpResourcePreview'
 
@@ -28,7 +28,7 @@ export default function McpResourceTemplate({ template }: { template: Template }
     <section className="flex flex-col gap-3 border-b border-border-subtle py-3">
       <h3 className="text-sm font-medium">{template.title ?? template.name}</h3>
       <p className="text-sm text-muted-foreground">{template.description}</p>
-      <code className="break-all text-xs">{template.uriTemplate}</code>
+      <code className="text-xs break-all">{template.uriTemplate}</code>
       {!parsed ? (
         <Alert type="error" message={t('common.error')} />
       ) : (
@@ -42,7 +42,7 @@ export default function McpResourceTemplate({ template }: { template: Template }
               />
             </Label>
           ))}
-          <code className="break-all text-xs">{uri}</code>
+          <code className="text-xs break-all">{uri}</code>
           <div className="flex gap-2">
             <Button size="sm" disabled={!uri} onClick={() => setPreviewUri(uri)}>
               {t('common.preview')}

@@ -151,11 +151,11 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
         </table>
       </div>
       {(canCopyTable || canExportExcel) && (
-        <div className="table-toolbar absolute top-2 right-2 z-10 flex transform-[translateZ(0)] gap-1 rounded-lg border border-border-subtle bg-popover p-1 opacity-0 shadow-md transition-opacity duration-200 ease-in-out will-change-[opacity]">
+        <div className="table-toolbar absolute top-2 right-2 z-10 flex gap-1 rounded-lg border border-border-subtle bg-popover p-1 opacity-0 shadow-md transition-opacity duration-200 ease-in-out">
           {canCopyTable && (
             <button
               type="button"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-all duration-200 ease-in-out will-change-[background-color,opacity] select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-[color,background-color,box-shadow,opacity] duration-200 ease-in-out select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
               aria-label={t('common.copy')}
               onClick={handleCopyTable}>
               {copied ? <Check size={14} color="var(--primary)" /> : <CopyIcon size={14} />}
@@ -165,7 +165,7 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
             <Tooltip content={t('common.export.excel')} delay={800}>
               <button
                 type="button"
-                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-all duration-200 ease-in-out will-change-[background-color,opacity] select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-[color,background-color,box-shadow,opacity] duration-200 ease-in-out select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
                 aria-label={t('common.export.excel')}
                 onClick={handleExportExcel}>
                 <FileSpreadsheet size={14} />

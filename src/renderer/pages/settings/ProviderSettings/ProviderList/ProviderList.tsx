@@ -2,6 +2,7 @@ import { Plus } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { useReorder } from '@data/hooks/useReorder'
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
@@ -296,18 +297,6 @@ export default function ProviderList({
     )
   }
 
-  const addProviderButton = (
-    <button
-      type="button"
-      aria-label={t('settings.provider.add.button_title')}
-      disabled={dragging}
-      onClick={openProviderEditor}
-      className={providerListClasses.addButton}>
-      <Plus size={14} strokeWidth={2.5} />
-      <span>{t('settings.provider.add.button_title')}</span>
-    </button>
-  )
-
   return (
     <aside className={`${providerListClasses.shell}`}>
       <ProviderListSearchField
@@ -333,7 +322,18 @@ export default function ProviderList({
         onReorderError={handleReorderError}
         renderItem={renderProviderItem}
       />
-      <div className={providerListClasses.addFooter}>{addProviderButton}</div>
+      <div className={providerListClasses.addFooter}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={providerListClasses.addButton}
+          disabled={dragging}
+          onClick={openProviderEditor}>
+          <Plus className="size-3.5" />
+          {t('settings.provider.add.button_title')}
+        </Button>
+      </div>
       {editorActivated ? (
         <Suspense fallback={null}>
           <ProviderEditorDrawer

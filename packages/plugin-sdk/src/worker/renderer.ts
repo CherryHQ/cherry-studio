@@ -1,6 +1,6 @@
 import { createContext, type ReactElement } from 'react'
 import Reconciler from 'react-reconciler'
-import { ConcurrentRoot, DefaultEventPriority } from 'react-reconciler/constants'
+import { ConcurrentRoot, DefaultEventPriority } from 'react-reconciler/constants.js'
 
 interface Children {
   nodes: Widget[]
@@ -8,7 +8,7 @@ interface Children {
 
 export interface Widget extends Children {
   type: string
-  props: { id: string; children?: unknown; onClick?: () => void }
+  props: { id?: string; children?: unknown; onClick?: () => void }
 }
 
 function remove(parent: Children, child: Widget) {

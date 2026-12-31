@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/plugin-vcs",
-  "version": "0.0.1",
+  "version": "1.1.0",
   "private": true,
   "description": "Official Git server with repository, worktree, turn review and version control contributions",
   "type": "module",
@@ -8,10 +8,6 @@
     "./contract": {
       "types": "./src/contract/index.ts",
       "default": "./src/contract/index.ts"
-    },
-    "./controls": {
-      "types": "./src/contract/controls.ts",
-      "default": "./src/contract/controls.ts"
     }
   },
   "scripts": {
