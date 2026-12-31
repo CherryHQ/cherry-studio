@@ -2,6 +2,12 @@
 
 English | [中文](CHANGELOG.zh.md)
 
+## 1.1.2
+
+- Show list skeletons while pull requests and issues load instead of a generic spinner.
+- Show GitHub avatars in pull requests and issues. When an image is unavailable, the user's initial stays visible.
+- Keep pull request links in Overview bound to the selected review when other plugins provide commands.
+
 ## 1.1.1
 
 - Open a pull request from its entire overview row. Long titles wrap above the PR number and check status. Filtering appears when there are multiple reviews.

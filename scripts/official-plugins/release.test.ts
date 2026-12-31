@@ -28,6 +28,21 @@ it('starts automatic signing from main because the catalog environment rejects p
   expect(on).not.toHaveProperty('pull_request')
 })
 
+it('reconciles schema bumps and plugin releases on the same protected main workflow', () => {
+  const { on, jobs } = parse(readFileSync('.github/workflows/plugin-release.yml', 'utf8'))
+  expect(on.push.paths).toEqual(
+    expect.arrayContaining([
+      'packages/agent-plugin-format/src/distribution.json',
+      '.github/workflows/plugin-release.yml',
+      'plugins/*/plugin.json'
+    ])
+  )
+  expect(jobs.npm.needs).toContain('schemas')
+  expect(jobs.schemas.environment).toBe('official-plugin-catalog')
+  const schemas = parse(readFileSync('.github/workflows/plugin-schemas.yml', 'utf8'))
+  expect(schemas.on.workflow_dispatch.inputs.operation.options).toEqual(['verify', 'bootstrap'])
+})
+
 it('queues schema publication alongside releases without replacing pending catalog revocations', () => {
   const release = parse(readFileSync('.github/workflows/plugin-release.yml', 'utf8'))
   const schemas = parse(readFileSync('.github/workflows/plugin-schemas.yml', 'utf8'))
@@ -197,7 +212,7 @@ it('rejects an append that would consume emergency revocation space', async () =
 it('binds carried approvals to a new sequence and drops revoked or mismatched archives', async () => {
   const { path, out, archive } = fixture()
   const { pluginId, version } = archive.manifest
-  const decision = { pluginId, version, integrity: archive.integrity, live: true, worker: false }
+  const decision = { pluginId, version, integrity: archive.integrity, live: true }
   const sign = cli.bind(null, catalog.privateKey)
   sign('append', '-', out, path, sha)
   const original = readFileSync(out)
@@ -207,6 +222,8 @@ it('binds carried approvals to a new sequence and drops revoked or mismatched ar
   })
   vi.stubEnv('PLUGIN_APPROVALS', JSON.stringify([{ ...decision, version: '2.0.0' }]))
   expect(() => sign('approvals', out, proof)).toThrow('Unavailable approval target')
+  vi.stubEnv('PLUGIN_APPROVALS', JSON.stringify([{ ...decision, worker: true }]))
+  expect(() => sign('approvals', out, proof)).toThrow(/worker/)
   vi.stubEnv('PLUGIN_APPROVALS', JSON.stringify([decision]))
   sign('approvals', out, proof)
   expect(await verifyApprovals(readFileSync(proof), key, await verifyCatalog(original, key))).toEqual({

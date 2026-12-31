@@ -8,7 +8,7 @@ import {
   GitPullRequestClosed
 } from 'lucide-react'
 
-import { Badge, ScrollArea } from '@cherrystudio/ui'
+import { Badge, ScrollArea, Skeleton } from '@cherrystudio/ui'
 
 import type { AccountIssueItem, AccountPullRequestItem } from '../server/rpcContract'
 import { formatRelativeTime, GitHubLabelBadge, MERGED_BADGE_CLASS, SmallAvatar } from './githubVisuals'
@@ -17,6 +17,23 @@ type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
 function GhostBar({ className }: { readonly className?: string }) {
   return <span aria-hidden className={`block h-3 rounded bg-muted ${className ?? ''}`} />
+}
+
+export function GitHubListGhost({ t }: { readonly t: TranslateFn }) {
+  return (
+    <div role="status" aria-label={t('common.loading')} className="space-y-1">
+      {Array.from({ length: 6 }, (_, index) => (
+        <div key={index} aria-hidden className="flex items-start gap-2 px-3 py-2.5">
+          <Skeleton className="size-3.5 rounded-full" />
+          <div className="min-w-0 flex-1 space-y-2.5">
+            <Skeleton className={index % 2 ? 'h-3 w-2/3' : 'h-3 w-5/6'} />
+            <Skeleton className="h-2.5 w-2/5" />
+          </div>
+          <Skeleton className="mt-auto h-2.5 w-10" />
+        </div>
+      ))}
+    </div>
+  )
 }
 
 /**
