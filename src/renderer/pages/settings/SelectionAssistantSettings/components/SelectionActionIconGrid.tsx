@@ -16,7 +16,7 @@ const SelectionActionIconGrid = ({ value, onSelect }: { value: string; onSelect:
   const listRef = useRef<DynamicVirtualListRef>(null)
   const filteredIcons = useMemo(() => searchSelectionIcons(query), [query])
   const rows = useMemo(() => {
-    const result: string[][] = []
+    const result: (typeof filteredIcons)[] = []
     for (let start = 0; start < filteredIcons.length; start += ICON_COLUMNS) {
       result.push(filteredIcons.slice(start, start + ICON_COLUMNS))
     }
