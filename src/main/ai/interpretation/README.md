@@ -58,8 +58,8 @@ which side that room is. Captions keep their place on the screen when the room g
 opening something in it. `captionWindowBounds.ts` holds the arithmetic of that room, and
 `src/shared/utils/interpretationCaption.ts` that of the captions, which the settings page needs as well.
 
-`caption_window.get_place` and `set_place` serve the settings page, with or without an open window. Every move,
-also one made on the screen, sends `caption_window.place_changed`.
+`caption_window.get_place` and `set_place` serve the settings page, with or without an open window. The reset in the
+style panel uses `set_place` as well. Every move, also one made on the screen, sends `caption_window.place_changed`.
 
 That room is mostly empty, so clicks go to the application behind wherever nothing is visible
 (`caption_window.pass_clicks`). `useClickThrough.ts` decides that from the element under the pointer. Give an

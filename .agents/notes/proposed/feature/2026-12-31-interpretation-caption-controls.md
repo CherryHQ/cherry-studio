@@ -49,7 +49,7 @@ For example, someone chooses yellow for the translation and white for the backgr
 - Room for tooltips and panels is made on the side away from the captions, and the captions do not move when it is made.
 - Where the window shows nothing, clicks reach the application behind it. The captions, an open menu and a drag keep their clicks. On Linux nothing passes, and the window is only as wide as the open transcript.
 - A font is reported as not installed only when the list of installed fonts was read and has none of its names. The usual font is always available.
-- A reset changes only the look. In the style panel it also keeps which text is shown, because that is chosen in another menu.
+- The reset in the style panel brings back the usual look, width and place. It keeps the languages and which text is shown, because those are chosen in other menus.
 
 ## Lifecycle, failure, and recovery
 
@@ -88,7 +88,7 @@ For example, someone chooses yellow for the translation and white for the backgr
 2. Replace the list of combinations with two language fields, a button that swaps them, and a switch for both directions. A two-way pair has nothing to swap.
 3. Add a transcript panel beside the captions, opened from the toolbar and from the closing card, with a button that copies everything as plain text.
 4. Add preferences for font, three colours and edge. The six existing ones keep their names and values. The captions follow each change at once. The captions page marks fonts that are not installed and does not offer them. A preset clears the own colours.
-5. Give the style panel buttons for smaller and larger text, a reset for the whole look, and a way to the captions page of the plugin. That way follows once the page exists, so that no button leads nowhere.
+5. Give the style panel buttons for smaller and larger text, a reset, and a way to the captions page of the plugin. That way, and the reset of width and place, follow once the plugin brings the page, so that no button leads nowhere.
 6. Let clicks through wherever the window shows nothing. On Linux, make the window as narrow as the transcript while that is open.
 
 | Key | Default | Meaning |
@@ -117,7 +117,7 @@ New preferences have defaults that give the look of today, so nothing is migrate
 - AC6 — Copying puts the whole transcript on the clipboard as plain text and says whether it worked. (verification: renderer)
 - AC7 — Font, colours, edge and lines apply to open captions at once, and a stored value that is not valid falls back to a readable one. (verification: renderer)
 - AC8 — Text without an edge gets an outline when the background is faint or too similar to the text, for the original and the translation separately. (verification: unit)
-- AC9 — The style panel resets the whole look at once; the shown text, the languages and the place of the captions stay. (verification: renderer)
+- AC9 — The style panel resets the look, the width and the place of the captions at once; the shown text and the languages stay. (verification: renderer)
 - AC10 — The style panel changes the text size in steps and opens the captions page of the plugin in the main window while the session continues. (verification: renderer)
 - AC11 — In the running application, tooltips and the transcript do not move the captions, and changes on the captions page show in them. (verification: Electron)
 - AC12 — On macOS and Windows, clicks beside the toolbar and the transcript reach the application behind, and clicks on anything visible stay in the window. On Linux the window is as wide as the open transcript. (verification: renderer, Electron)

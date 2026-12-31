@@ -1,9 +1,10 @@
 import { clamp } from 'es-toolkit'
-import { AArrowDown, AArrowUp, type LucideIcon, RotateCcw } from 'lucide-react'
+import { AArrowDown, AArrowUp, type LucideIcon, RotateCcw, Settings2 } from 'lucide-react'
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Slider } from '@cherrystudio/ui'
+import { loggerService } from '@logger'
 import {
   type CaptionRange,
   captionStyle,
@@ -12,7 +13,12 @@ import {
   presetLook
 } from '@renderer/components/interpretation/captionStyle'
 import { type CaptionLookControls, defaultLook } from '@renderer/components/interpretation/useCaptionLook'
+import { ipcApi } from '@renderer/ipc'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
 import type { InterpretationCaptionPreset } from '@shared/data/preference/preferenceTypes'
+
+const logger = loggerService.withContext('InterpretationCaption')
 
 const PRESETS: readonly { readonly value: InterpretationCaptionPreset; readonly labelKey: string }[] = [
   { value: 'dark', labelKey: 'interpretation.caption.style.preset_dark' },
@@ -28,6 +34,12 @@ const RANGES: readonly { readonly range: CaptionRange; readonly labelKey: string
 
 /** Large enough to see. The slider reaches every size. */
 const SIZE_STEP = 4
+const SETTINGS_PATH = `/app/marketplace/plugins/${LIVE_INTERPRETER_PLUGIN_ID}/captions`
+
+const resetPlace = () =>
+  ipcApi
+    .request('ai.interpretation.caption_window.set_place', { box: null, width: null })
+    .catch((error: unknown) => logger.error('Failed to reset the place of the captions', error as Error))
 
 export const CaptionStylePanel: FC<CaptionLookControls> = ({ look, preview, save }) => {
   const { t } = useTranslation()
@@ -82,15 +94,24 @@ export const CaptionStylePanel: FC<CaptionLookControls> = ({ look, preview, save
           </div>
         </div>
       ))}
-      {/* Which text is shown is chosen in another menu, so it stays. */}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="-mx-2 -mb-2 text-muted-foreground"
-        onClick={() => save({ ...defaultLook(), content: look.content })}>
-        <RotateCcw aria-hidden="true" className="size-3.5" />
-        {t('interpretation.caption.style.reset')}
-      </Button>
+      <div className="-mx-2 -mb-2 flex flex-wrap justify-between">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground"
+          onClick={() => {
+            // Which text is shown is chosen in another menu, so it stays.
+            save({ ...defaultLook(), content: look.content })
+            void resetPlace()
+          }}>
+          <RotateCcw aria-hidden="true" className="size-3.5" />
+          {t('interpretation.caption.style.reset')}
+        </Button>
+        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => openRoute(SETTINGS_PATH)}>
+          <Settings2 aria-hidden="true" className="size-3.5" />
+          {t('interpretation.caption.style.more')}
+        </Button>
+      </div>
     </div>
   )
 }

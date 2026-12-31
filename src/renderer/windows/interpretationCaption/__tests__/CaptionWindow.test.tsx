@@ -923,7 +923,7 @@ describe('CaptionWindow', () => {
       expect(size()).toBe(68)
     })
 
-    it('goes back to the default style, but not to other text', async () => {
+    it('goes back to the default style, width and place, but not to other text', async () => {
       storedPreferences.values = {
         'feature.interpretation.caption.preset': 'light',
         'feature.interpretation.caption.content': 'translation',
@@ -943,15 +943,27 @@ describe('CaptionWindow', () => {
       const caption = 'feature.interpretation.caption'
       expect(storedPreferences.values).toEqual({
         ...Object.fromEntries(
-          // The width is part of the place, not of the style.
+          // The main process stores the width together with the place.
           Object.entries(DefaultPreferences.default).filter(
             ([key]) => key.startsWith(caption) && key !== `${caption}.width`
           )
         ),
         [`${caption}.content`]: 'translation'
       })
+      expect(captionIpc.requestsTo('ai.interpretation.caption_window.set_place')).toEqual([{ box: null, width: null }])
       expect(within(screen.getByRole('listitem')).getByText('嗨')).toHaveStyle({ color: '#ffffff', fontSize: '28px' })
       expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
+    })
+
+    it('opens the captions page of the plugin while the session goes on', async () => {
+      await open(snapshot('running'))
+      await userEvent.click(button('Text style'))
+      await userEvent.click(await screen.findByRole('button', { name: 'More settings' }))
+      expect(captionIpc.requestsTo('navigation.open_route_in_main')).toEqual([
+        { path: '/app/marketplace/plugins/cherry.live-interpreter/captions' }
+      ])
+      const toSession = captionIpc.requests.filter(([name]) => name.startsWith('ai.interpretation.session.'))
+      expect(toSession.map(([name]) => name)).toEqual(['ai.interpretation.session.get_snapshot'])
     })
 
     it('changes the text with the sliders, within the limits', async () => {
