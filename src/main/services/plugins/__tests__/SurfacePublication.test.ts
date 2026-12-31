@@ -730,3 +730,30 @@ it('keeps compact badges single-line and binds a composed row only to its curren
   await expect(open(publication, windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
   publication.dispose()
 })
+
+it('uses cached identity (refresh=false) for read-only page queries while forcing live revalidation on writes', async () => {
+  const { publication, provider } = fixture()
+  const identityCalls: Array<boolean | undefined> = []
+  provider.identity = async (_signal, refresh) => {
+    identityCalls.push(refresh)
+    return 'alice'
+  }
+  provider.readPage = async () => ({ ok: true })
+  provider.queryPage = async (_request, _model, input) => ({ echoed: input })
+
+  const first = await publication.read(windowA, scope, signal)
+  const token = await select(publication, windowA, first.revision, 'pr-42', signal)
+  const page = await publication.openPage('a', { kind: 'selection', scope, token }, signal)
+  const model = await page.read(signal)
+
+  identityCalls.length = 0
+  await expect(page.query(model, { method: 'pr.overview' }, signal)).resolves.toEqual({
+    echoed: { method: 'pr.overview' }
+  })
+  expect(identityCalls).toEqual([false, false])
+
+  identityCalls.length = 0
+  await page.revalidate(signal)
+  expect(identityCalls).toEqual([true])
+  publication.dispose()
+})

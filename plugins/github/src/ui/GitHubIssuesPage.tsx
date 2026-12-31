@@ -74,8 +74,14 @@ import {
   SmallAvatar
 } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
-import { useGitHubClient, usePageInvalidation, usePluginTranslation, useWindow } from './pageApi'
-import { reviewKey, issueQueryKey, useIntentPrefetch, useLoadGitHubListOnEntry } from './reviewView'
+import { useGitHubClient, useGitHubPage, usePageInvalidation, usePluginTranslation, useWindow } from './pageApi'
+import {
+  reviewKey,
+  issueQueryKey,
+  parseAccountKeyToAuth,
+  useIntentPrefetch,
+  useLoadGitHubListOnEntry
+} from './reviewView'
 import { useListView } from './useListView'
 
 interface IssueTabRef {
@@ -147,8 +153,12 @@ export function GitHubIssuesPage() {
     [windowApi]
   )
   const client = useGitHubClient()
+  const { data } = useGitHubPage()
+  const initialPageAuth = useMemo(() => ('account' in data ? parseAccountKeyToAuth(data.account) : null), [data])
 
   const [auth, setAuth] = useState<GhAuthStatus | null>(null)
+  const authRef = useRef<GhAuthStatus | null>(null)
+  const initialAuthUsedRef = useRef(false)
   const [issueList, setIssueList] = useState<AccountIssueList | null>(null)
   const [loadingList, setLoadingList] = useState(true)
   const [listError, setListError] = useState<string | null>(null)
@@ -207,104 +217,118 @@ export function GitHubIssuesPage() {
   }, [activeKey])
 
   const loadErrorMessage = t('toast.action_failed')
-  const loadIssues = useCallback(async () => {
-    const seq = ++listLoadSeqRef.current
-    const getQuery = (identityKey: string) => {
-      const { scope, selectedRepo, selectedLabel, stateFilter, sort } =
-        preferencesByAccount[identityKey] ?? DEFAULT_ISSUE_QUERY_PREFERENCES
-      return {
-        identityKey,
-        query: debouncedQuery,
-        scope,
-        repo: selectedRepo,
-        label: selectedLabel,
-        state: stateFilter,
-        sort,
-        limit: 40
+  const loadIssues = useCallback(
+    async (revalidate = false) => {
+      const seq = ++listLoadSeqRef.current
+      const getQuery = (identityKey: string) => {
+        const { scope, selectedRepo, selectedLabel, stateFilter, sort } =
+          preferencesByAccount[identityKey] ?? DEFAULT_ISSUE_QUERY_PREFERENCES
+        return {
+          identityKey,
+          query: debouncedQuery,
+          scope,
+          repo: selectedRepo,
+          label: selectedLabel,
+          state: stateFilter,
+          sort,
+          limit: 40
+        }
       }
-    }
-    const fetchIssues = (params: ReturnType<typeof getQuery>) => {
-      const { identityKey: _identityKey, repo, label, query, ...options } = params
-      return client.issues.list({
-        ...options,
-        query: query || undefined,
-        repo: repo ?? undefined,
-        label: label ?? undefined
-      })
-    }
-    const displayedIdentity = activeIdentityRef.current
-    setListError(null)
-    try {
-      // A reopened page must also detect account switches made in the CLI.
-      const authRes = await client.auth.status({})
-      if (listLoadSeqRef.current !== seq) return
-      let identityKey = getGitHubIdentityKey(authRes)
-      if (displayedIdentity !== null && displayedIdentity !== identityKey) {
-        resetPerAccountState()
+      const fetchIssues = (params: ReturnType<typeof getQuery>) => {
+        const { identityKey: _identityKey, repo, label, query, ...options } = params
+        return client.issues.list({
+          ...options,
+          query: query || undefined,
+          repo: repo ?? undefined,
+          label: label ?? undefined
+        })
       }
-      activeIdentityRef.current = identityKey
-      setAuth(authRes)
-      if (!authRes.installed || !authRes.authenticated || !identityKey) {
-        setIssueList(null)
-        return
-      }
-
-      const params = getQuery(identityKey)
-      setLoadingList(true)
-      let next = await fetchIssues(params)
-      if (listLoadSeqRef.current !== seq) return
-
-      if (
-        next.viewerLogin &&
-        (!authRes.username || next.viewerLogin.toLowerCase() !== authRes.username.toLowerCase())
-      ) {
-        const nextAuth = { ...authRes, username: next.viewerLogin }
-        const nextIdentity = getGitHubIdentityKey(nextAuth)
-        if (nextIdentity && nextIdentity !== identityKey) {
+      const displayedIdentity = activeIdentityRef.current
+      setListError(null)
+      try {
+        let authRes: GhAuthStatus
+        if (!initialAuthUsedRef.current && initialPageAuth) {
+          // readPage already validated this account; skip a redundant auth.status round-trip on first mount.
+          initialAuthUsedRef.current = true
+          authRes = initialPageAuth
+        } else if (!revalidate && authRef.current) {
+          authRes = authRef.current
+        } else {
+          // A reopened page or explicit refresh must detect account switches made in the CLI.
+          authRes = await client.auth.status({})
+        }
+        if (listLoadSeqRef.current !== seq) return
+        let identityKey = getGitHubIdentityKey(authRes)
+        if (displayedIdentity !== null && displayedIdentity !== identityKey) {
           resetPerAccountState()
-          identityKey = nextIdentity
-          activeIdentityRef.current = nextIdentity
-          setAuth(nextAuth)
-          const nextParams = getQuery(nextIdentity)
-          const nextQueryKey = issueQueryKey(nextParams)
-          if (nextQueryKey !== issueQueryKey({ ...params, identityKey: nextIdentity })) {
-            next = await fetchIssues(nextParams)
-            if (listLoadSeqRef.current !== seq) return
-            if (next.viewerLogin && next.viewerLogin.toLowerCase() !== nextAuth.username.toLowerCase()) {
-              throw new Error(loadErrorMessage)
+        }
+        activeIdentityRef.current = identityKey
+        authRef.current = authRes
+        setAuth(authRes)
+        if (!authRes.installed || !authRes.authenticated || !identityKey) {
+          setIssueList(null)
+          return
+        }
+
+        const params = getQuery(identityKey)
+        setLoadingList(true)
+        let next = await fetchIssues(params)
+        if (listLoadSeqRef.current !== seq) return
+
+        if (
+          next.viewerLogin &&
+          (!authRes.username || next.viewerLogin.toLowerCase() !== authRes.username.toLowerCase())
+        ) {
+          const nextAuth = { ...authRes, username: next.viewerLogin }
+          const nextIdentity = getGitHubIdentityKey(nextAuth)
+          if (nextIdentity && nextIdentity !== identityKey) {
+            resetPerAccountState()
+            identityKey = nextIdentity
+            activeIdentityRef.current = nextIdentity
+            authRef.current = nextAuth
+            setAuth(nextAuth)
+            const nextParams = getQuery(nextIdentity)
+            const nextQueryKey = issueQueryKey(nextParams)
+            if (nextQueryKey !== issueQueryKey({ ...params, identityKey: nextIdentity })) {
+              next = await fetchIssues(nextParams)
+              if (listLoadSeqRef.current !== seq) return
+              if (next.viewerLogin && next.viewerLogin.toLowerCase() !== nextAuth.username.toLowerCase()) {
+                throw new Error(loadErrorMessage)
+              }
             }
           }
         }
-      }
 
-      setIssueList(next)
-      if (identityKey) {
-        const resolvedIdentity = identityKey
-        setOpenTabs((prev) => {
-          if (prev.length > 0 || next.items.length === 0) return prev
-          const first = next.items[0]
-          const firstKey = issueTabKey(resolvedIdentity, first.owner, first.repo, first.number)
-          setActiveKey(firstKey)
-          return [
-            {
-              key: firstKey,
-              identityKey: resolvedIdentity,
-              owner: first.owner,
-              repo: first.repo,
-              number: first.number
-            }
-          ]
-        })
+        setIssueList(next)
+        if (identityKey) {
+          const resolvedIdentity = identityKey
+          setOpenTabs((prev) => {
+            if (prev.length > 0 || next.items.length === 0) return prev
+            const first = next.items[0]
+            const firstKey = issueTabKey(resolvedIdentity, first.owner, first.repo, first.number)
+            setActiveKey(firstKey)
+            return [
+              {
+                key: firstKey,
+                identityKey: resolvedIdentity,
+                owner: first.owner,
+                repo: first.repo,
+                number: first.number
+              }
+            ]
+          })
+        }
+      } catch (err) {
+        if (listLoadSeqRef.current !== seq) return
+        setListError(err instanceof Error ? err.message : String(err))
+      } finally {
+        if (listLoadSeqRef.current === seq) {
+          setLoadingList(false)
+        }
       }
-    } catch (err) {
-      if (listLoadSeqRef.current !== seq) return
-      setListError(err instanceof Error ? err.message : String(err))
-    } finally {
-      if (listLoadSeqRef.current === seq) {
-        setLoadingList(false)
-      }
-    }
-  }, [client, debouncedQuery, loadErrorMessage, preferencesByAccount, resetPerAccountState])
+    },
+    [client, debouncedQuery, initialPageAuth, loadErrorMessage, preferencesByAccount, resetPerAccountState]
+  )
 
   useLoadGitHubListOnEntry(listLoadSeqRef, loadIssues)
 
@@ -345,7 +369,7 @@ export function GitHubIssuesPage() {
   const activeTab = activeTabIndex >= 0 ? openTabs[activeTabIndex] : null
   const onRefreshClick = usePageInvalidation(
     () => {
-      void loadIssues()
+      void loadIssues(true)
       if (activeTab) void loadDetail(activeTab)
     },
     activeTab ? sessionOverviewPrKey(activeTab) : undefined

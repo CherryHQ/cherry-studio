@@ -1,5 +1,5 @@
 import { ChevronRight, ExternalLink, GitCommitHorizontal, Info, RefreshCw } from 'lucide-react'
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
 
@@ -119,19 +119,31 @@ export function GitHubPrArtifactsTab(props: ArtifactsTabProps) {
   return <RevisionArtifacts key={`${viewerLogin}:${headRefOid}`} {...props} />
 }
 
+const ARTIFACTS_FRESH_MS = 120_000
+
 function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
   const { t } = usePluginTranslation()
   const client = useGitHubClient()
-  const [snapshot, setSnapshot] = useState<{ key: string; result: PrArtifactsResult }>()
+  const [snapshot, setSnapshot] = useState<{ key: string; result: PrArtifactsResult; fetchedAt: number }>()
+  const snapshotRef = useRef(snapshot)
+  snapshotRef.current = snapshot
   const [verifiedKey, setVerifiedKey] = useState<string>()
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [reload, setReload] = useState(0)
   const [selected, setSelected] = useState<number | null>()
+  const explicitRefreshRef = useRef(false)
   const { host, owner, repo, number } = detail
-  const onRefreshClick = usePageInvalidation(
-    () => setReload((value) => value + 1),
-    sessionOverviewPrKey({ owner, repo, number })
-  )
+  const triggerPageRefresh = usePageInvalidation(() => {
+    const current = snapshotRef.current
+    const isFresh = current && !current.result.failedQuery && Date.now() - current.fetchedAt < ARTIFACTS_FRESH_MS
+    // Passive heartbeats and unrelated PR mutations must not clear or refetch a fresh artifact list.
+    if (!explicitRefreshRef.current && isFresh) return
+    setReload((value) => value + 1)
+  }, sessionOverviewPrKey({ owner, repo, number }))
+  const onRefreshClick = () => {
+    explicitRefreshRef.current = true
+    void triggerPageRefresh()
+  }
   const headRefOid = detail.headRefOid || undefined
   useLayoutEffect(
     () => () => {
@@ -141,24 +153,39 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
   )
 
   useLayoutEffect(() => {
-    // Activity can resume the view after the active CLI credential changed.
-    setVerifiedKey(undefined)
+    const isExplicit = explicitRefreshRef.current
+    explicitRefreshRef.current = false
     if (!host || !owner || !repo) {
+      setVerifiedKey(undefined)
       setStatus('error')
       return
     }
-    setStatus('loading')
+    const existing = snapshotRef.current
     const controller = new AbortController()
     const { signal } = controller
     const load = async () => {
       const credential = await client.pr.artifactCredential({ host }, { signal })
       if (signal.aborted) return
       const viewKey = revisionKey(credential, owner, repo, number, headRefOid ?? '')
+      const sameKey = existing?.key === viewKey
+      // Keep the verified snapshot visible for the same credential; hide immediately if credential changed.
       setVerifiedKey(viewKey)
+      if (
+        !isExplicit &&
+        sameKey &&
+        !existing.result.failedQuery &&
+        Date.now() - existing.fetchedAt < ARTIFACTS_FRESH_MS
+      ) {
+        setStatus('ready')
+        return
+      }
+      setStatus('loading')
       const response = await client.pr.artifacts({ host, owner, repo, number, headRefOid, credential }, { signal })
       if (signal.aborted) return
+      const fetchedAt = Date.now()
       setSnapshot((previous) => ({
         key: viewKey,
+        fetchedAt,
         result:
           response.failedQuery && previous?.key === viewKey
             ? {
@@ -179,6 +206,7 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
       }))
       setStatus('ready')
     }
+    if (!existing) setStatus('loading')
     void load().catch((error: unknown) => {
       if (signal.aborted) return
       if ((error as { code?: string })?.code === PR_ARTIFACT_CREDENTIAL_CHANGED) setVerifiedKey(undefined)

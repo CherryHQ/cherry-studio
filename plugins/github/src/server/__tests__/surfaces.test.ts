@@ -271,6 +271,20 @@ it('observes a viewer switch even while the ordinary auth cache still reports th
   expect(await surfaces.identity(signal)).not.toBe(original)
 })
 
+it('forwards refresh=false on read-only identity checks and forces refresh=true on write checks', async () => {
+  const { surfaces, getAuthStatus, getPrArtifactCredential } = fixture()
+  getAuthStatus.mockClear()
+  getPrArtifactCredential.mockClear()
+
+  await surfaces.identity(signal, false)
+  expect(getAuthStatus).toHaveBeenLastCalledWith(signal, false, undefined)
+  expect(getPrArtifactCredential).toHaveBeenLastCalledWith('github.com', signal, false)
+
+  await surfaces.identity(signal, true)
+  expect(getAuthStatus).toHaveBeenLastCalledWith(signal, true, undefined)
+  expect(getPrArtifactCredential).toHaveBeenLastCalledWith('github.com', signal, true)
+})
+
 it('discards a signed-out workspace without loading any reviews or session history', async () => {
   const { surfaces, auth, bound, getRepoPullRequestDetail } = fixture()
   const before = await surfaces.identity(signal)

@@ -103,7 +103,14 @@ import {
   type StackedListRow
 } from './prStackLogic'
 import { PrTab } from './PrTab'
-import { reviewKey, inboxQueryKey, revisionKey, useIntentPrefetch, useLoadGitHubListOnEntry } from './reviewView'
+import {
+  reviewKey,
+  inboxQueryKey,
+  parseAccountKeyToAuth,
+  revisionKey,
+  useIntentPrefetch,
+  useLoadGitHubListOnEntry
+} from './reviewView'
 import { useListView } from './useListView'
 
 const FULL_OID_RE = /^[0-9a-f]{40}$/i
@@ -263,6 +270,8 @@ export function GitHubPrInboxPage() {
   const client = useGitHubClient()
 
   const [auth, setAuth] = useState<GhAuthStatus | null>(null)
+  const authRef = useRef<GhAuthStatus | null>(null)
+  const initialAuthUsedRef = useRef(false)
   const accountKey = getGitHubIdentityKey(auth)
   const [queryPreferencesReady, setQueryPreferencesReady] = useState(false)
   const [displayedInbox, setDisplayedInbox] = useState<DisplayedInbox | null>(null)
@@ -321,6 +330,7 @@ export function GitHubPrInboxPage() {
   // Review / Comment / Merge / Inline editing controls
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false)
   const { data } = useGitHubPage()
+  const initialPageAuth = useMemo(() => ('account' in data ? parseAccountKeyToAuth(data.account) : null), [data])
   const [sessionsByPr, setSessionsByPr] = useState<Record<string, readonly string[]>>({})
   const workspaceSelections = useState<Record<string, string>>({})
   const activePrLinkedSessionCount = activeKey ? (sessionsByPr[activeKey]?.length ?? 0) : 0
@@ -400,13 +410,23 @@ export function GitHubPrInboxPage() {
       let accountVerified = false
       try {
         const displayedIdentity = activeIdentityRef.current
-        const authRes = await client.auth.status({})
+        let authRes: GhAuthStatus
+        if (!initialAuthUsedRef.current && initialPageAuth) {
+          // readPage already validated this account; skip a redundant auth.status round-trip on first mount.
+          initialAuthUsedRef.current = true
+          authRes = initialPageAuth
+        } else if (!revalidate && authRef.current) {
+          authRes = authRef.current
+        } else {
+          authRes = await client.auth.status({})
+        }
         if (listLoadSeqRef.current !== seq) return
         let identityKey = getGitHubIdentityKey(authRes)
         if (displayedIdentity !== null && displayedIdentity !== identityKey) {
           resetPerAccountState()
         }
         activeIdentityRef.current = identityKey
+        authRef.current = authRes
         setAuth(authRes)
         if (!authRes.installed || !authRes.authenticated || !identityKey) {
           activeQueryKeyRef.current = ''
@@ -428,6 +448,7 @@ export function GitHubPrInboxPage() {
           if (nextIdentity && nextIdentity !== activeIdentityRef.current) {
             resetPerAccountState()
             activeIdentityRef.current = nextIdentity
+            authRef.current = nextAuth
             setAuth(nextAuth)
           }
           return nextIdentity
@@ -516,7 +537,7 @@ export function GitHubPrInboxPage() {
         }
       }
     },
-    [client, getListQuery, loadErrorMessage, loadPage, resetPerAccountState]
+    [client, getListQuery, initialPageAuth, loadErrorMessage, loadPage, resetPerAccountState]
   )
 
   const activeTabRef = useRef<PrTabRef | null>(null)

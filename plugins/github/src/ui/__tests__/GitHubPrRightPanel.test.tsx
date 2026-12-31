@@ -20,6 +20,7 @@ import { reviewModel } from './reviewModel'
 const mockMerge = vi.fn()
 const mockNotify = vi.fn()
 const refresh = vi.fn(async () => {})
+const pageInvalidationListeners = new Set<() => void>()
 const mockRpcClient = {
   inbox: { review: vi.fn(), comment: vi.fn(), merge: mockMerge, replyThread: vi.fn(), resolveThread: vi.fn() },
   list: { release: vi.fn(async () => null) },
@@ -27,7 +28,10 @@ const mockRpcClient = {
   agent: { autofix: vi.fn(), address: vi.fn() }
 }
 vi.mock('../pageApi', () => ({
-  usePageInvalidation: (reload: () => void) => reload,
+  usePageInvalidation: (reload: () => void) => {
+    pageInvalidationListeners.add(reload)
+    return reload
+  },
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn() }),
   useGitHubPage: () => ({ previewLimit: 8192, propose: vi.fn() }),
   useGitHubClient: () => mockRpcClient,
@@ -158,6 +162,7 @@ function panel(detail: Partial<AccountPullRequestDetail> = {}, method: PrMergeMe
 describe('GitHubPrRightPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    pageInvalidationListeners.clear()
     mockRpcClient.pr.artifacts.mockReset()
     mockRpcClient.pr.artifactCredential.mockReset().mockResolvedValue('alice-credential')
     vi.stubGlobal(
@@ -285,32 +290,43 @@ describe('GitHubPrRightPanel', () => {
       expect(screen.getByText(old.name)).toBeTruthy()
     })
 
-    it('keeps the last report and SHA during an outage only with the same credential', async () => {
+    it('keeps the last report across tab switches and passive invalidations, and refreshes or retires on outage or credential change', async () => {
       artifacts
         .mockResolvedValueOnce({ reports: [old] })
-        .mockResolvedValueOnce({ reports: [old] })
         .mockRejectedValueOnce(new Error('Offline'))
+        .mockResolvedValueOnce({ reports: [current] })
       await openArtifacts()
       await screen.findByText(old.body)
+
+      // Switching tabs within freshness window reuses the verified snapshot without refetching or flashing.
       fireEvent.click(screen.getByText('pr.tabs.overview'))
       fireEvent.click(screen.getByText('pr.tabs.artifacts'))
-      await screen.findByText(old.body)
-      await waitFor(() => expect(artifacts).toHaveBeenCalledTimes(2))
-      fireEvent.click(screen.getByText('pr.tabs.overview'))
-      fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      expect(screen.getByText(old.body)).toBeTruthy()
+      await waitFor(() => expect(mockRpcClient.pr.artifactCredential).toHaveBeenCalledTimes(2))
+      expect(artifacts).toHaveBeenCalledTimes(1)
+
+      // Passive 60s heartbeat or unrelated PR mutations must not clear or refetch a fresh artifact list.
+      await act(async () => {
+        for (const listener of pageInvalidationListeners) listener()
+      })
+      expect(screen.getByText(old.body)).toBeTruthy()
+      expect(artifacts).toHaveBeenCalledTimes(1)
+
+      // Explicit refresh checks immediately and keeps the last report and SHA visible during an outage.
+      fireEvent.click(screen.getByRole('button', { name: 'pr.artifacts.refresh' }))
       await screen.findByText('pr.artifacts.error')
       expect(screen.getByText(old.body)).toBeTruthy()
       expect(screen.getByTitle(target.headRefOid)).toBeTruthy()
-      artifacts.mockResolvedValueOnce({ reports: [current] })
+      expect(artifacts).toHaveBeenCalledTimes(2)
+
       fireEvent.click(screen.getByText('common.retry'))
       await screen.findByText(current.body)
 
-      // An external switch leaves the PR detail and its viewerLogin untouched.
+      // An external credential switch retires the previous account's report immediately after probing.
       fireEvent.click(screen.getByText('pr.tabs.overview'))
       mockRpcClient.pr.artifactCredential.mockResolvedValue('bob-credential')
       artifacts.mockRejectedValueOnce(new Error('Repository access denied'))
       fireEvent.click(screen.getByText('pr.tabs.artifacts'))
-      expect(screen.queryByText(current.body)).toBeNull()
       await screen.findByText('pr.artifacts.error')
       expect(screen.queryByText(current.body)).toBeNull()
       expect(artifacts.mock.lastCall?.[0]).toMatchObject({ credential: 'bob-credential' })

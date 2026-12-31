@@ -4056,6 +4056,40 @@ describe('review workflow mutations', () => {
     expect(resumedCredential).not.toBe(target.credential)
   })
 
+  it('memoizes gh --version per binary path and reuses cached artifact credentials when refresh is false', async () => {
+    let versionCalls = 0
+    let tokenCalls = 0
+    const { runner } = createMockGh((args) => {
+      if (args[0] === '--version') {
+        versionCalls += 1
+        return { stdout: 'gh version 2.65.0\n' }
+      }
+      if (args[0] === 'auth' && args[1] === 'status') {
+        return { stdout: 'github.com\n  Logged in to github.com account alice (keyring)\n' }
+      }
+      if (args[0] === 'auth' && args[1] === 'token') {
+        tokenCalls += 1
+        return { stdout: 'fake-token-alice\n' }
+      }
+      throw new Error(`Unexpected gh args: ${args.join(' ')}`)
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null })
+    const firstAuth = await adapter.getAuthStatus(undefined, true, 'github.com')
+    const secondAuth = await adapter.getAuthStatus(undefined, true, 'github.com')
+    expect(firstAuth.version).toBe('2.65.0')
+    expect(secondAuth.version).toBe('2.65.0')
+    expect(versionCalls).toBe(1)
+
+    const liveCred = await adapter.getPrArtifactCredential('github.com', undefined, true)
+    const cachedCred = await adapter.getPrArtifactCredential('github.com', undefined, false)
+    expect(cachedCred).toBe(liveCred)
+    expect(tokenCalls).toBe(1)
+
+    const refreshedCred = await adapter.getPrArtifactCredential('github.com', undefined, true)
+    expect(refreshedCred).toBe(liveCred)
+    expect(tokenCalls).toBe(2)
+  })
+
   it.each(['revision', 'all'])('preserves usable reports when the %s query fails', async (failedQuery) => {
     const headRefOid = 'a'.repeat(40)
     const report = { number: 1, name: 'verification', body: '# Results', commit_oid: headRefOid }

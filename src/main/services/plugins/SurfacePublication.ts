@@ -399,9 +399,12 @@ export class SurfacePublication {
     const query = async (model: unknown, input: unknown, operation: AbortSignal, reader?: SurfaceReader) => {
       if (!this.provider.queryPage) throw new Error('Unsupported page query')
       const signal = AbortSignal.any([operation, lifetime])
-      await revalidate(signal)
+      // Read-only page queries reuse cached identity; writes and refreshes still force live revalidation.
+      await this.identify(signal, undefined, false)
+      signal.throwIfAborted()
       const data = await this.provider.queryPage(request, model, input, signal, reader)
-      await revalidate(signal)
+      await this.identify(signal, undefined, false)
+      signal.throwIfAborted()
       return data
     }
     const prepare = async (model: unknown, intent: unknown, signal: AbortSignal) => {

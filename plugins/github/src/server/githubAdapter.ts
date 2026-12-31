@@ -394,7 +394,7 @@ export interface GitHubAdapter {
     input: { readonly query?: string; readonly limit?: number; readonly cursor?: string; readonly force?: boolean },
     signal?: AbortSignal
   ): Promise<AccountRepoList>
-  getPrArtifactCredential(host: string, signal?: AbortSignal): Promise<string>
+  getPrArtifactCredential(host: string, signal?: AbortSignal, refresh?: boolean): Promise<string>
   listPrArtifacts(target: PrArtifactsInput, signal?: AbortSignal, reader?: GitHubReader): Promise<PrArtifactsResult>
   getCheckLog(
     workspacePath: string | undefined,
@@ -2868,18 +2868,19 @@ export function createGhCliGitHubAdapter(
 
   // Keep the last observed credential per host. The renderer receives only its opaque ID.
   const artifactCredentials = new Map<string, { token: string; id: string }>()
+  const ghVersionByBinary = new Map<string, string | null>()
   function forgetCredential(host: string) {
     if (!artifactCredentials.has(host)) return
     revoke(host)
     client.removeQueries({ queryKey: [{ kind: 'auth', host }] })
   }
 
-  async function readArtifactCredential(host: string, signal?: AbortSignal) {
+  async function readArtifactCredential(host: string, signal?: AbortSignal, refresh = true) {
     const id = await readGitHub(
       client,
       { kind: 'credential', host },
       async (operation) => (await probeCredential(host, operation)).id,
-      { signal, staleTime: 0, gcTime: 0 }
+      { signal, refresh, staleTime: AUTH_CACHE_TTL_MS }
     )
     const credential = artifactCredentials.get(host)
     if (!credential || credential.id !== id)
@@ -3160,20 +3161,25 @@ export function createGhCliGitHubAdapter(
     }
 
     let version: string | null = null
-    try {
-      const verRes = await cli.runGh(['--version'], { host, signal })
-      const firstLine = verRes.stdout.split(/\r?\n/)[0]?.trim() ?? ''
-      const verMatch = /gh version\s+([^\s(]+)/i.exec(firstLine)
-      version = verMatch ? verMatch[1] : firstLine || null
-    } catch (err) {
-      return {
-        installed: false,
-        authenticated: false,
-        binaryPath,
-        version: null,
-        host,
-        username: null,
-        error: err instanceof Error ? err.message : String(err)
+    if (ghVersionByBinary.has(binaryPath)) {
+      version = ghVersionByBinary.get(binaryPath) ?? null
+    } else {
+      try {
+        const verRes = await cli.runGh(['--version'], { host, signal })
+        const firstLine = verRes.stdout.split(/\r?\n/)[0]?.trim() ?? ''
+        const verMatch = /gh version\s+([^\s(]+)/i.exec(firstLine)
+        version = verMatch ? verMatch[1] : firstLine || null
+        ghVersionByBinary.set(binaryPath, version)
+      } catch (err) {
+        return {
+          installed: false,
+          authenticated: false,
+          binaryPath,
+          version: null,
+          host,
+          username: null,
+          error: err instanceof Error ? err.message : String(err)
+        }
       }
     }
 
@@ -3190,6 +3196,7 @@ export function createGhCliGitHubAdapter(
         error: parsed.authenticated ? undefined : 'Run `gh auth login` to authenticate with GitHub'
       }
     } catch (err) {
+      if (err instanceof CliBinaryUnavailableError) ghVersionByBinary.delete(binaryPath)
       const output =
         err instanceof CliCommandError
           ? `${err.stdout}\n${err.stderr}`
@@ -3939,8 +3946,8 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async getPrArtifactCredential(host, signal) {
-      return (await readArtifactCredential(resolveNormalizedGitHubHost(host), signal)).id
+    async getPrArtifactCredential(host, signal, refresh = true) {
+      return (await readArtifactCredential(resolveNormalizedGitHubHost(host), signal, refresh)).id
     },
 
     async listPrArtifacts(target, signal, reader) {
