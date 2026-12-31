@@ -254,11 +254,8 @@ function createEditableAttachment(
     fileTokenSourceId,
     name,
     origin_name: name,
-    // The stored part carries a `file://` URL, not a filesystem path. Leave the
-    // path absent rather than smuggling a URL through a path-typed field: the
-    // edit flow re-sends the original part verbatim, so nothing downstream
-    // needs it.
-    path: undefined,
+    // A stopped message can return to the ordinary draft without an editing session to supply the original file.
+    prePublishedPart: part,
     previewUrl: url,
     size: tokenPayload?.size ?? 0,
     ext,

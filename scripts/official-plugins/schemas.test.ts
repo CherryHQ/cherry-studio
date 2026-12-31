@@ -1,8 +1,9 @@
 import { Ajv2020 } from 'ajv/dist/2020'
 import { describe, expect, it } from 'vitest'
 
-import { releaseVersion } from '../../src/main/features/plugins/package/official/contracts'
-import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
+import { releaseVersion } from '@cherrystudio/agent-plugin-format/extension'
+import { parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
+
 import { generateSchemas } from './schemas'
 
 const files = generateSchemas()

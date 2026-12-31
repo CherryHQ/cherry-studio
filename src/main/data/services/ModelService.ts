@@ -875,7 +875,7 @@ class ModelService {
       if (row.presetModelId) {
         try {
           const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-            providerRegistryService.resolveModel(providerContext, row.modelId)
+            providerRegistryService.resolveModel(providerContext, row.modelId, row.endpointTypes ?? undefined)
           if (providerModel) {
             return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
           }
@@ -921,7 +921,7 @@ class ModelService {
       }
       try {
         const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-          providerRegistryService.resolveModel(providerContext, modelId)
+          providerRegistryService.resolveModel(providerContext, modelId, row.endpointTypes ?? undefined)
         if (providerModel) {
           return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
         }

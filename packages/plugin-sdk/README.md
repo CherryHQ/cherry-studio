@@ -17,7 +17,7 @@ Use this SDK to register Server contributions, call host domains, and describe U
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
 | Change one plugin's workflow or CLI invocation | Its own Server, Worker or packaged page | Consuming plugin |
 
-The desktop advertises the host SDK version. The private workspace package has its own version.
+A plugin declares the host SDK range it needs in `engines.sdk`. Install `@cherrystudio/plugin-sdk` as a development dependency. Its npm version evolves independently of the host contract.
 Official Git and GitHub packages target SDK `^1.0.0` on desktop builds with the official installer. Each declares
 `native.server`. Use GenUI for slots and packaged HTML for isolated detail pages. Neither package
 exports a React entry for the desktop to import. The GitHub Worker bundles React and imports `./gen-ui/worker` for local interaction.

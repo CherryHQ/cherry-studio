@@ -133,7 +133,7 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
             {preview.isBinary ? (
               <p>{t('settings.mcp.resources.blobInvisible')}</p>
             ) : (
-              <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-card p-3 text-sm">
+              <pre className="max-h-96 overflow-auto rounded-md border border-border bg-card p-3 text-sm break-words whitespace-pre-wrap">
                 {preview.text}
               </pre>
             )}

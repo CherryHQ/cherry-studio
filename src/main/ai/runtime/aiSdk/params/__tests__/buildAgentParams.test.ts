@@ -3825,6 +3825,91 @@ describe('buildAgentParams assistant-less reasoning', () => {
   })
 
   it.each([
+    {
+      label: 'custom reasoning.summary with UI effort high',
+      customReasoning: '{"summary":"detailed"}',
+      uiEffort: 'high' as const,
+      userDefaultReasoningEffort: undefined,
+      expectedReasoning: { effort: 'high', summary: 'detailed' }
+    },
+    {
+      label: 'custom reasoning.effort+summary with UI effort high',
+      customReasoning: '{"effort":"low","summary":"detailed"}',
+      uiEffort: 'high' as const,
+      userDefaultReasoningEffort: undefined,
+      expectedReasoning: { effort: 'high', summary: 'detailed' }
+    },
+    {
+      label: 'custom reasoning.summary with UI effort default and model default effort medium',
+      customReasoning: '{"summary":"detailed"}',
+      uiEffort: 'default' as const,
+      userDefaultReasoningEffort: 'medium' as const,
+      expectedReasoning: { effort: 'medium', summary: 'detailed' }
+    }
+  ])(
+    'merges custom reasoning with SDK reasoning on Responses ($label)',
+    async ({ customReasoning, uiEffort, userDefaultReasoningEffort, expectedReasoning }) => {
+      let requestBody: Record<string, unknown> | undefined
+      const captureFetch: typeof globalThis.fetch = async (_input, init) => {
+        requestBody = JSON.parse(String(init?.body))
+        throw new Error('request captured')
+      }
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: { providerId: 'openai', providerSettings: { apiKey: 'sk-test', fetch: captureFetch } },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const provider = makeProvider({
+        id: 'custom-responses',
+        presetProviderId: undefined,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+            adapterFamily: 'openai',
+            baseUrl: 'https://example.com/v1'
+          }
+        }
+      })
+      const model = makeModel({
+        id: 'custom-responses::gpt-5.6-sol',
+        providerId: 'custom-responses',
+        apiModelId: 'gpt-5.6-sol',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }],
+          selectableEfforts: ['low', 'medium', 'high']
+        },
+        ...(userDefaultReasoningEffort ? { userDefaultReasoningEffort } : {}),
+        customParameters: [{ name: 'reasoning', type: 'json', value: customReasoning }]
+      })
+      const assistant = makeAssistant({
+        settings: { reasoning_effort: uiEffort }
+      })
+
+      const result = await buildAgentParams({
+        request: { conversation: CONVERSATION },
+        signal: undefined,
+        provider,
+        model,
+        assistant
+      })
+      const sdkModel = createOpenAI({
+        apiKey: 'sk-test',
+        baseURL: 'https://example.com/v1',
+        fetch: result.sdkConfig.providerSettings.fetch
+      }).responses('gpt-5.6-sol')
+
+      await expect(
+        sdkModel.doGenerate({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'Run the task.' }] }],
+          providerOptions: result.options.providerOptions
+        })
+      ).rejects.toThrow('request captured')
+      expect(requestBody?.reasoning).toEqual(expectedReasoning)
+    }
+  )
+
+  it.each([
     { selection: 'default', expectedEffort: undefined },
     { selection: 'xhigh', expectedEffort: 'xhigh' }
   ] as const)(
