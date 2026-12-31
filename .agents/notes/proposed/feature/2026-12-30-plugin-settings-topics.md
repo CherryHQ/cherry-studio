@@ -56,6 +56,7 @@ Topics live as long as the publication that declares them. The registry withdraw
 | --- | --- |
 | Plugin is switched off or fails | The plugin's page shows today's layout with updates and permissions. An open topic page returns to it. |
 | Link or reload opens a topic before the plugin has started | The page shows a loading state until the plugin has published or settled as off or failed. |
+| Plugin restarts, for example after an update or a changed permission | The Permissions page stays open with its dialog and focus. A topic page shows the loading state. The sidebar keeps its list until the topics are back. |
 | Topic does not exist, for example after an update removed it | The address is replaced by the plugin's page. |
 | Reading topic values fails or arrives from an earlier activation | Rows show their names only. The next read can recover. |
 | Declaration is invalid | The host rejects the publication before any part of it becomes visible. |
@@ -85,7 +86,7 @@ Topic values are read when a page that shows them opens. They are read again aft
 
 | Field | Meaning |
 | --- | --- |
-| `topics[]` | `id`, `titleKey` and an optional `icon`, in display order. 1 to 16 topics. |
+| `topics[]` | `id`, `titleKey` and `icon`, in display order. 1 to 16 topics. |
 | `topic` | The topic an entry belongs to. |
 | `descriptionStyle` | `text` (default) or `tooltip`. With `tooltip` the label gets an info icon that shows the description on hover, keyboard focus and click. |
 | `control` | A control from the host's list. Without it the entry keeps the control that its `type` implies. |
@@ -106,11 +107,11 @@ The host SDK version becomes `1.1.0`, because older hosts reject unknown fields.
 
 ### Pages
 
-The route `/app/marketplace/plugins/$pluginId/$topicId` addresses a topic. The plugin's route keeps its component mounted across its topics, so a pending edit survives navigation.
+The route `/app/marketplace/plugins/$pluginId/$topicId` addresses a topic. The plugin's route keeps its component mounted across its topics, so settings load once and a save in progress completes.
 
 - **First page.** The header shows the name, version, official badge, switch and menu. Below it come the plugin's own content and entries without a topic, then one row per topic with its icon, name, current values and a chevron. The Permissions row stands apart at the bottom. It says how many permissions are allowed, or that an update is pending.
 - **Topic page.** It shows the topic's title and only that topic's entries.
-- **Sidebar.** Inside a topic or the Permissions page, the sidebar shows a way back with the plugin's name, the topics and the Permissions page. It uses the existing settings menu component. The hover fill is weaker than the selected fill in this list, because neighbouring rows are often hovered while one is selected.
+- **Sidebar.** Inside a topic or the Permissions page, the sidebar shows a way back with the plugin's name, the topics and the Permissions page. It uses the existing settings menu component. A style local to this list makes the hover fill weaker than the selected fill, because neighbouring rows are often hovered while one is selected.
 - **Attention.** A topic with an `attention` reason shows a warning icon with that reason as its tooltip, in the sidebar and on the first page. It is a separate control beside the row, so the keyboard reaches it.
 - **Keyboard.** When a click or a key press replaces the page, focus moves to the new page's heading.
 
