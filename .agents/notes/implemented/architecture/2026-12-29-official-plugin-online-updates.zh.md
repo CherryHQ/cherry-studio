@@ -96,6 +96,8 @@ CLI、发布流程和安装器共用语义校验器。拒绝格式错误或无�
 
 ### 让已安装的插件可以更新
 
+[更新交付提案](../../proposed/architecture/2026-12-31-official-plugin-update-delivery.md)拟增加定时检查和通知，取消单独的 Worker 用户授权及发布审批，自动判定热切换资格。可用更新的筛选、其他宿主权限的确认、激活与恢复仍由本决策约束。
+
 保留[首次安装确认流程](2026-12-28-plugin-host-extensions.md)。检查目录时，将符合条件的发布版本与本机已安装的官方版本比较，停用的插件也参与。展示当前版本、兼容的最高新版本和包大小。IPC 区分首次安装与更新。主进程拒绝基础版本已变、更换来源、降级或已有待处理更新的请求。未经用户选择不自动下载。
 
 [安装器](../../../../src/main/features/plugins/package/official/OfficialInstaller.ts)将 `plugin.official.preview_update` 绑定到已安装版本和摘要。只有 `plugin.official.confirm_update` 可以暂存这次预览。[设置面板](../../../../src/renderer/pages/extensions/plugins/OfficialPluginSettings.tsx)从安装记录读取待生效状态，重试时复用已下载的包。

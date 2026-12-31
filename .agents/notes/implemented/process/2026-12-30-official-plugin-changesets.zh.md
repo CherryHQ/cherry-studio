@@ -22,6 +22,8 @@ Schema 写入和手动目录操作须通过 `official-plugin-npm` 前置审批�
 
 ## 后果
 
+[更新交付提案](../../proposed/architecture/2026-12-31-official-plugin-update-delivery.md)拟将 Worker 纳入插件包评审，常规发布只单独签署热切换授权。版本 PR、可复现构建、npm 发布和受保护的维护流程继续生效。
+
 市场条目可能比 npm 镜像提前几分钟可见。安装器仍校验签名中的完整性和长度。若推送触发的任务失败，等镜像同步后重跑同一提交。若部署环境拒绝了旧的 PR 任务，请[从 main 补签目录](../bug-fix/2026-12-31-official-plugin-main-deployment.md)。新归档的 Worker 和在线更新授权仍需单独评审。回滚任一工作流前，先恢复目录环境的审批。
 
 ## 验证
