@@ -159,7 +159,7 @@ const BAN_PLUGIN_MAIN_CONTRACTS = {
     '@cherrystudio/protocol/ui/**'
   ],
   message:
-    'Main process must import only public non-UI contracts from @cherrystudio/plugin-sdk or @cherrystudio/protocol/domain/*.'
+    'Main process must import only public non-UI contracts from @cherrystudio/plugin-sdk, @cherrystudio/protocol/domain/*, or @cherrystudio/protocol/plugin/*.'
 }
 
 function regexNotWord(word) {

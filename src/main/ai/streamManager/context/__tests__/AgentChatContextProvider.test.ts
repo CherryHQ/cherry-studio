@@ -414,6 +414,21 @@ describe('AgentChatContextProvider', () => {
     )
   })
 
+  it('runs a channel turn and its busy follow-up in the mode stored on the channel', async () => {
+    const authority = { permissionModeOverride: 'default' as const }
+    const req = openReq({ headless: true })
+    await provider.prepareAgentSessionDispatch(makeSubscriber(), req, authority)
+    expect(mocks.runtimeBeginTurn).toHaveBeenCalledWith(expect.objectContaining(authority))
+
+    mocks.runtimeIsSessionBusy.mockReturnValue(true)
+    await provider.prepareAgentSessionDispatch(makeSubscriber(), req, authority)
+    expect(mocks.runtimeEnqueueUserMessage).toHaveBeenCalledWith(
+      'session-1',
+      expect.anything(),
+      expect.objectContaining(authority)
+    )
+  })
+
   it('forwards headless to the runtime when busy dispatch enqueues a follow-up', async () => {
     const subscriber = makeSubscriber()
     mocks.runtimeIsSessionBusy.mockReturnValue(true)

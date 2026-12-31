@@ -181,7 +181,15 @@ sign_catalog() {
   if [[ ${BOOTSTRAP:-false} == true && ! -f $previous ]]; then previous=-; fi
   set --
   case "$ACTION" in
-    append) set -- "$work/package/${PLUGIN_ID:?}/package.tgz" "$source_sha" ;;
+    append)
+      if [[ -n ${PLUGINS:-} && ${PLUGINS:-} != '[]' ]]; then
+        while IFS= read -r id; do
+          set -- "$@" "$work/package/$id/package.tgz" "$source_sha"
+        done < <(jq -er '.[]' <<<"$PLUGINS")
+      else
+        set -- "$work/package/${PLUGIN_ID:?}/package.tgz" "$source_sha"
+      fi
+      ;;
     revoke|floor) set -- "${PLUGIN_ID:?}" "${VALUE:?}" ;;
     renew) ;;
     *) exit 1 ;;

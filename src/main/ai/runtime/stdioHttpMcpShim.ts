@@ -1,3 +1,10 @@
+import { createHash, randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+
+import { application } from '@application'
+import { AGENT_PROXY_BYPASS_KEYS, AGENT_PROXY_ENDPOINT_KEYS } from '@main/services/proxy/agentProxyEnvironment'
+
 const SHIM_SOURCE = `
 const { createInterface } = require('node:readline');
 const url = process.env.CHERRY_MCP_URL;
@@ -9,6 +16,8 @@ let protocolVersion;
 let shuttingDown = false;
 let sseController;
 let sseStarted = false;
+let sseConnectedOnce = false;
+let lastEventId;
 let sseRetryTimer;
 const writeLine = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
 const writeJsonText = (text) => {
@@ -21,7 +30,7 @@ const writeJsonText = (text) => {
   }
 };
 
-const flushSse = async (body, onEvent) => {
+const flushSse = async (body, onEvent, onEventId) => {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -35,6 +44,11 @@ const flushSse = async (body, onEvent) => {
       writeJsonText(payload);
     }
   };
+  const acceptEventId = (line) => {
+    if (!onEventId) return;
+    const id = line.slice(3).trim();
+    if (!id.includes('\\0')) onEventId(id);
+  };
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -43,12 +57,14 @@ const flushSse = async (body, onEvent) => {
     buffer = lines.pop() ?? '';
     for (const line of lines) {
       if (line === '') emitEvent();
+      else if (line.startsWith('id:')) acceptEventId(line);
       else if (line.startsWith('data:')) eventData.push(line.slice(5).trimStart());
     }
   }
   buffer += decoder.decode();
   for (const line of buffer.split(/\\r?\\n/)) {
     if (line === '') emitEvent();
+    else if (line.startsWith('id:')) acceptEventId(line);
     else if (line.startsWith('data:')) eventData.push(line.slice(5).trimStart());
   }
   emitEvent();
@@ -73,6 +89,7 @@ const openSseStream = async (attempt = 0) => {
     'MCP-Session-Id': sessionId
   };
   if (protocolVersion) headers['MCP-Protocol-Version'] = protocolVersion;
+  if (lastEventId) headers['Last-Event-ID'] = lastEventId;
   try {
     const res = await fetch(url, { method: 'GET', headers, signal: sseController.signal });
     if (res.status === 405 || res.status === 404 || res.status === 410) return;
@@ -80,11 +97,21 @@ const openSseStream = async (attempt = 0) => {
       scheduleSseReconnect(attempt);
       return;
     }
+    if (sseConnectedOnce) {
+      writeLine({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
+    }
+    sseConnectedOnce = true;
     const connectedAt = Date.now();
     let receivedEvent = false;
-    await flushSse(res.body, () => {
-      receivedEvent = true;
-    });
+    await flushSse(
+      res.body,
+      () => {
+        receivedEvent = true;
+      },
+      (id) => {
+        lastEventId = id;
+      }
+    );
     if (!shuttingDown) {
       const healthy = receivedEvent || Date.now() - connectedAt >= 5000;
       scheduleSseReconnect(healthy ? 0 : attempt + 1);
@@ -224,21 +251,71 @@ rl.on('close', () => {
 });
 `.trim()
 
+const SHIM_SCRIPT_FILENAME = `stdio-http-mcp-shim-${createHash('sha256').update(SHIM_SOURCE).digest('hex').slice(0, 12)}.cjs`
+
+function isValidCachedShim(scriptPath: string): boolean {
+  try {
+    if (fs.lstatSync(scriptPath).isSymbolicLink()) return false
+    return fs.readFileSync(scriptPath, 'utf8') === SHIM_SOURCE
+  } catch {
+    return false
+  }
+}
+
+function ensureStdioHttpMcpShimScriptPath(): string {
+  const scriptPath = application.getPath('feature.mcp.stdio_shim.temp', SHIM_SCRIPT_FILENAME)
+  const dir = path.dirname(scriptPath)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(dir, 0o700)
+    } catch {
+      // Best-effort owner-only permissions on POSIX.
+    }
+  }
+  if (isValidCachedShim(scriptPath)) return scriptPath
+  const tmpPath = `${scriptPath}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    fs.writeFileSync(tmpPath, SHIM_SOURCE, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    fs.renameSync(tmpPath, scriptPath)
+  } catch (error) {
+    try {
+      fs.unlinkSync(tmpPath)
+    } catch {
+      // Ignore temp cleanup errors.
+    }
+    if (!isValidCachedShim(scriptPath)) throw error
+  }
+  return scriptPath
+}
+
 export interface StdioHttpMcpShimConfig {
   command: string
   args: string[]
   env: Array<{ name: string; value: string }>
 }
 
-/** Build an ACP stdio MCP server config relaying JSON-RPC and GET SSE notifications to the loopback gateway. */
-export function buildStdioHttpMcpShimConfig(url: string, token: string): StdioHttpMcpShimConfig {
+export interface StdioHttpMcpShimOptions {
+  readonly useScriptFile?: boolean
+}
+
+/** Build a local-runtime stdio MCP server config relaying JSON-RPC and SSE notifications to the loopback gateway. */
+export function buildStdioHttpMcpShimConfig(
+  url: string,
+  token?: string,
+  options: StdioHttpMcpShimOptions = {}
+): StdioHttpMcpShimConfig {
+  const env: Array<{ name: string; value: string }> = [
+    { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+    { name: 'CHERRY_MCP_URL', value: url },
+    ...(token !== undefined ? [{ name: 'CHERRY_MCP_TOKEN', value: token }] : []),
+    { name: 'NODE_USE_ENV_PROXY', value: '0' },
+    ...AGENT_PROXY_ENDPOINT_KEYS.map((name) => ({ name, value: '' })),
+    ...AGENT_PROXY_BYPASS_KEYS.map((name) => ({ name, value: '127.0.0.1,localhost,::1' }))
+  ]
   return {
     command: process.execPath,
-    args: ['-e', SHIM_SOURCE],
-    env: [
-      { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
-      { name: 'CHERRY_MCP_URL', value: url },
-      { name: 'CHERRY_MCP_TOKEN', value: token }
-    ]
+    args: options.useScriptFile ? [ensureStdioHttpMcpShimScriptPath()] : ['-e', SHIM_SOURCE],
+    env
   }
 }

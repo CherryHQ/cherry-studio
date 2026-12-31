@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
+import { normalizeRuntimeMcpToolName } from '@cherrystudio/agent-runtime'
+import { REDACTION_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
+import { BUILTIN_PLUGIN_TOOL_CATALOG } from '@shared/ai/builtinPluginTools'
+import { unwrapCherryGatewayToolName } from '@shared/ai/tools/cherryToolIdentity'
+
 import {
   buildExternalGatewayWirePrefix,
+  computeGatewayWireToolNameBudget,
   GatewayToolNameMapper,
   MAX_GATEWAY_TOOL_WIRE_NAME_LENGTH
 } from '../toolNameMapper'
@@ -106,5 +112,54 @@ describe('GatewayToolNameMapper', () => {
       serverName: 'Enterprise GitHub Server',
       toolName: longToolA
     })
+  })
+
+  it('keeps all built-in gateway tools unhashed and reversible inside the 35-char ACP unique-session-mcp budget', () => {
+    const budget = computeGatewayWireToolNameBudget('cherry_studio_deadbeef')
+    expect(budget).toBe(35)
+
+    const descriptors: GatewayToolDescriptor[] = []
+    for (const entry of BUILTIN_PLUGIN_TOOL_CATALOG) {
+      const wirePrefix = entry.server.replaceAll('-', '_')
+      descriptors.push(
+        makeDescriptor({
+          canonicalKey: `${entry.server}/${entry.tool}`,
+          wirePrefix,
+          rawToolName: entry.tool
+        })
+      )
+    }
+    for (const [canonicalServer, wirePrefix, tool] of [
+      ['automation', 'automation', 'js'],
+      ['automation', 'automation', 'reset'],
+      ...REDACTION_TOOL_NAMES.map((name) => ['app', 'redaction', name] as const),
+      ['skills', 'skills', 'list_skills'],
+      ['skills', 'skills', 'read_skill'],
+      ['skills', 'skills', 'read_skill_file'],
+      ['extensions', 'extensions', 'list_mcp_skills'],
+      ['extensions', 'extensions', 'load_mcp_skill'],
+      ['extensions', 'extensions', 'read_mcp_skill_file']
+    ] as const) {
+      descriptors.push(
+        makeDescriptor({
+          canonicalKey: `${canonicalServer}/${tool}`,
+          wirePrefix,
+          rawToolName: tool
+        })
+      )
+    }
+
+    const mapper = new GatewayToolNameMapper(budget)
+    const mapped = mapper.rebuild(descriptors)
+    for (const { wireName, descriptor } of mapped) {
+      expect(wireName).toBe(`${descriptor.wirePrefix}__${descriptor.rawToolName}`)
+      expect(wireName.length).toBeLessThanOrEqual(budget)
+      const fullUniqueName = `mcp__cherry_studio_deadbeef__${wireName}`
+      expect(fullUniqueName.length).toBeLessThanOrEqual(64)
+      const canonicalServer = descriptor.canonicalKey.split('/')[0]
+      const normalized = normalizeRuntimeMcpToolName(fullUniqueName, 'cherry_studio_deadbeef')
+      expect(normalized).toBeDefined()
+      expect(unwrapCherryGatewayToolName(normalized!)).toBe(`mcp__${canonicalServer}__${descriptor.rawToolName}`)
+    }
   })
 })

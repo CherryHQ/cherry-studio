@@ -35,7 +35,12 @@ import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { documentExts } from '@shared/utils/file'
-import { decodeMarkdownNote, isMarkdownNote, type MarkdownNoteFallbackEncodingMap } from '@shared/utils/markdownNotes'
+import {
+  decodeMarkdownNote,
+  isMarkdownNote,
+  type MarkdownNoteFallbackEncodingMap,
+  visibleNoteImportName
+} from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('FileStorage')
 
@@ -514,7 +519,7 @@ class FileStorage {
 
           // Build target directory path
           for (const part of folderParts) {
-            targetDir = path.join(targetDir, part)
+            targetDir = path.join(targetDir, visibleNoteImportName(part))
             foldersSet.add(targetDir)
           }
 
@@ -523,7 +528,7 @@ class FileStorage {
             sourceIndex,
             sourcePath: filePath,
             targetDir,
-            name: fileName.slice(0, fileName.lastIndexOf('.'))
+            name: visibleNoteImportName(fileName.slice(0, fileName.lastIndexOf('.')))
           })
         } catch (error) {
           failedFiles += 1

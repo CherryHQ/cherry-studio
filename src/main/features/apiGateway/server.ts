@@ -107,7 +107,9 @@ export class ApiGateway {
       }
       logger.info('API server started', { hosts: this.getHosts(), port: this.boundPort })
     } catch (error) {
-      await this.stop()
+      // Rollback only releases this candidate's partial listeners; the shared internal MCP registry
+      // belongs to ApiGatewayService and must stay open for bind retries and future sessions.
+      await this.stopListeners({ closeInternalMcpGateway: false })
       throw error
     }
   }
@@ -207,13 +209,21 @@ export class ApiGateway {
   }
 
   async stop(): Promise<void> {
+    await this.stopListeners({ closeInternalMcpGateway: true })
+  }
+
+  private async stopListeners(options: { readonly closeInternalMcpGateway: boolean }): Promise<void> {
     if (!this.servers.length) return
     try {
       // End MCP notification streams before waiting for their HTTP sockets to close.
-      await Promise.all([this.mcpSessions.closeAll(), this.internalMcpGateway?.closeAll()])
+      await Promise.all([
+        this.mcpSessions.closeAll(),
+        options.closeInternalMcpGateway ? this.internalMcpGateway?.closeAll() : undefined
+      ])
       await Promise.all(this.servers.map((server) => this.closeHttpServer(server)))
     } finally {
       this.servers.length = 0
+      this.boundPort = undefined
       logger.info('API server stopped')
     }
   }
