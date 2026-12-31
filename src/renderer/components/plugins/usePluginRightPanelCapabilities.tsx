@@ -4,7 +4,11 @@ import { type RefObject, useMemo, useRef } from 'react'
 
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { loggerService } from '@logger'
-import type { RightPanelCapability, RightPanelComponentProps } from '@renderer/components/chat/panes/Shell'
+import type {
+  RightPanelCapability,
+  RightPanelComponentProps,
+  RightPanelInstance
+} from '@renderer/components/chat/panes/Shell'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import {
@@ -14,7 +18,11 @@ import {
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
-import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@renderer/utils/agentPluginSlots'
+import {
+  agentRightPanelSlot,
+  type AgentRightPanelSlotContribution,
+  type AgentRightPanelTabStore
+} from '@renderer/utils/agentPluginSlots'
 import type { PluginIconComponent } from '@renderer/utils/pluginUi'
 
 import { createPluginIconComponent } from './PluginIcon'
@@ -72,11 +80,16 @@ export interface PluginRightPanelLauncherMeta {
   readonly defaultOrder: number
 }
 
+export interface PluginRightPanelInstance extends RightPanelInstance {
+  readonly tab?: AgentRightPanelTabStore
+}
+
 export interface PluginRightPanelCapability<TScope> extends RightPanelCapability<TScope> {
   readonly pluginId: string
   readonly contributionId: string
   readonly titleKey?: string
   readonly launcher?: PluginRightPanelLauncherMeta
+  readonly resolve: (scope: TScope) => PluginRightPanelInstance | null
 }
 
 function createPluginRightPanelCapability<TScope>(
@@ -149,6 +162,7 @@ function createPluginRightPanelCapability<TScope>(
               ? (view.whenHidden ?? 'close')
               : 'close',
         instanceKey: resolved.instanceKey,
+        tab: resolved.tab,
         title:
           resolved.title ??
           (entry.contribution.titleKey ? (

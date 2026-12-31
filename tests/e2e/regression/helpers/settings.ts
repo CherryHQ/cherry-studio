@@ -10,13 +10,10 @@ export async function openUsage(page: Page): Promise<void> {
 }
 
 async function openExtensionSection(page: Page, section: 'Plugins' | 'Skills'): Promise<Locator> {
-  await openMarketplace(page)
-  const extensions = page.locator('[data-ui~="extensions.view"]:visible')
+  const extensions = await openMarketplace(page)
   const navigation = extensions.getByRole('complementary', { name: 'Extensions', exact: true })
-  const myExtensionsItems = navigation.locator(
-    ':text-is("My Extensions") ~ [data-slot="menu-item"]:not(:text-is("My Extensions") ~ [data-slot="menu-divider"] ~ *)'
-  )
-  await myExtensionsItems.and(navigation.getByRole('button', { name: new RegExp(`^${section}\\s+\\d+$`) })).click()
+  await navigation.getByRole('button', { name: new RegExp(`^${section}\\s+\\d+$`) }).click()
+  await extensions.getByRole('radio', { name: 'Installed', exact: true }).click()
   await expect(extensions.getByRole('heading', { name: section, exact: true })).toBeVisible()
   await expect(extensions.getByRole('button', { name: 'Custom', exact: true })).toBeVisible()
   return extensions

@@ -130,7 +130,7 @@ export class OfficialInstaller {
       base,
       added: hostAccess.filter((key) => !previous.includes(key)),
       removed: previous.filter((key) => !hostAccess.includes(key)),
-      timing: this.activation.timing(row!, version, archive.digest)
+      timing: this.activation.timing(row!)
     }
     this.previews.set(previewId, {
       release,

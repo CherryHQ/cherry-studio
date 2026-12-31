@@ -14,7 +14,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
-  ScrollArea,
   Sortable,
   Switch,
   useDndReorder
@@ -24,6 +23,7 @@ import { ExtensionListRow } from '@renderer/components/extensions/ExtensionListR
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { ExtensionsPageHeader } from '@renderer/components/extensions/ExtensionsPageHeader'
+import { ExtensionsScrollArea } from '@renderer/components/extensions/ExtensionsScrollArea'
 import { ResourceCatalogSearchInput } from '@renderer/components/resourceCatalog/ResourceCatalogSearchInput'
 import { SettingsContentBody } from '@renderer/components/SettingsPrimitives'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
@@ -388,7 +388,7 @@ export function PluginsSettings({ registry = uiPluginRegistry, initialFilter = '
       width="wide"
       className="min-h-0 flex-1 overflow-hidden"
       innerClassName="flex min-h-0 max-w-3xl flex-1 flex-col">
-      <div className="mt-4 mb-6 shrink-0">
+      <div className="mt-6 mb-5 shrink-0">
         <ExtensionsPageHeader title={t('settings.plugins.title')} description={t('settings.plugins.description')}>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -432,10 +432,7 @@ export function PluginsSettings({ registry = uiPluginRegistry, initialFilter = '
         </ExtensionsPageHeader>
       </div>
 
-      {/* Negative margins with matching padding leave hover grounds and focus halos room inside the clip. */}
-      <ScrollArea
-        className="-mt-[3px] -mr-4 -ml-3 min-h-0 flex-1"
-        contentProps={{ className: 'pt-[3px] pr-4 pb-6 pl-3' }}>
+      <ExtensionsScrollArea>
         {loading ? null : empty ? (
           <EmptyState
             compact
@@ -482,7 +479,7 @@ export function PluginsSettings({ registry = uiPluginRegistry, initialFilter = '
             ) : null}
           </>
         )}
-      </ScrollArea>
+      </ExtensionsScrollArea>
 
       <McpProtocolInstalls onInstalled={refetch} />
     </SettingsContentBody>

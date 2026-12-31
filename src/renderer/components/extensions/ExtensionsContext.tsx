@@ -9,11 +9,10 @@ import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { createMcpServersSequentially } from '@renderer/utils/mcpServerDraft'
-import { getPluginDisplayName } from '@renderer/utils/pluginDisplay'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
-import { isPluginManagedSkill, isStandaloneSkillWrapperPlugin, isTruePlugin } from '@shared/utils/pluginClassification'
+import { isStandaloneSkillWrapperPlugin, isTruePlugin } from '@shared/utils/pluginClassification'
 
 import { AddCustomMcpDialog, type CustomMcpDialogTab } from './AddCustomMcpDialog'
 import { AddSubscriptionDialog } from './AddSubscriptionDialog'
@@ -39,14 +38,6 @@ export interface ExtensionsAddSourceOptions {
   returnFocusTo?: HTMLElement | null
 }
 
-export interface RecentExtensionItem {
-  id: string
-  entityId: string
-  kind: 'plugin' | 'skill' | 'mcp'
-  name: string
-  timestamp: number
-}
-
 export type PluginsCatalogStatus = 'loading' | 'ready' | 'error'
 
 export interface ExtensionsContextValue {
@@ -62,7 +53,6 @@ export interface ExtensionsContextValue {
     plugins: number
     skills: number
   }
-  recentInstalls: readonly RecentExtensionItem[]
   openInstallPackage: (opts?: ExtensionsInstallPackageOptions) => void
   openAddCustomMcp: (opts?: ExtensionsCustomMcpOptions) => void
   openCreateSkill: () => void
@@ -168,55 +158,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     [truePlugins.length, skills.length, nonBrowserMcpServers]
   )
 
-  const recentInstalls = useMemo<RecentExtensionItem[]>(() => {
-    const items: RecentExtensionItem[] = []
-
-    for (const plugin of truePlugins) {
-      if (plugin.builtin) continue
-      const timestamp = plugin.installedAt ?? plugin.updatedAt ?? 0
-      if (timestamp <= 0) continue
-      items.push({
-        id: `plugin:${plugin.id}`,
-        entityId: plugin.id,
-        kind: 'plugin',
-        name: getPluginDisplayName(plugin, t),
-        timestamp
-      })
-    }
-
-    for (const skill of skills) {
-      if (
-        skill.source === 'builtin' ||
-        isPluginManagedSkill(skill, { standaloneWrapperIds: standaloneSkillWrapperIds })
-      )
-        continue
-      const timestamp = Date.parse(skill.createdAt) || 0
-      if (timestamp <= 0) continue
-      items.push({
-        id: `skill:${skill.id}`,
-        entityId: skill.id,
-        kind: 'skill',
-        name: skill.name,
-        timestamp
-      })
-    }
-
-    for (const server of nonBrowserMcpServers) {
-      if (server.installSource === 'builtin' || server.sourcePluginId) continue
-      const timestamp = server.installedAt ?? (server.createdAt ? Date.parse(server.createdAt) || 0 : 0)
-      if (timestamp <= 0) continue
-      items.push({
-        id: `mcp:${server.id}`,
-        entityId: server.id,
-        kind: 'mcp',
-        name: server.name,
-        timestamp
-      })
-    }
-
-    return items.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5)
-  }, [nonBrowserMcpServers, skills, standaloneSkillWrapperIds, t, truePlugins])
-
   const openInstallPackage = useCallback((opts: ExtensionsInstallPackageOptions = {}) => {
     setInstallDialogOpts(opts)
     setInstallDialogOpen(true)
@@ -272,7 +213,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       localStandaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
-      recentInstalls,
       openInstallPackage,
       openAddCustomMcp,
       openCreateSkill,
@@ -289,7 +229,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       localStandaloneSkillWrapperIds,
       refreshPluginsCatalog,
       counts,
-      recentInstalls,
       openInstallPackage,
       openAddCustomMcp,
       openCreateSkill,

@@ -24,7 +24,15 @@ function findSkill(
   requestedName: string
 ): AttachedLocalSkillDescriptor | undefined {
   const needle = requestedName.trim()
-  return skills.find((skill) => skill.name === needle || skill.folderName === needle)
+  // Slash commands and composer chips address skills by their unique folder name.
+  const byFolder = skills.find((skill) => skill.folderName === needle)
+  if (byFolder) return byFolder
+
+  const byName = skills.filter((skill) => skill.name === needle)
+  if (byName.length > 1) {
+    throw new Error(`Multiple attached skills are named "${needle}". Use the exact folderName from list_skills.`)
+  }
+  return byName[0]
 }
 
 async function listSkillFiles(rootDir: string): Promise<string[]> {
@@ -87,6 +95,10 @@ async function readBoundedUtf8(filePath: string): Promise<string> {
 /** Creates a read-only MCP server exposing the Agent's Cherry-attached Skills. */
 export function createLocalAgentSkillsServer(skills: readonly AttachedLocalSkillDescriptor[]): McpServer {
   const server = new McpServer({ name: 'cherry-skills', version: '0.1.0' })
+  const skillName = z
+    .string()
+    .min(1)
+    .describe('Use folderName from list_skills. A unique skill name also works if no folder matches.')
 
   server.registerTool(
     'list_skills',
@@ -115,7 +127,7 @@ export function createLocalAgentSkillsServer(skills: readonly AttachedLocalSkill
       title: 'Read attached skill',
       description: 'Read SKILL.md and list supporting files for an attached Cherry Studio skill.',
       inputSchema: z.object({
-        name: z.string().min(1).describe('Skill name or folderName returned by list_skills.')
+        name: skillName
       })
     },
     async ({ name }) => {
@@ -162,7 +174,7 @@ export function createLocalAgentSkillsServer(skills: readonly AttachedLocalSkill
       title: 'Read skill file',
       description: 'Read a supporting UTF-8 text file inside an attached Cherry Studio skill directory.',
       inputSchema: z.object({
-        name: z.string().min(1).describe('Skill name or folderName.'),
+        name: skillName,
         path: z.string().min(1).describe('Relative path within the skill directory.')
       })
     },

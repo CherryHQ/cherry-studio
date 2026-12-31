@@ -1983,6 +1983,26 @@ class AgentSessionContextService {
     })
   }
 
+  /** Persist the digest of the latest `<attached_skills>` snapshot delivered to a native thread. */
+  setInjectedSkillsHash(id: string, injectedSkillsHash: string): AgentSessionContextRow | undefined {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+      if (!row || (row.runtimeMeta?.injectedSkillsHash ?? '') === injectedSkillsHash) return row
+      const nextMeta = { ...row.runtimeMeta }
+      if (injectedSkillsHash) nextMeta.injectedSkillsHash = injectedSkillsHash
+      else delete nextMeta.injectedSkillsHash
+      return tx
+        .update(contexts)
+        .set({
+          runtimeMeta: Object.keys(nextMeta).length > 0 ? nextMeta : null,
+          updatedAt: Date.now()
+        })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
+  }
+
   /** Commit a pending context (and deliver any pending handoff) once native input is admitted. */
   confirmNativeAdmission(contextId: string): ActivateContextResult | undefined {
     const result = application.get('DbService').withWriteTx((tx) => {

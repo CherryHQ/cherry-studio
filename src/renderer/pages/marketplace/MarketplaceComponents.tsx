@@ -20,8 +20,13 @@ import { ExtensionListRow, type ExtensionListRowProps } from '@renderer/componen
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { cn } from '@renderer/utils/style'
 
-export function MarketplaceFilterBar({ children }: { children: ReactNode }) {
-  return <div className="mb-2 flex min-h-8 min-w-0 shrink-0 items-center gap-4">{children}</div>
+export function MarketplaceFilterBar({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="mb-2 flex min-h-8 min-w-0 shrink-0 items-center gap-4">
+      {children}
+      {actions}
+    </div>
+  )
 }
 
 export function MarketplaceCategoryFilter({
@@ -61,8 +66,10 @@ export function MarketplaceCategoryFilter({
 }
 
 /** Catalog entry shared by plugins, skills and agent templates. */
-export const MarketplaceCard = memo(function MarketplaceCard(props: Omit<ExtensionListRowProps, 'data-testid'>) {
-  return <ExtensionListRow {...props} data-testid="marketplace-card" />
+export const MarketplaceCard = memo(function MarketplaceCard(
+  props: Omit<ExtensionListRowProps, 'data-testid' | 'opensDialog'>
+) {
+  return <ExtensionListRow {...props} opensDialog data-testid="marketplace-card" />
 })
 
 export function SkillMemberRow({
@@ -206,11 +213,11 @@ export function MarketplaceGrid<T extends { id: string }>({
         ))}
       </div>
     )
-  // Negative margins with matching padding leave hover grounds and focus halos room inside the clip.
+  // Negative margins with matching padding leave focus halos room inside the clip.
   return (
     <ScrollArea
       viewportProps={{ ref: setElement }}
-      className="-mt-[3px] -ml-3 min-h-0 flex-1"
+      className="extensions-page-scroll -mt-[3px] -ml-3 min-h-0 flex-1"
       contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-3' }}
       data-testid="marketplace-virtual-grid">
       <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
@@ -313,7 +320,7 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
   return (
     <ScrollArea
       viewportProps={{ ref: setElement }}
-      className="-mt-[3px] -ml-3 min-h-0 flex-1"
+      className="extensions-page-scroll -mt-[3px] -ml-3 min-h-0 flex-1"
       contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-3' }}
       data-testid="marketplace-virtual-sections">
       {header}

@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowDownWideNarrow, ChevronDown, Ellipsis, ExternalLink, Loader2, Plus } from 'lucide-react'
+import { ArrowDownWideNarrow, ChevronDown, Ellipsis, Loader2, Plus } from 'lucide-react'
 import { type MouseEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -17,11 +17,11 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-  ScrollArea,
   Tooltip
 } from '@cherrystudio/ui'
 import { ExtensionIcon } from '@renderer/components/extensions/ExtensionIcon'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
+import { ExtensionsScrollArea } from '@renderer/components/extensions/ExtensionsScrollArea'
 import { OfficialPluginInstaller } from '@renderer/components/extensions/OfficialPluginInstaller'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
@@ -30,7 +30,6 @@ import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { setPluginEnabled } from '@renderer/services/plugins/setPluginEnabled'
 import { toast } from '@renderer/services/toast'
-import { openExternalWebsite } from '@renderer/services/website'
 import { PRESET_PLUGIN_MARKETPLACE_ITEMS } from '@shared/data/presets/pluginMarketplace'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
@@ -57,8 +56,6 @@ import {
 import { PluginEntryDialog } from './PluginEntryDialog'
 import { type PluginInstallChoice, usePluginInstaller } from './usePluginInstaller'
 
-const OFFICIAL_CATALOG_DEDUPE_MS = 5 * 60_000
-
 function useOfficialReleases() {
   const { i18n } = useTranslation()
   const language = i18n.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
@@ -71,10 +68,11 @@ function useOfficialReleases() {
     extensions?.pluginsCatalogStatus !== 'loading' ? ['plugin.official.list', language, installed] : null,
     () => ipcApi.request('plugin.official.list', { language }),
     {
+      dedupingInterval: 0,
+      keepPreviousData: true,
       revalidateOnFocus: false,
       revalidateOnReconnect: false,
-      shouldRetryOnError: false,
-      dedupingInterval: OFFICIAL_CATALOG_DEDUPE_MS
+      shouldRetryOnError: false
     }
   )
 }
@@ -220,7 +218,7 @@ export function MarketplacePlugins({ query }: { query: string }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-36">
             {plugin && release?.base ? (
-              <DropdownMenuItem onSelect={() => setOfficialId(id)}>
+              <DropdownMenuItem disabled={official.isLoading} onSelect={() => setOfficialId(id)}>
                 {t('settings.plugins.confirmUpdate')}
               </DropdownMenuItem>
             ) : null}
@@ -249,7 +247,12 @@ export function MarketplacePlugins({ query }: { query: string }) {
         aria-label={`${label}: ${name}`}
         title={label}
         aria-busy={busy}
-        disabled={busy || (item.install.kind === 'official' ? !release : servers.isLoading || Boolean(servers.error))}
+        disabled={
+          busy ||
+          (item.install.kind === 'official'
+            ? !release || official.isLoading
+            : servers.isLoading || Boolean(servers.error))
+        }
         onClick={(event) => add(entry, event)}>
         {busy ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
       </MarketplaceCardAction>
@@ -272,12 +275,7 @@ export function MarketplacePlugins({ query }: { query: string }) {
   }
 
   const detail = detailPresence.value
-  const introduction = detail?.release?.introduction
   const manifest = detail?.release?.manifest
-  const guides = introduction && [
-    { label: t('marketplace.plugin.readme'), url: introduction.readme },
-    { label: t('marketplace.plugin.changelog'), url: introduction.changelog }
-  ]
 
   return (
     <>
@@ -311,9 +309,7 @@ export function MarketplacePlugins({ query }: { query: string }) {
           </DropdownMenuContent>
         </DropdownMenu>
       </MarketplaceFilterBar>
-      <ScrollArea
-        className="@container -mt-[3px] -mr-4 -ml-3 min-h-0 flex-1"
-        contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-3' }}>
+      <ExtensionsScrollArea>
         {servers.error ? <MarketplaceError retry={() => servers.refetch().catch(() => {})} /> : null}
         {visible.length > 0 ? <MarketplaceGrid items={visible} renderItem={renderEntry} /> : <MarketplaceEmpty />}
         {official.error ? (
@@ -322,7 +318,7 @@ export function MarketplacePlugins({ query }: { query: string }) {
             retry={() => official.mutate().catch(() => {})}
           />
         ) : null}
-      </ScrollArea>
+      </ExtensionsScrollArea>
       <Dialog
         open={Boolean(current)}
         onOpenChange={(next) => {
@@ -337,14 +333,6 @@ export function MarketplacePlugins({ query }: { query: string }) {
             icon={<ExtensionIcon id={detail.id} logoUrl={detail.release?.logoDataUrl} size="lg" />}
             source={t('extensions.install.official.title')}
             summary={detail.description}>
-            <div className="-mx-2 flex flex-wrap">
-              {guides?.map(({ label, url }) => (
-                <Button key={label} size="sm" variant="ghost" onClick={() => void openExternalWebsite(url)}>
-                  {label}
-                  <ExternalLink className="size-3" />
-                </Button>
-              ))}
-            </div>
             {!detail.plugin || detail.release?.base ? (
               <Button
                 size="sm"

@@ -6,7 +6,7 @@ English | [中文](2026-12-31-plugin-market-redesign.zh.md)
 
 ## Problem
 
-A user who wants Cherry Studio to read web pages or manage branches must first know how the tool is packaged, because Discover keeps MCP servers and plugins in separate tabs. My extensions repeats that split on two pages.
+A user who wants Cherry Studio to read web pages or manage branches must first know how the tool is packaged, because Extensions keeps MCP servers and plugins apart, both in Installed and in Get More.
 
 The MCP list is compiled into the app. Adding a server or correcting an address waits for an app release. The list has no categories, and its order only separates presets that need configuration from those that do not.
 
@@ -14,10 +14,11 @@ The MCP list is compiled into the app. Adding a server or correcting an address 
 
 | Concern | Today |
 | --- | --- |
-| Discover | [MarketplacePage](../../../../src/renderer/pages/marketplace/MarketplacePage.tsx) opens on Skills, followed by Agents, MCP and Plugins. |
+| Sidebar | [ExtensionsLayout](../../../../src/renderer/pages/extensions/ExtensionsLayout.tsx) lists Skills, MCP, Plugins and Agents, and each switches between Installed and Get More. Extensions opens on installed Skills. |
+| Get More | [MarketplacePage](../../../../src/renderer/pages/marketplace/MarketplacePage.tsx) shows one catalog for each of the four. |
 | MCP entries | [PRESET_MCP_SERVERS](../../../../src/shared/data/presets/mcpServers.ts) holds them. `POST /mcp-servers/install-preset` installs one and activates only the presets that need no setup. |
 | Plugin entries | `plugin.official.list` reads the signed official catalog, as decided in [official plugin discovery](../../implemented/feature/2026-12-30-official-plugin-discovery.md). |
-| Installed items | [ExtensionsLayout](../../../../src/renderer/pages/extensions/ExtensionsLayout.tsx) links to separate MCP and Plugins pages, as decided in [the Extensions Center](../../implemented/feature/2026-12-13-extensions-center.md). |
+| Installed items | MCP and Plugins have separate management pages, as decided in [the Extensions Center](../../implemented/feature/2026-12-13-extensions-center.md). |
 | Skills | The [skill marketplace](../../implemented/feature/2026-11-07-skill-marketplace.md) reads a hosted catalog and keeps the last result for offline use. |
 | Usage | [AnalyticsService](../../../../src/main/services/analytics/AnalyticsService.ts) reports app launches and token usage with consent. It reports no tool calls. |
 
@@ -65,11 +66,11 @@ The renderer never requests the catalog service itself. The catalog service neve
 
 ## Lifecycle, failure, and recovery
 
-1. Opening Discover shows the last successful catalog at once, or the built-in entries when there is none, and requests the hosted catalog in the background.
+1. Opening Plugins → Get More shows the last successful catalog at once, or the built-in entries when there is none, and requests the hosted catalog in the background.
 2. A failed, empty or invalid response keeps what is on screen and the stored result. The next opening tries again.
 3. Installing a remote entry asks for the parameters it declares, then creates one MCP server that remembers the entry `id` and its confirmation list. A second install returns the existing server.
 4. If a new server cannot connect, it stays installed and shows the existing connection error. The user can correct it or remove it.
-5. Every successful catalog request also updates the confirmation lists of installed servers. The app makes one such request after launch when a server from the catalog is installed, so a later change does not wait for the user to open Discover.
+5. Every successful catalog request also updates the confirmation lists of installed servers. The app makes one such request after launch when a server from the catalog is installed, so a later change does not wait for the user to open the market.
 6. Counts are collected in memory and sent every few minutes and on a normal quit. A crash loses the unsent counts, which is acceptable for a popularity signal.
 
 ## Falsifiable assumptions and revisit conditions
@@ -89,11 +90,13 @@ The renderer never requests the catalog service itself. The catalog service neve
 
 ## Proposal
 
-**Discover** opens on Plugins, followed by Skills and Agents. The Plugins list merges MCP entries and official plugins, with the four categories as filters and a choice between popularity and name order. While no entry has a count, the first order is labelled Recommended and follows the built-in positions. Git and GitHub have pinned ranks. Entries with a brand logo show it. Other plugins and skills use a white line icon on a colored tile.
+**Navigation**: the sidebar keeps one entry for each kind and the switch between Installed and Get More. MCP joins Plugins, and the order becomes Plugins, Skills, Agents. Extensions opens on Plugins → Get More.
+
+**Get More** has a search field and an add menu on every page. The Plugins list merges MCP entries and official plugins, with the four categories as filters and a choice between popularity and name order. While no entry has a count, the first order is labelled Recommended and follows the built-in positions. Git and GitHub have pinned ranks. Entries with a brand logo show it. Other plugins and skills use a white line icon on a colored tile.
 
 An entry that needs a key asks for it while installing. Entries for the same product in two regions share one card, and the install dialog offers the choice.
 
-**My extensions** has Agents, Skills and Plugins. The Plugins page lists MCP servers and plugins together, one item per row at a fixed readable width, separated by spacing instead of lines. Installed items come first, then built-in plugins. `/app/marketplace/mcp` opens this page filtered to MCP servers. The type filter, import, export, manual order and protocol install requests keep working there.
+**Installed** has one page for plugins. It lists MCP servers and plugins together, one item per row at a fixed readable width, separated by spacing instead of lines. Installed items come first, then built-in plugins. `/app/marketplace/mcp` opens this page filtered to MCP servers. The type filter, import, export, manual order and protocol install requests keep working there.
 
 **Other sources** for MCP servers move from a second-level tab to the Custom menu. Their address does not change.
 
@@ -120,7 +123,7 @@ MCP servers gain two nullable columns: the marketplace ID and the confirmation l
 
 **Call counts**: after a successful MCP tool call, main adds one to the entry of that server if it came from the catalog. `AnalyticsService` sends `plugin_call` with the ID and the count.
 
-This proposal replaces two decisions when it ships: the separate MCP and Plugins pages in the [Extensions Center](../../implemented/feature/2026-12-13-extensions-center.md), and the separate MCP and Plugins tabs in the [skill marketplace](../../implemented/feature/2026-11-07-skill-marketplace.md) and [official plugin discovery](../../implemented/feature/2026-12-30-official-plugin-discovery.md) notes. Their source, trust, install and review rules stay in force.
+This proposal replaces two decisions when it ships: the separate MCP and Plugins entries, and opening on installed Skills, in the [Extensions Center](../../implemented/feature/2026-12-13-extensions-center.md), and the separate MCP and Plugins tabs in the [skill marketplace](../../implemented/feature/2026-11-07-skill-marketplace.md) and [official plugin discovery](../../implemented/feature/2026-12-30-official-plugin-discovery.md) notes. Their source, trust, install and review rules stay in force.
 
 ## Compatibility and migration
 
@@ -131,10 +134,10 @@ This proposal replaces two decisions when it ships: the separate MCP and Plugins
 
 ## Acceptance criteria
 
-- AC1 — Discover opens on Plugins and lists MCP entries and official plugins together, and the Skills and Agents tabs keep their existing actions (verification: renderer)
+- AC1 — Extensions opens on Plugins → Get More, which lists MCP entries and official plugins together, and Skills and Agents keep their existing actions (verification: renderer)
 - AC2 — Each category shows only its own entries, and an entry without a category appears only under All (verification: renderer)
 - AC3 — Pinned entries keep their position in the full list and lead a filtered one, other entries follow the call count that is displayed, and no number appears while counts are missing (verification: unit)
-- AC4 — My extensions lists MCP servers and plugins on one page with one item per row, and existing MCP links, filters, import, export, order and install requests work from it (verification: renderer)
+- AC4 — Plugins → Installed lists MCP servers and plugins on one page with one item per row, and existing MCP links, filters, import, export, order and install requests work from it (verification: renderer)
 - AC5 — When the hosted catalog fails or returns invalid data, the last successful result or the built-in entries remain usable (verification: unit)
 - AC6 — A hosted entry can only produce an HTTPS MCP connection, a preset in the app or a signed official plugin, and any other entry is dropped (verification: unit)
 - AC7 — Installing a remote entry collects its declared parameters, creates one server linked to the entry and shows the entry as installed afterwards (verification: renderer)

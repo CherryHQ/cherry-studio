@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   fileSelect: vi.fn(),
   navigate: vi.fn(),
   pathname: '/app/marketplace/plugins',
+  search: {} as Record<string, string>,
   pluginsCatalog: [] as Array<Record<string, unknown>>,
   skills: [] as Array<Record<string, unknown>>,
   mcpServers: [] as Array<Record<string, unknown>>,
@@ -60,7 +61,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 
 vi.mock('@tanstack/react-router', () => ({
   Outlet: () => <div data-testid="extensions-outlet">outlet</div>,
-  useLocation: () => ({ pathname: mocks.pathname }),
+  useLocation: () => ({ pathname: mocks.pathname, search: mocks.search }),
   useNavigate: () => mocks.navigate
 }))
 
@@ -162,6 +163,7 @@ beforeEach(async () => {
   MockUsePreferenceUtils.setPreferenceValue('agent.skills.external_export.enabled', false)
   MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [])
   mocks.pathname = '/app/marketplace/plugins'
+  mocks.search = {}
   mocks.pluginsCatalog = [
     {
       id: 'plug-1',
@@ -247,12 +249,56 @@ afterEach(() => {
 })
 
 describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
-  it('renders Qoder sub-sidebar counts, non-builtin recent installs, and navigates subviews', async () => {
+  it('switches views for each category and recalls them independently', async () => {
+    const user = userEvent.setup()
+    // Old links to other MCP sources land in the plugin catalog.
+    mocks.pathname = '/app/marketplace'
+    mocks.search = { mcpView: 'sources', mcpProvider: 'bailian' }
+    const { rerender } = render(<ExtensionsLayout />)
+    const visit = (pathname: string, search = {}) => {
+      Object.assign(mocks, { pathname, search })
+      rerender(<ExtensionsLayout />)
+    }
+
+    const sidebar = within(screen.getByRole('complementary', { name: 'Extensions' }))
+    const category = (name: RegExp) => sidebar.getByRole('button', { name })
+    expect(sidebar.getAllByRole('button', { name: /\d+$/ }).map((button) => button.textContent)).toEqual([
+      expect.stringContaining('Plugins'),
+      expect.stringContaining('Skills'),
+      expect.stringContaining('Agents')
+    ])
+    expect(category(/^Plugins/)).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('radio', { name: 'Get More' })).toBeChecked()
+
+    await user.click(screen.getByRole('radio', { name: 'Installed' }))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace/plugins' })
+    visit('/app/marketplace/plugins')
+    expect(screen.getByRole('radio', { name: 'Installed' })).toBeChecked()
+
+    // A server page belongs to Plugins and has no view switch of its own.
+    visit('/app/marketplace/mcp/mcp-1')
+    expect(category(/^Plugins/)).toHaveAttribute('aria-current', 'page')
+    expect(screen.queryByRole('radio', { name: 'Installed' })).not.toBeInTheDocument()
+
+    await user.click(category(/^Skills/))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace/skills' })
+    visit('/app/marketplace/skills')
+    await user.click(screen.getByRole('radio', { name: 'Get More' }))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace', search: { type: 'skill' } })
+    visit('/app/marketplace', { type: 'skill' })
+
+    await user.click(category(/^Plugins/))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace/plugins' })
+    visit('/app/marketplace/plugins')
+    await user.click(category(/^Skills/))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace', search: { type: 'skill' } })
+  })
+
+  it('shows extension counts and navigates subviews without Recent Installs', async () => {
     const user = userEvent.setup()
     render(<ExtensionsLayout />)
 
     const nav = screen.getByRole('complementary', { name: 'Extensions' })
-    expect(within(nav).getByText('Get Extensions')).toBeVisible()
     expect(within(nav).getByRole('button', { name: 'Extensions settings' })).toBeVisible()
     // Two plugins and two MCP servers share one entry; the browser server is never listed.
     const plugins = await within(nav).findByRole('button', { name: /^Plugins\s+4$/ })
@@ -263,15 +309,8 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     await user.click(within(nav).getByRole('button', { name: /^Agents\s+0$/ }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/agents' })
 
-    // Non-builtin/non-plugin items appear in Recent Installs; builtins are filtered out.
-    expect(within(nav).getByRole('button', { name: 'Recent Skill' })).toBeVisible()
-    expect(within(nav).getByRole('button', { name: 'Recent MCP' })).toBeVisible()
-    expect(within(nav).getByRole('button', { name: 'Recent Plugin' })).toBeVisible()
-    expect(within(nav).queryByRole('button', { name: 'Builtin Plugin' })).not.toBeInTheDocument()
-    expect(within(nav).queryByRole('button', { name: 'Builtin MCP' })).not.toBeInTheDocument()
-
-    await user.click(plugins)
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' })
+    expect(within(nav).queryByText('Recent Installs')).not.toBeInTheDocument()
+    expect(within(nav).queryByRole('button', { name: 'Recent Plugin' })).not.toBeInTheDocument()
 
     await user.click(within(nav).getByRole('button', { name: 'Subscription Sources' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/sources' })
@@ -279,11 +318,19 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     await user.click(within(nav).getByRole('button', { name: 'Local Import' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/scan' })
 
-    await user.click(within(nav).getByRole('button', { name: 'Recent Skill' }))
-    expect(mocks.navigate).toHaveBeenCalledWith({
-      to: '/app/marketplace/skills/$skillId',
-      params: { skillId: 'skill-1' }
-    })
+    await user.click(within(nav).getByRole('button', { name: /^Skills\s+2$/ }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/skills' })
+  })
+
+  it('keeps agent templates and saved agents available under the same entry', async () => {
+    const user = userEvent.setup()
+    mocks.pathname = '/app/marketplace'
+    mocks.search = { type: 'agent' }
+    render(<ExtensionsLayout />)
+
+    expect(screen.getByRole('radio', { name: 'Templates' })).toBeChecked()
+    await user.click(screen.getByRole('radio', { name: 'My Agents' }))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace/agents' })
   })
 
   it('keeps a manifest skill plugin-managed before and after refreshing a system-shaped plugin ID', async () => {
@@ -332,7 +379,7 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     await waitFor(() => expect(source()).toBe('plugin'))
   })
 
-  it('excludes standalone single-skill wrapper plugins from the Plugins count and classifies them as skills in Recent Installs', async () => {
+  it('counts a standalone single-skill wrapper under Skills', async () => {
     mocks.pluginsCatalog = [
       ...mocks.pluginsCatalog,
       {
@@ -366,7 +413,6 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     const nav = screen.getByRole('complementary')
     expect(await within(nav).findByRole('button', { name: /^Plugins\s+2$/ })).toBeInTheDocument()
     expect(within(nav).getByRole('button', { name: /^Skills\s+3$/ })).toBeInTheDocument()
-    expect(within(nav).getByRole('button', { name: 'Wrapped Writer' })).toBeInTheDocument()
   })
 
   it.each([false, true])('exports protocol Kling from settings with builtin present: %s', async (withBuiltin) => {
@@ -624,13 +670,20 @@ describe('Official plugin discovery', () => {
   it('recovers the official catalog, waits for the permission review, then leaves enablement to the user', async () => {
     const user = userEvent.setup()
     const target = { pluginId: 'cherry.github', version: '1.2.3' }
+    const available = { pluginId: 'cherry.other', version: '1.0.0', tarballLength: 1024 }
+    const update = {
+      pluginId: 'cherry.git',
+      version: '1.1.0',
+      tarballLength: 1024,
+      base: { version: '1.0.0', digest: 'f'.repeat(128) }
+    }
     const consent = { previewId: 'review', capabilityDigest: 'd'.repeat(64) }
     const calls = () => mocks.ipcRequest.mock.calls.filter(([route]) => route.startsWith('plugin.official.'))
     expect(calls()).toHaveLength(0)
     mocks.ipcRequest.mockRejectedValueOnce(new Error('offline'))
     renderPlugins()
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the official catalog')
-    mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 2048 }])
+    mocks.ipcRequest.mockResolvedValueOnce([available, { ...target, tarballLength: 2048 }, update])
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     const add = await screen.findByRole('button', { name: 'Install: GitHub' })
     expect(add).toBeEnabled()
@@ -645,7 +698,9 @@ describe('Official plugin discovery', () => {
     expect(calls().at(-1)).toEqual(['plugin.official.preview', target])
     expect(screen.getByText(/stays disabled/)).toBeVisible()
     expect(mocks.navigate).not.toHaveBeenCalled()
-    mocks.ipcRequest.mockResolvedValueOnce({ id: target.pluginId, installState: 'installed-disabled' })
+    mocks.ipcRequest
+      .mockResolvedValueOnce({ id: target.pluginId, installState: 'installed-disabled' })
+      .mockResolvedValueOnce([available, { ...target, tarballLength: 2048, managed: true }, update])
     await user.click(screen.getByRole('button', { name: 'Install' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(calls()).toContainEqual(['plugin.official.confirm', consent])

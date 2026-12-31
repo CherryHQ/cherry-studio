@@ -1,8 +1,20 @@
+import type { MarketplaceResourceType, MarketplaceSearchParams } from '@renderer/types/marketplace'
 import { MCP_PROVIDER_ENTRIES } from '@renderer/utils/mcpDiscovery'
 
 export const EXTENSIONS_ROUTE_PREFIX = '/app/marketplace'
 
 const MCP_PROVIDER_KEY_SET = new Set<string>(MCP_PROVIDER_ENTRIES.map((entry) => entry.key))
+
+export function getMarketplaceResourceType({
+  type,
+  source,
+  mcpView,
+  mcpProvider
+}: MarketplaceSearchParams): MarketplaceResourceType {
+  if (type === 'skill' || type === 'agent') return type
+  // A source without a type is a skill source.
+  return source && !type && !mcpView && !mcpProvider ? 'skill' : 'plugin'
+}
 
 /** True when `url` points at the Extensions Center root or any of its nested sub-views. */
 export function isExtensionsPath(url: string): boolean {
