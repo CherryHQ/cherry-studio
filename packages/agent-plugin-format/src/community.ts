@@ -36,13 +36,14 @@ export function inspectCommunityPackage(bytes: Uint8Array, integrity: string, ta
   const { manifest, files } = readCommunityArchive(bytes, { integrity, target })
   const { pluginId, version, extension } = manifest
   assertCapabilityEngines(extension)
+  const { workers } = extension
   const workerEntries =
-    extension.workers?.protocol === workerProtocolV2
-      ? [...extension.workers.views]
+    workers?.protocol === workerProtocolV2
+      ? [...workers.views]
           .map((view) => view.id)
           .sort()
           .map((id) => `worker:${id}`)
-      : workerSlots.filter((slot) => extension.workers?.[slot]).map((slot) => `worker:${slot}`)
+      : workerSlots.filter((slot) => workers?.[slot]).map((slot) => `worker:${slot}`)
   return communityPin.parse({
     format: communityFormat,
     pluginId,
